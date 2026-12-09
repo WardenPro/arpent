@@ -135,10 +135,13 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
         elif isinstance(ev, ToolCall):
             reply.tool_calls.append(ev)
         elif isinstance(ev, Usage):
-            yield LoopEvent("usage", {"input_tokens": ev.input_tokens,
-                                      "output_tokens": ev.output_tokens,
-                                      "cache_read": ev.cache_read,
-                                      "cache_write": ev.cache_write})
+            data: dict[str, Any] = {"input_tokens": ev.input_tokens,
+                                    "output_tokens": ev.output_tokens,
+                                    "cache_read": ev.cache_read,
+                                    "cache_write": ev.cache_write}
+            if ev.cost_usd is not None:
+                data["cost_usd"] = ev.cost_usd  # the provider's bill, not the file's prices
+            yield LoopEvent("usage", data)
         elif isinstance(ev, Done):
             break
 

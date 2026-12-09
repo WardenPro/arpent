@@ -55,6 +55,9 @@ class Usage:
     output_tokens: int = 0
     cache_read: int = 0
     cache_write: int = 0
+    # What the provider billed for the call, in $, when it says so. None: the call is
+    # priced from the file's prices instead (`config.ModelSpec`).
+    cost_usd: Optional[float] = None
 
 
 @dataclass(frozen=True)
