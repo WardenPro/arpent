@@ -72,6 +72,15 @@ ROWS_PER_PARAM = 5
 # instead of getting its own coefficient nobody can defend.
 MIN_LEVEL_ROWS = 3
 
+# Trim and department levels need more rows than fuel or gearbox. The live ads
+# being graded are part of their own cohort, and a dummy fitted on k rows sets
+# their mean residual to zero: it absorbs about 1/k of each member's own gap. At
+# 3 rows a real bargain would lose a third of its z to its own trim or
+# department. At 10 it loses at most a tenth. Under the bar the level folds into
+# the reference, which is how every car was priced before these dummies existed:
+# never worse than that.
+MIN_EFFECT_ROWS = 10
+
 # Residual scale bounds, in log points. Under 2 % the cohort is a handful of
 # identical ads (often the same car posted twice) and every z blows up; over
 # 60 % (±80 % in price) the model explains nothing worth scoring against.
@@ -270,20 +279,21 @@ def _counts(values: list[str]) -> dict[str, int]:
     return counts
 
 
-def _ranked(counts: dict[str, int]) -> list[str]:
+def _ranked(counts: dict[str, int], min_rows: int = MIN_LEVEL_ROWS) -> list[str]:
     """Levels with enough rows to get a coefficient, most common first."""
-    return sorted((v for v, c in counts.items() if c >= MIN_LEVEL_ROWS),
+    return sorted((v for v, c in counts.items() if c >= min_rows),
                   key=lambda v: (-counts[v], v))
 
 
-def _split_levels(values: list[str]) -> tuple[Optional[str], list[str]]:
+def _split_levels(values: list[str],
+                  min_rows: int = MIN_LEVEL_ROWS) -> tuple[Optional[str], list[str]]:
     """Reference and dummy levels of a categorical column.
 
     The most common level is the reference and every other level with enough
-    rows gets a dummy. Levels under MIN_LEVEL_ROWS fold into the reference, and
+    rows gets a dummy. Levels under `min_rows` fold into the reference, and
     blank values carry no dummy, so they sit there too.
     """
-    ranked = _ranked(_counts(values))
+    ranked = _ranked(_counts(values), min_rows)
     if not ranked:
         return None, []
     return ranked[0], ranked[1:]
@@ -305,8 +315,8 @@ def _trim_split(values: list[str]) -> tuple[Optional[str], list[str]]:
     design would be singular.
     """
     counts = _counts(values)
-    ranked = _ranked(counts)
-    unnamed = any(counts.get(v, 0) < MIN_LEVEL_ROWS for v in values)
+    ranked = _ranked(counts, MIN_EFFECT_ROWS)
+    unnamed = any(counts.get(v, 0) < MIN_EFFECT_ROWS for v in values)
     if unnamed or not ranked:
         return None, ranked
     return ranked[0], ranked[1:]
@@ -335,7 +345,7 @@ def fit_cohort(rows: list[dict]) -> Optional[Fit]:
     gearbox_levels = _levels([fold(r.get("gearbox")) for r in clean])
     trim_reference, trim_levels = _trim_split([_key(r.get("trim")) for r in clean])
     dept_reference, dept_levels = _split_levels(
-        [_key(r.get("department")) for r in clean])
+        [_key(r.get("department")) for r in clean], MIN_EFFECT_ROWS)
 
     def names_for(fuel: list[str], gearbox: list[str], trims: list[str],
                   depts: list[str]) -> list[str]:

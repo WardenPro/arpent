@@ -263,11 +263,25 @@ def test_geography_and_trim_go_before_fuel_and_gearbox():
 
 
 def test_geography_goes_before_trim():
-    """36 rows: trim fits (35 rows needed once the department is gone), department does not."""
-    fit = hedonic.fit_cohort(_short_cohort(36))
+    """40 rows: trim fits (35 rows needed once the department is gone, 10 per
+    trim), department does not (45 rows needed with it)."""
+    fit = hedonic.fit_cohort(_short_cohort(40))
     assert fit is not None
     assert fit.dept_levels == []
     assert fit.trim_levels == ["gti", "life"]
+
+
+def test_a_trim_or_department_on_too_few_rows_gets_no_coefficient():
+    """Under MIN_EFFECT_ROWS a dummy would absorb too much of its members' own
+    gap, a graded bargain's included: the level folds into the reference."""
+    rows = _cohort(n=200)
+    few = hedonic.MIN_EFFECT_ROWS - 1
+    for i, r in enumerate(rows):
+        r["trim"] = "gti" if i < few else None
+        r["department"] = "75" if i < few else "23"
+    fit = hedonic.fit_cohort(rows)
+    assert fit is not None
+    assert fit.trim_levels == [] and fit.dept_levels == []
 
 
 # ------------------------------------------------------------------ anchor
