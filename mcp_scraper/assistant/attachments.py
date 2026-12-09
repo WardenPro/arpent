@@ -81,8 +81,10 @@ def _attr(value: str) -> str:
     return value.replace('"', "'").replace("<", "‹").replace(">", "›")
 
 
-def frame(doc: Optional[Document], ref: dict[str, str]) -> str:
-    """One joined document as it is written into the user's message."""
+def frame(doc: Optional[Document], ref: dict[str, str], brief: bool = False) -> str:
+    """One joined document as it is written into the user's message; `brief`
+    for a message of an earlier turn, whose document was read then: its
+    reference only, the text stays one search_documents away."""
     name = _attr(ref.get("name", "document"))
     if doc is None:
         return f'<document name="{name}">(document supprimé depuis)</document>'
@@ -90,6 +92,10 @@ def frame(doc: Optional[Document], ref: dict[str, str]) -> str:
         why = doc.error or "aucun texte lisible : document scanné ?"
         return f'<document id="{doc.id}" name="{name}">({why})</document>'
     total = parts(doc.text)
+    if brief:
+        return (f'<document id="{doc.id}" name="{name}" pages="{doc.pages}" parts="{total}">'
+                "(lu à un tour précédent : search_documents ou read_document pour y "
+                "revenir)</document>")
     more = (f"\n[… partie 1 sur {total} : la suite avec read_document("
             f'document_id="{doc.id}", part=2…{total})]' if total > 1 else "")
     return (f'<document id="{doc.id}" name="{name}" pages="{doc.pages}" part="1/{total}">\n'

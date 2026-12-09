@@ -134,15 +134,33 @@ l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
    prennent un verrou consultatif Postgres pour ne s'exécuter qu'une fois.
 3. **MCP** : il porte le coût réel (navigateur, BrightData). Le garder comme
    service à part, avec ses limites mémoire/CPU, et le multiplier avant l'API.
-   Attention : le plafond BrightData (`budget.py`) est compté par processus.
-   Avant un second réplica `mcp`, le déplacer en base, sinon chaque réplica
-   dépense le plafond `BRD_MAX_USD_PER_DAY` complet.
+   Le plafond BrightData (`budget.py`) est déjà tenu en base, par jour, pour
+   tous les processus qui partagent `/data` ; sur plusieurs machines il
+   faudra le porter sur Postgres.
 4. **LLM locaux** : `--profile ollama` sur la même machine suffit pour
    tester ; en production, Ollama/vLLM sur un hôte GPU séparé, référencé dans
    `providers.yaml` par son `baseURL`. Le site ne change pas.
 5. **Isolation** : un agent n'exécute jamais de code. S'il le fallait un jour
    (analyse de fichiers joints), ce serait dans un conteneur éphémère sans
    réseau, lancé par le worker — pas dans `api`.
+
+### Le contexte : ce que coûte un agent
+
+Le coût d'un agent est surtout l'entrée re-payée : à chaque appel au modèle,
+toute la conversation est renvoyée. Trois mesures, à la manière de « texte sur
+disque + grep » plutôt que « tout le PDF dans le contexte » :
+
+- **cache de prompt** (Anthropic) : règles, mémoire et tours précédents sont
+  relus depuis le cache à 0,1× le prix d'entrée (`providers/anthropic.py`) ;
+- **résultats d'outils compactés** : un résultat long d'un tour précédent est
+  remplacé par un résumé de quelques lignes, et `read_result` en retrouve un
+  passage par mots-clés (`assistant/compact.py`) ;
+- **documents** : seul le début d'un document joint entre au tour où il est
+  joint ; ensuite, sa référence, et `search_documents` / `read_document`.
+
+Pas de conteneur par agent pour cela : l'économie vient de ce qui entre dans
+le contexte, pas de l'isolation. Un conteneur sans réseau ne se justifie que
+le jour où un agent exécute du code (shell, Python) sur les documents.
 
 Ordre conseillé : (1) avec Postgres obligatoire pour les runs, puis (2) ; le
 reste seulement sur mesure de charge.
