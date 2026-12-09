@@ -131,10 +131,17 @@ async def zoning_at(lat: float, lng: float, insee: Optional[str] = None) -> dict
     when the commune is known, the RNU (a commune with neither). Nothing at all
     is "inconnue", never "non constructible": a missing document is not a ban.
     """
+    return await _zone_layers(lat, lng) or await _no_plan_reading(insee)
+
+
+async def _zone_layers(lat: float, lng: float) -> Optional[dict]:
+    """The PLU zone or carte communale sector under the point, or None.
+
+    Both endpoints are asked at once. A failure in either one raises: an empty
+    answer from the working one must not pass for "no plan" while the other
+    endpoint, which may hold the plan, is down.
+    """
     geom = {"geom": _geom(lat, lng)}
-    # Both endpoints are asked at once. A failure in either one raises: an empty
-    # answer from the working one must not pass for "no plan" while the other
-    # endpoint, which may hold the plan, is down.
     zone_answer, sector_answer = await asyncio.gather(
         _features(_ZONE_URBA, geom), _features(_SECTEUR_CC, geom),
         return_exceptions=True,
@@ -146,6 +153,11 @@ async def zoning_at(lat: float, lng: float, insee: Optional[str] = None) -> dict
         return _plu_reading(zone_answer[0].get("properties") or {})
     if sector_answer:
         return _cc_reading(sector_answer[0].get("properties") or {})
+    return None
+
+
+async def _no_plan_reading(insee: Optional[str]) -> dict:
+    """No zone at the point: RNU when the commune says so, else unknown."""
     if insee and await _is_rnu(insee):
         return _rnu_reading()
     return _unknown_reading(insee)
@@ -294,8 +306,19 @@ async def land_report(lat: float, lng: float, *, insee: Optional[str] = None,
     what the `parcel` tool returns. The parcel's own INSEE code feeds the RNU
     check when the caller gave none: the cadastre knows the commune of the point.
     """
-    parcel = await parcel_at(lat, lng)
-    zoning = await zoning_at(lat, lng, insee=(parcel or {}).get("code_insee") or insee)
+    # The parcel and the zone layers do not depend on each other, so they go
+    # out together: in series, with retries, they could outlast the dossier's
+    # per-source timeout. Only the RNU check needs the parcel's commune, and it
+    # is asked only when no zone answered.
+    parcel_answer, layers = await asyncio.gather(
+        parcel_at(lat, lng), _zone_layers(lat, lng), return_exceptions=True,
+    )
+    for answer in (parcel_answer, layers):
+        if isinstance(answer, BaseException):
+            raise answer
+    parcel: Optional[dict] = parcel_answer  # type: ignore[assignment]
+    zoning = layers or await _no_plan_reading(
+        (parcel or {}).get("code_insee") or insee)
     report: dict[str, Any] = {"parcel": parcel, "zoning": zoning}
     if surface is not None:
         report["surface_check"] = surface_check(surface, (parcel or {}).get("contenance_m2"))

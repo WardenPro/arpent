@@ -288,15 +288,17 @@ def parcel_answers(monkeypatch):
     """The cadastre and the zoning, answered from memory and counted."""
     from mcp_scraper import parcel as parcel_mod
 
-    calls = {"parcel_at": 0, "zoning_at": 0}
+    calls = {"parcel_at": 0, "zone_layers": 0}
 
     async def parcel_at(lat, lng):
         calls["parcel_at"] += 1
         return {"idu": "74119000AB0123", "code_insee": "74119", "commune": "Fessy",
                 "section": "AB", "numero": "0123", "contenance_m2": 900}
 
-    async def zoning_at(lat, lng, insee=None):
-        calls["zoning_at"] += 1
+    # The zone layers, not `zoning_at`: `land_report` asks them in parallel with
+    # the parcel and only falls back to the RNU check when they find nothing.
+    async def zone_layers(lat, lng):
+        calls["zone_layers"] += 1
         return {"document": "PLU", "zone": "1AUh", "zone_type": "AUc",
                 "label_long": "Zone à urbaniser ouverte", "approved": "2019-05-12",
                 "constructibility": "à urbaniser",
@@ -304,7 +306,7 @@ def parcel_answers(monkeypatch):
                                "conditions d'aménagement."}
 
     monkeypatch.setattr(parcel_mod, "parcel_at", parcel_at)
-    monkeypatch.setattr(parcel_mod, "zoning_at", zoning_at)
+    monkeypatch.setattr(parcel_mod, "_zone_layers", zone_layers)
     return calls
 
 
@@ -318,7 +320,7 @@ async def test_a_land_at_an_exact_point_gets_its_parcel_and_zoning(stubs, parcel
     # No announced area was given, so nothing is checked against the cadastre:
     # the pricing default of 700 m² must not pass for an announcement.
     assert "surface_check" not in out["parcel"]
-    assert parcel_answers == {"parcel_at": 1, "zoning_at": 1}
+    assert parcel_answers == {"parcel_at": 1, "zone_layers": 1}
     notes = " ".join(out["read_this_first"])
     assert "1AUh" in notes and "certificat d'urbanisme" in notes
     assert "aucun PLU" not in notes
@@ -336,7 +338,7 @@ async def test_an_announced_area_is_checked_against_the_parcel(stubs, parcel_ans
 async def test_a_geocoded_commune_is_never_looked_up_in_the_cadastre(stubs, parcel_answers):
     out = await dossier.build(place="Fessy", property_type="land")
 
-    assert parcel_answers == {"parcel_at": 0, "zoning_at": 0}
+    assert parcel_answers == {"parcel_at": 0, "zone_layers": 0}
     assert "non exact" in out["parcel"]["skipped"]
     assert "parcel" not in out["sources"]
     assert "constructibilité NON vérifiée" in " ".join(out["read_this_first"])
@@ -346,7 +348,7 @@ async def test_a_geocoded_commune_is_never_looked_up_in_the_cadastre(stubs, parc
 async def test_a_latitude_alone_is_not_an_exact_point(stubs, parcel_answers):
     out = await dossier.build(place="Fessy", lat=46.31, property_type="land")
 
-    assert parcel_answers == {"parcel_at": 0, "zoning_at": 0}
+    assert parcel_answers == {"parcel_at": 0, "zone_layers": 0}
     assert "skipped" in out["parcel"]
 
 
@@ -355,7 +357,7 @@ async def test_a_house_never_gets_a_parcel_block(stubs, parcel_answers):
     out = await dossier.build(lat=46.31, lng=6.44)
 
     assert "parcel" not in out and "parcel" not in out["sources"]
-    assert parcel_answers == {"parcel_at": 0, "zoning_at": 0}
+    assert parcel_answers == {"parcel_at": 0, "zone_layers": 0}
 
 
 @pytest.mark.asyncio
