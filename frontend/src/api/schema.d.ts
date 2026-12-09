@@ -936,6 +936,74 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/schedules': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List Schedules
+     * @description Vos planifications, les plus récentes d'abord.
+     */
+    get: operations['list_schedules_api_v1_schedules_get']
+    put?: never
+    /**
+     * Create Schedule
+     * @description Pose une question à un agent à heure fixe : chaque passage donne une réponse dans une nouvelle conversation.
+     */
+    post: operations['create_schedule_api_v1_schedules_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/schedules/{schedule_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /**
+     * Delete Schedule
+     * @description Supprime la planification ; les réponses déjà données restent.
+     */
+    delete: operations['delete_schedule_api_v1_schedules__schedule_id__delete']
+    options?: never
+    head?: never
+    /**
+     * Update Schedule
+     * @description Met en pause (`active: false`) ou reprend une planification. Reprendre ne rattrape pas les passages manqués.
+     */
+    patch: operations['update_schedule_api_v1_schedules__schedule_id__patch']
+    trace?: never
+  }
+  '/api/v1/schedules/{schedule_id}/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Schedule Runs
+     * @description Les réponses que cette planification a produites, les plus récentes d'abord.
+     */
+    get: operations['schedule_runs_api_v1_schedules__schedule_id__runs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/healthz': {
     parameters: {
       query?: never
@@ -1792,6 +1860,8 @@ export interface components {
       agent_id?: string | null
       /** Chat Id */
       chat_id?: string | null
+      /** Cost Usd */
+      cost_usd?: number | null
       /** Created At */
       created_at: number
       /** Error */
@@ -1802,6 +1872,10 @@ export interface components {
       id: string
       /** Question */
       question: string
+      /** Schedule Id */
+      schedule_id?: string | null
+      /** Scheduled For */
+      scheduled_for?: number | null
       /** Started At */
       started_at?: number | null
       /** Status */
@@ -1857,6 +1931,57 @@ export interface components {
       name: string
       /** Query */
       query: string
+    }
+    /** ScheduleIn */
+    ScheduleIn: {
+      /** Agent Id */
+      agent_id: string
+      /** Days */
+      days: number[]
+      /** Model */
+      model?: string | null
+      /** Question */
+      question: string
+      /** Time */
+      time: string
+      /**
+       * Tz
+       * @default Europe/Paris
+       */
+      tz: string
+    }
+    /** ScheduleOut */
+    ScheduleOut: {
+      /** Active */
+      active: boolean
+      /** Agent Id */
+      agent_id: string
+      /** Agent Name */
+      agent_name: string
+      /** Days */
+      days: number[]
+      /** Id */
+      id: string
+      /** Last Fired At */
+      last_fired_at?: number | null
+      last_run?: components['schemas']['RunOut'] | null
+      /** Model */
+      model?: string | null
+      /** Next Run At */
+      next_run_at?: number | null
+      /** Question */
+      question: string
+      /** Skipped */
+      skipped?: string | null
+      /** Time */
+      time: string
+      /** Tz */
+      tz: string
+    }
+    /** SchedulePatch */
+    SchedulePatch: {
+      /** Active */
+      active: boolean
     }
     /**
      * SearchAlertsIn
@@ -5094,6 +5219,253 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['RunOut']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_schedules_api_v1_schedules_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ScheduleOut'][]
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  create_schedule_api_v1_schedules_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ScheduleIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ScheduleOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  delete_schedule_api_v1_schedules__schedule_id__delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        schedule_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  update_schedule_api_v1_schedules__schedule_id__patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        schedule_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SchedulePatch']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ScheduleOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  schedule_runs_api_v1_schedules__schedule_id__runs_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        schedule_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunOut'][]
         }
       }
       /** @description Unauthorized */

@@ -7,6 +7,7 @@ import { Modal } from '../../components/Modal'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentForm } from './AgentForm'
 import { draftOf, type AgentDraft } from './draft'
+import { SchedulesSection } from './SchedulesSection'
 
 type Editing = { agent?: Agent } | null
 
@@ -157,6 +158,7 @@ export function AgentsPage() {
           ))}
         </ul>
       </section>
+      <SchedulesSection agents={agents.data ?? []} />
       {editing && <AgentDialog editing={editing} onClose={() => setEditing(null)} />}
     </div>
   )

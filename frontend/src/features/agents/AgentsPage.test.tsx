@@ -31,6 +31,7 @@ function stub(extra: Parameters<typeof stubApi>[0] = {}) {
     'GET /api/v1/agents': () => ({ body: [GENERAL, FONCIER, MINE] }),
     'GET /api/v1/assistant/tools': () => ({ body: TOOLS }),
     'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+    'GET /api/v1/schedules': () => ({ body: [] }),
     ...extra,
   })
 }
