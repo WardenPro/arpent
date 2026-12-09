@@ -146,7 +146,25 @@ Code (Dev Containers), Coder et GitHub Codespaces :
 - **Données** : `~/.lbc-cache` (bases, documents, `providers.yaml`, coffre
   BrightData) et `~/lbc/.cache/dvf` sont des liens vers `.cache/` du dossier
   de travail, ignoré par git. Elles survivent donc à une reconstruction du
-  conteneur.
+  conteneur, mais pas à la suppression de l'espace.
+- **Données persistantes** : si un dossier est monté sur `/data`
+  (`LBC_PERSIST_DIR`, fixé par `devcontainer.json`), `post-create.sh` y place
+  `.env`, `.cache/lbc-cache` et `.cache/dvf`, et ne laisse que des liens dans
+  l'espace. Ce que l'espace contenait est déplacé la première fois ; ce que le
+  dossier contient déjà l'emporte (l'ancien contenu est mis de côté en
+  `*.avant-<date>`, jamais supprimé). Supprimer puis recréer l'espace ne perd
+  alors rien. Sur Coder, le modèle monte le dossier de l'hôte :
+
+  ```hcl
+  volumes {
+    host_path      = "/mnt/user/appdata/lbc"   # partage Unraid, propriété uid 1000
+    container_path = "/data"
+  }
+  ```
+
+  Dans `/data/.env`, faites pointer les chemins vers ce dossier :
+  `LBC_CACHE_DB=/data/lbc-cache/listings.db`, `DVF_DB_PATH=/data/dvf/dvf.duckdb`
+  et `LBC_PROVIDERS=/data/providers.yaml`.
 - **Ports** proposés : 8010 (démo), 8003 (`lbc-api`), 8000 (MCP en HTTP),
   5173 (Vite), 8002 (carte historique).
 

@@ -94,6 +94,11 @@ def _reset_link(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # The same `.env` as `lbc-serve` and the MCP: without it `create-admin`
+    # would write to the SQLite default while the site uses LBC_APP_DB_URL.
+    from ..dotenv import load
+
+    load()
     parser = argparse.ArgumentParser(description="Serve the lbc web site and manage its accounts")
     parser.add_argument("--host", default=os.getenv("LBC_API_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("LBC_API_PORT", "8003")))
