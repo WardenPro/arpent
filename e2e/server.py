@@ -23,6 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "e2e"))
 
+# First, before any of mcp_scraper is imported: no `.env`, no real credential
+# (the demo's admin password is public — see demo_env).
+import demo_env  # noqa: E402
+
+demo_env.isolate(os.environ)
+
 import demo_world  # noqa: E402
 import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
