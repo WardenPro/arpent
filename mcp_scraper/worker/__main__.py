@@ -83,7 +83,9 @@ class Runs:
         with appdb.session() as db:
             if swept := runs.sweep(db):
                 log.warning("runs: %d interrupted run(s) ended", swept)
-            if planned := schedules.fire_due(db):
+            planned = schedules.fire_due(
+                db, offered_models=lambda: self.assistant.config.model_ids())
+            if planned:
                 log.info("schedules: %d occurrence(s) turned into runs", len(planned))
             while len(self.tasks) < self.limit and (run_id := runs.claim(db)):
                 task = asyncio.create_task(runs.execute(self.assistant, run_id))

@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 
 from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import AgentRun, AgentSchedule, Usage, User
+from mcp_scraper.appdb.models import Agent, AgentRun, AgentSchedule, Usage, User
 from mcp_scraper.assistant import agents, runs, schedules
 from mcp_scraper.worker import __main__ as worker_main
 
@@ -41,6 +41,15 @@ def _schedule(s, email, *, days=(1,), clock="08:00", tz="Europe/Paris", at=T_CRE
 
 def _await(coro):
     return asyncio.run(coro)
+
+
+def no_models() -> list[str]:
+    """No model configured: all a schedule that names none ever reads."""
+    return []
+
+
+def never() -> list[str]:
+    raise AssertionError("the model configuration must not be read for this schedule")
 
 
 # ----------------------------------------------------------------- the rhythm
@@ -105,12 +114,12 @@ def test_an_occurrence_makes_one_queued_run_in_its_conversation():
     with db.session() as s:
         sid = _schedule(s, "a@x.fr").id
     with db.session() as s:
-        assert schedules.fire_due(s, at=MON - 1) == []  # not due yet
+        assert schedules.fire_due(s, at=MON - 1, offered_models=no_models) == []  # not due yet
     with db.session() as s:
-        made = schedules.fire_due(s, at=MON)
+        made = schedules.fire_due(s, at=MON, offered_models=no_models)
     assert len(made) == 1
     with db.session() as s:  # a second poll, or a restarted worker, makes nothing
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
     with db.session() as s:
         run = s.get(AgentRun, made[0])
         assert run.status == "queued" and run.schedule_id == sid and run.scheduled_for == MON
@@ -135,9 +144,9 @@ def test_after_an_outage_one_run_is_made_then_the_rhythm_resumes():
         _schedule(s, "a@x.fr")
     three_weeks_late = MON + 3 * WEEK + 3600  # Monday 09:00, three Mondays after the due one
     with db.session() as s:
-        assert len(schedules.fire_due(s, at=three_weeks_late)) == 1
+        assert len(schedules.fire_due(s, at=three_weeks_late, offered_models=no_models)) == 1
     with db.session() as s:
-        assert schedules.fire_due(s, at=three_weeks_late) == []
+        assert schedules.fire_due(s, at=three_weeks_late, offered_models=no_models) == []
     with db.session() as s:
         sched = s.scalars(select(AgentSchedule)).one()
         assert sched.next_run_at == MON + 4 * WEEK  # the next Monday, not the three missed ones
@@ -153,9 +162,9 @@ def test_two_workers_racing_for_one_occurrence_make_one_run():
                               question=sched.question, model=None, days=sched.days,
                               clock=sched.at_time, tz=sched.tz, occurrence=MON)
     with db.session() as s:  # the first worker fires it…
-        assert len(schedules.fire_due(s, at=MON)) == 1
+        assert len(schedules.fire_due(s, at=MON, offered_models=no_models)) == 1
     with db.session() as s:  # …and the second, which read the row before, finds it moved on
-        assert schedules._fire(s, stale, MON) is None
+        assert schedules._fire(s, stale, MON, no_models) is None
     with db.session() as s:
         assert s.scalar(select(func.count()).select_from(AgentRun)) == 1
 
@@ -170,7 +179,7 @@ def test_the_unique_occurrence_is_the_last_line_of_defence():
                        status="done", schedule_id=sched.id, scheduled_for=MON))
         s.commit()
     with db.session() as s:  # a run for this occurrence exists: the insert is refused, nothing doubles
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
     with db.session() as s:
         assert s.scalar(select(func.count()).select_from(AgentRun)) == 1
 
@@ -183,17 +192,17 @@ def test_a_database_busy_during_a_fire_leaves_the_occurrence_for_the_next_pass(m
     real = schedules._fire
     calls = []
 
-    def busy_once(session, due, at):
+    def busy_once(session, due, at, offered):
         calls.append(due.id)
         if len(calls) == 1:
             raise OperationalError("UPDATE", {}, Exception("database is locked"))
-        return real(session, due, at)
+        return real(session, due, at, offered)
 
     monkeypatch.setattr(schedules, "_fire", busy_once)
     with db.session() as s:
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
     with db.session() as s:
-        assert len(schedules.fire_due(s, at=MON)) == 1  # the next pass makes it
+        assert len(schedules.fire_due(s, at=MON, offered_models=no_models)) == 1  # the next pass makes it
     assert len(calls) == 2
 
 
@@ -204,7 +213,7 @@ def test_a_paused_schedule_fires_nothing_and_resumes_from_now():
         sid = _schedule(s, "a@x.fr").id
     assert c.patch(f"/api/v1/schedules/{sid}", json={"active": False}).json()["next_run_at"] is None
     with db.session() as s:
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
         sched = s.get(AgentSchedule, sid)
         schedules.resume(s, sched, at=MON + 3 * WEEK + 3600)  # back on, after three missed Mondays
         assert sched.active and sched.next_run_at == MON + 4 * WEEK
@@ -227,7 +236,7 @@ def test_an_occurrence_over_the_monthly_quota_makes_no_run_and_says_why():
                     at=MON - 3600))
         s.commit()
     with db.session() as s:
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
     with db.session() as s:
         sched = s.get(AgentSchedule, sid)
         assert sched.skipped == schedules.SKIP_QUOTA and sched.next_run_at == NEXT_MON
@@ -236,7 +245,7 @@ def test_an_occurrence_over_the_monthly_quota_makes_no_run_and_says_why():
         s.get(User, user.id).quota_usd = 5
         s.commit()
     with db.session() as s:
-        assert len(schedules.fire_due(s, at=NEXT_MON)) == 1
+        assert len(schedules.fire_due(s, at=NEXT_MON, offered_models=no_models)) == 1
     with db.session() as s:
         sched = s.get(AgentSchedule, sid)
         assert sched.skipped is None and sched.last_run_id is not None
@@ -252,7 +261,7 @@ def test_an_occurrence_waits_when_five_questions_are_already_queued():
         for i in range(runs.MAX_PENDING_PER_USER):
             runs.enqueue(s, user, agent, f"question {i}")
     with db.session() as s:
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
         assert s.get(AgentSchedule, sid).skipped == schedules.SKIP_QUEUE
 
 
@@ -264,7 +273,7 @@ def test_a_disabled_account_makes_no_run():
         s.scalar(select(User).where(User.email == "a@x.fr")).disabled = True
         s.commit()
     with db.session() as s:
-        assert schedules.fire_due(s, at=MON) == []
+        assert schedules.fire_due(s, at=MON, offered_models=no_models) == []
         assert s.get(AgentSchedule, sid).skipped == schedules.SKIP_DISABLED
 
 
@@ -375,7 +384,7 @@ def test_deleting_a_schedule_keeps_the_answers_it_made():
     with db.session() as s:
         sid = _schedule(s, "a@x.fr").id
     with db.session() as s:
-        run_id = schedules.fire_due(s, at=MON)[0]
+        run_id = schedules.fire_due(s, at=MON, offered_models=no_models)[0]
     assert len(c.get(f"/api/v1/schedules/{sid}/runs").json()) == 1
     assert c.delete(f"/api/v1/schedules/{sid}").status_code == 204
     got = c.get(f"/api/v1/runs/{run_id}").json()
@@ -397,4 +406,50 @@ def test_a_due_schedule_is_answered_by_the_worker_end_to_end(monkeypatch):
     listed = c.get("/api/v1/schedules").json()[0]
     assert listed["last_run"]["id"] == run.id and listed["last_run"]["status"] == "done"
     assert c.get(f"/api/v1/chats/{chat_id}").json()["messages"][-1]["content"] == "Voici le point."
+
+
+def test_an_occurrence_is_skipped_when_its_agent_is_no_longer_the_persons_to_use():
+    app, _ = app_with(SCRIPT)
+    alice = login(app, "a@x.fr")
+    login(app, "b@x.fr")
+    mine = alice.post("/api/v1/agents", json={"name": "Chasseur"}).json()["id"]
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == "a@x.fr"))
+        sid = schedules.create(s, user, agents.get_visible(s, user.id, mine), "Point", None,
+                               [1], "08:00", "Europe/Paris", at=T_CREATE).id
+        # The agent changes hands: Alice's schedule must not go on using it.
+        s.get(Agent, mine).owner_id = s.scalar(select(User.id).where(User.email == "b@x.fr"))
+        s.commit()
+    with db.session() as s:
+        assert schedules.fire_due(s, at=MON, offered_models=never) == []
+    with db.session() as s:
+        sched = s.get(AgentSchedule, sid)
+        assert sched.skipped == schedules.SKIP_AGENT and sched.next_run_at == NEXT_MON
+        assert s.scalar(select(func.count()).select_from(AgentRun)) == 0
+
+
+def test_an_occurrence_is_skipped_when_its_model_is_no_longer_configured():
+    app, _ = app_with(SCRIPT)
+    login(app, "a@x.fr")
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == "a@x.fr"))
+        sid = schedules.create(s, user, agents.visible(s, user.id)[0], "Point", "gone/model",
+                               [1], "08:00", "Europe/Paris", at=T_CREATE).id
+    with db.session() as s:
+        assert schedules.fire_due(s, at=MON, offered_models=lambda: ["local/rapide"]) == []
+    with db.session() as s:
+        sched = s.get(AgentSchedule, sid)
+        assert sched.skipped == schedules.SKIP_MODEL and sched.next_run_at == NEXT_MON
+    with db.session() as s:  # back in the configuration: the next occurrence runs on it
+        made = schedules.fire_due(s, at=NEXT_MON, offered_models=lambda: ["gone/model"])
+        assert len(made) == 1 and s.get(AgentRun, made[0]).model == "gone/model"
+
+
+def test_a_schedule_naming_no_model_reads_no_configuration():
+    app, _ = app_with(SCRIPT)
+    login(app, "a@x.fr")
+    with db.session() as s:
+        _schedule(s, "a@x.fr")
+    with db.session() as s:
+        assert len(schedules.fire_due(s, at=MON, offered_models=never)) == 1
 

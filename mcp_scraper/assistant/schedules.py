@@ -17,14 +17,15 @@ monthly quota and queue limit as a question asked by hand.
 - **No catch-up.** A worker stopped for a week fires the occurrence that fell
   due, once, late, then resumes the rhythm: the next one is the first after now.
 - **The quota decides, out loud.** An occurrence a person could not ask by hand
-  (monthly quota used up, too many questions waiting, account disabled) makes
+  (monthly quota used up, too many questions waiting, account disabled), or whose
+  agent is no longer theirs to use, or whose model is no longer configured, makes
   no run. The schedule keeps the reason in `skipped` and waits for the next one.
 """
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -36,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from ..appdb import quota
 from ..appdb.models import Agent, AgentRun, AgentSchedule, User, now
-from . import runs
+from . import agents, runs
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ MAX_ACTIVE = 5  # per person; paused schedules do not count
 MAX_SCHEDULES = 20  # per person, paused ones included: the table does not grow without end
 FIRES_PER_PASS = 20  # occurrences turned into runs by one worker poll
 SKIP_DISABLED = "compte désactivé"
+SKIP_AGENT = "agent plus accessible"
+SKIP_MODEL = "modèle indisponible"
 SKIP_QUOTA = "quota du mois atteint"
 SKIP_QUEUE = "trop de questions déjà en attente"
 
@@ -175,10 +178,17 @@ class Due:
     occurrence: int
 
 
-def _refusal(db: Session, user: Optional[User], at: int) -> Optional[str]:
-    """Why this occurrence may not make a run: the rules a question asked by hand meets."""
+def _refusal(db: Session, user: Optional[User], agent: Optional[Agent], model: Optional[str],
+             offered: Callable[[], Collection[str]], at: int) -> Optional[str]:
+    """Why this occurrence may not make a run. The first rules are the ones a question
+    asked by hand meets; the agent and the model are the schedule's own — either may
+    have gone since it was made."""
     if user is None or user.disabled:
         return SKIP_DISABLED
+    if agent is None:
+        return SKIP_AGENT
+    if model and model not in offered():  # the configuration is read only for a named model
+        return SKIP_MODEL
     if quota.month(db, user, at).exhausted:
         return SKIP_QUOTA
     if runs.pending(db, user.id) >= runs.MAX_PENDING_PER_USER:
@@ -186,12 +196,13 @@ def _refusal(db: Session, user: Optional[User], at: int) -> Optional[str]:
     return None
 
 
-def _fire(db: Session, due: Due, at: int) -> Optional[str]:
+def _fire(db: Session, due: Due, at: int, offered: Callable[[], Collection[str]]) -> Optional[str]:
     """One occurrence: move the schedule on, and make its run unless a rule says no.
 
     The compare-and-set comes first, so the transaction takes the row before
     anything else is read or written. A worker that finds `next_run_at` already
-    moved (or the schedule paused) makes nothing.
+    moved (or the schedule paused) makes nothing. Nothing below may commit: the
+    transaction must hold the move and the run together.
     """
     moved = db.execute(update(AgentSchedule).where(
         AgentSchedule.id == due.id, AgentSchedule.active.is_(True),
@@ -201,10 +212,11 @@ def _fire(db: Session, due: Due, at: int) -> Optional[str]:
         db.rollback()
         return None
     user = db.get(User, due.user_id)
-    refusal = _refusal(db, user, at)
+    agent = agents.visible_to(db, due.user_id, due.agent_id)
+    refusal = _refusal(db, user, agent, due.model, offered, at)
     run: Optional[AgentRun] = None
-    if user is not None and refusal is None:
-        run = runs.open_run(db, user, db.get(Agent, due.agent_id), due.question, due.model,
+    if user is not None and agent is not None and refusal is None:
+        run = runs.open_run(db, user, agent, due.question, due.model,
                             schedule_id=due.id, scheduled_for=due.occurrence)
     changes: dict[str, Any] = ({"skipped": refusal} if run is None
                                else {"skipped": None, "last_run_id": run.id})
@@ -213,11 +225,13 @@ def _fire(db: Session, due: Due, at: int) -> Optional[str]:
     return run.id if run is not None else None
 
 
-def fire_due(db: Session, at: Optional[int] = None) -> list[str]:
+def fire_due(db: Session, at: Optional[int] = None, *,
+             offered_models: Callable[[], Collection[str]]) -> list[str]:
     """Turn the occurrences now due into queued runs; returns their run ids.
 
     The worker calls it on every poll, before it claims queued runs, so a run
-    made here is answered in the same pass.
+    made here is answered in the same pass. `offered_models` gives the model ids
+    the worker can run; it is called only for a due occurrence that names a model.
     """
     at = now() if at is None else at
     rows = db.execute(select(AgentSchedule.id, AgentSchedule.user_id, AgentSchedule.agent_id,
@@ -234,7 +248,7 @@ def fire_due(db: Session, at: Optional[int] = None) -> list[str]:
                   model=row.model, days=row.days, clock=row.at_time, tz=row.tz,
                   occurrence=row.next_run_at or 0)
         try:
-            run_id = _fire(db, due, at)
+            run_id = _fire(db, due, at, offered_models)
         except (IntegrityError, OperationalError) as e:  # a lost race, or a busy database
             db.rollback()
             log.warning("schedule %s: occurrence left to the next pass (%s)", row.id,
