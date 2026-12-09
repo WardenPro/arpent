@@ -4,7 +4,8 @@ Used to seed the cache with a full make/model footprint before running
 `detect_underpriced_cars` so the cohort is large enough for high-confidence
 medians.
 
-Conservative defaults: backend=unlocker (cheapest per req), max_pages caps
+Conservative defaults: backend=auto (the unlocker answers first, the cheapest
+page that lands; the proxy and the browser only on a miss), max_pages caps
 the spend, stops early on empty/duplicate pages.
 """
 from __future__ import annotations
@@ -166,9 +167,10 @@ def main() -> int:
                     help="resume from this page (useful after a timeout)")
     ap.add_argument("--max-failures", type=int, default=4,
                     help="stop after N consecutive page fetch failures")
-    ap.add_argument("--backend", default="unlocker",
+    ap.add_argument("--backend", default="auto",
                     choices=["auto", "proxy", "unlocker", "browser"],
-                    help="unlocker (cheapest, ~$0.0015/req) is the default")
+                    help="auto (default): unlocker first (cheapest, ~$0.0015/req), "
+                         "then proxy, then browser, each only on a miss")
     return asyncio.run(main_async(ap.parse_args()))
 
 
