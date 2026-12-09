@@ -11,6 +11,7 @@ tool for exactly this problem:
 
     log(price) = a + b_year·(year − year₀) + b_km·(km / 100 000)
                    + fuel dummies + gearbox dummies
+                   + trim dummies + department dummies
 
 Log price, not price, because depreciation is multiplicative: a year costs a
 Clio ~8 % and a Panamera ~8 %, not both 1 200 €. Fitted per (brand, model),
@@ -26,10 +27,25 @@ What this buys over a median:
   alike — the first is a find, the second is noise.
 * **A prediction interval**, which a median never had.
 
-Fitted with plain OLS on the normal equations: p is at most 8 and n at most a
-few thousand, so a 8×8 solve is instant and numpy stays out of the
-dependencies. Two passes, the second on rows within 3 robust σ of the first —
-a single €300 wreck in a 40-car cohort otherwise drags the whole curve.
+What the model sees, and what it still does not:
+
+* **The trim** (finition), read from the ad's title by `trims.extract_trim` in
+  the caller. Without it a Golf GTI and a Golf Life of the same year and
+  mileage were one car to the model, and their gap went into σ, inflating it.
+  An ad naming no trim is the reference, so each trim's premium is measured
+  against plain ads rather than against whichever trim happens to be common.
+* **The department**, when the cohort spans several: the most frequent one is
+  the reference. A single-department cohort has no such term at all.
+* **Not seen:** options outside the trim (sunroof, leather, towbar), condition,
+  maintenance history, number of owners. They stay in σ, which is why σ is
+  reported next to every expected price.
+
+Fitted with plain OLS on the normal equations. The rows are few (a cohort, not
+the market) and the parameters fewer still: a dummy is only fitted while the
+rows carry ROWS_PER_PARAM of them per parameter. The solve is pure Python, so
+its cost grows with n·p², which is why the parameter count stays guarded.
+Two passes, the second on rows within 3 robust σ of the first — a single €300
+wreck in a 40-car cohort otherwise drags the whole curve.
 
 The fit is **refused** rather than trusted when it cannot be sound: too few
 rows for the number of parameters, a mileage coefficient that comes out
@@ -70,6 +86,9 @@ MAD_SCALE = 1.4826
 # above it a truck or a typo.
 PRICE_MIN, PRICE_MAX = 300.0, 500_000.0
 
+# How the audit trail names the reference trim: an ad whose title names none.
+UNNAMED_TRIM = "sans finition lue"
+
 
 @dataclass
 class Fit:
@@ -86,37 +105,58 @@ class Fit:
     years: list[int] = field(default_factory=list)
     kms: list[int] = field(default_factory=list)
     prices: list[float] = field(default_factory=list)
+    # Trim and department dummies, empty when the cohort cannot carry them.
+    # trim_reference is None when an ad naming no trim is the reference, which
+    # is the usual case; otherwise it is the trim every ad names, the one left
+    # out of the dummies.
+    trim_levels: list[str] = field(default_factory=list)
+    dept_levels: list[str] = field(default_factory=list)
+    trim_reference: Optional[str] = None
+    dept_reference: Optional[str] = None
 
     def row(self, year: int, km: float, fuel: Optional[str],
-            gearbox: Optional[str]) -> list[float]:
+            gearbox: Optional[str], *, trim: Optional[str] = None,
+            department: Optional[str] = None) -> list[float]:
         """One design-matrix row, in the same order as `beta`."""
         x = [1.0, float(year - self.year0), float(km) / 100_000.0]
         f, g = fold(fuel), fold(gearbox)
+        t, d = _key(trim), _key(department)
         x += [1.0 if f == lvl else 0.0 for lvl in self.fuel_levels]
         x += [1.0 if g == lvl else 0.0 for lvl in self.gearbox_levels]
+        x += [1.0 if t == lvl else 0.0 for lvl in self.trim_levels]
+        x += [1.0 if d == lvl else 0.0 for lvl in self.dept_levels]
         return x
 
     def expected(self, year: int, km: float, fuel: Optional[str] = None,
-                 gearbox: Optional[str] = None) -> float:
-        """The price this model predicts, in €."""
-        x = self.row(year, km, fuel, gearbox)
+                 gearbox: Optional[str] = None, *, trim: Optional[str] = None,
+                 department: Optional[str] = None) -> float:
+        """The price this model predicts, in €.
+
+        Without a trim or a department the reference one is used: an ad naming
+        no trim, and the most frequent department of the cohort.
+        """
+        x = self.row(year, km, fuel, gearbox, trim=trim, department=department)
         return math.exp(sum(b * xi for b, xi in zip(self.beta, x, strict=True)))
 
     def z(self, price: float, year: int, km: float, fuel: Optional[str] = None,
-          gearbox: Optional[str] = None) -> float:
+          gearbox: Optional[str] = None, *, trim: Optional[str] = None,
+          department: Optional[str] = None) -> float:
         """Residual in σ units, positive when the ad is *under* expectation.
 
         Same orientation as `scoring.robust_z`, so the two references feed the
         same ranking formula without a sign flip hiding somewhere.
         """
-        exp_price = self.expected(year, km, fuel, gearbox)
+        exp_price = self.expected(year, km, fuel, gearbox,
+                                  trim=trim, department=department)
         return (math.log(exp_price) - math.log(price)) / self.sigma
 
     def interval(self, year: int, km: float, fuel: Optional[str] = None,
-                 gearbox: Optional[str] = None,
-                 sigmas: float = 1.96) -> tuple[float, float]:
+                 gearbox: Optional[str] = None, sigmas: float = 1.96, *,
+                 trim: Optional[str] = None,
+                 department: Optional[str] = None) -> tuple[float, float]:
         """Prediction interval in €, from the residual scale."""
-        exp_price = self.expected(year, km, fuel, gearbox)
+        exp_price = self.expected(year, km, fuel, gearbox,
+                                  trim=trim, department=department)
         return (exp_price * math.exp(-sigmas * self.sigma),
                 exp_price * math.exp(sigmas * self.sigma))
 
@@ -125,6 +165,8 @@ class Fit:
 
         `depreciation_*` restate the two coefficients that matter as the
         percentages a human argues about, rather than as log points.
+        `trim_premiums_pct` and `department_effects_pct` do the same for the
+        trim and department dummies, against their reference level.
         """
         by_name = dict(zip(self.names, self.beta, strict=True))
         return {
@@ -137,10 +179,27 @@ class Fit:
                 (1 - math.exp(-by_name.get("year", 0.0))) * 100, 1),
             "depreciation_per_100k_km_pct": round(
                 (1 - math.exp(by_name.get("km_100k", 0.0))) * 100, 1),
+            "trim_reference": ((self.trim_reference or UNNAMED_TRIM)
+                               if self.trim_levels else None),
+            "trim_premiums_pct": {lvl: _premium_pct(by_name[f"trim:{lvl}"])
+                                  for lvl in self.trim_levels},
+            "department_reference": self.dept_reference if self.dept_levels else None,
+            "department_effects_pct": {lvl: _premium_pct(by_name[f"dept:{lvl}"])
+                                       for lvl in self.dept_levels},
             "terms": {k: round(v, 4) for k, v in by_name.items()},
             "year_range": [min(self.years), max(self.years)] if self.years else None,
             "km_range": [min(self.kms), max(self.kms)] if self.kms else None,
         }
+
+
+def _premium_pct(coef: float) -> float:
+    """A log-price coefficient as the percentage premium it stands for."""
+    return round((math.exp(coef) - 1) * 100, 1)
+
+
+def _key(value: Any) -> str:
+    """A categorical value, folded. None and blanks are "", which no level is."""
+    return fold(None if value is None else str(value))
 
 
 def _solve(xtx: list[list[float]], xty: list[float]) -> Optional[list[float]]:
@@ -203,23 +262,64 @@ def _robust_sigma(residuals: list[float]) -> float:
     return MAD_SCALE * mad
 
 
-def _levels(values: list[str]) -> list[str]:
-    """Dummy levels for a categorical column: everything with enough rows
-    except the most frequent one, which becomes the reference."""
+def _counts(values: list[str]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for v in values:
         if v:
             counts[v] = counts.get(v, 0) + 1
-    keep = sorted((v for v, c in counts.items() if c >= MIN_LEVEL_ROWS),
+    return counts
+
+
+def _ranked(counts: dict[str, int]) -> list[str]:
+    """Levels with enough rows to get a coefficient, most common first."""
+    return sorted((v for v, c in counts.items() if c >= MIN_LEVEL_ROWS),
                   key=lambda v: (-counts[v], v))
-    return keep[1:]                          # drop the reference level
+
+
+def _split_levels(values: list[str]) -> tuple[Optional[str], list[str]]:
+    """Reference and dummy levels of a categorical column.
+
+    The most common level is the reference and every other level with enough
+    rows gets a dummy. Levels under MIN_LEVEL_ROWS fold into the reference, and
+    blank values carry no dummy, so they sit there too.
+    """
+    ranked = _ranked(_counts(values))
+    if not ranked:
+        return None, []
+    return ranked[0], ranked[1:]
+
+
+def _levels(values: list[str]) -> list[str]:
+    """Dummy levels of a categorical column (see `_split_levels`)."""
+    return _split_levels(values)[1]
+
+
+def _trim_split(values: list[str]) -> tuple[Optional[str], list[str]]:
+    """Reference and dummy levels of the trim column.
+
+    Unlike the other columns, the reference is the ad that names no trim, not
+    the most common trim. Taking the common trim as reference would price every
+    unnamed ad like it and measure every other trim against it, which hides that
+    trim's own premium. The most common trim takes the role only when every ad
+    names one: otherwise the dummies would add up to the intercept and the
+    design would be singular.
+    """
+    counts = _counts(values)
+    ranked = _ranked(counts)
+    unnamed = any(counts.get(v, 0) < MIN_LEVEL_ROWS for v in values)
+    if unnamed or not ranked:
+        return None, ranked
+    return ranked[0], ranked[1:]
 
 
 def fit_cohort(rows: list[dict]) -> Optional[Fit]:
     """Fit one (brand, model) cohort, or None when it cannot be fitted soundly.
 
-    `rows` need `price`, `year`, `mileage_km`; `fuel` and `gearbox` are used
-    when present and ignored when not.
+    `rows` need `price`, `year`, `mileage_km`. `fuel` and `gearbox` are used when
+    present, and so are `trim` (the caller reads it from the title, see
+    `trims.extract_trim`) and `department` (the caller derives it from the
+    zipcode when the stored column is empty). A key that is absent means
+    "unknown", which is the reference level.
     """
     clean = [
         r for r in rows
@@ -233,23 +333,45 @@ def fit_cohort(rows: list[dict]) -> Optional[Fit]:
     year0 = int(_median([float(y) for y in years]))
     fuel_levels = _levels([fold(r.get("fuel")) for r in clean])
     gearbox_levels = _levels([fold(r.get("gearbox")) for r in clean])
-    names = (["intercept", "year", "km_100k"]
-             + [f"fuel:{lvl}" for lvl in fuel_levels]
-             + [f"gearbox:{lvl}" for lvl in gearbox_levels])
-    if len(clean) < ROWS_PER_PARAM * len(names):
-        # Drop the dummies before dropping the fit: year and mileage carry most
-        # of the signal, and three parameters need far fewer rows.
-        fuel_levels, gearbox_levels = [], []
-        names = ["intercept", "year", "km_100k"]
+    trim_reference, trim_levels = _trim_split([_key(r.get("trim")) for r in clean])
+    dept_reference, dept_levels = _split_levels(
+        [_key(r.get("department")) for r in clean])
+
+    def names_for(fuel: list[str], gearbox: list[str], trims: list[str],
+                  depts: list[str]) -> list[str]:
+        return (["intercept", "year", "km_100k"]
+                + [f"fuel:{lvl}" for lvl in fuel]
+                + [f"gearbox:{lvl}" for lvl in gearbox]
+                + [f"trim:{lvl}" for lvl in trims]
+                + [f"dept:{lvl}" for lvl in depts])
+
+    # Too few rows for every dummy: drop the least reliable first, each step only
+    # while the cohort is still short. Geography goes first (a department effect
+    # rests on the fewest rows), then the trim, then fuel and gearbox together.
+    # The bare three-parameter model is the last resort. Before, any shortfall
+    # dropped every dummy at once.
+    for step in ("all", "department", "trim", "fuel"):
+        if step == "department":
+            dept_reference, dept_levels = None, []
+        elif step == "trim":
+            trim_reference, trim_levels = None, []
+        elif step == "fuel":
+            fuel_levels, gearbox_levels = [], []
+        names = names_for(fuel_levels, gearbox_levels, trim_levels, dept_levels)
+        if len(clean) >= ROWS_PER_PARAM * len(names):
+            break
 
     shape = Fit(names=names, beta=[], year0=year0, fuel_levels=fuel_levels,
                 gearbox_levels=gearbox_levels, n=0, n_raw=len(clean),
-                sigma=0.0, r2=0.0)
+                sigma=0.0, r2=0.0, trim_levels=trim_levels, dept_levels=dept_levels,
+                trim_reference=trim_reference, dept_reference=dept_reference)
 
     def design(subset: list[dict]) -> tuple[list[list[float]], list[float]]:
         return (
             [shape.row(int(r["year"]), float(r["mileage_km"]),
-                       r.get("fuel"), r.get("gearbox")) for r in subset],
+                       r.get("fuel"), r.get("gearbox"),
+                       trim=r.get("trim"), department=r.get("department"))
+             for r in subset],
             [math.log(float(r["price"])) for r in subset],
         )
 
@@ -316,31 +438,58 @@ def fit_cohort(rows: list[dict]) -> Optional[Fit]:
 # and condition we do not know — so it corrects *confidence*, never the
 # expected price. A cohort 15 % above the quote does not make its members
 # 15 % cheaper; it makes every discount measured against it less believable.
+#
+# The kind of quote decides the direction. A lacentrale figure is the median
+# asking price of ads, mostly from professionals, which private sellers
+# normally undercut: a cohort *below* it is the ordinary shape of a private
+# market and is not penalised. An argus cote is a price guide, and a cohort
+# sitting off it in either direction is penalised alike.
 
 # Below this the gap is ordinary marketplace spread, not a bubble.
 ANCHOR_TOLERANCE_PCT = 5.0
 # Never let the anchor halve a score on its own: it is one scraped figure.
 ANCHOR_FLOOR = 0.5
 
+KIND_ASKING_PRICE = "asking_price"   # lacentrale: median of asking prices
+KIND_COTE = "cote"                   # argus: price guide
 
-def anchor_bias(cohort_reference: float, anchor_price: float) -> dict:
+
+def anchor_bias(cohort_reference: float, anchor_price: float,
+                kind: Optional[str] = "cote") -> dict:
     """How far a cohort sits from an external quote, and what to do about it.
 
     Returns `bias_pct` (positive = the cohort asks more than the quote),
     `confidence_factor` to multiply into the ranking's confidence, and a
     sentence saying why — the factor must never be a silent hand on the scale.
+    `kind` is `KIND_ASKING_PRICE` or `KIND_COTE`; anything else is treated as
+    a cote, the symmetric case.
     """
     if not anchor_price or anchor_price <= 0 or not cohort_reference:
         return {"bias_pct": None, "confidence_factor": 1.0, "note": None}
     bias = (cohort_reference - anchor_price) / anchor_price * 100.0
+    asking = kind == KIND_ASKING_PRICE
+    if asking:
+        article, noun = "du", "prix demandé lacentrale"
+    elif kind == KIND_COTE:
+        article, noun = "de la", "cote argus"
+    else:
+        article, noun = "de la", "cote externe"
     excess = max(0.0, abs(bias) - ANCHOR_TOLERANCE_PCT)
+    if asking and bias < 0:
+        # Private sellers asking less than a pro-heavy quote: no penalty in
+        # that direction, but the note says why the confidence was left alone.
+        note = None
+        if excess > 0:
+            note = (f"la cohorte est {abs(bias):.0f} % en-dessous {article} {noun} : "
+                    f"normal sur un marché de particuliers, aucune pénalité de confiance")
+        return {"bias_pct": round(bias, 1), "confidence_factor": 1.0, "note": note}
     factor = max(ANCHOR_FLOOR, 1.0 / (1.0 + excess / 100.0))
     note = None
     if excess > 0:
         direction = "au-dessus" if bias > 0 else "en-dessous"
-        note = (f"la cohorte est {abs(bias):.0f} % {direction} de la cote "
-                f"externe : la décote mesurée contre elle est d'autant moins "
-                f"fiable (confiance ×{factor:.2f})")
+        note = (f"la cohorte est {abs(bias):.0f} % {direction} {article} {noun} : "
+                f"la décote mesurée contre elle est d'autant moins fiable "
+                f"(confiance ×{factor:.2f})")
     return {"bias_pct": round(bias, 1), "confidence_factor": round(factor, 3),
             "note": note}
 

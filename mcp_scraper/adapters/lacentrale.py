@@ -146,11 +146,15 @@ class LaCentraleAdapter:
         year_window: int = 2,
         mileage_window_pct: float = 0.30,
     ) -> Optional[dict]:
-        """Return {price (median), source, sample_size, low, high} or None.
+        """Return {price (median), source, kind, sample_size, low, high, url} or None.
 
         Builds a cohort on lacentrale.fr matching (brand, model, year±window,
         mileage±window_pct, fuel, gearbox) and returns the median asking
         price. Falls back to argus.fr cote on lacentrale failure.
+
+        `kind` says what the price is: "asking_price" for the median of lacentrale
+        ads, "cote" for the argus price guide. They are not the same measure, and
+        hedonic.anchor_bias treats their gaps differently.
         """
         # Primary: lacentrale listings.
         try:
@@ -173,6 +177,7 @@ class LaCentraleAdapter:
                 return {
                     "price": int(statistics.median(prices)),
                     "source": "lacentrale",
+                    "kind": "asking_price",
                     "sample_size": len(prices),
                     "low": prices[len(prices) // 10] if len(prices) >= 10 else prices[0],
                     "high": prices[-len(prices) // 10] if len(prices) >= 10 else prices[-1],
@@ -217,6 +222,7 @@ class LaCentraleAdapter:
         return {
             "price": int(statistics.median(prices)),
             "source": "argus",
+            "kind": "cote",
             "sample_size": len(prices),
             "low": prices[0],
             "high": prices[-1],

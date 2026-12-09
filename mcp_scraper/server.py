@@ -1089,9 +1089,10 @@ async def detect_underpriced_cars(
     reference is built from comparable ads. Two ways, and the pool decides:
 
       hedonic     a regression fitted on the cohort,
-                  log(price) ~ year + mileage + fuel + gearbox, which gives an
-                  expected price for *this* car and a residual σ to size the
-                  gap against. Used whenever the pool supports it (~25 ads+).
+                  log(price) ~ year + mileage + fuel + gearbox + trim + department,
+                  which gives an expected price for *this* car and a residual σ
+                  to size the gap against. Used whenever the pool supports it
+                  (~25 ads+).
       knn_median  the median of the `k` nearest ads in (year, mileage), the
                   previous behaviour, kept as the fallback for thin cohorts.
 
@@ -1102,12 +1103,22 @@ async def detect_underpriced_cars(
     coefficients, σ and r² are in `price_model` at the top level — a
     depreciation of x %/year and y %/100 000 km you can argue with.
 
+    The trim (finition) is read from the ad's title, and its premium is
+    estimated from the cohort, so a GTI is not priced against the Lifes around
+    it. An ad naming no trim is the reference. The department is a term of the
+    fit when the cohort spans several; the most frequent one is the reference.
+    `price_model` reports both as `trim_premiums_pct` and `department_effects_pct`.
+
     `enrich=True` adds the external quote (lacentrale.fr, argus fallback) and
     with it the one thing an asking-price market cannot see about itself: its
     own *level*. If every seller of that model in that region asks 15 % over
     the going rate, the cohort learns the inflated level and calls itself fair.
     The quote is compared to the cohort's reference at its median year and
-    mileage, and `anchor.bias_pct` reports the gap.
+    mileage, and `anchor.bias_pct` reports the gap. Its kind is
+    `anchor.reference_kind`: "asking_price" for the lacentrale median of ads,
+    "cote" for the argus price guide. A lacentrale asking price is mostly set by
+    professionals, so a cohort *below* it is what a private market looks like and
+    is not penalised; a cote is penalised in either direction.
 
     That gap lowers **confidence**, never the expected price: one scraped
     figure, for a car whose options and condition are unknown, does not get to
@@ -1138,11 +1149,11 @@ async def detect_underpriced_cars(
           brand, model, pool_size_loaded, analyzed,
           reference_model, price_model, anchor,
           results: [{
-            title, price, year, mileage_km, brand, model, fuel, gearbox,
+            title, price, year, mileage_km, brand, model, fuel, gearbox, trim,
             reference_model, expected_price, expected_range,
             cohort_size, cohort_median_price, decote_pct, score, confidence,
             seller_kind, url,
-            [lacentrale_ref, lacentrale_decote_pct]  # if enrich=True
+            [lacentrale_ref, lacentrale_decote_pct, lacentrale_kind]  # if enrich=True
           }]
         }
     """
