@@ -147,8 +147,8 @@ def archive_documents(src: Path, dest_dir: Path, keep: int = KEEP) -> Path | Non
 
 def _pg_dump(url: str, dest_dir: Path, keep: int) -> Path:
     if not shutil.which("pg_dump"):
-        raise BackupError("la base du site est en Postgres et pg_dump est absent ; en compose : "
-                          "docker compose exec postgres pg_dump -U lbc -Fc lbc > app.dump")
+        raise BackupError("la base du site est en Postgres et pg_dump est absent : installer "
+                          "postgresql-client (l'image deploy/Dockerfile l'embarque)")
     dest = _unique(dest_dir, "app", ".dump")
     plain = url.replace("+psycopg", "", 1)
     subprocess.run(["pg_dump", "--format=custom", f"--file={dest}", f"--dbname={plain}"],  # nosec B603 B607

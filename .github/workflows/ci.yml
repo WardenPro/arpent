@@ -379,6 +379,11 @@ jobs:
         run: docker compose -f deploy/compose.yml config --quiet
       - name: Build the image
         run: docker build -f deploy/Dockerfile -t "$LBC_IMAGE" .
+      # The worker's backup of a Postgres app database shells out to pg_dump.
+      - name: Backup tools in the image
+        run: |
+          docker run --rm --entrypoint pg_dump "$LBC_IMAGE" --version
+          docker run --rm --entrypoint pg_restore "$LBC_IMAGE" --version
       # The release's gate, run on every PR so a fixable CVE is seen here
       # rather than on the tag.
       - name: Trivy (HIGH, CRITICAL, fixable)
