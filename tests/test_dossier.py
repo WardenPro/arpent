@@ -156,6 +156,70 @@ async def test_a_parking_is_priced_whole(stubs):
     assert "prix entier" in " ".join(out["read_this_first"])
 
 
+# ---------- the surface the prices are bounded on ----------
+
+
+def _capture_prices(monkeypatch, reply: dict) -> dict:
+    """Swap zone_prices for one that records its keyword arguments."""
+    seen: dict = {}
+
+    def prices(lat, lng, **kw):
+        seen.update(kw)
+        return reply
+
+    monkeypatch.setattr(market, "zone_prices", prices)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_an_asked_surface_reaches_the_price_block(stubs, monkeypatch):
+    seen = _capture_prices(monkeypatch, {
+        "basis": market.BUILT, "n_sales": 12, "usable": True,
+        "surface_target": 120.0, "surface_filtered": True,
+    })
+    out = await dossier.build(place="Fessy", surface=120)
+    assert seen["surface"] == 120
+    assert out["prices_bounded_on_m2"] == 120.0
+    assert not any("trop peu de ventes" in n for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_the_default_surface_labels_the_prices_without_bounding_them(stubs, monkeypatch):
+    seen = _capture_prices(monkeypatch, {
+        "basis": market.BUILT, "n_sales": 99, "usable": True,
+        "surface_target": None, "surface_filtered": False,
+    })
+    out = await dossier.build(place="Fessy")
+    assert seen.get("surface") is None
+    assert out["surface_assumed"] == dossier.DEFAULT_SURFACE[market.BUILT]
+    assert out["prices_bounded_on_m2"] is None
+    assert not any("trop peu de ventes" in n for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_a_band_dropped_for_lack_of_sales_is_said_in_french(stubs, monkeypatch):
+    _capture_prices(monkeypatch, {
+        "basis": market.BUILT, "n_sales": 15, "usable": True,
+        "surface_target": 120.0, "surface_filtered": False,
+    })
+    out = await dossier.build(place="Fessy", surface=120)
+    assert out["prices_bounded_on_m2"] is None
+    assert any("trop peu de ventes entre 72 et 168 m² : prix sur toutes surfaces" in n
+               for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_a_parking_passes_the_surface_on_but_has_nothing_to_bound(stubs, monkeypatch):
+    seen = _capture_prices(monkeypatch, {
+        "basis": market.UNIT, "n_sales": 8, "usable": True,
+        "surface_target": None, "surface_filtered": False,
+    })
+    out = await dossier.build(place="Fessy", property_type="parking", surface=12)
+    assert seen["surface"] == 12
+    assert out["prices_bounded_on_m2"] is None
+    assert not any("trop peu de ventes" in n for n in out["read_this_first"])
+
+
 @pytest.mark.asyncio
 async def test_dvf_versus_asked_prices_is_always_said(stubs):
     out = await dossier.build(place="Fessy", property_type="apartment")

@@ -153,7 +153,8 @@ async def dossier(
                        `property_type` implies: €/m² habitable for a home,
                        €/m² **de terrain** for `land` (and it separates
                        "terrain à bâtir" from bare field — a 40x gap), whole
-                       price for a `parking`.
+                       price for a `parking`. With a `surface`, only sales
+                       within ±40 % of it are priced (`prices_bounded_on_m2`).
     - `risks`          Géorisques: `rga` (clay shrink-swell → foundation
                        costs), `azi` (flood), `catnat`, `sismicite`, `radon`,
                        `icpe`. On land these *are* the price.
@@ -188,15 +189,20 @@ async def dossier(
         property_type: "house" | "apartment" | "land" | "parking" — decides
                        the price basis, so passing a plot as "house" compares
                        it to houses and returns nothing usable
-        surface:       m² aimed for; defaults to 90 built / 700 land
+        surface:       m² aimed for. Without it the prices cover every sale in
+                       the radius and the size is only assumed (90 built / 700
+                       land). With it, sales are bounded to ±40 % of it, and
+                       when too few fall in that band, all sizes are used and
+                       `read_this_first` says so.
         radius_m:      search radius for sales and POIs (default 1500)
         kind:          "for_sale" | "for_rent", for the cached listings
         scrape:        True to also fetch one live page (metered)
         limit:         max cached/live ads returned
 
     Returns:
-        {location, basis, unit, read_this_first[], prices, risks, pois, dpe,
-         market_stats, yield, cached_listings, parcel?, sources{}, cost}
+        {location, basis, unit, read_this_first[], prices, prices_bounded_on_m2,
+         risks, pois, dpe, market_stats, yield, cached_listings, parcel?,
+         sources{}, cost}
     """
     from . import dossier as dossier_mod
 

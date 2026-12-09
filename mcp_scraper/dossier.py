@@ -20,6 +20,10 @@ what makes a "just look at everything" tool affordable in the first place.
 On a land, a point the caller gave exactly also unlocks the `parcel` block: the
 cadastral parcel, the planning zone and a check of the announced area (see
 `parcel.py`). A geocoded commune or a listing's blurred position never does.
+
+The price block is bounded to the surface the caller gave, when they gave one.
+The default surface only labels it (`surface_assumed`): filtering on that guess
+would silently answer a different question from the one asked.
 """
 from __future__ import annotations
 
@@ -220,9 +224,10 @@ async def build(
         }
 
     basis = market.basis_for(property_type)
-    # Kept before the default below: the cadastre check must compare the area the
-    # seller announced, never the 700 m² assumed for pricing.
-    announced_surface = surface
+    # The surface the caller said, before the default below replaces it. It is
+    # what bounds the sales and what the cadastre check compares; the default
+    # (90 m² built, 700 m² land) only labels the answer (see the module docstring).
+    asked_surface = surface if surface and surface > 0 else None
     surface = surface or DEFAULT_SURFACE[basis]
     lat_f, lng_f = float(where["lat"]), float(where["lng"])
 
@@ -230,6 +235,7 @@ async def build(
         "prices": asyncio.to_thread(
             market.zone_prices, lat_f, lng_f,
             property_type=property_type, radius_m=float(radius_m),
+            surface=asked_surface,
         ),
         "risks": _risks(where.get("insee"), lat_f, lng_f, radius_m),
         "pois": _pois(lat_f, lng_f, radius_m),
@@ -256,12 +262,19 @@ async def build(
     if basis == market.LAND:
         if lat is not None and lng is not None:
             jobs["parcel"] = parcel_mod.land_report(
-                lat_f, lng_f, insee=where.get("insee"), surface=announced_surface,
+                lat_f, lng_f, insee=where.get("insee"), surface=asked_surface,
             )
         else:
             parcel_skipped = PARCEL_SKIPPED_NO_EXACT_POINT
 
     settled = await asyncio.gather(*(_guard(k, c) for k, c in jobs.items()))
+
+    prices = next((p for name, p, err in settled
+                   if name == "prices" and err is None), None) or {}
+    # A band that was asked for and then dropped for lack of sales is said aloud.
+    dropped = None
+    if asked_surface and prices.get("surface_target") and not prices.get("surface_filtered"):
+        dropped = market.surface_bounds(asked_surface)
 
     out: dict[str, Any] = {
         "location": where,
@@ -270,6 +283,9 @@ async def build(
         "unit": market.UNIT_LABEL[basis],
         "radius_m": radius_m,
         "surface_assumed": surface or None,
+        # The surface the sales were bounded on, or None when they were not.
+        "prices_bounded_on_m2": (prices.get("surface_target")
+                                 if prices.get("surface_filtered") else None),
         # Filled in once the blocks are known; declared here to keep the key order.
         "read_this_first": [],
         "sources": {},
@@ -282,7 +298,8 @@ async def build(
         out[name] = payload.model_dump() if hasattr(payload, "model_dump") else payload
     if parcel_skipped:
         out["parcel"] = {"skipped": parcel_skipped}
-    out["read_this_first"] = _notes(basis, where, parcel=out.get("parcel"))
+    out["read_this_first"] = _notes(basis, where, parcel=out.get("parcel"),
+                                 band_dropped=dropped)
     out["cost"] = ("1 fetch leboncoin (~0,0015 $)" if scrape
                    else "0 — aucune requête payante")
     return out
@@ -369,7 +386,8 @@ def _land_notes(parcel: Optional[dict]) -> list[str]:
     return notes
 
 
-def _notes(basis: str, where: dict, parcel: Optional[dict] = None) -> list[str]:
+def _notes(basis: str, where: dict, parcel: Optional[dict] = None,
+           band_dropped: Optional[tuple[float, float]] = None) -> list[str]:
     """What this dossier cannot tell you. First, because it is what gets
     forgotten once there are numbers on the screen."""
     notes = []
@@ -380,6 +398,10 @@ def _notes(basis: str, where: dict, parcel: Optional[dict] = None) -> list[str]:
     if basis == market.UNIT:
         notes.append("un garage se compare au prix entier : le €/m² d'un box "
                      "de 12 m² n'est pas un prix négociable.")
+    if band_dropped:
+        lo, hi = band_dropped
+        notes.append(f"trop peu de ventes entre {lo:.0f} et {hi:.0f} m² : "
+                     "prix sur toutes surfaces.")
     notes.append("les prix DVF sont des ventes signées (2 à 5 ans d'historique "
                  "selon la base locale) ; les annonces sont des prix demandés.")
     if where.get("also_matching"):
