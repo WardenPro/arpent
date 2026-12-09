@@ -9,7 +9,12 @@
   "containerEnv": {
     // The dev servers speak plain http behind the port forwarding.
     "LBC_COOKIE_SECURE": "0",
-    "PYTHONDONTWRITEBYTECODE": "1"
+    "PYTHONDONTWRITEBYTECODE": "1",
+    // Persistent data, outside the workspace: on the Coder host the lbc
+    // template mounts /mnt/user/appdata/lbc here. When it is mounted,
+    // post-create.sh points .env, the listings, DVF, photos and the app
+    // database at it, so deleting and recreating the workspace loses nothing.
+    "LBC_PERSIST_DIR": "/data"
   },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   "forwardPorts": [8010, 8003, 8000, 5173, 8002],

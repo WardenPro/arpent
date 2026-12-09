@@ -10,27 +10,15 @@ import math
 import os
 import sys
 import time
-from pathlib import Path
 from typing import Any, Optional
 
 
 def _load_dotenv() -> None:
-    """Tiny dotenv loader so MCP launched via SSH/Claude Desktop picks
-    up BRD_TOKEN / BRD_ZONE without an extra dependency."""
-    for candidate in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"):
-        if not candidate.is_file():
-            continue
-        for raw in candidate.read_text().splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            key = k.strip()
-            val = v.strip().strip('"').strip("'")
-            # Force-set if env var is missing OR empty (e.g. DISPLAY="" inherited from parent)
-            if not os.environ.get(key):
-                os.environ[key] = val
-        return
+    """Pick up BRD_TOKEN / BRD_ZONE… from `.env` when the MCP is launched via
+    SSH or Claude Desktop, without an extra dependency."""
+    from .dotenv import load
+
+    load()
 
 
 _load_dotenv()

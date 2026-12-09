@@ -26,6 +26,9 @@ _KEEP = {"LBC_CACHE_DB", "LBC_DUCKDB_EXTENSION_REPO", "LBC_TEST_POSTGRES_URL"}
 for _name in [n for n in os.environ if n.startswith(("BRD_", "LBC_")) and n not in _KEEP]:
     del os.environ[_name]
 
+# Nor the developer's `.env`, which the entry points (lbc-api, lbc-mcp) load.
+os.environ["LBC_DOTENV"] = "0"
+
 _TMP = Path(tempfile.mkdtemp(prefix="lbc-tests-"))
 os.environ["LBC_CACHE_DB"] = str(_TMP / "listings.db")
 # Disk cache off by default: tests that want it build their own TTLCache
