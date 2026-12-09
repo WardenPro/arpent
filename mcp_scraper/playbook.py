@@ -82,13 +82,32 @@ _TERRAIN = """\
    property_type="land")`. Le second note au m² de terrain et refuse de noter
    plutôt que de comparer à des logements.
 
+5. **Constructibilité et cadastre : seulement au point exact.** Si tu connais le
+   point exact de la parcelle (un repère posé dans le terrain, ou une référence
+   déjà fiable), appelle `parcel(lat=…, lng=…, surface=<m² de l'annonce>)` :
+   parcelle (`idu`, contenance), zonage PLU / carte communale / RNU, contrôle de
+   surface. `dossier(lat=…, lng=…, property_type="land")` fait la même lecture
+   dans son bloc `parcel`.
+   - **Jamais avec le point d'une annonce** : leboncoin le floute (centre de
+     commune, ou décalage de plusieurs centaines de mètres), et le cadastre
+     renverrait la parcelle d'un voisin. Sans point exact, `dossier` renvoie
+     `parcel: {skipped: …}` au lieu de lire le cadastre.
+   - `zoning.constructibility` dit ce que le document dit *à ce point* ;
+     `zoning.zone` et `zoning.approved` permettent de le citer.
+   - `surface_check.verdict` est un signal à vérifier (surface plancher affichée
+     à la place du terrain, lot détaché, plusieurs parcelles vendues ensemble),
+     jamais une preuve que l'annonce est fausse.
+
 À NE PAS conclure :
-- **La constructibilité n'est pas vérifiée.** Aucun PLU dans ce projet ; la
-  pénalité `non_constructible` lit le *texte de l'annonce*. Un terrain sans
-  mention peut être inconstructible. Renvoie l'utilisateur au certificat
-  d'urbanisme (CU) de la mairie.
+- **La constructibilité n'est vérifiée que si `parcel` a répondu.** Sinon, la
+  pénalité `non_constructible` lit seulement le *texte de l'annonce* : un terrain
+  sans mention peut être inconstructible. Dans tous les cas, le certificat
+  d'urbanisme (CU) de la mairie est la seule réponse qui engage la commune.
+- **Une zone U n'est pas une garantie** : ni de viabilisation, ni d'absence de
+  servitudes ; le PLU peut aussi être en révision.
 - **La surface vient de l'annonce**, jamais du cadastre : si le vendeur affiche
   la surface plancher constructible au lieu de la parcelle, le €/m² est faux.
+  `surface_check` la compare à la contenance cadastrale quand le point exact est connu.
 - Viabilisation, servitudes et bornage ne sont dans aucune donnée ouverte ici.
 """
 

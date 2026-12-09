@@ -273,3 +273,103 @@ def test_every_playbook_is_reachable_from_the_instructions():
     for intent, text in playbook.PLAYBOOKS.items():
         assert playbook.resolve(intent) == intent
         assert text.startswith("# ")
+
+
+def test_the_terrain_playbook_says_when_to_call_the_parcel_tool():
+    text = playbook.guide("terrain")["playbook"]
+    assert "parcel(" in text
+    assert "point exact" in text and "annonce" in text  # never the ad's blurred point
+
+
+# ---------- land: the parcel block, at the caller's exact point only ----------
+
+@pytest.fixture
+def parcel_answers(monkeypatch):
+    """The cadastre and the zoning, answered from memory and counted."""
+    from mcp_scraper import parcel as parcel_mod
+
+    calls = {"parcel_at": 0, "zoning_at": 0}
+
+    async def parcel_at(lat, lng):
+        calls["parcel_at"] += 1
+        return {"idu": "74119000AB0123", "code_insee": "74119", "commune": "Fessy",
+                "section": "AB", "numero": "0123", "contenance_m2": 900}
+
+    async def zoning_at(lat, lng, insee=None):
+        calls["zoning_at"] += 1
+        return {"document": "PLU", "zone": "1AUh", "zone_type": "AUc",
+                "label_long": "Zone à urbaniser ouverte", "approved": "2019-05-12",
+                "constructibility": "à urbaniser",
+                "explanation": "Zone à urbaniser ouverte (AUc) : constructible sous "
+                               "conditions d'aménagement."}
+
+    monkeypatch.setattr(parcel_mod, "parcel_at", parcel_at)
+    monkeypatch.setattr(parcel_mod, "zoning_at", zoning_at)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_land_at_an_exact_point_gets_its_parcel_and_zoning(stubs, parcel_answers):
+    out = await dossier.build(lat=46.31, lng=6.44, property_type="land")
+
+    assert out["sources"]["parcel"] == {"ok": True}
+    assert out["parcel"]["parcel"]["idu"] == "74119000AB0123"
+    assert out["parcel"]["zoning"]["zone"] == "1AUh"
+    # No announced area was given, so nothing is checked against the cadastre:
+    # the pricing default of 700 m² must not pass for an announcement.
+    assert "surface_check" not in out["parcel"]
+    assert parcel_answers == {"parcel_at": 1, "zoning_at": 1}
+    notes = " ".join(out["read_this_first"])
+    assert "1AUh" in notes and "certificat d'urbanisme" in notes
+    assert "aucun PLU" not in notes
+
+
+@pytest.mark.asyncio
+async def test_an_announced_area_is_checked_against_the_parcel(stubs, parcel_answers):
+    out = await dossier.build(lat=46.31, lng=6.44, property_type="land", surface=150)
+
+    assert out["parcel"]["surface_check"]["verdict"] == "annonce plus petite que la parcelle"
+    assert any("pas du cadastre" in n for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_a_geocoded_commune_is_never_looked_up_in_the_cadastre(stubs, parcel_answers):
+    out = await dossier.build(place="Fessy", property_type="land")
+
+    assert parcel_answers == {"parcel_at": 0, "zoning_at": 0}
+    assert "non exact" in out["parcel"]["skipped"]
+    assert "parcel" not in out["sources"]
+    assert "constructibilité NON vérifiée" in " ".join(out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_a_latitude_alone_is_not_an_exact_point(stubs, parcel_answers):
+    out = await dossier.build(place="Fessy", lat=46.31, property_type="land")
+
+    assert parcel_answers == {"parcel_at": 0, "zoning_at": 0}
+    assert "skipped" in out["parcel"]
+
+
+@pytest.mark.asyncio
+async def test_a_house_never_gets_a_parcel_block(stubs, parcel_answers):
+    out = await dossier.build(lat=46.31, lng=6.44)
+
+    assert "parcel" not in out and "parcel" not in out["sources"]
+    assert parcel_answers == {"parcel_at": 0, "zoning_at": 0}
+
+
+@pytest.mark.asyncio
+async def test_a_failing_cadastre_costs_only_the_parcel_block(stubs, monkeypatch):
+    from mcp_scraper import parcel as parcel_mod
+
+    async def broken(lat, lng, **kw):
+        raise RuntimeError("API Carto 500")
+
+    monkeypatch.setattr(parcel_mod, "parcel_at", broken)
+    out = await dossier.build(lat=46.31, lng=6.44, property_type="land")
+
+    assert out["sources"]["parcel"] == {"ok": False, "error": "RuntimeError: API Carto 500"}
+    assert "parcel" not in out
+    assert out["sources"]["prices"]["ok"]
+    # Without an answer the note keeps the unverified wording.
+    assert "constructibilité NON vérifiée" in " ".join(out["read_this_first"])

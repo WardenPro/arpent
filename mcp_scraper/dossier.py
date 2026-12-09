@@ -16,6 +16,10 @@ which answered, which failed and why.
 **Nothing here scrapes** unless `scrape=True` is passed. Every other call is
 either a local read or an open-data endpoint with no metered cost, which is
 what makes a "just look at everything" tool affordable in the first place.
+
+On a land, a point the caller gave exactly also unlocks the `parcel` block: the
+cadastral parcel, the planning zone and a check of the announced area (see
+`parcel.py`). A geocoded commune or a listing's blurred position never does.
 """
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ import logging
 import math
 from typing import Any, Optional
 
-from . import market, yields
+from . import market, parcel as parcel_mod, yields
 from .geo import geocode as geo_geocode, pois as geo_pois
 from .opendata import (
     dpe_aggregate,
@@ -56,6 +60,14 @@ DEFAULT_RADIUS_M = 1_500
 # Typical surface to price a zone at when the caller gives none, per basis.
 # A €/m² needs a size to be comparable at all: DVF's own bands are relative.
 DEFAULT_SURFACE = {market.BUILT: 90.0, market.LAND: 700.0, market.UNIT: 0.0}
+
+# Why the parcel block is not computed. The cadastre answers for whichever plot
+# sits under the point it is given, so only the caller's own point qualifies.
+PARCEL_SKIPPED_NO_EXACT_POINT = (
+    "point non exact : sans lat/lng de la parcelle, la position vient d'une commune "
+    "ou d'un code postal géocodé, ou du point flouté d'une annonce. Passer lat/lng "
+    "pour lire le cadastre et le PLU."
+)
 
 
 async def _guard(name: str, coro) -> tuple[str, Any, Optional[str]]:
@@ -208,6 +220,9 @@ async def build(
         }
 
     basis = market.basis_for(property_type)
+    # Kept before the default below: the cadastre check must compare the area the
+    # seller announced, never the 700 m² assumed for pricing.
+    announced_surface = surface
     surface = surface or DEFAULT_SURFACE[basis]
     lat_f, lng_f = float(where["lat"]), float(where["lng"])
 
@@ -237,6 +252,15 @@ async def build(
             where, property_type, kind, limit,
         )
 
+    parcel_skipped = None
+    if basis == market.LAND:
+        if lat is not None and lng is not None:
+            jobs["parcel"] = parcel_mod.land_report(
+                lat_f, lng_f, insee=where.get("insee"), surface=announced_surface,
+            )
+        else:
+            parcel_skipped = PARCEL_SKIPPED_NO_EXACT_POINT
+
     settled = await asyncio.gather(*(_guard(k, c) for k, c in jobs.items()))
 
     out: dict[str, Any] = {
@@ -246,7 +270,8 @@ async def build(
         "unit": market.UNIT_LABEL[basis],
         "radius_m": radius_m,
         "surface_assumed": surface or None,
-        "read_this_first": _notes(basis, where),
+        # Filled in once the blocks are known; declared here to keep the key order.
+        "read_this_first": [],
         "sources": {},
     }
     for name, payload, error in settled:
@@ -255,6 +280,9 @@ async def build(
             continue
         out["sources"][name] = {"ok": True}
         out[name] = payload.model_dump() if hasattr(payload, "model_dump") else payload
+    if parcel_skipped:
+        out["parcel"] = {"skipped": parcel_skipped}
+    out["read_this_first"] = _notes(basis, where, parcel=out.get("parcel"))
     out["cost"] = ("1 fetch leboncoin (~0,0015 $)" if scrape
                    else "0 — aucune requête payante")
     return out
@@ -282,19 +310,73 @@ async def _live_search(where: dict, property_type: str, kind: Optional[str],
     }
 
 
-def _notes(basis: str, where: dict) -> list[str]:
+# What the zoning cannot settle, said once for every answered land. The
+# certificat d'urbanisme stays the last word in the note.
+_CU_CAVEAT = (
+    "Le certificat d'urbanisme reste le seul document qui engage la mairie : le PLU "
+    "peut être en révision, la parcelle peut être grevée de servitudes, et une zone U "
+    "n'est pas une garantie de viabilisation."
+)
+
+
+def _fr_date(iso: str) -> str:
+    year, month, day = iso.split("-")
+    return f"{day}/{month}/{year}"
+
+
+def _zoning_sentence(zoning: dict) -> str:
+    """What the zoning says at the point, in one French sentence, then the caveat."""
+    if zoning.get("document") is None:
+        why = zoning.get("explanation", "")
+        head = "constructibilité NON vérifiée : " + why[:1].lower() + why[1:]
+    else:
+        source = [zoning["document"]]
+        if zoning.get("zone"):
+            source.append(f"zone {zoning['zone']}")
+        if zoning.get("approved"):
+            source.append("approuvé le " + _fr_date(zoning["approved"]))
+        head = (f"constructibilité : {zoning['constructibility']} ({', '.join(source)}). "
+                f"{zoning.get('explanation', '')}")
+    return f"{head} {_CU_CAVEAT}"
+
+
+def _land_notes(parcel: Optional[dict]) -> list[str]:
+    """The two land caveats, worded for what the cadastre and the zoning answered.
+
+    `parcel` is the dossier's `parcel` block. Without an answer (not asked because
+    the point is not exact, or the source failed), constructibility stays
+    unverified and the surface is the ad's, as before this lookup existed.
+    """
+    if not parcel or "zoning" not in parcel:
+        return [
+            "constructibilité NON vérifiée : le PLU et la carte communale ne sont lus "
+            "que sur un point exact (lat/lng de la parcelle). Le certificat "
+            "d'urbanisme de la mairie est la seule source qui tranche.",
+            "la surface d'un terrain vient de l'annonce, jamais du cadastre.",
+        ]
+    cadastre = parcel.get("parcel")
+    notes = [_zoning_sentence(parcel["zoning"])]
+    if "surface_check" in parcel:
+        notes.append("la surface vient de l'annonce, pas du cadastre. "
+                     + parcel["surface_check"]["explanation"])
+    elif cadastre and cadastre.get("contenance_m2"):
+        notes.append("la surface vient de l'annonce, pas du cadastre : la parcelle "
+                     f"{cadastre.get('idu')} fait {cadastre['contenance_m2']} m² au cadastre. "
+                     "Rien n'a été comparé : passer `surface` pour contrôler l'annonce.")
+    else:
+        notes.append("la surface vient de l'annonce, jamais du cadastre : aucune "
+                     "contenance cadastrale à ce point.")
+    return notes
+
+
+def _notes(basis: str, where: dict, parcel: Optional[dict] = None) -> list[str]:
     """What this dossier cannot tell you. First, because it is what gets
     forgotten once there are numbers on the screen."""
     notes = []
     if basis == market.LAND:
-        notes += [
-            "constructibilité NON vérifiée : aucun PLU dans ce projet. Le "
-            "certificat d'urbanisme de la mairie est la seule source qui "
-            "tranche.",
-            "la surface d'un terrain vient de l'annonce, jamais du cadastre.",
-            "viabilisation, servitudes et bornage ne sont dans aucune donnée "
-            "ouverte ici.",
-        ]
+        notes += _land_notes(parcel)
+        notes.append("viabilisation, servitudes et bornage ne sont dans aucune donnée "
+                     "ouverte ici.")
     if basis == market.UNIT:
         notes.append("un garage se compare au prix entier : le €/m² d'un box "
                      "de 12 m² n'est pas un prix négociable.")

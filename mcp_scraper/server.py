@@ -163,6 +163,9 @@ async def dossier(
     - `market_stats`   the open-data price index for the commune.
     - `yield`          gross rental yield, when an INSEE code is known.
     - `cached_listings` what the local cache already holds nearby.
+    - `parcel`         land only, and only with an exact lat/lng: the cadastral
+                       parcel, its planning zone (PLU, carte communale, RNU) and
+                       a check of `surface`. Otherwise `parcel.skipped` says why.
 
     **Cost: zero unless `scrape=True`.** Everything above is a local read or
     an open-data endpoint. `scrape=True` adds one metered leboncoin page
@@ -170,15 +173,17 @@ async def dossier(
     user wants what is on the market *right now*.
 
     Read `read_this_first` before the numbers: it names what this data cannot
-    settle (a terrain's constructibility above all — there is no PLU here) and
-    `sources` says which blocks answered and which failed, and why.
+    settle (a terrain's constructibility above all: the PLU is only read at an
+    exact point, see `parcel`) and `sources` says which blocks answered and
+    which failed, and why.
 
     Args:
         place:         commune name or 5-digit postal code ("Thonon",
                        "74890"). A postal code goes through INSEE, and
                        `location.also_matching` lists the other communes it
                        covers.
-        lat, lng:      exact point, wins over `place`
+        lat, lng:      exact point, wins over `place`; on a land it also unlocks
+                       the `parcel` block
         insee:         INSEE code, unlocks the `yield` block
         property_type: "house" | "apartment" | "land" | "parking" — decides
                        the price basis, so passing a plot as "house" compares
@@ -191,7 +196,7 @@ async def dossier(
 
     Returns:
         {location, basis, unit, read_this_first[], prices, risks, pois, dpe,
-         market_stats, yield, cached_listings, sources{}, cost}
+         market_stats, yield, cached_listings, parcel?, sources{}, cost}
     """
     from . import dossier as dossier_mod
 
@@ -200,6 +205,39 @@ async def dossier(
         property_type=property_type, surface=surface, radius_m=radius_m,
         kind=kind, scrape=scrape, limit=limit,
     )
+
+
+@mcp.tool()
+async def parcel(
+    lat: float,
+    lng: float,
+    surface: Optional[float] = None,
+) -> dict:
+    """Cadastral parcel, planning zone and surface check at one exact point. Free.
+
+    Use it on a land once you know where the plot is: a point inside the
+    parcel, or a reference you already trust. **Never pass the point of a
+    listing.** leboncoin blurs it (commune centre, or a shift of several hundred
+    metres), and the cadastre would answer for a neighbour's plot.
+
+    The zoning says what the planning document says at this point. Only the
+    certificat d'urbanisme of the mairie binds the commune. The surface check is
+    a signal to verify, not proof that the ad is wrong.
+
+    Args:
+        lat: latitude of the exact point (WGS84), e.g. 46.31
+        lng: longitude of the exact point (WGS84), e.g. 6.44
+        surface: area announced, in m², to compare with the cadastral area
+
+    Returns:
+        {parcel: {idu, code_insee, commune, section, numero, contenance_m2} | None,
+         zoning: {document, zone, zone_type, label_long, approved, constructibility,
+                  explanation},
+         surface_check: {verdict, ratio, explanation} (only when `surface` is given)}
+    """
+    from . import parcel as parcel_mod
+
+    return await parcel_mod.land_report(lat, lng, surface=surface)
 
 
 @mcp.tool()
