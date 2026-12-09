@@ -37,6 +37,14 @@ _ENV_REF = re.compile(r"^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$")
 DEFAULT_URLS = {"openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com"}
 
 
+# Prompt-cache prices when a file gives none, as multiples of the input price:
+# Anthropic bills a read at 0.1x and a write at 1.25x (5-minute TTL, the only one
+# the provider asks for). Opus 5.5 and Sonnet 5.5 read at 0.05x and Fable 5.x at
+# 0.025x: their files set `cache_read_in`.
+CACHE_READ_RATE = 0.1
+CACHE_WRITE_RATE = 1.25
+
+
 class ModelSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -44,9 +52,23 @@ class ModelSpec(BaseModel):
     tools: bool = True
     context: int = Field(32_768, ge=2_048, le=10_000_000)
     max_output: int = Field(4_096, ge=256, le=200_000)
-    # Price per million tokens, for the « Votre mois » gauge (lot 10). Self-hosted = 0.
+    # Prices in $ per million tokens, for the « Votre mois » gauge (lot 10) and the
+    # admin's cost figures. Self-hosted = 0.
     cost_in: float = Field(0.0, ge=0)
     cost_out: float = Field(0.0, ge=0)
+    # Prompt-cache prices, same unit: a cached token read back, a token written.
+    cache_read_in: Optional[float] = Field(None, ge=0)
+    cache_write_in: Optional[float] = Field(None, ge=0)
+
+    def cache_read_price(self) -> float:
+        if self.cache_read_in is not None:
+            return self.cache_read_in
+        return self.cost_in * CACHE_READ_RATE
+
+    def cache_write_price(self) -> float:
+        if self.cache_write_in is not None:
+            return self.cache_write_in
+        return self.cost_in * CACHE_WRITE_RATE
 
 
 class ProviderSpec(BaseModel):

@@ -13,6 +13,7 @@ import { BrightDataPanel } from './BrightDataPanel'
 import { QuotaDialog } from './QuotaDialog'
 import { ResetLinkDialog } from './ResetLinkDialog'
 import { ServicePanel } from './ServicePanel'
+import { SpendPanel } from './SpendPanel'
 
 const DAY = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
 const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' })
@@ -181,6 +182,7 @@ export function AdminPage({ me }: { me: Me }) {
       <Invites />
       <ServicePanel />
       <BrightDataPanel />
+      <SpendPanel />
     </div>
   )
 }

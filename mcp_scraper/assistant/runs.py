@@ -114,7 +114,8 @@ async def execute(assistant: service.Assistant, run_id: str,
         error: Optional[str] = None
         try:
             async with asyncio.timeout(timeout):
-                async for ev in service.answer(assistant, db, chat, run.question, run.model):
+                async for ev in service.answer(assistant, db, chat, run.question, run.model,
+                                               run_id=run.id):
                     if ev.type == "error":
                         error = str(ev.data.get("message") or "échec")
         except TimeoutError:

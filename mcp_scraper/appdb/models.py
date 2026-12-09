@@ -221,7 +221,14 @@ class ToolCallLog(Base):
 
 
 class Usage(Base):
-    """Tokens per model call — the « Votre mois » gauge and quota (lot 10)."""
+    """Tokens and cost per model call: the « Votre mois » gauge and quota (lot 10),
+    and the admin's spend per agent and per run.
+
+    `input_tokens` is every token the model read, cached or not; the two cache
+    counters say how many were read back from the prompt cache and how many were
+    written to it. `agent_id` is who made the call (a consulted specialist, else
+    the chat's agent); `run_id` is the background run the call belongs to.
+    """
 
     __tablename__ = "usage"
     __table_args__ = (Index("ix_usage_user_at", "user_id", "at"),)
@@ -232,7 +239,11 @@ class Usage(Base):
     model: Mapped[str] = mapped_column(String(120))
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    agent_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    run_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     at: Mapped[int] = mapped_column(Integer, default=now)
 
 

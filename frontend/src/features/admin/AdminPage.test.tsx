@@ -54,6 +54,23 @@ function stubAdmin(extra = {}) {
     'DELETE /api/v1/admin/invites/*': () => ({ status: 204 }),
     'GET /api/v1/admin/status': () => ({ body: STATUS }),
     'POST /api/v1/admin/providers/test': () => ({ body: { ok: true, duration_ms: 87 } }),
+    'GET /api/v1/admin/usage': () => ({
+      body: {
+        days: 30,
+        total: {
+          label: 'Total',
+          calls: 0,
+          input_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          output_tokens: 0,
+          cache_rate: 0,
+          cost_usd: 0,
+        },
+        agents: [],
+        runs: [],
+      },
+    }),
     ...extra,
   })
 }

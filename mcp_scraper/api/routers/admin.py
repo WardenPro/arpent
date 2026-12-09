@@ -11,12 +11,12 @@ import os
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ... import budget
-from ...appdb import accounts
+from ...appdb import accounts, spend
 from ...appdb.db import get_db
 from ...appdb.models import Invite, User, now
 from ...assistant import agents
@@ -33,7 +33,10 @@ from ..schemas import (
     ProviderTestIn,
     ProviderTestOut,
     ResetCreated,
+    RunSpend,
     ServiceStatus,
+    SpendLine,
+    SpendReport,
     UserOut,
     UserPatch,
 )
@@ -213,6 +216,28 @@ async def test_provider(body: ProviderTestIn, request: Request, admin: Admin) ->
     except Exception as e:  # noqa: BLE001 — anything else: its type only, never its text
         return ProviderTestOut(ok=False, duration_ms=_ms(started), error=type(e).__name__)
     return ProviderTestOut(ok=True, duration_ms=_ms(started))
+
+
+DAY = 86_400
+
+
+@router.get("/usage", response_model=SpendReport)
+def usage(admin: Admin, db: DB, days: int = Query(30, ge=1, le=366)) -> Any:
+    """What the assistant spent over the last `days`: in total, per agent, and per
+    recent run. The cache rate is the share of input tokens read back from the prompt
+    cache. No question and no person is named: only agents, runs and their cost."""
+    report = spend.report(db, now() - days * DAY)
+    return SpendReport(
+        days=days, total=SpendLine(**_fields(report.total)),
+        agents=[SpendLine(**_fields(s)) for s in report.agents],
+        runs=[RunSpend(**_fields(r.spend), id=r.id, status=r.status, created_at=r.created_at)
+              for r in report.runs])
+
+
+def _fields(s: spend.Spend) -> dict[str, Any]:
+    return {"label": s.label, "calls": s.calls, "input_tokens": s.input_tokens,
+            "cache_read_tokens": s.cache_read_tokens, "cache_write_tokens": s.cache_write_tokens,
+            "output_tokens": s.output_tokens, "cache_rate": s.cache_rate, "cost_usd": s.cost_usd}
 
 
 def _ms(started: float) -> int:

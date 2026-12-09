@@ -327,6 +327,35 @@ class ServiceStatus(BaseModel):
     brightdata_max_usd: Optional[float] = None
 
 
+class SpendLine(BaseModel):
+    """What the assistant spent over a period: in total, for an agent, or for a run."""
+
+    label: str = Field(max_length=120)
+    calls: int
+    input_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    output_tokens: int
+    # Cache reads over every input token the model read (0 to 1).
+    cache_rate: float
+    cost_usd: float
+
+
+class RunSpend(SpendLine):
+    """A background run: the agent it was asked of, and how it ended."""
+
+    id: str = Field(max_length=32)
+    status: str = Field(max_length=10)
+    created_at: int
+
+
+class SpendReport(BaseModel):
+    days: int
+    total: SpendLine
+    agents: list[SpendLine]
+    runs: list[RunSpend]
+
+
 class BrightDataField(BaseModel):
     """One credential as the admin page sees it: never a secret in full."""
 
