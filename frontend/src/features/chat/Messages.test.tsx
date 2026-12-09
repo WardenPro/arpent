@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../api/client'
-import { Messages } from './Messages'
+import { Messages, MessagesSkeleton } from './Messages'
 import type { LiveAnswer } from './useChatStream'
 
 const LIVE: LiveAnswer = {
@@ -117,5 +117,13 @@ describe('Messages', () => {
     expect(imgs).toHaveLength(1)
     expect(imgs[0]?.getAttribute('alt')).toBe('')
     expect(imgs[0]?.getAttribute('src')?.startsWith('/api/v1/img?u=')).toBe(true)
+  })
+
+  it('draws a few bubbles while a stored conversation loads', () => {
+    render(<MessagesSkeleton />)
+    expect(screen.getByRole('status', { name: 'Chargement de la conversation…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
   })
 })

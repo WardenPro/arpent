@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSpend } from '../../api/admin'
 import type { RunSpend, SpendLine } from '../../api/client'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
 // A run costs a few cents: two decimals would show it as zero.
 const USD = new Intl.NumberFormat('fr-FR', {
@@ -19,6 +20,20 @@ const STATUS: Record<string, string> = {
   error: 'échec',
 }
 const HEAD = 'py-1 pr-3 text-left text-xs font-medium text-muted'
+
+/** The period's figures on their way: a summary line, then rows for the agents. */
+function SpendSkeleton() {
+  return (
+    <SkeletonGroup label="Calcul du coût…" className="mt-2">
+      <Skeleton className="h-3.5 w-2/3" />
+      <div className="mt-3 space-y-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-3.5 w-full" />
+        ))}
+      </div>
+    </SkeletonGroup>
+  )
+}
 
 /** The figures every row shows: calls, share of input read from the cache, cost. */
 function Figures({ line }: { line: SpendLine }) {
@@ -103,7 +118,7 @@ export function SpendPanel() {
           </select>
         </div>
       </div>
-      {spend.isPending && <p className="mt-2 text-sm text-muted">Calcul…</p>}
+      {spend.isPending && <SpendSkeleton />}
       {spend.isError && <p className="mt-2 text-sm text-accent-fg">Coût indisponible.</p>}
       {data && data.total.calls === 0 && (
         <p className="mt-2 text-sm text-muted">Aucun appel sur la période.</p>

@@ -1,4 +1,5 @@
 import type { CommunesMap } from '../../api/client'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { formatPpsqm } from '../../lib/format'
 import { legendClasses } from './palette'
 
@@ -50,8 +51,10 @@ export function Legend({ data, loading }: { data?: CommunesMap; loading: boolean
             ))}
           </ul>
         </>
+      ) : loading ? (
+        <LegendSkeleton />
       ) : (
-        <p className="mt-2 text-muted">{loading ? 'Chargement…' : 'Aucune vente dans la zone.'}</p>
+        <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
       )}
       {data?.truncated && (
         <p className="mt-2 text-muted">
@@ -59,5 +62,16 @@ export function Legend({ data, loading }: { data?: CommunesMap; loading: boolean
         </p>
       )}
     </section>
+  )
+}
+
+/** Where the figures will be: the colour bar, then two short lines of text. */
+function LegendSkeleton() {
+  return (
+    <SkeletonGroup label="Chargement de la légende" className="mt-2 space-y-2">
+      <Skeleton className="h-3 w-full bg-linear-to-r from-panel-hover via-line to-panel-hover" />
+      <Skeleton className="h-3 w-1/2" />
+      <Skeleton className="h-3 w-1/3" />
+    </SkeletonGroup>
   )
 }

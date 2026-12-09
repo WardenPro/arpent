@@ -1,8 +1,10 @@
-import { Search } from 'lucide-react'
+import { Search, WifiOff } from 'lucide-react'
 import { lazy, Suspense, useCallback, useState, type FormEvent } from 'react'
 import { ApiError } from '../../api/client'
 import { parseQuery } from '../../api/listings'
 import { fetchPlace, useCommunes, type Bbox, type MapKind } from '../../api/map'
+import { MapSkeleton } from '../../components/MapSkeleton'
+import { useOnline } from '../../lib/useOnline'
 import type { Base } from './CommuneMap'
 import { CommunePanel } from './CommunePanel'
 import { Legend } from './Legend'
@@ -90,6 +92,9 @@ export function MapPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [text, setText] = useState('')
   const communes = useCommunes(bbox, kind)
+  const online = useOnline()
+  // Pending covers the first box, before the map has moved, and a query paused while offline.
+  const loading = communes.isPending || communes.isFetching
   const search = useMapSearch(setFocus)
   const onMove = useCallback((b: Bbox) => setBbox(b), [])
   const commune = communes.data?.communes.find((c) => c.code_commune === selected)
@@ -102,7 +107,7 @@ export function MapPage() {
   return (
     <div className="relative h-full min-h-[480px]">
       <h1 className="sr-only">Carte</h1>
-      <Suspense fallback={<div className="h-full animate-pulse bg-panel" />}>
+      <Suspense fallback={<MapSkeleton />}>
         <CommuneMap
           data={communes.data}
           base={base}
@@ -135,6 +140,13 @@ export function MapPage() {
           {search.status && (
             <span className="rounded-md bg-bg/95 px-2 py-1 shadow">{search.status}</span>
           )}
+          {/* The prices already drawn stay; nothing new arrives until the link returns. */}
+          {!online && (
+            <span className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-bg/95 px-2 py-1 text-muted shadow first:ml-0">
+              <WifiOff size={14} aria-hidden="true" />
+              Hors connexion : la carte ne se met plus à jour
+            </span>
+          )}
         </p>
       </div>
       <div className="absolute bottom-8 left-3 z-10 max-w-[calc(100%-4.5rem)]">
@@ -143,7 +155,7 @@ export function MapPage() {
             Données de prix indisponibles.
           </p>
         ) : (
-          <Legend data={communes.data} loading={communes.isFetching} />
+          <Legend data={communes.data} loading={loading} />
         )}
       </div>
       {commune && (

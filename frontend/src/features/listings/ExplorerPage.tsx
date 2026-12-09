@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useSearchParams } from 'react-router'
 import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
 import { parseQuery, useListingsSearch } from '../../api/listings'
+import { MapSkeleton } from '../../components/MapSkeleton'
 import { formatPpsqm } from '../../lib/format'
 import {
   applyParsed,
@@ -158,7 +159,7 @@ function Results({ search, listings, view, onClear }: ResultsProps) {
   }
   if (view === 'map') {
     return (
-      <Suspense fallback={<div className="h-[480px] animate-pulse rounded-xl bg-panel" />}>
+      <Suspense fallback={<MapSkeleton className="h-[480px] rounded-xl" />}>
         <div className="h-[70vh]">
           <ResultsMap listings={listings} />
         </div>

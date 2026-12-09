@@ -10,6 +10,7 @@ import {
 } from '../../api/schedules'
 import type { Agent, Schedule, ScheduleInput } from '../../api/client'
 import { Modal } from '../../components/Modal'
+import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { ScheduleForm, type ScheduleDraft } from './ScheduleForm'
 import { RUN_STATUS, costOf, rhythmOf, whenOf } from './schedule-format'
 
@@ -29,7 +30,12 @@ function Answers({ schedule }: { schedule: Schedule }) {
         Les réponses ne se chargent pas.
       </p>
     )
-  if (!answers.data) return <p className="text-sm text-muted">Chargement…</p>
+  if (!answers.data)
+    return (
+      <SkeletonGroup label="Chargement des réponses…" className="border-t border-line pt-2">
+        <SkeletonText lines={2} />
+      </SkeletonGroup>
+    )
   if (answers.data.length === 0) return <p className="text-sm text-muted">Pas encore de réponse.</p>
   return (
     <ul
@@ -128,6 +134,25 @@ function ScheduleCard({ schedule: s }: { schedule: Schedule }) {
   )
 }
 
+/** A schedule card on its way: the agent, the question, the rhythm and the next pass, then the buttons. */
+function ScheduleCardSkeleton() {
+  return (
+    <li
+      aria-hidden
+      className="flex animate-pulse flex-col gap-2 rounded-xl border border-line bg-panel p-4"
+    >
+      <Skeleton className="h-4 w-2/5" />
+      <Skeleton className="h-3.5 w-4/5" />
+      <Skeleton className="mt-1 h-3.5 w-1/2" />
+      <Skeleton className="h-3.5 w-2/3" />
+      <div className="mt-auto flex flex-wrap gap-2 pt-1">
+        <Skeleton className="h-7 w-28" />
+        <Skeleton className="h-7 w-36" />
+      </div>
+    </li>
+  )
+}
+
 function CreateDialog({ agents, onClose }: { agents: Agent[]; onClose: () => void }) {
   const create = useCreateSchedule()
   return (
@@ -175,10 +200,10 @@ export function SchedulesSection({ agents }: { agents: Agent[] }) {
       {schedules.isSuccess && list.length === 0 && (
         <p className="mt-3 text-sm text-muted">Aucune planification.</p>
       )}
-      <ul className="mt-3 grid gap-3 lg:grid-cols-2">
-        {list.map((s) => (
-          <ScheduleCard key={s.id} schedule={s} />
-        ))}
+      <ul className="mt-3 grid gap-3 lg:grid-cols-2" aria-busy={schedules.isPending}>
+        {schedules.isPending
+          ? Array.from({ length: 2 }, (_, i) => <ScheduleCardSkeleton key={i} />)
+          : list.map((s) => <ScheduleCard key={s.id} schedule={s} />)}
       </ul>
       {creating && <CreateDialog agents={agents} onClose={() => setCreating(false)} />}
     </section>

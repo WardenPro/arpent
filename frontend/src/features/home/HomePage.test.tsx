@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import { makeAgent, ME, renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, makeAgent, ME, renderPage, sent, stubApi } from '../../test/utils'
 import { HomePage } from './HomePage'
 
 const CHAT = {
@@ -57,6 +57,32 @@ describe('HomePage', () => {
       'href',
       `/chat?agent=${'a1'.padEnd(32, '0')}`,
     )
+  })
+
+  it('draws a placeholder in each card while its list loads', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/chats': hold.reply([CHAT]),
+      'GET /api/v1/me/searches': hold.reply([]),
+      'GET /api/v1/notifications': hold.reply({ unread: 0, items: [] }),
+      'GET /api/v1/agents': hold.reply([]),
+    })
+    renderPage(<HomePage me={ME} />)
+    for (const name of [
+      'Chargement des conversations…',
+      'Chargement des recherches…',
+      'Chargement des nouveautés…',
+      'Chargement des agents…',
+    ]) {
+      expect(screen.getByRole('status', { name })).toHaveAttribute('aria-busy', 'true')
+    }
+    expect(screen.queryByText('Aucune conversation pour l’instant.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Sauvegardez une recherche/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Rien de neuf sur vos recherches.')).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByRole('link', { name: /Budget à Nancy/ })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: /^Chargement/ })).not.toBeInTheDocument()
   })
 
   it('starts a conversation from the question box', async () => {
