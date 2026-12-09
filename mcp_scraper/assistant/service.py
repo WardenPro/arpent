@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from .. import brd_secrets
 from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usage, User, now
-from . import agents, attachments, config as cfg, council, loop, mcp_bridge, memory
+from . import agents, attachments, compact, config as cfg, council, loop, mcp_bridge, memory
 from .providers import Message, Provider, ToolCall, make
 
 log = logging.getLogger(__name__)
@@ -60,7 +60,8 @@ class Assistant:
         return f"{name}/{model}", self.provider_for(spec, model), ms
 
 
-def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None) -> Message:
+def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
+               brief: bool = False) -> Message:
     calls = [ToolCall(c["id"], c["name"], c.get("arguments") or {})
              for c in json.loads(row.tool_calls or "[]")]
     content = row.content
@@ -69,7 +70,7 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None) -> 
         # said to be gone rather than replayed from an old copy.
         refs = json.loads(row.meta).get("documents", [])
         content = attachments.with_documents(
-            content, [attachments.frame((docs or {}).get(r["id"]), r) for r in refs])
+            content, [attachments.frame((docs or {}).get(r["id"]), r, brief) for r in refs])
     return Message(row.role, content, calls, row.tool_call_id)  # type: ignore[arg-type]
 
 
@@ -103,7 +104,11 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id)
                       .order_by(ChatMessage.id.desc()).limit(HISTORY_LIMIT)).all()
     docs = joined_documents(db, chat) if docs is None else docs
-    msgs = [to_message(r, docs) for r in reversed(rows)]
+    rows = list(reversed(rows))
+    # A document joined to an earlier message was read then: only its
+    # reference is replayed, not its first part again (`attachments.frame`).
+    last_user = max((i for i, r in enumerate(rows) if r.role == "user"), default=-1)
+    msgs = [to_message(r, docs, brief=i < last_user) for i, r in enumerate(rows)]
     # Never start on an orphan tool result: providers reject it.
     while msgs and msgs[0].role != "user":
         msgs.pop(0)
@@ -158,11 +163,23 @@ class Recorder:
         elif ev.type == "ui_block":
             self.meta["blocks"].append(d)
         elif ev.type == "usage":
-            cost = (d["input_tokens"] * self.model.cost_in
-                    + d["output_tokens"] * self.model.cost_out) / 1e6
+            cost = usage_cost(self.model, d)
             self.db.add(Usage(user_id=self.chat.user_id, chat_id=self.chat.id, model=self.model_id,
                               input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
                               cost_usd=cost))
+
+
+# Anthropic's prompt-cache prices, as multiples of the input price.
+CACHE_READ_RATE = 0.1
+CACHE_WRITE_RATE = 1.25
+
+
+def usage_cost(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
+    """Dollars for one model call; cached input at its own (lower) rate."""
+    read, write = int(d.get("cache_read", 0)), int(d.get("cache_write", 0))
+    fresh = int(d["input_tokens"]) - read - write
+    return ((fresh + read * CACHE_READ_RATE + write * CACHE_WRITE_RATE) * model.cost_in
+            + int(d["output_tokens"]) * model.cost_out) / 1e6
 
 
 def _agent_model(assistant: Assistant, agent: Optional[Agent]) -> Optional[str]:
@@ -216,14 +233,14 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     # Paid live search for admins only (lot 14), when BrightData is set up;
     # an agent narrows the rest to its own tools.
     policy = agents.policy(agent, paid_allowed(db, chat))
-    msgs = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
-                   remembered)
+    msgs, shelf = compact.compact(history(
+        db, chat, agent, docs, policy.allow_paid and _offers_search(policy), remembered))
     saved = len(msgs)
     pending: dict[str, Any] = {}
     async with assistant.tools(policy) as box:
         turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
                          documents=attachments.Library(library) if library else None,
-                         consult=_council(assistant, provider, spec, agent))
+                         consult=_council(assistant, provider, spec, agent), shelf=shelf)
         async for ev in loop.run(turn, msgs):
             rec.event(ev, pending)
             if ev.type in ("tool_end", "done", "error"):

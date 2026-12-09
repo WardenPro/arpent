@@ -161,7 +161,11 @@ async def test_anthropic_stream(monkeypatch):
     assert str(req.url) == "https://api.anthropic.com/v1/messages"
     assert req.headers["x-api-key"] == "sk-ant" and req.headers["anthropic-version"]
     sent = json.loads(req.content)
-    assert sent["system"] == "Tu es un assistant."
+    # Two cache breakpoints: the system prompt (tools included) and the last message.
+    assert sent["system"] == [{"type": "text", "text": "Tu es un assistant.",
+                               "cache_control": {"type": "ephemeral"}}]
+    assert sent["messages"][2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in sent["messages"][2]["content"][0]
     assert [m["role"] for m in sent["messages"]] == ["user", "assistant", "user"]
     # Both tool results share one user turn.
     assert [b["tool_use_id"] for b in sent["messages"][2]["content"]] == ["c1", "c2"]
@@ -199,3 +203,27 @@ def test_factory_and_sse_parser():
 
     import asyncio
     assert asyncio.run(run()) == ["a\nb", "c"]
+
+
+async def test_anthropic_cache_usage_counts_every_token_read(monkeypatch):
+    monkeypatch.setenv("TEST_ANT", "sk-ant")
+    body = sse(
+        {"type": "message_start", "message": {"usage": {
+            "input_tokens": 50, "cache_read_input_tokens": 9000,
+            "cache_creation_input_tokens": 1000}}},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}},
+        done=False,
+    )
+    p = anthropic.AnthropicProvider(spec("anthropic", "TEST_ANT"), "claude-x", transport(body))
+    events = await collect(p, [Message("user", "Bonjour")])
+    assert Usage(10050, 7, cache_read=9000, cache_write=1000) in events
+
+
+def test_mark_cache_turns_a_plain_message_into_a_block():
+    out = anthropic.mark_cache([{"role": "user", "content": "Bonjour"}])
+    assert out == [{"role": "user", "content": [
+        {"type": "text", "text": "Bonjour", "cache_control": {"type": "ephemeral"}}]}]
+    assert anthropic.mark_cache([]) == []
+    # An empty assistant message gets no breakpoint (the API refuses an empty block).
+    assert anthropic.mark_cache([{"role": "assistant", "content": []}]) == [
+        {"role": "assistant", "content": []}]

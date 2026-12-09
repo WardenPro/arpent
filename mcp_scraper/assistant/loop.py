@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .. import playbook
-from . import attachments, mcp_bridge, ui_tools
+from . import attachments, compact, mcp_bridge, ui_tools
 from .mcp_bridge import ToolBox
 from .providers.base import (
     Done,
@@ -80,6 +80,8 @@ class Turn:
     # The general agent's sub-agents (`council.py`): its tool and the handler
     # that answers it, with the sub-agents' own events (their usage).
     consult: Optional[tuple[ToolSpec, Consult]] = None
+    # Long results of earlier turns, taken out of the context (`compact.py`).
+    shelf: Optional[compact.Shelf] = None
 
 
 Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list["LoopEvent"]]]]
@@ -104,6 +106,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     """Stream one answer; `history` grows with what the model and tools said."""
     tools = [*(await turn.toolbox.tools() if turn.toolbox else []), *ui_tools.UI_TOOLS,
              *(turn.documents.tools if turn.documents else []),
+             *(turn.shelf.tools if turn.shelf and turn.shelf.results else []),
              *([turn.consult[0]] if turn.consult else [])]
     for _ in range(turn.max_calls):
         reply = Message("assistant")
@@ -133,7 +136,9 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
             reply.tool_calls.append(ev)
         elif isinstance(ev, Usage):
             yield LoopEvent("usage", {"input_tokens": ev.input_tokens,
-                                      "output_tokens": ev.output_tokens})
+                                      "output_tokens": ev.output_tokens,
+                                      "cache_read": ev.cache_read,
+                                      "cache_write": ev.cache_write})
         elif isinstance(ev, Done):
             break
 
@@ -149,6 +154,9 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message]) -> AsyncIter
         failed = block is None
     elif call.name in attachments.NAMES and turn.documents:
         text, ok = turn.documents.handle(call.name, call.arguments)
+        failed = not ok
+    elif call.name in compact.NAMES and turn.shelf:
+        text, ok = turn.shelf.handle(call.name, call.arguments)
         failed = not ok
     elif turn.consult and call.name == turn.consult[0].name:
         text, sub_events = await turn.consult[1](call.arguments)
