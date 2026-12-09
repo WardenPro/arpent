@@ -49,7 +49,7 @@ jobs:
       TARGET: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
       DIR: ${{ vars.DEPLOY_DIR }}
       URL: ${{ vars.PUBLIC_URL }}
-      IMAGE: ghcr.io/${{ github.repository_owner }}/lbc-mcp:${{ inputs.tag }}
+      IMAGE: ghcr.io/wardenpro/lbc-mcp:${{ inputs.tag }}
     steps:
       - name: Configured?
         id: configured

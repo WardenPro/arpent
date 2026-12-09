@@ -75,6 +75,78 @@ Les tests utilisent des données locales et des substituts DuckDB ; aucun compte
 BrightData ni navigateur lancé n'est nécessaire. Les commandes de scraping
 réelles nécessitent des accès et peuvent être facturées.
 
+## Image Docker et exécution des agents
+
+### Le paquet
+
+Une seule image, `ghcr.io/wardenpro/lbc-mcp`, construite par
+`deploy/Dockerfile` (SPA compilée dans la roue, pas de Node en production) et
+publiée par `release.yml` à chaque tag `v*` : scan trivy avant tout push, SBOM
+et provenance attachés, puis staging et production via `deploy.yml`. Le nom
+d'image est écrit en minuscules : GHCR refuse `WardenPro`.
+
+```bash
+git tag v0.1.1 && git push origin v0.1.1   # publie :v0.1.1 et :latest
+docker compose -f deploy/compose.yml up -d # tire l'image, ou la construit
+```
+
+La même image fait tourner trois processus, choisis par la commande :
+
+| Service  | Commande         | Rôle                                         | Réplicable |
+|----------|------------------|----------------------------------------------|------------|
+| `api`    | `lbc-api`        | site, API, boucle des agents (SSE)           | oui, sans état hors base |
+| `mcp`    | `lbc-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
+| `worker` | `lbc-worker`     | alertes, sauvegardes                         | un seul (tâches planifiées) |
+
+### Où tournent les agents aujourd'hui
+
+```
+navigateur ──SSE──▶ api : loop.run_turn ──HTTP MCP──▶ mcp : outils ──▶ BrightData / open data
+                      │       │
+                      │       └──▶ fournisseur LLM (providers.yaml : Anthropic, OpenRouter, Ollama…)
+                      └── agent général : council.consult_agents
+                              └─ 1 à 3 spécialistes en asyncio.gather, même processus
+```
+
+- Un **agent** est une ligne de la table `agents` : instructions, modèle,
+  liste d'outils. Ce n'est pas un processus : c'est une configuration
+  appliquée à la boucle (`assistant/loop.py`).
+- La **liste d'outils est un plafond appliqué côté serveur**
+  (`mcp_bridge.ToolPolicy`), jamais une consigne dans le prompt. Les outils
+  payants exigent un opt-in que le modèle ne peut pas s'accorder.
+- L'**agent général** n'a qu'un outil, `consult_agents`, qui lance les
+  spécialistes en sous-boucles bornées (`SUB_MAX_CALLS`, `TIMEOUT_S`, jamais
+  d'outil payant).
+
+Ce modèle convient tant qu'un tour tient dans une requête HTTP (≤ 4 min) :
+l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
+
+### Ce qui change quand ça ne tient plus
+
+1. **Tâches longues ou planifiées** (veille quotidienne d'un agent, dossier
+   complet sur 20 annonces) : ne pas les garder dans la requête. Les écrire
+   dans une table `agent_runs` (état, entrée, sortie, coût) et les faire
+   consommer par `lbc-worker` avec `SELECT … FOR UPDATE SKIP LOCKED` sur
+   Postgres. Pas de Redis ni de broker à ajouter : la base est déjà là, et le
+   navigateur suit le run par son id (SSE ou polling).
+2. **Plusieurs workers** : une fois la file en place, `worker` devient
+   réplicable pour les runs ; les tâches planifiées (alertes, sauvegarde)
+   prennent un verrou consultatif Postgres pour ne s'exécuter qu'une fois.
+3. **MCP** : il porte le coût réel (navigateur, BrightData). Le garder comme
+   service à part, avec ses limites mémoire/CPU, et le multiplier avant l'API.
+   Attention : le plafond BrightData (`budget.py`) est compté par processus.
+   Avant un second réplica `mcp`, le déplacer en base, sinon chaque réplica
+   dépense le plafond `BRD_MAX_USD_PER_DAY` complet.
+4. **LLM locaux** : `--profile ollama` sur la même machine suffit pour
+   tester ; en production, Ollama/vLLM sur un hôte GPU séparé, référencé dans
+   `providers.yaml` par son `baseURL`. Le site ne change pas.
+5. **Isolation** : un agent n'exécute jamais de code. S'il le fallait un jour
+   (analyse de fichiers joints), ce serait dans un conteneur éphémère sans
+   réseau, lancé par le worker — pas dans `api`.
+
+Ordre conseillé : (1) avec Postgres obligatoire pour les runs, puis (2) ; le
+reste seulement sur mesure de charge.
+
 ## Découpage conseillé pour Docker ou des services séparés
 
 1. Construire une image **MCP/indexeur** avec le navigateur seulement si le

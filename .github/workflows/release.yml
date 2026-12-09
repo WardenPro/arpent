@@ -19,7 +19,9 @@ jobs:
       contents: write   # the SBOM is attached to the GitHub release
       packages: write
     env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/lbc-mcp
+      # Written lowercase: a registry refuses "WardenPro", and
+      # github.repository_owner keeps its case (v0.1.0 failed on it).
+      IMAGE: ghcr.io/wardenpro/lbc-mcp
       # This job can write packages and releases: no third-party action runs
       # in it. Its tools are images pinned by digest: a tag, an action's
       # included, can be re-pointed under us; a digest cannot.
