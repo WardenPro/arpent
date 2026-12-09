@@ -43,7 +43,7 @@ export function ListingPage() {
   }
   const deal = listing.kind === 'for_sale' ? opportunity(listing.market?.decote_pct) : null
   return (
-    <article className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-8">
+    <article className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-14 pb-6 sm:px-8 md:pt-6">
       <BackLink />
       <Gallery listing={listing} />
       <header className="flex flex-wrap items-start justify-between gap-4">

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { holdReplies, ME, sent, stubApi } from './test/utils'
 
@@ -64,6 +64,38 @@ describe('App', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Replier la barre latérale' }))
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Déplier la barre latérale' }))
+    expect(screen.getByRole('navigation')).toBeInTheDocument()
+  })
+
+  describe('on a phone', () => {
+    afterEach(() => vi.unstubAllGlobals())
+    const phone = () =>
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+
+    it('starts folded and folds again once a link of the drawer is followed', async () => {
+      phone()
+      stubApi()
+      renderAt('/')
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Déplier la barre latérale' }),
+      )
+      await userEvent.click(screen.getByRole('link', { name: 'Documents' }))
+      expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
+      expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Déplier la barre latérale' })).toBeInTheDocument()
+    })
+  })
+
+  it('keeps the rail open on a wide screen when one of its links is followed', async () => {
+    stubApi()
+    renderAt('/')
+    await userEvent.click(await screen.findByRole('link', { name: 'Documents' }))
+    expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
     expect(screen.getByRole('navigation')).toBeInTheDocument()
   })
 

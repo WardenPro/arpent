@@ -75,6 +75,13 @@ describe('Sidebar', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
+  it('folds when the backdrop beside the open drawer is tapped (phone)', async () => {
+    stubApi()
+    const { onToggle } = renderSidebar()
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer le menu' }))
+    expect(onToggle).toHaveBeenCalledOnce()
+  })
+
   it('draws a folded rail', async () => {
     stubApi()
     const { onToggle } = renderSidebar({ collapsed: true })

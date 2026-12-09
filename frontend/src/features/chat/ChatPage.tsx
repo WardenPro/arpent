@@ -190,7 +190,8 @@ function Conversation({
   }
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
+      {/* pl-12: room for the rail's floating button on a phone. */}
+      <header className="flex items-center justify-between border-b border-line py-2.5 pr-4 pl-12 md:pl-4">
         <div className="flex min-w-0 items-center gap-2">
           {agent && <AgentAvatar agent={agent} size="sm" />}
           {loading ? (

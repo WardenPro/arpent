@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router'
+import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { useMe } from './api/account'
 import type { Me } from './api/client'
 import { Skeleton, SkeletonGroup } from './components/Skeleton'
@@ -88,6 +88,13 @@ function ShellSkeleton() {
 function Shell({ me }: { me: Me }) {
   // On a phone the rail would take two thirds of the screen: start folded.
   const [collapsed, setCollapsed] = useState(() => narrowScreen())
+  // There the open rail covers the page: following one of its links folds it.
+  const location = useLocation()
+  const [seen, setSeen] = useState(location.key)
+  if (seen !== location.key) {
+    setSeen(location.key)
+    if (narrowScreen()) setCollapsed(true)
+  }
   return (
     <div className="flex h-full">
       <Sidebar me={me} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
