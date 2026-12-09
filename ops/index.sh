@@ -12,10 +12,12 @@
 #
 # Chain (BACKEND=auto, the default): Web Unlocker first, then the residential
 # proxy, then the local browser. Each tier is asked only when the one before
-# missed. A miss is an error, a timeout (LBC_UNLOCKER_TIMEOUT, 150 s), a block
-# page, or an empty page where ads were expected. A page leboncoin reports as
-# zero results is an answer and is not retried elsewhere. Pages that no tier
-# could serve are counted in the report, not hidden.
+# missed. A miss is an error, a timeout (LBC_UNLOCKER_TIMEOUT, 150 s on the
+# search page), a block page, or an empty page inside the count leboncoin
+# announced. The unlocker's JSON route falls back to its HTML page before the
+# proxy is asked. A page leboncoin reports as zero results is an answer and is
+# not retried elsewhere. Pages that no tier could serve are counted in the
+# report, not hidden.
 #
 # The unlocker leads because it is the cheapest page that lands: a flat $0.0015,
 # against 410 KB × $8.40/GB = $0.0033 on the residential proxy, whose exits

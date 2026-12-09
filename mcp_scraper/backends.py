@@ -14,9 +14,9 @@ LLM (and humans) can tell which one a request means:
                 tier of "auto".
   - "auto"      unlocker, then proxy, then browser. Each tier is asked only
                 when the one before missed: an error, a timeout, a block page,
-                or an empty page where ads were expected. A page that
-                leboncoin reports as zero results is an answer, not a miss.
-                The rule is `_is_hit` in adapters/leboncoin.py.
+                or an empty page inside the count leboncoin announced. A page
+                that leboncoin reports as zero results is an answer, not a
+                miss. The rule is `_is_hit` in adapters/leboncoin.py.
 
 `"brd"` is kept as a legacy alias for "unlocker" so old callers/configs do
 not break, but new requests should say "unlocker" (web) or "proxy" (resi).

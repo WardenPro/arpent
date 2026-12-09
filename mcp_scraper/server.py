@@ -421,8 +421,9 @@ async def search(
                        residential proxy (often DataDome-blocked), then the
                        local browser. The next tier is tried only on a miss
                        of the one before: an error, a timeout, a block page,
-                       or an empty page. A page leboncoin reports as zero
-                       results is an answer, not a miss.
+                       or an empty page inside the count leboncoin announced.
+                       A page leboncoin reports as zero results is an answer,
+                       not a miss.
                        Recommended for resilience.
             "proxy"    force the BrightData residential rotating proxy
                        ($/GB, ~1.5s/page, no server-side captcha solve).

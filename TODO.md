@@ -49,15 +49,24 @@ de page vide : proxy résidentiel, puis navigateur local.** Fait dans la PR
       sur l'unlocker. `get_detail` (fiche seule) suit la même chaîne : il lui
       manquait le proxy.
 - [x] **Un raté de l'unlocker est défini et testé** (`_is_hit`) : une exception
-      ou un délai de 150 s, une page de blocage (pas de données de recherche),
-      une page vide là où des annonces sont attendues. Une vraie page « 0
-      résultat » (`total` explicite à zéro) n'est pas un raté : ni proxy ni
-      navigateur ne sont appelés pour une réponse vide que leboncoin affirme.
+      ou un délai de 150 s sur la page de recherche, une page de blocage (pas de
+      données de recherche), une page vide située dans le total que leboncoin
+      annonce, page 1 comprise. Une vraie page « 0 résultat » (`total` explicite
+      à zéro), ou une page qui commence après la fin du total, n'est pas un
+      raté : ni proxy ni navigateur ne sont appelés pour une réponse vide que
+      leboncoin affirme.
+- [x] **La route JSON de l'unlocker retombe sur sa page HTML** avant le proxy,
+      sur une erreur ou une réponse vide, et n'est plus demandée pour le reste de
+      la recherche une fois en échec. Les délais de l'API et de la fiche restent
+      ceux de `main` : brd rejoue huit fois un timeout POST, donc 150 s y feraient
+      une attente de vingt minutes.
 - [x] **Corrigé au passage** : (a) `BudgetExceeded` était avalé par la chaîne,
       et la passe continuait sur le navigateur gratuit au lieu de s'arrêter au
-      plafond ; (b) une page 1 de sonde sans total était lue comme une tranche
-      vide, et le rapport disait `complete` ; (c) une réponse non JSON de l'API
-      unlocker ne déclenchait aucun repli ; (d) le `total: 0` était perdu.
+      plafond. **Changement visible** : `search` en `auto` lève désormais
+      `BudgetExceeded` au plafond, au lieu de repasser sur le navigateur gratuit ;
+      (b) une page 1 de sonde sans total était lue comme une tranche vide, et le
+      rapport disait `complete` ; (c) une réponse non JSON de l'API unlocker ne
+      déclenchait aucun repli ; (d) le `total: 0` était perdu.
 - [x] **Mesure** : le rapport de l'indexeur donne `pages_by_backend` (unlocker,
       proxy, navigateur, échec), et chaque page journalise le backend qui l'a
       servie.
