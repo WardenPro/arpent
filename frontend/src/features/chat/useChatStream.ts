@@ -18,6 +18,8 @@ export interface LiveAnswer {
   baseline: number
   /** The stream ended: the refetch that follows carries the stored answer. */
   finished: boolean
+  /** When it was sent, in epoch seconds: the thinking time counts from there. */
+  started: number
   text: string
   tools: LiveTool[]
   blocks: ListingsBlock[]
@@ -29,6 +31,7 @@ const EMPTY = (question: string, documents: DocumentRef[], baseline: number): Li
   documents,
   baseline,
   finished: false,
+  started: Date.now() / 1000,
   text: '',
   tools: [],
   blocks: [],

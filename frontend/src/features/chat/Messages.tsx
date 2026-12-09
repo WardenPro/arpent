@@ -2,19 +2,22 @@ import { FileText } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock } from '../../api/chats'
-import type { ChatMessage, DocumentRef } from '../../api/client'
+import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
 import { ListingsBlockView } from './ListingsBlockView'
+import { Thinking } from './Thinking'
 import { ToolsDisclosure } from './ToolsDisclosure'
 import type { LiveAnswer } from './useChatStream'
 
 interface Props {
   messages: ChatMessage[]
   live: LiveAnswer | null
+  /** An answer written while nobody followed its stream (the page was left). */
+  pending?: PendingAnswer | null
   onOpenRight: (block: ListingsBlock) => void
 }
 
 /** The conversation: stored messages, then the answer being streamed. */
-export function Messages({ messages, live, onOpenRight }: Props) {
+export function Messages({ messages, live, pending, onOpenRight }: Props) {
   // The question is stored first, the answer only as the stream ends. A fetch
   // mid-stream may bring the question alone: the live answer stays until the
   // stream has finished and the refetch holds more than the question. Only a
@@ -45,9 +48,18 @@ export function Messages({ messages, live, onOpenRight }: Props) {
             blocks={live.blocks}
             onOpenRight={onOpenRight}
             pending={!live.error}
+            since={live.started}
             error={live.error}
           />
         </>
+      )}
+      {!live && pending && (
+        <li className="flex flex-col gap-3" aria-busy="true">
+          <Thinking
+            since={pending.started_at ?? pending.created_at}
+            queued={pending.status === 'queued'}
+          />
+        </li>
       )}
     </ol>
   )
@@ -79,10 +91,11 @@ interface AnswerProps {
   blocks: ListingsBlock[]
   onOpenRight: (block: ListingsBlock) => void
   pending?: boolean
+  since?: number
   error?: string | null
 }
 
-function Answer({ text, tools, blocks, onOpenRight, pending, error }: AnswerProps) {
+function Answer({ text, tools, blocks, onOpenRight, pending, since, error }: AnswerProps) {
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
       <ToolsDisclosure tools={tools} />
@@ -93,9 +106,7 @@ function Answer({ text, tools, blocks, onOpenRight, pending, error }: AnswerProp
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
         </div>
       )}
-      {pending && !text && tools.length === 0 && (
-        <p className="text-sm text-muted">L’assistant réfléchit…</p>
-      )}
+      {pending && !text && <Thinking since={since} />}
       {blocks
         .filter((b) => b.type === 'listings')
         .map((b, i) => (

@@ -430,7 +430,7 @@ export interface paths {
     put?: never
     /**
      * Post Message
-     * @description Envoie un message ; la réponse arrive en flux SSE.
+     * @description Envoie un message ; la réponse arrive en flux SSE, et continue si on part.
      */
     post: operations['post_message_api_v1_chats__chat_id__messages_post']
     delete?: never
@@ -1151,6 +1151,7 @@ export interface components {
       chat: components['schemas']['ChatOut']
       /** Messages */
       messages: components['schemas']['ChatMessageOut'][]
+      pending?: components['schemas']['PendingOut'] | null
     }
     /** ChatIn */
     ChatIn: {
@@ -1195,6 +1196,11 @@ export interface components {
       id: string
       /** Model */
       model?: string | null
+      /**
+       * Pending
+       * @default false
+       */
+      pending: boolean
       /** Title */
       title: string
       /** Updated At */
@@ -1689,6 +1695,18 @@ export interface components {
       expires_at: number
       /** Id */
       id: string
+    }
+    /**
+     * PendingOut
+     * @description The answer being written while nobody watches the stream.
+     */
+    PendingOut: {
+      /** Created At */
+      created_at: number
+      /** Started At */
+      started_at?: number | null
+      /** Status */
+      status: string
     }
     /** Place */
     Place: {
@@ -3620,6 +3638,15 @@ export interface operations {
       }
       /** @description Not Found */
       404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Conflict */
+      409: {
         headers: {
           [name: string]: unknown
         }

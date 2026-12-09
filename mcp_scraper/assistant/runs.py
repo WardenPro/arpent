@@ -86,7 +86,7 @@ def sweep(db: Session, at: Optional[int] = None) -> int:
     return int(done.rowcount or 0)  # type: ignore[attr-defined]
 
 
-def _finish(db: Session, run: AgentRun, error: Optional[str]) -> None:
+def finish(db: Session, run: AgentRun, error: Optional[str]) -> None:
     run.status = "error" if error else "done"
     run.error = error[:300] if error else None
     run.finished_at = now()
@@ -103,13 +103,13 @@ async def execute(assistant: service.Assistant, run_id: str,
         chat = db.get(Chat, run.chat_id) if run.chat_id else None
         user = db.get(User, run.user_id)
         if chat is None or user is None or user.disabled:
-            _finish(db, run, "conversation ou compte supprimé")
+            finish(db, run, "conversation ou compte supprimé")
             return run.status
         # Checked when the run starts, like a chat turn: a queue that waited
         # past the end of the month's quota does not spend beyond it.
         month = quota.month(db, user)
         if month.exhausted:
-            _finish(db, run, quota.refusal(month))
+            finish(db, run, quota.refusal(month))
             return run.status
         error: Optional[str] = None
         try:
@@ -126,5 +126,5 @@ async def execute(assistant: service.Assistant, run_id: str,
             error = f"échec : {type(e).__name__}"
         db.rollback()  # whatever the turn left half-written; its saved rows are committed
         run = db.get(AgentRun, run_id) or run
-        _finish(db, run, error)
+        finish(db, run, error)
         return run.status

@@ -10,6 +10,7 @@ const LIVE: LiveAnswer = {
   documents: [],
   baseline: 0,
   finished: true,
+  started: 0,
   text: 'Votre budget',
   tools: [],
   blocks: [],

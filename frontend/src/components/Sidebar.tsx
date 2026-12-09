@@ -160,6 +160,14 @@ function RecentChats() {
                   `block truncate rounded-md px-2 py-1 text-sm hover:bg-panel-hover ${isActive ? 'bg-panel-hover' : ''}`
                 }
               >
+                {c.pending && (
+                  <span
+                    role="img"
+                    aria-label="Réponse en cours"
+                    title="Réponse en cours"
+                    className="mr-1.5 inline-block size-2 animate-pulse rounded-full bg-accent align-middle"
+                  />
+                )}
                 {c.title}
               </NavLink>
             </li>

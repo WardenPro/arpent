@@ -580,6 +580,16 @@
             },
             "title": "Messages",
             "type": "array"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -692,6 +702,11 @@
               }
             ],
             "title": "Model"
+          },
+          "pending": {
+            "default": false,
+            "title": "Pending",
+            "type": "boolean"
           },
           "title": {
             "title": "Title",
@@ -2276,6 +2291,36 @@
           "expires_at"
         ],
         "title": "PendingInvite",
+        "type": "object"
+      },
+      "PendingOut": {
+        "description": "The answer being written while nobody watches the stream.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "created_at"
+        ],
+        "title": "PendingOut",
         "type": "object"
       },
       "Place": {
@@ -5083,7 +5128,7 @@
     },
     "/api/v1/chats/{chat_id}/messages": {
       "post": {
-        "description": "Envoie un message ; la réponse arrive en flux SSE.",
+        "description": "Envoie un message ; la réponse arrive en flux SSE, et continue si on part.",
         "operationId": "post_message_api_v1_chats__chat_id__messages_post",
         "parameters": [
           {
@@ -5147,6 +5192,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
