@@ -31,6 +31,17 @@ FINAL_READ_ONLY = {"id": "gen-2", "object": "chat.completion.chunk", "choices": 
     "prompt_tokens_details": {"cached_tokens": 10318}, "total_tokens": 10344}}
 
 
+# A call made with the account's own provider key (BYOK): `cost` covers what OpenRouter
+# bills, and the upstream provider's part is reported in `cost_details`.
+BYOK_WITH_UPSTREAM = {"id": "gen-3", "object": "chat.completion.chunk", "choices": [], "usage": {
+    "completion_tokens": 2, "prompt_tokens": 194, "is_byok": True,
+    "cost": 0.25, "cost_details": {"upstream_inference_cost": 0.5},
+    "prompt_tokens_details": {"cached_tokens": 0}, "total_tokens": 196}}
+BYOK_WITHOUT_UPSTREAM = {"id": "gen-4", "object": "chat.completion.chunk", "choices": [], "usage": {
+    "completion_tokens": 2, "prompt_tokens": 194, "is_byok": True,
+    "cost": 0.25, "cost_details": {}, "total_tokens": 196}}
+
+
 async def _usages(base: str, model: str, final: dict[str, Any]) -> list[Usage]:
     p = openai_compat.OpenAICompatProvider(spec("openai-compatible", baseURL=base), model,
                                            transport(sse(TEXT, final)))
@@ -41,6 +52,16 @@ async def _usages(base: str, model: str, final: dict[str, Any]) -> list[Usage]:
 async def test_the_last_chunk_gives_the_tokens_the_cache_write_and_the_billed_cost():
     assert await _usages(OPENROUTER, CLAUDE, FINAL_WITH_WRITE) == [
         Usage(194, 2, cache_read=0, cache_write=100, cost_usd=0.95)]
+
+
+async def test_a_byok_call_is_billed_as_openrouter_plus_the_upstream_provider():
+    assert await _usages(OPENROUTER, CLAUDE, BYOK_WITH_UPSTREAM) == [
+        Usage(194, 2, cost_usd=0.75)]  # 0,25 $ chez OpenRouter + 0,50 $ chez le fournisseur
+
+
+async def test_a_byok_call_without_the_upstream_cost_falls_back_on_the_file_prices():
+    assert await _usages(OPENROUTER, CLAUDE, BYOK_WITHOUT_UPSTREAM) == [
+        Usage(194, 2, cost_usd=None)]
 
 
 async def test_a_cached_prompt_read_back_is_counted_and_a_missing_bill_stays_missing():

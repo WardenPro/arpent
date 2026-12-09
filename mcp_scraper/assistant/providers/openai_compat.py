@@ -63,10 +63,31 @@ def _usage(u: dict[str, Any]) -> Usage:
     """
     details = u.get("prompt_tokens_details")
     details = details if isinstance(details, dict) else {}
+    billing = u.get("cost_details")
+    billing = billing if isinstance(billing, dict) else {}
+    cost = _number(u.get("cost"))
+    if u.get("is_byok") is True:
+        cost = _byok_cost(cost, _number(billing.get("upstream_inference_cost")))
     return Usage(_count(u.get("prompt_tokens")), _count(u.get("completion_tokens")),
                  cache_read=_count(details.get("cached_tokens")),
                  cache_write=_count(details.get("cache_write_tokens")),
-                 cost_usd=_number(u.get("cost")))
+                 cost_usd=cost)
+
+
+def _byok_cost(cost: Optional[float], upstream: Optional[float]) -> Optional[float]:
+    """The bill of a call made with the caller's own provider key (`is_byok`).
+
+    `cost` then covers only what OpenRouter bills. The provider bills the rest, and
+    OpenRouter reports it as `cost_details.upstream_inference_cost`, « the actual cost
+    charged by the upstream AI provider ». The call costs their sum. Without that figure
+    (or without `cost`) the cost is unknown: None, and the price comes from the file.
+    Source, OpenRouter's usage accounting page:
+    https://openrouter.ai/docs/cookbook/administration/usage-accounting
+    The wording is not yet checked against a live BYOK response.
+    """
+    if cost is None or upstream is None:
+        return None
+    return cost + upstream
 
 
 def wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
