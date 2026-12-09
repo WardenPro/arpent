@@ -4,6 +4,9 @@ import remarkGfm from 'remark-gfm'
 import type { ListingsBlock } from '../../api/chats'
 import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
+import { elapsed } from '../../lib/elapsed'
+import { formatFullDate, formatMessageTime } from '../../lib/format'
+import { answerTimes } from './answerTimes'
 import { ChatImage } from './ChatImage'
 import { ListingsBlockView } from './ListingsBlockView'
 import { Thinking } from './Thinking'
@@ -26,11 +29,14 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
   // failure (which may not be stored) stays after that.
   const asked = !!live && messages.length > live.baseline
   const answered = !!live && live.finished && messages.length > live.baseline + 1
+  // The last answer is still being written: no « répondu en » on it yet.
+  const writing = (!!live && !answered) || (!live && !!pending)
+  const timing = answerTimes(messages, writing)
   return (
     <ol className="flex flex-col gap-6" aria-live="polite">
       {messages.map((m) =>
         m.role === 'user' ? (
-          <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} />
+          <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} at={m.created_at} />
         ) : (
           <Answer
             key={m.id}
@@ -38,12 +44,16 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
             tools={m.tools}
             blocks={m.blocks as unknown as ListingsBlock[]}
             onOpenRight={onOpenRight}
+            at={m.created_at}
+            took={timing.get(m.id)}
           />
         ),
       )}
       {live && (!answered || live.error) && (
         <>
-          {!asked && <UserBubble text={live.question} documents={live.documents} />}
+          {!asked && (
+            <UserBubble text={live.question} documents={live.documents} at={live.started} />
+          )}
           <Answer
             text={live.text}
             tools={live.tools}
@@ -67,6 +77,20 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
   )
 }
 
+/** When a message was sent, and for an answer how long it took. */
+function Stamp({ at, took, align }: { at: number; took?: number; align: 'start' | 'end' }) {
+  return (
+    <p className={`text-xs text-muted ${align === 'end' ? 'self-end' : ''}`}>
+      <time dateTime={new Date(at * 1000).toISOString()} title={formatFullDate(at)}>
+        {formatMessageTime(at)}
+      </time>
+      {took !== undefined &&
+        // Stored to the second: 0 is « under one ».
+        ` · répondu en ${took < 1 ? 'moins d’une seconde' : elapsed(took)}`}
+    </p>
+  )
+}
+
 /** A stored conversation on its way: a few bubbles, the questions to the right, the answers to the left. */
 export function MessagesSkeleton() {
   return (
@@ -79,7 +103,15 @@ export function MessagesSkeleton() {
   )
 }
 
-function UserBubble({ text, documents }: { text: string; documents: DocumentRef[] }) {
+function UserBubble({
+  text,
+  documents,
+  at,
+}: {
+  text: string
+  documents: DocumentRef[]
+  at: number
+}) {
   return (
     <li className="flex max-w-[85%] flex-col items-end gap-1 self-end">
       {documents.length > 0 && (
@@ -95,6 +127,7 @@ function UserBubble({ text, documents }: { text: string; documents: DocumentRef[
         </ul>
       )}
       <p className="rounded-2xl bg-panel-hover px-4 py-2 text-sm whitespace-pre-wrap">{text}</p>
+      <Stamp at={at} align="end" />
     </li>
   )
 }
@@ -107,11 +140,25 @@ interface AnswerProps {
   pending?: boolean
   since?: number
   error?: string | null
+  /** When it was stored (epoch seconds); a live answer has none yet. */
+  at?: number
+  /** Seconds from the question to this, the answer's last message. */
+  took?: number
 }
 
 const MARKDOWN = { img: ChatImage }
 
-function Answer({ text, tools, blocks, onOpenRight, pending, since, error }: AnswerProps) {
+function Answer({
+  text,
+  tools,
+  blocks,
+  onOpenRight,
+  pending,
+  since,
+  error,
+  at,
+  took,
+}: AnswerProps) {
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
       <ToolsDisclosure tools={tools} />
@@ -136,6 +183,7 @@ function Answer({ text, tools, blocks, onOpenRight, pending, since, error }: Ans
           {error}
         </p>
       )}
+      {at !== undefined && <Stamp at={at} took={took} align="start" />}
     </li>
   )
 }
