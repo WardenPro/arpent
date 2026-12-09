@@ -203,6 +203,7 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | Outil | Description |
 |-------|-------------|
 | `dossier` | **Tout sur un lieu en un appel** : prix DVF, risques, DPE, rendement, POI, cache — en parallèle, gratuit sauf `scrape=True` |
+| `parcel` | Parcelle cadastrale + zonage PLU / carte communale / RNU + contrôle de surface, à partir d'un **point exact** (jamais celui d'une annonce, flouté) ; gratuit |
 | `guide` | Marche à suivre par intention (`terrain`, `logement`, `location`, `voiture`, `zone`) |
 | `search_cache` | **Recherche gratuite dans les annonces déjà indexées** : filtres, mots-clés (« vue mer »), cercle, tri par décote — à appeler avant `search` |
 | `search` | Recherche d'annonces en direct (immo ou auto, payant) avec indexation auto en DB |
@@ -307,6 +308,9 @@ DPE_DATASET_ID=meg-83tjwtg8dyz4vv7h1dqe
 # Optionnel — instance Overpass préférée. Deux miroirs sont essayés
 # automatiquement en cas de 504/429.
 OVERPASS_URL=https://overpass-api.de/api/interpreter
+
+# Optionnel — serveur API Carto de l'IGN (cadastre et urbanisme, outil `parcel`).
+LBC_APICARTO_BASE=https://apicarto.ign.fr/api
 
 # Cache de réponses, 2 niveaux.
 #   mémoire : rapide, meurt avec le process

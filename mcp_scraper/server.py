@@ -153,7 +153,8 @@ async def dossier(
                        `property_type` implies: €/m² habitable for a home,
                        €/m² **de terrain** for `land` (and it separates
                        "terrain à bâtir" from bare field — a 40x gap), whole
-                       price for a `parking`.
+                       price for a `parking`. With a `surface`, only sales
+                       within ±40 % of it are priced (`prices_bounded_on_m2`).
     - `risks`          Géorisques: `rga` (clay shrink-swell → foundation
                        costs), `azi` (flood), `catnat`, `sismicite`, `radon`,
                        `icpe`. On land these *are* the price.
@@ -163,6 +164,9 @@ async def dossier(
     - `market_stats`   the open-data price index for the commune.
     - `yield`          gross rental yield, when an INSEE code is known.
     - `cached_listings` what the local cache already holds nearby.
+    - `parcel`         land only, and only with an exact lat/lng: the cadastral
+                       parcel, its planning zone (PLU, carte communale, RNU) and
+                       a check of `surface`. Otherwise `parcel.skipped` says why.
 
     **Cost: zero unless `scrape=True`.** Everything above is a local read or
     an open-data endpoint. `scrape=True` adds one metered leboncoin page
@@ -170,28 +174,35 @@ async def dossier(
     user wants what is on the market *right now*.
 
     Read `read_this_first` before the numbers: it names what this data cannot
-    settle (a terrain's constructibility above all — there is no PLU here) and
-    `sources` says which blocks answered and which failed, and why.
+    settle (a terrain's constructibility above all: the PLU is only read at an
+    exact point, see `parcel`) and `sources` says which blocks answered and
+    which failed, and why.
 
     Args:
         place:         commune name or 5-digit postal code ("Thonon",
                        "74890"). A postal code goes through INSEE, and
                        `location.also_matching` lists the other communes it
                        covers.
-        lat, lng:      exact point, wins over `place`
+        lat, lng:      exact point, wins over `place`; on a land it also unlocks
+                       the `parcel` block
         insee:         INSEE code, unlocks the `yield` block
         property_type: "house" | "apartment" | "land" | "parking" — decides
                        the price basis, so passing a plot as "house" compares
                        it to houses and returns nothing usable
-        surface:       m² aimed for; defaults to 90 built / 700 land
+        surface:       m² aimed for. Without it the prices cover every sale in
+                       the radius and the size is only assumed (90 built / 700
+                       land). With it, sales are bounded to ±40 % of it, and
+                       when too few fall in that band, all sizes are used and
+                       `read_this_first` says so.
         radius_m:      search radius for sales and POIs (default 1500)
         kind:          "for_sale" | "for_rent", for the cached listings
         scrape:        True to also fetch one live page (metered)
         limit:         max cached/live ads returned
 
     Returns:
-        {location, basis, unit, read_this_first[], prices, risks, pois, dpe,
-         market_stats, yield, cached_listings, sources{}, cost}
+        {location, basis, unit, read_this_first[], prices, prices_bounded_on_m2,
+         risks, pois, dpe, market_stats, yield, cached_listings, parcel?,
+         sources{}, cost}
     """
     from . import dossier as dossier_mod
 
@@ -200,6 +211,39 @@ async def dossier(
         property_type=property_type, surface=surface, radius_m=radius_m,
         kind=kind, scrape=scrape, limit=limit,
     )
+
+
+@mcp.tool()
+async def parcel(
+    lat: float,
+    lng: float,
+    surface: Optional[float] = None,
+) -> dict:
+    """Cadastral parcel, planning zone and surface check at one exact point. Free.
+
+    Use it on a land once you know where the plot is: a point inside the
+    parcel, or a reference you already trust. **Never pass the point of a
+    listing.** leboncoin blurs it (commune centre, or a shift of several hundred
+    metres), and the cadastre would answer for a neighbour's plot.
+
+    The zoning says what the planning document says at this point. Only the
+    certificat d'urbanisme of the mairie binds the commune. The surface check is
+    a signal to verify, not proof that the ad is wrong.
+
+    Args:
+        lat: latitude of the exact point (WGS84), e.g. 46.31
+        lng: longitude of the exact point (WGS84), e.g. 6.44
+        surface: area announced, in m², to compare with the cadastral area
+
+    Returns:
+        {parcel: {idu, code_insee, commune, section, numero, contenance_m2} | None,
+         zoning: {document, zone, zone_type, label_long, approved, constructibility,
+                  explanation},
+         surface_check: {verdict, ratio, explanation} (only when `surface` is given)}
+    """
+    from . import parcel as parcel_mod
+
+    return await parcel_mod.land_report(lat, lng, surface=surface)
 
 
 @mcp.tool()
@@ -1045,9 +1089,10 @@ async def detect_underpriced_cars(
     reference is built from comparable ads. Two ways, and the pool decides:
 
       hedonic     a regression fitted on the cohort,
-                  log(price) ~ year + mileage + fuel + gearbox, which gives an
-                  expected price for *this* car and a residual σ to size the
-                  gap against. Used whenever the pool supports it (~25 ads+).
+                  log(price) ~ year + mileage + fuel + gearbox + trim + department,
+                  which gives an expected price for *this* car and a residual σ
+                  to size the gap against. Used whenever the pool supports it
+                  (~25 ads+).
       knn_median  the median of the `k` nearest ads in (year, mileage), the
                   previous behaviour, kept as the fallback for thin cohorts.
 
@@ -1058,12 +1103,22 @@ async def detect_underpriced_cars(
     coefficients, σ and r² are in `price_model` at the top level — a
     depreciation of x %/year and y %/100 000 km you can argue with.
 
+    The trim (finition) is read from the ad's title, and its premium is
+    estimated from the cohort, so a GTI is not priced against the Lifes around
+    it. An ad naming no trim is the reference. The department is a term of the
+    fit when the cohort spans several; the most frequent one is the reference.
+    `price_model` reports both as `trim_premiums_pct` and `department_effects_pct`.
+
     `enrich=True` adds the external quote (lacentrale.fr, argus fallback) and
     with it the one thing an asking-price market cannot see about itself: its
     own *level*. If every seller of that model in that region asks 15 % over
     the going rate, the cohort learns the inflated level and calls itself fair.
     The quote is compared to the cohort's reference at its median year and
-    mileage, and `anchor.bias_pct` reports the gap.
+    mileage, and `anchor.bias_pct` reports the gap. Its kind is
+    `anchor.reference_kind`: "asking_price" for the lacentrale median of ads,
+    "cote" for the argus price guide. A lacentrale asking price is mostly set by
+    professionals, so a cohort *below* it is what a private market looks like and
+    is not penalised; a cote is penalised in either direction.
 
     That gap lowers **confidence**, never the expected price: one scraped
     figure, for a car whose options and condition are unknown, does not get to
@@ -1094,11 +1149,11 @@ async def detect_underpriced_cars(
           brand, model, pool_size_loaded, analyzed,
           reference_model, price_model, anchor,
           results: [{
-            title, price, year, mileage_km, brand, model, fuel, gearbox,
+            title, price, year, mileage_km, brand, model, fuel, gearbox, trim,
             reference_model, expected_price, expected_range,
             cohort_size, cohort_median_price, decote_pct, score, confidence,
             seller_kind, url,
-            [lacentrale_ref, lacentrale_decote_pct]  # if enrich=True
+            [lacentrale_ref, lacentrale_decote_pct, lacentrale_kind]  # if enrich=True
           }]
         }
     """

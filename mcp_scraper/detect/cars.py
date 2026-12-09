@@ -23,6 +23,7 @@ from ..filters import (
     listing_year as _listing_year,
 )
 from ..schemas import Listing
+from ..trims import extract_trim
 from .discount import days_on_market, seller_discount
 
 # Under this many usable live ads there is nothing to rank.
@@ -49,10 +50,13 @@ class Candidate:
     model: Optional[str]
     fuel: Optional[str]
     gearbox: Optional[str]
+    trim: Optional[str] = None          # read from the title, see trims.py
+    department: Optional[str] = None    # from the zipcode
 
     def as_cohort_row(self) -> dict:
         return {"id": self.listing.id, "price": self.price,
-                "year": self.year, "mileage_km": self.km}
+                "year": self.year, "mileage_km": self.km,
+                "trim": self.trim, "department": self.department}
 
 
 @dataclass
@@ -100,6 +104,7 @@ class Scored:
             "model": _listing_model(lst),
             "fuel": self.candidate.fuel,
             "gearbox": self.candidate.gearbox,
+            "trim": self.candidate.trim,
             "score": round(self.score, 3),
             "robust_z": round(self.z, 2) if self.z is not None else None,
             "decote_pct": round(self.decote_pct, 2),
@@ -126,6 +131,7 @@ class Scored:
             row["lacentrale_decote_pct"] = hedonic.anchor_decote(
                 self.candidate.price, float(self.quote["price"]))
             row["lacentrale_source"] = self.quote.get("source")
+            row["lacentrale_kind"] = self.quote.get("kind")
         return row
 
 
@@ -150,6 +156,9 @@ def _live_candidates(
             brand=(_listing_brand(lst) or brand).upper(),
             model=_listing_model(lst) or (model.upper() if model else None),
             fuel=_listing_fuel(lst), gearbox=_listing_gearbox(lst),
+            trim=extract_trim(lst.title, _listing_brand(lst) or brand),
+            department=store.department_from_zipcode(
+                lst.location.zipcode if lst.location else None),
         )
         candidates.append(c)
         upserts.append((lst, {
@@ -222,6 +231,19 @@ def _dedup(pool: list[dict]) -> list[dict]:
     return out
 
 
+def _cohort_row_fields(row: dict) -> dict:
+    """Trim and department of a cohort row, read once per row rather than per fit.
+
+    Cache rows carry `title` and `zipcode`, and their stored department is empty
+    for some of them; self-pool rows already have both fields.
+    """
+    if "trim" not in row:
+        row["trim"] = extract_trim(row.get("title"), row.get("brand"))
+    if not row.get("department"):
+        row["department"] = store.department_from_zipcode(row.get("zipcode"))
+    return row
+
+
 def _knn_distance(pool: list[dict]):
     """Normalised (year, mileage) distance, scaled by the pool's own spans."""
     years = [c["year"] for c in pool]
@@ -248,12 +270,15 @@ def _grade(
     and the "discount" it reports is really the mileage.
     """
     if fit:
-        expected = fit.expected(c.year, c.km, c.fuel, c.gearbox)
-        interval = fit.interval(c.year, c.km, c.fuel, c.gearbox)
+        expected = fit.expected(c.year, c.km, c.fuel, c.gearbox,
+                                trim=c.trim, department=c.department)
+        interval = fit.interval(c.year, c.km, c.fuel, c.gearbox,
+                                trim=c.trim, department=c.department)
         median = expected
         prices, n = fit.prices, fit.n
         cohort_kms, cohort_years = fit.kms, fit.years
-        z = fit.z(c.price, c.year, c.km, c.fuel, c.gearbox)
+        z = fit.z(c.price, c.year, c.km, c.fuel, c.gearbox,
+                  trim=c.trim, department=c.department)
         reference_model = "hedonic"
     else:
         neighbours = sorted(
@@ -308,8 +333,10 @@ async def _anchor(
     It corrects confidence, never the expected price: one scraped figure, for a
     car whose options and condition we do not know, does not get to move a
     price — but it does get to say how much to believe a discount measured
-    against a cohort it disagrees with. Mutates `results`' confidence in place
-    and returns the `anchor` block.
+    against a cohort it disagrees with. The direction depends on the kind of
+    quote (see `hedonic.anchor_bias`): a lacentrale asking price only penalises
+    a cohort above it. Mutates `results`' confidence in place and returns the
+    `anchor` block.
     """
     from ..adapters.lacentrale import LaCentraleAdapter
     lc = LaCentraleAdapter()
@@ -354,7 +381,8 @@ async def _anchor(
     if not (cohort_quote and cohort_quote.get("price")):
         return {"used": False, "row_quotes_failed": failed} if failed else {"used": False}
 
-    bias = hedonic.anchor_bias(cohort_ref, float(cohort_quote["price"]))
+    bias = hedonic.anchor_bias(cohort_ref, float(cohort_quote["price"]),
+                               kind=cohort_quote.get("kind"))
     factor = bias["confidence_factor"]
     if factor < 1.0:
         # `Scored.score` is derived from `confidence_raw`, so lowering it here is
@@ -364,6 +392,7 @@ async def _anchor(
     anchor = {
         "used": True,
         "source": cohort_quote.get("source"),
+        "reference_kind": cohort_quote.get("kind"),
         "reference_price": int(cohort_quote["price"]),
         "sample_size": cohort_quote.get("sample_size"),
         "at": {"year": mid_year, "mileage_km": mid_km},
@@ -434,7 +463,7 @@ async def run(
     used_self_cohort = len(pool) < MIN_DB_POOL
     if used_self_cohort:
         pool, geo_scope = [c.as_cohort_row() for c in live], "self_pool"
-    pool = _dedup(pool)
+    pool = [_cohort_row_fields(row) for row in _dedup(pool)]
 
     # The fit and its diagnostics ship in the response (`price_model`), which is
     # a better place than a log line nobody reads.

@@ -43,9 +43,10 @@ _MARKET = ("dossier", "dvf", "dvf_stats", "opendata_market", "search_cache", "ge
 
 SEED: tuple[Seed, ...] = (
     Seed("analyste-foncier", "L'Analyste foncier", "AF", "#1f7a6f",
-         "Terrains : prix DVF du foncier, risques, constructibilité à vérifier.",
+         "Terrains : prix DVF du foncier, risques, cadastre et zonage au point exact.",
          "Tu évalues des terrains à bâtir ou des parcelles. Les risques font le prix.",
-         "terrain", (*_MARKET, "georisques", "list_georisques_kinds", "detect_underpriced")),
+         "terrain", (*_MARKET, "georisques", "list_georisques_kinds", "detect_underpriced",
+                    "parcel")),
     Seed("assistant-compromis", "L'Assistant compromis", "AC", "#2f63b3",
          "Relit un compromis ou une offre et vérifie le bien et son prix.",
          "Tu aides à relire un avant-contrat (compromis, promesse, offre de prêt) : "
