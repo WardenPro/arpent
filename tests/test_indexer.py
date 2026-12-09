@@ -27,9 +27,8 @@ class FakeLBC:
     """Serves `totals(band) -> int` ads, 40 per page, capped like leboncoin.
 
     `tier_of` names the tier that serves a given page number (default: the
-    unlocker), so the per-backend count can be checked. `expects` records the
-    `expect_results` flag of every call, which is what decides whether a zero
-    is a miss.
+    unlocker), so the per-backend count can be checked. Past the announced count
+    an empty answer is the truth, as in the adapter.
     """
 
     def __init__(self, totals, fail_pages=(), tier_of=None):
@@ -37,14 +36,12 @@ class FakeLBC:
         self.fail_pages = set(fail_pages)
         self.tier_of = dict(tier_of or {})
         self.calls: list[tuple[float | None, float | None, int]] = []
-        self.expects: list[bool] = []
         self._next_id = 0
 
     async def _search_with(self, *, query, filters, start_page, limit, backend, max_pages,
-                           expect_results=False, served=None):
+                           served=None):
         lo, hi = filters.price_min, filters.price_max
         self.calls.append((lo, hi, start_page))
-        self.expects.append(expect_results)
         total = self.totals(lo, hi)
         tier = self.tier_of.get(start_page, "unlocker")
         if start_page in self.fail_pages:
@@ -54,7 +51,7 @@ class FakeLBC:
         offset = (start_page - 1) * sw.PAGE_SIZE
         if offset >= min(total, sw.DEPTH_CAP):
             if served is not None:
-                served.append("miss" if expect_results else tier)
+                served.append(tier)
             return SearchResult(site="leboncoin", query={}, total=total, page=start_page)
         n = min(sw.PAGE_SIZE, total - offset)
         out = []
@@ -232,16 +229,13 @@ def test_a_band_leboncoin_reports_empty_is_an_answer_not_a_gap(sweeper):
     assert report["complete"] is True
 
 
-def test_only_the_probe_may_read_a_zero_and_the_report_names_each_tier(sweeper):
-    # Page 1 is a probe, so an empty answer is allowed there. Every page after
-    # it sits inside the band's announced count: a zero there is a miss.
+def test_the_report_names_each_tier_that_served_a_page(sweeper):
+    # 200 ads = 5 pages per band, all inside the count: p1 and p4-p5 unlocker,
+    # p2 proxy, p3 browser.
     s = sweeper(lambda lo, hi: 200)
     s.adapter.tier_of = {2: "proxy", 3: "browser"}
     report = asyncio.run(s.run())
     bands = len(sw.SEED_EDGES) - 1
-    assert all(exp == (page > 1)
-               for (_, _, page), exp in zip(s.adapter.calls, s.adapter.expects, strict=True))
-    # 200 ads = 5 pages per band: p1 and p4-p5 unlocker, p2 proxy, p3 browser.
     assert report["pages_by_backend"] == {
         "unlocker": 3 * bands, "proxy": bands, "browser": bands, "failed": 0,
     }

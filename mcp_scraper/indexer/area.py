@@ -32,9 +32,9 @@ Why this is not just "loop over pages":
 Fetching itself is *not* reimplemented here: `backend="auto"` in the adapter
 chains Web Unlocker → residential proxy (3 attempts on fresh exit IPs) → local
 browser, each tier reached only on a miss of the one before (see
-`adapters.leboncoin._fetch_page`). The sweep asks for pages it has already
-counted as non-empty (`expect_results`), so an empty page here is a miss to
-escalate, never a legitimate answer.
+`adapters.leboncoin._fetch_page`). The sweep asks only for pages inside the
+count it has read, so an empty answer there is a miss the chain has already
+escalated, and the sweep counts it as a gap.
 """
 from __future__ import annotations
 
@@ -269,7 +269,7 @@ class Sweeper:
     # ---------------------------------------------------------------- fetch
 
     async def _page(
-        self, band: Band, page: int, *, expect_results: bool,
+        self, band: Band, page: int,
     ) -> tuple[list[Listing], Optional[int], Optional[str]]:
         """One search page. `max_pages=1` is the point: the public `search()`
         walks forward until it has `limit` matches, which would re-fetch pages
@@ -286,7 +286,7 @@ class Sweeper:
                 res = await self.adapter._search_with(
                     query=None, filters=band.filters(self.base), start_page=page,
                     limit=PAGE_SIZE, backend=self.backend, max_pages=1,
-                    expect_results=expect_results, served=served,
+                    served=served,
                 )
             except budget.BudgetExceeded as e:
                 self.stopped = f"plafond de dépense atteint ({e})"
@@ -331,14 +331,13 @@ class Sweeper:
         bands: list[Band] = []
         while queue:
             band = queue.pop(0)
-            # Not expect_results: the probe is what tells us the band's size.
-            listings, total, tier = await self._page(band, 1, expect_results=False)
+            listings, total, tier = await self._page(band, 1)
             if self.stopped:
                 break
             self._store(listings)
-            if total is None or (total and not listings):
-                # No count, or a count with no ads: the band's size is unknown,
-                # so it is neither swept nor checkpointed. Read as "empty", it
+            if total is None or tier == "miss":
+                # No count, or no answer the chain accepted: the band's size is
+                # unknown, so it is neither swept nor checkpointed. Read as "empty", it
                 # would vanish from the report and the run would still say
                 # complete; counted as failed, a rerun probes it again.
                 self._tally("miss")
@@ -383,8 +382,9 @@ class Sweeper:
             key = f"{band.key}:{page}"
             if key in self.progress.done:
                 continue
-            # Inside the band's announced range, so an empty page is a miss.
-            listings, _, tier = await self._page(band, page, expect_results=True)
+            # Inside the announced count: the chain has already judged an empty
+            # answer here a miss (see `_is_hit`), so the gap is counted below.
+            listings, _, tier = await self._page(band, page)
             if tier is None:            # ceiling reached before the page was asked for
                 return
             if listings:

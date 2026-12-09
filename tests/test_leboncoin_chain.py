@@ -23,7 +23,7 @@ ADS = [{"list_id": 1}]
 LISTING = object()  # the chain never looks inside a listing, so a sentinel will do
 
 SEARCH_TIERS = {
-    "unlocker": "_fetch_page_brd",     # the HTML route; `_unlocker_page` wraps it
+    "unlocker": "_fetch_page_brd",  # the HTML page of the unlocker
     "proxy": "_fetch_page_proxy",
     "browser": "_fetch_page_browser",
 }
@@ -77,25 +77,40 @@ def _fetch(backend="auto", **kw):
     return ads, total, served
 
 
+def _json_route(outcome):
+    """A JSON route answering `outcome`, or raising it when it is an exception.
+
+    Returns the callable and the list of times it was asked."""
+    asked: list[int] = []
+
+    async def route():
+        asked.append(1)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    return route, asked
+
+
 # ----------------------------------------------------------- what is a miss
 
 
-@pytest.mark.parametrize(("ads", "total", "expect", "hit"), [
-    ([{}], None, False, True),   # ads answer the page
-    ([{}], None, True, True),
-    ([], None, False, False),    # no ads and no count: a block page, an interstitial
-    ([], None, True, False),
-    ([], 0, False, True),        # leboncoin's zero is a real answer...
-    ([], 0, True, False),        # ...unless ads were expected in that page
-    ([], 120, False, True),      # empty past the end of a real result set
-    ([], 120, True, False),
+@pytest.mark.parametrize(("ads", "total", "first", "hit"), [
+    ([{}], None, 0, True),    # ads answer the page
+    ([{}], None, 40, True),
+    ([], None, 0, False),     # no ads and no count: a block page, an interstitial
+    ([], 0, 0, True),         # leboncoin's zero is a real answer, on any page
+    ([], 50, 0, False),       # page 1 of a 50-ad result with no ad: a miss
+    ([], 50, 40, False),      # page 2 starts at ad 40, still inside the 50
+    ([], 50, 80, True),       # past the last ad: an empty answer is the truth
+    ([], 120, 160, True),
 ])
-def test_what_counts_as_a_miss(ads, total, expect, hit):
-    assert lbc._is_hit(ads, total, expect) is hit
+def test_what_counts_as_a_miss(ads, total, first, hit):
+    assert lbc._is_hit(ads, total, first) is hit
 
 
 @pytest.mark.parametrize(("data", "expected"), [
-    ({"total": 0}, 0),                        # a zero is kept, not read as unknown
+    ({"total": 0}, 0),                              # a zero is kept, not read as unknown
     ({"a": {"total": 0}, "b": {"total": 12}}, 12),  # a stray facet cannot hide the count
     ({"a": {"total": 0}}, 0),
     ({"a": 1}, None),
@@ -115,18 +130,33 @@ def test_an_unlocker_answer_ends_the_chain(chain):
 
 
 def test_a_block_page_escalates_to_the_proxy(chain):
-    chain.outcomes["unlocker"] = ([], None)        # no search payload in the page
+    chain.outcomes["unlocker"] = ([], None)  # no search payload in the page
     chain.outcomes["proxy"] = (ADS, 40)
     assert _fetch() == (ADS, 40, ["proxy"])
     assert chain.calls == ["unlocker", "proxy"]
 
 
-def test_a_timeout_walks_the_whole_chain(chain):
-    chain.outcomes["unlocker"] = TimeoutError("150 s")
-    chain.outcomes["proxy"] = ConnectionError("proxy reset")
-    chain.outcomes["browser"] = (ADS, None)
-    assert _fetch() == (ADS, None, ["browser"])
-    assert chain.calls == ["unlocker", "proxy", "browser"]
+@pytest.mark.parametrize("total", [50, 120])
+def test_a_first_page_announcing_ads_but_holding_none_escalates_to_the_proxy(chain, total):
+    # leboncoin says there are results, and page 1 holds none: a miss.
+    chain.outcomes["unlocker"] = ([], total)
+    chain.outcomes["proxy"] = (ADS, 40)
+    assert _fetch() == (ADS, 40, ["proxy"])
+    assert chain.calls == ["unlocker", "proxy"]
+
+
+def test_an_empty_page_inside_the_announced_count_escalates(chain):
+    chain.outcomes["unlocker"] = ([], 120)
+    chain.outcomes["proxy"] = (ADS, 40)
+    assert _fetch(page=2) == (ADS, 40, ["proxy"])  # page 2 starts at ad 40, inside 120
+    assert chain.calls == ["unlocker", "proxy"]
+
+
+def test_an_empty_page_past_the_announced_count_is_the_answer(chain):
+    chain.outcomes["unlocker"] = ([], 120)
+    _, total, served = _fetch(page=4)  # page 4 starts at ad 120: nothing is left
+    assert (total, served) == (120, ["unlocker"])
+    assert chain.calls == ["unlocker"]
 
 
 def test_a_zero_count_is_an_answer_and_is_not_paid_for_twice(chain):
@@ -137,12 +167,12 @@ def test_a_zero_count_is_an_answer_and_is_not_paid_for_twice(chain):
     assert chain.calls == ["unlocker"]
 
 
-@pytest.mark.parametrize("total", [0, 120])
-def test_an_empty_page_where_ads_were_expected_is_a_miss(chain, total):
-    chain.outcomes["unlocker"] = ([], total)
-    chain.outcomes["proxy"] = (ADS, 40)
-    assert _fetch(expect_results=True) == (ADS, 40, ["proxy"])
-    assert chain.calls == ["unlocker", "proxy"]
+def test_a_timeout_walks_the_whole_chain(chain):
+    chain.outcomes["unlocker"] = TimeoutError("150 s")
+    chain.outcomes["proxy"] = ConnectionError("proxy reset")
+    chain.outcomes["browser"] = (ADS, None)
+    assert _fetch() == (ADS, None, ["browser"])
+    assert chain.calls == ["unlocker", "proxy", "browser"]
 
 
 def test_a_spent_ceiling_stops_the_chain_instead_of_going_free(chain):
@@ -207,56 +237,75 @@ def test_a_pinned_proxy_without_credentials_is_refused(chain, monkeypatch):
     assert chain.calls == []
 
 
-# ------------------------------------------------- the unlocker's API route
+# ------------------------------------------------- the unlocker's JSON route
 
 
-def test_an_api_robots_refusal_takes_the_html_page_of_the_same_unlocker(chain):
-    async def refused():
-        raise brd.BRDRobotsError("disallowed by robots.txt")
+def test_a_failed_json_route_is_answered_by_the_html_page_of_the_same_unlocker(chain):
+    route, asked = _json_route(TimeoutError("150 s"))
+    chain.outcomes["unlocker"] = (ADS, 40)  # the HTML page answers
+    assert _fetch(json_call=route) == (ADS, 40, ["unlocker"])
+    assert len(asked) == 1
+    assert chain.calls == ["unlocker"]  # the proxy is never asked
 
-    chain.outcomes["unlocker"] = (ADS, 40)  # the HTML route answers
-    assert _fetch(api_call=refused) == (ADS, 40, ["unlocker"])
+
+def test_an_empty_json_answer_is_answered_by_the_html_page_too(chain):
+    route, _ = _json_route(([], None))  # a body that is not JSON
+    chain.outcomes["unlocker"] = (ADS, 40)
+    assert _fetch(json_call=route) == (ADS, 40, ["unlocker"])
     assert chain.calls == ["unlocker"]
 
 
-def test_an_api_failure_is_a_miss_of_the_unlocker_not_a_second_unlocker_route(chain):
-    async def timed_out():
+def test_a_robots_refusal_is_answered_by_the_html_page(chain):
+    route, _ = _json_route(brd.BRDRobotsError("disallowed by robots.txt"))
+    chain.outcomes["unlocker"] = (ADS, 40)
+    assert _fetch(json_call=route) == (ADS, 40, ["unlocker"])
+    assert chain.calls == ["unlocker"]
+
+
+def test_when_the_html_page_misses_too_the_proxy_is_asked(chain):
+    route, _ = _json_route(RuntimeError("json route refused"))
+    chain.outcomes["unlocker"] = ([], None)
+    chain.outcomes["proxy"] = (ADS, 40)
+    assert _fetch(json_call=route) == (ADS, 40, ["proxy"])
+    assert chain.calls == ["unlocker", "proxy"]
+
+
+def test_a_pinned_unlocker_still_answers_from_its_html_page(chain):
+    route, _ = _json_route(TimeoutError("150 s"))
+    chain.outcomes["unlocker"] = (ADS, 40)
+    assert _fetch("unlocker", json_call=route) == (ADS, 40, ["unlocker"])
+    assert chain.calls == ["unlocker"]
+
+
+def test_a_pinned_unlocker_whose_html_page_fails_too_surfaces_the_error(chain):
+    route, _ = _json_route(TimeoutError("150 s"))
+    chain.outcomes["unlocker"] = TimeoutError("150 s on the page")
+    with pytest.raises(TimeoutError):
+        _fetch("unlocker", json_call=route)
+    assert chain.calls == ["unlocker"]
+
+
+def test_once_the_json_route_has_failed_a_search_skips_it_on_the_next_page(chain, monkeypatch):
+    # Two pages of one search. The JSON route fails on page 1, so page 2 must go
+    # straight to the HTML page instead of waiting for the failed route again.
+    asked: list[int] = []
+
+    async def failing_json(self, query, filters, offset, limit):
+        asked.append(offset)
         raise TimeoutError("150 s")
 
-    chain.outcomes["unlocker"] = (ADS, 40)  # must NOT be asked: a second 150 s wait
-    chain.outcomes["proxy"] = (ADS, 40)
-    assert _fetch(api_call=timed_out) == (ADS, 40, ["proxy"])
-    assert chain.calls == ["proxy"]
-
-
-def test_an_api_page_without_json_is_a_miss_and_escalates(chain):
-    async def not_json():
-        return [], None  # what `_fetch_api` answers to a body that is not JSON
-
-    chain.outcomes["proxy"] = (ADS, 40)
-    assert _fetch(api_call=not_json) == (ADS, 40, ["proxy"])
-    assert chain.calls == ["proxy"]
-
-
-# --------------------------------------------------- what search reports
-
-
-def test_search_hands_the_expectation_down_and_gets_the_tier_back(monkeypatch):
-    seen: list[dict] = []
-
-    async def fake_fetch_page(self, url, backend="auto", **kw):
-        seen.append(kw)
-        kw["served"].append("proxy")
-        return ADS, 40
-
-    monkeypatch.setattr(LeboncoinAdapter, "_fetch_page", fake_fetch_page)
+    monkeypatch.setattr(lbc, "_build_api_body", lambda *a, **k: {"x": 1})  # an API location
+    monkeypatch.setattr(lbc, "listing_from_ad", lambda ad: None)           # fake ads, no listings
+    monkeypatch.setattr(LeboncoinAdapter, "_fetch_api", failing_json)
+    chain.outcomes["unlocker"] = (ADS, 40)  # the HTML pages answer
     served: list[str] = []
     asyncio.run(LeboncoinAdapter()._search_with(
-        query=None, filters=SearchFilters(), start_page=1, limit=1, backend="auto",
-        max_pages=1, expect_results=True, served=served,
+        query=None, filters=SearchFilters(), start_page=1, limit=20,
+        backend="auto", max_pages=2, served=served,
     ))
-    assert seen[0]["expect_results"] is True
-    assert served == ["proxy"]
+    assert asked == [0]  # the JSON route was asked on page 1 only
+    assert served == ["unlocker", "unlocker"]
+    assert chain.calls == ["unlocker", "unlocker"]  # and never the proxy
 
 
 # ------------------------------------------------------- listing detail

@@ -538,16 +538,27 @@ class FetchError(RuntimeError):
     """
 
 
-def _is_hit(ads: list[dict], total: Optional[int], expect_results: bool) -> bool:
-    """Whether one tier's answer ends the chain.
+# One SSR search page holds 40 ads. Only used to place a page inside the announced
+# count (see `_is_hit`); the JSON route pages by `_API_PAGE_SIZE`.
+_HTML_PAGE_SIZE = 40
 
-    Ads end it. So does leboncoin's own count, zero included, when the caller
-    did not expect ads: "no match" is a real answer, and sending it on to the
-    proxy and the browser would pay for the same empty result twice. Everything
-    else is a miss: no ads and no count (a block page, an interstitial, a
-    garbled body), or no ads where the caller expected some.
+
+def _is_hit(ads: list[dict], total: Optional[int], first_index: int) -> bool:
+    """Whether one tier's answer for a page ends the chain.
+
+    `first_index` is where the page starts in the result set. Ads end the chain.
+    So does a count of zero: "no match" is a real answer, and sending it on would
+    pay the proxy and the browser for the same empty result. So does a page that
+    starts past the announced count: leboncoin has nothing there. Everything else
+    is a miss: no ads and no count (a block page, an interstitial, a garbled
+    body), or no ads on a page that starts inside the announced count, where ads
+    were due. That last case needs no caller flag: the count says so.
     """
-    return bool(ads) or (total is not None and not expect_results)
+    if ads:
+        return True
+    if total is None:
+        return False
+    return total == 0 or first_index >= total
 
 
 def _next_data_total(data: Any) -> Optional[int]:
@@ -662,16 +673,14 @@ class LeboncoinAdapter(ScrapeAdapter):
         backend: str = "auto",
         max_pages: int = 5,
         *,
-        expect_results: bool = False,
         served: Optional[list[str]] = None,
     ) -> SearchResult:
         """Loop pages until `limit` matching listings, or `max_pages` exhausted.
 
-        `expect_results`: the caller knows these pages hold ads (a sweep inside a
-        price band whose count it has already read). An empty page is then a
-        miss to escalate, not the legitimate end of a result set. `served`, when
-        given, gets one entry per page: the tier that answered (`unlocker`,
-        `proxy`, `browser`) or `miss`.
+        `served`, when given, gets one entry per page: the tier that answered
+        (`unlocker`, `proxy`, `browser`) or `miss`. The JSON route is asked once
+        per search: once it has failed or missed, the rest of the search goes to
+        the HTML page of the unlocker without asking it again.
         """
         kept: list[Listing] = []
         seen_ids: set[str] = set()
@@ -709,16 +718,17 @@ class LeboncoinAdapter(ScrapeAdapter):
         # genuinely empty search must still be allowed to be empty.
         url_filters = filters
         may_drop_model = bool(filters.model)
+        json_ok = [use_api]  # one flag for the whole search, see `_unlocker_page`
 
         while len(kept) < limit and page < start_page + max_pages:
             url = _build_url(query, url_filters, page)
-            api_call = None
-            if use_api:
-                api_call = partial(self._fetch_api, query, url_filters,
-                                   (page - 1) * _API_PAGE_SIZE, limit)
+            json_call = None
+            if json_ok[0]:
+                json_call = partial(self._fetch_api, query, url_filters,
+                                    (page - 1) * _API_PAGE_SIZE, limit)
             ads, page_total = await self._fetch_page(
-                url, backend=norm, api_call=api_call,
-                expect_results=expect_results, served=served,
+                url, backend=norm, page=page, json_call=json_call,
+                json_ok=json_ok, served=served,
             )
             if page_total is not None:
                 total = page_total
@@ -763,10 +773,9 @@ class LeboncoinAdapter(ScrapeAdapter):
         body = _build_api_body(query, filters, offset, limit)
         if body is None:
             return [], None
-        # Same timeout as the HTML route. brd's 45 s default turned the slow
-        # GeeTest solves into ReadTimeouts on this route too.
-        raw = await brd.fetch_post_json(API_SEARCH_URL, body, _API_HEADERS,
-                                        timeout=self.UNLOCKER_TIMEOUT)
+        # brd's default timeout, on purpose: brd retries a timed-out POST up to
+        # eight times, so the HTML route's 150 s would become a 20 minute wait.
+        raw = await brd.fetch_post_json(API_SEARCH_URL, body, _API_HEADERS)
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
@@ -780,20 +789,23 @@ class LeboncoinAdapter(ScrapeAdapter):
         url: str,
         backend: str = "auto",
         *,
-        api_call: Optional[Callable[[], Awaitable[PageAnswer]]] = None,
-        expect_results: bool = False,
+        page: int = 1,
+        json_call: Optional[Callable[[], Awaitable[PageAnswer]]] = None,
+        json_ok: Optional[list[bool]] = None,
         served: Optional[list[str]] = None,
     ) -> PageAnswer:
         """Fetch one search page through the tiers `backend` allows.
 
         `auto` walks unlocker → proxy → browser. Each tier is reached only on a
-        miss of the one before (`_is_hit`): an error, a timeout, a block page,
-        or an empty page where ads were expected. A page leboncoin reports as
-        zero results is not a miss. A pinned backend is a single tier: its
-        errors surface and it never escalates.
+        miss of the one before (`_is_hit`): an error, a timeout, a block page, or
+        an empty page inside the count leboncoin announced. A page leboncoin
+        reports as zero results is an answer. A pinned backend is a single tier:
+        its errors surface and it never escalates.
 
-        `api_call` is the unlocker's JSON-API route for this page, tried before
-        the HTML page. `served` gets the tier that answered, or `miss`.
+        `page` (1-indexed) places the page inside the count. `json_call` is the
+        unlocker's JSON route for this page; `json_ok[0]` turns False once that
+        route has failed, so the rest of the search does not ask it again. `served`
+        gets the tier that answered, or `miss`.
 
         Why the unlocker leads: it is a flat $0.0015 per page that lands, and it
         solves DataDome server-side. A page costs 410 KB × $8.40/GB = $0.0033 on
@@ -803,6 +815,9 @@ class LeboncoinAdapter(ScrapeAdapter):
         backend = _chain_name(backend)
         brd_ready = brd.is_enabled()
         proxy_ready = self._proxy_ready()
+        if json_ok is None:
+            json_ok = [json_call is not None]
+        first_index = (page - 1) * _HTML_PAGE_SIZE
 
         if backend == "proxy" and not proxy_ready:
             raise ValueError(
@@ -814,36 +829,51 @@ class LeboncoinAdapter(ScrapeAdapter):
 
         tiers: list[tuple[str, Callable[[], Awaitable[PageAnswer]]]] = []
         if backend in ("auto", "unlocker") and brd_ready:
-            tiers.append(("unlocker", partial(self._unlocker_page, url, api_call)))
+            tiers.append(("unlocker", partial(
+                self._unlocker_page, url, page, json_call, json_ok,
+            )))
         if backend in ("auto", "proxy") and proxy_ready:
             tiers.append(("proxy", partial(self._fetch_page_proxy, url)))
         if backend in ("auto", "browser"):
             tiers.append(("browser", partial(self._fetch_page_browser, url)))
 
         (ads, total), tier = await _run_tiers(
-            tiers, accept=lambda answer: _is_hit(answer[0], answer[1], expect_results),
+            tiers, accept=lambda answer: _is_hit(answer[0], answer[1], first_index),
         )
         if served is not None:
             served.append(tier)
         return ads, total
 
     async def _unlocker_page(
-        self, url: str, api_call: Optional[Callable[[], Awaitable[PageAnswer]]],
+        self,
+        url: str,
+        page: int,
+        json_call: Optional[Callable[[], Awaitable[PageAnswer]]],
+        json_ok: list[bool],
     ) -> PageAnswer:
-        """The unlocker tier: the JSON API when the search allows it, else the HTML page.
+        """The unlocker tier: its JSON route, then the HTML page of the same search.
 
-        A robots refusal of the API is a route policy, not a miss: the zone
-        honours leboncoin's robots.txt, which disallows /finder/, and the HTML
-        page of the same search is still served by the unlocker. So it is asked
-        for here, on this page only. Any other API failure raises, and counts as
-        a miss of this tier.
+        Both routes are Web Unlocker requests at the same flat price, and the
+        proxy is not. So a JSON route that fails, or answers an empty page inside
+        the count, is answered by the HTML page here, before the tier is left. A
+        robots refusal is the same case: the zone honours leboncoin's robots.txt,
+        which disallows /finder/, while the HTML page is allowed. Once the JSON
+        route has failed, `json_ok[0]` is False and the rest of the search skips
+        it, so each page does not wait for it again.
         """
-        if api_call is not None:
+        if json_call is not None:
             try:
-                return await api_call()
-            except brd.BRDRobotsError as e:
-                _log.warning("leboncoin JSON API refused by robots policy (%s) — "
-                             "HTML page instead", e)
+                ads, total = await json_call()
+                if _is_hit(ads, total, (page - 1) * _API_PAGE_SIZE):
+                    return ads, total
+                _log.info("leboncoin JSON API gave a miss (no ads, no count inside the "
+                          "total) — HTML page of the same unlocker instead")
+            except budget.BudgetExceeded:
+                raise
+            except Exception as e:
+                _log.warning("leboncoin JSON API failed (%s) — HTML page of the same "
+                             "unlocker instead", e)
+            json_ok[0] = False
         return await self._fetch_page_brd(url)
 
     @staticmethod
@@ -988,7 +1018,7 @@ class LeboncoinAdapter(ScrapeAdapter):
         return listing
 
     async def _get_detail_brd(self, url: str) -> Listing:
-        html = await brd.fetch_html(url, timeout=self.UNLOCKER_TIMEOUT)
+        html = await brd.fetch_html(url)
         return _detail_listing(_extract_next_data_from_html(html), url)
 
     async def _get_detail_proxy(self, url: str) -> Listing:
