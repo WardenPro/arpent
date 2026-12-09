@@ -27,7 +27,8 @@ def main() -> int:
                         "54,55,57,88 — swept in order, each with its own checkpoint")
     p.add_argument("--kind", default="for_sale", choices=("for_sale", "for_rent", "car"))
     p.add_argument("--backend", default="auto",
-                   help="auto (proxy→unlocker→browser), proxy, unlocker, browser")
+                   help="auto (unlocker→proxy→browser, each tier only on a miss of "
+                        "the one before; the default), proxy, unlocker, browser")
     p.add_argument("--concurrency", type=int, default=3,
                    help="parallel pages; above ~4 the residential pool blocks faster")
     p.add_argument("--pause", type=float, default=1.5, help="base delay between pages (s)")

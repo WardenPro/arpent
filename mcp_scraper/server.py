@@ -243,8 +243,8 @@ async def scrape_backends() -> dict:
         "unlocker_enabled": brd_ready,
         "brd_enabled": brd_ready,  # legacy alias for unlocker_enabled
         "notes": {
-            "proxy":    "Residential rotating IP + Chrome headers. ~1.5s/page, ~$0.015/page. Fastest. Aliases: residential, resi.",
-            "unlocker": "Web Unlocker API. ~5-30s/page, $0.0015/req. Cheapest per request, slow. Aliases: web, brd (legacy).",
+            "proxy":    "Residential rotating IP + Chrome headers. ~1.5s/page when it lands, ~$0.0033/page (410 KB at $8.40/GB); DataDome refuses most exits. Second tier of auto. Aliases: residential, resi.",
+            "unlocker": "Web Unlocker API. ~5-30s/page, $0.0015/req, flat. Cheapest page that lands. First tier of auto. Aliases: web, brd (legacy).",
             "browser":  "Local patchright. Free, but needs DISPLAY + cold-start.",
         },
         "aliases": {"brd": "unlocker", "residential": "proxy", "resi": "proxy", "web": "unlocker"},
@@ -417,10 +417,12 @@ async def search(
         page: 1-indexed starting page.
         limit: max listings to return after filtering.
         backend: scrape transport — one of:
-            "auto"     (default) — prefer Web Unlocker, then the
+            "auto"     (default) — Web Unlocker first, then the
                        residential proxy (often DataDome-blocked), then the
-                       local browser; on apparent block in the preferred
-                       path, transparently retry with the next.
+                       local browser. The next tier is tried only on a miss
+                       of the one before: an error, a timeout, a block page,
+                       or an empty page. A page leboncoin reports as zero
+                       results is an answer, not a miss.
                        Recommended for resilience.
             "proxy"    force the BrightData residential rotating proxy
                        ($/GB, ~1.5s/page, no server-side captcha solve).

@@ -27,9 +27,9 @@ Contre-intuitif et pourtant net : **l'unlocker est le canal le moins cher pour
 un balayage de masse**, 2,2× moins que le résidentiel, parce qu'il facture à la
 requête et pas au volume. Le résidentiel n'a qu'un avantage, la latence (1-3 s
 contre 20-130 s), qui compte pour une recherche interactive et pas du tout pour
-un indexeur. Pire : quand le résidentiel échoue, on paie l'unlocker **en plus**,
-donc la tentative proxy n'est que de la latence ajoutée. `ops/index.sh` épingle
-donc `unlocker` ; un département complet coûte ~$0,5 et non ~$1,2.
+un indexeur. D'où la chaîne `auto` : l'unlocker d'abord, le proxy et le
+navigateur seulement sur un raté. Un département complet coûte ~$0,5 au lieu de
+~$1,2 quand le proxy passait en premier.
 
 ## ‼️ PRIORITÉ — le débit, plus le coût
 
@@ -39,7 +39,30 @@ résidentiel s'épuise (~60 % de pages utiles au début, **0/20 après ~150
 requêtes**), et tout ce qui retombe sur Web Unlocker prend 20 à 130 s par page.
 Une passe Haute-Savoie tient donc en 1,5-3 h au lieu de ~20 min.
 
-Pistes, par rapport gain/effort :
+**Décision du propriétaire, qui remplace la piste « rotation de zone » :
+Web Unlocker par défaut partout (le moins cher), et seulement en cas d'échec ou
+de page vide : proxy résidentiel, puis navigateur local.** Fait dans la PR
+`claude/debit-unlocker-par-defaut` :
+
+- [x] **Chaîne `auto` unlocker → proxy → navigateur partout.** `ops/index.sh`,
+      `scripts/bulk_scrape.py` et `scripts/refresh_pool.py` ne sont plus épinglés
+      sur l'unlocker. `get_detail` (fiche seule) suit la même chaîne : il lui
+      manquait le proxy.
+- [x] **Un raté de l'unlocker est défini et testé** (`_is_hit`) : une exception
+      ou un délai de 150 s, une page de blocage (pas de données de recherche),
+      une page vide là où des annonces sont attendues. Une vraie page « 0
+      résultat » (`total` explicite à zéro) n'est pas un raté : ni proxy ni
+      navigateur ne sont appelés pour une réponse vide que leboncoin affirme.
+- [x] **Corrigé au passage** : (a) `BudgetExceeded` était avalé par la chaîne,
+      et la passe continuait sur le navigateur gratuit au lieu de s'arrêter au
+      plafond ; (b) une page 1 de sonde sans total était lue comme une tranche
+      vide, et le rapport disait `complete` ; (c) une réponse non JSON de l'API
+      unlocker ne déclenchait aucun repli ; (d) le `total: 0` était perdu.
+- [x] **Mesure** : le rapport de l'indexeur donne `pages_by_backend` (unlocker,
+      proxy, navigateur, échec), et chaque page journalise le backend qui l'a
+      servie.
+
+Pistes déjà jugées :
 
 - [x] ~~**Zone datacenter en premier étage.**~~ **Testée le 28/07/2026 :
       inutilisable sur leboncoin.** La zone route correctement
@@ -49,14 +72,15 @@ Pistes, par rapport gain/effort :
       contre 1/4 pour le résidentiel sur les mêmes pages à la même minute. Le
       test complet coûte 12 Ko. Ne pas y revenir sans changement côté
       BrightData (IP dédiées, autre ASN).
-- [ ] **Rotation de zone quand le taux d'échec grimpe** plutôt que de continuer
-      à taper la même. Le sweeper abandonne aujourd'hui une tranche murée ; il
-      pourrait changer de zone avant d'abandonner. À noter depuis la mesure
-      ci-dessous : il ne reste que deux étages réellement utiles
-      (résidentiel, unlocker), donc la rotation a peu de marge.
 - [ ] **Mesurer le profil d'impersonation.** `BRD_IMPERSONATE=chrome131` par
       défaut, non départagé de `chrome124`/`chrome136` : l'A/B est tombé
       pendant que le pool était à 0/20, donc sans signal.
+- [ ] **Mesurer le débit réel d'une passe complète sur la chaîne `auto`** :
+      `pages_by_backend` et le temps écoulé du rapport d'`ops/index.sh`, un
+      département à la fois. C'est la seule mesure qui dit si le temps gagné
+      est là.
+- SeLoger garde proxy → navigateur : son module a retiré l'unlocker après une
+      mesure (GeeTest). Le réactiver là-bas est une décision à part.
 
 ## ✅ Fait — `dossier` + `playbook` : le serveur se documente pour l'IA
 

@@ -112,14 +112,12 @@ async def _refresh_one(search: dict[str, Any], pages: int) -> dict:
 
     for page in range(1, pages + 1):
         try:
-            # Pinned, not "auto". The auto chain tries the residential proxy
-            # first, which costs 410 KB x $8.40/GB = $0.0033 a page against a
-            # flat $0.0015, lands ~13% of the time once DataDome knows the pool,
-            # and escalates to the unlocker on every failure anyway — so "auto"
-            # pays twice for the same page. Unattended and twice a day, that is
-            # the last place to leave a default that expensive.
+            # auto: the unlocker answers first, so a page that lands is paid for
+            # once, at the flat $0.0015. The residential proxy and the browser
+            # are reached only on a miss. Unattended, that fallback is what keeps
+            # a miss from becoming a lost page; a pinned unlocker would lose it.
             sr = await adapter.search(filters=filters, page=page, limit=35,
-                                      backend="unlocker")
+                                      backend="auto")
         except Exception as e:
             errors.append(f"page={page} {e}")
             _log.warning("[%s] page %d failed: %s", label, page, e)

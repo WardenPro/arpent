@@ -33,7 +33,8 @@ ressource `lbc://guide`. Une fiche par intention (`terrain`, `logement`,
 rater, et les conclusions que la donnée ne permet pas.
 
 ### Recherche d'annonces
-- **Leboncoin** et **SeLoger** via proxy résidentiel + browser stealth (anti-bot)
+- **Leboncoin** via Web Unlocker, puis proxy résidentiel, puis navigateur : chaque palier n'est tenté qu'après un échec du précédent (erreur, délai, page de blocage, page vide)
+- **SeLoger** via proxy résidentiel, puis navigateur stealth (anti-bot)
 - Indexation automatique en base SQLite à chaque recherche
 - Filtres : prix, surface, localisation, type de bien, carburant, kilométrage…
 
