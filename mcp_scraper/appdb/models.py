@@ -181,6 +181,9 @@ class Chat(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(120), default="Nouvelle conversation")
     model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    # The model the general agent's specialists run on, as chosen in this conversation;
+    # NULL = providers.yaml's `council_model`, else the conversation's model.
+    council_model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     # The agent the chat was started with; the chat survives the agent's deletion.
     agent_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("agents.id", ondelete="SET NULL", name="fk_chats_agent_id_agents"), nullable=True)

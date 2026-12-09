@@ -80,6 +80,7 @@ export function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     tools: ['search_cache'],
     model: null,
     system: true,
+    consults: false,
     created_at: 1,
     ...extra,
   }

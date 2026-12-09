@@ -69,7 +69,8 @@ def test_models_hide_everything_but_labels():
     c = login(app, "a@x.fr")
     body = c.get("/api/v1/assistant/models").json()
     assert body == {"models": [{"id": "local/rapide", "label": "Rapide", "provider": "local",
-                                "tools": True, "default": True}], "problems": []}
+                                "tools": True, "default": True, "price_level": 3}],
+                    "council_default": None, "problems": []}
 
 
 def test_a_conversation_streams_and_is_stored():
@@ -168,6 +169,7 @@ def test_problems_are_for_admins_and_no_config_means_no_model(monkeypatch, tmp_p
     admin = login(app, "boss@x.fr", admin=True)
     member = login(app, "m@x.fr")
     assert "assistant désactivé" in admin.get("/api/v1/assistant/models").json()["problems"][0]
-    assert member.get("/api/v1/assistant/models").json() == {"models": [], "problems": []}
+    assert member.get("/api/v1/assistant/models").json() == {
+        "models": [], "council_default": None, "problems": []}
     chat = member.post("/api/v1/chats", json={}).json()["id"]
     assert member.post(f"/api/v1/chats/{chat}/messages", json={"text": "x"}).status_code == 400

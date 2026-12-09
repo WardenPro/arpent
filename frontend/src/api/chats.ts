@@ -81,7 +81,12 @@ export interface ListingsBlock {
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(
   chatId: string,
-  body: { text: string; model?: string | null; document_ids?: string[] },
+  body: {
+    text: string
+    model?: string | null
+    document_ids?: string[]
+    council_model?: string
+  },
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

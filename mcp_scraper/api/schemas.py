@@ -115,6 +115,8 @@ class AgentOut(BaseModel):
     tools: Optional[list[str]] = None  # None = every tool the site allows
     model: Optional[str] = None
     system: bool  # provided with the site: read-only
+    # The general agent: it consults specialists, and its conversations choose their model.
+    consults: bool = False
     created_at: int
 
 
@@ -478,17 +480,22 @@ class NotificationsRead(BaseModel):
 
 
 class ModelOut(BaseModel):
-    """A model of `providers.yaml` as the picker shows it — no URL, no key."""
+    """A model of `providers.yaml` as the picker shows it — no URL, no key, no price:
+    only its price relative to the others, from 0 (free) to 3 (the dearest)."""
 
     id: str
     label: str
     provider: str
     tools: bool
     default: bool
+    price_level: int
 
 
 class ModelsOut(BaseModel):
     models: list[ModelOut]
+    # The model the specialists run on when a conversation has not chosen one
+    # (providers.yaml's council_model); None: the conversation's own model.
+    council_default: Optional[str] = None
     # Why the assistant is off or partial, for admins (empty for others).
     problems: list[str] = []
 
@@ -497,6 +504,7 @@ class ChatOut(BaseModel):
     id: str
     title: str
     model: Optional[str] = None
+    council_model: Optional[str] = None
     agent_id: Optional[str] = None
     created_at: int
     updated_at: int
@@ -554,6 +562,9 @@ DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     model: Optional[str] = Field(None, max_length=120)
+    # The specialists' model, kept on the conversation: absent = the one already chosen,
+    # "" = the default, else a model of `model_ids()`.
+    council_model: Optional[str] = Field(None, max_length=120)
     # Documents joined with « + » (lot 8): yours only, three at most.
     document_ids: list[DocumentId] = Field(default_factory=list, max_length=3)
 

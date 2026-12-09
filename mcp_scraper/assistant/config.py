@@ -12,6 +12,7 @@
         models:
           claude-sonnet-5-5: {label: Approfondi, context: 200000}
     default_model: ollama/qwen3:32b
+    council_model: ollama/qwen3:32b   # the specialists of the general agent (optional)
 
 Keys are **references to environment variables**, never literals: the file
 can then be committed, shown, or mounted read-only without leaking anything,
@@ -119,6 +120,10 @@ class Config(BaseModel):
 
     providers: dict[str, ProviderSpec] = Field(default_factory=dict)
     default_model: Optional[str] = None
+    # The model the general agent's specialists run on (`council.py`), when a
+    # conversation has not chosen one. Unset, or unavailable: the specialists run
+    # on the conversation's own model, as before.
+    council_model: Optional[str] = None
     problems: list[str] = Field(default_factory=list, exclude=True)
 
     def resolve(self, model_id: Optional[str]) -> tuple[str, ProviderSpec, str, ModelSpec]:
@@ -131,12 +136,24 @@ class Config(BaseModel):
     def model_ids(self) -> list[str]:
         return [f"{p}/{m}" for p, spec in self.providers.items() for m in spec.models]
 
+    def price_levels(self) -> dict[str, int]:
+        """Each model's relative price, 0 (free) to 3 (the dearest): the picker shows
+        « $ », « $$ », « $$$ » rather than the prices, which stay on the server. A model
+        costs input plus output per million tokens, and each level is a third of the
+        dearest model's cost."""
+        prices = {f"{p}/{m}": ms.cost_in + ms.cost_out
+                  for p, spec in self.providers.items() for m, ms in spec.models.items()}
+        top = max(prices.values(), default=0.0)
+        return {mid: 0 if price <= 0 else min(3, 1 + int(3 * price / top))
+                for mid, price in prices.items()}
+
     def public_models(self) -> list[dict[str, Any]]:
-        """What the model picker may show: no URL, no key, no variable name."""
+        """What the model picker may show: no URL, no key, no variable name, no price."""
         default = self.default_model or next(iter(self.model_ids()), None)
+        levels = self.price_levels()
         return [
             {"id": f"{p}/{m}", "label": ms.label or m, "provider": p, "tools": ms.tools,
-             "default": f"{p}/{m}" == default}
+             "default": f"{p}/{m}" == default, "price_level": levels[f"{p}/{m}"]}
             for p, spec in self.providers.items() for m, ms in spec.models.items()
         ]
 
@@ -158,6 +175,9 @@ def parse(text: str) -> Config:
     if config.default_model and config.default_model not in config.model_ids():
         config.problems.append(f"modèle par défaut {config.default_model} indisponible")
         config.default_model = None
+    if config.council_model and config.council_model not in config.model_ids():
+        config.problems.append(f"modèle des spécialistes {config.council_model} indisponible")
+        config.council_model = None
     return config
 
 

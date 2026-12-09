@@ -14,6 +14,16 @@ import { useChatStream } from './useChatStream'
 interface Pending {
   send?: string
   documents?: DocumentRef[]
+  // The pickers' choices of the page that created the conversation.
+  model?: string | null
+  council?: string
+}
+
+/** What the person picked on this page, per conversation (« new » before it has an id).
+ * A pick wins over what the conversation stores, for as long as the page stays open. */
+interface Picks {
+  model?: string
+  council?: string
 }
 
 /** `/chat?document=…` (« Analyser » on the Documents page) joins that document. */
@@ -29,9 +39,21 @@ export function ChatPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const chat = useChat(id)
-  const models = useModels().data?.models ?? []
-  const [model, setModel] = useState<string | null>(null)
-  const chosen = model ?? models.find((m) => m.default)?.id ?? null
+  const modelList = useModels().data
+  const models = modelList?.models ?? []
+  const [picks, setPicks] = useState<Record<string, Picks>>({})
+  const pickKey = id ?? 'new'
+  const pick = picks[pickKey] ?? {}
+  const update = (patch: Picks) =>
+    setPicks((all) => ({ ...all, [pickKey]: { ...all[pickKey], ...patch } }))
+  // The conversation's own choices come first, when the configuration still offers them.
+  const stored = chat.data?.chat
+  const offered = (value: string | null | undefined) => models.some((m) => m.id === value)
+  const defaultModel = models.find((m) => m.default)?.id ?? null
+  const chosen = pick.model ?? (offered(stored?.model) ? stored?.model : null) ?? defaultModel
+  // '' is the default: the file's council_model, else the conversation's own model.
+  const storedCouncil = offered(stored?.council_model) ? (stored?.council_model ?? '') : ''
+  const councilChosen = pick.council ?? storedCouncil
   const { live, send, busy } = useChatStream(id)
   const create = useCreateChat()
   const [right, setRight] = useState<ListingsBlock | null>(null)
@@ -40,6 +62,17 @@ export function ChatPage() {
   const [params] = useSearchParams()
   const agentId = id ? chat.data?.chat.agent_id : params.get('agent')
   const agent = useAgent(agentId).data
+  // Only the general agent consults specialists, so only its conversations choose their model.
+  const consults = !!agent?.consults
+  const councilName = models.find((m) => m.id === modelList?.council_default)?.label
+  const specialists =
+    consults && models.length > 1
+      ? {
+          value: councilChosen,
+          defaultLabel: councilName ? `Par défaut : ${councilName}` : 'Comme l’agent général',
+          onChange: (value: string) => update({ council: value }),
+        }
+      : undefined
   // null = untouched: the preset applies until the person changes the list.
   const [picked, setPicked] = useState<DocumentRef[] | null>(null)
   const preset = usePreset(id, params.get('document'))
@@ -51,16 +84,20 @@ export function ChatPage() {
   useEffect(() => {
     if (id && pending) {
       void navigate(location.pathname, { replace: true, state: null })
-      void send(pending, chosen, state?.documents ?? [])
+      void send(pending, state?.model ?? chosen, state?.documents ?? [], 0, state?.council)
     }
   }, [id, pending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSend = (text: string) => {
     const documents = attached
+    const council = consults ? councilChosen : undefined
     setPicked([])
-    if (id) return void send(text, chosen, documents, chat.data?.messages.length ?? 0)
+    if (id) return void send(text, chosen, documents, chat.data?.messages.length ?? 0, council)
     create.mutate(agentId, {
-      onSuccess: (c) => void navigate(`/chat/${c.id}`, { state: { send: text, documents } }),
+      onSuccess: (c) =>
+        void navigate(`/chat/${c.id}`, {
+          state: { send: text, documents, model: chosen, council },
+        }),
     })
   }
 
@@ -100,7 +137,8 @@ export function ChatPage() {
         busy={busy || create.isPending || !!chat.data?.pending}
         models={models}
         model={chosen}
-        onModel={setModel}
+        onModel={(value) => update({ model: value })}
+        specialists={specialists}
       />
     </Conversation>
   )

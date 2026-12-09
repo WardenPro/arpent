@@ -69,10 +69,14 @@ def system_prompt(seed: agents.Seed) -> str:
 
 @dataclass
 class Council:
+    """`provider` is the specialists' own: the model they run on (`model`, "provider/model")
+    need not be the conversation's, so their calls are priced from that model's file entry."""
+
     provider: Provider
     tools: ToolsFactory
     exists: ui_tools.Exists
     max_tokens: int = 2048
+    model: Optional[str] = None
 
     async def consult(self, args: dict[str, Any]) -> tuple[str, list[loop.LoopEvent]]:
         asks = _asks(args)
@@ -98,7 +102,7 @@ class Council:
         result: dict[str, Any] = {"ok": False, "answer": "pas de réponse"}
         async with self.tools(policy) as box:
             turn = loop.Turn(self.provider, box, self.exists, max_tokens=self.max_tokens,
-                             max_calls=SUB_MAX_CALLS)
+                             max_calls=SUB_MAX_CALLS, model=self.model)
             async for ev in loop.run(turn, history):
                 if ev.type == "usage":
                     # Charged to this specialist, not to the general agent (`service.Recorder`).

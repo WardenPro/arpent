@@ -75,6 +75,9 @@ class Turn:
     max_calls: int = MAX_MODEL_CALLS
     tool_timeout: float = TOOL_TIMEOUT_S
     paid_tool_timeout: float = PAID_TOOL_TIMEOUT_S
+    # "provider/model" of `provider`: written on every usage event, so the call is
+    # billed at this model's prices and not another's (`service.Recorder`).
+    model: Optional[str] = None
     # Set when documents are joined to the conversation (lot 8) or in memory (lot 16).
     documents: Optional[attachments.Library] = None
     # The general agent's sub-agents (`council.py`): its tool and the handler
@@ -141,6 +144,8 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
                                     "cache_write": ev.cache_write}
             if ev.cost_usd is not None:
                 data["cost_usd"] = ev.cost_usd  # the provider's bill, not the file's prices
+            if turn.model is not None:
+                data["model"] = turn.model
             yield LoopEvent("usage", data)
         elif isinstance(ev, Done):
             break

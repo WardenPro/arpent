@@ -21,9 +21,15 @@ Dans cet ordre, chacun une PR :
       de trafic réel ; ces chiffres ne doivent pas être relus comme une mesure de production.
       Non simulé : les conversations de plusieurs tours, qui relisent l'historique
       entier à chaque tour, là où le facteur peut monter plus haut.
-- [ ] **Spécialistes sur un modèle moins cher** : `council_model` dans
+- [x] **Spécialistes sur un modèle moins cher** : `council_model` dans
       `providers.yaml` ; la collecte (outils + résumé) sur le petit modèle, la
-      synthèse de l'agent général sur le gros.
+      synthèse de l'agent général sur le gros. Fait : sélecteur « Modèle des
+      spécialistes » par conversation (`chats.council_model`, migration 0012),
+      à défaut `council_model`, à défaut le modèle de la conversation. Le
+      provider du council est celui du modèle choisi ; chaque appel est facturé
+      à son propre modèle (`usage.model`). Prix relatifs affichés ($ à $$$),
+      jamais les prix. Reste, à la mesure : un réglage par spécialiste côté
+      admin (`agents.model`), non fait.
 - [x] **Agents planifiés** (« chaque lundi, refais le point sur Nancy ») : une
       table de planifications, le worker crée les `agent_runs` à l'heure dite.
       Fait : jours, heure et fuseau (Europe/Paris par défaut), une occurrence =

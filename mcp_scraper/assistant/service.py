@@ -134,6 +134,12 @@ class Recorder:
     # Whom the usage is charged to: the provided agents by slug. A consulted
     # specialist's calls are its own; the rest belong to the conversation's agent.
     specialists: dict[str, str] = field(default_factory=dict)
+    # The prices of the other models this turn may call, by id: the specialists'
+    # model can differ from the conversation's. Each call is billed at its own model.
+    priced: dict[str, cfg.ModelSpec] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.priced.setdefault(self.model_id, self.model)
 
     def save_new(self, msgs: list[Message]) -> None:
         for m in msgs:
@@ -167,13 +173,15 @@ class Recorder:
             self.meta["blocks"].append(d)
         elif ev.type == "usage":
             slug = d.get("agent")
+            # The model that made the call (`loop.Turn.model`), and its own prices.
+            model_id = d.get("model") or self.model_id
             self.db.add(Usage(
-                user_id=self.chat.user_id, chat_id=self.chat.id, model=self.model_id,
+                user_id=self.chat.user_id, chat_id=self.chat.id, model=model_id,
                 input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
                 cache_read_tokens=int(d.get("cache_read", 0)),
                 cache_write_tokens=int(d.get("cache_write", 0)),
                 agent_id=self.specialists.get(slug) if slug else self.chat.agent_id,
-                cost_usd=billed(self.model, d)))
+                cost_usd=billed(self.priced[model_id], d)))
 
 
 def billed(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
@@ -212,13 +220,22 @@ def _offers_search(policy: mcp_bridge.ToolPolicy) -> bool:
     return any(policy.permits(name) for name in mcp_bridge.PAID)
 
 
-def _council(assistant: Assistant, provider: Provider, spec: cfg.ModelSpec,
-             agent: Optional[Agent]) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
-    """The general agent's sub-agents run on the conversation's model."""
+def _specialists_model(assistant: Assistant, chat: Chat) -> Optional[str]:
+    """The model the general agent's specialists run on: the conversation's choice while
+    the configuration still offers it, else providers.yaml's `council_model` (checked when
+    the file loads), else None: the conversation's own model, as before."""
+    if chat.council_model in assistant.config.model_ids():
+        return chat.council_model
+    return assistant.config.council_model
+
+
+def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: Provider,
+             spec: cfg.ModelSpec) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
+    """The general agent's sub-agents, on the model `name` (its provider and specs)."""
     if not agents.is_general(agent):
         return None
     c = council.Council(provider, assistant.tools, assistant.exists,
-                        max_tokens=min(spec.max_output, 2048))
+                        max_tokens=min(spec.max_output, 2048), model=name)
     return council.CONSULT_AGENTS, c.consult
 
 
@@ -234,7 +251,11 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     chat.model = model_name
     if chat.title == "Nouvelle conversation":
         chat.title = " ".join(text.split())[:60] or chat.title
-    rec = Recorder(db, chat, model_name, spec, specialists=agents.provided_ids(db))
+    chosen = _specialists_model(assistant, chat) if agents.is_general(agent) else None
+    s_name, s_provider, s_spec = ((model_name, provider, spec) if chosen is None
+                                  else assistant.provider(chosen))
+    rec = Recorder(db, chat, model_name, spec, specialists=agents.provided_ids(db),
+                   priced={} if chosen is None else {s_name: s_spec})
     rec.save_user(text, list(documents))
     docs = joined_documents(db, chat)
     remembered = memory.load(db, chat.user_id)
@@ -250,8 +271,10 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     pending: dict[str, Any] = {}
     async with assistant.tools(policy) as box:
         turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
+                         model=model_name,
                          documents=attachments.Library(library) if library else None,
-                         consult=_council(assistant, provider, spec, agent), shelf=shelf)
+                         consult=_council(assistant, agent, s_name, s_provider, s_spec),
+                         shelf=shelf)
         async for ev in loop.run(turn, msgs):
             rec.event(ev, pending)
             if ev.type in ("tool_end", "done", "error"):

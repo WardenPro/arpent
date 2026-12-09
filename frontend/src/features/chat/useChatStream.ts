@@ -73,7 +73,14 @@ export function useChatStream(chatId: string | undefined) {
   useEffect(() => () => abort.current?.abort(), [chatId])
 
   const send = useCallback(
-    async (text: string, model?: string | null, documents: DocumentRef[] = [], baseline = 0) => {
+    async (
+      text: string,
+      model?: string | null,
+      documents: DocumentRef[] = [],
+      baseline = 0,
+      // Undefined: the conversation keeps the specialists' model it already has.
+      council?: string,
+    ) => {
       if (!chatId) return
       const controller = new AbortController()
       abort.current = controller
@@ -82,7 +89,7 @@ export function useChatStream(chatId: string | undefined) {
       try {
         await streamMessage(
           chatId,
-          { text, model, document_ids: documents.map((d) => d.id) },
+          { text, model, document_ids: documents.map((d) => d.id), council_model: council },
           (e) => {
             current = reduce(current, e)
             setLive(current)
