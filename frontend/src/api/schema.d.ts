@@ -126,7 +126,8 @@ export interface paths {
      * Usage
      * @description What the assistant spent over the last `days`: in total, per agent, and per
      *     recent run. The cache rate is the share of input tokens read back from the prompt
-     *     cache. No question and no person is named: only agents, runs and their cost.
+     *     cache. No question and no person is named: only agents, runs and their cost. A
+     *     run's figures are those of `runs.spend`, the same as its own cost.
      */
     get: operations['usage_api_v1_admin_usage_get']
     put?: never

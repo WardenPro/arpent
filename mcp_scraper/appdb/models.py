@@ -228,7 +228,8 @@ class Usage(Base):
     `input_tokens` is every token the model read, cached or not; the two cache
     counters say how many were read back from the prompt cache and how many were
     written to it. `agent_id` is who made the call (a consulted specialist, else
-    the chat's agent); `run_id` is the background run the call belongs to.
+    the chat's agent). A run's calls are found through their conversation, see
+    `assistant/runs.spend`.
     """
 
     __tablename__ = "usage"
@@ -244,7 +245,6 @@ class Usage(Base):
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     agent_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    run_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     at: Mapped[int] = mapped_column(Integer, default=now)
 
 

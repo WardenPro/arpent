@@ -1,8 +1,10 @@
-"""What the assistant spent, per agent and per run: the admin's cost figures.
+"""What the assistant spent, per agent and per recent run: the admin's cost figures.
 
-Read from the `usage` rows, one per model call. `input_tokens` counts every token
-the model read, cached or not, so the cache rate is the cache reads over that
-total. A run's cost is the calls charged to it; the people who asked are not shown.
+The totals and the agents are read from the `usage` rows, one per model call;
+`input_tokens` counts every token the model read, cached or not, so the cache rate
+is the cache reads over that total. A run's own figures are not computed here: they
+come from `assistant/runs.spend`, the one definition of what a run used, which the
+run's cost (`RunOut.cost_usd`) reads too.
 """
 from __future__ import annotations
 
@@ -24,7 +26,9 @@ _SUMS = (func.count(Usage.id), func.coalesce(func.sum(Usage.input_tokens), 0),
 
 
 @dataclass(frozen=True)
-class Spend:
+class Line:
+    """Spend over a period: the whole of it, or one agent's."""
+
     label: str
     calls: int
     input_tokens: int
@@ -33,33 +37,21 @@ class Spend:
     output_tokens: int
     cost_usd: float
 
-    @property
-    def cache_rate(self) -> float:
-        return self.cache_read_tokens / self.input_tokens if self.input_tokens else 0.0
-
-
-@dataclass(frozen=True)
-class RunSpend:
-    id: str
-    status: str
-    created_at: int
-    spend: Spend  # labelled with the agent the run was asked of
-
 
 @dataclass(frozen=True)
 class Report:
-    total: Spend
-    agents: list[Spend]  # most expensive first
-    runs: list[RunSpend]  # most recent first
+    total: Line
+    agents: list[Line]  # most expensive first
+    runs: list[tuple[AgentRun, str]]  # most recent first, with the label of the agent asked
 
 
-def _spend(label: str, row: Sequence[Any]) -> Spend:
+def _line(label: str, row: Sequence[Any]) -> Line:
     calls, tokens_in, read, write, out, cost = row
-    return Spend(label, int(calls), int(tokens_in), int(read), int(write), int(out), float(cost))
+    return Line(label, int(calls), int(tokens_in), int(read), int(write), int(out), float(cost))
 
 
 def report(db: Session, since: int) -> Report:
-    """Spend since the given instant (UTC seconds): the whole, per agent, per run."""
+    """Spend since the given instant (UTC seconds), and the recent runs that started since."""
     names = dict(db.execute(select(Agent.id, Agent.name)).all())
 
     def label(agent_id: str | None) -> str:
@@ -67,19 +59,11 @@ def report(db: Session, since: int) -> Report:
             return "Sans agent"
         return names.get(agent_id, "Agent supprimé")
 
-    total = _spend("Total", db.execute(select(*_SUMS).where(Usage.at >= since)).one())
-    per_agent = [_spend(label(aid), row) for aid, *row in db.execute(
+    total = _line("Total", db.execute(select(*_SUMS).where(Usage.at >= since)).one())
+    per_agent = [_line(label(aid), row) for aid, *row in db.execute(
         select(Usage.agent_id, *_SUMS).where(Usage.at >= since).group_by(Usage.agent_id)).all()]
-    per_agent.sort(key=lambda s: s.cost_usd, reverse=True)
-
+    per_agent.sort(key=lambda line: line.cost_usd, reverse=True)
     runs = db.scalars(select(AgentRun).where(AgentRun.created_at >= since)
                       .order_by(AgentRun.created_at.desc(), AgentRun.id).limit(RUNS_SHOWN)).all()
-    by_run: dict[str, Sequence[Any]] = {}
-    if runs:
-        by_run = {rid: row for rid, *row in db.execute(
-            select(Usage.run_id, *_SUMS).where(Usage.run_id.in_([r.id for r in runs]))
-            .group_by(Usage.run_id)).all() if rid is not None}
-    shown = [RunSpend(r.id, r.status, r.created_at,
-                      _spend(label(r.agent_id), by_run.get(r.id, (0, 0, 0, 0, 0, 0.0))))
-             for r in runs]
-    return Report(total=total, agents=per_agent, runs=shown)
+    return Report(total=total, agents=per_agent,
+                  runs=[(run, label(run.agent_id)) for run in runs])

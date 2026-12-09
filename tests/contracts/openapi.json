@@ -4025,7 +4025,7 @@
     },
     "/api/v1/admin/usage": {
       "get": {
-        "description": "What the assistant spent over the last `days`: in total, per agent, and per\nrecent run. The cache rate is the share of input tokens read back from the prompt\ncache. No question and no person is named: only agents, runs and their cost.",
+        "description": "What the assistant spent over the last `days`: in total, per agent, and per\nrecent run. The cache rate is the share of input tokens read back from the prompt\ncache. No question and no person is named: only agents, runs and their cost. A\nrun's figures are those of `runs.spend`, the same as its own cost.",
         "operationId": "usage_api_v1_admin_usage_get",
         "parameters": [
           {

@@ -1,10 +1,11 @@
 """`GET /api/v1/admin/usage` : ce que l'assistant a coûté, par agent et par run."""
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import select
 
 from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import Agent, AgentRun, Usage, User, now
+from mcp_scraper.appdb.models import Agent, AgentRun, Chat, Usage, User, now
 
 from .test_api_chats import app_with, login
 
@@ -16,16 +17,19 @@ def test_the_admin_sees_spend_per_agent_and_per_run_with_the_cache_rate():
     with db.session() as s:
         user = s.scalar(select(User).where(User.email == "admin@x.fr"))
         chasseur = s.scalar(select(Agent).where(Agent.slug == "chasseur-affaires"))
-        run = AgentRun(user_id=user.id, agent_id=chasseur.id, question="q", status="done",
-                       created_at=now())
+        chat = Chat(user_id=user.id, agent_id=chasseur.id, title="Dossier")
+        s.add(chat)
+        s.flush()
+        run = AgentRun(user_id=user.id, agent_id=chasseur.id, chat_id=chat.id, question="q",
+                       status="done", created_at=now(), finished_at=now() + 60)
         s.add(run)
-        s.flush()  # l'identifiant du run est attribué ici
+        s.flush()
         s.add_all([
-            Usage(user_id=user.id, model="m", input_tokens=1_000, output_tokens=100,
-                  cache_read_tokens=600, cache_write_tokens=200, cost_usd=0.010,
-                  agent_id=chasseur.id, run_id=run.id),
+            Usage(user_id=user.id, chat_id=chat.id, model="m", input_tokens=1_000,
+                  output_tokens=100, cache_read_tokens=600, cache_write_tokens=200,
+                  cost_usd=0.010, agent_id=chasseur.id, at=now()),
             Usage(user_id=user.id, model="m", input_tokens=500, output_tokens=50,
-                  cost_usd=0.002),  # sans agent : un chat sans agent
+                  cost_usd=0.002),  # sans agent : un chat sans agent, hors de tout run
         ])
         s.commit()
         run_id = run.id
@@ -42,7 +46,9 @@ def test_the_admin_sees_spend_per_agent_and_per_run_with_the_cache_rate():
     assert body["agents"][0]["label"] == "Le Chasseur d'affaires"  # le plus cher d'abord
     [shown] = body["runs"]
     assert shown["id"] == run_id and shown["status"] == "done"
-    assert shown["label"] == "Le Chasseur d'affaires" and shown["calls"] == 1
+    assert shown["label"] == "Le Chasseur d'affaires"
+    assert shown["calls"] == 1 and shown["cache_rate"] == 0.6
+    assert shown["cost_usd"] == pytest.approx(0.010)
     assert "question" not in shown  # aucune question de personne dans le rapport
 
 

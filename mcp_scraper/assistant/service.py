@@ -131,9 +131,8 @@ class Recorder:
     model_id: str
     model: cfg.ModelSpec
     meta: dict[str, Any] = field(default_factory=lambda: {"tools": [], "blocks": []})
-    # Whom the usage is charged to: the background run that asked, if any, and the
-    # provided agents by slug (a consulted specialist's calls are its own).
-    run_id: Optional[str] = None
+    # Whom the usage is charged to: the provided agents by slug. A consulted
+    # specialist's calls are its own; the rest belong to the conversation's agent.
     specialists: dict[str, str] = field(default_factory=dict)
 
     def save_new(self, msgs: list[Message]) -> None:
@@ -174,7 +173,7 @@ class Recorder:
                 cache_read_tokens=int(d.get("cache_read", 0)),
                 cache_write_tokens=int(d.get("cache_write", 0)),
                 agent_id=self.specialists.get(slug) if slug else self.chat.agent_id,
-                run_id=self.run_id, cost_usd=usage_cost(self.model, d)))
+                cost_usd=usage_cost(self.model, d)))
 
 
 def usage_cost(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
@@ -219,7 +218,6 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  model_id: Optional[str],
                  disconnected: Callable[[], Awaitable[bool]] | None = None,
                  documents: tuple[Document, ...] = (),
-                 run_id: Optional[str] = None,
                  ) -> AsyncIterator[loop.LoopEvent]:
     """Store the user's message, run the loop, store everything it produced."""
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
@@ -228,8 +226,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     chat.model = model_name
     if chat.title == "Nouvelle conversation":
         chat.title = " ".join(text.split())[:60] or chat.title
-    rec = Recorder(db, chat, model_name, spec, run_id=run_id,
-                   specialists=agents.provided_ids(db))
+    rec = Recorder(db, chat, model_name, spec, specialists=agents.provided_ids(db))
     rec.save_user(text, list(documents))
     docs = joined_documents(db, chat)
     remembered = memory.load(db, chat.user_id)

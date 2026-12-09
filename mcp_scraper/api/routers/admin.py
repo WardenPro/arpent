@@ -19,7 +19,7 @@ from ... import budget
 from ...appdb import accounts, spend
 from ...appdb.db import get_db
 from ...appdb.models import Invite, User, now
-from ...assistant import agents
+from ...assistant import agents, runs
 from ...assistant.providers.base import Message, ProviderError
 from ...documents import store as doc_store
 from ..auth import client_ip, require_admin
@@ -221,23 +221,33 @@ async def test_provider(body: ProviderTestIn, request: Request, admin: Admin) ->
 DAY = 86_400
 
 
+_NO_CALL = runs.Spend(0, 0, 0, 0, 0, 0.0)  # a run that made no call
+
+
 @router.get("/usage", response_model=SpendReport)
 def usage(admin: Admin, db: DB, days: int = Query(30, ge=1, le=366)) -> Any:
     """What the assistant spent over the last `days`: in total, per agent, and per
     recent run. The cache rate is the share of input tokens read back from the prompt
-    cache. No question and no person is named: only agents, runs and their cost."""
+    cache. No question and no person is named: only agents, runs and their cost. A
+    run's figures are those of `runs.spend`, the same as its own cost."""
     report = spend.report(db, now() - days * DAY)
+    per_run = runs.spend(db, [run for run, _ in report.runs])
     return SpendReport(
-        days=days, total=SpendLine(**_fields(report.total)),
-        agents=[SpendLine(**_fields(s)) for s in report.agents],
-        runs=[RunSpend(**_fields(r.spend), id=r.id, status=r.status, created_at=r.created_at)
-              for r in report.runs])
+        days=days, total=SpendLine(**_fields(report.total.label, report.total)),
+        agents=[SpendLine(**_fields(s.label, s)) for s in report.agents],
+        runs=[RunSpend(**_fields(label, per_run.get(run.id, _NO_CALL)), id=run.id,
+                       status=run.status, created_at=run.created_at)
+              for run, label in report.runs])
 
 
-def _fields(s: spend.Spend) -> dict[str, Any]:
-    return {"label": s.label, "calls": s.calls, "input_tokens": s.input_tokens,
+def _fields(label: str, s: Any) -> dict[str, Any]:
+    """The figures of one row: `s` has the counters of `spend.Line` or of `runs.Spend`."""
+    tokens_in = s.input_tokens
+    return {"label": label, "calls": s.calls, "input_tokens": tokens_in,
             "cache_read_tokens": s.cache_read_tokens, "cache_write_tokens": s.cache_write_tokens,
-            "output_tokens": s.output_tokens, "cache_rate": s.cache_rate, "cost_usd": s.cost_usd}
+            "output_tokens": s.output_tokens,
+            "cache_rate": s.cache_read_tokens / tokens_in if tokens_in else 0.0,
+            "cost_usd": s.cost_usd}
 
 
 def _ms(started: float) -> int:
