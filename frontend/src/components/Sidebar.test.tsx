@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { makeAgent, ME, MONTH, renderPage, sent, stubApi } from '../test/utils'
+import { holdReplies, makeAgent, ME, MONTH, renderPage, sent, stubApi } from '../test/utils'
 import { Sidebar } from './Sidebar'
 
 function renderSidebar(props: Partial<Parameters<typeof Sidebar>[0]> = {}, path = '/') {
@@ -123,6 +123,35 @@ describe('Sidebar', () => {
       'href',
       '/agents',
     )
+  })
+
+  it('draws placeholder rows, not the empty hints, while the lists load', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/chats': hold.reply([]),
+      'GET /api/v1/me/favorites': hold.reply([SAVED]),
+      'GET /api/v1/me/recent': hold.reply([]),
+      'GET /api/v1/me/searches': hold.reply([]),
+      'GET /api/v1/agents': hold.reply([makeAgent('a')]),
+      'GET /api/v1/me/month': hold.reply(MONTH),
+    })
+    renderSidebar()
+    for (const name of [
+      'Chargement : chats récents',
+      'Chargement : favoris',
+      'Chargement : recherches',
+      'Chargement : vues récemment',
+      'Chargement : vos agents',
+      'Chargement de votre mois…',
+    ]) {
+      expect(screen.getByRole('status', { name })).toHaveAttribute('aria-busy', 'true')
+    }
+    expect(screen.queryByText(/^Aucun|^Vos conversations/)).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByRole('link', { name: /T3 vue mer/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Agent a/ })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: /^Chargement/ })).not.toBeInTheDocument()
   })
 
   it('logs out', async () => {

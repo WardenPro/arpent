@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { useSearches, useSetAlerts, type AlertSwitches } from '../../api/account'
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
 const KIND = {
@@ -73,7 +74,8 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
 export function NotificationsPage() {
   const notes = useNotifications()
   const read = useMarkRead()
-  const searches = useSearches().data ?? []
+  const searchQuery = useSearches()
+  const searches = searchQuery.data ?? []
   const [unreadOnly, setUnreadOnly] = useState(false)
   const items = (notes.data?.items ?? []).filter((n) => !unreadOnly || !n.read)
   const unread = notes.data?.unread ?? 0
@@ -112,6 +114,23 @@ export function NotificationsPage() {
           </button>
         ))}
       </div>
+      {notes.isPending && (
+        <SkeletonGroup
+          label="Chargement des notifications…"
+          className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
+        >
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-start gap-3 px-4 py-3">
+              <Skeleton className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <Skeleton className="h-3 w-2/5" />
+                <Skeleton className="h-3.5 w-3/4" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            </div>
+          ))}
+        </SkeletonGroup>
+      )}
       {notes.isError && (
         <p role="alert" className="mt-4 text-sm">
           Les notifications ne se chargent pas.
@@ -136,7 +155,21 @@ export function NotificationsPage() {
         <h2 id="alerts" className="text-sm font-semibold text-muted">
           Vos alertes
         </h2>
-        {searches.length === 0 ? (
+        {searchQuery.isPending ? (
+          <SkeletonGroup
+            label="Chargement de vos alertes…"
+            className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel"
+          >
+            {[0, 1].map((i) => (
+              <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                <Skeleton className="h-3.5 w-40" />
+                {[0, 1, 2].map((j) => (
+                  <Skeleton key={j} className="h-3.5 w-20" />
+                ))}
+              </div>
+            ))}
+          </SkeletonGroup>
+        ) : searches.length === 0 ? (
           <p className="mt-2 text-sm text-muted">
             Sauvegardez une recherche depuis{' '}
             <Link to="/annonces" className="text-accent-fg hover:underline">

@@ -11,6 +11,7 @@ import { EXPLORER, NOTIFICATIONS, PRICING } from '../lib/nav'
 import { AccountMenu } from './AccountMenu'
 import { NavEntry } from './NavEntry'
 import { SavedList } from './SavedList'
+import { Skeleton, SkeletonGroup } from './Skeleton'
 import { EmptyHint, SidebarSection } from './SidebarSection'
 import { ThemeToggle } from './ThemeToggle'
 
@@ -27,7 +28,7 @@ interface Props {
  */
 export function Sidebar({ me, collapsed, onToggle }: Props) {
   const unread = useNotifications().data?.unread ?? 0
-  const month = useMonth().data
+  const monthQuery = useMonth()
   if (collapsed) {
     return (
       <aside className="flex w-12 flex-col items-center border-r border-line bg-panel py-3">
@@ -91,7 +92,11 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
 
       <div className="mt-auto pt-5">
         <NavEntry item={PRICING} />
-        <MonthGauge value={month?.percent ?? 0} />
+        {monthQuery.isPending ? (
+          <MonthGaugeSkeleton />
+        ) : (
+          <MonthGauge value={monthQuery.data?.percent ?? 0} />
+        )}
         <AccountMenu me={me} />
       </div>
     </aside>
@@ -103,10 +108,11 @@ const AGENTS_SHOWN = 3
 
 /** « Vos agents » : yours first, then the provided ones; each starts a chat. */
 function YourAgents() {
-  const all = useAgents().data ?? []
+  const agentsQuery = useAgents()
+  const all = agentsQuery.data ?? []
   const agents = [...all.filter((a) => !a.system), ...all.filter((a) => a.system)]
   return (
-    <SidebarSection title="Vos agents">
+    <SidebarSection title="Vos agents" loading={agentsQuery.isPending} rows="avatar">
       {agents.length === 0 ? (
         <EmptyHint>Aucun agent.</EmptyHint>
       ) : (
@@ -136,12 +142,14 @@ function YourAgents() {
 }
 
 function RecentChats() {
-  const chats = useChats().data ?? []
+  const chatsQuery = useChats()
+  const chats = chatsQuery.data ?? []
   const [all, setAll] = useState(false)
   const shown = all ? chats : chats.slice(0, CHATS_SHOWN)
   return (
     <SidebarSection
       title="Chats récents"
+      loading={chatsQuery.isPending}
       action={
         <Link to="/chat" aria-label="Nouveau chat" className="hover:text-fg">
           <SquarePen size={13} />
@@ -190,16 +198,19 @@ function RecentChats() {
 }
 
 function PersonalBlocks() {
-  const favorites = useFavorites().data ?? []
-  const recent = useRecent().data ?? []
-  const searches = useSearches().data ?? []
+  const favoritesQuery = useFavorites()
+  const favorites = favoritesQuery.data ?? []
+  const recentQuery = useRecent()
+  const recent = recentQuery.data ?? []
+  const searchesQuery = useSearches()
+  const searches = searchesQuery.data ?? []
   const clear = useClearRecent()
   return (
     <>
-      <SidebarSection title="Favoris">
+      <SidebarSection title="Favoris" loading={favoritesQuery.isPending} rows="thumb">
         <SavedList items={favorites} empty="Aucun favori." />
       </SidebarSection>
-      <SidebarSection title="Recherches">
+      <SidebarSection title="Recherches" loading={searchesQuery.isPending}>
         {searches.length === 0 ? (
           <EmptyHint>Aucune recherche sauvegardée.</EmptyHint>
         ) : (
@@ -219,6 +230,8 @@ function PersonalBlocks() {
       </SidebarSection>
       <SidebarSection
         title="Vues récemment"
+        loading={recentQuery.isPending}
+        rows="thumb"
         action={
           recent.length > 0 ? (
             <button type="button" onClick={() => clear.mutate()} className="text-xs hover:text-fg">
@@ -230,6 +243,19 @@ function PersonalBlocks() {
         <SavedList items={recent} empty="Aucune annonce consultée." />
       </SidebarSection>
     </>
+  )
+}
+
+/** The month gauge while its figure is on its way: a label row, then the bar. */
+function MonthGaugeSkeleton() {
+  return (
+    <SkeletonGroup label="Chargement de votre mois…" className="mt-3 px-2">
+      <div className="flex h-4 items-center justify-between">
+        <Skeleton className="h-2.5 w-20" />
+        <Skeleton className="h-2.5 w-8" />
+      </div>
+      <Skeleton className="mt-1.5 h-1 w-full" />
+    </SkeletonGroup>
   )
 }
 

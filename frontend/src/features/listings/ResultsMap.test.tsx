@@ -147,4 +147,17 @@ describe('ResultsMap', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Carte indisponible hors connexion')
     expect(screen.getByRole('status')).not.toHaveClass('animate-pulse')
   })
+
+  it('notes the lost link over a map that has drawn, without covering it', () => {
+    renderMap()
+    fire('style.load')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Hors connexion : la carte ne se met plus à jour',
+    )
+  })
 })

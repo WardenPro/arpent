@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from './App'
-import { ME, sent, stubApi } from './test/utils'
+import { holdReplies, ME, sent, stubApi } from './test/utils'
 
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -29,6 +29,21 @@ describe('App', () => {
     renderAt('/tarifs')
     expect(await screen.findByRole('heading', { name: 'Tarifs' })).toBeInTheDocument()
     expect(await screen.findByText('10 %', { selector: 'p' })).toBeInTheDocument()
+  })
+
+  it('shows the app as placeholders while the session is checked, then the page', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/me': hold.reply(ME) })
+    renderAt('/')
+    expect(screen.getByRole('status', { name: 'Chargement de l’application…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    hold.release()
+    expect(await screen.findByRole('heading', { name: 'Bonjour Camille' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Chargement de l’application…' }),
+    ).not.toBeInTheDocument()
   })
 
   it('opens the admin page to admins only', async () => {

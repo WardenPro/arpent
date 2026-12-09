@@ -6,6 +6,7 @@ import { useAgents } from '../../api/agents'
 import { useChats, useCreateChat } from '../../api/chats'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { AgentAvatar } from '../agents/AgentAvatar'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
@@ -28,6 +29,39 @@ function Card({ title, more, children }: { title: string; more?: ReactNode; chil
 
 const MORE = 'text-xs text-muted hover:text-fg'
 const ROW = 'flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover'
+
+/** Three rows of a card's list while it loads, drawn as the list draws them. */
+function RowsSkeleton({
+  label,
+  avatar = false,
+  end = false,
+}: {
+  label: string
+  avatar?: boolean
+  end?: boolean
+}) {
+  return (
+    <SkeletonGroup label={label} className="flex flex-col">
+      {[0, 1, 2].map((i) =>
+        avatar ? (
+          <div key={i} className="flex items-center gap-3 px-2 py-1.5">
+            <span aria-hidden className="size-9 shrink-0 rounded-full bg-panel-hover" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className="h-3.5 w-2/5" />
+              <Skeleton className="h-3 w-3/5" />
+            </div>
+          </div>
+        ) : (
+          <div key={i} className="flex h-8 items-center gap-2 px-2">
+            <Skeleton className="size-3.5 shrink-0" />
+            <Skeleton className="h-3.5 flex-1" />
+            {end && <Skeleton className="h-3 w-14 shrink-0" />}
+          </div>
+        ),
+      )}
+    </SkeletonGroup>
+  )
+}
 
 /** The question box: creates a conversation and sends from the chat page. */
 function Ask() {
@@ -76,10 +110,13 @@ function Ask() {
 }
 
 function Conversations() {
-  const chats = (useChats().data ?? []).slice(0, SHOWN)
+  const query = useChats()
+  const chats = (query.data ?? []).slice(0, SHOWN)
   return (
     <Card title="Reprendre une conversation">
-      {chats.length === 0 ? (
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des conversations…" end />
+      ) : chats.length === 0 ? (
         <p className="text-sm text-muted">Aucune conversation pour l’instant.</p>
       ) : (
         <ul>
@@ -101,7 +138,8 @@ function Conversations() {
 }
 
 function Searches() {
-  const searches = (useSearches().data ?? []).slice(0, SHOWN)
+  const query = useSearches()
+  const searches = (query.data ?? []).slice(0, SHOWN)
   return (
     <Card
       title="Vos recherches"
@@ -111,7 +149,9 @@ function Searches() {
         </Link>
       }
     >
-      {searches.length === 0 ? (
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des recherches…" />
+      ) : searches.length === 0 ? (
         <p className="text-sm text-muted">
           Sauvegardez une recherche depuis{' '}
           <Link to="/annonces" className="text-accent-fg hover:underline">
@@ -136,7 +176,8 @@ function Searches() {
 }
 
 function News() {
-  const items = (useNotifications().data?.items ?? []).slice(0, SHOWN)
+  const query = useNotifications()
+  const items = (query.data?.items ?? []).slice(0, SHOWN)
   return (
     <Card
       title="Nouveautés"
@@ -146,7 +187,9 @@ function News() {
         </Link>
       }
     >
-      {items.length === 0 ? (
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des nouveautés…" end />
+      ) : items.length === 0 ? (
         <p className="text-sm text-muted">Rien de neuf sur vos recherches.</p>
       ) : (
         <ul>
@@ -166,7 +209,8 @@ function News() {
 }
 
 function Agents() {
-  const agents = (useAgents().data ?? []).slice(0, SHOWN)
+  const query = useAgents()
+  const agents = (query.data ?? []).slice(0, SHOWN)
   return (
     <Card
       title="Agents"
@@ -176,19 +220,23 @@ function Agents() {
         </Link>
       }
     >
-      <ul>
-        {agents.map((a) => (
-          <li key={a.id}>
-            <Link to={`/chat?agent=${a.id}`} className={ROW}>
-              <AgentAvatar agent={a} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">{a.name}</span>
-                <span className="block truncate text-xs text-muted">{a.description}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des agents…" avatar />
+      ) : (
+        <ul>
+          {agents.map((a) => (
+            <li key={a.id}>
+              <Link to={`/chat?agent=${a.id}`} className={ROW}>
+                <AgentAvatar agent={a} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{a.name}</span>
+                  <span className="block truncate text-xs text-muted">{a.description}</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }

@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { makeAgent, renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, makeAgent, renderPage, sent, stubApi } from '../../test/utils'
 import { SchedulesSection } from './SchedulesSection'
 
 const AGENT = makeAgent('af', { name: 'L’Analyste foncier', initials: 'AF' })
@@ -188,6 +188,35 @@ describe('SchedulesSection', () => {
     renderPage(<SchedulesSection agents={[AGENT]} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Voir les réponses' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Les réponses ne se chargent pas.')
+  })
+
+  it('draws two cards while the schedules load, then the schedules', async () => {
+    const hold = holdReplies()
+    stub({ 'GET /api/v1/schedules': hold.reply([SCHEDULE]) })
+    renderPage(<SchedulesSection agents={[AGENT]} />)
+    const section = screen.getByRole('region', { name: 'Planifications' })
+    expect(within(section).getByRole('list')).toHaveAttribute('aria-busy', 'true')
+    expect(within(section).getAllByRole('listitem', { hidden: true })).toHaveLength(2)
+
+    hold.release()
+    expect(await cardOf('L’Analyste foncier')).toBeInTheDocument()
+    expect(within(section).getAllByRole('listitem')).toHaveLength(1)
+  })
+
+  it('draws a placeholder for the answers while they load', async () => {
+    const hold = holdReplies()
+    stub({ 'GET /api/v1/schedules/sc1/runs': hold.reply([RUN]) })
+    renderPage(<SchedulesSection agents={[AGENT]} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir les réponses' }))
+    expect(screen.getByRole('status', { name: 'Chargement des réponses…' })).toBeInTheDocument()
+
+    hold.release()
+    expect(
+      await screen.findByRole('list', { name: 'Réponses : L’Analyste foncier' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Chargement des réponses…' }),
+    ).not.toBeInTheDocument()
   })
 
   it('says when the schedules cannot load, and when there are none', async () => {

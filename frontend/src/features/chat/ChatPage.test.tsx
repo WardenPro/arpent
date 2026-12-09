@@ -1,7 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeAgent, makeCard, makeDocument, renderPage, sent, stubApi } from '../../test/utils'
+import {
+  holdReplies,
+  makeAgent,
+  makeCard,
+  makeDocument,
+  renderPage,
+  sent,
+  stubApi,
+} from '../../test/utils'
 import { ChatPage } from './ChatPage'
 
 const MODELS = {
@@ -282,6 +290,38 @@ describe('ChatPage', () => {
     page()
     await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('401')
+  })
+
+  it('draws the conversation as placeholders while it loads, then shows it', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: hold.reply({ chat: CHAT, messages: [] }),
+    })
+    page()
+    expect(screen.getByRole('status', { name: 'Chargement de la conversation…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.queryByText('Que cherchez-vous ?')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Nouvelle conversation' })).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByRole('heading', { name: 'Budget Nancy' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Chargement de la conversation…' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not say no model is configured before the models are known', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/assistant/models': hold.reply({ models: [], problems: [] }) })
+    renderPage(<ChatPage />, { path: '/chat', route: '/chat/:id?' })
+    expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument()
+    expect(screen.queryByText(/Aucun modèle n’est configuré/)).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByText(/Aucun modèle n’est configuré/)).toBeInTheDocument()
   })
 
   describe('coming back to an answer written while away', () => {

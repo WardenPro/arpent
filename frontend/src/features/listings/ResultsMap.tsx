@@ -2,7 +2,7 @@ import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { ListingCard } from '../../api/client'
-import { MapSkeleton } from '../../components/MapSkeleton'
+import { MapOfflineNotice, MapSkeleton } from '../../components/MapSkeleton'
 import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { readTheme } from '../../lib/theme'
@@ -87,6 +87,7 @@ export default function ResultsMap({ listings }: { listings: ListingCard[] }) {
         data-testid="results-map"
         className="h-full w-full rounded-xl border border-line"
       />
+      {ready && !online && <MapOfflineNotice className="absolute top-3 left-3 z-10" />}
       {!ready && (
         <MapSkeleton
           className="absolute inset-0 z-10 rounded-xl border border-line"

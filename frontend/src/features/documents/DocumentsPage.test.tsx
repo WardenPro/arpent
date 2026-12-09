@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeDocument, renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, makeDocument, renderPage, sent, stubApi } from '../../test/utils'
 import { DocumentsPage } from './DocumentsPage'
 import { formatSize, memorySummary, readability } from './format'
 
@@ -137,6 +137,23 @@ describe('DocumentsPage', () => {
 
     expect(patches).toEqual([{ memory: true }, { category: 'bien' }, { note: 'mars, Julie' }])
     expect(sent(spy)).toContain(`PATCH /api/v1/documents/${'pret'.padEnd(32, '0')}`)
+  })
+
+  it('draws placeholder rows while the list loads, not the empty sentence', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/documents': hold.reply([makeDocument('paie')]) })
+    renderPage(<DocumentsPage />)
+    expect(screen.getByRole('status', { name: 'Chargement des documents…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.queryByText(/aucun document/)).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByRole('list', { name: 'Autres' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Chargement des documents…' }),
+    ).not.toBeInTheDocument()
   })
 
   it('formats sizes and states', () => {

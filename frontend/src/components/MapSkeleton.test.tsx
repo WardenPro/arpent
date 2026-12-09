@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { MapSkeleton } from './MapSkeleton'
+import { MapOfflineNotice, MapSkeleton } from './MapSkeleton'
 
 describe('MapSkeleton', () => {
   it('is a pulsing status named after the map while it loads', () => {
@@ -28,5 +28,12 @@ describe('MapSkeleton', () => {
     const status = screen.getByRole('status')
     expect(status).toHaveClass('h-[480px]', 'rounded-xl')
     expect(status).not.toHaveClass('h-full')
+  })
+
+  it('has a discreet offline note for a map that has already drawn', () => {
+    render(<MapOfflineNotice className="absolute top-3" />)
+    const note = screen.getByRole('status')
+    expect(note).toHaveTextContent('Hors connexion : la carte ne se met plus à jour')
+    expect(note).toHaveClass('absolute', 'top-3', 'pointer-events-none')
   })
 })

@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../api/client'
-import { Messages } from './Messages'
+import { Messages, MessagesSkeleton } from './Messages'
 import type { LiveAnswer } from './useChatStream'
 
 const LIVE: LiveAnswer = {
@@ -59,5 +59,13 @@ describe('Messages', () => {
     draw(STORED.slice(0, 1), { ...LIVE, text: '', error: 'le fournisseur a répondu 401' })
     expect(screen.getAllByText('Budget ?')).toHaveLength(1)
     expect(screen.getByRole('alert')).toHaveTextContent('401')
+  })
+
+  it('draws a few bubbles while a stored conversation loads', () => {
+    render(<MessagesSkeleton />)
+    expect(screen.getByRole('status', { name: 'Chargement de la conversation…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
   })
 })
