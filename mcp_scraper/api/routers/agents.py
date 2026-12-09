@@ -38,7 +38,8 @@ def out(agent: Agent) -> AgentOut:
     return AgentOut(id=agent.id, name=agent.name, initials=agent.initials, color=agent.color,
                     description=agent.description, instructions=agent.instructions,
                     tools=agents.tool_names(agent), model=agent.model,
-                    system=agent.owner_id is None, created_at=agent.created_at)
+                    system=agent.owner_id is None, consults=agents.is_general(agent),
+                    created_at=agent.created_at)
 
 
 async def _checked_tools(tools: Optional[list[str]]) -> Optional[str]:

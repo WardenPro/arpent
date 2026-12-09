@@ -129,8 +129,12 @@ def _assistant(workdir: Path) -> object:
     from mcp_scraper import server
     from mcp_scraper.assistant import config, mcp_bridge, service
 
+    # Two models of one fake provider: the picker shows both, priced relatively (« $ », « $$$ »),
+    # and the general agent's specialists may run on the other one.
     (workdir / "providers.yaml").write_text(
-        "providers:\n  demo:\n    type: fake\n    models:\n      rapide: {label: Rapide}\n")
+        "providers:\n  demo:\n    type: fake\n    models:\n"
+        "      rapide: {label: Rapide, cost_in: 1, cost_out: 5}\n"
+        "      approfondi: {label: Approfondi, cost_in: 15, cost_out: 75}\n")
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,
         "roles": {"L'Agent général": GENERAL_SCRIPT, **SPECIALIST_SCRIPTS}}))

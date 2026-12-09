@@ -52,11 +52,16 @@ class Busy(Exception):
     """This conversation is already being answered."""
 
 
-def begin(db: Session, chat: Chat, text: str, model: Optional[str]) -> AgentRun:
-    """Mark the conversation as being answered, or refuse a second turn."""
+def begin(db: Session, chat: Chat, text: str, model: Optional[str],
+          council: Optional[str] = None) -> AgentRun:
+    """Mark the conversation as being answered, or refuse a second turn. `council` is the
+    specialists' model the person chose: None keeps the conversation's, "" goes back to the
+    default (`service._specialists_model`). Stored only once the turn is accepted."""
     runs.sweep(db)
     if pending(db, chat.id) is not None:
         raise Busy("une réponse est déjà en cours dans cette conversation")
+    if council is not None:
+        chat.council_model = council or None
     run = AgentRun(user_id=chat.user_id, agent_id=chat.agent_id, chat_id=chat.id,
                    question=text, model=model, status="running", started_at=now())
     db.add(run)

@@ -1090,6 +1090,11 @@ export interface components {
     AgentOut: {
       /** Color */
       color: string
+      /**
+       * Consults
+       * @default false
+       */
+      consults: boolean
       /** Created At */
       created_at: number
       /** Description */
@@ -1281,6 +1286,8 @@ export interface components {
     ChatOut: {
       /** Agent Id */
       agent_id?: string | null
+      /** Council Model */
+      council_model?: string | null
       /** Created At */
       created_at: number
       /** Id */
@@ -1665,6 +1672,8 @@ export interface components {
     }
     /** MessageIn */
     MessageIn: {
+      /** Council Model */
+      council_model?: string | null
       /** Document Ids */
       document_ids?: string[]
       /** Model */
@@ -1674,7 +1683,8 @@ export interface components {
     }
     /**
      * ModelOut
-     * @description A model of `providers.yaml` as the picker shows it — no URL, no key.
+     * @description A model of `providers.yaml` as the picker shows it — no URL, no key, no price:
+     *     only its price relative to the others, from 0 (free) to 3 (the dearest).
      */
     ModelOut: {
       /** Default */
@@ -1683,6 +1693,8 @@ export interface components {
       id: string
       /** Label */
       label: string
+      /** Price Level */
+      price_level: number
       /** Provider */
       provider: string
       /** Tools */
@@ -1690,6 +1702,8 @@ export interface components {
     }
     /** ModelsOut */
     ModelsOut: {
+      /** Council Default */
+      council_default?: string | null
       /** Models */
       models: components['schemas']['ModelOut'][]
       /**

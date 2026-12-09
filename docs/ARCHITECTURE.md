@@ -117,6 +117,17 @@ navigateur ──SSE──▶ api : loop.run_turn ──HTTP MCP──▶ mcp : 
 - L'**agent général** n'a qu'un outil, `consult_agents`, qui lance les
   spécialistes en sous-boucles bornées (`SUB_MAX_CALLS`, `TIMEOUT_S`, jamais
   d'outil payant).
+- Les **spécialistes tournent sur un modèle moins cher** quand on en a choisi
+  un : le sélecteur « Modèle des spécialistes » d'une conversation avec
+  l'agent général (`chats.council_model`), à défaut `council_model` de
+  `providers.yaml`, à défaut le modèle de la conversation. Le provider est
+  celui de ce modèle, pas forcément celui du modèle principal. La collecte
+  (outils et résumés) va sur ce modèle, la synthèse reste sur le modèle
+  principal. Chaque appel porte son modèle (`usage.model`, écrit par
+  `loop.Turn.model`) et `service.Recorder` le facture avec les prix de ce
+  modèle-là ; le coût rendu par le fournisseur l'emporte sur les prix du
+  fichier. Le navigateur ne reçoit que `price_level` (0 gratuit, 1 à 3 par
+  rapport au plus cher du fichier), jamais les prix.
 
 Ce modèle convient tant qu'un tour tient dans une requête HTTP (≤ 4 min) :
 l'API est sans état, on ajoute des réplicas `api` derrière Caddy.

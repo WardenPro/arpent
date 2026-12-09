@@ -39,7 +39,8 @@ def test_the_browser_sees_no_secret(monkeypatch):
     monkeypatch.setenv("TEST_ANTHROPIC_KEY", "sk-test")
     public = config.parse(GOOD).public_models()
     assert public[1] == {"id": "anthropic/claude-x", "label": "Approfondi",
-                         "provider": "anthropic", "tools": True, "default": True}
+                         "provider": "anthropic", "tools": True, "default": True,
+                         "price_level": 3}  # the dearest of the file: « $$$ », never its prices
     text = repr(public)
     for secret in ("sk-test", "TEST_ANTHROPIC_KEY", "11434"):
         assert secret not in text

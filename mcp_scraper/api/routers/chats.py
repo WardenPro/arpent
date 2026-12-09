@@ -76,6 +76,7 @@ def models(request: Request, user: CurrentUser) -> Any:
     """Les modèles proposés dans le sélecteur (« Rapide », « Approfondi »…)."""
     config = assistant(request).config
     return ModelsOut(models=config.public_models(),  # type: ignore[arg-type]
+                     council_default=config.council_model,
                      problems=config.problems if user.is_admin else [])
 
 
@@ -89,7 +90,8 @@ def list_chats(db: DB, user: CurrentUser) -> Any:
 
 def _out(chat: Chat, pending: bool = False) -> ChatOut:
     return ChatOut(id=chat.id, title=chat.title, model=chat.model, agent_id=chat.agent_id,
-                   created_at=chat.created_at, updated_at=chat.updated_at, pending=pending)
+                   council_model=chat.council_model, created_at=chat.created_at,
+                   updated_at=chat.updated_at, pending=pending)
 
 
 @router.post("/chats", response_model=ChatOut, status_code=201, responses={**_400, **_404})
@@ -169,8 +171,10 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         helper.config.resolve(body.model)
     except (KeyError, StopIteration):
         raise HTTPException(status_code=400, detail="modèle inconnu ou assistant non configuré") from None
+    if body.council_model and body.council_model not in helper.config.model_ids():
+        raise HTTPException(status_code=400, detail="modèle des spécialistes inconnu")
     try:
-        run = turns.begin(db, chat, body.text, body.model)
+        run = turns.begin(db, chat, body.text, body.model, body.council_model)
     except turns.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
     return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body),

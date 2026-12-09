@@ -6,18 +6,37 @@ import { ChatPage } from './ChatPage'
 
 const MODELS = {
   models: [
-    { id: 'local/rapide', label: 'Rapide', provider: 'local', tools: true, default: true },
-    { id: 'ant/deep', label: 'Approfondi', provider: 'ant', tools: true, default: false },
+    {
+      id: 'local/rapide',
+      label: 'Rapide',
+      provider: 'local',
+      tools: true,
+      default: true,
+      price_level: 1,
+    },
+    {
+      id: 'ant/deep',
+      label: 'Approfondi',
+      provider: 'ant',
+      tools: true,
+      default: false,
+      price_level: 3,
+    },
   ],
+  council_default: null as string | null,
   problems: [],
 }
 const CHAT = {
   id: 'c'.repeat(32),
   title: 'Budget Nancy',
-  model: null,
+  model: null as string | null,
+  council_model: null as string | null,
+  agent_id: null as string | null,
   created_at: 1,
   updated_at: 1,
 }
+const GENERAL = makeAgent('general', { name: 'L’Agent général', consults: true })
+const FONCIER = makeAgent('foncier', { name: 'L’Analyste foncier', consults: false })
 const BLOCK = {
   type: 'listings',
   title: 'Annonces à Nancy',
@@ -307,5 +326,97 @@ describe('ChatPage', () => {
       expect(await screen.findByText('Voici.')).toBeInTheDocument()
       expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('the specialists’ model of the general agent', () => {
+  /** A conversation with `agent`, its stored choices, and the models the file offers. */
+  function conversation(agent = GENERAL, stored: Partial<typeof CHAT> = {}, models = MODELS) {
+    return stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: models }),
+      [`GET /api/v1/agents/${agent.id}`]: () => ({ body: agent }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: { chat: { ...CHAT, agent_id: agent.id, ...stored }, messages: [] },
+      }),
+    })
+  }
+
+  it('is offered with the general agent only, each model with its relative price', async () => {
+    const spy = conversation(FONCIER)
+    page()
+    await waitFor(() => expect(sent(spy)).toContain(`GET /api/v1/agents/${FONCIER.id}`))
+    expect(await screen.findByLabelText('Modèle')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Modèle des spécialistes')).toBeNull()
+  })
+
+  it('lists the default and each model, priced relatively, for the general agent', async () => {
+    conversation()
+    page()
+    const choice = await screen.findByLabelText('Modèle des spécialistes')
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Comme l’agent général', 'Rapide · $', 'Approfondi · $$$'])
+    expect(
+      within(screen.getByLabelText('Modèle'))
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Rapide · $', 'Approfondi · $$$'])
+  })
+
+  it('names the model the file gives the specialists as the default', async () => {
+    conversation(GENERAL, {}, { ...MODELS, council_default: 'ant/deep' })
+    page()
+    const choice = await screen.findByLabelText('Modèle des spécialistes')
+    expect(within(choice).getAllByRole('option')[0]).toHaveTextContent('Par défaut : Approfondi')
+  })
+
+  it('is sent with the message, so the conversation keeps it', async () => {
+    let body: unknown = null
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/agents/${GENERAL.id}`]: () => ({ body: GENERAL }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: { chat: { ...CHAT, agent_id: GENERAL.id }, messages: [] },
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        body = await req.json()
+        return {
+          sse: [
+            ['token', { text: 'OK' }],
+            ['done', { text: 'OK' }],
+          ],
+        }
+      },
+    })
+    page()
+    await userEvent.selectOptions(
+      await screen.findByLabelText('Modèle des spécialistes'),
+      'ant/deep',
+    )
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Ce terrain ?{Enter}')
+    await waitFor(() =>
+      expect(body).toEqual({
+        text: 'Ce terrain ?',
+        model: 'local/rapide',
+        document_ids: [],
+        council_model: 'ant/deep',
+      }),
+    )
+    expect(sent(spy)).toContain(`POST /api/v1/chats/${CHAT.id}/messages`)
+  })
+
+  it('restores the choices a conversation stored, and drops one the file no longer offers', async () => {
+    conversation(GENERAL, { model: 'ant/deep', council_model: 'ant/deep' })
+    page()
+    expect(await screen.findByLabelText('Modèle')).toHaveValue('ant/deep')
+    expect(await screen.findByLabelText('Modèle des spécialistes')).toHaveValue('ant/deep')
+  })
+
+  it('falls back to the default when the stored choice is not offered any more', async () => {
+    conversation(GENERAL, { council_model: 'gone/x' })
+    page()
+    expect(await screen.findByLabelText('Modèle des spécialistes')).toHaveValue('')
   })
 })

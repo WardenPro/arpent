@@ -74,6 +74,11 @@
             "title": "Color",
             "type": "string"
           },
+          "consults": {
+            "default": false,
+            "title": "Consults",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "integer"
@@ -683,6 +688,17 @@
               }
             ],
             "title": "Agent Id"
+          },
+          "council_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Council Model"
           },
           "created_at": {
             "title": "Created At",
@@ -1979,6 +1995,18 @@
       },
       "MessageIn": {
         "properties": {
+          "council_model": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Council Model"
+          },
           "document_ids": {
             "items": {
               "pattern": "^[a-f0-9]{32}$",
@@ -2014,7 +2042,7 @@
         "type": "object"
       },
       "ModelOut": {
-        "description": "A model of `providers.yaml` as the picker shows it — no URL, no key.",
+        "description": "A model of `providers.yaml` as the picker shows it — no URL, no key, no price:\nonly its price relative to the others, from 0 (free) to 3 (the dearest).",
         "properties": {
           "default": {
             "title": "Default",
@@ -2027,6 +2055,10 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "price_level": {
+            "title": "Price Level",
+            "type": "integer"
           },
           "provider": {
             "title": "Provider",
@@ -2042,13 +2074,25 @@
           "label",
           "provider",
           "tools",
-          "default"
+          "default",
+          "price_level"
         ],
         "title": "ModelOut",
         "type": "object"
       },
       "ModelsOut": {
         "properties": {
+          "council_default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Council Default"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/ModelOut"
