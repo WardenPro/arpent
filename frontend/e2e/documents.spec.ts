@@ -20,7 +20,10 @@ test('upload a PDF, analyse it in a chat, delete it', async ({ page }, info) => 
     mimeType: 'application/pdf',
     buffer: readFileSync(PDF),
   })
-  await expect(page.getByRole('status')).toContainText(`${name} : 2 pages.`)
+  // The rail's and the list's loading skeletons are statuses too: the upload's own message.
+  await expect(page.getByRole('status').filter({ hasText: name })).toContainText(
+    `${name} : 2 pages.`,
+  )
   const row = page.getByRole('listitem').filter({ hasText: name })
   await expect(row).toContainText('2 pages')
   // Knowledge base (lot 16): kept in memory by default, shelved by its words.
