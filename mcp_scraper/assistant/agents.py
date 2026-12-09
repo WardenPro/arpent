@@ -115,6 +115,14 @@ def specialist(slug: str) -> Optional[Seed]:
     return next((s for s in SEED if s.slug == slug), None)
 
 
+def provided_ids(db: Session) -> dict[str, str]:
+    """Slug → id of the provided agents: a consulted specialist's calls are charged
+    to its own row (`service.Recorder`). Their rows exist once anyone has an agent
+    to chat with (`sync_system`), which a consultation always requires."""
+    return {a.slug: a.id for a in db.scalars(select(Agent).where(
+        Agent.owner_id.is_(None))) if a.slug is not None}
+
+
 def is_general(agent: Optional[Agent]) -> bool:
     return agent is not None and agent.owner_id is None and agent.slug == GENERAL.slug
 

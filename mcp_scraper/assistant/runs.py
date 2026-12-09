@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Optional
 
 from sqlalchemy import and_, func, or_, select, update
@@ -73,21 +74,46 @@ def enqueue(db: Session, user: User, agent: Optional[Agent], question: str,
     return run
 
 
-def costs(db: Session, rows: Sequence[AgentRun]) -> dict[str, float]:
-    """What each run cost in dollars, by run id. A run's cost is the model
-    calls made in its conversation up to the run's end: a follow-up written
-    later in that same conversation is not part of the run. A run that made
-    no call (still queued, refused) has no entry."""
+@dataclass(frozen=True)
+class Spend:
+    """What one run used: the model calls made in its conversation up to the run's end."""
+
+    calls: int
+    input_tokens: int  # every token the model read, cached or not
+    cache_read_tokens: int
+    cache_write_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+def spend(db: Session, rows: Sequence[AgentRun]) -> dict[str, Spend]:
+    """What each run used, by run id, in one query. A run's calls are the ones made
+    in its conversation up to the run's end: a follow-up written later in that same
+    conversation is not part of the run. A run that made no call (still queued,
+    refused) has no entry. This is the one definition of a run's figures: its cost
+    (`costs`), the admin's table and the run's own page all read it."""
     ids = [r.id for r in rows if r.chat_id]
     if not ids:
         return {}
-    stmt = (select(AgentRun.id, func.sum(Usage.cost_usd))
+    within_run = or_(AgentRun.finished_at.is_(None), Usage.at <= AgentRun.finished_at)
+    stmt = (select(AgentRun.id, func.count(Usage.id),
+                   func.coalesce(func.sum(Usage.input_tokens), 0),
+                   func.coalesce(func.sum(Usage.cache_read_tokens), 0),
+                   func.coalesce(func.sum(Usage.cache_write_tokens), 0),
+                   func.coalesce(func.sum(Usage.output_tokens), 0),
+                   func.coalesce(func.sum(Usage.cost_usd), 0.0))
             .join(Usage, and_(Usage.chat_id == AgentRun.chat_id,
                               Usage.user_id == AgentRun.user_id,
-                              or_(AgentRun.finished_at.is_(None), Usage.at <= AgentRun.finished_at)))
+                              within_run))
             .where(AgentRun.id.in_(ids))
             .group_by(AgentRun.id))
-    return {run_id: float(total or 0.0) for run_id, total in db.execute(stmt)}
+    return {run_id: Spend(int(calls), int(tokens_in), int(read), int(write), int(out), float(cost))
+            for run_id, calls, tokens_in, read, write, out, cost in db.execute(stmt)}
+
+
+def costs(db: Session, rows: Sequence[AgentRun]) -> dict[str, float]:
+    """What each run cost in dollars, by run id (see `spend`)."""
+    return {run_id: s.cost_usd for run_id, s in spend(db, rows).items()}
 
 
 def claim(db: Session, at: Optional[int] = None) -> Optional[str]:

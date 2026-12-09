@@ -105,3 +105,11 @@ export function useTestBrightData() {
       unwrap(api.POST('/api/v1/admin/brightdata/test', { body: { kind } })),
   })
 }
+
+/** What the assistant spent over the last `days`: per agent, and per recent run. */
+export function useSpend(days: number) {
+  return useQuery({
+    queryKey: ['admin', 'usage', days],
+    queryFn: () => unwrap(api.GET('/api/v1/admin/usage', { params: { query: { days } } })),
+  })
+}

@@ -6,10 +6,14 @@
 #
 # type: openai-compatible (any /v1/chat/completions server), openai, anthropic.
 # Models: `label` is what the picker shows; `tools: false` for a model that
-# cannot call tools (it then answers without searching); cost_in / cost_out in
-# $ per million tokens feed the monthly usage gauge (0, the default, for
-# self-hosted) — copy them from the provider's price page, e.g.
-#   claude-sonnet-5-5: {label: Approfondi, cost_in: <input $/Mtok>, cost_out: <output $/Mtok>}
+# cannot call tools (it then answers without searching). Prices are in $ per
+# million tokens; they feed the monthly usage gauge and the admin's cost figures
+# (0, the default, for self-hosted). Copy them from the provider's price page:
+#   cost_in / cost_out               input and output price
+#   cache_read_in / cache_write_in   prompt-cache reads and writes. Unset, they
+#                                    are 0.1x and 1.25x of cost_in (Anthropic's
+#                                    rates for the 5-minute cache). A model that
+#                                    reads at another multiple needs its own price here.
 # Model names below are examples: use the ones your account offers.
 
 providers:
@@ -30,7 +34,9 @@ providers:
     type: anthropic
     apiKey: "{env:ANTHROPIC_API_KEY}"
     models:
-      claude-sonnet-5-5: {label: Approfondi, context: 200000}
+      # Prix du 09/12/2026 ; à vérifier sur la page des tarifs avant de s'y fier.
+      claude-sonnet-5-5: {label: Approfondi, context: 200000, cost_in: 2, cost_out: 10,
+                          cache_read_in: 0.10}
 
   openai:
     type: openai

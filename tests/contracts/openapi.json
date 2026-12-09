@@ -2662,6 +2662,73 @@
         "title": "RunOut",
         "type": "object"
       },
+      "RunSpend": {
+        "description": "A background run: the agent it was asked of, and how it ended.",
+        "properties": {
+          "cache_rate": {
+            "title": "Cache Rate",
+            "type": "number"
+          },
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 32,
+            "title": "Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "status": {
+            "maxLength": 10,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "calls",
+          "input_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "output_tokens",
+          "cache_rate",
+          "cost_usd",
+          "id",
+          "status",
+          "created_at"
+        ],
+        "title": "RunSpend",
+        "type": "object"
+      },
       "SavedListing": {
         "description": "What the sidebar shows of a favourite or a recent view.",
         "properties": {
@@ -3188,6 +3255,89 @@
           "current"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "SpendLine": {
+        "description": "What the assistant spent over a period: in total, for an agent, or for a run.",
+        "properties": {
+          "cache_rate": {
+            "title": "Cache Rate",
+            "type": "number"
+          },
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "calls",
+          "input_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "output_tokens",
+          "cache_rate",
+          "cost_usd"
+        ],
+        "title": "SpendLine",
+        "type": "object"
+      },
+      "SpendReport": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/SpendLine"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunSpend"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/SpendLine"
+          }
+        },
+        "required": [
+          "days",
+          "total",
+          "agents",
+          "runs"
+        ],
+        "title": "SpendReport",
         "type": "object"
       },
       "ToolUse": {
@@ -3868,6 +4018,72 @@
           }
         },
         "summary": "Status",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/usage": {
+      "get": {
+        "description": "What the assistant spent over the last `days`: in total, per agent, and per\nrecent run. The cache rate is the share of input tokens read back from the prompt\ncache. No question and no person is named: only agents, runs and their cost. A\nrun's figures are those of `runs.spend`, the same as its own cost.",
+        "operationId": "usage_api_v1_admin_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 366,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Usage",
         "tags": [
           "admin"
         ]

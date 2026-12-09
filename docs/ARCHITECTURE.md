@@ -159,7 +159,10 @@ toute la conversation est renvoyée. Trois mesures, à la manière de « texte s
 disque + grep » plutôt que « tout le PDF dans le contexte » :
 
 - **cache de prompt** (Anthropic) : règles, mémoire et tours précédents sont
-  relus depuis le cache à 0,1× le prix d'entrée (`providers/anthropic.py`) ;
+  relus depuis le cache, à 0,1× le prix d'entrée, et 0,05× sur Opus 5.5 et
+  Sonnet 5.5 (`providers.yaml`, `cache_read_in`) ; `providers/anthropic.py` pose
+  les points de rupture. Chaque appel est facturé à son prix dans la table
+  `usage`, par agent et par run (`scripts/mesure_cache.py` mesure le gain) ;
 - **résultats d'outils compactés** : un résultat long d'un tour précédent est
   remplacé par un résumé de quelques lignes, et `read_result` en retrouve un
   passage par mots-clés (`assistant/compact.py`) ;

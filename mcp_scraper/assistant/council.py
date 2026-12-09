@@ -101,7 +101,8 @@ class Council:
                              max_calls=SUB_MAX_CALLS)
             async for ev in loop.run(turn, history):
                 if ev.type == "usage":
-                    events.append(ev)
+                    # Charged to this specialist, not to the general agent (`service.Recorder`).
+                    events.append(loop.LoopEvent("usage", {**ev.data, "agent": seed.slug}))
                 elif ev.type == "tool_end":
                     used.append(ev.data["name"])
                 elif ev.type == "done":

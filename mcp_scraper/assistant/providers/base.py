@@ -49,8 +49,8 @@ class TextDelta:
 @dataclass(frozen=True)
 class Usage:
     # input_tokens counts every token read, cached or not; the two below say
-    # how many of them were read from the prompt cache or written to it
-    # (Anthropic bills them at 0.1x and 1.25x the input price).
+    # how many of them were read from the prompt cache or written to it. Their
+    # price is the model's own (`config.ModelSpec`), not the input price.
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read: int = 0

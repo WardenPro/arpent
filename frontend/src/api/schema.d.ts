@@ -115,6 +115,29 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/admin/usage': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Usage
+     * @description What the assistant spent over the last `days`: in total, per agent, and per
+     *     recent run. The cache rate is the share of input tokens read back from the prompt
+     *     cache. No question and no person is named: only agents, runs and their cost. A
+     *     run's figures are those of `runs.spend`, the same as its own cost.
+     */
+    get: operations['usage_api_v1_admin_usage_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/admin/users': {
     parameters: {
       query?: never
@@ -1882,6 +1905,34 @@ export interface components {
       status: string
     }
     /**
+     * RunSpend
+     * @description A background run: the agent it was asked of, and how it ended.
+     */
+    RunSpend: {
+      /** Cache Rate */
+      cache_rate: number
+      /** Cache Read Tokens */
+      cache_read_tokens: number
+      /** Cache Write Tokens */
+      cache_write_tokens: number
+      /** Calls */
+      calls: number
+      /** Cost Usd */
+      cost_usd: number
+      /** Created At */
+      created_at: number
+      /** Id */
+      id: string
+      /** Input Tokens */
+      input_tokens: number
+      /** Label */
+      label: string
+      /** Output Tokens */
+      output_tokens: number
+      /** Status */
+      status: string
+    }
+    /**
      * SavedListing
      * @description What the sidebar shows of a favourite or a recent view.
      */
@@ -2045,6 +2096,38 @@ export interface components {
       last_seen_at: number
       /** User Agent */
       user_agent?: string | null
+    }
+    /**
+     * SpendLine
+     * @description What the assistant spent over a period: in total, for an agent, or for a run.
+     */
+    SpendLine: {
+      /** Cache Rate */
+      cache_rate: number
+      /** Cache Read Tokens */
+      cache_read_tokens: number
+      /** Cache Write Tokens */
+      cache_write_tokens: number
+      /** Calls */
+      calls: number
+      /** Cost Usd */
+      cost_usd: number
+      /** Input Tokens */
+      input_tokens: number
+      /** Label */
+      label: string
+      /** Output Tokens */
+      output_tokens: number
+    }
+    /** SpendReport */
+    SpendReport: {
+      /** Agents */
+      agents: components['schemas']['SpendLine'][]
+      /** Days */
+      days: number
+      /** Runs */
+      runs: components['schemas']['RunSpend'][]
+      total: components['schemas']['SpendLine']
     }
     /** ToolUse */
     ToolUse: {
@@ -2527,6 +2610,55 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  usage_api_v1_admin_usage_get: {
+    parameters: {
+      query?: {
+        days?: number
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SpendReport']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }

@@ -4,7 +4,8 @@ Prompt caching: an agent turn re-sends the whole conversation at every model
 call (up to `loop.MAX_MODEL_CALLS`), and the rules, the memory block and the
 earlier turns at every new message. Two cache breakpoints, on the system
 prompt and on the last message, make each call read that prefix from the
-cache at a tenth of the input price instead of paying it again.
+cache, at a fraction of the input price (a tenth on most models: the file's
+`cache_read_in` says the real one) instead of paying it again.
 """
 from __future__ import annotations
 

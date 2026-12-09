@@ -131,6 +131,9 @@ class Recorder:
     model_id: str
     model: cfg.ModelSpec
     meta: dict[str, Any] = field(default_factory=lambda: {"tools": [], "blocks": []})
+    # Whom the usage is charged to: the provided agents by slug. A consulted
+    # specialist's calls are its own; the rest belong to the conversation's agent.
+    specialists: dict[str, str] = field(default_factory=dict)
 
     def save_new(self, msgs: list[Message]) -> None:
         for m in msgs:
@@ -163,23 +166,23 @@ class Recorder:
         elif ev.type == "ui_block":
             self.meta["blocks"].append(d)
         elif ev.type == "usage":
-            cost = usage_cost(self.model, d)
-            self.db.add(Usage(user_id=self.chat.user_id, chat_id=self.chat.id, model=self.model_id,
-                              input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
-                              cost_usd=cost))
-
-
-# Anthropic's prompt-cache prices, as multiples of the input price.
-CACHE_READ_RATE = 0.1
-CACHE_WRITE_RATE = 1.25
+            slug = d.get("agent")
+            self.db.add(Usage(
+                user_id=self.chat.user_id, chat_id=self.chat.id, model=self.model_id,
+                input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
+                cache_read_tokens=int(d.get("cache_read", 0)),
+                cache_write_tokens=int(d.get("cache_write", 0)),
+                agent_id=self.specialists.get(slug) if slug else self.chat.agent_id,
+                cost_usd=usage_cost(self.model, d)))
 
 
 def usage_cost(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
-    """Dollars for one model call; cached input at its own (lower) rate."""
+    """Dollars for one model call. `input_tokens` counts every token the model
+    read, cached or not: the cached part is taken out and billed at its own price."""
     read, write = int(d.get("cache_read", 0)), int(d.get("cache_write", 0))
-    fresh = int(d["input_tokens"]) - read - write
-    return ((fresh + read * CACHE_READ_RATE + write * CACHE_WRITE_RATE) * model.cost_in
-            + int(d["output_tokens"]) * model.cost_out) / 1e6
+    fresh = max(0, int(d["input_tokens"]) - read - write)
+    return (fresh * model.cost_in + read * model.cache_read_price()
+            + write * model.cache_write_price() + int(d["output_tokens"]) * model.cost_out) / 1e6
 
 
 def _agent_model(assistant: Assistant, agent: Optional[Agent]) -> Optional[str]:
@@ -223,7 +226,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     chat.model = model_name
     if chat.title == "Nouvelle conversation":
         chat.title = " ".join(text.split())[:60] or chat.title
-    rec = Recorder(db, chat, model_name, spec)
+    rec = Recorder(db, chat, model_name, spec, specialists=agents.provided_ids(db))
     rec.save_user(text, list(documents))
     docs = joined_documents(db, chat)
     remembered = memory.load(db, chat.user_id)
