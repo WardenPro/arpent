@@ -1,8 +1,8 @@
-import { ImageOff } from 'lucide-react'
 import { Link } from 'react-router'
 import { imageUrl } from '../api/client'
 import { formatPrice } from '../lib/format'
 import type { SavedListing } from '../api/client'
+import { PlaceholderPhoto, SafePhoto } from './PlaceholderPhoto'
 import { EmptyHint } from './SidebarSection'
 
 interface Props {
@@ -22,17 +22,17 @@ export function SavedList({ items, empty, limit = 5 }: Props) {
             to={`/annonces/${encodeURIComponent(item.id)}`}
             className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-panel-hover"
           >
+            {/* The row is named by its text, so the thumbnail is decorative. */}
             {item.image ? (
-              <img
+              <SafePhoto
                 src={imageUrl(item.image)}
                 alt=""
+                seed={item.id}
                 loading="lazy"
                 className="h-8 w-8 shrink-0 rounded object-cover"
               />
             ) : (
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-panel-hover text-muted">
-                <ImageOff size={14} aria-hidden />
-              </span>
+              <PlaceholderPhoto seed={item.id} label="" className="h-8 w-8 shrink-0 rounded" />
             )}
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-medium">

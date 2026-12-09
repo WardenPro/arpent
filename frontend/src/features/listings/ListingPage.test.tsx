@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { makeCard, renderPage, sent, stubApi } from '../../test/utils'
@@ -129,5 +129,37 @@ describe('ListingPage', () => {
     stubApi({ '/api/v1/listings/zz': () => ({ status: 503, body: {} }) })
     page('/annonces/zz')
     expect(await screen.findByRole('heading', { name: 'Annonce indisponible' })).toBeInTheDocument()
+  })
+
+  it('keeps the page’s shape while the ad loads', () => {
+    stubApi({ '/api/v1/listings/a1': () => new Promise<never>(() => {}) })
+    page()
+    expect(screen.getByRole('status', { name: 'Chargement de l’annonce' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.getByRole('link', { name: 'Annonces' })).toBeInTheDocument()
+  })
+
+  it('shows a stand-in in the hero when the ad has no photo', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({ body: { listing: makeCard('a1', { images: [] }) } }),
+    })
+    page()
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Pas de photo' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Photos' })).not.toBeInTheDocument()
+  })
+
+  it('turns a photo that fails to load into a stand-in, in the hero or a thumbnail', async () => {
+    stubApi({ '/api/v1/listings/a1': () => ({ body: { listing: flat } }) })
+    const { container } = page()
+    await screen.findByRole('heading', { level: 1 })
+    expect(container.querySelectorAll('img')).toHaveLength(3)
+    fireEvent.error(container.querySelectorAll('img')[2]!)
+    expect(container.querySelectorAll('img')).toHaveLength(2)
+    fireEvent.error(container.querySelectorAll('img')[0]!)
+    expect(container.querySelectorAll('img')).toHaveLength(1)
+    expect(screen.getByRole('img', { name: 'Appartement a1' })).toBeInTheDocument()
   })
 })
