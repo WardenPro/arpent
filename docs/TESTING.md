@@ -94,7 +94,7 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
 
 | Catégorie | Mise en œuvre | État |
 |---|---|---|
-| Image | sur un tag `v*` : image construite, scannée par trivy (HIGH/CRITICAL corrigeables bloquants) **avant** publication sur GHCR, SBOM SPDX joint à la release, attestation de provenance | ✅ |
+| Image | à chaque CI verte sur `main` (patch suivant tagué d'office) ou sur un tag `v*` : image construite, scannée par trivy (HIGH/CRITICAL corrigeables bloquants) **avant** publication sur GHCR, SBOM SPDX joint à la release, attestation de provenance | ✅ |
 | Canarying | staging puis production (relecteurs requis sur l'environnement `production`), smoke après chaque déploiement ; retour arrière = `deploy.yml` lancé à la main avec le tag précédent | ✅ (inactif tant que les environnements ne sont pas configurés) |
 | Feature flags | `FEATURE_*` : à créer avec la première fonctionnalité qui en a besoin | ⏳ |
 | Monitoring | `/healthz`, `/readyz`, healthchecks Docker, `/metrics` Prometheus (`LBC_METRICS=1`, privé) ; Sentry/GlitchTip en option | ✅ (Sentry ⏳) |
