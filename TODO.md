@@ -1,5 +1,20 @@
 # TODO
 
+## Agents — la suite (décidé le 09/12/2026)
+
+Dans cet ordre, chacun une PR :
+
+- [ ] **Mesurer** : tokens lus en cache dans `usage`, coût par agent, taux de
+      cache dans l'administration. Dire si #9 gagne ×2 ou ×5 avant la suite.
+- [ ] **Spécialistes sur un modèle moins cher** : `council_model` dans
+      `providers.yaml` ; la collecte (outils + résumé) sur le petit modèle, la
+      synthèse de l'agent général sur le gros.
+- [ ] **Agents planifiés** (« chaque lundi, refais le point sur Nancy ») : une
+      table de planifications, le worker crée les `agent_runs` à l'heure dite.
+      Après la mesure : connaître le coût d'un run avant d'en planifier.
+- Pas maintenant : plus d'agents, un conteneur par agent, des agents qui
+  exécutent du code (le seul cas qui justifierait un conteneur sans réseau).
+
 ## Coût par page — mesuré, à ne pas re-deviner
 
 | canal | par page de 40 annonces | pages utiles (28/07/2026) |

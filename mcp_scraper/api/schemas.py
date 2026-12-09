@@ -471,6 +471,7 @@ class ChatOut(BaseModel):
     agent_id: Optional[str] = None
     created_at: int
     updated_at: int
+    pending: bool = False  # an answer is being written (or waits in the queue)
 
 
 class ChatIn(BaseModel):
@@ -504,9 +505,18 @@ class ChatMessageOut(BaseModel):
     created_at: int
 
 
+class PendingOut(BaseModel):
+    """The answer being written while nobody watches the stream."""
+
+    status: str  # queued | running
+    created_at: int
+    started_at: Optional[int] = None
+
+
 class ChatDetail(BaseModel):
     chat: ChatOut
     messages: list[ChatMessageOut]
+    pending: Optional[PendingOut] = None
 
 
 DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]

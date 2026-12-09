@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeAgent, makeCard, makeDocument, renderPage, sent, stubApi } from '../../test/utils'
 import { ChatPage } from './ChatPage'
 
@@ -263,5 +263,49 @@ describe('ChatPage', () => {
     page()
     await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('401')
+  })
+
+  describe('coming back to an answer written while away', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('shows the thinking time, then the answer once it is stored', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const now = Date.now() / 1000
+      const question = {
+        id: 1,
+        role: 'user',
+        content: 'Dossier complet ?',
+        tools: [],
+        blocks: [],
+        documents: [],
+        created_at: 1,
+      }
+      let done = false
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: done
+            ? {
+                chat: CHAT,
+                pending: null,
+                messages: [question, { ...question, id: 2, role: 'assistant', content: 'Voici.' }],
+              }
+            : {
+                chat: { ...CHAT, pending: true },
+                pending: { status: 'running', created_at: now - 75, started_at: now - 72 },
+                messages: [question],
+              },
+        }),
+      })
+      page()
+      expect(await screen.findByText(/L’agent réfléchit depuis 1 min 1\d s/)).toBeInTheDocument()
+      // The next question can be typed, not sent: one answer at a time.
+      await userEvent.type(screen.getByLabelText('Votre message'), 'Et Metz ?')
+      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+      done = true
+      await vi.advanceTimersByTimeAsync(3_100)
+      expect(await screen.findByText('Voici.')).toBeInTheDocument()
+      expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
+    })
   })
 })

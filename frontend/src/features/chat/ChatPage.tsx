@@ -83,12 +83,21 @@ export function ChatPage() {
       empty={empty}
       noModel={models.length === 0}
     >
-      {!empty && <Messages messages={messages} live={live} onOpenRight={setRight} />}
+      {!empty && (
+        <Messages
+          messages={messages}
+          live={live}
+          pending={chat.data?.pending}
+          onOpenRight={setRight}
+        />
+      )}
       <Composer
         onSend={onSend}
         attached={attached}
         onAttached={setPicked}
-        busy={busy || create.isPending}
+        // One answer at a time: the composer waits, also for one written
+        // while the page was closed.
+        busy={busy || create.isPending || !!chat.data?.pending}
         models={models}
         model={chosen}
         onModel={setModel}
