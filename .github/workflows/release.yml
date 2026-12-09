@@ -102,17 +102,40 @@ jobs:
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       # Built and scanned before anything is pushed: a critical finding
       # stops the release with nothing published.
+      # Layers come from the previous release's cache on GHCR (no third-party
+      # action: a registry cache needs only the login above). APT_REFRESH,
+      # the day, rebuilds the apt upgrade and what follows once a day, so
+      # the cache never freezes Debian's security fixes.
       - name: Build
-        run: docker buildx build -f deploy/Dockerfile --load -t lbc:release .
+        run: |
+          echo "APT_REFRESH=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+          docker buildx build -f deploy/Dockerfile --load \
+            --build-arg "APT_REFRESH=$(date -u +%Y-%m-%d)" \
+            --cache-from "type=registry,ref=$IMAGE:buildcache" \
+            -t lbc:release .
+      # Trivy's vulnerability database (~30 s to download) is kept between
+      # runs; trivy still refreshes it when it is more than a few hours old.
+      # actions/cache is GitHub's own, pinned by commit; on a workflow_run
+      # or a tag it reads caches written on main only, never a PR's.
+      - name: Trivy database cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
       - name: Trivy (HIGH, CRITICAL, fixable)
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY" \
             image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress lbc:release
       # Same builder, same inputs: every layer comes from the cache of the
       # build just scanned.
       - name: Push
         run: |
           docker buildx build -f deploy/Dockerfile --push --provenance=mode=max \
+            --build-arg "APT_REFRESH=$APT_REFRESH" \
+            --cache-from "type=registry,ref=$IMAGE:buildcache" \
+            --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max" \
             --attest "type=sbom,generator=$SBOM_SCANNER" \
             -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
       - name: SBOM (SPDX)
@@ -128,6 +151,9 @@ jobs:
 
   staging:
     needs: [version, image]
+    if: vars.DEPLOY_ENABLED == 'true'
+    # Skipped until a host is set up for it: set the repository variable
+    # DEPLOY_ENABLED to true once the environments hold DEPLOY_HOST & co.
     permissions:
       contents: read
       packages: read
@@ -139,6 +165,7 @@ jobs:
 
   production:
     needs: [version, staging]
+    if: vars.DEPLOY_ENABLED == 'true'
     permissions:
       contents: read
       packages: read

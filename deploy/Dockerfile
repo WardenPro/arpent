@@ -44,6 +44,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LBC_API_HOST=0.0.0.0 \
     MCP_HTTP_HOST=0.0.0.0 \
     LBC_LOG_FORMAT=json
+# The release builds from a layer cache: a new value (release.yml passes the
+# day) rebuilds from here on, so the upgrade below is at most a day old
+# instead of frozen in the cache.
+ARG APT_REFRESH=none
 # Debian's security fixes land between two base images: the pinned digest
 # would otherwise ship a fixed CVE until Dependabot's next bump (trivy
 # gates the release on exactly that).

@@ -4,7 +4,9 @@ name: Deploy
 # release.yml (staging, then production); run by hand to roll back:
 # Actions → Deploy → Run workflow, with the previous tag.
 #
-# Each GitHub environment (staging, production) holds its own settings:
+# release.yml calls it only once the repository variable DEPLOY_ENABLED is
+# true (skipped jobs cost no runner). Each GitHub environment (staging,
+# production) then holds its own settings:
 #   vars.DEPLOY_HOST   ssh host (the job does nothing while it is unset)
 #   vars.DEPLOY_USER   ssh user, in the docker group
 #   vars.DEPLOY_DIR    directory holding .env, data/ and config/ on the host
