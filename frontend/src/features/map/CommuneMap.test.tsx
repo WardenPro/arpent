@@ -1,5 +1,5 @@
-import { render } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommunesMap } from '../../api/client'
 import CommuneMap from './CommuneMap'
 
@@ -115,7 +115,22 @@ const DATA: CommunesMap = {
 
 const called = (name: string) => fake.state.calls.filter((c) => c[0] === name)
 
+/** Fires one of the fake map's listeners, as MapLibre would, inside React's act(). */
+const fire = (event: string) =>
+  act(() => {
+    fake.state.handlers[event]?.()
+  })
+
+const renderMap = () =>
+  render(
+    <CommuneMap base="plan" focus={null} selected={null} onMove={vi.fn()} onSelect={vi.fn()} />,
+  )
+
 describe('CommuneMap', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('draws the communes, their bubbles and follows the controls', () => {
     const onMove = vi.fn()
     const onSelect = vi.fn()
@@ -124,7 +139,7 @@ describe('CommuneMap', () => {
     expect(String(called('new')[0]?.[1])).toContain('openfreemap')
 
     // The style lands: our layers go in (no buildings outside 3D), data is painted.
-    fake.state.handlers['style.load']?.()
+    fire('style.load')
     expect([...fake.state.layers]).toEqual(['communes-fill', 'communes-selected'])
     fake.state.styleLoaded = true
     view.rerender(<CommuneMap {...props} data={DATA} selected="c" />)
@@ -158,11 +173,11 @@ describe('CommuneMap', () => {
     view.rerender(<CommuneMap {...props} data={DATA} base="satellite" />)
     expect(called('setStyle')).toHaveLength(1)
     expect(JSON.stringify(called('setStyle')[0]?.[1])).toContain('arcgisonline')
-    fake.state.handlers['style.load']?.()
+    fire('style.load')
     expect([...fake.state.layers]).toEqual(['communes-fill', 'communes-selected'])
     expect(called('setData').at(-1)?.[1]).toBe(DATA)
     view.rerender(<CommuneMap {...props} data={DATA} base="plan" />)
-    fake.state.handlers['style.load']?.()
+    fire('style.load')
     expect(called('setStyle')).toHaveLength(2)
     expect(fake.state.layers.has('buildings-3d')).toBe(false)
 
@@ -185,5 +200,44 @@ describe('CommuneMap', () => {
     fake.state.styleLoaded = true
     fake.state.handlers['error']?.()
     expect(called('setStyle')).toHaveLength(1)
+  })
+
+  it('covers the map with a skeleton until its style or its load event', () => {
+    renderMap()
+    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
+    fire('style.load')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('lifts the skeleton on the load event as well', () => {
+    renderMap()
+    fire('load')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('says the map is unavailable offline, and does not pulse', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    renderMap()
+    expect(screen.getByRole('status')).toHaveTextContent('Carte indisponible hors connexion')
+    expect(screen.getByRole('status')).not.toHaveClass('animate-pulse')
+  })
+
+  it('follows the browser going offline, and back online', () => {
+    let online = true
+    vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online)
+    renderMap()
+    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
+
+    online = false
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Carte indisponible hors connexion')
+
+    online = true
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+    })
+    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
   })
 })
