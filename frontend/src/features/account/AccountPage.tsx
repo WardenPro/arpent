@@ -13,7 +13,7 @@ const BUTTON =
 /** `/compte` — the person's own password and the places they are signed in. */
 export function AccountPage({ me }: { me: Me }) {
   return (
-    <div className="mx-auto max-w-2xl px-4 py-8 sm:px-8">
+    <div className="mx-auto max-w-2xl px-4 pt-14 pb-8 sm:px-8 md:pt-8">
       <h1 className="text-2xl font-semibold tracking-tight">Mon compte</h1>
       <p className="mt-1 text-sm text-muted">
         {me.name} · {me.email}

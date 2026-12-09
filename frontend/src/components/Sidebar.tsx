@@ -30,13 +30,15 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
   const unread = useNotifications().data?.unread ?? 0
   const monthQuery = useMonth()
   if (collapsed) {
+    // A phone keeps only the button, floating over the page's top-left corner:
+    // a full-height rail would be an empty strip eating a tenth of the width.
     return (
-      <aside className="flex w-12 flex-col items-center border-r border-line bg-panel py-3">
+      <aside className="fixed top-2 left-2 z-30 md:static md:flex md:w-12 md:shrink-0 md:flex-col md:items-center md:border-r md:border-line md:bg-panel md:py-3">
         <button
           type="button"
           onClick={onToggle}
           aria-label="Déplier la barre latérale"
-          className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+          className="rounded-md border border-line bg-panel p-1.5 text-muted shadow-sm hover:bg-panel-hover hover:text-fg md:border-transparent md:bg-transparent md:shadow-none"
         >
           <PanelLeft size={16} />
         </button>
@@ -44,62 +46,72 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
     )
   }
   return (
-    <aside
-      aria-label="Navigation principale"
-      className="flex w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel px-2 py-3"
-    >
-      <div className="flex items-center justify-between px-2">
-        <span className="text-sm font-semibold tracking-tight">lbc</span>
-        <div className="flex items-center gap-0.5">
-          <Link
-            to="/annonces"
-            aria-label="Rechercher"
-            className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
-          >
-            <Search size={16} />
-          </Link>
-          <ThemeToggle />
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-label="Replier la barre latérale"
-            className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
-          >
-            <ArrowLeft size={16} />
-          </button>
+    <>
+      {/* On a phone the open rail is a drawer over the page; a tap beside it folds it. */}
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={onToggle}
+        aria-label="Fermer le menu"
+        className="fixed inset-0 z-30 bg-black/50 md:hidden"
+      />
+      <aside
+        aria-label="Navigation principale"
+        className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col overflow-y-auto border-r border-line bg-panel px-2 py-3 shadow-xl md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:shadow-none"
+      >
+        <div className="flex items-center justify-between px-2">
+          <span className="text-sm font-semibold tracking-tight">lbc</span>
+          <div className="flex items-center gap-0.5">
+            <Link
+              to="/annonces"
+              aria-label="Rechercher"
+              className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+            >
+              <Search size={16} />
+            </Link>
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-label="Replier la barre latérale"
+              className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+            >
+              <ArrowLeft size={16} />
+            </button>
+          </div>
         </div>
-      </div>
 
-      <section className="mt-5">
-        <p className="px-2 text-xs text-muted">Explorer</p>
-        <nav className="mt-1.5 flex flex-col gap-0.5">
-          {EXPLORER.map((item) => (
-            <NavEntry key={item.to} item={item} />
-          ))}
-        </nav>
-      </section>
+        <section className="mt-5">
+          <p className="px-2 text-xs text-muted">Explorer</p>
+          <nav className="mt-1.5 flex flex-col gap-0.5">
+            {EXPLORER.map((item) => (
+              <NavEntry key={item.to} item={item} />
+            ))}
+          </nav>
+        </section>
 
-      <RecentChats />
-      <PersonalBlocks />
+        <RecentChats />
+        <PersonalBlocks />
 
-      <section className="mt-5">
-        <p className="px-2 text-xs text-muted">Vos alertes</p>
-        <div className="mt-1.5">
-          <NavEntry item={NOTIFICATIONS} badge={unread} />
+        <section className="mt-5">
+          <p className="px-2 text-xs text-muted">Vos alertes</p>
+          <div className="mt-1.5">
+            <NavEntry item={NOTIFICATIONS} badge={unread} />
+          </div>
+        </section>
+        <YourAgents />
+
+        <div className="mt-auto pt-5">
+          <NavEntry item={PRICING} />
+          {monthQuery.isPending ? (
+            <MonthGaugeSkeleton />
+          ) : (
+            <MonthGauge value={monthQuery.data?.percent ?? 0} />
+          )}
+          <AccountMenu me={me} />
         </div>
-      </section>
-      <YourAgents />
-
-      <div className="mt-auto pt-5">
-        <NavEntry item={PRICING} />
-        {monthQuery.isPending ? (
-          <MonthGaugeSkeleton />
-        ) : (
-          <MonthGauge value={monthQuery.data?.percent ?? 0} />
-        )}
-        <AccountMenu me={me} />
-      </div>
-    </aside>
+      </aside>
+    </>
   )
 }
 

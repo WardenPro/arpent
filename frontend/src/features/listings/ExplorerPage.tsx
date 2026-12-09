@@ -54,7 +54,7 @@ export function ExplorerPage() {
   const chips = chipsFromFilters(filters)
 
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 sm:px-8">
+    <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 pt-14 pb-6 sm:px-8 md:pt-6">
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Explorer les annonces</h1>
         {first?.median_ppsqm != null && (

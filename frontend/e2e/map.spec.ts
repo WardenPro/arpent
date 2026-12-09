@@ -24,7 +24,10 @@ test('describe a place → the map centres on it → a commune → its ads', asy
   const box = page.getByRole('textbox', { name: 'Décrire le bien' })
   await box.fill('appartement 3 pièces à Nancy')
   await box.press('Enter')
-  await expect(page.getByRole('status')).toHaveText('Carte centrée sur Nancy.')
+  // The rail's loading skeletons are statuses too: the map's own message.
+  await expect(page.getByRole('status').filter({ hasText: 'Carte centrée' })).toHaveText(
+    'Carte centrée sur Nancy.',
+  )
   await expect(legend).toContainText('€/m²')
   await expect(legend.getByRole('listitem').first()).toBeVisible()
   // The choropleth is really on the canvas, not only in the legend.

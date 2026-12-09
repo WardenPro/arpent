@@ -117,7 +117,7 @@ export function MapPage() {
           onSelect={setSelected}
         />
       </Suspense>
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start gap-2">
+      <div className="pointer-events-none absolute top-3 right-3 left-12 z-10 md:left-3 flex flex-wrap items-start gap-2">
         <form
           role="search"
           onSubmit={submit}
