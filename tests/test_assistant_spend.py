@@ -46,7 +46,7 @@ async def test_a_consulted_specialist_is_charged_for_its_own_calls():
 
     with db.session() as s:
         foncier = s.scalar(select(Agent.id).where(Agent.slug == "analyste-foncier"))
-        rows = list(s.scalars(select(Usage).where(Usage.run_id == run["id"])))
-    billed = {r.agent_id for r in rows}
-    assert foncier in billed and general in billed
-    assert len(billed) == 2  # le spécialiste et le général, rien d'autre
+        rows = list(s.scalars(select(Usage).where(Usage.chat_id == run["chat_id"])
+                              .order_by(Usage.id)))
+    # Dans l'ordre des appels : le général demande, le spécialiste répond, le général conclut.
+    assert [r.agent_id for r in rows] == [general, foncier, general]

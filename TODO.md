@@ -5,20 +5,21 @@
 Dans cet ordre, chacun une PR :
 
 - [x] **Mesurer** : tokens lus en cache dans `usage`, coût par agent, taux de
-      cache dans l'administration. **#9 gagne ×2, pas ×5**, sur un run mesuré
-      (`scripts/mesure_cache.py`, rejoue le vrai code contre un faux serveur qui
-      applique les règles du cache) :
-      - run de spécialiste, 4 appels : ×2,1 à froid ; ×3,5 si son préfixe (outils
+      cache dans l'administration. **#9 gagne ×2, pas ×5 : chiffre SIMULÉ, pas une
+      mesure de production.** `scripts/mesure_cache.py` rejoue trois runs à travers
+      le vrai code, contre un faux serveur qui applique les règles documentées du
+      cache. Aucun appel à l'API réelle : tokens estimés à 3,5 caractères par token,
+      tarifs de la skill claude-api.
+      - run de spécialiste, 4 appels : ×2,12 à froid ; ×3,50 si son préfixe (outils
         et système) est déjà écrit, c.-à-d. un run récent du même agent (5 min) ;
-      - run plein, 8 appels (le plafond d'un tour) : ×3,3 à froid ; ×4,25 préfixe écrit ;
-      - agent général, 3 spécialistes consultés, 10 appels : ×1,65 à froid ; ×4,3
+      - run plein, 8 appels (le plafond d'un tour) : ×3,33 à froid ; ×4,25 préfixe écrit ;
+      - agent général, 3 spécialistes consultés, 10 appels : ×1,65 à froid ; ×4,31
         préfixe écrit (chaque spécialiste écrit son propre préfixe).
-      Coût estimé à froid, Sonnet 5.5 : ~0,03 $ par run de spécialiste, ~0,05 $
+      Coût simulé à froid, Sonnet 5.5 : ~0,03 $ par run de spécialiste, ~0,05 $
       pour le plein, ~0,08 $ pour l'agent général. Opus 5.5 : même facteur, coûts doublés.
-      Limites : tarifs de la skill claude-api, tokens **estimés** (3,5 caractères
-      par token), pas de clé API ici donc pas de facture réelle : à confirmer sur
-      un run réel (`usage.cache_read_input_tokens` de la réponse contre la table).
-      Non mesuré : les conversations de plusieurs tours, qui relisent l'historique
+      La mesure de production viendra du panneau « Coût de l'assistant », sur un mois
+      de trafic réel ; ces chiffres ne doivent pas être relus comme une mesure de production.
+      Non simulé : les conversations de plusieurs tours, qui relisent l'historique
       entier à chaque tour, là où le facteur peut monter plus haut.
 - [ ] **Spécialistes sur un modèle moins cher** : `council_model` dans
       `providers.yaml` ; la collecte (outils + résumé) sur le petit modèle, la
