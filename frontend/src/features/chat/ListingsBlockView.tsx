@@ -22,10 +22,13 @@ export function ListingsBlockView({
   const [first, ...rest] = cards
   const total = Math.max(block.total ?? 0, block.listing_ids.length)
   return (
-    <section aria-label={block.title} className="rounded-xl border border-line bg-panel p-3">
+    <section
+      aria-label={block.title}
+      className="max-w-sm rounded-xl border border-line bg-panel p-3"
+    >
       <h2 className="text-sm font-semibold">{block.title}</h2>
       <p className="text-xs text-muted">{block.subtitle || 'La plus proche de votre demande'}</p>
-      <div className="mt-3 max-w-sm">{first && <ListingCardView card={first} />}</div>
+      <div className="mt-3">{first && <ListingCardView card={first} />}</div>
       {rest.length > 0 && (
         <>
           <p className="mt-3 text-xs text-muted">Les suivantes</p>
