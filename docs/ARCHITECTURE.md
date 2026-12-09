@@ -130,9 +130,16 @@ l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
    WHERE status = 'queued'` attribue un run à un seul worker, sous SQLite
    comme sous Postgres. Un run interrompu finit en erreur, sans être rejoué :
    il a pu dépenser des recherches payantes.
-2. **Plusieurs workers** : les runs se répartissent déjà seuls. Les alertes
-   et la sauvegarde, elles, devront prendre un verrou (consultatif Postgres)
-   avant un second worker.
+   Une **planification** (« chaque lundi, refais le point ») est une question
+   à jours et heure fixes (`agent_schedules`, `assistant/schedules.py`). À
+   chaque passage, le worker transforme l'occurrence due en run ordinaire :
+   `UPDATE … WHERE next_run_at = …` avance la planification dans la même
+   transaction que le run, donc une occurrence ne donne qu'un run, même à
+   deux workers ou après un redémarrage. Pas de rattrapage après une panne ;
+   quota du mois et file appliqués comme à une question posée à la main.
+2. **Plusieurs workers** : les runs et les planifications se répartissent déjà
+   seuls. Les alertes et la sauvegarde, elles, devront prendre un verrou
+   (consultatif Postgres) avant un second worker.
 3. **MCP** : il porte le coût réel (navigateur, BrightData). Le garder comme
    service à part, avec ses limites mémoire/CPU, et le multiplier avant l'API.
    Le plafond BrightData (`budget.py`) est déjà tenu en base, par jour, pour

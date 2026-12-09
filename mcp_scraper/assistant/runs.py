@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from typing import Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..appdb import db as appdb, quota
-from ..appdb.models import Agent, AgentRun, Chat, User, now
+from ..appdb.models import Agent, AgentRun, Chat, Usage, User, now
 from . import service
 
 log = logging.getLogger(__name__)
@@ -44,21 +45,49 @@ def pending(db: Session, user_id: str) -> int:
         AgentRun.user_id == user_id, AgentRun.status.in_(("queued", "running")))) or 0
 
 
-def enqueue(db: Session, user: User, agent: Optional[Agent], question: str,
-            model: Optional[str] = None) -> AgentRun:
-    """The run and the conversation its answer will be written in."""
-    if pending(db, user.id) >= MAX_PENDING_PER_USER:
-        raise TooManyRuns(f"{MAX_PENDING_PER_USER} questions déjà en attente : "
-                          "attendez qu'une réponse arrive")
+def open_run(db: Session, user: User, agent: Optional[Agent], question: str,
+             model: Optional[str] = None, *, schedule_id: Optional[str] = None,
+             scheduled_for: Optional[int] = None) -> AgentRun:
+    """A queued run and the conversation its answer will be written in. Not
+    committed: the caller decides what else belongs to the same transaction."""
     chat = Chat(user_id=user.id, agent_id=agent.id if agent else None, model=model,
                 title=" ".join(question.split())[:60] or "Question en arrière-plan")
     db.add(chat)
     db.flush()
     run = AgentRun(user_id=user.id, agent_id=chat.agent_id, chat_id=chat.id,
-                   question=question, model=model)
+                   question=question, model=model, schedule_id=schedule_id,
+                   scheduled_for=scheduled_for)
     db.add(run)
+    db.flush()
+    return run
+
+
+def enqueue(db: Session, user: User, agent: Optional[Agent], question: str,
+            model: Optional[str] = None) -> AgentRun:
+    """The run and the conversation its answer will be written in, asked by hand."""
+    if pending(db, user.id) >= MAX_PENDING_PER_USER:
+        raise TooManyRuns(f"{MAX_PENDING_PER_USER} questions déjà en attente : "
+                          "attendez qu'une réponse arrive")
+    run = open_run(db, user, agent, question, model)
     db.commit()
     return run
+
+
+def costs(db: Session, rows: Sequence[AgentRun]) -> dict[str, float]:
+    """What each run cost in dollars, by run id. A run's cost is the model
+    calls made in its conversation up to the run's end: a follow-up written
+    later in that same conversation is not part of the run. A run that made
+    no call (still queued, refused) has no entry."""
+    ids = [r.id for r in rows if r.chat_id]
+    if not ids:
+        return {}
+    stmt = (select(AgentRun.id, func.sum(Usage.cost_usd))
+            .join(Usage, and_(Usage.chat_id == AgentRun.chat_id,
+                              Usage.user_id == AgentRun.user_id,
+                              or_(AgentRun.finished_at.is_(None), Usage.at <= AgentRun.finished_at)))
+            .where(AgentRun.id.in_(ids))
+            .group_by(AgentRun.id))
+    return {run_id: float(total or 0.0) for run_id, total in db.execute(stmt)}
 
 
 def claim(db: Session, at: Optional[int] = None) -> Optional[str]:

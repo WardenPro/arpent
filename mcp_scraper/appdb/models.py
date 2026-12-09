@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -319,7 +320,9 @@ class AgentRun(Base):
 
     __tablename__ = "agent_runs"
     __table_args__ = (Index("ix_agent_runs_status_created", "status", "created_at"),
-                      Index("ix_agent_runs_user_created", "user_id", "created_at"))
+                      Index("ix_agent_runs_user_created", "user_id", "created_at"),
+                      # A schedule answers each of its occurrences once, whoever runs the worker.
+                      Index("uq_agent_runs_occurrence", "schedule_id", "scheduled_for", unique=True))
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -334,3 +337,44 @@ class AgentRun(Base):
     created_at: Mapped[int] = mapped_column(Integer, default=now)
     started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     finished_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Set when a schedule made this run: the occurrence (epoch seconds) it answers.
+    schedule_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agent_schedules.id", ondelete="SET NULL", name="fk_agent_runs_schedule"),
+        nullable=True)
+    scheduled_for: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class AgentSchedule(Base):
+    """« Chaque lundi, refais le point sur Nancy » : a question an agent answers
+    at a fixed rhythm. The worker turns each occurrence into an ordinary
+    `AgentRun` (`assistant/schedules.py`).
+
+    The rhythm is deliberately simple: ISO weekdays (`days`, « 1,3 » = lundi et
+    mercredi) and one local time (`at_time`, « 08:00 » in `tz`), so a schedule
+    fires at most once a day. `next_run_at` is the occurrence still to fire,
+    NULL while paused; it only moves by compare-and-set, so two workers, or a
+    restart, never fire the same occurrence twice.
+    """
+
+    __tablename__ = "agent_schedules"
+    __table_args__ = (Index("ix_agent_schedules_due", "active", "next_run_at"),
+                      Index("ix_agent_schedules_user", "user_id"))
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    agent_id: Mapped[str] = mapped_column(
+        ForeignKey("agents.id", ondelete="CASCADE", name="fk_agent_schedules_agent"))
+    question: Mapped[str] = mapped_column(Text)
+    model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    days: Mapped[str] = mapped_column(String(13))  # ISO weekdays, "1,3,5"
+    at_time: Mapped[str] = mapped_column(String(5))  # "08:00", in `tz`
+    tz: Mapped[str] = mapped_column(String(64), default="Europe/Paris")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # The occurrence still to fire, in epoch seconds; NULL while paused.
+    next_run_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_fired_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # The run the last occurrence made, when it made one.
+    last_run_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Why the last occurrence made no run (quota, queue full, account off); NULL when it did.
+    skipped: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)

@@ -606,3 +606,40 @@ class RunOut(BaseModel):
     created_at: int
     started_at: Optional[int] = None
     finished_at: Optional[int] = None
+    # Made by a schedule: the occurrence (epoch seconds) it answers.
+    schedule_id: Optional[str] = None
+    scheduled_for: Optional[int] = None
+    # Dollars spent by its model calls; None while it made none.
+    cost_usd: Optional[float] = None
+
+
+# ------------------------------------------------------------ schedules
+
+
+class ScheduleIn(BaseModel):
+    agent_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    question: str = Field(min_length=1, max_length=4000)
+    model: Optional[str] = Field(None, max_length=120)
+    days: list[int] = Field(min_length=1, max_length=7)  # ISO weekdays: 1 = lundi … 7 = dimanche
+    time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # HH:MM, in `tz`
+    tz: str = Field("Europe/Paris", max_length=64)
+
+
+class SchedulePatch(BaseModel):
+    active: bool  # false = pause, true = resume
+
+
+class ScheduleOut(BaseModel):
+    id: str
+    agent_id: str
+    agent_name: str
+    question: str
+    model: Optional[str] = None
+    days: list[int]  # ISO weekdays, sorted
+    time: str  # HH:MM, in `tz`
+    tz: str
+    active: bool
+    next_run_at: Optional[int] = None  # epoch seconds; None while paused
+    last_fired_at: Optional[int] = None
+    skipped: Optional[str] = None  # why the last occurrence made no run
+    last_run: Optional[RunOut] = None  # the run the last occurrence made

@@ -165,6 +165,13 @@ def visible(db: Session, user_id: str) -> list[Agent]:
 
 def get_visible(db: Session, user_id: str, agent_id: str) -> Optional[Agent]:
     sync_system(db)
+    return visible_to(db, user_id, agent_id)
+
+
+def visible_to(db: Session, user_id: str, agent_id: str) -> Optional[Agent]:
+    """The agent if this person may use it. Unlike `get_visible` it does not seed
+    the provided agents first, and so never commits: a caller holding a transaction
+    open (a schedule's occurrence, assistant/schedules.py) must use this one."""
     agent = db.get(Agent, agent_id)
     if agent is None or agent.owner_id not in (None, user_id):
         return None  # another person's agent is simply not found (T4)
