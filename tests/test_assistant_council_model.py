@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from mcp_scraper.api import main
 from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Chat, Usage
+from mcp_scraper.appdb.models import Agent, Chat, Usage
 from mcp_scraper.assistant import config, loop, service
 from mcp_scraper.assistant.providers.fake import FakeProvider
 
@@ -187,3 +187,48 @@ def test_a_specialists_line_is_charged_at_its_own_model_and_a_providers_bill_win
     assert rows[0].cost_usd == pytest.approx(1_000_000 * 1 / 1e6 + 500_000 * 2 / 1e6)  # 2.0 $
     assert rows[1].cost_usd == pytest.approx(10.0)  # the master's own price
     assert rows[2].cost_usd == 0.25  # the provider's bill, not the file's price
+
+
+# --- the admin's figures add up at each model's own price ----------------------------------
+
+PRICED = (
+    "providers:\n"
+    "  maitre: {type: fake, models: {grand: {label: Principal, cost_in: 4, cost_out: 16}}}\n"
+    "  eco: {type: fake, models: {petit: {label: Économique, cost_in: 0.1, cost_out: 0.4}}}\n"
+    "council_model: eco/petit\n"
+)
+
+
+def price_of(model: str, tokens_in: int, tokens_out: int) -> float:
+    """Dollars for one call, at the model's own prices (per million tokens)."""
+    cost_in, cost_out = {"maitre/grand": (4, 16), "eco/petit": (0.1, 0.4)}[model]
+    return (tokens_in * cost_in + tokens_out * cost_out) / 1e6
+
+
+def test_each_line_is_priced_at_its_model_and_the_admin_report_adds_up():
+    app, _ = app_with(PRICED)
+    c = login(app, "rapport@x.fr", admin=True)
+    chat_id = chat_with_general(c)
+    say(c, chat_id)
+
+    rows = usage_rows(chat_id)
+    assert [model for model, *_ in rows] == ["maitre/grand", "eco/petit", "maitre/grand"]
+    for model, _, tokens_in, tokens_out, cost in rows:
+        assert cost == pytest.approx(price_of(model, tokens_in, tokens_out))
+
+    with db.session() as s:
+        general_id = s.scalar(select(Agent.id).where(Agent.slug == "agent-general"))
+        foncier_id = s.scalar(select(Agent.id).where(Agent.slug == "analyste-foncier"))
+    # The specialist's lines are on its own model; the general agent's are on the master's.
+    assert {m for m, agent_id, *_ in rows if agent_id == foncier_id} == {"eco/petit"}
+    assert {m for m, agent_id, *_ in rows if agent_id == general_id} == {"maitre/grand"}
+
+    body = c.get("/api/v1/admin/usage?days=30").json()
+    by_label = {line["label"]: line for line in body["agents"]}
+    general_cost = sum(price_of(m, i, o) for m, a, i, o, _ in rows if a == general_id)
+    foncier_cost = sum(price_of(m, i, o) for m, a, i, o, _ in rows if a == foncier_id)
+    assert by_label["L'Agent général"]["calls"] == 2
+    assert by_label["L'Agent général"]["cost_usd"] == pytest.approx(general_cost)
+    assert by_label["L'Analyste foncier"]["calls"] == 1
+    assert by_label["L'Analyste foncier"]["cost_usd"] == pytest.approx(foncier_cost)
+    assert body["total"]["cost_usd"] == pytest.approx(general_cost + foncier_cost)

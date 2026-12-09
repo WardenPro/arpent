@@ -30,6 +30,9 @@ Dans cet ordre, chacun une PR :
       à son propre modèle (`usage.model`). Prix relatifs affichés ($ à $$$),
       jamais les prix. Reste, à la mesure : un réglage par spécialiste côté
       admin (`agents.model`), non fait.
+      Limite connue : les runs (agents en arrière-plan) et les planifications
+      n'ont pas de choix de modèle de spécialistes ; ils prennent le
+      `council_model` de la configuration, à défaut le modèle maître.
 - [x] **Agents planifiés** (« chaque lundi, refais le point sur Nancy ») : une
       table de planifications, le worker crée les `agent_runs` à l'heure dite.
       Fait : jours, heure et fuseau (Europe/Paris par défaut), une occurrence =
