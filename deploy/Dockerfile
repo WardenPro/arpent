@@ -49,7 +49,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # gates the release on exactly that).
 # --error-on=any: an unreachable mirror is a failed build, not a warning
 # that quietly ships the old packages.
-RUN apt-get update --error-on=any && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+# postgresql-client: pg_dump for the worker's daily backup and pg_restore to
+# put it back, when LBC_APP_DB_URL is Postgres (backup.py). Debian's client
+# (17 on trixie) dumps any server up to its own version. Not pinned, like the
+# upgrade above: the security fixes are the point, and a pin would break the
+# build at Debian's next point release.
+# hadolint ignore=DL3008
+RUN apt-get update --error-on=any && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 lbc && mkdir /data && chown lbc:lbc /data
 # Pinned dependencies first (a layer that changes rarely), then the app itself.
 COPY deploy/requirements.lock /tmp/requirements.lock
