@@ -96,7 +96,7 @@ La même image fait tourner trois processus, choisis par la commande :
 |----------|------------------|----------------------------------------------|------------|
 | `api`    | `lbc-api`        | site, API, boucle des agents (SSE)           | oui, sans état hors base |
 | `mcp`    | `lbc-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
-| `worker` | `lbc-worker`     | alertes, sauvegardes                         | un seul (tâches planifiées) |
+| `worker` | `lbc-worker`     | alertes, sauvegardes, runs d'agents          | un seul pour les alertes ; les runs se partagent |
 
 ### Où tournent les agents aujourd'hui
 
@@ -123,15 +123,16 @@ l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
 
 ### Ce qui change quand ça ne tient plus
 
-1. **Tâches longues ou planifiées** (veille quotidienne d'un agent, dossier
-   complet sur 20 annonces) : ne pas les garder dans la requête. Les écrire
-   dans une table `agent_runs` (état, entrée, sortie, coût) et les faire
-   consommer par `lbc-worker` avec `SELECT … FOR UPDATE SKIP LOCKED` sur
-   Postgres. Pas de Redis ni de broker à ajouter : la base est déjà là, et le
-   navigateur suit le run par son id (SSE ou polling).
-2. **Plusieurs workers** : une fois la file en place, `worker` devient
-   réplicable pour les runs ; les tâches planifiées (alertes, sauvegarde)
-   prennent un verrou consultatif Postgres pour ne s'exécuter qu'une fois.
+1. **Tâches longues** (dossier complet sur 20 annonces, agent général) :
+   `POST /api/v1/agents/{id}/runs` met la question en file (table
+   `agent_runs`), et `lbc-worker` y répond dans une nouvelle conversation
+   (`assistant/runs.py`). La file est la base elle-même : un `UPDATE …
+   WHERE status = 'queued'` attribue un run à un seul worker, sous SQLite
+   comme sous Postgres. Un run interrompu finit en erreur, sans être rejoué :
+   il a pu dépenser des recherches payantes.
+2. **Plusieurs workers** : les runs se répartissent déjà seuls. Les alertes
+   et la sauvegarde, elles, devront prendre un verrou (consultatif Postgres)
+   avant un second worker.
 3. **MCP** : il porte le coût réel (navigateur, BrightData). Le garder comme
    service à part, avec ses limites mémoire/CPU, et le multiplier avant l'API.
    Attention : le plafond BrightData (`budget.py`) est compté par processus.

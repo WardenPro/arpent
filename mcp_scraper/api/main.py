@@ -32,6 +32,7 @@ from .routers import (
     me,
     meta,
     notifications,
+    runs,
 )
 from .upload_limit import UploadLimit
 
@@ -56,6 +57,7 @@ def create_app(*, require_auth: bool = True) -> FastAPI:
     application.include_router(brightdata.router)
     application.include_router(chats.router)
     application.include_router(agents.router)
+    application.include_router(runs.router)
     application.include_router(map.router)
     application.include_router(documents.router)
     application.include_router(notifications.router)

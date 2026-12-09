@@ -101,11 +101,22 @@ services:
       # A verified snapshot of listings.db, app.db and the PDFs, once a day,
       # into the data volume: copy that folder off the machine as well.
       LBC_BACKUP_DIR: /data/backups
+      # The agents' background runs (assistant/runs.py) use the assistant
+      # exactly as the API does: same models, same MCP server.
+      LBC_MCP_URL: http://mcp:8000/mcp
+      LBC_PROVIDERS: /config/providers.yaml
+      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+      LBC_RUNS_CONCURRENCY: ${LBC_RUNS_CONCURRENCY:-2}
+    volumes:
+      - ${LBC_DATA_DIR:-./data}:/data
+      - ${LBC_CONFIG_DIR:-./config}:/config:ro
     healthcheck:
       disable: true
     depends_on:
       api:
         condition: service_healthy  # the API runs the app-db migrations first
+      mcp:
+        condition: service_healthy
 
   caddy:
     <<: *hardened

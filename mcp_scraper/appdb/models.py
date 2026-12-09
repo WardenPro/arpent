@@ -294,3 +294,32 @@ class Notification(Base):
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
     read_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class AgentRun(Base):
+    """A question put to an agent to be answered in the background, by the
+    worker rather than during an HTTP request (long dossiers, many listings).
+
+    The answer is an ordinary conversation (`chat_id`), created with the run:
+    the person reads it, and follows up, like any other. A run is tried once:
+    a worker stopped mid-run leaves it `error`, never re-run on its own — it
+    may already have spent paid searches.
+    """
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_status_created", "status", "created_at"),
+                      Index("ix_agent_runs_user_created", "user_id", "created_at"))
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL", name="fk_agent_runs_agent"), nullable=True)
+    chat_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("chats.id", ondelete="SET NULL", name="fk_agent_runs_chat"), nullable=True)
+    question: Mapped[str] = mapped_column(Text)
+    model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|done|error
+    error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    finished_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
