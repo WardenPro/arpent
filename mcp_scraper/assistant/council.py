@@ -117,6 +117,7 @@ class Council:
         policy = mcp_bridge.ToolPolicy(allow_paid=False, allowlist=frozenset(seed.tools))
         history = [Message("system", system_prompt(seed)), Message("user", question)]
         used: list[str] = []
+        shown: list[str] = []  # the ads it presented: the general agent may show them
         events: list[loop.LoopEvent] = []
         result: dict[str, Any] = {"ok": False, "answer": "pas de réponse"}
         async with self.tools(policy) as box:
@@ -128,11 +129,15 @@ class Council:
                     events.append(loop.LoopEvent("usage", {**ev.data, "agent": seed.slug}))
                 elif ev.type == "tool_end":
                     used.append(ev.data["name"])
+                elif ev.type == "ui_block" and ev.data.get("type") == "listings":
+                    shown.extend(ev.data["listing_ids"])
                 elif ev.type == "done":
                     result = {"ok": True, "answer": mcp_bridge.clip(ev.data["text"],
                                                                     MAX_ANSWER_CHARS)}
                 elif ev.type == "error":
                     result = {"ok": False, "answer": f"échec : {ev.data['message']}"}
+        if shown:
+            result["presented"] = list(dict.fromkeys(shown))
         return {**result, "tools": used}, events
 
 

@@ -9,6 +9,7 @@ card never shows an ad that does not exist.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -18,9 +19,11 @@ MAX_IDS = 20
 
 PRESENT_LISTINGS = ToolSpec(
     "present_listings",
-    "Affiche à l'utilisateur une sélection d'annonces trouvées avec search_cache, "
-    "la meilleure en premier, sous forme de carte cliquable avec « Ouvrir à droite ». "
-    "Passe les mêmes filtres que la recherche, pour « Voir les N annonces ».",
+    "Affiche à l'utilisateur les annonces dont tu parles (id de search_cache ou search) "
+    "en cartes empilées : photos, prix, décote, « Ouvrir à droite ». La première est "
+    "celle qu'il voit d'abord : la meilleure (décote, puis adéquation), puis les "
+    "suivantes dans l'ordre. Passe les mêmes filtres que la recherche, pour « Voir les "
+    "N annonces ». Toujours préférable à un lien.",
     {
         "type": "object",
         "properties": {
@@ -78,3 +81,39 @@ def handle(name: str, args: dict[str, Any], exists: Exists) -> tuple[str, Option
 
 def _error(msg: str) -> str:
     return json.dumps({"error": msg}, ensure_ascii=False)
+
+
+# Where a model that forgot present_listings still names an ad: a link to it.
+# Leboncoin ends its URLs with the ad's number, the site with /annonces/<id>.
+_URL = re.compile(r"https?://[^\s)\]>\"'<]+")
+_SITE_LINK = re.compile(r"(?<![\w.])/annonces/([A-Za-z0-9_-]+)")
+_TAIL = re.compile(r"/([A-Za-z0-9_-]+?)(?:\.html?)?/?(?:[?#].*)?$")
+
+
+def ids_in_text(text: str) -> list[str]:
+    """Candidate ad ids linked from `text`, in the order they appear. Candidates
+    only: `auto_block` keeps those the cache knows."""
+    found: list[tuple[int, str]] = [(m.start(), m.group(1)) for m in _SITE_LINK.finditer(text)]
+    for m in _URL.finditer(text):
+        tail = _TAIL.search(m.group(0))
+        if tail:
+            found.append((m.start(), tail.group(1)))
+    return list(dict.fromkeys(i for _, i in sorted(found)))
+
+
+def auto_block(text: str, presented: list[str], exists: Exists) -> Optional[dict[str, Any]]:
+    """The card a turn should have shown: the ads its answer links to, then those
+    the consulted specialists presented — so an ad is never only a link
+    (`loop.run`, when the model did not call present_listings itself)."""
+    ids = list(dict.fromkeys([*ids_in_text(text), *presented]))[:2 * MAX_IDS]
+    if not ids:
+        return None
+    try:
+        known = exists(ids)
+    except Exception:  # noqa: BLE001 — no cache, no card: the answer stands as written
+        return None
+    kept = [i for i in ids if i in known][:MAX_IDS]
+    if not kept:
+        return None
+    return {"type": "listings", "title": "Les annonces de cette réponse", "subtitle": "",
+            "listing_ids": kept, "filters": {}, "total": len(kept)}
