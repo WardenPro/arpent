@@ -251,6 +251,34 @@ def test_a_page_no_tier_served_counts_as_failed_not_as_a_tier(sweeper):
     }
 
 
+def test_a_count_that_shrinks_mid_sweep_leaves_complete_pages_not_gaps(sweeper):
+    # The probe reads 200 ads per band. By the time the pages are read, the
+    # count has dropped to 80: pages 3 to 5 start past the last ad. Those are
+    # answers, not gaps, so the run is complete, and a rerun does not ask for
+    # them again.
+    seen: dict = {}
+
+    def totals(lo, hi):
+        seen[(lo, hi)] = seen.get((lo, hi), 0) + 1
+        return 200 if seen[(lo, hi)] == 1 else 80
+
+    s = sweeper(totals)
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["complete"] is True
+    assert report["pages_failed"] == 0
+    assert report["pages_past_end"] == 3 * bands
+    # Per band: the probe and page 2 served, pages 3 to 5 answered past the end.
+    assert report["pages_by_backend"] == {
+        "unlocker": 5 * bands, "proxy": 0, "browser": 0, "failed": 0,
+    }
+
+    again = sweeper(lambda lo, hi: 80)  # same checkpoint, the count stays at 80
+    rerun = asyncio.run(again.run())
+    assert rerun["complete"] is True
+    assert [p for _, _, p in again.adapter.calls if p > 1] == []
+
+
 def test_split_stops_at_max_depth():
     b = sw.Band(0, 1_000)
     for _ in range(sw.MAX_SPLIT_DEPTH):

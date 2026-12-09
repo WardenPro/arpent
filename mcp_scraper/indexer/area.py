@@ -258,6 +258,8 @@ class Sweeper:
         # Every page fetched in this run, by the tier that served it. `failed`
         # is a page no tier answered with ads, after the whole chain.
         self.served: dict[str, int] = {"unlocker": 0, "proxy": 0, "browser": 0, "failed": 0}
+        # Pages answered past the last ad: the count dropped during the sweep.
+        self.past_end = 0
         self._since_save = 0
 
     def _checkpoint(self, force: bool = False) -> None:
@@ -392,6 +394,16 @@ class Sweeper:
                 streak = 0
                 self._store(listings)
                 self.progress.done.add(key)
+            elif tier != "miss":
+                # An empty answer the chain accepted: the page starts past the
+                # last ad. The announced count dropped while the sweep ran (ads
+                # were removed since the probe), so the page is complete, not a
+                # gap. It is checkpointed, so a rerun does not ask for it again,
+                # and counted under the tier that gave it, apart from the gaps.
+                self._tally(tier)
+                self.past_end += 1
+                streak = 0
+                self.progress.done.add(key)
             else:
                 # Empty means every tier failed (proxy retries, unlocker,
                 # browser). The page is NOT checkpointed, so the next run
@@ -434,6 +446,9 @@ class Sweeper:
             # that served them: unlocker, proxy, browser — or `failed`, which no
             # tier answered. Measures the throughput each tier really delivers.
             "pages_by_backend": dict(self.served),
+            # Pages past the last ad, answered rather than missing: a band whose
+            # count shrank mid-sweep. Counted in pages_by_backend, never a gap.
+            "pages_past_end": self.past_end,
             "complete": not self.stopped and not self.failed and not self.truncated,
             "truncated_bands": self.truncated,
             "stopped": self.stopped,
