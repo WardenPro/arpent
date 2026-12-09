@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../api/client'
+import { answerTimes } from './answerTimes'
 import { Messages, MessagesSkeleton } from './Messages'
 import type { LiveAnswer } from './useChatStream'
 
@@ -119,11 +120,79 @@ describe('Messages', () => {
     expect(imgs[0]?.getAttribute('src')?.startsWith('/api/v1/img?u=')).toBe(true)
   })
 
+  it('dates each message and says how long the answer took', () => {
+    const at = new Date(2026, 11, 9, 23, 14).getTime() / 1000
+    const turn: ChatMessage[] = [
+      { ...STORED[0]!, created_at: at },
+      { ...STORED[1]!, created_at: at + 72 },
+    ]
+    render(
+      <MemoryRouter>
+        <Messages messages={turn} live={null} onOpenRight={vi.fn()} />
+      </MemoryRouter>,
+    )
+    const times = document.querySelectorAll('time')
+    expect(times).toHaveLength(2)
+    expect(times[0]).toHaveAttribute('datetime', new Date(at * 1000).toISOString())
+    expect(times[0]?.getAttribute('title')).toMatch(/9 décembre 2026 à 23:14:00/)
+    expect(times[1]?.getAttribute('title')).toMatch(/23:15:12/)
+    expect(screen.getByText(/répondu en 1 min 12 s/)).toBeInTheDocument()
+  })
+
+  it('says « moins d’une seconde » for an answer stored the second it was asked', () => {
+    render(
+      <MemoryRouter>
+        <Messages
+          messages={[STORED[0]!, { ...STORED[1]!, created_at: 1 }]}
+          live={null}
+          onOpenRight={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/répondu en moins d’une seconde/)).toBeInTheDocument()
+  })
+
   it('draws a few bubbles while a stored conversation loads', () => {
     render(<MessagesSkeleton />)
     expect(screen.getByRole('status', { name: 'Chargement de la conversation…' })).toHaveAttribute(
       'aria-busy',
       'true',
     )
+  })
+})
+
+describe('answerTimes', () => {
+  const msg = (id: number, role: string, created_at: number): ChatMessage => ({
+    id,
+    role,
+    content: 'x',
+    tools: [],
+    blocks: [],
+    documents: [],
+    created_at,
+  })
+
+  it('times each answer from its question to its last message', () => {
+    // Two turns; the first answer is words, a tool call, then more words.
+    const messages = [
+      msg(1, 'user', 100),
+      msg(2, 'assistant', 104),
+      msg(3, 'assistant', 130),
+      msg(4, 'user', 200),
+      msg(5, 'assistant', 245),
+    ]
+    expect([...answerTimes(messages)]).toEqual([
+      [3, 30],
+      [5, 45],
+    ])
+  })
+
+  it('says nothing of an answer still being written', () => {
+    const messages = [msg(1, 'user', 100), msg(2, 'assistant', 104)]
+    expect(answerTimes(messages, true).size).toBe(0)
+  })
+
+  it('needs a question to time an answer', () => {
+    expect(answerTimes([msg(1, 'assistant', 5)]).size).toBe(0)
   })
 })

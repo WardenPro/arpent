@@ -34,6 +34,8 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   }
   await page.reload()
   await expect(page.getByRole('region', { name: 'Annonces à La Ciotat' })).toBeVisible()
+  // Stored, the question says when it was sent and the answer how long it took.
+  await expect(page.getByText(/^\d{2}:\d{2} · répondu en /)).toBeVisible()
 
   await page.getByRole('button', { name: /Ouvrir à droite/ }).click()
   const right = page.getByRole('complementary', { name: 'Annonces choisies' })

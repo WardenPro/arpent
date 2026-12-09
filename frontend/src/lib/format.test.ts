@@ -4,6 +4,8 @@ import {
   describe,
   formatCount,
   formatDate,
+  formatFullDate,
+  formatMessageTime,
   formatPpsqm,
   formatPrice,
   opportunity,
@@ -56,5 +58,23 @@ group('format', () => {
     expect(formatCount(1, 'bien', 'biens')).toBe('1 bien')
     expect(formatDate(0)).toBe('')
     expect(formatDate(1_700_000_000)).toMatch(/2023/)
+  })
+})
+
+group('formatMessageTime', () => {
+  // Local times, whatever the machine's zone.
+  const at = (y: number, mo: number, d: number, h: number, mi: number) =>
+    new Date(y, mo - 1, d, h, mi).getTime() / 1000
+  const now = at(2026, 12, 9, 23, 30)
+
+  it('gives the hour alone today, the day too before, the year too further back', () => {
+    expect(formatMessageTime(at(2026, 12, 9, 23, 14), now)).toBe('23:14')
+    expect(formatMessageTime(at(2026, 12, 9, 8, 5), now)).toBe('08:05')
+    expect(formatMessageTime(at(2026, 12, 8, 23, 59), now)).toBe('8 déc., 23:59')
+    expect(formatMessageTime(at(2025, 3, 1, 9, 0), now)).toBe('1 mars 2025, 09:00')
+  })
+
+  it('spells the full date for a tooltip', () => {
+    expect(formatFullDate(at(2026, 12, 9, 23, 14))).toBe('mercredi 9 décembre 2026 à 23:14:00')
   })
 })

@@ -68,3 +68,26 @@ export function formatDate(epochSeconds: number | null | undefined): string {
 export function formatCount(n: number, one: string, many: string): string {
   return `${euros.format(n)} ${n > 1 ? many : one}`
 }
+
+/** When a message was sent: « 23:14 » today, « 9 déc., 23:14 » another day of
+ * the year, « 9 déc. 2025, 23:14 » further back. `now` in epoch seconds. */
+export function formatMessageTime(epochSeconds: number, now = Date.now() / 1000): string {
+  const at = new Date(epochSeconds * 1000)
+  const today = new Date(now * 1000)
+  const time = at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  if (at.toDateString() === today.toDateString()) return time
+  const day = at.toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    ...(at.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
+  })
+  return `${day}, ${time}`
+}
+
+/** The full date, for a tooltip: « mercredi 9 décembre 2026 à 23:14:05 ». */
+export function formatFullDate(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleString('fr-FR', {
+    dateStyle: 'full',
+    timeStyle: 'medium',
+  })
+}
