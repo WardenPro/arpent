@@ -9,9 +9,12 @@ Dans cet ordre, chacun une PR :
 - [ ] **Spécialistes sur un modèle moins cher** : `council_model` dans
       `providers.yaml` ; la collecte (outils + résumé) sur le petit modèle, la
       synthèse de l'agent général sur le gros.
-- [ ] **Agents planifiés** (« chaque lundi, refais le point sur Nancy ») : une
+- [x] **Agents planifiés** (« chaque lundi, refais le point sur Nancy ») : une
       table de planifications, le worker crée les `agent_runs` à l'heure dite.
-      Après la mesure : connaître le coût d'un run avant d'en planifier.
+      Fait : jours, heure et fuseau (Europe/Paris par défaut), une occurrence =
+      un run, sans doublon ni rattrapage, quota et file comme à la main, cinq
+      planifications actives au plus, coût du dernier run affiché. Reste, à la
+      mesure du premier point : le coût estimé *avant* de planifier.
 - Pas maintenant : plus d'agents, un conteneur par agent, des agents qui
   exécutent du code (le seul cas qui justifierait un conteneur sans réseau).
 

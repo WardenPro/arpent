@@ -6,7 +6,9 @@
 Agent runs (`assistant/runs.py`) are looked for every LBC_RUNS_POLL seconds
 (default 5) and answered LBC_RUNS_CONCURRENCY at a time (default 2, 0 turns
 them off): the worker then needs the assistant's settings, like the API —
-LBC_PROVIDERS, LBC_MCP_URL and LBC_MCP_TOKEN.
+LBC_PROVIDERS, LBC_MCP_URL and LBC_MCP_TOKEN. On the same poll, the agent
+schedules due by then are turned into queued runs (`assistant/schedules.py`),
+before the queue is claimed.
 
 With LBC_BACKUP_DIR set, it also takes the daily backup (mcp_scraper/backup.py)
 once the last one is LBC_BACKUP_HOURS old (24 by default): a container stack
@@ -29,7 +31,7 @@ from pathlib import Path
 
 from .. import backup, logs
 from ..appdb import db as appdb
-from ..assistant import runs, service
+from ..assistant import runs, schedules, service
 from . import alerts, mail
 
 log = logging.getLogger("lbc.worker")
@@ -81,6 +83,10 @@ class Runs:
         with appdb.session() as db:
             if swept := runs.sweep(db):
                 log.warning("runs: %d interrupted run(s) ended", swept)
+            planned = schedules.fire_due(
+                db, offered_models=lambda: self.assistant.config.model_ids())
+            if planned:
+                log.info("schedules: %d occurrence(s) turned into runs", len(planned))
             while len(self.tasks) < self.limit and (run_id := runs.claim(db)):
                 task = asyncio.create_task(runs.execute(self.assistant, run_id))
                 self.tasks.add(task)
