@@ -235,3 +235,57 @@ def test_the_general_agent_is_capped():
         text, evs = asyncio.run(box.consult(args))
         assert why in text and evs == []
     assert council.CONSULT_AGENTS.input_schema["properties"]["consultations"]["maxItems"] == 3
+
+
+def test_the_general_agent_delegates_every_sum():
+    """It holds no calculator: its prompt sends a loan to the budget adviser instead of
+    describing `borrowing_capacity`, which it could not call and would do by hand."""
+    from mcp_scraper.assistant import council, service
+
+    general = next(a for a in agents.PROVIDED if a.slug == "agent-general")
+    budget = agents.specialist("conseiller-budget")
+    assert budget is not None and "borrowing_capacity" in budget.tools
+    row = Agent(slug=general.slug, owner_id=None, name=general.name,
+                instructions=agents.instructions(general))
+    prompt = service.system_prompt(row)
+    assert "consulte conseiller-budget" in prompt and "DÉLÉGUER" in prompt
+    assert "borrowing_capacity" not in prompt and "dossier" not in prompt
+    assert "pure conversation" not in prompt  # no more « answer it yourself » loophole
+    # A specialist keeps the tool guide, and the rule that names its calculator.
+    assert "borrowing_capacity / rent_capacity" in council.system_prompt(budget)
+    # The consultation says who holds which calculator.
+    line = next(x for x in council.CONSULT_AGENTS.description.splitlines()
+                if x.startswith("- conseiller-budget"))
+    assert "borrowing_capacity" in line and "rent_capacity" in line
+
+
+ROUNDS_SCRIPT = {
+    "default": [{"text": "hors rôle"}],
+    "roles": {
+        "L'Agent général": [
+            {"tool_calls": [{"name": "consult_agents", "arguments": {"consultations": [
+                {"agent": "chasseur-affaires", "question": "Une maison sous le marché à Metz ?"}]}}]},
+            {"tool_calls": [{"name": "consult_agents", "arguments": {"consultations": [
+                {"agent": "conseiller-budget", "question": "250 000 € avec 3000 € net ?"}]}}]},
+            {"tool_calls": [{"name": "consult_agents", "arguments": {"consultations": [
+                {"agent": "analyste-zone", "question": "Et Nancy ?"}]}}]},
+            {"text": "Synthèse."},
+        ],
+        "Le Chasseur d'affaires": [{"text": "Une à 250 000 €."}],
+        "Le Conseiller budget": [{"text": "Finançable sur 25 ans."}],
+        "L'Analyste de zone": [{"text": "jamais consulté"}],
+    },
+}
+
+
+def test_the_general_agent_may_consult_a_second_round_not_a_third():
+    app, fake = app_with(ROUNDS_SCRIPT)
+    c = login(app, "a@x.fr")
+    chat = _general_chat(c)
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Metz ?"}))
+    assert evs[-1] == ("done", {"text": "Synthèse."})
+    ends = [d for e, d in evs if e == "tool_end"]
+    assert [d["ok"] for d in ends] == [True, True, False]
+    assert "déjà 2 consultations" in ends[2]["preview"]
+    roles = {m[0].content.split("# Ton rôle : ")[1].split("\n")[0] for m in fake.seen}
+    assert "L'Analyste de zone" not in roles  # the third round ran nobody

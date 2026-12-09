@@ -92,7 +92,7 @@ def joined_documents(db: Session, chat: Chat) -> dict[str, Document]:
 def system_prompt(agent: Optional[Agent], paid: bool = False) -> str:
     """The site's rules first, then the agent's role: an agent's
     instructions add to the rules, they cannot lift them."""
-    base = loop.system_prompt(paid)
+    base = loop.system_prompt(paid, delegate=agents.is_general(agent))
     if agent is None or not agent.instructions:
         return base
     return f"{base}\n\n# Ton rôle : {agent.name}\n\n{agent.instructions}"

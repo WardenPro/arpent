@@ -119,7 +119,10 @@ navigateur ──SSE──▶ api : loop.run_turn ──HTTP MCP──▶ mcp : 
   payants exigent un opt-in que le modèle ne peut pas s'accorder.
 - L'**agent général** n'a qu'un outil, `consult_agents`, qui lance les
   spécialistes en sous-boucles bornées (`SUB_MAX_CALLS`, `TIMEOUT_S`, jamais
-  d'outil payant).
+  d'outil payant), deux tours au plus par question (`MAX_ROUNDS`). Il ne
+  calcule rien lui-même : son prompt de base remplace le guide des outils MCP
+  (qu'il ne peut pas appeler) par la consigne de déléguer, et la description
+  de `consult_agents` dit quel spécialiste détient quel calculateur.
 - Les **spécialistes tournent sur un modèle moins cher** quand on en a choisi
   un : le sélecteur « Modèle des spécialistes » d'une conversation avec
   l'agent général (`chats.council_model`), à défaut `council_model` de
