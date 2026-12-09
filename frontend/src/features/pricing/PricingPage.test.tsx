@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { MONTH, renderPage, stubApi } from '../../test/utils'
+import { holdReplies, MONTH, renderPage, stubApi } from '../../test/utils'
 import { PricingPage } from './PricingPage'
 
 describe('PricingPage', () => {
@@ -14,5 +14,21 @@ describe('PricingPage', () => {
     expect(month).toHaveTextContent('0,50 $US sur 5,00 $US')
     expect(month).toHaveTextContent('12 000 (pas de limite)')
     expect(month).toHaveTextContent('le 1 janvier')
+  })
+
+  it('keeps a placeholder for the month while it loads', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/me/month': hold.reply(MONTH) })
+    renderPage(<PricingPage />)
+    expect(screen.getByRole('status', { name: 'Chargement de votre mois…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+
+    hold.release()
+    expect(await screen.findByRole('region', { name: 'Votre mois' })).toHaveTextContent('10 %')
+    expect(
+      screen.queryByRole('status', { name: 'Chargement de votre mois…' }),
+    ).not.toBeInTheDocument()
   })
 })

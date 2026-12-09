@@ -9,6 +9,7 @@ import {
 } from '../../api/admin'
 import type { AdminUser, Me } from '../../api/client'
 import { InviteDialog } from '../../components/AccountMenu'
+import { Skeleton } from '../../components/Skeleton'
 import { BrightDataPanel } from './BrightDataPanel'
 import { QuotaDialog } from './QuotaDialog'
 import { ResetLinkDialog } from './ResetLinkDialog'
@@ -92,8 +93,34 @@ function UserRow({
   )
 }
 
+/** An account row on its way: a bar where each cell's text, box or button will be. */
+function UserRowSkeleton() {
+  return (
+    <tr aria-hidden className="animate-pulse border-t border-line align-top">
+      <td className="py-2 pr-3">
+        <Skeleton className="h-3.5 w-2/3" />
+        <Skeleton className="mt-1.5 h-3 w-1/2" />
+      </td>
+      <td className="py-2 pr-3">
+        <Skeleton className="h-3.5 w-20" />
+        <Skeleton className="mt-1.5 h-6 w-14" />
+      </td>
+      <td className="py-2 pr-3">
+        <Skeleton className="size-4" />
+      </td>
+      <td className="py-2 pr-3">
+        <Skeleton className="size-4" />
+      </td>
+      <td className="py-2">
+        <Skeleton className="h-4 w-14" />
+      </td>
+    </tr>
+  )
+}
+
 function Users({ me }: { me: Me }) {
-  const users = useAdminUsers().data ?? []
+  const query = useAdminUsers()
+  const users = query.data ?? []
   // By id, so the dialog shows the row as refetched after a save.
   const [quotaOf, setQuotaOf] = useState<string | null>(null)
   const [resetOf, setResetOf] = useState<string | null>(null)
@@ -117,16 +144,18 @@ function Users({ me }: { me: Me }) {
               </th>
             </tr>
           </thead>
-          <tbody>
-            {users.map((u) => (
-              <UserRow
-                key={u.id}
-                user={u}
-                me={me}
-                onQuota={() => setQuotaOf(u.id)}
-                onReset={() => setResetOf(u.id)}
-              />
-            ))}
+          <tbody aria-busy={query.isPending}>
+            {query.isPending
+              ? Array.from({ length: 3 }, (_, i) => <UserRowSkeleton key={i} />)
+              : users.map((u) => (
+                  <UserRow
+                    key={u.id}
+                    user={u}
+                    me={me}
+                    onQuota={() => setQuotaOf(u.id)}
+                    onReset={() => setResetOf(u.id)}
+                  />
+                ))}
           </tbody>
         </table>
       </div>
@@ -136,8 +165,20 @@ function Users({ me }: { me: Me }) {
   )
 }
 
+/** A pending invite on its way: the address, its expiry and the revoke button. */
+function InviteRowSkeleton() {
+  return (
+    <li aria-hidden className="flex animate-pulse items-center gap-3 px-4 py-2">
+      <Skeleton className="h-3.5 min-w-0 flex-1" />
+      <Skeleton className="h-3 w-28" />
+      <Skeleton className="h-6 w-16" />
+    </li>
+  )
+}
+
 function Invites() {
-  const invites = usePendingInvites().data ?? []
+  const query = usePendingInvites()
+  const invites = query.data ?? []
   const revoke = useRevokeInvite()
   const [inviting, setInviting] = useState(false)
   return (
@@ -151,7 +192,13 @@ function Invites() {
           Inviter un proche
         </button>
       </div>
-      {invites.length === 0 ? (
+      {query.isPending ? (
+        <ul aria-busy className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
+          {[0, 1].map((i) => (
+            <InviteRowSkeleton key={i} />
+          ))}
+        </ul>
+      ) : invites.length === 0 ? (
         <p className="mt-2 text-sm text-muted">Aucune invitation en attente.</p>
       ) : (
         <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">

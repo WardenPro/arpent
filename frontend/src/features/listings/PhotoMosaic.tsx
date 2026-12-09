@@ -1,19 +1,24 @@
-import { ImageOff } from 'lucide-react'
 import { imageUrl } from '../../api/client'
+import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
 
 /**
  * One large photo and three small ones, the last with « +N » when the ad has
- * more (capture 3). Ads scraped before photos were stored have none and get a
- * neutral tile rather than a broken image.
+ * more (capture 3). An ad with no photo (scraped before photos were stored) gets
+ * a stand-in, and so does a photo that fails to load: never a broken image.
+ * `seed` (the listing id) colours the stand-ins; each photo gets its own.
  */
-export function PhotoMosaic({ images, title }: { images: string[]; title?: string | null }) {
+export function PhotoMosaic({
+  images,
+  title,
+  seed,
+}: {
+  images: string[]
+  title?: string | null
+  seed?: string
+}) {
+  const base = seed || title || 'annonce'
   if (images.length === 0) {
-    return (
-      <div className="flex h-full items-center justify-center bg-panel-hover text-muted">
-        <ImageOff size={28} aria-hidden />
-        <span className="sr-only">Pas de photo</span>
-      </div>
-    )
+    return <PlaceholderPhoto seed={base} className="h-full w-full" />
   }
   const [main = '', ...rest] = images
   const small = rest.slice(0, 3)
@@ -25,7 +30,12 @@ export function PhotoMosaic({ images, title }: { images: string[]; title?: strin
       className={`grid h-full gap-0.5 overflow-hidden ${small.length ? 'grid-cols-3' : 'grid-cols-1'}`}
       style={{ gridTemplateRows: 'minmax(0, 1fr)' }}
     >
-      <Photo url={main} alt={title ?? ''} className={small.length ? 'col-span-2' : ''} />
+      <Photo
+        url={main}
+        alt={title ?? ''}
+        seed={`${base}-0`}
+        className={small.length ? 'col-span-2' : ''}
+      />
       {small.length > 0 && (
         <div
           className="grid min-h-0 gap-0.5"
@@ -33,7 +43,7 @@ export function PhotoMosaic({ images, title }: { images: string[]; title?: strin
         >
           {small.map((url, i) => (
             <div key={url} className="relative min-h-0">
-              <Photo url={url} alt="" className="h-full" />
+              <Photo url={url} alt="" seed={`${base}-${i + 1}`} className="h-full" />
               {i === small.length - 1 && more > 0 && (
                 <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-sm font-semibold text-white">
                   +{more}
@@ -47,13 +57,23 @@ export function PhotoMosaic({ images, title }: { images: string[]; title?: strin
   )
 }
 
-function Photo({ url, alt, className = '' }: { url: string; alt: string; className?: string }) {
+function Photo({
+  url,
+  alt,
+  seed,
+  className = '',
+}: {
+  url: string
+  alt: string
+  seed: string
+  className?: string
+}) {
   return (
-    <img
+    <SafePhoto
       src={imageUrl(url)}
       alt={alt}
+      seed={seed}
       loading="lazy"
-      decoding="async"
       className={`h-full w-full min-w-0 bg-panel-hover object-cover ${className}`}
     />
   )

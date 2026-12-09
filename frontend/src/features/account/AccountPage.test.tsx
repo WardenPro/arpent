@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { SessionOut } from '../../api/client'
-import { ME, renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, ME, renderPage, sent, stubApi } from '../../test/utils'
 import { AccountPage } from './AccountPage'
 
 const session = (id: string, extra: Partial<SessionOut> = {}): SessionOut => ({
@@ -37,6 +37,19 @@ describe('AccountPage', () => {
     await waitFor(() => expect(screen.queryByText('Navigateur inconnu')).toBeNull())
     expect(screen.getByLabelText('Mot de passe actuel')).toHaveValue('')
     expect(sent(spy)).toContain('POST /api/v1/me/password')
+  })
+
+  it('draws two session rows while the list loads, then the sessions', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/me/sessions': hold.reply([session('a', { current: true })]) })
+    renderPage(<AccountPage me={ME} />)
+    const sessions = screen.getByRole('region', { name: 'Sessions ouvertes' })
+    expect(within(sessions).getByRole('list')).toHaveAttribute('aria-busy', 'true')
+    expect(within(sessions).getAllByRole('listitem', { hidden: true })).toHaveLength(2)
+
+    hold.release()
+    expect(await screen.findByText('Cette session')).toBeInTheDocument()
+    expect(within(sessions).getAllByRole('listitem')).toHaveLength(1)
   })
 
   it('says why a change is refused', async () => {

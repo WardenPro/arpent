@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
 import { SpendPanel } from './SpendPanel'
 
 const LINE = {
@@ -64,6 +64,28 @@ describe('SpendPanel', () => {
     })
     renderPage(<SpendPanel />)
     expect(await screen.findByText('Aucun appel sur la période.')).toBeInTheDocument()
+  })
+
+  it('draws placeholders while the period is costed, the period still at hand', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/admin/usage': hold.reply({
+        days: 30,
+        total: { ...LINE, label: 'Total', calls: 0 },
+        agents: [],
+        runs: [],
+      }),
+    })
+    renderPage(<SpendPanel />)
+    expect(screen.getByRole('status', { name: 'Calcul du coût…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.getByLabelText('Période')).toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByText('Aucun appel sur la période.')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'Calcul du coût…' })).not.toBeInTheDocument()
   })
 
   it('says when the figures cannot be read', async () => {

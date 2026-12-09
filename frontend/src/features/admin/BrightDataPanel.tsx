@@ -6,6 +6,7 @@ import type {
   BrightDataKind,
   BrightDataStatus,
 } from '../../api/client'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
 type Key = keyof BrightDataIn
 const INPUT =
@@ -119,6 +120,30 @@ function TestButton({ kind, ready }: { kind: BrightDataKind; ready: boolean }) {
         </span>
       )}
     </div>
+  )
+}
+
+/** The credentials form on its way: one block per group of fields, as the form lays them out. */
+function FormSkeleton() {
+  return (
+    <SkeletonGroup
+      label="Chargement des identifiants…"
+      className="mt-3 rounded-xl border border-line bg-panel p-4"
+    >
+      <div className="grid gap-5 md:grid-cols-2">
+        {GROUPS.map((g) => (
+          <div key={g.title} className="space-y-3">
+            <Skeleton className="h-3 w-1/3" />
+            {g.keys.map((k) => (
+              <div key={k}>
+                <Skeleton className="h-3.5 w-1/2" />
+                <Skeleton className="mt-1 h-8 w-full" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </SkeletonGroup>
   )
 }
 
@@ -253,7 +278,7 @@ export function BrightDataPanel() {
         comptes admin, sous le plafond journalier. Les valeurs sont chiffrées sur le serveur et ne
         sont jamais réaffichées.
       </p>
-      {status.isPending && <p className="mt-2 text-sm text-muted">Chargement…</p>}
+      {status.isPending && <FormSkeleton />}
       {status.isError && (
         <p role="alert" className="mt-2 text-sm">
           Les identifiants BrightData ne se chargent pas.

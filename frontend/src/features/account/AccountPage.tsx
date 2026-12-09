@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useChangePassword, useRevokeSession, useSessions } from '../../api/account'
 import type { Me, SessionOut } from '../../api/client'
+import { Skeleton } from '../../components/Skeleton'
 import { browser } from '../../lib/userAgent'
 import { Field, FormError, INPUT } from '../auth/AuthLayout'
 
@@ -93,13 +94,31 @@ function Sessions() {
       <p className="mt-1 text-xs text-muted">
         Une session inutilisée pendant 7 jours se ferme d’elle-même.
       </p>
-      <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
-        {(sessions.data ?? []).map((s) => (
-          <SessionRow key={s.id} s={s} onRevoke={() => revoke.mutate(s.id)} />
-        ))}
+      <ul
+        className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel"
+        aria-busy={sessions.isPending}
+      >
+        {sessions.isPending
+          ? Array.from({ length: 2 }, (_, i) => <SessionRowSkeleton key={i} />)
+          : (sessions.data ?? []).map((s) => (
+              <SessionRow key={s.id} s={s} onRevoke={() => revoke.mutate(s.id)} />
+            ))}
       </ul>
       <FormError error={revoke.error} />
     </section>
+  )
+}
+
+/** A session row on its way: the browser's name, the dates, and the close button. */
+function SessionRowSkeleton() {
+  return (
+    <li aria-hidden className="flex animate-pulse flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+      <div className="min-w-0 flex-1 space-y-2">
+        <Skeleton className="h-3.5 w-1/2" />
+        <Skeleton className="h-3 w-3/4" />
+      </div>
+      <Skeleton className="h-6 w-14" />
+    </li>
   )
 }
 

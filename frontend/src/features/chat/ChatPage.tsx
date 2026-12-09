@@ -5,9 +5,10 @@ import { useAgent } from '../../api/agents'
 import { useChat, useCreateChat, useModels, type ListingsBlock } from '../../api/chats'
 import type { Agent, DocumentRef } from '../../api/client'
 import { useDocuments } from '../../api/documents'
+import { Skeleton } from '../../components/Skeleton'
 import { AgentAvatar } from '../agents/AgentAvatar'
 import { Composer } from './Composer'
-import { Messages } from './Messages'
+import { Messages, MessagesSkeleton } from './Messages'
 import { SplitPanel } from './SplitPanel'
 import { useChatStream } from './useChatStream'
 
@@ -39,7 +40,8 @@ export function ChatPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const chat = useChat(id)
-  const modelList = useModels().data
+  const modelQuery = useModels()
+  const modelList = modelQuery.data
   const models = modelList?.models ?? []
   const [picks, setPicks] = useState<Record<string, Picks>>({})
   const pickKey = id ?? 'new'
@@ -111,22 +113,30 @@ export function ChatPage() {
       </div>
     )
   }
+  // An existing conversation still on its way: its title and messages are placeholders.
+  const loading = !!id && chat.isPending
   const messages = chat.data?.messages ?? []
-  const empty = !id || (messages.length === 0 && !live)
+  const empty = !loading && (!id || (messages.length === 0 && !live))
   const conversation = (
     <Conversation
       title={chat.data?.chat.title ?? 'Nouvelle conversation'}
+      loading={loading}
       agent={agent}
       empty={empty}
-      noModel={models.length === 0}
+      // Said only once the models are known: while they load, none is not yet a fact.
+      noModel={!modelQuery.isPending && models.length === 0}
     >
-      {!empty && (
-        <Messages
-          messages={messages}
-          live={live}
-          pending={chat.data?.pending}
-          onOpenRight={setRight}
-        />
+      {loading ? (
+        <MessagesSkeleton />
+      ) : (
+        !empty && (
+          <Messages
+            messages={messages}
+            live={live}
+            pending={chat.data?.pending}
+            onOpenRight={setRight}
+          />
+        )
       )}
       <Composer
         onSend={onSend}
@@ -154,12 +164,14 @@ export function ChatPage() {
 
 function Conversation({
   title,
+  loading,
   agent,
   empty,
   noModel,
   children,
 }: {
   title: string
+  loading: boolean
   agent?: Agent
   empty: boolean
   noModel: boolean
@@ -181,7 +193,11 @@ function Conversation({
       <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           {agent && <AgentAvatar agent={agent} size="sm" />}
-          <h1 className="truncate text-sm font-semibold">{title}</h1>
+          {loading ? (
+            <Skeleton className="h-3.5 w-40" />
+          ) : (
+            <h1 className="truncate text-sm font-semibold">{title}</h1>
+          )}
           {agent && <span className="shrink-0 text-xs text-muted">avec {agent.name}</span>}
         </div>
         <Link

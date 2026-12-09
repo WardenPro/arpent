@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { Notification, SavedSearch } from '../../api/client'
-import { renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
 import { NotificationsPage } from './NotificationsPage'
 
 const note = (id: number, extra: Partial<Notification> = {}): Notification => ({
@@ -83,6 +83,27 @@ describe('NotificationsPage', () => {
     await userEvent.click(screen.getByLabelText('Nouvelles annonces pour « Nancy »'))
     await userEvent.click(screen.getByLabelText('Baisses de prix pour « Nancy »'))
     await waitFor(() => expect(screen.getByLabelText('Par e-mail pour « Nancy »')).toBeDisabled())
+  })
+
+  it('draws placeholders for the notifications and the alerts while they load', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/notifications': hold.reply({ unread: 0, items: [] }),
+      'GET /api/v1/me/searches': hold.reply([SEARCH]),
+    })
+    renderPage(<NotificationsPage />)
+    expect(screen.getByRole('status', { name: 'Chargement des notifications…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.getByRole('status', { name: 'Chargement de vos alertes…' })).toBeInTheDocument()
+    expect(screen.queryByText('Aucune notification pour l’instant.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Sauvegardez une recherche/)).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByText('Aucune notification pour l’instant.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Baisses de prix pour « Nancy »')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: /^Chargement/ })).not.toBeInTheDocument()
   })
 
   it('points to the explorer when nothing is saved', async () => {

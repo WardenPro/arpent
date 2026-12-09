@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrightDataField, BrightDataStatus } from '../../api/client'
-import { renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
 import { BrightDataPanel } from './BrightDataPanel'
 
 const SECRETS = new Set(['token', 'residential_password', 'datacenter_password'])
@@ -72,6 +72,23 @@ describe('BrightDataPanel', () => {
     await userEvent.click(unlocker!)
     expect(await screen.findByText(/sortie en FR/)).toBeInTheDocument()
     expect(sent(spy)).toContain('POST /api/v1/admin/brightdata/test')
+  })
+
+  it('draws the form as placeholders while the credentials load', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/admin/brightdata': hold.reply(status({})) })
+    renderPage(<BrightDataPanel />)
+    expect(screen.getByRole('status', { name: 'Chargement des identifiants…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.queryByLabelText('Jeton API')).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByLabelText('Jeton API')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Chargement des identifiants…' }),
+    ).not.toBeInTheDocument()
   })
 
   it('explains how to add the master key when there is none', async () => {

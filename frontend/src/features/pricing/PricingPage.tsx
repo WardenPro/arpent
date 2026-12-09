@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { Link } from 'react-router'
 import { useMonth } from '../../api/account'
 import type { Month } from '../../api/client'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
 const DAY = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' })
 const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' })
@@ -17,6 +18,24 @@ const FREE: [string, string][] = [
 
 function limitText(spent: string, limit: number, show: (n: number) => string): string {
   return limit ? `${spent} sur ${show(limit)}` : `${spent} (pas de limite)`
+}
+
+/** « Votre mois » on its way: the heading, the figure, and three lines under it. */
+function MonthSkeleton() {
+  return (
+    <SkeletonGroup
+      label="Chargement de votre mois…"
+      className="rounded-xl border border-line bg-panel p-5"
+    >
+      <Skeleton className="h-3.5 w-28" />
+      <Skeleton className="mt-3 h-8 w-20" />
+      <div className="mt-4 space-y-2.5">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-3.5 w-full" />
+        ))}
+      </div>
+    </SkeletonGroup>
+  )
 }
 
 function YourMonth({ month }: { month: Month }) {
@@ -48,7 +67,8 @@ function YourMonth({ month }: { month: Month }) {
 
 /** « Tarifs » : nothing to pay; what the monthly quota is and what counts. */
 export function PricingPage() {
-  const month = useMonth().data
+  const monthQuery = useMonth()
+  const month = monthQuery.data
   return (
     <div className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="text-2xl font-semibold tracking-tight">Tarifs</h1>
@@ -71,7 +91,7 @@ export function PricingPage() {
             ))}
           </ul>
         </section>
-        {month && <YourMonth month={month} />}
+        {monthQuery.isPending ? <MonthSkeleton /> : month && <YourMonth month={month} />}
       </div>
       <section aria-labelledby="quota" className="mt-8 space-y-3 text-sm leading-relaxed">
         <h2 id="quota" className="text-base font-semibold">

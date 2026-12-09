@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { useAgents, useCreateAgent, useDeleteAgent, useUpdateAgent } from '../../api/agents'
 import type { Agent } from '../../api/client'
 import { Modal } from '../../components/Modal'
+import { Skeleton } from '../../components/Skeleton'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentForm } from './AgentForm'
 import { draftOf, type AgentDraft } from './draft'
@@ -105,6 +106,26 @@ function AgentDialog({ editing, onClose }: { editing: NonNullable<Editing>; onCl
   )
 }
 
+/** An agent card on its way: the avatar and its lines, then the button row. */
+function AgentCardSkeleton() {
+  return (
+    <li
+      aria-hidden
+      className="flex animate-pulse flex-col gap-3 rounded-xl border border-line bg-panel p-4"
+    >
+      <div className="flex items-start gap-3">
+        <span className="size-9 shrink-0 rounded-full bg-panel-hover" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Skeleton className="h-4 w-2/5" />
+          <Skeleton className="h-3.5 w-4/5" />
+          <Skeleton className="h-3 w-1/3" />
+        </div>
+      </div>
+      <Skeleton className="mt-auto h-7 w-24" />
+    </li>
+  )
+}
+
 /** « Agents » : the provided agents, yours, and a way to make one. */
 export function AgentsPage() {
   const agents = useAgents()
@@ -138,13 +159,18 @@ export function AgentsPage() {
         <h2 id="mine" className="text-sm font-semibold text-muted">
           Vos agents
         </h2>
-        {mine.length === 0 ? (
+        {mine.length === 0 && !agents.isPending ? (
           <p className="mt-2 text-sm text-muted">Vous n’avez pas encore créé d’agent.</p>
         ) : (
-          <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {mine.map((a) => (
-              <AgentCard key={a.id} agent={a} onEdit={() => setEditing({ agent: a })} />
-            ))}
+          <ul
+            className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            aria-busy={agents.isPending}
+          >
+            {agents.isPending
+              ? Array.from({ length: 3 }, (_, i) => <AgentCardSkeleton key={i} />)
+              : mine.map((a) => (
+                  <AgentCard key={a.id} agent={a} onEdit={() => setEditing({ agent: a })} />
+                ))}
           </ul>
         )}
       </section>
@@ -153,9 +179,9 @@ export function AgentsPage() {
           Fournis avec le site
         </h2>
         <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy={agents.isPending}>
-          {provided.map((a) => (
-            <AgentCard key={a.id} agent={a} onEdit={() => undefined} />
-          ))}
+          {agents.isPending
+            ? Array.from({ length: 6 }, (_, i) => <AgentCardSkeleton key={i} />)
+            : provided.map((a) => <AgentCard key={a.id} agent={a} onEdit={() => undefined} />)}
         </ul>
       </section>
       <SchedulesSection agents={agents.data ?? []} />

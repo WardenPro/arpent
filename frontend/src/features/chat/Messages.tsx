@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock } from '../../api/chats'
 import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
+import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { ListingsBlockView } from './ListingsBlockView'
 import { Thinking } from './Thinking'
 import { ToolsDisclosure } from './ToolsDisclosure'
@@ -62,6 +63,18 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
         </li>
       )}
     </ol>
+  )
+}
+
+/** A stored conversation on its way: a few bubbles, the questions to the right, the answers to the left. */
+export function MessagesSkeleton() {
+  return (
+    <SkeletonGroup label="Chargement de la conversation…" className="flex flex-col gap-6">
+      <SkeletonText lines={3} />
+      <Skeleton className="h-9 w-2/5 self-end" />
+      <SkeletonText lines={2} />
+      <Skeleton className="h-9 w-1/3 self-end" />
+    </SkeletonGroup>
   )
 }
 
