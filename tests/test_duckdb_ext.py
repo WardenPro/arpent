@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from mcp_scraper.duckdb_ext import (
+    EXTENSION_DIR_ENV,
     EXTENSION_REPO_ENV,
     ExtensionUnavailable,
     load_extension,
@@ -101,5 +102,47 @@ def test_an_extension_name_is_not_interpolated_blindly(name):
 
 def test_a_quoted_repository_path_is_refused(monkeypatch):
     monkeypatch.setenv(EXTENSION_REPO_ENV, "/tmp/it's-here")
+    with pytest.raises(ValueError):
+        load_extension(FakeCon(fail=("LOAD h3",)), "h3", community=True)
+
+
+def test_another_uid_loads_the_image_install_in_place(monkeypatch):
+    # The image's extensions belong to uid 10001; a container run as uid 1000
+    # (Unraid, data shared with the workspace) has an empty $HOME. LOAD from
+    # the named directory, no INSTALL: a copied community extension fails
+    # INSTALL's signature check.
+    monkeypatch.delenv(EXTENSION_REPO_ENV, raising=False)
+    monkeypatch.setenv(EXTENSION_DIR_ENV, "/home/lbc/.duckdb/extensions")
+
+    class HomeEmpty(FakeCon):
+        def execute(self, sql):
+            self.executed.append(sql)
+            if sql == "LOAD h3" and not any("extension_directory" in s for s in self.executed):
+                raise RuntimeError("not in $HOME")
+            return self
+
+    con = HomeEmpty()
+    load_extension(con, "h3", community=True)
+    assert con.executed == [
+        "LOAD h3",
+        "SET extension_directory = '/home/lbc/.duckdb/extensions'",
+        "LOAD h3",
+    ]
+
+
+def test_an_extension_directory_without_it_is_undone_before_installing(monkeypatch):
+    monkeypatch.delenv(EXTENSION_REPO_ENV, raising=False)
+    monkeypatch.setenv(EXTENSION_DIR_ENV, "/home/lbc/.duckdb/extensions")
+    con = FakeCon(fail=("LOAD h3",))
+    with pytest.raises(ExtensionUnavailable) as err:
+        load_extension(con, "h3", community=True)
+    assert con.executed.index("RESET extension_directory") < con.executed.index(
+        "INSTALL h3 FROM community"
+    )
+    assert any("from /home/lbc/.duckdb/extensions" in a for a in err.value.attempts)
+
+
+def test_the_extension_directory_may_not_carry_a_quote(monkeypatch):
+    monkeypatch.setenv(EXTENSION_DIR_ENV, "/tmp/x'; DROP")
     with pytest.raises(ValueError):
         load_extension(FakeCon(fail=("LOAD h3",)), "h3", community=True)
