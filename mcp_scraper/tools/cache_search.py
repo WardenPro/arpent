@@ -1,0 +1,319 @@
+"""Search the local listings cache — free, offline, scored against the market.
+
+This is what the web explorer lists and what the assistant should call
+before anything that scrapes. `search` (server.py) fetches leboncoin live and
+costs BrightData credit on every page; this reads what the indexer and past
+searches already stored, so a user can filter and paginate as much as they
+like without spending anything.
+
+Two kinds of sort:
+
+* **SQL sorts** (recent, price, €/m², surface) paginate in the database and
+  score only the page they return.
+* **Ranked sorts** (relevance, discount) need every candidate's market score
+  before they can order anything, so they score a bounded pool of the most
+  recent matches (`RANK_POOL`) and say so in `ranked_within` when the match
+  set is larger. Scoring the whole cache per request is what that bound
+  avoids.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+from functools import lru_cache
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from .. import market
+from ..duck import query
+from ..web import data, ranking
+from . import keywords
+
+log = logging.getLogger(__name__)
+
+RANK_POOL = 1000
+EXCERPT_CHARS = 280
+# "Nouvelle annonce" badge: first seen by us within this window.
+NEW_DAYS = 3
+DPE_LETTERS = "ABCDEFG"
+# lat in [-90, 90], lng in [-180, 180], decimal degrees, "lat,lng".
+_LAT = r"-?(?:90(?:\.0+)?|[1-8]?[0-9](?:\.[0-9]+)?)"
+_LNG = r"-?(?:180(?:\.0+)?|(?:1[0-7][0-9]|[1-9]?[0-9])(?:\.[0-9]+)?)"
+NEAR_PATTERN = rf"^{_LAT},{_LNG}$"
+
+Kind = Literal["for_sale", "for_rent", "car"]
+Sort = Literal[
+    "recent", "relevance", "discount", "price_asc", "price_desc",
+    "ppsqm_asc", "ppsqm_desc", "surface_desc",
+]
+_RANKED: frozenset[str] = frozenset({"relevance", "discount"})
+
+
+class CacheQuery(BaseModel):
+    """Every filter the explorer and the assistant can apply. All optional."""
+
+    kind: Kind = "for_sale"
+    q: Optional[str] = Field(None, max_length=200, description="Mots-clés, termes séparés par des virgules (« vue mer, piscine »)")
+    property_type: Optional[Literal["apartment", "house", "land", "parking", "other"]] = None
+    city: Optional[str] = Field(None, max_length=80)
+    zipcode: Optional[str] = Field(None, pattern=r"^[0-9]{5}$")
+    department: Optional[str] = Field(None, pattern=r"^(?:[0-9]{2,3}|2[ABab])$")
+    price_min: Optional[float] = Field(None, ge=0)
+    price_max: Optional[float] = Field(None, ge=0)
+    surface_min: Optional[float] = Field(None, ge=0)
+    surface_max: Optional[float] = Field(None, ge=0)
+    rooms_min: Optional[int] = Field(None, ge=0, le=50)
+    dpe_max: Optional[Literal["A", "B", "C", "D", "E", "F", "G"]] = None
+    seller_kind: Optional[Literal["private", "pro"]] = None
+    brand: Optional[str] = Field(None, max_length=40)
+    model: Optional[str] = Field(None, max_length=60)
+    year_min: Optional[int] = Field(None, ge=1900, le=2100)
+    year_max: Optional[int] = Field(None, ge=1900, le=2100)
+    mileage_max: Optional[int] = Field(None, ge=0)
+    fuel: Optional[str] = Field(None, max_length=30)
+    gearbox: Optional[str] = Field(None, max_length=30)
+    # One "lat,lng" parameter rather than two: a pair is all-or-nothing, and a
+    # single field lets the schema itself say so (the fuzzer flagged the
+    # two-field version — a schema-valid request the server then refused).
+    near: Optional[str] = Field(None, pattern=NEAR_PATTERN, description="Centre du cercle, « lat,lng »")
+    radius_km: float = Field(10.0, gt=0, le=100)
+    seen_days: Optional[float] = Field(None, gt=0, le=3650)
+    sort: Sort = "recent"
+    page: int = Field(1, ge=1, le=500)
+    page_size: int = Field(20, ge=1, le=100)
+
+    def near_point(self) -> Optional[tuple[float, float]]:
+        if not self.near:
+            return None
+        lat, lng = (float(x) for x in self.near.split(","))
+        return lat, lng
+
+    def legacy_filters(self) -> dict:
+        """The subset `web.data.filter_sql` already knows, in its own keys."""
+        keys = ("price_min", "price_max", "surface_min", "surface_max", "rooms_min",
+                "year_min", "year_max", "mileage_max", "seen_days", "brand", "model",
+                "fuel", "gearbox", "city", "property_type", "seller_kind", "zipcode")
+        return {k: getattr(self, k) for k in keys if getattr(self, k) is not None}
+
+
+# ------------------------------------------------------------------ SQL
+
+def where_clause(cq: CacheQuery) -> tuple[str, list]:
+    """WHERE body (without the keyword) and its params, for count and rows alike."""
+    where = "removed_at IS NULL AND kind = ?"
+    params: list[Any] = [cq.kind]
+    fsql, fparams = data.filter_sql(cq.legacy_filters())
+    where += fsql
+    params += fparams
+    if cq.department:
+        where += " AND upper(department) = ?"
+        params.append(cq.department.upper())
+    if cq.dpe_max:
+        allowed = DPE_LETTERS[: DPE_LETTERS.index(cq.dpe_max) + 1]
+        where += f" AND upper(dpe) IN ({','.join('?' * len(allowed))})"
+        params += list(allowed)
+    ksql, kparams = keywords.keyword_sql(cq.q)
+    where += ksql
+    params += kparams
+    point = cq.near_point()
+    if point:
+        nsql, nparams = _near_sql(point[0], point[1], cq.radius_km)
+        where += nsql
+        params += nparams
+    return where, params
+
+
+def _near_sql(lat: float, lng: float, radius_km: float) -> tuple[str, list]:
+    """Bounding box (index-friendly) then the exact equirectangular distance."""
+    r_m = radius_km * 1000
+    k_lng = market.M_PER_DEG_LAT * max(math.cos(math.radians(lat)), 0.01)
+    dlat, dlng = r_m / market.M_PER_DEG_LAT, r_m / k_lng
+    sql = (" AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?"
+           " AND pow((lat - ?) * ?, 2) + pow((lng - ?) * ?, 2) <= ?")
+    return sql, [lat - dlat, lat + dlat, lng - dlng, lng + dlng,
+                 lat, market.M_PER_DEG_LAT, lng, k_lng, r_m * r_m]
+
+
+@lru_cache(maxsize=1)
+def _has_images_column() -> bool:
+    """Whether listings.db is at schema v5 yet.
+
+    The site opens the file read-only and never migrates it — the MCP server
+    and the indexer own the write side — so a v4 file can be live for a while.
+    """
+    rows = query(
+        "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
+        "AND table_name = 'listings' AND column_name = 'images'"
+    )
+    return bool(rows)
+
+
+def _columns() -> str:
+    images = "images" if _has_images_column() else "NULL AS images"
+    return f"{data._LISTING_COLUMNS}, {images}"
+
+
+# B608 below: `where` is assembled only from fixed fragments (`where_clause`,
+# `data.filter_sql`'s whitelist, `keywords.keyword_sql`), every value goes
+# through a `?` binding, and `order` comes from the SORTS whitelist.
+def _summary(where: str, params: list) -> dict:
+    row = query(
+        f"""SELECT count(*) AS total, median(price) AS median_price,
+                   median(price / surface) FILTER (WHERE surface > 0) AS median_ppsqm
+            FROM lbc.listings WHERE {where}""",  # nosec B608
+        tuple(params),
+    )[0]
+    return {
+        "total": int(row["total"]),
+        "median_price": _round(row["median_price"]),
+        "median_ppsqm": _round(row["median_ppsqm"]),
+    }
+
+
+def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list[dict]:
+    return query(
+        f"""SELECT {_columns()} FROM lbc.listings WHERE {where}
+            ORDER BY {order}, id LIMIT {int(limit)} OFFSET {int(offset)}""",  # nosec B608
+        tuple(params),
+    )
+
+
+# ------------------------------------------------------------ assembly
+
+def search(cq: CacheQuery) -> dict:
+    """One page of matches, each with its market position, plus a summary."""
+    where, params = where_clause(cq)
+    summary = _summary(where, params)
+    offset = (cq.page - 1) * cq.page_size
+    if cq.sort in _RANKED:
+        rows = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
+        scores = ranking.score_rows(rows)
+        rows = _rank(rows, scores, cq)[offset: offset + cq.page_size]
+        ranked_within = RANK_POOL if summary["total"] > RANK_POOL else None
+    else:
+        rows = _rows(where, params, data.SORTS.get(cq.sort, data.SORTS["recent"]),
+                     cq.page_size, offset)
+        scores = ranking.score_rows(rows)
+        ranked_within = None
+    return {
+        **summary,
+        "page": cq.page,
+        "page_size": cq.page_size,
+        "ranked_within": ranked_within,
+        "listings": [card(r, scores.get(r["id"])) for r in rows],
+    }
+
+
+def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dict]:
+    """Discount: biggest gap under the market first. Relevance: title hits on
+    the keywords, then deal score, then recency (the pool is already recent-first,
+    and `sorted` is stable)."""
+    def discount(r: dict) -> float:
+        d = (scores.get(r["id"]) or {}).get("decote_pct")
+        return -d if d is not None else math.inf
+
+    def relevance(r: dict) -> tuple:
+        s = (scores.get(r["id"]) or {}).get("score")
+        return (-keywords.title_hits(r.get("title"), cq.q), -(s if s is not None else -1.0))
+
+    return sorted(rows, key=discount if cq.sort == "discount" else relevance)
+
+
+def card(row: dict, scored: Optional[dict]) -> dict:
+    """The explorer card's payload: listing fields, photos, excerpt, market."""
+    desc = row.get("description") or ""
+    first_seen = row.get("first_seen_at") or 0
+    price, surface = row.get("price"), row.get("surface")
+    out: dict[str, Any] = {
+        k: row.get(k) for k in (
+            "id", "site", "kind", "title", "url", "price", "surface", "rooms",
+            "bedrooms", "property_type", "dpe", "ges", "seller_kind", "city",
+            "zipcode", "insee_code", "lat", "lng", "brand", "model", "year",
+            "mileage_km", "fuel", "gearbox", "first_seen_at", "last_seen_at",
+        )
+    }
+    out["images"] = parse_images(row.get("images"))
+    out["excerpt"] = _excerpt(desc)
+    out["price_per_sqm"] = _round(price / surface) if price and surface else None
+    out["is_new"] = bool(first_seen) and time.time() - first_seen < NEW_DAYS * 86400
+    out["market"] = _market(scored)
+    return out
+
+
+def _market(scored: Optional[dict]) -> Optional[dict]:
+    if not scored:
+        return None
+    keep = ("score", "decote_pct", "robust_z", "confidence", "penalties", "market",
+            "reference_model", "expected_price")
+    return {k: scored[k] for k in keep if k in scored}
+
+
+def parse_images(raw: Any) -> list[str]:
+    """Stored JSON → list of https URLs; anything malformed reads as no photo."""
+    if not raw:
+        return []
+    try:
+        urls = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    if not isinstance(urls, list):
+        return []
+    return [u for u in urls if isinstance(u, str) and u.startswith("https://")]
+
+
+def _excerpt(text: str) -> str:
+    flat = " ".join(text.split())
+    if len(flat) <= EXCERPT_CHARS:
+        return flat
+    cut = flat[:EXCERPT_CHARS].rsplit(" ", 1)[0]
+    return cut + "…"
+
+
+def _round(v: Any) -> Optional[float]:
+    return round(float(v), 2) if v is not None and math.isfinite(float(v)) else None
+
+
+def detail(listing_id: str) -> Optional[dict]:
+    """One listing as the detail page shows it: the card with its whole body,
+    plus the market evidence `web.data.listing` already assembles (DVF sales
+    and H3 price stack for a flat, comparable ads for a car)."""
+    d = data.listing(listing_id)
+    if d is None:
+        return None
+    row = d.pop("listing")
+    if _has_images_column():
+        found = query("SELECT images FROM lbc.listings WHERE id = ?", (listing_id,))
+        row["images"] = found[0]["images"] if found else None
+    full = card(row, d.pop("scoring", None))
+    full["description"] = row.get("description")
+    return {"listing": full, **d}
+
+
+MAX_CARDS = 20
+
+
+def cards(ids: list[str]) -> list[dict]:
+    """The cards of these listings, in the order asked, unknown ids skipped —
+    what the assistant's « Annonces à … » block draws."""
+    ids = list(dict.fromkeys(ids))[:MAX_CARDS]
+    if not ids:
+        return []
+    marks = ", ".join("?" for _ in ids)
+    rows = query(f"SELECT {_columns()} FROM lbc.listings WHERE id IN ({marks})",  # nosec B608 — placeholders only
+                 tuple(ids))
+    scores = ranking.score_rows(rows)
+    by_id = {r["id"]: r for r in rows}
+    return [card(by_id[i], scores.get(i)) for i in ids if i in by_id]
+
+
+def existing_ids(ids: list[str]) -> set[str]:
+    """The ids among `ids` that are in the cache (the assistant may not show
+    an ad it made up)."""
+    if not ids:
+        return set()
+    marks = ", ".join("?" for _ in ids)
+    rows = query(f"SELECT id FROM lbc.listings WHERE id IN ({marks})", tuple(ids))  # nosec B608 — placeholders only
+    return {r["id"] for r in rows}

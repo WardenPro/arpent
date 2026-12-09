@@ -1,0 +1,74 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Cache & DB
+.cache/
+*.db
+*.duckdb
+~/.cache/
+
+# Browser profile
+profile/
+
+# Logs & debug
+*.log
+artifacts/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# MCP / OMC state
+.omc/
+.codegraph/
+# `.claude/*` rather than `.claude/`: git never descends into an excluded
+# directory, so the negations below would not be reachable. Everything in there
+# stays local except the shared harness config — without those committed, a
+# fresh clone (CI, Claude Code on the web) has no venv and every session
+# re-derives the bootstrap by hand.
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+.claude/hooks/*
+!.claude/hooks/session-start.sh
+
+# Graphify knowledge graph output
+graphify-out/
+
+# Web front build output (served by mcp_scraper/api) and Node
+mcp_scraper/api/static/
+node_modules/
+frontend/coverage/
+
+
+.hypothesis/
+.coverage
+coverage.xml
+*.tsbuildinfo
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e/.auth/
+
+# deploy/compose.yml: data, configuration and secrets stay on the server.
+deploy/.env
+deploy/data/
+deploy/config/
+mutants/

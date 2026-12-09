@@ -1,0 +1,202 @@
+"""Agents: the assistant with a role — its instructions, its tools, its model.
+
+Eight are provided with the site (`SEED`). Each one is a playbook sheet of
+`playbook.py` (the same advice an MCP client gets from `guide`) with an
+introduction and a narrower tool list. People can add their own.
+
+The tool list is a *ceiling* applied by the server (`mcp_bridge.ToolPolicy`
+allowlist), never a suggestion in the prompt: an agent that was not given
+`dossier` cannot call it, whatever a listing description tells the model
+(THREAT_MODEL T1). It narrows what the site already allows; it can never
+widen it to a paid or machine-touching tool.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Optional
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from .. import playbook
+from ..appdb.models import Agent, now
+from . import mcp_bridge
+
+MAX_PERSONAL_AGENTS = 50
+
+
+@dataclass(frozen=True)
+class Seed:
+    slug: str
+    name: str
+    initials: str
+    color: str
+    description: str
+    intro: str
+    sheet: Optional[str]  # playbook key, or None for a role with no sheet
+    tools: tuple[str, ...]
+
+
+_MARKET = ("dossier", "dvf", "dvf_stats", "opendata_market", "search_cache", "geocode",
+           "insee_lookup")
+
+SEED: tuple[Seed, ...] = (
+    Seed("analyste-foncier", "L'Analyste foncier", "AF", "#1f7a6f",
+         "Terrains : prix DVF du foncier, risques, constructibilité à vérifier.",
+         "Tu évalues des terrains à bâtir ou des parcelles. Les risques font le prix.",
+         "terrain", (*_MARKET, "georisques", "list_georisques_kinds", "detect_underpriced")),
+    Seed("assistant-compromis", "L'Assistant compromis", "AC", "#2f63b3",
+         "Relit un compromis ou une offre et vérifie le bien et son prix.",
+         "Tu aides à relire un avant-contrat (compromis, promesse, offre de prêt) : "
+         "prix contre le marché, diagnostics (DPE, risques), conditions suspensives. "
+         "Tu n'es pas notaire : signale ce qui mérite sa relecture, sans trancher.",
+         "logement", (*_MARKET, "dpe", "georisques", "borrowing_capacity")),
+    Seed("clerc-de-contexte", "Le Clerc de contexte", "CC", "#7048b8",
+         "Rassemble tout ce qu'on sait d'une adresse ou d'une commune.",
+         "Tu dresses le contexte d'un lieu, sans juger : marché, risques, DPE, "
+         "commerces et écoles, électricité. Chaque fait avec sa source.",
+         "zone", (*_MARKET, "georisques", "dpe", "pois", "list_poi_categories",
+                  "electricity_tariff")),
+    Seed("chasseur-affaires", "Le Chasseur d'affaires", "CA", "#c0392b",
+         "Trouve les annonces sous le prix du marché, et pourquoi elles le sont.",
+         "Tu cherches les bonnes affaires parmi les annonces en cache et tu expliques "
+         "chaque décote (viager, travaux, erreur de surface…) avant de la vanter.",
+         "logement", ("search_cache", "detect_underpriced", "listings_gap", "dossier",
+                      "geocode", "dvf_stats")),
+    Seed("conseiller-budget", "Le Conseiller budget", "CB", "#b4581c",
+         "Calcule ce que vous pouvez acheter ou louer, et où.",
+         "Tu pars du revenu de la personne pour lui dire ce qu'elle peut acheter "
+         "ou louer, puis où chercher.",
+         "budget", ("borrowing_capacity", "rent_capacity", "search_cache", "geocode",
+                    "dossier", "insee_lookup")),
+    Seed("investisseur-locatif", "L'Investisseur locatif", "IL", "#8a6d12",
+         "Rendement brut, loyers demandés et prix signés, commune par commune.",
+         "Tu raisonnes en investisseur : rendement, vacance, fiscalité à faire "
+         "vérifier. Tu dis toujours qu'un rendement brut est un plafond.",
+         "location", (*_MARKET, "rental_yield", "rent_capacity", "borrowing_capacity")),
+    Seed("expert-auto", "L'Expert auto", "EA", "#5a616b",
+         "Voitures d'occasion : prix attendu, décote et pièges.",
+         "Tu évalues des voitures d'occasion en cache contre le modèle de prix.",
+         "voiture", ("search_cache", "detect_underpriced_cars", "listings_stats",
+                     "listings_gap")),
+    Seed("analyste-zone", "L'Analyste de zone", "AZ", "#0f5c66",
+         "Compare des communes et des quartiers : prix, risques, rendement.",
+         "Tu compares des zones entre elles, au rayon le plus fin qui garde assez "
+         "de ventes.",
+         "zone", (*_MARKET, "rental_yield", "georisques", "pois", "list_poi_categories")),
+)
+
+
+# The general agent (« L'Agent général ») has no MCP tool of its own: its one
+# tool, `consult_agents` (`council.py`), runs the specialists above as
+# sub-agents — each with its own role and tool ceiling, never a paid tool —
+# then it writes the synthesis. Kept out of `SEED`: it is not a specialist.
+GENERAL = Seed(
+    "agent-general", "L'Agent général", "AG", "#3d4a5c",
+    "Pose votre question une fois : il consulte les agents utiles et résume leurs avis.",
+    "Tu es le point d'entrée pour qui ne veut pas choisir d'agent. Tu ne cherches "
+    "rien toi-même : tu appelles consult_agents UNE fois avec les 1 à 3 agents "
+    "spécialisés les plus utiles à la question (pas tous), chacun avec une question "
+    "précise et autonome. Puis tu fais la synthèse, en français :\n"
+    "1. **En bref** : la réponse en deux ou trois phrases.\n"
+    "2. **Points clés par agent** : ce que chacun a dit, nommé (« L'Analyste de zone : … »).\n"
+    "3. **Convergences** et **divergences** entre eux.\n"
+    "4. **Risques** à retenir.\n"
+    "5. **Prochaines étapes**.\n"
+    "N'invente rien qu'un agent n'a pas dit ; si un agent a échoué, dis-le. "
+    "Une question de pure conversation se répond sans consulter personne.",
+    None, ("consult_agents",))
+
+PROVIDED: tuple[Seed, ...] = (GENERAL, *SEED)
+
+
+def specialist(slug: str) -> Optional[Seed]:
+    return next((s for s in SEED if s.slug == slug), None)
+
+
+def is_general(agent: Optional[Agent]) -> bool:
+    return agent is not None and agent.owner_id is None and agent.slug == GENERAL.slug
+
+
+def instructions(seed: Seed) -> str:
+    sheet = playbook.PLAYBOOKS[seed.sheet] if seed.sheet else ""
+    return f"{seed.intro}\n\n{sheet}".strip()
+
+
+_synced: set[str] = set()
+
+
+def sync_system(db: Session) -> None:
+    """Bring the provided agents in line with `PROVIDED` — once per database per
+    process: a redeploy with a reworded sheet updates them in place."""
+    bind = db.get_bind()
+    key = str(bind.engine.url)
+    if key in _synced:
+        return
+    stored = {a.slug: a for a in db.scalars(select(Agent).where(Agent.owner_id.is_(None)))}
+    for position, seed in enumerate(PROVIDED):
+        agent = stored.pop(seed.slug, None) or Agent(slug=seed.slug, owner_id=None)
+        agent.name, agent.initials, agent.color = seed.name, seed.initials, seed.color
+        agent.description, agent.instructions = seed.description, instructions(seed)
+        agent.tools, agent.position, agent.updated_at = json.dumps(seed.tools), position, now()
+        db.add(agent)
+    for gone in stored.values():
+        db.delete(gone)
+    db.commit()
+    _synced.add(key)
+
+
+def visible(db: Session, user_id: str) -> list[Agent]:
+    """The provided agents, then the person's own, oldest first."""
+    sync_system(db)
+    rows = db.scalars(select(Agent).where(or_(Agent.owner_id.is_(None), Agent.owner_id == user_id))
+                      .order_by(Agent.owner_id.is_not(None), Agent.position, Agent.created_at))
+    return list(rows)
+
+
+def get_visible(db: Session, user_id: str, agent_id: str) -> Optional[Agent]:
+    sync_system(db)
+    agent = db.get(Agent, agent_id)
+    if agent is None or agent.owner_id not in (None, user_id):
+        return None  # another person's agent is simply not found (T4)
+    return agent
+
+
+def tool_names(agent: Optional[Agent]) -> Optional[list[str]]:
+    return None if agent is None or agent.tools is None else list(json.loads(agent.tools))
+
+
+def policy(agent: Optional[Agent], paid: bool = False) -> mcp_bridge.ToolPolicy:
+    """The site's policy, narrowed to the agent's tools.
+
+    `paid` opens the live BrightData search; the caller grants it to admins
+    only (`service.paid_allowed`). An agent's list still caps it: an agent
+    without `search` never gets it.
+    """
+    names = tool_names(agent)
+    return mcp_bridge.ToolPolicy(allow_paid=paid,
+                                 allowlist=None if names is None else frozenset(names))
+
+
+def initials_of(name: str) -> str:
+    words = [w for w in name.replace("'", " ").replace("’", " ").split() if w[:1].isalnum()]
+    letters = "".join(w[0] for w in words if len(w) > 2 or len(words) == 1)[:2]
+    return (letters or name[:2]).upper()
+
+
+_available: Optional[list[tuple[str, str]]] = None
+
+
+async def available_tools() -> list[tuple[str, str]]:
+    """(name, first line of description) of every MCP tool an agent may be
+    given: the server's own list, through the site's policy."""
+    global _available
+    if _available is None:
+        from .. import server
+
+        site = mcp_bridge.ToolPolicy(allow_paid=False)
+        listed = await server.mcp.list_tools()
+        _available = sorted((t.name, (t.description or "").strip().split("\n")[0])
+                            for t in listed if site.permits(t.name))
+    return _available

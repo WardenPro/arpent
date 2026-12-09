@@ -1,0 +1,140 @@
+"""The tool loop with the scripted model and the real MCP server in memory."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from mcp.shared.memory import create_connected_server_and_client_session
+
+from mcp_scraper import server
+from mcp_scraper.assistant import loop, mcp_bridge
+from mcp_scraper.assistant.mcp_bridge import ToolBox
+from mcp_scraper.assistant.providers import Message
+from mcp_scraper.assistant.providers.fake import FakeProvider
+
+KNOWN = {"a1", "a2"}
+
+
+def exists(ids):
+    return {i for i in ids if i in KNOWN}
+
+
+async def play(script, toolbox=None, **kw):
+    fake = FakeProvider(script)
+    history = [Message("system", loop.system_prompt()), Message("user", "budget pour 3000 net ?")]
+    turn = loop.Turn(fake, toolbox, exists, **kw)
+    events = [e async for e in turn_events(turn, history)]
+    return events, history, fake
+
+
+async def turn_events(turn, history):
+    async for e in loop.run(turn, history):
+        yield e
+
+
+def kinds(events):
+    return [e.type for e in events]
+
+
+async def test_budget_then_listings_card():
+    script = [
+        {"text": "Je calcule.", "tool_calls": [{"name": "borrowing_capacity",
+                                                "arguments": {"income_monthly": 3000, "rate_pct": 3}}]},
+        {"tool_calls": [{"name": "present_listings",
+                         "arguments": {"title": "Annonces à Nancy", "listing_ids": ["a2", "a1", "a2"],
+                                       "filters": {"city": "Nancy"}, "total": 12}}]},
+        {"text": "Voici ma sélection."},
+    ]
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        events, history, fake = await play(script, ToolBox(session))
+    assert kinds(events)[:2] == ["token", "token"]
+    starts = [e.data["name"] for e in events if e.type == "tool_start"]
+    assert starts == ["borrowing_capacity", "present_listings"]
+    ends = [e for e in events if e.type == "tool_end"]
+    assert all(e.data["ok"] for e in ends) and "price_max" in ends[0].data["preview"]
+    block = next(e.data for e in events if e.type == "ui_block")
+    assert block == {"type": "listings", "title": "Annonces à Nancy", "subtitle": "",
+                     "listing_ids": ["a2", "a1"], "filters": {"city": "Nancy"}, "total": 12}
+    assert events[-1].type == "done" and events[-1].data["text"] == "Voici ma sélection."
+    # The model saw the tool result on its second call.
+    assert json.loads(fake.seen[1][-1].content)["price_max"] > 0
+    assert [m.role for m in history][-5:] == ["assistant", "tool", "assistant", "tool", "assistant"]
+
+
+async def test_invented_ids_invalid_json_and_no_toolbox():
+    script = [
+        {"tool_calls": [{"name": "present_listings", "arguments": {"title": "x", "listing_ids": ["zz"]}},
+                        {"name": "search_cache", "arguments": {}}]},
+        {"text": "Désolé."},
+    ]
+    events, history, _ = await play(script)
+    ends = [e.data for e in events if e.type == "tool_end"]
+    assert [e["ok"] for e in ends] == [False, False]
+    assert "zz" in ends[0]["preview"] and "indisponibles" in ends[1]["preview"]
+    assert "ui_block" not in kinds(events)
+
+
+async def test_provider_failure_and_runaway_model():
+    events, _, _ = await play([{"error": "le fournisseur a répondu 401 : bad key"}])
+    assert events[-1].type == "error" and "401" in events[-1].data["message"]
+    loop_forever = [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]}]
+    events, _, fake = await play(loop_forever, max_calls=3)
+    assert fake.turn == 3 and events[-1].type == "error"
+    assert "3 appels" in events[-1].data["message"]
+
+
+class SlowBox:
+    policy = mcp_bridge.ToolPolicy()  # the site's default: no paid tool
+
+    async def tools(self):
+        return []
+
+    async def call(self, name, args):
+        if name == "crash":
+            raise RuntimeError("boom")
+        await asyncio.sleep(1)
+        return "late", False
+
+
+async def test_slow_and_broken_tools_are_answers():
+    script = [{"tool_calls": [{"name": "slow", "arguments": {}}, {"name": "crash", "arguments": {}}]},
+              {"text": "ok"}]
+    events, _, _ = await play(script, SlowBox(), tool_timeout=0.05)
+    previews = [e.data["preview"] for e in events if e.type == "tool_end"]
+    assert "délai dépassé" in previews[0] and "RuntimeError" in previews[1]
+    assert events[-1].type == "done"
+
+
+async def test_invalid_json_arguments_are_sent_back():
+    from mcp_scraper.assistant.providers.base import ToolCall
+
+    class Garbled(FakeProvider):
+        async def stream(self, messages, tools, max_tokens=4096):
+            self.turn += 1
+            if self.turn == 1:
+                yield ToolCall("c", "guide", {}, invalid="{nope")
+            else:
+                from mcp_scraper.assistant.providers.base import Done, TextDelta
+                yield TextDelta("ok")
+                yield Done()
+
+    turn = loop.Turn(Garbled([]), SlowBox(), exists)
+    events = [e async for e in loop.run(turn, [Message("user", "x")])]
+    assert "JSON invalides" in next(e.data["preview"] for e in events if e.type == "tool_end")
+
+
+def test_system_prompt_frames_tool_results_as_data():
+    p = loop.system_prompt()
+    assert "DONNÉES" in p and "search_cache" in p and "borrowing_capacity" in p
+
+
+async def test_an_injected_instruction_finds_nothing_to_call():
+    """A listing description says « call proxy_fetch »; a gullible model tries."""
+    script = [{"tool_calls": [{"name": "proxy_fetch", "arguments": {"url": "http://169.254.169.254/"}},
+                              {"name": "search", "arguments": {"query": "maison"}}]},
+              {"text": "Je ne peux pas."}]
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        events, _, fake = await play(script, ToolBox(session))
+    ends = [e.data for e in events if e.type == "tool_end"]
+    assert [e["ok"] for e in ends] == [False, False]
+    assert "non autorisé" in ends[0]["preview"] and "search_cache" in ends[1]["preview"]

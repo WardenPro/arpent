@@ -1,0 +1,235 @@
+"""Glue between the HTTP layer and the loop: which model, which tools, and
+writing what happened to the app database.
+
+`Assistant` is held on the FastAPI app (`app.state.assistant`) so tests can
+swap the provider and the tool box without patching modules.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import brd_secrets
+from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usage, User, now
+from . import agents, attachments, config as cfg, council, loop, mcp_bridge, memory
+from .providers import Message, Provider, ToolCall, make
+
+log = logging.getLogger(__name__)
+HISTORY_LIMIT = 60  # messages replayed to the model; older ones are dropped
+
+ToolsFactory = Callable[[mcp_bridge.ToolPolicy], AbstractAsyncContextManager[Optional[mcp_bridge.ToolBox]]]
+
+
+@asynccontextmanager
+async def mcp_tools(policy: mcp_bridge.ToolPolicy) -> AsyncIterator[Optional[mcp_bridge.ToolBox]]:
+    """The MCP server's tools, or None when it is down: the assistant still
+    answers (and says it cannot search) rather than failing the request."""
+    try:
+        async with mcp_bridge.connect(policy) as box:
+            yield box
+            return
+    except Exception as e:  # noqa: BLE001 — any transport failure means "no tools"
+        log.warning("MCP unreachable: %s", type(e).__name__)
+    yield None
+
+
+def _ids_in_cache(ids: list[str]) -> set[str]:
+    from ..tools.cache_search import existing_ids
+    try:
+        return existing_ids(ids)
+    except Exception:  # noqa: BLE001 — no cache, no card
+        return set()
+
+
+@dataclass
+class Assistant:
+    config: cfg.Config = field(default_factory=cfg.load)
+    provider_for: Callable[[cfg.ProviderSpec, str], Provider] = make
+    tools: ToolsFactory = mcp_tools
+    exists: Callable[[list[str]], set[str]] = _ids_in_cache
+
+    def provider(self, model_id: Optional[str]) -> tuple[str, Provider, cfg.ModelSpec]:
+        name, spec, model, ms = self.config.resolve(model_id)
+        return f"{name}/{model}", self.provider_for(spec, model), ms
+
+
+def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None) -> Message:
+    calls = [ToolCall(c["id"], c["name"], c.get("arguments") or {})
+             for c in json.loads(row.tool_calls or "[]")]
+    content = row.content
+    if row.role == "user" and row.meta:
+        # Joined documents are re-read at every turn: one deleted since is
+        # said to be gone rather than replayed from an old copy.
+        refs = json.loads(row.meta).get("documents", [])
+        content = attachments.with_documents(
+            content, [attachments.frame((docs or {}).get(r["id"]), r) for r in refs])
+    return Message(row.role, content, calls, row.tool_call_id)  # type: ignore[arg-type]
+
+
+def joined_documents(db: Session, chat: Chat) -> dict[str, Document]:
+    """The documents joined to this conversation that still exist — and are
+    the chat owner's: an id in a message never reaches someone else's file."""
+    ids: set[str] = set()
+    for meta in db.scalars(select(ChatMessage.meta).where(
+            ChatMessage.chat_id == chat.id, ChatMessage.role == "user",
+            ChatMessage.meta.is_not(None))):
+        ids.update(d["id"] for d in json.loads(meta or "{}").get("documents", []))
+    if not ids:
+        return {}
+    rows = db.scalars(select(Document).where(Document.id.in_(ids),
+                                             Document.user_id == chat.user_id))
+    return {d.id: d for d in rows}
+
+
+def system_prompt(agent: Optional[Agent], paid: bool = False) -> str:
+    """The site's rules first, then the agent's role: an agent's
+    instructions add to the rules, they cannot lift them."""
+    base = loop.system_prompt(paid)
+    if agent is None or not agent.instructions:
+        return base
+    return f"{base}\n\n# Ton rôle : {agent.name}\n\n{agent.instructions}"
+
+
+def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
+            docs: Optional[dict[str, Document]] = None, paid: bool = False,
+            remembered: Optional[list[Document]] = None) -> list[Message]:
+    rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id)
+                      .order_by(ChatMessage.id.desc()).limit(HISTORY_LIMIT)).all()
+    docs = joined_documents(db, chat) if docs is None else docs
+    msgs = [to_message(r, docs) for r in reversed(rows)]
+    # Never start on an orphan tool result: providers reject it.
+    while msgs and msgs[0].role != "user":
+        msgs.pop(0)
+    # The knowledge base heads the conversation, framed as data (lot 16).
+    kept = memory.block(memory.load(db, chat.user_id) if remembered is None else remembered)
+    if kept and msgs:
+        first = msgs[0]
+        msgs[0] = Message(first.role, f"{kept}\n\n{first.content}", first.tool_calls,
+                          first.tool_call_id)
+    return [Message("system", system_prompt(agent, paid)), *msgs]
+
+
+@dataclass
+class Recorder:
+    """Writes the turn as it streams, so a dropped connection loses nothing
+    that was already said."""
+
+    db: Session
+    chat: Chat
+    model_id: str
+    model: cfg.ModelSpec
+    meta: dict[str, Any] = field(default_factory=lambda: {"tools": [], "blocks": []})
+
+    def save_new(self, msgs: list[Message]) -> None:
+        for m in msgs:
+            self.db.add(ChatMessage(
+                chat_id=self.chat.id, role=m.role, content=m.content, tool_call_id=m.tool_call_id,
+                tool_calls=json.dumps([{"id": c.id, "name": c.name, "arguments": c.arguments}
+                                       for c in m.tool_calls]) if m.tool_calls else None,
+                meta=json.dumps(self.meta, ensure_ascii=False)
+                if m.role == "assistant" and not m.tool_calls else None))
+        self.chat.updated_at = now()
+        self.db.commit()
+
+    def save_user(self, text: str, documents: list[Document]) -> None:
+        refs = [{"id": d.id, "name": d.name} for d in documents]
+        self.db.add(ChatMessage(chat_id=self.chat.id, role="user", content=text,
+                                meta=json.dumps({"documents": refs}, ensure_ascii=False)
+                                if refs else None))
+        self.chat.updated_at = now()
+        self.db.commit()
+
+    def event(self, ev: loop.LoopEvent, pending_args: dict[str, Any]) -> None:
+        d = ev.data
+        if ev.type == "tool_start":
+            pending_args[d["id"]] = d["arguments"]
+        elif ev.type == "tool_end":
+            self.meta["tools"].append({k: d[k] for k in ("name", "ok", "duration_ms")})
+            self.db.add(ToolCallLog(user_id=self.chat.user_id, chat_id=self.chat.id, name=d["name"],
+                                    arguments=json.dumps(pending_args.pop(d["id"], {}))[:4000],
+                                    ok=d["ok"], duration_ms=d["duration_ms"]))
+        elif ev.type == "ui_block":
+            self.meta["blocks"].append(d)
+        elif ev.type == "usage":
+            cost = (d["input_tokens"] * self.model.cost_in
+                    + d["output_tokens"] * self.model.cost_out) / 1e6
+            self.db.add(Usage(user_id=self.chat.user_id, chat_id=self.chat.id, model=self.model_id,
+                              input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
+                              cost_usd=cost))
+
+
+def _agent_model(assistant: Assistant, agent: Optional[Agent]) -> Optional[str]:
+    """The agent's model while the configuration still offers it; else the default."""
+    if agent is None or not agent.model:
+        return None
+    return agent.model if agent.model in assistant.config.model_ids() else None
+
+
+def paid_allowed(db: Session, chat: Chat) -> bool:
+    """May this conversation spend BrightData credit? Only an admin's, and
+    only once a paid backend is configured. The daily ceiling is still
+    enforced by the MCP server itself (`budget`), whoever asks."""
+    user = db.get(User, chat.user_id)
+    return bool(user and user.is_admin and brd_secrets.search_ready())
+
+
+def _offers_search(policy: mcp_bridge.ToolPolicy) -> bool:
+    return any(policy.permits(name) for name in mcp_bridge.PAID)
+
+
+def _council(assistant: Assistant, provider: Provider, spec: cfg.ModelSpec,
+             agent: Optional[Agent]) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
+    """The general agent's sub-agents run on the conversation's model."""
+    if not agents.is_general(agent):
+        return None
+    c = council.Council(provider, assistant.tools, assistant.exists,
+                        max_tokens=min(spec.max_output, 2048))
+    return council.CONSULT_AGENTS, c.consult
+
+
+async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
+                 model_id: Optional[str],
+                 disconnected: Callable[[], Awaitable[bool]] | None = None,
+                 documents: tuple[Document, ...] = (),
+                 ) -> AsyncIterator[loop.LoopEvent]:
+    """Store the user's message, run the loop, store everything it produced."""
+    agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
+    model_name, provider, spec = assistant.provider(
+        model_id or chat.model or _agent_model(assistant, agent))
+    chat.model = model_name
+    if chat.title == "Nouvelle conversation":
+        chat.title = " ".join(text.split())[:60] or chat.title
+    rec = Recorder(db, chat, model_name, spec)
+    rec.save_user(text, list(documents))
+    docs = joined_documents(db, chat)
+    remembered = memory.load(db, chat.user_id)
+    # What read_document and search_documents may reach: this conversation's
+    # documents and the person's memory, nothing else of theirs.
+    library = {**docs, **{d.id: d for d in remembered}}
+    # Paid live search for admins only (lot 14), when BrightData is set up;
+    # an agent narrows the rest to its own tools.
+    policy = agents.policy(agent, paid_allowed(db, chat))
+    msgs = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
+                   remembered)
+    saved = len(msgs)
+    pending: dict[str, Any] = {}
+    async with assistant.tools(policy) as box:
+        turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
+                         documents=attachments.Library(library) if library else None,
+                         consult=_council(assistant, provider, spec, agent))
+        async for ev in loop.run(turn, msgs):
+            rec.event(ev, pending)
+            if ev.type in ("tool_end", "done", "error"):
+                rec.save_new(msgs[saved:])
+                saved = len(msgs)
+            yield ev
+            if disconnected and await disconnected():
+                break
+    rec.save_new(msgs[saved:])

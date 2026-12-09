@@ -1,0 +1,218 @@
+import { ArrowDown, SquarePen } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useAgent } from '../../api/agents'
+import { useChat, useCreateChat, useModels, type ListingsBlock } from '../../api/chats'
+import type { Agent, DocumentRef } from '../../api/client'
+import { useDocuments } from '../../api/documents'
+import { AgentAvatar } from '../agents/AgentAvatar'
+import { Composer } from './Composer'
+import { Messages } from './Messages'
+import { SplitPanel } from './SplitPanel'
+import { useChatStream } from './useChatStream'
+
+interface Pending {
+  send?: string
+  documents?: DocumentRef[]
+}
+
+/** `/chat?document=…` (« Analyser » on the Documents page) joins that document. */
+function usePreset(id: string | undefined, preset: string | null): DocumentRef[] {
+  const docs = useDocuments({ enabled: !id && !!preset })
+  const doc = !id && preset ? docs.data?.find((d) => d.id === preset) : undefined
+  return doc ? [{ id: doc.id, name: doc.name }] : []
+}
+
+/** `/chat` (new conversation) and `/chat/:id`, with the split view of capture 1. */
+export function ChatPage() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const chat = useChat(id)
+  const models = useModels().data?.models ?? []
+  const [model, setModel] = useState<string | null>(null)
+  const chosen = model ?? models.find((m) => m.default)?.id ?? null
+  const { live, send, busy } = useChatStream(id)
+  const create = useCreateChat()
+  const [right, setRight] = useState<ListingsBlock | null>(null)
+  // `/chat?agent=…` starts a conversation with that agent; an existing chat
+  // keeps the agent it was started with.
+  const [params] = useSearchParams()
+  const agentId = id ? chat.data?.chat.agent_id : params.get('agent')
+  const agent = useAgent(agentId).data
+  // null = untouched: the preset applies until the person changes the list.
+  const [picked, setPicked] = useState<DocumentRef[] | null>(null)
+  const preset = usePreset(id, params.get('document'))
+  const attached = picked ?? preset
+
+  // A first message typed on /chat: the chat is created, then sent from here.
+  const state = location.state as Pending | null
+  const pending = state?.send
+  useEffect(() => {
+    if (id && pending) {
+      void navigate(location.pathname, { replace: true, state: null })
+      void send(pending, chosen, state?.documents ?? [])
+    }
+  }, [id, pending]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onSend = (text: string) => {
+    const documents = attached
+    setPicked([])
+    if (id) return void send(text, chosen, documents, chat.data?.messages.length ?? 0)
+    create.mutate(agentId, {
+      onSuccess: (c) => void navigate(`/chat/${c.id}`, { state: { send: text, documents } }),
+    })
+  }
+
+  if (id && chat.isError) {
+    return (
+      <div className="px-8 py-16 text-center">
+        <h1 className="text-lg font-semibold">Conversation introuvable</h1>
+        <Link to="/chat" className="mt-2 inline-block text-accent-fg hover:underline">
+          Nouvelle conversation
+        </Link>
+      </div>
+    )
+  }
+  const messages = chat.data?.messages ?? []
+  const empty = !id || (messages.length === 0 && !live)
+  const conversation = (
+    <Conversation
+      title={chat.data?.chat.title ?? 'Nouvelle conversation'}
+      agent={agent}
+      empty={empty}
+      noModel={models.length === 0}
+    >
+      {!empty && <Messages messages={messages} live={live} onOpenRight={setRight} />}
+      <Composer
+        onSend={onSend}
+        attached={attached}
+        onAttached={setPicked}
+        busy={busy || create.isPending}
+        models={models}
+        model={chosen}
+        onModel={setModel}
+      />
+    </Conversation>
+  )
+  return right ? (
+    <Split
+      left={conversation}
+      right={<SplitPanel block={right} onClose={() => setRight(null)} />}
+    />
+  ) : (
+    conversation
+  )
+}
+
+function Conversation({
+  title,
+  agent,
+  empty,
+  noModel,
+  children,
+}: {
+  title: string
+  agent?: Agent
+  empty: boolean
+  noModel: boolean
+  children: [React.ReactNode, React.ReactNode]
+}) {
+  const [list, composer] = children
+  const end = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [atBottom, setAtBottom] = useState(true)
+  useEffect(() => {
+    if (atBottom) end.current?.scrollIntoView?.({ block: 'end' })
+  })
+  const onScroll = () => {
+    const el = scroller.current
+    if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
+  }
+  return (
+    <div className="flex h-full min-w-0 flex-col">
+      <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          {agent && <AgentAvatar agent={agent} size="sm" />}
+          <h1 className="truncate text-sm font-semibold">{title}</h1>
+          {agent && <span className="shrink-0 text-xs text-muted">avec {agent.name}</span>}
+        </div>
+        <Link
+          to="/chat"
+          aria-label="Nouvelle conversation"
+          className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+        >
+          <SquarePen size={16} />
+        </Link>
+      </header>
+      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-3xl px-4 py-6">
+          {empty ? (
+            <div className="pt-[18vh] text-center">
+              <p className="text-2xl font-semibold tracking-tight">
+                {agent ? agent.name : 'Que cherchez-vous ?'}
+              </p>
+              <p className="mt-2 text-sm text-muted">
+                {agent?.description ||
+                  '« Appartement à Paris, j’ai 22 ans, 3 800 € brut, je travaille à Boulogne »'}
+              </p>
+              {noModel && (
+                <p role="status" className="mt-4 text-sm text-muted">
+                  Aucun modèle n’est configuré : l’administrateur doit renseigner providers.yaml.
+                </p>
+              )}
+            </div>
+          ) : (
+            list
+          )}
+          <div ref={end} />
+        </div>
+        {!atBottom && (
+          <button
+            type="button"
+            onClick={() => end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })}
+            aria-label="Aller en bas"
+            className="sticky bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-panel p-2 shadow"
+          >
+            <ArrowDown size={16} />
+          </button>
+        )}
+      </div>
+      <div className="mx-auto w-full max-w-3xl px-4 pb-4">{composer}</div>
+    </div>
+  )
+}
+
+/** Two panes and a draggable, keyboard-operable divider between them. */
+function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode }) {
+  const [share, setShare] = useState(50)
+  const box = useRef<HTMLDivElement>(null)
+  const clamp = (v: number) => Math.min(75, Math.max(25, v))
+  const drag = (e: React.PointerEvent) => {
+    const rect = box.current?.getBoundingClientRect()
+    if (!rect || e.buttons !== 1) return
+    setShare(clamp(((e.clientX - rect.left) / rect.width) * 100))
+  }
+  return (
+    <div ref={box} className="flex h-full" onPointerMove={drag}>
+      <div style={{ width: `${share}%` }} className="min-w-0">
+        {left}
+      </div>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Redimensionner"
+        aria-valuenow={Math.round(share)}
+        aria-valuemin={25}
+        aria-valuemax={75}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') setShare((s) => clamp(s - 5))
+          if (e.key === 'ArrowRight') setShare((s) => clamp(s + 5))
+        }}
+        className="w-1 cursor-col-resize bg-line hover:bg-accent focus:bg-accent focus:outline-none"
+      />
+      <div className="min-w-0 flex-1">{right}</div>
+    </div>
+  )
+}

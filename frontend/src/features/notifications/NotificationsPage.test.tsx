@@ -1,0 +1,94 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import type { Notification, SavedSearch } from '../../api/client'
+import { renderPage, sent, stubApi } from '../../test/utils'
+import { NotificationsPage } from './NotificationsPage'
+
+const note = (id: number, extra: Partial<Notification> = {}): Notification => ({
+  id,
+  kind: 'new_listing',
+  listing_id: `ad${id}`,
+  title: `Annonce ${id}`,
+  detail: '150 000 € · Nancy',
+  search_id: 's1',
+  search_name: 'Nancy',
+  created_at: 1_700_000_000 + id,
+  read: false,
+  ...extra,
+})
+const SEARCH: SavedSearch = {
+  id: 's1',
+  name: 'Nancy',
+  query: 'city=Nancy',
+  created_at: 1,
+  alert_new: true,
+  alert_price_drop: false,
+  alert_email: false,
+}
+
+describe('NotificationsPage', () => {
+  it('lists notifications, filters unread, marks one and then all as read', async () => {
+    let items = [
+      note(2, { kind: 'price_drop', detail: '−10 % : 200 000 € → 180 000 €' }),
+      note(1),
+      note(0, { read: true }),
+    ]
+    const reply = () => ({ body: { unread: items.filter((n) => !n.read).length, items } })
+    const spy = stubApi({
+      'GET /api/v1/notifications': reply,
+      'POST /api/v1/notifications/read': async (_u, req) => {
+        const body = (await req.json()) as { ids?: number[] }
+        items = items.map((n) => (!body.ids || body.ids.includes(n.id) ? { ...n, read: true } : n))
+        return reply()
+      },
+    })
+    renderPage(<NotificationsPage />)
+    const list = await screen.findByRole('list', { name: 'Notifications' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(list).getByText(/Baisse de prix · Nancy/)).toBeInTheDocument()
+    expect(within(list).getByText('−10 % : 200 000 € → 180 000 €')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Non lues (2)' }))
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+
+    await userEvent.click(screen.getByRole('link', { name: 'Annonce 1' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Non lues (1)' })).toBeInTheDocument(),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Tout marquer comme lu' }))
+    expect(await screen.findByText('Rien de non lu.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tout marquer comme lu' })).toBeDisabled()
+    expect(sent(spy).filter((r) => r === 'POST /api/v1/notifications/read')).toHaveLength(2)
+  })
+
+  it('switches a saved search’s alerts', async () => {
+    let search = SEARCH
+    let patched: unknown = null
+    stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [search] }),
+      'PATCH /api/v1/me/searches/s1': async (_u, req) => {
+        patched = await req.json()
+        search = { ...search, ...(patched as object) }
+        return { body: search }
+      },
+    })
+    renderPage(<NotificationsPage />)
+    expect(await screen.findByText('Aucune notification pour l’instant.')).toBeInTheDocument()
+    const drop = await screen.findByLabelText('Baisses de prix pour « Nancy »')
+    expect(drop).not.toBeChecked()
+    await userEvent.click(drop)
+    await waitFor(() => expect(drop).toBeChecked())
+    expect(patched).toEqual({ alert_price_drop: true })
+    // No e-mail without something to watch.
+    await userEvent.click(screen.getByLabelText('Nouvelles annonces pour « Nancy »'))
+    await userEvent.click(screen.getByLabelText('Baisses de prix pour « Nancy »'))
+    await waitFor(() => expect(screen.getByLabelText('Par e-mail pour « Nancy »')).toBeDisabled())
+  })
+
+  it('points to the explorer when nothing is saved', async () => {
+    stubApi({ 'GET /api/v1/notifications': () => ({ status: 500, body: {} }) })
+    renderPage(<NotificationsPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('ne se chargent pas')
+    expect(screen.getByRole('link', { name: 'les annonces' })).toHaveAttribute('href', '/annonces')
+  })
+})

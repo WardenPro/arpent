@@ -1,0 +1,51 @@
+import type { ListingFull } from '../../api/client'
+import { formatDate, PROPERTY_LABELS, sellerLabel } from '../../lib/format'
+
+const n = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
+
+function rows(l: ListingFull): [string, string | number | null | undefined][] {
+  const common: [string, string | null | undefined][] = [
+    ['Vendeur', sellerLabel(l.seller_kind)],
+    ['Publiée ou vue pour la première fois', formatDate(l.first_seen_at)],
+    ['Vue pour la dernière fois', formatDate(l.last_seen_at)],
+  ]
+  if (l.kind === 'car') {
+    return [
+      ['Marque', l.brand],
+      ['Modèle', l.model],
+      ['Année', l.year],
+      ['Kilométrage', l.mileage_km != null ? `${n.format(l.mileage_km)} km` : null],
+      ['Carburant', l.fuel],
+      ['Boîte', l.gearbox],
+      ...common,
+    ]
+  }
+  return [
+    ['Type', PROPERTY_LABELS[l.property_type ?? '']],
+    ['Surface', l.surface ? `${n.format(l.surface)} m²` : null],
+    ['Pièces', l.rooms],
+    ['Chambres', l.bedrooms],
+    ['DPE', l.dpe],
+    ['GES', l.ges],
+    ...common,
+  ]
+}
+
+/** « Caractéristiques »: only what the ad actually states — no « — » rows. */
+export function Facts({ listing }: { listing: ListingFull }) {
+  const shown = rows(listing).filter(([, v]) => v != null && v !== '')
+  if (shown.length === 0) return null
+  return (
+    <section>
+      <h2 className="mb-2 text-lg font-semibold">Caractéristiques</h2>
+      <dl className="grid grid-cols-1 gap-x-8 gap-y-2 rounded-xl border border-line bg-panel p-4 text-sm sm:grid-cols-2">
+        {shown.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-4">
+            <dt className="text-muted">{label}</dt>
+            <dd className="text-right">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}

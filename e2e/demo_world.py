@@ -1,0 +1,160 @@
+"""A small, deterministic France for the end-to-end tests and demos.
+
+Four towns of the reference captures — La Ciotat, Boulogne-Billancourt,
+Paris 15e, Nancy — each with a block of DVF sales around a known €/m², and a
+few dozen listings priced around (and some well under) that market, with
+photos. Everything is derived from a fixed seed and from `now`, so two runs
+draw the same page: the visual snapshots depend on it.
+
+Nothing here touches the network: photos are generated PNGs served by a
+patched image proxy (see server.py).
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import random
+import struct
+import sys
+import time
+import zlib
+from pathlib import Path
+
+import duckdb
+
+from mcp_scraper import store
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# name, INSEE, zipcode, department, lat, lng, DVF €/m², sea view words?
+TOWNS = [
+    ("La Ciotat", "13028", "13600", "13", 43.1748, 5.6045, 5200.0, True),
+    ("Boulogne-Billancourt", "92012", "92100", "92", 48.8352, 2.2410, 8800.0, False),
+    ("Paris 15e Arrondissement", "75115", "75015", "75", 48.8421, 2.2988, 10500.0, False),
+    ("Nancy", "54395", "54000", "54", 48.6921, 6.1844, 2400.0, False),
+]
+
+DVF_DDL = """
+CREATE TABLE dvf (
+    date_mutation DATE, year INTEGER, nature_mutation VARCHAR,
+    valeur_fonciere DOUBLE, code_commune VARCHAR, nom_commune VARCHAR,
+    adresse_nom_voie VARCHAR, adresse_numero VARCHAR,
+    type_local VARCHAR, surface_reelle_bati DOUBLE, surface_terrain DOUBLE,
+    longitude DOUBLE, latitude DOUBLE, price_per_sqm DOUBLE
+)"""
+
+PHRASES = [
+    "Appartement traversant et lumineux, séjour ouvert sur balcon.",
+    "Cuisine équipée, salle d'eau refaite, double vitrage.",
+    "Proche commerces, écoles et transports, quartier calme.",
+    "Cave et place de parking en sous-sol.",
+    "Copropriété bien entretenue, faibles charges.",
+]
+SEA = "Superbe vue mer depuis la terrasse, à deux pas des plages."
+
+
+def _sales(rng: random.Random) -> list[tuple]:
+    rows: list[tuple] = []
+    for name, insee, _zip, _dep, lat, lng, ppsqm, _sea in TOWNS:
+        commune = name
+        for i in range(10):
+            for j in range(10):
+                p = ppsqm * (1 + (i - 5) * 0.01) * rng.uniform(0.95, 1.05)
+                surface = 35.0 + (i * 10 + j) % 60
+                rows.append((
+                    "2024-06-01", 2024, "Vente", round(p * surface), insee, commune,
+                    "RUE DEMO", str(len(rows) + 1), "Appartement", surface, None,
+                    lng + (j - 5) * 0.0012, lat + (i - 5) * 0.0009, p,
+                ))
+    return rows
+
+
+def build_dvf(path: Path) -> None:
+    con = duckdb.connect(str(path))
+    con.execute(DVF_DDL)
+    con.executemany(f"INSERT INTO dvf VALUES ({','.join('?' * 14)})", _sales(random.Random(1)))
+    con.close()
+    spec = importlib.util.spec_from_file_location("build_h3", ROOT / "docker" / "dvf" / "build_h3.py")
+    assert spec and spec.loader
+    build_h3 = importlib.util.module_from_spec(spec)
+    sys.modules["build_h3"] = build_h3
+    spec.loader.exec_module(build_h3)
+    if build_h3.build(path) != 0:
+        raise RuntimeError("H3 grid build failed")
+
+
+def _listing(rng: random.Random, n: int, town: tuple, kind: str, now: int) -> dict:
+    name, insee, zipcode, dep, lat, lng, ppsqm, sea = town
+    rooms = rng.randint(1, 5)
+    surface = float(18 + rooms * 17 + rng.randint(0, 9))
+    # One ad in four is a real discount, so « Opportunité » badges appear.
+    factor = rng.choice([0.68, 0.8, 0.95, 1.0, 1.05, 1.1]) if kind == "for_sale" else 1.0
+    price = round(ppsqm * surface * factor, -2) if kind == "for_sale" else round(surface * ppsqm / 330, -1)
+    desc = " ".join(rng.sample(PHRASES, 3))
+    if sea and n % 2 == 0:
+        desc = SEA + " " + desc
+    city = name.split(" ")[0] if name.startswith("Paris") else name
+    return {
+        "id": f"demo{n:03d}", "site": "leboncoin", "kind": kind, "property_type": "apartment",
+        "surface": surface, "rooms": rooms, "dpe": "ABCDEFG"[n % 7], "price": price,
+        "seller_kind": "private" if n % 3 else "pro",
+        "title": f"{'T' + str(rooms)} {('vue mer ' if sea and n % 2 == 0 else '')}{surface:.0f} m²",
+        "url": f"https://www.leboncoin.fr/ad/ventes_immobilieres/{1000 + n}",
+        "lat": lat + rng.uniform(-0.003, 0.003), "lng": lng + rng.uniform(-0.004, 0.004),
+        "zipcode": zipcode, "city": city, "department": dep, "insee_code": insee,
+        # Fixed offsets from now: « Nouvelle annonce » and the recent sort are stable.
+        "first_seen_at": now - (n % 9) * 86400, "last_seen_at": now - n * 60,
+        "description": desc,
+        "images": json.dumps([f"https://img.leboncoin.fr/demo/{n}-{k}.jpg" for k in range(n % 6)]) or None,
+    }
+
+
+def build_listings(path: Path, now: int) -> int:
+    rng = random.Random(2)
+    rows = []
+    for town in TOWNS:
+        for kind in ["for_sale"] * 12 + ["for_rent"] * 4:
+            rows.append(_listing(rng, len(rows), town, kind, now))
+    cols = list(rows[0])
+    with store._connect(path) as conn:
+        conn.executemany(
+            f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+            [tuple(r[c] for c in cols) for r in rows],
+        )
+        # One price drop, for the alerts (lot 9): demo002, a La Ciotat sale,
+        # asked 10 % more until two days ago.
+        old = next(r for r in rows if r["id"] == "demo002")
+        conn.executemany(
+            "INSERT INTO price_history (listing_id, observed_at, price, last_observed_at) "
+            "VALUES (?, ?, ?, ?)",
+            [("demo002", now - 30 * 86400, round(old["price"] * 1.1), now - 3 * 86400),
+             ("demo002", now - 2 * 86400, old["price"], now)])
+    return len(rows)
+
+
+def build(directory: Path, now: int | None = None) -> tuple[Path, Path]:
+    """Writes `dvf.duckdb` and `listings.db` under `directory`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    dvf, listings = directory / "dvf.duckdb", directory / "listings.db"
+    build_dvf(dvf)
+    build_listings(listings, now or int(time.time()))
+    return dvf, listings
+
+
+def png(seed: str, width: int = 320, height: int = 240) -> bytes:
+    """A two-tone gradient PNG, coloured by `seed` — a stand-in photo."""
+    h = zlib.crc32(seed.encode())
+    a = ((h >> 16) & 0xFF, (h >> 8) & 0xFF, h & 0xFF)
+    b = (40, 40, 48)
+    rows = bytearray()
+    for y in range(height):
+        t = y / height
+        px = bytes(int(a[c] * (1 - t) + b[c] * t) for c in range(3))
+        rows += b"\x00" + px * width
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))

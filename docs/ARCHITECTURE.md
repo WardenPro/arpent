@@ -1,0 +1,95 @@
+# Architecture et guide du contributeur
+
+## Vue d'ensemble
+
+```text
+Sites d'annonces ── adapters/ ──► Listing/SearchResult
+                         │                │
+                         │                ├──► cache.py ──► store.py (SQLite)
+                         │                └──► server.py (outils MCP)
+                         │
+DVF/DPE/Géorisques ── opendata.py ──► market.py / scoring.py / hedonic.py
+                              │                         │
+                              └──► duck.py ◄── web/ranking.py
+                                       │            │
+                                       └──► web/data.py ──► web/app.py ──► navigateur
+```
+
+Les annonces sont écrites par les outils MCP et l'indexeur. La carte lit la
+base SQLite et les ventes DVF sans lancer de scraping. Ce partage par fichiers
+est la frontière à préserver pour deux futurs services indépendants.
+
+## Où travailler
+
+| Besoin | Emplacement | Responsabilité |
+| --- | --- | --- |
+| Ajouter un site | `mcp_scraper/adapters/` et `schemas.py` | Convertir une page en modèle d'annonce commun. |
+| Changer un transport | `browser.py`, `brd.py`, `proxy_client.py` | Réseau, navigateur, TLS et coût ; ne pas y calculer les scores. |
+| Changer un outil MCP | `server.py` | Validation et orchestration des fonctions métier. |
+| Changer le classement | `scoring.py`, `hedonic.py`, `market.py` | Modèles réutilisés par MCP et carte. |
+| Adapter les scores à la carte | `web/ranking.py` | Cohortes et champs JSON de présentation. |
+| Changer les lectures de la carte | `web/data.py` et `duck.py` | SQL de lecture et connexion DuckDB. |
+| Changer l'API HTTP | `web/app.py` | Paramètres, réponses et protections HTTP. |
+| Changer la recherche dans le cache | `tools/cache_search.py`, `tools/keywords.py` | Une seule fonction derrière l'outil MCP `search_cache` et `GET /api/v1/listings`. |
+| Changer le site web (API) | `api/main.py`, `api/routers/`, `api/spa.py` | Routes `/api/v1/*`, sondes, service de la SPA. |
+| Changer le site web (front) | `frontend/src/` | React + Vite + TS ; `npm run build` écrit dans `api/static/`. |
+| Changer la page | `web/static/index.html`, `app.css`, `map.js`, `panels.js`, `dossier.js`, `interactions.js` | Structure, style, carte, panneaux, dossiers et événements. |
+| Changer les écritures | `store.py`, `indexer/` | Schéma SQLite, historique, parcours des annonces. |
+
+`web/data.py` conserve quelques réexports de `web/ranking.py` pour les
+consommateurs existants ; les nouveaux appels doivent importer `ranking`
+directement. La logique de notation reste dans `scoring.py` et `hedonic.py`.
+
+## Entrées et données
+
+- **MCP** : `python -m mcp_scraper.server`, l'exécutable `lbc-mcp` ou
+  `run_mcp.sh`. Transport `stdio` par défaut.
+- **Site web** : `python -m mcp_scraper.api` ou `lbc-api`. Écoute
+  `127.0.0.1:8003` par défaut ; sert aussi la carte sur `/legacy`. Plan :
+  [PLAN-WEB.md](PLAN-WEB.md).
+- **Carte** : `python -m mcp_scraper.web`, `lbc-web` ou `ops/map.sh`. Écoute
+  `127.0.0.1:8002` par défaut.
+- **Indexeur** : `python -m mcp_scraper.indexer` ou `ops/index.sh`. Écrit dans
+  SQLite et peut consommer des crédits BrightData.
+- **Construction DVF** : `docker/dvf/` est un travail ponctuel produisant
+  `dvf.duckdb`. Ce travail n'a besoin ni du serveur MCP ni de la page.
+
+Les chemins `LBC_CACHE_DB` et `DVF_DB_PATH` sont configurables ; utiliser un
+volume SQLite accessible en écriture au MCP/indexeur et en lecture à la carte,
+et un volume DVF en lecture pour les deux. Chaque processus lit ses variables
+d'environnement au démarrage. Voir `.env.example` pour un jeu minimal sans
+identifiants. `BRD_PROXY_CA_BUNDLE` désigne le certificat de l'autorité du proxy
+si celui-ci intercepte HTTPS ; laisser la vérification activée en production.
+
+## Première contribution
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m ruff check .
+.venv/bin/python -m pytest -q
+```
+
+Sous Windows, remplacer `.venv/bin/python` par `.venv/Scripts/python.exe`.
+Les tests utilisent des données locales et des substituts DuckDB ; aucun compte
+BrightData ni navigateur lancé n'est nécessaire. Les commandes de scraping
+réelles nécessitent des accès et peuvent être facturées.
+
+## Découpage conseillé pour Docker ou des services séparés
+
+1. Construire une image **MCP/indexeur** avec le navigateur seulement si le
+   transport local est utilisé. Monter le volume SQLite en écriture.
+2. Construire une image **web** avec `lbc-web`, les fichiers statiques inclus
+   dans la roue, SQLite en lecture et DVF en lecture. Garder l'écoute interne
+   derrière un proxy authentifiant si elle sort de la machine.
+3. Conserver le constructeur **DVF** comme tâche batch distincte et publier
+   une base complète de façon atomique, après validation des extensions.
+4. Avant une exploitation multi-utilisateur, extraire les outils de `server.py`
+   par domaine (`scraping`, `analyse`, `données ouvertes`) et les écritures de
+   `store.py` par dépôt, tout en maintenant les contrats MCP et les migrations
+   SQL dans des tests d'intégration. Mesurer les requêtes DuckDB avant de
+   multiplier ses connexions.
+
+La branche actuelle prépare ces frontières et corrige le packaging web. Elle
+ne crée pas de Compose de production car le stockage partagé, le proxy
+d'authentification et les certificats BrightData dépendent du déploiement choisi.

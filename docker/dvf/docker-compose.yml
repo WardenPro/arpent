@@ -1,0 +1,16 @@
+services:
+  dvf-builder:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mcp-scraper/dvf-builder:latest
+    container_name: mcp-dvf-builder
+    environment:
+      DVF_YEARS: "${DVF_YEARS:-2023,2024,2025}"
+      DVF_DB_PATH: /data/dvf.duckdb
+      DVF_KEEP_CSV: "0"
+    volumes:
+      # Bind to host so the MCP server (running outside Docker) can
+      # open the .duckdb file directly via duckdb-python.
+      - ${DVF_HOST_DATA_DIR:-../../.cache/dvf}:/data
+    restart: "no"

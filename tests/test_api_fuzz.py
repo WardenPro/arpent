@@ -1,0 +1,43 @@
+"""Fuzzing the HTTP API from its own OpenAPI schema (schemathesis).
+
+Generates requests — valid and deliberately malformed — for every documented
+operation and checks each answer: no 5xx, the status code is one the schema
+declares, the body matches the declared model, headers are sane. A route that
+crashes on an odd query string, or returns a field the contract does not
+announce, fails here before a browser ever sees it.
+
+PR runs keep the example count low; the nightly run raises it with
+`LBC_FUZZ_EXAMPLES`.
+"""
+from __future__ import annotations
+
+import os
+
+import pytest
+import schemathesis
+from hypothesis import HealthCheck, settings
+
+from mcp_scraper.api import main
+
+from .test_cache_search import explorer  # noqa: F401 — fixture re-export
+from .test_web import world  # noqa: F401 — explorer depends on it
+
+EXAMPLES = int(os.getenv("LBC_FUZZ_EXAMPLES", "25"))
+
+
+@pytest.fixture
+def api_schema(explorer):  # noqa: F811
+    return schemathesis.openapi.from_asgi("/api/openapi.json", main.create_app(require_auth=False))
+
+
+# The photo proxy reaches the network by design; its refusals are covered
+# deterministically in test_api_listings.py.
+schema = schemathesis.pytest.from_fixture("api_schema").exclude(path="/api/v1/img")
+
+
+@schema.parametrize()
+@settings(max_examples=EXAMPLES, deadline=None,
+          suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow,
+                                 HealthCheck.filter_too_much])
+def test_api_honours_its_schema(case):
+    case.call_and_validate()

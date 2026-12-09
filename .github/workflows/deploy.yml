@@ -1,0 +1,110 @@
+name: Deploy
+
+# Puts one image tag on one environment, then smoke-tests it there. Called by
+# release.yml (staging, then production); run by hand to roll back:
+# Actions → Deploy → Run workflow, with the previous tag.
+#
+# Each GitHub environment (staging, production) holds its own settings:
+#   vars.DEPLOY_HOST   ssh host (the job does nothing while it is unset)
+#   vars.DEPLOY_USER   ssh user, in the docker group
+#   vars.DEPLOY_DIR    directory holding .env, data/ and config/ on the host
+#   vars.PUBLIC_URL    https://… the smoke test is run against
+#   secrets.DEPLOY_SSH_KEY, secrets.DEPLOY_KNOWN_HOSTS
+#   secrets.SMOKE_PASSWORD  of the smoke admin (vars.SMOKE_EMAIL, optional)
+# Required reviewers on "production" make the manual approval step.
+
+on:
+  workflow_call:
+    inputs:
+      environment: {type: string, required: true}
+      tag: {type: string, required: true}
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        required: true
+      tag:
+        description: Image tag to deploy (e.g. v1.4.0)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.tag }} to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.PUBLIC_URL }}
+    env:
+      HOST: ${{ vars.DEPLOY_HOST }}
+      TARGET: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
+      DIR: ${{ vars.DEPLOY_DIR }}
+      URL: ${{ vars.PUBLIC_URL }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/lbc-mcp:${{ inputs.tag }}
+    steps:
+      - name: Configured?
+        id: configured
+        run: |
+          if [ -z "$HOST" ]; then
+            echo "::notice::${{ inputs.environment }} n'est pas configuré (vars.DEPLOY_HOST) : rien n'est déployé."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.configured.outputs.ok == 'true'
+        with:
+          ref: ${{ inputs.tag }}
+      - name: SSH
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking yes\n' > ~/.ssh/config
+      # Only the files the stack runs from; .env, data/ and config/ stay the
+      # host's own. The registry login lives in a throwaway docker config.
+      - name: Pull and restart
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          # The variables expand here, before ssh sends the commands (SC2029).
+          scp deploy/compose.yml deploy/Caddyfile deploy/smoke.sh "$TARGET:$DIR/"
+          # shellcheck disable=SC2029
+          printf '%s' "$TOKEN" | ssh "$TARGET" "set -e; cd '$DIR'; export DOCKER_CONFIG=\$(mktemp -d); \
+            trap 'rm -rf \$DOCKER_CONFIG' EXIT; \
+            docker login ghcr.io -u '$ACTOR' --password-stdin >/dev/null; \
+            LBC_IMAGE='$IMAGE' docker compose -f compose.yml pull api mcp worker"
+          # A snapshot before the new version migrates anything: a rollback
+          # needs the data as the previous version left it. Skipped on the
+          # first deploy, when nothing runs yet.
+          # shellcheck disable=SC2029
+          ssh "$TARGET" "cd '$DIR' && if [ -n \"\$(docker compose -f compose.yml ps -q api)\" ]; then \
+            docker compose -f compose.yml exec -T api python -m mcp_scraper.backup /data/backups/pre-deploy; fi"
+          # shellcheck disable=SC2029
+          ssh "$TARGET" "cd '$DIR' && LBC_IMAGE='$IMAGE' docker compose -f compose.yml up -d --wait --wait-timeout 300"
+      # The password travels on stdin, never on a command line the host's
+      # process list would show.
+      - name: Smoke
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+          SMOKE_EMAIL: ${{ vars.SMOKE_EMAIL || 'smoke@lbc.test' }}
+        run: |
+          # shellcheck disable=SC2029
+          printf '%s\n' "$SMOKE_PASSWORD" | ssh "$TARGET" "cd '$DIR' && IFS= read -r SMOKE_PASSWORD && \
+            export SMOKE_PASSWORD SMOKE_EMAIL='$SMOKE_EMAIL' LBC_IMAGE='$IMAGE' && ./smoke.sh '$URL'"

@@ -1,0 +1,145 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { AdminUser } from '../../api/client'
+import { ME, MONTH, renderPage, sent, stubApi } from '../../test/utils'
+import { AdminPage } from './AdminPage'
+
+const ADMIN = { ...ME, is_admin: true }
+const user = (id: string, extra: Partial<AdminUser> = {}): AdminUser => ({
+  id,
+  email: `${id}@exemple.fr`,
+  name: id,
+  is_admin: false,
+  disabled: false,
+  created_at: 1,
+  quota_usd: null,
+  quota_tokens: null,
+  month: MONTH,
+  ...extra,
+})
+const STATUS = {
+  providers: [{ name: 'local', type: 'fake', models: ['local/rapide'], key_set: true }],
+  problems: ['anthropic : variable ANTHROPIC_API_KEY absente, fournisseur ignoré'],
+  default_model: 'local/rapide',
+  mcp: { ok: true, tools: 28 },
+  databases: { listings_db: true, dvf_db: false, frontend: true },
+  brightdata_today_usd: 0.42,
+  brightdata_max_usd: 5,
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+const patched: unknown[] = []
+
+function stubAdmin(extra = {}) {
+  patched.length = 0
+  let users = [user('u1', { name: 'Camille', is_admin: true }), user('bob')]
+  return stubApi({
+    'GET /api/v1/admin/users': () => ({ body: users }),
+    'PATCH /api/v1/admin/users/*': async (url, req) => {
+      const id = url.pathname.split('/').pop()
+      const body = (await req.json()) as Partial<AdminUser>
+      patched.push(body)
+      users = users.map((u) => (u.id === id ? { ...u, ...body } : u))
+      return { body: users.find((u) => u.id === id) }
+    },
+    'DELETE /api/v1/admin/users/*': (url) => {
+      users = users.filter((u) => u.id !== url.pathname.split('/').pop())
+      return { status: 204 }
+    },
+    'GET /api/v1/admin/invites': () => ({
+      body: [{ id: 'f'.repeat(64), email: null, created_at: 1, expires_at: 1_765_000_000 }],
+    }),
+    'DELETE /api/v1/admin/invites/*': () => ({ status: 204 }),
+    'GET /api/v1/admin/status': () => ({ body: STATUS }),
+    'POST /api/v1/admin/providers/test': () => ({ body: { ok: true, duration_ms: 87 } }),
+    ...extra,
+  })
+}
+
+describe('AdminPage', () => {
+  it('edits, quotas and deletes accounts, never locking the admin out', async () => {
+    const spy = stubAdmin()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('bob@exemple.fr')).toBeInTheDocument()
+    expect(screen.getByLabelText('Désactivé : u1@exemple.fr')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Supprimer u1@exemple.fr' })).toBeNull()
+    await userEvent.click(screen.getByLabelText('Désactivé : bob@exemple.fr'))
+    await waitFor(() => expect(screen.getByLabelText('Désactivé : bob@exemple.fr')).toBeChecked())
+
+    const bob = screen.getByRole('row', { name: /bob@exemple\.fr/ })
+    await userEvent.click(within(bob).getByRole('button', { name: 'Quota' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Quota de bob' })
+    await userEvent.type(within(dialog).getByLabelText(/Coût estimé/), 'abc')
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Un nombre positif')
+    await userEvent.clear(within(dialog).getByLabelText(/Coût estimé/))
+    await userEvent.type(within(dialog).getByLabelText(/Coût estimé/), '12,5')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer bob@exemple.fr' }))
+    await waitFor(() => expect(screen.queryByText('bob@exemple.fr')).toBeNull())
+    expect(sent(spy)).toEqual(
+      expect.arrayContaining(['PATCH /api/v1/admin/users/bob', 'DELETE /api/v1/admin/users/bob']),
+    )
+    expect(patched[1]).toEqual({ quota_usd: 12.5, quota_tokens: null })
+  })
+
+  it('makes a reset link for someone else, never for the admin or a disabled account', async () => {
+    const spy = stubAdmin({
+      'POST /api/v1/admin/users/bob/reset-link': () => ({
+        status: 201,
+        body: { url: 'https://lbc.example/reinitialiser/xyz', expires_at: 1 },
+      }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('bob@exemple.fr')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Lien de réinitialisation pour u1@exemple.fr' }),
+    ).toBeNull()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Lien de réinitialisation pour bob@exemple.fr' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Réinitialiser le mot de passe' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le lien' }))
+    expect(await within(dialog).findByLabelText('Lien de réinitialisation')).toHaveValue(
+      'https://lbc.example/reinitialiser/xyz',
+    )
+    expect(sent(spy)).toContain('POST /api/v1/admin/users/bob/reset-link')
+  })
+
+  it('lists pending invites and shows the service status', async () => {
+    const spy = stubAdmin()
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('Lien ouvert')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Révoquer' }))
+    await waitFor(() =>
+      expect(sent(spy)).toContain(`DELETE /api/v1/admin/invites/${'f'.repeat(64)}`),
+    )
+
+    expect(await screen.findByText(/Serveur MCP \(28 outils\)/)).toBeInTheDocument()
+    expect(screen.getByText('Ventes DVF')).toHaveTextContent('Ventes DVF')
+    expect(screen.getAllByText(/en panne/)).toHaveLength(2) // DVF, and the config problem
+    expect(screen.getByText(/ANTHROPIC_API_KEY absente/)).toBeInTheDocument()
+    expect(screen.getByText(/BrightData aujourd’hui/)).toHaveTextContent('0,42')
+    await userEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('répond (87 ms)')
+  })
+
+  it('says when the status does not load or a model fails', async () => {
+    stubAdmin({
+      'GET /api/v1/admin/status': () => ({ body: { ...STATUS, mcp: { ok: false, tools: 0 } } }),
+      'POST /api/v1/admin/providers/test': () => ({
+        body: { ok: false, duration_ms: 3, error: 'le fournisseur a répondu 401' },
+      }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText(/Serveur MCP injoignable/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'échec : le fournisseur a répondu 401',
+    )
+  })
+})

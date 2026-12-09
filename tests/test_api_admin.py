@@ -1,0 +1,185 @@
+"""Lot 10: the monthly quota, the admin's accounts and invitations, the
+service status page. Every admin route refuses members (403)."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from mcp_scraper.appdb import db, quota
+from mcp_scraper.appdb.models import AuditLog, Document, Usage, User, UserSession, now
+from mcp_scraper.documents import store
+
+from .pdfs import make_pdf
+from .test_api_chats import app_with, events, login
+
+DEC = 1_796_083_200  # 2026-12-01T00:00:00Z
+
+
+def _spend(user_id: str, *, usd: float = 0.0, tokens: int = 0, at: int | None = None) -> None:
+    with db.session() as s:
+        s.add(Usage(user_id=user_id, model="local/rapide", input_tokens=tokens, output_tokens=0,
+                    cost_usd=usd, at=now() if at is None else at))
+        s.commit()
+
+
+def _user(email: str) -> User:
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == email))
+        assert user is not None
+        s.expunge(user)
+        return user
+
+
+def test_month_is_the_utc_calendar_month():
+    assert quota.month_bounds(DEC) == (DEC, 1_798_761_600)
+    assert quota.month_bounds(1_798_761_599) == (DEC, 1_798_761_600)  # 31 Dec, 23:59:59
+    m = quota.Month(spent_usd=1, tokens=10, limit_usd=4, limit_tokens=20, resets_at=1_798_761_600)
+    assert m.percent == 50 and not m.exhausted  # the fuller measure counts
+    assert quota.Month(5, 0, 0, 0, 0).percent == 0  # 0 = no limit
+    assert "1er janvier" in quota.refusal(m)
+
+
+def test_my_month_counts_this_month_only(monkeypatch):
+    monkeypatch.setenv("LBC_QUOTA_USD", "2")
+    monkeypatch.setenv("LBC_QUOTA_TOKENS", "0")
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    uid = _user("a@x.fr").id
+    _spend(uid, usd=0.5, tokens=1000)
+    _spend(uid, usd=9, at=DEC - 10)  # last month: forgotten
+    month = c.get("/api/v1/me/month").json()
+    assert month["spent_usd"] == 0.5 and month["tokens"] == 1000
+    assert (month["limit_usd"], month["limit_tokens"], month["percent"]) == (2, 0, 25)
+
+
+def test_a_used_up_month_refuses_new_messages(monkeypatch):
+    monkeypatch.setenv("LBC_QUOTA_USD", "1")
+    app, fake = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    _spend(_user("a@x.fr").id, usd=1.0)
+    r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"})
+    assert r.status_code == 429 and "quota du mois" in r.json()["detail"]
+    assert fake.seen == []  # the model was never called
+
+
+def test_the_admin_sets_a_quota_and_resets_it(monkeypatch):
+    monkeypatch.setenv("LBC_QUOTA_USD", "1")
+    app, _ = app_with([{"text": "ok"}])
+    admin, member = login(app, "boss@x.fr", admin=True), login(app, "a@x.fr")
+    uid = _user("a@x.fr").id
+    _spend(uid, usd=1.0)
+    chat = member.post("/api/v1/chats", json={}).json()
+    assert member.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"}).status_code == 429
+    raised = admin.patch(f"/api/v1/admin/users/{uid}", json={"quota_usd": 10}).json()
+    assert raised["quota_usd"] == 10 and raised["month"]["percent"] == 10
+    evs = events(member.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"}))
+    assert evs[-1][0] == "done"
+    back = admin.patch(f"/api/v1/admin/users/{uid}", json={"quota_usd": None}).json()
+    assert back["quota_usd"] is None and back["month"]["limit_usd"] == 1
+    listed = {u["email"]: u for u in admin.get("/api/v1/admin/users").json()}
+    assert listed["a@x.fr"]["month"]["spent_usd"] > 1
+
+
+def test_disabling_signs_out_and_an_admin_keeps_their_own_access():
+    app, _ = app_with([{"text": "ok"}])
+    admin, member = login(app, "boss@x.fr", admin=True), login(app, "a@x.fr")
+    boss, uid = _user("boss@x.fr").id, _user("a@x.fr").id
+    for body in ({"disabled": True}, {"is_admin": False}):
+        assert admin.patch(f"/api/v1/admin/users/{boss}", json=body).status_code == 400
+    assert admin.delete(f"/api/v1/admin/users/{boss}").status_code == 400
+    assert admin.patch(f"/api/v1/admin/users/{uid}", json={"disabled": True}).json()["disabled"]
+    assert member.get("/api/v1/me").status_code == 401
+    with db.session() as s:
+        assert s.scalars(select(UserSession).where(UserSession.user_id == uid)).all() == []
+    assert admin.patch(f"/api/v1/admin/users/{'0' * 32}", json={}).status_code == 404
+
+
+def test_deleting_an_account_removes_its_data_and_files():
+    app, _ = app_with([{"text": "ok"}])
+    admin, member = login(app, "boss@x.fr", admin=True), login(app, "a@x.fr")
+    uid = _user("a@x.fr").id
+    doc = member.post("/api/v1/documents",
+                      files={"file": ("c.pdf", make_pdf(["Compromis"]), "application/pdf")}).json()
+    chat = member.post("/api/v1/chats", json={}).json()
+    events(member.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"}))
+    path = store.path_for(uid, doc["id"])
+    assert path.exists()
+    assert admin.delete(f"/api/v1/admin/users/{uid}").status_code == 204
+    assert not path.exists() and not path.parent.exists()
+    with db.session() as s:
+        assert s.get(User, uid) is None
+        assert s.scalars(select(Document).where(Document.user_id == uid)).all() == []
+        assert s.scalars(select(Usage).where(Usage.user_id == uid)).all() == []
+        # The trace of who deleted whom stays (T14).
+        assert s.scalar(select(AuditLog).where(AuditLog.action == "user_deleted")) is not None
+    assert member.get("/api/v1/me").status_code == 401
+    assert admin.delete(f"/api/v1/admin/users/{uid}").status_code == 404
+
+
+def test_pending_invites_are_listed_and_revoked():
+    app, _ = app_with([{"text": "ok"}])
+    admin = login(app, "boss@x.fr", admin=True)
+    token = admin.post("/api/v1/admin/invites", json={"email": "ami@x.fr"}).json()["token"]
+    (pending,) = admin.get("/api/v1/admin/invites").json()
+    assert pending["email"] == "ami@x.fr" and token not in str(pending)
+    assert admin.delete(f"/api/v1/admin/invites/{pending['id']}").status_code == 204
+    assert admin.get("/api/v1/admin/invites").json() == []
+    assert admin.delete(f"/api/v1/admin/invites/{pending['id']}").status_code == 404
+    guest = app_with([])[0]
+    r = TestClient(guest, base_url="https://testserver").post(
+        "/api/v1/auth/register",
+        json={"token": token, "email": "ami@x.fr", "password": "correct horse battery"})
+    assert r.status_code == 404
+
+
+def test_status_shows_providers_mcp_and_databases_without_secrets(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY_VAR", "sk-live-123")
+    app, _ = app_with([{"text": "OK"}])
+    admin = login(app, "boss@x.fr", admin=True)
+    body = admin.get("/api/v1/admin/status").json()
+    assert body["providers"] == [{"name": "local", "type": "fake", "models": ["local/rapide"],
+                                  "key_set": True}]
+    assert body["mcp"]["ok"] and body["mcp"]["tools"] > 10
+    assert set(body["databases"]) >= {"listings_db", "dvf_db"}
+    assert "sk-live" not in str(body)
+
+
+def test_status_when_the_mcp_is_down():
+    @asynccontextmanager
+    async def broken(policy):
+        raise OSError("refused")
+        yield  # pragma: no cover
+
+    app, _ = app_with([], tools=broken)
+    assert login(app, "boss@x.fr", admin=True).get("/api/v1/admin/status").json()["mcp"] == {
+        "ok": False, "tools": 0}
+
+
+@pytest.mark.parametrize("script, ok", [([{"text": "OK"}], True),
+                                        ([{"error": "le fournisseur a répondu 401"}], False)])
+def test_testing_a_provider(script, ok):
+    app, _ = app_with(script)
+    admin = login(app, "boss@x.fr", admin=True)
+    r = admin.post("/api/v1/admin/providers/test", json={"model": "local/rapide"}).json()
+    assert r["ok"] is ok and (ok or "401" in r["error"])
+    assert admin.post("/api/v1/admin/providers/test", json={"model": "nope/x"}).status_code == 400
+    with db.session() as s:
+        assert s.scalars(select(Usage)).all() == []  # a test costs nobody's month
+
+
+def test_every_admin_route_refuses_members():
+    app, _ = app_with([])
+    c = login(app, "a@x.fr")
+    some = "0" * 32
+    for method, path, body in [
+        ("get", "/api/v1/admin/invites", None), ("delete", f"/api/v1/admin/invites/{'0' * 64}", None),
+        ("patch", f"/api/v1/admin/users/{some}", {}), ("delete", f"/api/v1/admin/users/{some}", None),
+        ("get", "/api/v1/admin/status", None),
+        ("post", "/api/v1/admin/providers/test", {"model": "local/rapide"}),
+    ]:
+        kwargs = {"json": body} if body is not None else {}
+        assert getattr(c, method)(path, **kwargs).status_code == 403, path

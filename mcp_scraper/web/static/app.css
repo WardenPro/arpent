@@ -1,0 +1,167 @@
+:root {
+    color-scheme: light;
+    --panel: #fff; --ink: #14181c; --muted: #6b7480; --line: #e3e6ea;
+    --accent: #d93a26; --shadow: 0 2px 16px rgba(20,24,28,.18);
+    --field: #fbfbfc;            /* inputs, segmented buttons, card hover */
+    --on-fill: #fff;             /* text sitting on an --ink or --accent fill */
+    --rule: #f0f2f4;             /* table hairline — one step lighter than --line */
+    --dim: #4a535d;              /* body copy that should recede, not disappear */
+    --pen-ink: #8a3b2d; --pen-bg: #fdf3f1;
+    --veil: rgba(255,255,255,.82);
+    --etch: rgba(0,0,0,.08);
+    --c0:#0f5c66; --c1:#2a9d8f; --c2:#95cf5f; --c3:#f4d150; --c4:#f0913f; --c5:#df3f2b;
+    --missing:#d6d8db;
+    /* The three compare slots. Fixed hues, not palette classes: a zone keeps
+       its colour whatever metric is on screen. */
+    --z0:#d93a26; --z1:#2d5f9a; --z2:#8a5a3b;
+  }
+  /* Dark is not the light palette inverted. The choropleth carries the meaning,
+     so the six ramp hues are left exactly as they are and only the chrome
+     flips; --missing goes dark instead of light so an empty mesh recedes into
+     the basemap rather than glaring out of it. */
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --panel: #171b20; --ink: #e7eaee; --muted: #8b95a1; --line: #2b323a;
+    --accent: #ff6a52; --shadow: 0 2px 22px rgba(0,0,0,.6);
+    --field: #1f242b;
+    --on-fill: #12161a;
+    --rule: #242a31;
+    --dim: #a7b0bb;
+    --pen-ink: #ffab97; --pen-bg: #2b1d19;
+    --veil: rgba(16,19,23,.86);
+    --etch: rgba(255,255,255,.14);
+    --missing:#39404a;
+    --z0:#ff6a52; --z1:#7aa7e0; --z2:#c69070;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
+  #map { position:absolute; inset:0; }
+  .panel {
+    position:absolute; background:var(--panel); border-radius:6px; box-shadow:var(--shadow);
+    max-height:calc(100vh - 120px); overflow-y:auto; z-index:2;
+  }
+  #layers { left:14px; top:14px; width:276px; }
+  /* Under the mode bar, which owns the top right corner. */
+  #dossier { right:14px; top:60px; width:352px; display:none; }
+  #list { right:14px; top:60px; width:520px; display:none; max-height:calc(100vh - 120px); }
+  #compare { left:306px; top:60px; width:440px; display:none; }
+  .ph { display:flex; align-items:center; justify-content:space-between; padding:11px 13px 9px; border-bottom:1px solid var(--line); }
+  .ph h2 { margin:0; font-size:11px; letter-spacing:.13em; text-transform:uppercase; font-weight:600; }
+  .x { border:0; background:none; font-size:16px; line-height:1; color:var(--muted); cursor:pointer; padding:0 2px; }
+  .sec { padding:11px 13px; border-bottom:1px solid var(--line); }
+  .sec:last-child { border-bottom:0; }
+  .lbl { font-size:9.5px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted); margin-bottom:6px; font-weight:600; }
+  .sub { font-size:9.5px; letter-spacing:.11em; text-transform:uppercase; color:var(--muted); margin:9px 0 5px; }
+  select, input[type=number], input[type=text] {
+    width:100%; padding:6px 7px; font:inherit; font-size:12px; color:var(--ink);
+    border:1px solid var(--line); border-radius:4px; background:var(--field);
+  }
+  .pair { display:flex; gap:6px; }
+  .segs { display:flex; gap:5px; margin-bottom:10px; }
+  .segs button {
+    flex:1; padding:5px 0; font:inherit; font-size:11.5px; border:1px solid var(--line);
+    border-radius:4px; background:var(--field); color:var(--ink); cursor:pointer;
+  }
+  .segs button.on { background:var(--ink); color:var(--on-fill); border-color:var(--ink); }
+  /* The mode bar: kind on the left, view on the right, mirroring the reference
+     tool's top-right corner. Two groups, one strip. */
+  #modes { position:absolute; right:14px; top:14px; z-index:4; display:flex; gap:8px; }
+  #modes .grp { display:flex; background:var(--panel); border-radius:6px; box-shadow:var(--shadow); overflow:hidden; }
+  #modes button {
+    border:0; background:none; color:var(--ink); font:inherit; font-size:12.5px;
+    padding:8px 15px; cursor:pointer;
+  }
+  #modes button + button { box-shadow: inset 1px 0 0 var(--line); }
+  #modes button.on { background:var(--accent); color:var(--on-fill); box-shadow:none; }
+  .legend { margin-top:8px; }
+  .legend div { display:flex; align-items:center; gap:7px; padding:1.5px 0; font-size:11.5px; }
+  .sw { width:11px; height:11px; border-radius:2px; flex:0 0 auto; box-shadow:inset 0 0 0 1px var(--etch); }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:3px 0; font-size:12px; }
+  .row + .row { border-top:1px dotted var(--line); }
+  .row b { font-variant-numeric:tabular-nums; }
+  .tog { display:flex; align-items:center; gap:8px; padding:3px 0; font-size:12px; cursor:pointer; }
+  .tog input { accent-color:var(--accent); }
+  details > summary { cursor:pointer; font-size:9.5px; letter-spacing:.11em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  details[open] > summary { margin-bottom:7px; }
+  #bar { position:absolute; left:14px; bottom:14px; display:flex; gap:0; z-index:3; box-shadow:var(--shadow); border-radius:6px; overflow:hidden; }
+  #bar button { border:0; padding:8px 14px; font:inherit; font-size:12px; background:var(--panel); color:var(--ink); cursor:pointer; }
+  #bar button.on { background:var(--accent); color:var(--on-fill); }
+  /* Separated from the tabs by a hairline rather than a gap: it belongs to the
+     same control strip but is not another tab. */
+  #bar #theme { box-shadow: inset 1px 0 0 var(--line); padding:8px 12px; line-height:1; font-size:13px; }
+  /* Top centre is the only strip of chrome-free map: the layers panel owns the
+     top left, the mode bar the top right. */
+  #find { position:absolute; left:50%; transform:translateX(-50%); top:14px; width:304px; z-index:4; }
+  #find input {
+    width:100%; padding:8px 11px; font:inherit; font-size:13px; color:var(--ink);
+    border:1px solid var(--line); border-radius:6px; background:var(--panel);
+    box-shadow:var(--shadow);
+  }
+  #find input:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  #hits { display:none; margin-top:4px; background:var(--panel); border-radius:6px;
+          box-shadow:var(--shadow); overflow:hidden; }
+  #hits div { display:flex; justify-content:space-between; gap:10px; align-items:baseline;
+              padding:7px 11px; font-size:12px; cursor:pointer; }
+  #hits div + div { border-top:1px solid var(--rule); }
+  /* `.sel` is the keyboard cursor and hover is the mouse one — same fill, so
+     arrowing down and pointing at a row look like the same act. */
+  #hits div:hover, #hits div.sel { background:var(--field); }
+  #hits .n { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; flex:0 0 auto; }
+  #foot { position:absolute; right:14px; bottom:38px; z-index:3; font-size:11px; color:var(--dim);
+          background:var(--veil); padding:3px 8px; border-radius:4px; font-variant-numeric:tabular-nums; }
+  #tip { position:absolute; z-index:5; pointer-events:none; display:none; background:var(--panel); padding:6px 9px;
+         border-radius:5px; box-shadow:var(--shadow); font-size:12px; line-height:1.35; }
+  #tip b { font-size:13px; }
+  #tip .m { color:var(--accent); font-weight:600; }
+  .big { font-size:19px; font-weight:600; letter-spacing:-.01em; }
+  .euro { color:var(--accent); }
+  .tags { display:flex; flex-wrap:wrap; gap:4px; margin:7px 0; }
+  .tag { font-size:10.5px; padding:2px 6px; border:1px solid var(--line); border-radius:3px; color:var(--dim); background:var(--field); }
+  .desc { font-size:11.5px; color:var(--dim); margin-top:6px; max-height:88px; overflow:hidden; }
+  table { width:100%; border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; }
+  th { text-align:right; font-size:9px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); padding:0 0 4px; font-weight:600; }
+  th:first-child, td:first-child { text-align:left; }
+  td { text-align:right; padding:2.5px 0; border-top:1px solid var(--rule); }
+  .scroll { max-height:230px; overflow-y:auto; }
+  .pen { font-size:11px; color:var(--pen-ink); background:var(--pen-bg); border-left:2px solid var(--accent); padding:4px 7px; margin-top:4px; }
+  .card { padding:7px 0; border-top:1px solid var(--line); cursor:pointer; }
+  .card:hover { background:var(--field); }
+  .card .t { font-size:12px; font-weight:600; }
+  .card .s { font-size:11px; color:var(--muted); }
+  a { color:var(--accent); text-decoration:none; font-size:11.5px; }
+  .empty { font-size:11.5px; color:var(--muted); }
+  button.link { border:0; background:none; color:var(--accent); font:inherit; font-size:11.5px; cursor:pointer; padding:0; }
+  /* --- sortable list -------------------------------------------------- */
+  #list .wrap { max-height:calc(100vh - 190px); overflow-y:auto; }
+  #list table { font-size:11.5px; }
+  #list thead th { position:sticky; top:0; background:var(--panel); cursor:pointer; padding:7px 4px; white-space:nowrap; z-index:1; }
+  #list thead th:hover { color:var(--ink); }
+  #list thead th .dir { color:var(--accent); }
+  #list tbody tr { cursor:pointer; }
+  #list tbody tr:hover { background:var(--field); }
+  #list td { padding:5px 4px; }
+  #list td.t { max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* --- compare -------------------------------------------------------- */
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { display:flex; align-items:center; gap:6px; font-size:11.5px; border:1px solid var(--line);
+          border-radius:14px; padding:3px 8px 3px 6px; background:var(--field); }
+  .chip .dot { width:9px; height:9px; border-radius:50%; flex:0 0 auto; }
+  .chip button { border:0; background:none; color:var(--muted); cursor:pointer; font:inherit; padding:0 1px; }
+  .zrow { display:grid; grid-template-columns:92px 1fr 118px; align-items:center; gap:8px; padding:2.5px 0; font-size:11.5px; }
+  .zrow .name { color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .zrow .val { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+  .zrow .delta { font-weight:400; color:var(--muted); font-size:10.5px; }
+  .track { position:relative; height:9px; }
+  .track .band { position:absolute; height:5px; top:2px; border-radius:3px; opacity:.42; }
+  .track .dot { position:absolute; width:7px; height:7px; border-radius:50%; top:1px; margin-left:-3.5px; }
+  /* maplibre ships its own chrome in white. Left alone it sits on the dark map
+     as three bright rectangles, which is what makes a dark mode look unfinished. */
+  :root[data-theme=dark] .maplibregl-ctrl-group,
+  :root[data-theme=dark] .maplibregl-ctrl-attrib { background:var(--panel); }
+  :root[data-theme=dark] .maplibregl-ctrl-group button + button { border-top-color:var(--line); }
+  :root[data-theme=dark] .maplibregl-ctrl-icon { filter:invert(1) brightness(1.1); }
+  :root[data-theme=dark] .maplibregl-ctrl-attrib,
+  :root[data-theme=dark] .maplibregl-ctrl-attrib a { color:var(--dim); }
+  :root[data-theme=dark] .maplibregl-ctrl-scale {
+    background:var(--veil); color:var(--ink); border-color:var(--line);
+  }

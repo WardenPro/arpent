@@ -1,0 +1,271 @@
+import { Brain, Download, FileText, MessageSquare, Pencil, Trash2, Upload } from 'lucide-react'
+import { useRef, useState, type DragEvent } from 'react'
+import { Link } from 'react-router'
+import type { DocumentCategory, DocumentOut } from '../../api/client'
+import {
+  fileUrl,
+  useDeleteDocument,
+  useDocuments,
+  useUpdateDocument,
+  useUploadDocument,
+} from '../../api/documents'
+import { CATEGORIES, formatSize, memorySummary, readability } from './format'
+
+const DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
+const icon = 'rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg'
+
+/** The person's own words on a document, edited in place. */
+function NoteEditor({ doc, onDone }: { doc: DocumentOut; onDone: () => void }) {
+  const update = useUpdateDocument()
+  const [value, setValue] = useState(doc.note)
+  const save = () => {
+    if (value.trim() !== doc.note) update.mutate({ id: doc.id, note: value })
+    onDone()
+  }
+  return (
+    <input
+      autoFocus
+      maxLength={200}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') save()
+        if (e.key === 'Escape') onDone()
+      }}
+      aria-label={`Note sur ${doc.name}`}
+      placeholder="Ex. bulletin de mars, mon conjoint"
+      className="mt-1 w-full rounded-md border border-line bg-bg px-2 py-1 text-xs outline-none focus:border-accent"
+    />
+  )
+}
+
+function DocumentRow({ doc }: { doc: DocumentOut }) {
+  const remove = useDeleteDocument()
+  const update = useUpdateDocument()
+  const [editing, setEditing] = useState(false)
+  const state = readability(doc)
+  return (
+    <li className="flex flex-wrap items-center gap-3 px-4 py-3">
+      <FileText size={18} aria-hidden="true" className="shrink-0 text-muted" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{doc.name}</p>
+        <p className={`text-xs ${state.ok ? 'text-muted' : 'text-accent-fg'}`}>
+          {state.text} · {formatSize(doc.size)} · {DATE.format(new Date(doc.created_at * 1000))}
+        </p>
+        {editing ? (
+          <NoteEditor doc={doc} onDone={() => setEditing(false)} />
+        ) : (
+          doc.note && <p className="mt-0.5 truncate text-xs italic text-muted">{doc.note}</p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={doc.memory}
+          disabled={!state.ok && !doc.memory}
+          onClick={() => update.mutate({ id: doc.id, memory: !doc.memory })}
+          title="En mémoire : l’assistant le connaît dans toutes vos conversations"
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-panel-hover disabled:opacity-40 aria-checked:text-fg"
+        >
+          <span
+            aria-hidden="true"
+            className={`relative h-3.5 w-6 rounded-full transition-colors ${
+              doc.memory ? 'bg-accent-strong' : 'bg-line'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 size-2.5 rounded-full bg-white transition-all ${
+                doc.memory ? 'left-3' : 'left-0.5'
+              }`}
+            />
+          </span>
+          En mémoire<span className="sr-only"> : {doc.name}</span>
+        </button>
+        <select
+          value={doc.category}
+          onChange={(e) =>
+            update.mutate({ id: doc.id, category: e.target.value as DocumentCategory })
+          }
+          aria-label={`Catégorie de ${doc.name}`}
+          className="rounded-md border border-line bg-bg px-1.5 py-1 text-xs"
+        >
+          {CATEGORIES.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          aria-label={`Écrire une note sur ${doc.name}`}
+          className={icon}
+        >
+          <Pencil size={15} />
+        </button>
+        {state.ok && (
+          <Link
+            to={`/chat?document=${doc.id}`}
+            aria-label={`Analyser ${doc.name} avec l’assistant`}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover"
+          >
+            <MessageSquare size={14} aria-hidden="true" /> Analyser
+          </Link>
+        )}
+        <a href={fileUrl(doc.id)} download aria-label={`Télécharger ${doc.name}`} className={icon}>
+          <Download size={15} />
+        </a>
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm(`Supprimer « ${doc.name} » ?`)) remove.mutate(doc.id)
+          }}
+          aria-label={`Supprimer ${doc.name}`}
+          className={icon}
+        >
+          <Trash2 size={15} />
+        </button>
+      </div>
+    </li>
+  )
+}
+
+function useUploads(memory: boolean) {
+  const upload = useUploadDocument({ memory })
+  const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null)
+  const send = async (files: File[]) => {
+    for (const file of files) {
+      setStatus({ error: false, text: `Lecture de ${file.name}…` })
+      try {
+        const doc = await upload.mutateAsync(file)
+        setStatus({ error: false, text: `${doc.name} : ${readability(doc).text}.` })
+      } catch (e) {
+        setStatus({ error: true, text: `${file.name} : ${(e as Error).message}` })
+        return
+      }
+    }
+  }
+  return { send, status, busy: upload.isPending }
+}
+
+/** One shelf of the knowledge base; absent when empty. */
+function Shelf(props: { shelf: string; label: string; hint: string; docs: DocumentOut[] }) {
+  const { label, hint, docs } = props
+  if (!docs.length) return null
+  const id = `shelf-${props.shelf}`
+  return (
+    <section aria-labelledby={id} className="mt-6">
+      <h2 id={id} className="text-sm font-semibold">
+        {label} <span className="font-normal text-muted">· {docs.length}</span>
+        {hint && <span className="ml-2 text-xs font-normal text-muted">{hint}</span>}
+      </h2>
+      <ul
+        aria-label={label}
+        className="mt-2 divide-y divide-line rounded-xl border border-line bg-panel"
+      >
+        {docs.map((d) => (
+          <DocumentRow key={d.id} doc={d} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/**
+ * « Documents » : the person's knowledge base. Every PDF can be analysed in
+ * a chat; those kept « en mémoire » are read by the assistant in every
+ * conversation (payslips, loan offer, statements…), sorted by category.
+ */
+export function DocumentsPage() {
+  const docs = useDocuments()
+  const [memory, setMemory] = useState(true)
+  const uploads = useUploads(memory)
+  const input = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+  const drop = (e: DragEvent) => {
+    e.preventDefault()
+    setOver(false)
+    void uploads.send([...e.dataTransfer.files])
+  }
+  return (
+    <div className="mx-auto max-w-4xl px-6 py-8">
+      <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
+      <p className="mt-1 text-sm text-muted">
+        Votre base de connaissances : bulletins de salaire, offre de prêt, relevés, compromis… Les
+        documents en mémoire sont lus par l’assistant dans toutes vos conversations, pour qu’il
+        connaisse votre situation sans que vous la répétiez. Vos documents ne sont visibles que de
+        vous.
+      </p>
+      {!!docs.data?.length && (
+        <p className="mt-4 inline-flex items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-sm">
+          <Brain size={15} aria-hidden="true" className="text-accent-fg" />
+          <span>
+            <span className="font-medium">Mémoire de l’assistant</span> · {memorySummary(docs.data)}
+          </span>
+        </p>
+      )}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+        className={`mt-6 flex flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center ${
+          over ? 'border-accent bg-panel-hover' : 'border-line'
+        }`}
+      >
+        <button
+          type="button"
+          disabled={uploads.busy}
+          onClick={() => input.current?.click()}
+          className="inline-flex items-center gap-1.5 rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+        >
+          <Upload size={15} aria-hidden="true" /> Envoyer un PDF
+        </button>
+        <p className="text-xs text-muted">ou déposez-le ici · 10 Mo au plus</p>
+        <label className="mt-1 inline-flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={memory} onChange={(e) => setMemory(e.target.checked)} />
+          Garder en mémoire pour toutes les conversations
+        </label>
+        <input
+          ref={input}
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          hidden
+          aria-label="Choisir un PDF"
+          onChange={(e) => {
+            void uploads.send([...(e.target.files ?? [])])
+            e.target.value = ''
+          }}
+        />
+      </div>
+      <p
+        role={uploads.status?.error ? 'alert' : 'status'}
+        className={`mt-3 text-sm empty:hidden ${uploads.status?.error ? 'text-accent-fg' : 'text-muted'}`}
+      >
+        {uploads.status?.text}
+      </p>
+      {docs.isError && (
+        <p role="alert" className="mt-6 text-sm">
+          Les documents ne se chargent pas.
+        </p>
+      )}
+      {docs.data?.length === 0 && (
+        <p className="mt-6 text-sm text-muted">Vous n’avez encore envoyé aucun document.</p>
+      )}
+      {CATEGORIES.map((c) => (
+        <Shelf
+          key={c.key}
+          shelf={c.key}
+          label={c.label}
+          hint={c.hint}
+          docs={docs.data?.filter((d) => d.category === c.key) ?? []}
+        />
+      ))}
+    </div>
+  )
+}

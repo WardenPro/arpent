@@ -1,0 +1,275 @@
+"""The `dossier` fan-out, offline.
+
+Every source is replaced by a stub here on purpose: each one already has its
+own tests (DVF SQL in test_web, yields in test_yields, Géorisques in the
+opendata tests), and what breaks silently is the *composition* — a source that
+hangs taking the dossier down with it, a basis wired to the wrong default, a
+paid scrape happening when nobody asked for one.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from mcp_scraper import dossier, market, playbook
+
+
+class _Poi:
+    def __init__(self, d):
+        self.distance_m = d
+
+
+@pytest.fixture
+def stubs(monkeypatch):
+    """Every outside source answered instantly, and countable."""
+    calls: dict[str, int] = {}
+
+    def counted(name, fn):
+        def wrapper(*a, **kw):
+            calls[name] = calls.get(name, 0) + 1
+            return fn(*a, **kw)
+        return wrapper
+
+    async def geocode(place, country="fr"):
+        return SimpleNamespace(lat=46.31, lng=6.44, display_name="Fessy")
+
+    async def pois(kind, lat, lng, radius_m, limit=30):
+        return [_Poi(120.0), _Poi(None), _Poi(800.0)]
+
+    async def georisques(kind, **kw):
+        return {"data": [{"kind": kind, "alea": "fort"}]}
+
+    async def dpe_search(**kw):
+        return [{"etiquette_dpe": "D"}]
+
+    async def market_stats(**kw):
+        return {"commune": "Fessy", "median_price_sqm": 3_100}
+
+    monkeypatch.setattr(dossier, "geo_geocode", counted("geocode", geocode))
+    monkeypatch.setattr(dossier, "geo_pois", counted("pois", pois))
+    monkeypatch.setattr(dossier, "od_georisques", counted("risks", georisques))
+    monkeypatch.setattr(dossier, "dpe_search", counted("dpe", dpe_search))
+    monkeypatch.setattr(dossier, "dpe_aggregate", lambda rows: {"n": len(rows)})
+    monkeypatch.setattr(dossier, "ods_market_stats",
+                        counted("market_stats", market_stats))
+    monkeypatch.setattr(
+        market, "zone_prices",
+        counted("prices", lambda lat, lng, **kw: {
+            "basis": market.basis_for(kw.get("property_type")),
+            "n_sales": 12, "median": 118.0, "scope": "terrain à bâtir",
+        }),
+    )
+    monkeypatch.setattr(dossier, "_cached_listings",
+                        counted("cache", lambda *a, **kw: {"n": 2, "items": []}))
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_one_call_asks_every_free_source(stubs):
+    out = await dossier.build(place="Fessy")
+
+    assert out["location"]["commune"] == "Fessy"
+    assert set(out["sources"]) == {
+        "prices", "risks", "pois", "dpe", "market_stats", "cached_listings",
+    }
+    assert all(s["ok"] for s in out["sources"].values())
+    # One HTTP round-trip per risk family and per POI preset, no more.
+    assert stubs["risks"] == len(dossier.RISK_KINDS)
+    assert stubs["pois"] == len(dossier.POI_KINDS)
+    assert set(out["risks"]) == set(dossier.RISK_KINDS)
+    assert out["risks"]["rga"] == {"n": 1, "first": {"kind": "rga",
+                                                    "alea": "fort"}}
+    assert out["pois"]["supermarket"] == {"n": 3, "nearest_m": 120}
+    assert out["dpe"] == {"n": 1}
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_scraped_unless_asked(stubs, monkeypatch):
+    async def boom(*a, **kw):
+        raise AssertionError("the dossier must not spend a scrape by default")
+
+    monkeypatch.setattr(dossier, "_live_search", boom)
+    out = await dossier.build(place="Fessy")
+    assert "live_listings" not in out
+    assert out["cost"].startswith("0")
+
+
+@pytest.mark.asyncio
+async def test_scrape_true_is_the_only_paid_branch(stubs, monkeypatch):
+    async def live(where, property_type, kind, limit):
+        return {"n": 1, "items": [{"title": "terrain 800 m²"}]}
+
+    monkeypatch.setattr(dossier, "_live_search", live)
+    out = await dossier.build(place="Fessy", scrape=True)
+    assert out["live_listings"]["n"] == 1
+    assert "leboncoin" in out["cost"]
+
+
+@pytest.mark.asyncio
+async def test_one_source_failing_costs_only_its_own_block(stubs, monkeypatch):
+    async def broken(**kw):
+        raise RuntimeError("ADEME 502")
+
+    monkeypatch.setattr(dossier, "dpe_search", broken)
+    out = await dossier.build(place="Fessy")
+
+    assert out["sources"]["dpe"] == {"ok": False,
+                                     "error": "RuntimeError: ADEME 502"}
+    assert "dpe" not in out
+    # Everything else still shipped.
+    assert out["sources"]["prices"]["ok"] and out["prices"]["n_sales"] == 12
+    assert out["sources"]["risks"]["ok"]
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_source_does_not_hold_the_dossier(stubs, monkeypatch):
+    async def forever(**kw):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "ods_market_stats", forever)
+    out = await dossier.build(place="Fessy")
+    assert out["sources"]["market_stats"]["ok"] is False
+    assert "timeout" in out["sources"]["market_stats"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_land_is_priced_on_the_land_basis(stubs):
+    out = await dossier.build(place="Fessy", property_type="land")
+    assert out["basis"] == market.LAND
+    assert out["unit"] == "€/m² de terrain"
+    assert out["prices"]["basis"] == market.LAND
+    assert out["surface_assumed"] == dossier.DEFAULT_SURFACE[market.LAND]
+    # And the caveats that decide a land purchase come first.
+    notes = " ".join(out["read_this_first"])
+    assert "constructibilité NON vérifiée" in notes
+    assert "cadastre" in notes and "PLU" in notes
+
+
+@pytest.mark.asyncio
+async def test_a_parking_is_priced_whole(stubs):
+    out = await dossier.build(place="Fessy", property_type="parking")
+    assert out["basis"] == market.UNIT and out["unit"] == "€"
+    assert out["surface_assumed"] is None
+    assert "prix entier" in " ".join(out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_dvf_versus_asked_prices_is_always_said(stubs):
+    out = await dossier.build(place="Fessy", property_type="apartment")
+    assert any("ventes signées" in n for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_a_postal_code_goes_through_insee_not_the_geocoder(stubs, monkeypatch):
+    async def from_postal(cp):
+        return [{"code_insee": "74119", "nom_commune": "Fessy"},
+                {"code_insee": "74999", "nom_commune": "Lully"}]
+
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    monkeypatch.setattr(dossier.yields, "commune_yield",
+                        lambda **kw: {"gross_yield_pct": 5.1})
+    out = await dossier.build(place="74890")
+
+    assert out["location"]["insee"] == "74119"
+    assert out["location"]["commune"] == "Fessy"
+    assert out["location"]["also_matching"] == ["Lully"]
+    # An INSEE code is what unlocks the yield block.
+    assert out["yield"] == {"gross_yield_pct": 5.1}
+    # And the ambiguity is stated rather than resolved silently.
+    assert any("plusieurs communes" in n for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_an_unlocatable_place_says_so_instead_of_guessing(monkeypatch):
+    async def nothing(place, country="fr"):
+        return None
+
+    monkeypatch.setattr(dossier, "geo_geocode", nothing)
+    out = await dossier.build(place="Zzzz")
+    assert "could not locate" in out["error"] and out["hint"]
+
+
+@pytest.mark.asyncio
+async def test_coordinates_skip_the_geocoder_entirely(stubs):
+    out = await dossier.build(lat=46.31, lng=6.44)
+    assert "geocode" not in stubs
+    assert out["location"]["lat"] == 46.31
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_tool_is_wired_to_the_builder(stubs):
+    """The tool the model actually calls, not just the module behind it."""
+    from mcp_scraper import server
+
+    out = await server.dossier(place="Fessy", property_type="land")
+    assert out["basis"] == market.LAND and out["sources"]["prices"]["ok"]
+
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    assert "dossier" in tools and "guide" in tools
+    # The description is what routes the model, so it has to carry the two
+    # facts that decide whether it gets called at all.
+    desc = tools["dossier"].description
+    assert "Start here" in desc
+    assert "scrape=True" in desc
+
+
+@pytest.mark.asyncio
+async def test_the_guide_tool_serves_the_playbooks():
+    from mcp_scraper import server
+
+    assert (await server.guide("terrains"))["intent"] == "terrain"
+    assert sorted((await server.guide())["intents"]) == sorted(playbook.PLAYBOOKS)
+
+
+# ---------- the routing text itself ----------
+
+
+@pytest.mark.parametrize("asked, expected", [
+    ("terrain", "terrain"),
+    ("des terrains constructibles à Fessy", "terrain"),
+    ("land", "terrain"),
+    ("Parcelle", "terrain"),
+    ("maison", "logement"),
+    ("appartement 3 pièces", "logement"),
+    ("rendement locatif", "location"),
+    ("voiture d'occasion", "voiture"),
+    ("comparer deux quartiers", "zone"),
+    ("météo de mars", None),
+])
+def test_intents_resolve_the_way_a_user_types_them(asked, expected):
+    assert playbook.resolve(asked) == expected
+
+
+def test_an_unknown_intent_returns_the_index_rather_than_an_error():
+    out = playbook.guide("météo de mars")
+    assert out["unrecognised"] == "météo de mars"
+    assert sorted(out["intents"]) == sorted(playbook.PLAYBOOKS)
+    assert "dossier" in out["how_to_use"]
+
+
+def test_a_playbook_names_the_tool_it_wants_called():
+    out = playbook.guide("terrain")
+    assert out["intent"] == "terrain"
+    assert "dossier(" in out["playbook"]
+    assert 'property_type="land"' in out["playbook"]
+    assert "certificat" in out["playbook"] and "urbanisme" in out["playbook"]
+    assert "terrain" not in out["other_intents"]
+
+
+def test_the_server_instructions_carry_the_pitfalls():
+    txt = playbook.INSTRUCTIONS
+    assert '`dossier`' in txt
+    assert 'kind="car"' in txt            # the one that silently returns nothing
+    assert "property_type" in txt         # the basis pitfall
+    assert "null" in txt                  # "no score" is not "no bargain"
+    for intent in playbook.PLAYBOOKS:
+        assert intent in txt
+
+
+def test_every_playbook_is_reachable_from_the_instructions():
+    for intent, text in playbook.PLAYBOOKS.items():
+        assert playbook.resolve(intent) == intent
+        assert text.startswith("# ")

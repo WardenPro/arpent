@@ -1,0 +1,235 @@
+"""Build a DuckDB database of DVF (Demandes Valeurs Foncières) from
+Etalab's official geo-dvf yearly archives.
+
+Downloads `full.csv.gz` for the requested years and ingests them into
+a single `dvf` table indexed for fast lookups by postal code, INSEE
+code, type_local, and year.
+
+Re-running with the same year refreshes that year (Etalab updates the
+current year's file monthly).
+
+Env vars:
+    DVF_YEARS      comma-separated years, or "auto" (default) to ingest
+                   every year Etalab currently publishes
+    DVF_DB_PATH    output DB path (default: /data/dvf.duckdb)
+    DVF_KEEP_CSV   "1" to keep downloaded .csv.gz (default: "0")
+"""
+from __future__ import annotations
+
+import datetime
+import os
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import duckdb
+
+BASE = "https://files.data.gouv.fr/geo-dvf/latest/csv"
+# DVF is a rolling window: Etalab keeps ~5 years online and drops the
+# oldest one each spring. Hardcoding years silently under-builds the DB the
+# moment the window moves, so probe instead — that is how the shipped DB
+# ended up holding a single year.
+DEFAULT_YEARS = "auto"
+PROBE_BACK_YEARS = 8
+
+
+def discover_years() -> list[int]:
+    """Years currently published upstream, oldest first (HEAD probes)."""
+    current = datetime.date.today().year
+    found: list[int] = []
+    for year in range(current - PROBE_BACK_YEARS, current + 1):
+        req = urllib.request.Request(f"{BASE}/{year}/full.csv.gz", method="HEAD")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                if r.status == 200:
+                    found.append(year)
+        except Exception:
+            continue
+    return found
+
+
+def _download(year: int, dest: Path) -> bool:
+    url = f"{BASE}/{year}/full.csv.gz"
+    print(f"[dvf] download {url}", flush=True)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            if r.status != 200:
+                print(f"[dvf] {year}: HTTP {r.status}, skip", flush=True)
+                return False
+            dest.write_bytes(r.read())
+        print(f"[dvf] {year}: saved {dest.stat().st_size/1e6:.1f} MB", flush=True)
+        return True
+    except Exception as e:
+        print(f"[dvf] {year}: download failed: {e}", flush=True)
+        return False
+
+
+def _ingest(con: duckdb.DuckDBPyConnection, year: int, csv_gz: Path) -> int:
+    # Drop existing rows for this year (idempotent refresh)
+    con.execute("DELETE FROM dvf WHERE year = ?", [year])
+    # geo-dvf full.csv has a stable header; let DuckDB infer types.
+    con.execute(
+        f"""
+        INSERT INTO dvf
+        SELECT
+            CAST(date_mutation AS DATE)             AS date_mutation,
+            CAST(strftime(CAST(date_mutation AS DATE), '%Y') AS INTEGER) AS year,
+            nature_mutation,
+            CAST(valeur_fonciere AS DOUBLE)         AS valeur_fonciere,
+            adresse_numero,
+            adresse_suffixe,
+            adresse_nom_voie,
+            adresse_code_voie,
+            code_postal,
+            code_commune,
+            nom_commune,
+            code_departement,
+            type_local,
+            CAST(surface_reelle_bati AS DOUBLE)     AS surface_reelle_bati,
+            CAST(nombre_pieces_principales AS INTEGER) AS nombre_pieces_principales,
+            CAST(surface_terrain AS DOUBLE)         AS surface_terrain,
+            CAST(longitude AS DOUBLE)               AS longitude,
+            CAST(latitude  AS DOUBLE)               AS latitude,
+            CASE
+                WHEN surface_reelle_bati IS NULL OR surface_reelle_bati < 5 THEN NULL
+                ELSE CAST(valeur_fonciere AS DOUBLE) / CAST(surface_reelle_bati AS DOUBLE)
+            END                                     AS price_per_sqm
+        FROM read_csv_auto('{csv_gz}', compression='gzip',
+                           header=True, sample_size=-1,
+                           types={{'code_postal': 'VARCHAR',
+                                   'code_commune': 'VARCHAR',
+                                   'code_departement': 'VARCHAR'}})
+        """
+    )
+    return con.execute("SELECT count(*) FROM dvf WHERE year = ?", [year]).fetchone()[0]
+
+
+def _init_schema(con: duckdb.DuckDBPyConnection) -> None:
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dvf (
+            date_mutation               DATE,
+            year                        INTEGER,
+            nature_mutation             VARCHAR,
+            valeur_fonciere             DOUBLE,
+            adresse_numero              VARCHAR,
+            adresse_suffixe             VARCHAR,
+            adresse_nom_voie            VARCHAR,
+            adresse_code_voie           VARCHAR,
+            code_postal                 VARCHAR,
+            code_commune                VARCHAR,
+            nom_commune                 VARCHAR,
+            code_departement            VARCHAR,
+            type_local                  VARCHAR,
+            surface_reelle_bati         DOUBLE,
+            nombre_pieces_principales   INTEGER,
+            surface_terrain             DOUBLE,
+            longitude                   DOUBLE,
+            latitude                    DOUBLE,
+            price_per_sqm               DOUBLE
+        );
+        """
+    )
+    for col in ("code_postal", "code_commune", "year", "type_local"):
+        con.execute(f"CREATE INDEX IF NOT EXISTS idx_dvf_{col} ON dvf({col});")
+
+
+def main() -> int:
+    raw_years = os.getenv("DVF_YEARS", DEFAULT_YEARS).strip()
+    if raw_years.lower() == "auto":
+        years = discover_years()
+        if not years:
+            print("[dvf] no year available upstream — aborting", flush=True)
+            return 1
+        print(f"[dvf] discovered years: {years}", flush=True)
+    else:
+        years = [int(y) for y in raw_years.split(",") if y.strip()]
+    db_path = Path(os.getenv("DVF_DB_PATH", "/data/dvf.duckdb"))
+    keep_csv = os.getenv("DVF_KEEP_CSV", "0") == "1"
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    tmpdir = Path("/tmp/dvf")
+    tmpdir.mkdir(parents=True, exist_ok=True)
+
+    print(f"[dvf] target DB: {db_path}", flush=True)
+    print(f"[dvf] years: {years}", flush=True)
+
+    con = duckdb.connect(str(db_path))
+    _init_schema(con)
+
+    total = 0
+    for y in years:
+        csv_gz = tmpdir / f"dvf-{y}.csv.gz"
+        if not csv_gz.exists() and not _download(y, csv_gz):
+            continue
+        t0 = time.time()
+        n = _ingest(con, y, csv_gz)
+        dt = time.time() - t0
+        total += n
+        print(f"[dvf] {y}: ingested {n:,} rows in {dt:.1f}s", flush=True)
+        if not keep_csv:
+            try:
+                csv_gz.unlink()
+            except OSError:
+                pass
+
+    con.execute("ANALYZE")
+    size = db_path.stat().st_size / 1e6
+    print(f"[dvf] ingested this run: {total:,} rows", flush=True)
+
+    # Report what the DB actually holds, not just what this run added — a
+    # failed download used to be a one-line warning scrolled off the top,
+    # leaving a DB that looked fine and silently covered one year.
+    covered = con.execute(
+        "SELECT year, count(*) FROM dvf GROUP BY year ORDER BY year"
+    ).fetchall()
+    for y, n in covered:
+        print(f"[dvf]   {y}: {n:,} rows", flush=True)
+    missing = sorted(set(years) - {y for y, _ in covered})
+    if missing:
+        print(f"[dvf] WARNING — requested but absent: {missing}", flush=True)
+    db_total = con.execute("SELECT count(*) FROM dvf").fetchone()[0]
+    con.close()
+
+    # The map reads `dvf_h3`, not `dvf`. Rebuilding the sales without the grid
+    # would leave the two out of sync with nothing saying so, so it is part of
+    # the build rather than a step to remember.
+    if os.getenv("DVF_SKIP_H3", "0") != "1":
+        _build_h3(db_path)
+
+    print(
+        f"[dvf] DONE — DB total: {db_total:,} rows over {len(covered)} year(s), "
+        f"{size:.1f} MB",
+        flush=True,
+    )
+    return 1 if missing else 0
+
+
+def _build_h3(db_path: Path) -> None:
+    """Aggregate the sales onto the H3 grid (build_h3.py, same directory).
+
+    Imported by path rather than as a module: this directory is a Docker build
+    context, not an installed package. A failure here is reported but does not
+    fail the DVF build — the sales table is the valuable part, and the grid can
+    be rebuilt on its own.
+    """
+    import importlib.util
+
+    script = Path(__file__).resolve().parent / "build_h3.py"
+    if not script.exists():
+        print(f"[dvf] {script.name} missing — skipping the H3 grid", flush=True)
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("build_h3", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        print("[dvf] building the H3 grid", flush=True)
+        module.build(db_path)
+    except Exception as e:
+        print(f"[dvf] H3 grid failed ({type(e).__name__}: {e}) — run "
+              f"`python {script} {db_path}` once the cause is fixed", flush=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

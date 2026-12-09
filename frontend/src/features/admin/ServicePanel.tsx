@@ -1,0 +1,109 @@
+import { CircleAlert, CircleCheck } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useServiceStatus, useTestProvider } from '../../api/admin'
+import type { ServiceStatus } from '../../api/client'
+
+const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' })
+const DATABASES: Record<string, string> = {
+  listings_db: 'Annonces (listings.db)',
+  dvf_db: 'Ventes DVF',
+  frontend: 'Site compilé',
+}
+
+function State({ ok, children }: { ok: boolean; children: ReactNode }) {
+  const Icon = ok ? CircleCheck : CircleAlert
+  return (
+    <li className="flex items-center gap-2 text-sm">
+      <Icon size={15} aria-hidden="true" className={ok ? 'text-success-fg' : 'text-accent-fg'} />
+      <span>{children}</span>
+      <span className="sr-only">{ok ? ' : en service' : ' : en panne'}</span>
+    </li>
+  )
+}
+
+/** « Tester » sends one tiny real request to that model; the result shows inline. */
+function ModelTest({ model }: { model: string }) {
+  const test = useTestProvider()
+  const result = test.data
+  return (
+    <li className="flex flex-wrap items-center gap-2 text-sm">
+      <code className="text-xs">{model}</code>
+      <button
+        type="button"
+        onClick={() => test.mutate(model)}
+        disabled={test.isPending}
+        className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-panel-hover disabled:opacity-50"
+      >
+        {test.isPending ? 'Test…' : 'Tester la connexion'}
+      </button>
+      {result && (
+        <span role="status" className={result.ok ? 'text-success-fg' : 'text-accent-fg'}>
+          {result.ok ? `répond (${result.duration_ms} ms)` : `échec : ${result.error ?? '?'}`}
+        </span>
+      )}
+    </li>
+  )
+}
+
+function Providers({ status }: { status: ServiceStatus }) {
+  return (
+    <div>
+      <h3 className="text-xs font-medium text-muted">Fournisseurs d’IA</h3>
+      {status.providers.length === 0 && (
+        <p className="mt-1 text-sm">Aucun fournisseur configuré.</p>
+      )}
+      <ul className="mt-2 space-y-1">
+        {status.providers.flatMap((p) => p.models.map((m) => <ModelTest key={m} model={m} />))}
+      </ul>
+      {status.problems.length > 0 && (
+        <ul aria-label="Problèmes de configuration" className="mt-2 space-y-1">
+          {status.problems.map((p) => (
+            <State key={p} ok={false}>
+              {p}
+            </State>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Providers, MCP server, databases and BrightData spend, as of page load. */
+export function ServicePanel() {
+  const status = useServiceStatus()
+  const s = status.data
+  return (
+    <section aria-labelledby="admin-status" className="mt-8">
+      <h2 id="admin-status" className="text-sm font-semibold text-muted">
+        État du service
+      </h2>
+      {status.isPending && <p className="mt-2 text-sm text-muted">Vérification…</p>}
+      {status.isError && (
+        <p role="alert" className="mt-2 text-sm">
+          L’état ne se charge pas.
+        </p>
+      )}
+      {s && (
+        <div className="mt-3 grid gap-5 rounded-xl border border-line bg-panel p-4 md:grid-cols-2">
+          <Providers status={s} />
+          <div className="space-y-4">
+            <ul className="space-y-1">
+              <State ok={s.mcp.ok}>
+                Serveur MCP {s.mcp.ok ? `(${s.mcp.tools} outils)` : 'injoignable'}
+              </State>
+              {Object.entries(s.databases).map(([key, ok]) => (
+                <State key={key} ok={ok}>
+                  {DATABASES[key] ?? key}
+                </State>
+              ))}
+            </ul>
+            <p className="text-sm">
+              BrightData aujourd’hui : {USD.format(s.brightdata_today_usd)}
+              {s.brightdata_max_usd != null && ` sur ${USD.format(s.brightdata_max_usd)}`}
+            </p>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

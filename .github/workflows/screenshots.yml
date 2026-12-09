@@ -1,0 +1,47 @@
+# The README's pictures (docs/images/), taken on the demo world by
+# frontend/e2e/screenshots/readme.spec.ts. Run by hand after a visible change:
+# download the `screenshots` artifact and commit its files. On the runner the
+# basemap tiles load, which they do not from every development box.
+name: README screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: README screenshots
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install the API
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - name: Browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Screenshots
+        working-directory: frontend
+        env:
+          LBC_E2E_PYTHON: python
+        run: npm run screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: docs/images
+          retention-days: 14

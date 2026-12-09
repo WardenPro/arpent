@@ -1,0 +1,296 @@
+"""Tables of the app database. Times are epoch seconds (ints), as in listings.db."""
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Optional
+
+from sqlalchemy import (
+    Boolean,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    # Stored lower-cased: « Alice@x.fr » and « alice@x.fr » are one account.
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    name: Mapped[str] = mapped_column(String(80))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    # Monthly assistant quota (lot 10); None = the site's default
+    # (LBC_QUOTA_USD / LBC_QUOTA_TOKENS), 0 = no limit on that measure.
+    quota_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    quota_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class UserSession(Base):
+    """A login. The cookie holds a random token; only its SHA-256 is stored,
+    so a leaked database does not hand out live sessions."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    last_seen_at: Mapped[int] = mapped_column(Integer, default=now)
+    expires_at: Mapped[int] = mapped_column(Integer)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+
+
+class Invite(Base):
+    """A single-use registration link. Stored hashed, like sessions."""
+
+    __tablename__ = "invites"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[Optional[str]] = mapped_column(String(254), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    expires_at: Mapped[int] = mapped_column(Integer)
+    used_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    used_by: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
+class PasswordReset(Base):
+    """A single-use link an admin hands to someone locked out of their
+    account (no SMTP needed). Stored hashed, like sessions and invites."""
+
+    __tablename__ = "password_resets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_by: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    expires_at: Mapped[int] = mapped_column(Integer)
+    used_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    listing_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # What the sidebar draws (« vignette, prix, titre ») without a lookup per row.
+    snapshot: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class RecentView(Base):
+    __tablename__ = "recent_views"
+    __table_args__ = (Index("ix_recent_views_user_time", "user_id", "viewed_at"),)
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    listing_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    snapshot: Mapped[str] = mapped_column(Text)
+    viewed_at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class SavedSearch(Base):
+    __tablename__ = "saved_searches"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    # The explorer's URL query (`city=La+Ciotat&q=vue+mer`): exactly what to
+    # reopen, and what the alert worker (Lot 9) will run.
+    query: Mapped[str] = mapped_column(String(2000))
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    # Alerts (lot 9): what the worker watches for, and up to when it looked.
+    alert_new: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    alert_price_drop: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    alert_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    checked_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class AuditLog(Base):
+    """Who did what, when (T14). Append-only from the application's side."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_log_at", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[int] = mapped_column(Integer, default=now)
+    user_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class Agent(Base):
+    """A specialised assistant: its own instructions, tools and default model.
+
+    `owner_id` NULL = provided with the site (seeded from `assistant/agents.py`,
+    read-only, visible to everyone); otherwise a person's own agent.
+    """
+
+    __tablename__ = "agents"
+    __table_args__ = (Index("ix_agents_owner", "owner_id"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    owner_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    # Stable key of a provided agent, so a reseed updates it rather than duplicating it.
+    slug: Mapped[Optional[str]] = mapped_column(String(40), unique=True, nullable=True)
+    name: Mapped[str] = mapped_column(String(80))
+    initials: Mapped[str] = mapped_column(String(3))
+    color: Mapped[str] = mapped_column(String(7))
+    description: Mapped[str] = mapped_column(String(300), default="")
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    # JSON list of MCP tool names; NULL = every tool the site allows.
+    tools: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=100)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    updated_at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class Chat(Base):
+    """A conversation with the assistant."""
+
+    __tablename__ = "chats"
+    __table_args__ = (Index("ix_chats_user_updated", "user_id", "updated_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(120), default="Nouvelle conversation")
+    model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    # The agent the chat was started with; the chat survives the agent's deletion.
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL", name="fk_chats_agent_id_agents"), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    updated_at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class ChatMessage(Base):
+    """One message as the model sees it (user, assistant, tool result), plus
+    what the page needs to redraw it: tool chips and listing cards (`meta`)."""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_messages_chat", "chat_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[str] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(12))
+    content: Mapped[str] = mapped_column(Text, default="")
+    tool_calls: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON list
+    tool_call_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    meta: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON: tools, blocks
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class ToolCallLog(Base):
+    """Every tool the assistant ran, for whom, how it went (T14)."""
+
+    __tablename__ = "tool_calls"
+    __table_args__ = (Index("ix_tool_calls_user_at", "user_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(32))
+    chat_id: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(80))
+    arguments: Mapped[str] = mapped_column(Text)
+    ok: Mapped[bool] = mapped_column(Boolean)
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class Usage(Base):
+    """Tokens per model call — the « Votre mois » gauge and quota (lot 10)."""
+
+    __tablename__ = "usage"
+    __table_args__ = (Index("ix_usage_user_at", "user_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(32))
+    chat_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    model: Mapped[str] = mapped_column(String(120))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class Document(Base):
+    """A PDF a person sent (lot 8). The file lives on disk outside the web
+    root (`documents/store.py`); its extracted text lives here, because that
+    is what the assistant reads."""
+
+    __tablename__ = "documents"
+    __table_args__ = (Index("ix_documents_user_created", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    text: Mapped[str] = mapped_column(Text, default="")
+    truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Why there is no text (password, unreadable, too heavy); NULL = read fine.
+    error: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    # The knowledge base (lot 16): a document « en mémoire » is offered to the
+    # assistant in every conversation, not only the ones it was joined to.
+    memory: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # One of documents.categories.CATEGORIES; guessed at upload, the person can change it.
+    category: Mapped[str] = mapped_column(String(20), default="autre", server_default="autre")
+    # What the person says it is (« bulletin de mars, Julie »): read by the assistant.
+    note: Mapped[str] = mapped_column(String(200), default="", server_default="")
+
+
+class Notification(Base):
+    """« Nouvelle annonce » or « Baisse de prix » for a saved search (lot 9).
+
+    One row per person and event: `(user_id, kind, listing_id, event_at)` is
+    unique, so a worker run that is repeated, or two searches that match the
+    same ad, never notify twice. `event_at` is when the ad was first seen, or
+    when its new price was.
+    """
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "listing_id", "event_at", name="uq_notifications_event"),
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    search_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("saved_searches.id", ondelete="SET NULL", name="fk_notifications_search"),
+        nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))  # new_listing | price_drop
+    listing_id: Mapped[str] = mapped_column(String(64))
+    event_at: Mapped[int] = mapped_column(Integer)
+    # A snapshot, like favourites: readable after the ad is gone.
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    search_name: Mapped[str] = mapped_column(String(120), default="")
+    emailed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    read_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

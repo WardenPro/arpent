@@ -1,0 +1,22 @@
+# TLS by Let's Encrypt for LBC_DOMAIN (a local CA for "localhost").
+{$LBC_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Here and not in the app: `lbc-api` also runs over plain http in
+	# development, where HSTS would pin the browser to a TLS port that is
+	# not there. The microphone stays allowed for the search dictation.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+		-Server
+	}
+
+	# Prometheus scrapes the API on the compose network; never from outside.
+	@metrics path /metrics
+	respond @metrics 404
+
+	reverse_proxy api:8003 {
+		# The chat streams its answer (SSE): pass every chunk on at once.
+		flush_interval -1
+	}
+}

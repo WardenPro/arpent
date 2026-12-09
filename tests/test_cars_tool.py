@@ -1,0 +1,253 @@
+"""`detect_underpriced_cars` end to end, with a fake marketplace and a fake quote.
+
+No network and no browser: a stub adapter stands in for leboncoin and another
+for lacentrale, so the wiring this covers is the part that breaks silently —
+which reference was used, and what the external quote is allowed to do to a
+score once it disagrees with the cohort.
+"""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from mcp_scraper import scoring, store
+from mcp_scraper.adapters.base import registry
+from mcp_scraper.schemas import Listing, Money, SearchResult
+
+# The market the fake fleet is drawn from.
+BASE, BASE_YEAR, PER_YEAR, PER_100K = 12_000.0, 2018, 0.09, 0.25
+
+
+def _price(year: int, km: int, wobble: float = 0.0) -> float:
+    return BASE * math.exp(PER_YEAR * (year - BASE_YEAR)
+                           - PER_100K * (km / 100_000) + wobble)
+
+
+def _fleet(n: int = 40) -> list[dict]:
+    """A cohort with a real depreciation curve, plus one genuine bargain."""
+    rows = []
+    for i in range(n):
+        year = 2014 + i % 8
+        km = 20_000 + (i % 19) * 12_000
+        rows.append({
+            "id": f"lbc-{i}", "year": year, "mileage_km": km,
+            "price": round(_price(year, km, (i % 5 - 2) * 0.03)),
+            "fuel": "Essence", "gearbox": "Manuelle",
+        })
+    # 30 % under the curve, at a mileage the cohort covers well.
+    rows.append({"id": "deal", "year": 2018, "mileage_km": 60_000,
+                 "price": round(_price(2018, 60_000) * 0.70),
+                 "fuel": "Essence", "gearbox": "Manuelle"})
+    return rows
+
+
+class FakeLbc:
+    """Stands in for the leboncoin adapter: returns the fleet as listings."""
+    id = "leboncoin"
+    description = "fake"
+    domains = ("example.test",)
+
+    async def search(self, query=None, filters=None, page=1, limit=20,
+                     backend="auto") -> SearchResult:
+        listings = [
+            Listing(
+                site=self.id, id=r["id"], url=f"https://example.test/{r['id']}",
+                title=f"Peugeot 208 {r['year']}",
+                price=Money(amount=float(r["price"]), currency="EUR"),
+                attributes={
+                    "Année-modèle": str(r["year"]),
+                    "Kilométrage": f"{r['mileage_km']} km",
+                    "Énergie": r["fuel"],
+                    "Boîte de vitesse": r["gearbox"],
+                    "Marque": "Peugeot",
+                    "Modèle": "208",
+                },
+            )
+            for r in _fleet()
+        ]
+        return SearchResult(site=self.id, query={}, total=len(listings),
+                            page=page, listings=listings)
+
+    async def get_detail(self, url: str, backend: str = "auto") -> Listing:
+        raise NotImplementedError
+
+
+class FakeQuote:
+    """Stands in for lacentrale. `price` is whatever the test wants the
+    external reference to say."""
+    def __init__(self, price):
+        self.price = price
+        self.calls = 0
+
+    async def reference_price(self, **kwargs):
+        self.calls += 1
+        if self.price is None:
+            return None
+        return {"price": self.price, "source": "lacentrale", "sample_size": 12}
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    """A fake marketplace, an empty cache, and no response caching."""
+    from mcp_scraper import server
+
+    # Put the real leboncoin adapter back afterwards: popping the id would
+    # unregister it for every test that runs after this module.
+    previous = registry._by_id.get("leboncoin")
+    registry.register(FakeLbc())
+    monkeypatch.setattr(store, "_DEFAULT_PATH", tmp_path / "listings.db")
+    # The cohort pool comes from the DB in production; here the tool falls back
+    # to its self-cohort, which is what an empty cache does in the field too.
+    monkeypatch.setattr(server, "_cache", _NoCache())
+    yield server
+    if previous is not None:
+        registry._by_id["leboncoin"] = previous
+    else:
+        registry._by_id.pop("leboncoin", None)
+
+
+class _NoCache:
+    async def get_or_set(self, key, fn):
+        return await fn()
+
+
+def _quote(monkeypatch, price):
+    q = FakeQuote(price)
+    import mcp_scraper.adapters.lacentrale as lc
+    monkeypatch.setattr(lc, "LaCentraleAdapter", lambda: q)
+    return q
+
+
+async def _cohort_reference(server, monkeypatch) -> float:
+    """What the tool compares the external quote against: the cohort's own
+    reference at its median year and mileage.
+
+    Read from a throwaway enriched call rather than recomputed here — the point
+    of these tests is the wiring, and a reference derived twice would test the
+    derivation instead.
+    """
+    _quote(monkeypatch, price=1_000_000)             # absurd on purpose
+    out = await server.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=1, enrich=True,
+    )
+    return float(out["anchor"]["cohort_reference"])
+
+
+@pytest.mark.asyncio
+async def test_the_pool_is_priced_by_the_fitted_model(world):
+    out = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=20,
+    )
+    assert out["reference_model"] == "hedonic"
+    pm = out["price_model"]
+    assert abs(pm["depreciation_per_year_pct"] - (1 - math.exp(-PER_YEAR)) * 100) < 2.5
+    assert abs(pm["depreciation_per_100k_km_pct"]
+               - (1 - math.exp(-PER_100K)) * 100) < 3.5
+    top = out["results"][0]
+    assert top["reference_model"] == "hedonic"
+    assert top["expected_price"] and top["expected_range"]
+    assert out["anchor"] == {"used": False}          # enrich was not asked for
+
+
+@pytest.mark.asyncio
+async def test_the_bargain_comes_out_on_top(world):
+    out = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5,
+    )
+    best = out["results"][0]
+    assert best["title"].startswith("Peugeot 208")
+    assert best["decote_pct"] > 25 and best["robust_z"] > 3
+
+
+@pytest.mark.asyncio
+async def test_an_inflated_cohort_costs_confidence_not_price(world, monkeypatch):
+    """The whole point of the anchor: a cohort that asks 25 % over the going
+    rate learns its own inflated level, and nothing inside it can tell."""
+    plain = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5,
+    )
+    reference = await _cohort_reference(world, monkeypatch)
+    quote = _quote(monkeypatch, price=round(reference / 1.25))
+    anchored = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5, enrich=True,
+    )
+
+    a = anchored["anchor"]
+    assert a["used"] and a["source"] == "lacentrale"
+    assert a["bias_pct"] > 15                        # the cohort asks more
+    assert 0.5 <= a["confidence_factor"] < 1.0
+    assert "au-dessus" in a["note"]
+
+    before, after = plain["results"][0], anchored["results"][0]
+    # The expected price is untouched: one scraped figure does not move a price.
+    assert after["expected_price"] == before["expected_price"]
+    assert after["decote_pct"] == before["decote_pct"]
+    # The confidence in it is not.
+    assert after["confidence_raw"] < before["confidence_raw"]
+    assert after["score"] < before["score"]
+    assert after["confidence"] == scoring.confidence_label(after["confidence_raw"])
+    # And the per-listing quote still ships, as it did before.
+    assert after["lacentrale_ref"] and "lacentrale_decote_pct" in after
+    assert quote.calls >= 2                          # cohort + per result
+    assert "_weights" not in after                   # internals stay internal
+
+
+@pytest.mark.asyncio
+async def test_a_cohort_that_agrees_with_the_quote_is_left_alone(world, monkeypatch):
+    plain = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5,
+    )
+    reference = await _cohort_reference(world, monkeypatch)
+    _quote(monkeypatch, price=round(reference))
+    anchored = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5, enrich=True,
+    )
+    assert anchored["anchor"]["bias_pct"] == 0.0
+    assert anchored["anchor"]["confidence_factor"] == 1.0
+    assert anchored["results"][0]["score"] == plain["results"][0]["score"]
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_quote_leaves_the_ranking_intact(world, monkeypatch):
+    plain = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5,
+    )
+    _quote(monkeypatch, price=None)                  # lacentrale + argus both fail
+    anchored = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5, enrich=True,
+    )
+    assert anchored["anchor"] == {"used": False}
+    assert anchored["results"][0]["score"] == plain["results"][0]["score"]
+
+
+@pytest.mark.asyncio
+async def test_one_unreachable_row_quote_does_not_cost_the_cohort_cross_check(
+    world, monkeypatch,
+):
+    """The cohort-level anchor is the half worth having — it is the only thing
+    that can see the cohort's own price *level*. A single row quote timing out
+    used to take it, and every other row's quote, down with it."""
+    reference = await _cohort_reference(world, monkeypatch)
+
+    class FlakyQuote(FakeQuote):
+        async def reference_price(self, **kwargs):
+            self.calls += 1
+            if self.calls == 2:                  # the first per-row lookup
+                raise TimeoutError("lacentrale did not answer")
+            return {"price": round(reference / 1.25), "source": "lacentrale",
+                    "sample_size": 12}
+
+    q = FlakyQuote(None)
+    import mcp_scraper.adapters.lacentrale as lc
+    monkeypatch.setattr(lc, "LaCentraleAdapter", lambda: q)
+
+    out = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=0.0, limit=5, enrich=True,
+    )
+    a = out["anchor"]
+    assert a["used"] and a["bias_pct"] > 15      # the cross-check survived
+    assert a["row_quotes_failed"] == 1           # and says what it lost
+    # The rows that did get a quote still carry it.
+    assert any("lacentrale_ref" in r for r in out["results"])
+    assert all("enrich_error" not in r for r in out["results"])

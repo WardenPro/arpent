@@ -1,0 +1,810 @@
+"""Reads behind the map: H3 cells of DVF sales, cached listings, one dossier.
+
+Everything here is read-only and offline. The map must never trigger a scrape
+— BrightData credits are metered per request (see budget.py), and a user
+panning a map would burn them in seconds.
+
+The connection lives in `mcp_scraper.duck`, which holds both datasets at once
+(DVF plus the listings SQLite `ATTACH`ed) — this module is the map's set of
+questions, not its plumbing.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import statistics
+import time
+from typing import Any, Optional
+
+from .. import market, yields
+from ..duck import query
+from .ranking import (  # Re-export for existing callers; map ranking now has one home.
+    CAR_COHORT_K as CAR_COHORT_K,
+    CAR_COHORT_MIN as CAR_COHORT_MIN,
+    _car_distance as _car_distance,
+    car_pool as car_pool,
+    comparable_cars as comparable_cars,
+    score_batch as score_batch,
+    score_cars_batch as score_cars_batch,
+    score_one as score_one,
+    score_one_car as score_one_car,
+    score_rows as score_rows,
+)
+
+log = logging.getLogger(__name__)
+
+# Zoom → H3 resolution. Each step keeps roughly the same number of cells on
+# screen; H3 nests 1:7, so a coarse cell is exactly the union of its children
+# and the median it shows means the same thing at every level.
+#
+#   res 5  9.9 km  region        res 8  531 m  neighbourhood
+#   res 6  3.7 km  agglomeration res 9  201 m  street block
+#   res 7  1.4 km  town          res 10  76 m  building cluster
+ZOOM_RES = ((8, 5), (10, 6), (12, 7), (14, 8), (16, 9))
+MAX_RES = 10
+
+# Never send more than this many cells in one response — a whole-country view
+# at res 10 would be 632k polygons.
+CELL_LIMIT = 4000
+LISTING_LIMIT = 3000
+
+# Metric name → column in dvf_h3. A whitelist, because the value arrives in a
+# query string and is interpolated into SQL (DuckDB has no parameter slot for
+# an identifier).
+CELL_METRICS = {
+    "median_ppsqm": "median_ppsqm",
+    "n": "n",
+    "median_price": "median_price",
+    "median_surface": "median_surface",
+    "last_year": "last_year",
+    "median_ppsqm_maison": "median_ppsqm_maison",
+    "median_ppsqm_appart": "median_ppsqm_appart",
+}
+
+_CELL_COLUMNS = """
+    cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
+    lat, lng, n, median_ppsqm, p25_ppsqm, p75_ppsqm, median_price,
+    median_surface, n_maison, n_appart, median_ppsqm_maison,
+    median_ppsqm_appart, last_year, commune, code_commune
+"""
+
+_LISTING_COLUMNS = """
+    id, site, kind, title, url, price, surface, rooms, bedrooms,
+    property_type, dpe, ges, seller_kind, city, zipcode, insee_code,
+    brand, model, year, mileage_km, fuel, gearbox, vehicle_type,
+    lat, lng, description, first_seen_at, last_seen_at
+"""
+
+
+def res_for_zoom(zoom: float) -> int:
+    """H3 resolution to draw at this zoom level."""
+    for max_zoom, res in ZOOM_RES:
+        if zoom < max_zoom:
+            return res
+    return MAX_RES
+
+
+def _polygon(wkt: str) -> list[list[float]]:
+    """WKT ring → GeoJSON ring. h3 emits `POLYGON ((lng lat, ...))`, which is
+    already GeoJSON's axis order, so this is a split rather than a transform."""
+    body = wkt[wkt.index("((") + 2: wkt.index("))")]
+    return [[float(x) for x in pair.split()] for pair in body.split(",")]
+
+
+def quantile_breaks(values: list[float], classes: int = 6) -> list[float]:
+    """Class boundaries at equal counts.
+
+    Quantiles, not equal intervals: French €/m² is heavily right-skewed
+    (a handful of Paris cells would otherwise own five of six classes and
+    the whole countryside would render as one flat colour).
+    """
+    xs = sorted(v for v in values if v is not None)
+    if len(xs) < classes:
+        return xs[1:] if len(xs) > 1 else []
+    qs = statistics.quantiles(xs, n=classes, method="inclusive")
+    # Collapse duplicate cut points (a metric with few distinct values).
+    return sorted({round(q, 2) for q in qs})
+
+
+# Enough rows to disambiguate two towns of the same name without turning the
+# search box into a directory listing.
+COMMUNE_LIMIT = 8
+
+
+def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
+    """Communes whose name matches `q`, busiest first, with a box to fly to.
+
+    Searched against the DVF grid rather than the listings table on purpose:
+    the grid covers every commune in France that has recorded a sale, so the
+    box still works outside the departments we have scraped — and it is the
+    same data the mesh draws, so a hit always lands on something visible.
+
+    res 8 is the compromise. Coarser and a cell straddles several communes, so
+    the centroid drifts out of town; finer and this groups half a million rows
+    to answer a keystroke.
+    """
+    q = (q or "").strip()
+    # One letter matches thousands of communes and none of them usefully.
+    if len(q) < 2:
+        return []
+    return query(
+        """SELECT any_value(commune) AS commune, code_commune,
+                  sum(n)::BIGINT AS sales,
+                  sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng,
+                  min(lat) AS south, max(lat) AS north,
+                  min(lng) AS west, max(lng) AS east
+           FROM dvf_h3
+           -- Accent-insensitive both ways: nobody types "Megève" with the
+           -- grave, and without this that search returns nothing at all while
+           -- the town sits right there in the data.
+           WHERE res = 8 AND strip_accents(commune) ILIKE strip_accents(?)
+           GROUP BY code_commune
+           -- Volume decides, with a bonus for a name that *starts* with what
+           -- was typed. Sorting on the prefix first instead lets a hamlet win
+           -- outright: "genev" then opens with Genevrières and its 3 sales,
+           -- ahead of Saint-Julien-en-Genevois and its 418. A multiplier keeps
+           -- the prefix meaningful without making it decisive.
+           ORDER BY sales * CASE WHEN strip_accents(any_value(commune))
+                                      ILIKE strip_accents(?) THEN 5
+                                 ELSE 1 END DESC
+           LIMIT ?""",
+        (f"%{q}%", f"{q}%", limit),
+    )
+
+
+def cells(
+    bbox: tuple[float, float, float, float],
+    res: int,
+    metric: str = "median_ppsqm",
+) -> dict:
+    """H3 cells of DVF sales inside `bbox`, as a GeoJSON FeatureCollection."""
+    col = CELL_METRICS.get(metric, "median_ppsqm")
+    w, s, e, n = bbox
+    rows = query(
+        f"""SELECT {_CELL_COLUMNS} FROM dvf_h3
+            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+            ORDER BY n DESC LIMIT {CELL_LIMIT}""",
+        (res, s, n, w, e),
+    )
+    return _collection(rows, res, metric, col, source="dvf")
+
+
+def _collection(
+    rows: list[dict], res: int, metric: str, col: str, *, source: str,
+) -> dict:
+    """Aggregate rows → the FeatureCollection the map draws.
+
+    `value` is the metric the client colours and labels by, copied out of the
+    named column so the browser never has to know which one was asked for.
+    """
+    features = []
+    for r in rows:
+        wkt = r.pop("wkt")
+        r["value"] = r.get(col)
+        features.append({
+            "type": "Feature",
+            "id": r["cell"],
+            "geometry": {"type": "Polygon", "coordinates": [_polygon(wkt)]},
+            "properties": r,
+        })
+    return {
+        "type": "FeatureCollection",
+        "features": features,
+        "res": res,
+        "metric": metric,
+        "source": source,
+        "truncated": len(rows) >= CELL_LIMIT,
+        "breaks": quantile_breaks([r["properties"]["value"] for r in features]),
+    }
+
+
+# Metric name → column of the listings aggregate below. Same whitelist
+# discipline as CELL_METRICS, and the reason the two are separate: a car mesh
+# has no €/m² and a DVF mesh has no mileage.
+LISTING_CELL_METRICS = {
+    "n": "n",
+    "median_price": "median_price",
+    "median_ppsqm": "median_ppsqm",
+    "median_surface": "median_surface",
+    "median_mileage": "median_mileage",
+    "median_year": "median_year",
+}
+
+# Aggregated on the fly rather than precomputed like dvf_h3: the listings table
+# changes on every scrape, and the population is whatever the current filters
+# select — a grid built at index time could answer neither.
+_LISTING_CELL_SQL = """
+WITH pts AS (
+    SELECT lat, lng, price, surface, mileage_km, year, city, insee_code,
+           CASE WHEN surface > 0 THEN price / surface END AS ppsqm
+    FROM lbc.listings
+    WHERE removed_at IS NULL AND price IS NOT NULL
+      AND lat IS NOT NULL AND lng IS NOT NULL
+      {where}
+), binned AS (
+    SELECT h3_latlng_to_cell(lat, lng, {res}) AS cell, * FROM pts
+)
+SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
+       h3_cell_to_lat(cell) AS lat, h3_cell_to_lng(cell) AS lng,
+       count(*)                           AS n,
+       median(price)                      AS median_price,
+       quantile_cont(price, 0.25)         AS p25_price,
+       quantile_cont(price, 0.75)         AS p75_price,
+       median(ppsqm)                      AS median_ppsqm,
+       quantile_cont(ppsqm, 0.25)         AS p25_ppsqm,
+       quantile_cont(ppsqm, 0.75)         AS p75_ppsqm,
+       median(surface)                    AS median_surface,
+       median(mileage_km)                 AS median_mileage,
+       median(year)                       AS median_year,
+       mode(city)                         AS commune,
+       mode(insee_code)                   AS code_commune
+FROM binned
+GROUP BY cell
+"""
+
+
+def _listing_cell_where(
+    bbox: tuple[float, float, float, float],
+    kind: Optional[str],
+    filters: Optional[dict],
+) -> tuple[str, list]:
+    where, params = _bbox_where(bbox)
+    where = " AND " + where
+    if kind:
+        where += " AND kind = ?"
+        params.append(kind)
+    fsql, fparams = filter_sql(filters)
+    return where + fsql, params + fparams
+
+
+def listing_cells(
+    bbox: tuple[float, float, float, float],
+    res: int,
+    metric: str = "median_price",
+    *,
+    kind: Optional[str] = None,
+    filters: Optional[dict] = None,
+) -> dict:
+    """H3 cells of *listings* inside `bbox` — the mesh for rents and for cars.
+
+    Cars have no DVF equivalent (nobody publishes what a used car sold for), so
+    the only mesh a car map can draw is the one its own asking prices make.
+    """
+    col = LISTING_CELL_METRICS.get(metric, "median_price")
+    where, params = _listing_cell_where(bbox, kind, filters)
+    rows = query(
+        _LISTING_CELL_SQL.format(where=where, res=int(res))
+        + f" ORDER BY n DESC LIMIT {CELL_LIMIT}",
+        tuple(params),
+    )
+    return _collection(rows, res, metric, col, source="listings")
+
+
+# The yield mesh joins the two sides, so its metrics name both.
+YIELD_CELL_METRICS = {
+    "yield_pct": "yield_pct",
+    "rent_ppsqm": "rent_ppsqm",
+    "sale_ppsqm": "sale_ppsqm",
+    "n_rent": "n_rent",
+    "rent_median": "rent_median",
+}
+
+
+def yield_cells(
+    bbox: tuple[float, float, float, float],
+    res: int,
+    metric: str = "yield_pct",
+    *,
+    filters: Optional[dict] = None,
+) -> dict:
+    """H3 cells with a gross rental yield — see `mcp_scraper.yields`.
+
+    Filters apply to the rent side only: a `price_max` means "rents under
+    that", which is the side the caller is looking at. Filtering DVF by the
+    same numbers would compare a filtered rent against a filtered sale price
+    and call the ratio a yield.
+    """
+    col = YIELD_CELL_METRICS.get(metric, "yield_pct")
+    fsql, fparams = filter_sql(filters)
+    rows = yields.cell_yields(
+        bbox, res, filters_sql=fsql, filters_params=fparams, limit=CELL_LIMIT,
+    )
+    return _collection(rows, res, metric, col, source="yield")
+
+
+def mesh(
+    bbox: tuple[float, float, float, float],
+    res: int,
+    metric: str,
+    *,
+    source: str = "dvf",
+    kind: Optional[str] = None,
+    filters: Optional[dict] = None,
+) -> dict:
+    """The mesh for this view: notarial sales, the listings themselves, or the
+    ratio of the two."""
+    if source == "listings":
+        return listing_cells(bbox, res, metric, kind=kind, filters=filters)
+    if source == "yield":
+        return yield_cells(bbox, res, metric, filters=filters)
+    return cells(bbox, res, metric)
+
+
+def _bbox_where(bbox: tuple[float, float, float, float]) -> tuple[str, list]:
+    w, s, e, n = bbox
+    return "lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?", [s, n, w, e]
+
+
+# Query-string key → (SQL predicate, cast). A whitelist, like CELL_METRICS: the
+# values reach here from a browser, and a cast that fails raises ValueError,
+# which the app layer turns into a 400.
+_NUM_FILTERS: dict[str, tuple[str, Any]] = {
+    "price_min":   ("price >= ?", float),
+    "price_max":   ("price <= ?", float),
+    "surface_min": ("surface >= ?", float),
+    "surface_max": ("surface <= ?", float),
+    "rooms_min":   ("rooms >= ?", int),
+    "year_min":    ("year >= ?", int),
+    "year_max":    ("year <= ?", int),
+    "mileage_min": ("mileage_km >= ?", int),
+    "mileage_max": ("mileage_km <= ?", int),
+    # Days → epoch cutoff on the last scrape that saw the ad.
+    "seen_days":   ("last_seen_at >= ?", lambda d: int(time.time() - float(d) * 86400)),
+}
+
+# Substring match, accent- and case-insensitive: leboncoin writes "Citroën" and
+# "Électrique" where the box gets "citroen" and "electrique", and a model is a
+# prefix of its trim level ("208" in "208 1.2 PureTech Allure").
+_LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
+
+# Values we normalise ourselves at scrape time, so an exact match is right and
+# a substring one would let "A" (DPE) match every letter-A-containing label.
+_EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
+
+# `sort` → ORDER BY. Server-side because the payload is capped at
+# LISTING_LIMIT: sorting only in the browser would sort the wrong 3000 rows.
+# `score` and `decote_pct` are computed in Python and so are absent here —
+# the client sorts the loaded page on those.
+SORTS = {
+    "recent":       "last_seen_at DESC",
+    "price_asc":    "price ASC NULLS LAST",
+    "price_desc":   "price DESC NULLS LAST",
+    "ppsqm_asc":    "CASE WHEN surface > 0 THEN price / surface END ASC NULLS LAST",
+    "ppsqm_desc":   "CASE WHEN surface > 0 THEN price / surface END DESC NULLS LAST",
+    "surface_desc": "surface DESC NULLS LAST",
+    "mileage_asc":  "mileage_km ASC NULLS LAST",
+    "year_desc":    "year DESC NULLS LAST",
+}
+
+
+def filter_sql(filters: Optional[dict]) -> tuple[str, list]:
+    """`{key: value}` → (` AND …` fragment, params), unknown keys ignored."""
+    if not filters:
+        return "", []
+    sql, params = "", []
+    for key, (frag, cast) in _NUM_FILTERS.items():
+        raw = filters.get(key)
+        if raw not in (None, ""):
+            value = cast(raw)
+            if not math.isfinite(value):
+                raise ValueError(f"{key} must be finite")
+            sql += f" AND {frag}"
+            params.append(value)
+    for key in _LIKE_FILTERS:
+        raw = filters.get(key)
+        if raw:
+            # strpos treats % and _ as literal characters; ILIKE would allow
+            # a user-supplied wildcard to silently broaden the result set.
+            sql += f" AND strpos(lower(strip_accents({key})), lower(strip_accents(?))) > 0"
+            params.append(str(raw))
+    for key in _EXACT_FILTERS:
+        raw = filters.get(key)
+        if raw:
+            sql += f" AND lower(strip_accents({key})) = lower(strip_accents(?))"
+            params.append(str(raw))
+    return sql, params
+
+
+def listings(
+    bbox: tuple[float, float, float, float],
+    kind: Optional[str] = "for_sale",
+    *,
+    scored: bool = True,
+    filters: Optional[dict] = None,
+    sort: Optional[str] = None,
+    cell: Optional[tuple[int, str]] = None,
+    limit: int = LISTING_LIMIT,
+    keep_description: bool = False,
+) -> dict:
+    """Cached listings inside `bbox`, each with its local-market score.
+
+    The score is recomputed here rather than stored: it depends on the cohort
+    around the listing — DVF sales for a flat, comparable ads for a car — so a
+    column would go stale on every DVF rebuild or scrape with nothing to
+    invalidate it. Both paths resolve a whole batch in one query, which is what
+    makes that affordable.
+    """
+    # No upper bound: the HTTP API never forwards a limit (it always gets
+    # LISTING_LIMIT), and scripts/export_atlas.py needs the whole cache.
+    if limit < 1:
+        raise ValueError("limit must be >= 1")
+    where, params = _bbox_where(bbox)
+    if kind:
+        where += " AND kind = ?"
+        params.append(kind)
+    fsql, fparams = filter_sql(filters)
+    where += fsql
+    params += fparams
+    if cell:
+        # Exact cell membership, not its bounding box: a hexagon's box overlaps
+        # its six neighbours, which is how a dossier ends up listing ads that
+        # the mesh counted somewhere else.
+        where += " AND h3_latlng_to_cell(lat, lng, ?) = ?::UBIGINT"
+        params += [int(cell[0]), str(cell[1])]
+    rows = query(
+        f"""SELECT {_LISTING_COLUMNS} FROM lbc.listings
+            WHERE removed_at IS NULL AND {where}
+            ORDER BY {SORTS.get(sort or "recent", SORTS["recent"])}
+            LIMIT {int(limit)}""",
+        tuple(params),
+    )
+    scores = score_rows(rows) if scored else {}
+    out = []
+    for r in rows:
+        # The body is the bulk of the payload and the map points do not use it;
+        # the atlas export does, hence the switch.
+        if not keep_description:
+            r.pop("description", None)
+        out.append({**r, **scores.get(r["id"], {})})
+    return {"listings": out, "truncated": len(rows) >= limit}
+
+
+def nearby_sales(
+    lat: float,
+    lng: float,
+    *,
+    surface: Optional[float] = None,
+    property_type: Optional[str] = None,
+    radius_m: float = 800.0,
+    limit: int = 40,
+) -> list[dict]:
+    """The individual DVF sales around a point, nearest first.
+
+    The reference UI lists the sales attached to a building; without a
+    building referential the honest equivalent is "the sales this listing was
+    actually priced against", filtered exactly like market.py so the list and
+    the score come from the same population.
+    """
+    dlat = radius_m / market.M_PER_DEG_LAT
+    dlng = radius_m / (market.M_PER_DEG_LAT * max(math.cos(math.radians(lat)), 0.01))
+    basis = market.basis_for(property_type)
+    pop = market.population_sql(basis)
+    type_local = market.DVF_TYPE_LOCAL.get(property_type or "", None)
+    type_filter = (
+        "AND d.type_local = ?" if type_local and basis == market.BUILT else ""
+    )
+    # Band on the basis's own dimension: filtering a plot on `surface_bati`
+    # would keep the rows that have none, which is all of them.
+    surface_filter = (
+        f"AND {pop['dim']} BETWEEN ? AND ?"
+        if surface and basis != market.UNIT else ""
+    )
+    params: list[Any] = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
+    if type_filter:
+        params.append(type_local)
+    if surface_filter:
+        params += [surface * 0.6, surface * 1.4]
+    return query(
+        f"""
+        WITH near AS (
+            SELECT d.date_mutation, d.valeur_fonciere, d.surface_reelle_bati,
+                   d.surface_terrain, d.nature_mutation,
+                   {pop['value']} AS value, {pop['dim']} AS dim,
+                   d.type_local, d.nom_commune, d.latitude, d.longitude,
+                   count(*) OVER (PARTITION BY d.date_mutation, d.valeur_fonciere,
+                        d.code_commune, d.adresse_nom_voie, d.adresse_numero) AS lots
+            FROM dvf d
+            WHERE d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?
+              {pop['where']}
+              {type_filter} {surface_filter}
+        )
+        SELECT date_mutation::VARCHAR AS date, valeur_fonciere AS price,
+               dim AS surface, value AS ppsqm,
+               coalesce(type_local, nature_mutation) AS type_local,
+               nom_commune AS commune,
+               sqrt(pow((latitude - {float(lat)}) * {market.M_PER_DEG_LAT}, 2)
+                  + pow((longitude - {float(lng)}) * {market.M_PER_DEG_LAT}
+                        * cos(radians({float(lat)})), 2)) AS dist_m
+        FROM near WHERE lots = 1
+        ORDER BY dist_m LIMIT {int(limit)}
+        """,
+        tuple(params),
+    )
+
+
+def listing(listing_id: str) -> Optional[dict]:
+    """One listing with its body, score breakdown and the market behind it.
+
+    Which market depends on the kind: DVF sales and the H3 price stack for a
+    flat, the comparable ads for a car.
+    """
+    rows = query(
+        f"SELECT {_LISTING_COLUMNS} FROM lbc.listings WHERE id = ?", (listing_id,)
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    detail: dict[str, Any] = {"listing": row}
+    if row.get("kind") == "car":
+        scored = score_cars_batch([row]).get(listing_id)
+        if scored:
+            detail["scoring"] = scored
+        detail["comparables"] = comparable_cars(row)
+        return detail
+    # A rental is not scored, for the reason `score_rows` gives — but the DVF
+    # context around it is still worth showing, so the blocks below run anyway.
+    if row.get("kind") == "for_sale":
+        scored = score_batch([row]).get(listing_id)
+        if scored:
+            detail["scoring"] = scored
+    if row.get("lat") and row.get("lng"):
+        detail["sales"] = nearby_sales(
+            row["lat"], row["lng"],
+            surface=row.get("surface"), property_type=row.get("property_type"),
+        )
+        detail["cells"] = cell_stack(row["lat"], row["lng"])
+    return detail
+
+
+def cell_stack(lat: float, lng: float) -> list[dict]:
+    """The H3 cells containing a point, coarse to fine — the local price at
+    every scale, which is how you see whether a street is cheap or its whole
+    region is."""
+    return query(
+        """SELECT res, cell::VARCHAR AS cell, n, median_ppsqm, p25_ppsqm,
+                  p75_ppsqm, median_surface, commune, code_commune
+           FROM dvf_h3
+           WHERE cell IN (SELECT h3_latlng_to_cell(?, ?, r.res)
+                          FROM (VALUES (5),(6),(7),(8),(9),(10)) AS r(res))
+           ORDER BY res""",
+        (lat, lng),
+    )
+
+
+# The sales of one cell, same population as the aggregate: dwellings,
+# single-lot, inside the €/m² band. Listing raw DVF rows instead showed 37
+# sales in a cell whose own header said 6 — the panel contradicting itself in
+# two lines.
+#
+# bbox first, exact cell second: the bbox predicate is what keeps this off a
+# 7.2M-row hash of H3 indexes.
+_CELL_INSIDE_SQL = f"""
+WITH inside AS (
+    SELECT date_mutation, year, valeur_fonciere, surface_reelle_bati,
+           price_per_sqm, type_local, nom_commune,
+           count(*) OVER (PARTITION BY date_mutation, valeur_fonciere,
+                code_commune, adresse_nom_voie, adresse_numero) AS lots
+    FROM dvf
+    WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
+      AND price_per_sqm BETWEEN {market.PPSQM_MIN} AND {market.PPSQM_MAX}
+      AND type_local IN ('Appartement', 'Maison')
+      AND surface_reelle_bati > 0
+      AND h3_latlng_to_cell(latitude, longitude, ?) = ?::UBIGINT
+)
+"""
+
+
+def cell(res: int, cell_id: str) -> Optional[dict]:
+    """Dossier for one mesh: its stats, the sales inside it, the listings on it."""
+    rows = query(
+        f"SELECT {_CELL_COLUMNS} FROM dvf_h3 WHERE res = ? AND cell = ?::UBIGINT",
+        (res, cell_id),
+    )
+    if not rows:
+        return None
+    stats = rows[0]
+    ring = _polygon(stats.pop("wkt"))
+    bbox = _ring_bbox(ring)
+    params = (bbox[1], bbox[3], bbox[0], bbox[2], res, cell_id)
+    sales = query(
+        _CELL_INSIDE_SQL + """
+        SELECT date_mutation::VARCHAR AS date, valeur_fonciere AS price,
+               surface_reelle_bati AS surface, price_per_sqm AS ppsqm,
+               type_local, nom_commune AS commune
+        FROM inside WHERE lots = 1
+        ORDER BY date_mutation DESC LIMIT 500""",
+        params,
+    )
+    # The per-year medians of this cell — what makes "Évolution" in the compare
+    # panel an actual measurement instead of a guess. Cheap enough to always
+    # send: it is the same scan the sales list already pays for.
+    series = query(
+        _CELL_INSIDE_SQL + """
+        SELECT year, count(*) AS n, median(price_per_sqm) AS median_ppsqm,
+               median(valeur_fonciere) AS median_price
+        FROM inside WHERE lots = 1
+        GROUP BY year ORDER BY year""",
+        params,
+    )
+    inside = listings(bbox, kind=None, cell=(res, cell_id))["listings"]
+    return {
+        "cell": stats, "geometry": {"type": "Polygon", "coordinates": [ring]},
+        "source": "dvf", "res": res,
+        "sales": sales, "series": series, "listings": inside,
+        "rent": cell_rent(res, cell_id, stats),
+    }
+
+
+def cell_rent(res: int, cell_id: str, stats: dict) -> Optional[dict]:
+    """The rent side of one DVF cell, and the gross yield it implies.
+
+    Here rather than in `yields.cell_yields` because a dossier is one cell: the
+    mesh query joins thousands and would pay for a scan we do not need. Same
+    band, same minimum, same choice of sale basis, so the panel and the mesh
+    cannot disagree about the same hexagon.
+    """
+    rows = query(
+        f"""SELECT count(*) AS n, median(price / surface) AS rent_ppsqm,
+                   median(price) AS rent_median, median(surface) AS rent_surface,
+                   mode(property_type) AS rent_type
+            FROM lbc.listings
+            WHERE kind = 'rental' AND removed_at IS NULL
+              AND price > 0 AND surface > 0
+              AND price / surface BETWEEN {yields.RENT_PPSQM_MIN}
+                                     AND {yields.RENT_PPSQM_MAX}
+              AND h3_latlng_to_cell(lat, lng, ?) = ?::UBIGINT""",
+        (int(res), str(cell_id)),
+    )
+    rent = rows[0] if rows else None
+    if not rent or not rent["n"]:
+        return None
+    basis_col = {"apartment": "median_ppsqm_appart",
+                 "house": "median_ppsqm_maison"}.get(rent["rent_type"] or "")
+    sale = stats.get(basis_col) if basis_col else None
+    basis = {"median_ppsqm_appart": "appartements",
+             "median_ppsqm_maison": "maisons"}.get(basis_col or "", "tous logements")
+    if not sale:
+        sale, basis = stats.get("median_ppsqm"), "tous logements"
+    yield_pct = None
+    if (rent["n"] >= yields.MIN_RENTS and (stats.get("n") or 0) >= yields.MIN_SALES
+            and sale):
+        yield_pct = round(rent["rent_ppsqm"] * 12 * 100.0 / sale, 2)
+    return {
+        "n": int(rent["n"]),
+        "rent_ppsqm": round(rent["rent_ppsqm"], 2),
+        "rent_median": round(rent["rent_median"]),
+        "rent_surface": round(rent["rent_surface"], 1),
+        "rent_type": rent["rent_type"],
+        "sale_ppsqm": round(sale, 2) if sale else None,
+        "sale_basis": basis,
+        "yield_pct": yield_pct,
+    }
+
+
+def _ring_bbox(ring: list[list[float]]) -> tuple[float, float, float, float]:
+    lngs = [p[0] for p in ring]
+    lats = [p[1] for p in ring]
+    return (min(lngs), min(lats), max(lngs), max(lats))
+
+
+def listing_cell(
+    res: int,
+    cell_id: str,
+    *,
+    kind: Optional[str] = None,
+    filters: Optional[dict] = None,
+) -> Optional[dict]:
+    """Dossier for one cell of the *listings* mesh — the car and rent version.
+
+    Its stats come from the same aggregate the mesh drew, so the header and the
+    list below it can never disagree about how many ads the cell holds.
+    """
+    # The cell id carries its own geometry, so the box to scan comes from the
+    # id rather than from the client: without that prefilter this aggregate
+    # would hash every listing in the table to find one hexagon's worth.
+    try:
+        wkt = query(
+            "SELECT h3_cell_to_boundary_wkt(?::UBIGINT) AS wkt", (str(cell_id),)
+        )[0]["wkt"]
+    except Exception as e:                      # not a cell id at all
+        log.info("bad cell id %r (%s)", cell_id, type(e).__name__)
+        return None
+    if not wkt:
+        return None
+    ring = _polygon(wkt)
+    bbox = _ring_bbox(ring)
+    where, params = _listing_cell_where(bbox, kind, filters)
+    rows = query(
+        _LISTING_CELL_SQL.format(where=where, res=int(res))
+        + " HAVING cell = ?::UBIGINT",
+        (*params, str(cell_id)),
+    )
+    if not rows:
+        return None
+    stats = rows[0]
+    stats.pop("wkt", None)
+    inside = listings(
+        bbox, kind=kind, filters=filters, cell=(res, cell_id),
+    )["listings"]
+    return {
+        "cell": stats, "geometry": {"type": "Polygon", "coordinates": [ring]},
+        "source": "listings", "res": res, "kind": kind,
+        "sales": [], "series": [], "listings": inside,
+    }
+
+
+def summary(
+    bbox: tuple[float, float, float, float],
+    res: int,
+    *,
+    kind: Optional[str] = None,
+    filters: Optional[dict] = None,
+) -> dict:
+    """Cockpit figures for the current view: what the map is showing, in numbers.
+
+    The DVF block always ships — it is the geography of the view, useful under
+    any layer. `cars` and `models` come on top when the map is on cars, because
+    "median €/m² of the mesh" says nothing about a Clio.
+    """
+    out = _dvf_summary(bbox, res)
+    if kind == "car":
+        out.update(car_summary(bbox, filters=filters))
+    return out
+
+
+def car_summary(
+    bbox: tuple[float, float, float, float], *, filters: Optional[dict] = None,
+) -> dict:
+    """The car cockpit: the fleet in view, and the models that make it up.
+
+    `models` is what the brand box and the "Modèles" tab are built from — a
+    facet list computed from the view rather than a hardcoded catalogue, so it
+    can only ever offer brands the map actually holds.
+    """
+    where, params = _bbox_where(bbox)
+    fsql, fparams = filter_sql(filters)
+    where += " AND kind = 'car'" + fsql
+    params += fparams
+    common = f"FROM lbc.listings WHERE removed_at IS NULL AND {where}"
+    agg = query(
+        f"""SELECT count(*) AS cars, median(price) AS median_price,
+                   quantile_cont(price, 0.25) AS p25_price,
+                   quantile_cont(price, 0.75) AS p75_price,
+                   median(mileage_km) AS median_mileage,
+                   median(year) AS median_year,
+                   count(DISTINCT strip_accents(lower(brand))) AS brands
+            {common}""",
+        tuple(params),
+    )[0]
+    models = query(
+        f"""SELECT any_value(brand) AS brand, any_value(model) AS model,
+                   count(*) AS n, median(price) AS median_price,
+                   median(mileage_km) AS median_mileage, median(year) AS median_year
+            {common} AND brand IS NOT NULL
+            GROUP BY strip_accents(lower(brand)),
+                     strip_accents(lower(coalesce(model, '')))
+            ORDER BY n DESC LIMIT 40""",
+        tuple(params),
+    )
+    return {"cars": agg, "models": models}
+
+
+def _dvf_summary(bbox: tuple[float, float, float, float], res: int) -> dict:
+    agg = query(
+        """SELECT count(*) AS cells, sum(n) AS sales,
+                  median(median_ppsqm) AS median_ppsqm,
+                  min(median_ppsqm) AS min_ppsqm, max(median_ppsqm) AS max_ppsqm,
+                  sum(n_maison) AS n_maison, sum(n_appart) AS n_appart
+           FROM dvf_h3
+           WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?""",
+        (res, bbox[1], bbox[3], bbox[0], bbox[2]),
+    )[0]
+    communes = query(
+        """SELECT any_value(commune) AS commune, code_commune,
+                  sum(n) AS sales, median(median_ppsqm) AS median_ppsqm
+           FROM dvf_h3
+           WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+           GROUP BY code_commune ORDER BY sales DESC LIMIT 40""",
+        (res, bbox[1], bbox[3], bbox[0], bbox[2]),
+    )
+    return {"dvf": agg, "communes": communes}

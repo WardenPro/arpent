@@ -1,0 +1,118 @@
+"""Run the web site, or manage its accounts.
+
+    lbc-api                                   serve (LBC_API_HOST/LBC_API_PORT)
+    lbc-api create-admin --email a@b.fr       first account (password prompted,
+                                              or LBC_ADMIN_PASSWORD)
+    lbc-api invite [--email x@y.fr] [--days 7]  print a registration link
+    lbc-api reset-link --email a@b.fr         print a password reset link (24 h)
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+
+import uvicorn
+
+
+def single_worker_problem() -> str | None:
+    """Why this process must not serve, if WEB_CONCURRENCY asks for more
+    than one worker. The login and chat rate limits live in the memory of
+    the process: with four workers, five failed logins become twenty, and
+    nothing would say so. Refused loudly instead (move the limiter into
+    app.db first, if one day the site needs several workers)."""
+    raw = os.getenv("WEB_CONCURRENCY", "").strip()
+    if not raw or raw == "1":
+        return None
+    return (f"WEB_CONCURRENCY={raw} : le site tourne avec un seul worker (limites de "
+            "débit en mémoire du processus) ; retirez la variable ou mettez 1")
+
+
+def _serve(args: argparse.Namespace) -> None:
+    if not 1 <= args.port <= 65535:
+        sys.exit("port must be 1..65535")
+    if problem := single_worker_problem():
+        sys.exit(problem)
+    from .. import logs
+
+    logs.setup()
+    # log_config=None: uvicorn's own loggers then go through the handler
+    # above, so its access lines are JSON too in a container.
+    # proxy_headers=False: the app reads X-Forwarded-For itself, from the
+    # peers LBC_TRUSTED_PROXIES names (main.trusted_proxies).
+    # workers=1: uvicorn would otherwise read WEB_CONCURRENCY itself.
+    uvicorn.run("mcp_scraper.api.main:app", host=args.host, port=args.port, log_config=None,
+                proxy_headers=False, workers=1)
+
+
+def _create_admin(args: argparse.Namespace) -> None:
+    from ..appdb import accounts, db
+
+    password = os.getenv("LBC_ADMIN_PASSWORD") or getpass.getpass("Mot de passe : ")
+    with db.session() as s:
+        try:
+            user = accounts.create_user(s, args.email, args.name or "", password, is_admin=True)
+        except accounts.AccountError as e:
+            sys.exit(f"refusé : {e}")
+        accounts.audit(s, "admin_created", user_id=user.id, via="cli")
+        s.commit()
+    print(f"administrateur créé : {user.email}")
+
+
+def _invite(args: argparse.Namespace) -> None:
+    from ..appdb import accounts, db
+    from .routers.admin import invite_url
+
+    with db.session() as s:
+        try:
+            token, invite = accounts.create_invite(s, None, args.email, args.days)
+        except accounts.AccountError as e:
+            sys.exit(f"refusé : {e}")
+        accounts.audit(s, "invite_created", via="cli", email=invite.email)
+        s.commit()
+    print(invite_url(token))
+
+
+def _reset_link(args: argparse.Namespace) -> None:
+    """For the one person the admin page cannot help: the admin who lost
+    their own password, with a shell on the server."""
+    from sqlalchemy import select
+
+    from ..appdb import accounts, db
+    from ..appdb.models import User
+    from .routers.admin import reset_url
+
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == args.email.strip().lower()))
+        if user is None or user.disabled:
+            sys.exit("refusé : aucun compte actif pour cette adresse")
+        token, _ = accounts.create_reset(s, None, user)
+        accounts.audit(s, "reset_link_created", via="cli", target=user.id)
+        s.commit()
+    print(reset_url(token))
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Serve the lbc web site and manage its accounts")
+    parser.add_argument("--host", default=os.getenv("LBC_API_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("LBC_API_PORT", "8003")))
+    parser.set_defaults(run=_serve)
+    sub = parser.add_subparsers(dest="command")
+    admin = sub.add_parser("create-admin", help="create an administrator account")
+    admin.add_argument("--email", required=True)
+    admin.add_argument("--name", default="")
+    admin.set_defaults(run=_create_admin)
+    inv = sub.add_parser("invite", help="print a single-use registration link")
+    inv.add_argument("--email", default=None, help="reserve the invite for this address")
+    inv.add_argument("--days", type=int, default=7, choices=range(1, 31), metavar="1..30")
+    inv.set_defaults(run=_invite)
+    rst = sub.add_parser("reset-link", help="print a single-use password reset link")
+    rst.add_argument("--email", required=True)
+    rst.set_defaults(run=_reset_link)
+    args = parser.parse_args(argv)
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

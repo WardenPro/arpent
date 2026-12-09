@@ -1,0 +1,414 @@
+name: CI
+
+# The per-PR half of the test battery (docs/TESTING.md). Nightly-only checks —
+# mutation, long fuzzing, load/soak, ZAP, Lighthouse — live in nightly.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  lint-py:
+    name: Lint & static analysis (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      # `ruff format` is deliberately not enforced: the lint config is a
+      # bug-catcher, and a repo-wide reformat would drown real findings.
+      - name: Ruff
+        run: ruff check .
+      - name: Mypy (strict on the web packages)
+        run: mypy mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py
+      - name: Bandit (web packages)
+        run: bandit -q -c pyproject.toml -r mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py
+
+  test-py:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      # The suite is fully offline, so the browser binaries that patchright
+      # would download are not needed here.
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      # Includes the schemathesis fuzz pass (25 examples per operation) and the
+      # contract snapshots; benchmarks run once as plain tests here and for
+      # real in the `benchmark` job.
+      - name: Pytest + coverage
+        run: pytest -q --cov --cov-report=term --cov-report=xml --benchmark-disable
+      - name: Coverage floors
+        run: |
+          coverage report --fail-under=60 > /dev/null
+          coverage report --include='mcp_scraper/api/*,mcp_scraper/tools/*,mcp_scraper/appdb/*,mcp_scraper/assistant/*,mcp_scraper/documents/*,mcp_scraper/worker/*' --fail-under=90
+      - name: Coverage summary
+        if: matrix.python-version == '3.12'
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("coverage.xml").getroot()
+          print(f"### Couverture Python : {float(root.get('line-rate')) * 100:.1f} % des lignes, "
+                f"{float(root.get('branch-rate')) * 100:.1f} % des branches")
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.python-version == '3.12'
+        with:
+          name: coverage-python
+          path: coverage.xml
+
+  benchmark:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - name: Run
+        run: pytest tests/test_benchmarks.py --benchmark-only --benchmark-json=benchmark.json -q
+      - name: Summary
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json
+          data = json.load(open("benchmark.json"))
+          print("### Benchmarks (ms)\n\n| test | médiane | max |\n|---|---|---|")
+          for b in data["benchmarks"]:
+              s = b["stats"]
+              print(f"| {b['name']} | {s['median'] * 1000:.1f} | {s['max'] * 1000:.1f} |")
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark
+          path: benchmark.json
+
+  test-front:
+    name: Front (lint, types, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # Contract: the TS client is generated from the OpenAPI snapshot the
+      # backend tests pin (tests/contracts/openapi.json). A diff here means
+      # one side changed without the other.
+      - name: TS client matches the OpenAPI contract
+        run: |
+          npm run gen:api
+          git diff --exit-code -- src/api/schema.d.ts
+      - name: Prettier
+        run: npm run format:check
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Vitest + coverage
+        run: npm run coverage
+      - name: Coverage summary
+        run: |
+          node -e "const s=require('./coverage/coverage-summary.json').total;
+          console.log('### Couverture front : ' + s.lines.pct + ' % des lignes, ' + s.branches.pct + ' % des branches')" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: mcp_scraper/api/static
+          if-no-files-found: error
+
+  build:
+    name: Wheel + smoke
+    needs: test-front
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-dist
+          path: mcp_scraper/api/static
+      - name: Build wheel
+        run: python -m pip wheel --no-deps -w dist .
+      - name: Wheel ships both UIs
+        run: |
+          python - <<'EOF'
+          import glob, zipfile
+          names = set(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist())
+          required = {f"mcp_scraper/web/static/{f}" for f in (
+              "index.html", "app.css", "map.js", "panels.js", "dossier.js", "interactions.js")}
+          required.add("mcp_scraper/api/static/index.html")
+          missing = sorted(required - names)
+          assert not missing, missing
+          assert any(n.startswith("mcp_scraper/api/static/assets/") and n.endswith(".js")
+                     for n in names), "no JS bundle in the wheel"
+          EOF
+      # Smoke test: the installed wheel — not the source tree — boots and serves
+      # the probes and the SPA (with client-side routing), and refuses data
+      # without a session.
+      - name: Smoke test the installed wheel
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install -q dist/*.whl
+          cd /tmp && LBC_API_PORT=8003 /tmp/smoke/bin/lbc-api &
+          for _ in $(seq 1 30); do curl -sf localhost:8003/healthz && break; sleep 1; done
+          curl -sf localhost:8003/healthz | grep -q '"ok"'
+          curl -sf localhost:8003/annonces | grep -q 'id="root"'
+          # Fail-closed: the legacy map and every API route need a session.
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8003/legacy)" = 401
+          curl -sf localhost:8003/api/openapi.json | grep -q '/api/v1/meta'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8003/api/v1/listings)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8003/api/v1/nope)" = 401
+
+  # The app database against a real Postgres: migrations up/down/up, models
+  # matching the migrations, the account services. SQLite runs in test-py.
+  integration:
+    name: Integration (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: lbc
+          POSTGRES_PASSWORD: lbc
+          POSTGRES_DB: lbc_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lbc" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - name: Pytest (Postgres)
+        env:
+          LBC_TEST_POSTGRES_URL: postgresql+psycopg://lbc:lbc@127.0.0.1:5432/lbc_test
+        run: pytest -q tests/test_appdb.py -k postgres -rs
+      - name: Alembic check (no model change without a migration)
+        env:
+          LBC_APP_DB_URL: postgresql+psycopg://lbc:lbc@127.0.0.1:5432/lbc_test
+        run: |
+          python -c "from mcp_scraper.appdb import db; db.upgrade(db.database_url())"
+          python - <<'EOF'
+          from alembic import command
+          from mcp_scraper.appdb import db
+          command.check(db.alembic_config(db.database_url()))
+          EOF
+
+  e2e:
+    name: E2E (Playwright, axe, visuel)
+    needs: test-front
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install the API
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-dist
+          path: mcp_scraper/api/static
+      - name: Browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      # The server is e2e/server.py over the generated demo world: real API,
+      # real SQL, photos generated locally — nothing leaves the runner.
+      # `--update-snapshots=none`: a missing visual baseline fails the run
+      # instead of being written quietly. They were rendered on this runner
+      # (fonts differ elsewhere); after a wanted visual change, the new
+      # renders are in `playwright-report` (expected / actual / diff), and
+      # `--update-snapshots=changed` in a branch's run gives the files.
+      - name: Playwright
+        working-directory: frontend
+        env:
+          LBC_E2E_PYTHON: python
+        run: npx playwright test --update-snapshots=none
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 14
+
+  # Not a required check (yet): the image is what release.yml ships, and the
+  # compose smoke is step 4 of the plan's per-lot verification.
+  docker:
+    name: Docker image + compose smoke
+    runs-on: ubuntu-latest
+    env:
+      LBC_IMAGE: lbc:ci
+      LBC_DATA_DIR: ${{ github.workspace }}/smoke-data
+      LBC_CONFIG_DIR: ./smoke
+      # Throwaway, per run: the stack refuses to start without one.
+      LBC_MCP_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compose file is valid
+        run: docker compose -f deploy/compose.yml config --quiet
+      - name: Build the image
+        run: docker build -f deploy/Dockerfile -t "$LBC_IMAGE" .
+      # The release's gate, run on every PR so a fixable CVE is seen here
+      # rather than on the tag.
+      - name: Trivy (HIGH, CRITICAL, fixable)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$LBC_IMAGE"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      # The E2E demo world: four towns of DVF sales and listings, built on the
+      # runner, owned by the containers' user.
+      - name: Seed the data volume
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+          python -c "from pathlib import Path; from e2e import demo_world; demo_world.build(Path('$LBC_DATA_DIR'))"
+          sudo chown -R 10001 "$LBC_DATA_DIR"
+      - name: Start the stack
+        run: docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
+      - name: Smoke
+        run: deploy/smoke.sh https://localhost
+      - name: Logs
+        if: failure()
+        run: docker compose -f deploy/compose.yml logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose -f deploy/compose.yml down
+
+  devcontainer:
+    name: Devcontainer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      # The reference CLI builds .devcontainer/ and runs post-create.sh the way
+      # VS Code and Coder (envbuilder) do: a broken script is seen here, not
+      # on the owner's server. The CLI version is pinned.
+      - name: Build and create
+        run: npx --yes @devcontainers/cli@0.92.0 up --workspace-folder .
+      - name: Python, front and a browser test inside it
+        run: |
+          npx --yes @devcontainers/cli@0.92.0 exec --workspace-folder . bash -lc '
+            set -e
+            .venv/bin/python -m pytest -q tests/test_config_files.py tests/test_brd_secrets.py
+            test -f mcp_scraper/api/static/index.html
+            test -L ~/.lbc-cache
+            cd frontend
+            npx vitest run src/features/admin
+            npx playwright test e2e/home.spec.ts --project=desktop -g Tarifs --trace off
+          '
+      # What the owner runs over `coder ssh`: from the home directory, with no
+      # login shell, the site must come up and outlive the command.
+      - name: lbc-serve hosts the demo
+        run: |
+          cli="npx --yes @devcontainers/cli@0.92.0 exec --workspace-folder ."
+          $cli sh -c 'cd ~ && lbc-serve demo'
+          $cli sh -c 'curl -sf http://127.0.0.1:8010/healthz && lbc-serve status | grep -q "demo : en marche"'
+          $cli lbc-serve stop
+
+  security:
+    name: Security audits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: pip-audit (locked Python dependencies)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements-dev.lock --progress-spinner off
+          pip-audit -r deploy/requirements.lock --progress-spinner off
+      - name: npm audit (runtime front dependencies)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+      - name: Gitleaks (secrets in history)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            detect --source /repo --redact --no-banner --verbose
+
+  lint-workflows:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: hadolint (deploy/Dockerfile, .devcontainer/Dockerfile)
+        run: |
+          for f in deploy/Dockerfile .devcontainer/Dockerfile; do
+            docker run --rm -i hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d hadolint - < "$f"
+          done

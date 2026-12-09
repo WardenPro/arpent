@@ -1,0 +1,72 @@
+"""The joined read model: DVF sales and the listings cache, one query engine.
+
+Two datasets answer almost every question this project asks — notarial sales
+(DuckDB) and the ads we scraped (SQLite) — and the interesting questions need
+both at once: "these ads, priced against the sales around them", "the rent this
+neighbourhood asks against what it sells for". DuckDB `ATTACH`es the SQLite
+file, so those stay one query instead of two round-trips joined in Python.
+
+Read-only throughout. Nothing here triggers a scrape, and nothing here writes:
+the MCP server owns the write side of listings.db, and a read that took its
+lock would stall a scrape mid-cache.
+
+Cell ids leave as decimal *strings*: an H3 index is a 64-bit integer and JSON
+numbers in JavaScript lose precision above 2^53.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any
+
+from .duckdb_ext import load_extension
+from .opendata import DVF_DB_PATH
+from .store import _DEFAULT_PATH as LISTINGS_DB
+
+log = logging.getLogger(__name__)
+
+_con: Any = None
+_lock = threading.Lock()
+
+
+def connect() -> Any:
+    """The shared read-only connection, opened on first use.
+
+    ponytail: one connection serialised by `_lock`. Queries measured at
+    7-30 ms and this serves a single local user; switch to `con.cursor()` per
+    request if it ever fronts more than one browser.
+    """
+    global _con
+    if _con is None:
+        import duckdb
+
+        con = duckdb.connect(DVF_DB_PATH, read_only=True)
+        # LOAD-then-INSTALL: a machine that already has the extensions opens
+        # the map with no network round trip, and one that has neither the
+        # extension nor a way to fetch it says so instead of dying on a bare
+        # HTTP 403 (see duckdb_ext).
+        load_extension(con, "h3", community=True)
+        load_extension(con, "sqlite")
+        # READ_ONLY so a read can never take a write lock away from the MCP
+        # server while it is caching a scrape.
+        # ATTACH does not accept a bound parameter. Escape the SQL literal: the
+        # path is configurable and may contain an apostrophe (or SQL syntax).
+        path_literal = str(LISTINGS_DB).replace("'", "''")
+        con.execute(f"ATTACH '{path_literal}' AS lbc (TYPE sqlite, READ_ONLY)")
+        _con = con
+    return _con
+
+
+def query(sql: str, params: tuple = ()) -> list[dict]:
+    with _lock:
+        cur = connect().execute(sql, list(params))
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+
+def close() -> None:
+    """Drop the connection — for a test fixture, or after a DVF rebuild."""
+    global _con
+    if _con is not None:
+        _con.close()
+        _con = None

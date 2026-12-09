@@ -1,0 +1,195 @@
+import type { Chip, SearchFilters } from '../api/client'
+import { PROPERTY_LABELS } from './format'
+
+/**
+ * The explorer's state lives in the URL (`/annonces?city=La+Ciotat&q=vue+mer`):
+ * a search can be bookmarked, shared, and survives a reload; the back button
+ * undoes a filter. Parameter names are the API's own, so the URL is also the
+ * query the page sends.
+ */
+
+type Kind = NonNullable<SearchFilters['kind']>
+export type Sort = NonNullable<SearchFilters['sort']>
+
+const NUMBERS = [
+  'price_min',
+  'price_max',
+  'surface_min',
+  'surface_max',
+  'rooms_min',
+  'year_min',
+  'year_max',
+  'mileage_max',
+  'radius_km',
+  'seen_days',
+] as const
+const STRINGS = [
+  'q',
+  'city',
+  'zipcode',
+  'department',
+  'brand',
+  'model',
+  'fuel',
+  'gearbox',
+  'near',
+] as const
+const ENUMS = {
+  kind: ['for_sale', 'for_rent', 'car'],
+  property_type: ['apartment', 'house', 'land', 'parking', 'other'],
+  dpe_max: ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
+  seller_kind: ['private', 'pro'],
+  sort: [
+    'recent',
+    'relevance',
+    'discount',
+    'price_asc',
+    'price_desc',
+    'ppsqm_asc',
+    'ppsqm_desc',
+    'surface_desc',
+  ],
+} as const
+
+export const SORT_LABELS: Record<Sort, string> = {
+  recent: 'Plus récentes',
+  relevance: 'Pertinence',
+  discount: 'Décote',
+  price_asc: 'Prix croissant',
+  price_desc: 'Prix décroissant',
+  ppsqm_asc: '€/m² croissant',
+  ppsqm_desc: '€/m² décroissant',
+  surface_desc: 'Surface',
+}
+
+export const DEFAULT_KIND: Kind = 'for_sale'
+export const DEFAULT_SORT: Sort = 'recent'
+
+type Mutable = Record<string, string | number | null | undefined>
+
+export function filtersFromParams(params: URLSearchParams): SearchFilters {
+  const out: Mutable = {}
+  for (const key of NUMBERS) {
+    const raw = params.get(key)
+    const n = raw == null || raw === '' ? NaN : Number(raw)
+    if (Number.isFinite(n) && n >= 0) out[key] = n
+  }
+  for (const key of STRINGS) {
+    const raw = params.get(key)?.trim()
+    if (raw) out[key] = raw
+  }
+  for (const [key, allowed] of Object.entries(ENUMS)) {
+    const raw = params.get(key)
+    // A stale or hand-edited URL must not reach the API as a 422.
+    if (raw && (allowed as readonly string[]).includes(raw)) out[key] = raw
+  }
+  return out as SearchFilters
+}
+
+export function paramsFromFilters(filters: SearchFilters): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value == null || value === '') continue
+    if (key === 'kind' && value === DEFAULT_KIND) continue
+    if (key === 'sort' && value === DEFAULT_SORT) continue
+    params.set(key, String(value))
+  }
+  // Same search, same URL, whatever order the filters were set in.
+  params.sort()
+  return params
+}
+
+export function keywordTerms(q: string | null | undefined): string[] {
+  return (q ?? '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+}
+
+const euros = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
+const SELLERS: Record<string, string> = { private: 'Particulier', pro: 'Professionnel' }
+
+const LABELS: [keyof SearchFilters, (v: string | number) => string][] = [
+  ['property_type', (v) => PROPERTY_LABELS[v] ?? String(v)],
+  ['city', String],
+  ['zipcode', String],
+  ['department', (v) => `Dépt. ${v}`],
+  ['price_min', (v) => `≥ ${euros.format(Number(v))} €`],
+  ['price_max', (v) => `≤ ${euros.format(Number(v))} €`],
+  ['surface_min', (v) => `≥ ${v} m²`],
+  ['surface_max', (v) => `≤ ${v} m²`],
+  ['rooms_min', (v) => `${v} pièces et +`],
+  ['dpe_max', (v) => `DPE ${v} ou mieux`],
+  ['seller_kind', (v) => SELLERS[v] ?? String(v)],
+  ['seen_days', (v) => `Vues depuis ${v} j`],
+  ['brand', String],
+  ['model', String],
+  ['year_min', (v) => `Depuis ${v}`],
+  ['mileage_max', (v) => `≤ ${euros.format(Number(v))} km`],
+  ['near', () => 'Autour d’un point'],
+]
+
+/**
+ * The removable pills (« Appartement × · La Ciotat × · Vue mer × »), derived
+ * from the filters so they can never disagree with what was searched. One
+ * pill per keyword term, so « vue mer » can go while « piscine » stays.
+ */
+export function chipsFromFilters(filters: SearchFilters): Chip[] {
+  const chips: Chip[] = []
+  for (const [field, label] of LABELS) {
+    const value = filters[field]
+    if (value != null && value !== '') chips.push({ field, label: label(value) })
+  }
+  for (const term of keywordTerms(filters.q)) {
+    chips.push({ field: 'q', value: term, label: term.charAt(0).toUpperCase() + term.slice(1) })
+  }
+  return chips
+}
+
+export function removeChip(filters: SearchFilters, chip: Chip): SearchFilters {
+  const next: Mutable = { ...filters }
+  if (chip.field === 'q') {
+    const rest = keywordTerms(filters.q).filter((t) => t !== chip.value)
+    next.q = rest.length ? rest.join(', ') : undefined
+  } else {
+    delete next[chip.field]
+    if (chip.field === 'near') delete next.radius_km
+  }
+  return next as SearchFilters
+}
+
+/** « Tout effacer »: the mode and the sort are how you look, not what you look for. */
+export function clearFilters(filters: SearchFilters): SearchFilters {
+  return { kind: filters.kind, sort: filters.sort }
+}
+
+/** Fields the « Filtres » drawer edits — the count on its button. */
+export const DRAWER_FIELDS = [
+  'property_type',
+  'price_min',
+  'price_max',
+  'surface_min',
+  'surface_max',
+  'rooms_min',
+  'dpe_max',
+  'seller_kind',
+  'seen_days',
+] as const
+
+export function drawerCount(filters: SearchFilters): number {
+  return DRAWER_FIELDS.filter((f) => filters[f] != null).length
+}
+
+/**
+ * A new search-box query replaces what is searched but keeps the sort, and
+ * the mode unless the text names one (« location T3 … »).
+ */
+export function applyParsed(
+  current: SearchFilters,
+  parsed: Record<string, unknown>,
+): SearchFilters {
+  const params = new URLSearchParams()
+  for (const [k, v] of Object.entries(parsed)) if (v != null) params.set(k, String(v))
+  const next = filtersFromParams(params)
+  return { ...next, kind: next.kind ?? current.kind, sort: current.sort }
+}

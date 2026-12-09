@@ -1,0 +1,539 @@
+"""Local market reference: the k nearest comparable DVF sales, per candidate.
+
+The detector used to price every listing against its *commune* median. In
+Nancy that median is 2521 €/m², while 500 m-scale medians measured on the
+same DuckDB file range from ~2400 to ~5700 €/m² — so a flat in an expensive
+street looked like a bargain and one in a cheap street looked overpriced,
+purely from geography.
+
+This module replaces that with "median of the k nearest sales of the same
+type and a comparable surface", computed for every candidate **in a single
+DuckDB query**. Measured at 0.11 s for 40 candidates against 7.2M rows: the
+range join plus a windowed rank is fast enough to run inline, so there is no
+grid table to precompute or keep fresh.
+
+No spatial extension is needed — at neighbourhood scale an equirectangular
+approximation is accurate to well under a metre, and the bounding box on
+(latitude, longitude) is what makes the join cheap.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Optional
+
+log = logging.getLogger(__name__)
+
+# Metres per degree of latitude. Longitude is scaled by cos(lat) per row.
+M_PER_DEG_LAT = 111_320.0
+
+# Nominal cell of the grid the user asked for. Used as the *minimum* search
+# box; the k-nearest ranking then adapts the effective radius on its own —
+# dense city blocks resolve inside ~230 m, rural communes widen automatically.
+GRID_M = 500.0
+
+DEFAULT_K = 60
+DEFAULT_MAX_RADIUS_M = 3_000.0
+MIN_SALES = 8
+
+# Hard sanity bounds on €/m². Measured on this DVF file: p99 is 693 769 and
+# the maximum 31 590 909 — figures that are data errors, not property. The
+# band only removes the impossible; the widest real French market tops out
+# around 25 000 €/m².
+PPSQM_MIN = 200.0
+PPSQM_MAX = 30_000.0
+
+# geo-dvf repeats the mutation's FULL price on every lot it contains, so a
+# building sold with 10 flats yields 10 rows each showing the whole price
+# against a single lot's surface — €/m² inflated tenfold. 712 759 of the
+# 2.13M usable rows in this file (33%) are such rows.
+#
+# The CSV carries `id_mutation` but the builder does not import it, so the
+# mutation is reconstructed from (date, total price, commune, street, number).
+# The address belongs in the key so two unrelated flats sold for the same
+# round price on the same day in the same commune are not merged: including it
+# recovers ~32k legitimate sales while the exclusion rate barely moves
+# (30.4% → 28.8%), i.e. nearly every collision really is one building.
+#
+# All lots of a mutation share an address, hence a bounding box, which is what
+# makes this window valid when evaluated on a spatially-filtered subset.
+#
+# Measured effect on the Nancy apartment median: 2519 → 2311 €/m².
+_MUTATION_KEY = (
+    "date_mutation, valeur_fonciere, code_commune, "
+    "adresse_nom_voie, adresse_numero"
+)
+
+# ------------------------------------------------------------------ bases
+#
+# What a listing is priced against, and in what unit. Three, because French
+# property is sold three ways and only one of them is a €/m² of floor area:
+#
+#   built  a dwelling, per m² of surface habitable — DVF's price_per_sqm
+#   land   a plot, per m² of *terrain* — a different column, a different
+#          population (no type_local, no bâti) and a 100x wider price range
+#   unit   a garage or a parking space, priced whole. €/m² of a 12 m² box is
+#          not a number anyone trades on, and DVF's surface for a dependency
+#          is missing as often as not
+#
+# Before this, `land` and `parking` fell through to the built cohort: a 557 m²
+# plot was compared to dwellings of 334-780 m² *habitables*, of which there are
+# none, so the score came back null and the listing dropped out of the cockpit
+# while its point stayed on the map. 612 of 7 498 cached ads (8 %) are land —
+# and 13 of the 22 around Fessy, so in rural areas it is most of them.
+
+BUILT, LAND, UNIT = "built", "land", "unit"
+
+# Sanity bands per basis, same purpose as PPSQM_MIN/MAX: remove the impossible,
+# keep everything real. Land is wide on purpose — farmland trades under 5 €/m²
+# and a serviced plot in an Alpine resort over 1 000.
+LAND_PPSQM_MIN, LAND_PPSQM_MAX = 0.5, 3_000.0
+UNIT_PRICE_MIN, UNIT_PRICE_MAX = 1_000.0, 300_000.0
+
+# A cohort this thin is one seller's opinion. Land and dependencies get a lower
+# bar than dwellings: 8 comparable plot sales inside 3 km do not exist in most
+# of rural France, and refusing to score there is what the old code already did
+# by accident.
+MIN_SALES_BY_BASIS = {BUILT: MIN_SALES, LAND: 5, UNIT: 5}
+
+UNIT_LABEL = {BUILT: "€/m²", LAND: "€/m² de terrain", UNIT: "€"}
+
+BASIS_BY_TYPE: dict[str, str] = {
+    "apartment": BUILT,
+    "house": BUILT,
+    "immeuble": BUILT,
+    "other": BUILT,
+    "land": LAND,
+    "parking": UNIT,
+}
+
+
+def basis_for(property_type: Optional[str]) -> str:
+    """The pricing basis for one of our neutral property types."""
+    return BASIS_BY_TYPE.get(property_type or "", BUILT)
+
+
+# DVF type_local values, keyed by our neutral property_type. None = compare
+# against the unfiltered cohort.
+DVF_TYPE_LOCAL: dict[str, Optional[str]] = {
+    "apartment": "Appartement",
+    "house": "Maison",
+    # NOT "Appartement", tempting as it looks. A whole building sells 20-40 %
+    # below the per-flat €/m² of the same street — the bulk discount — so
+    # against an apartment cohort every sanely priced building reads as a
+    # bargain, for a reason that has nothing to do with the deal. Until that
+    # discount is measured on DVF's own multi-lot mutations (see TODO), these
+    # keep the unfiltered cohort they already had while sitting in "other":
+    # labelling them must not silently change what their score means.
+    "immeuble": None,
+    "other": None,
+}
+
+
+@dataclass
+class LocalMarket:
+    """Reference prices around one candidate, from the k nearest DVF sales.
+
+    The `_ppsqm` field names are historical and now mean "the reference value,
+    in `unit`" — €/m² habitable for a dwelling, €/m² of terrain for a plot, a
+    whole price for a garage. Renaming them would touch every caller and every
+    stored payload for no gain; `unit` and `basis` say which one it is, and
+    every surface shown next to a value comes from the same basis.
+    """
+    n: int
+    median_ppsqm: float
+    p25_ppsqm: float
+    p75_ppsqm: float
+    radius_m: float
+    sample: list[float] = field(default_factory=list)
+    surfaces: list[float] = field(default_factory=list)
+    basis: str = BUILT
+    # For land: which population the cohort came from. "terrain à bâtir" when
+    # DVF had enough of those nearby, "terrain nu" when it had to widen to
+    # bare land of any use — a distinction worth 100x in price, so it is
+    # reported rather than buried.
+    scope: Optional[str] = None
+
+    @property
+    def unit(self) -> str:
+        return UNIT_LABEL[self.basis]
+
+    @property
+    def usable(self) -> bool:
+        return self.n >= MIN_SALES_BY_BASIS[self.basis] and self.median_ppsqm > 0
+
+    def as_dict(self) -> dict:
+        out = {
+            "n_sales": self.n,
+            "median_ppsqm": round(self.median_ppsqm, 2),
+            "p25_ppsqm": round(self.p25_ppsqm, 2),
+            "p75_ppsqm": round(self.p75_ppsqm, 2),
+            "radius_m": round(self.radius_m),
+            "basis": self.basis,
+            "unit": self.unit,
+        }
+        if self.scope:
+            out["scope"] = self.scope
+        return out
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One listing to price. `key` is echoed back to match up the results."""
+    key: str
+    lat: float
+    lng: float
+    surface: float
+
+
+def _bbox_degrees(lat: float, radius_m: float) -> tuple[float, float]:
+    """Half-width of the search box in degrees, (lat, lng)."""
+    dlat = radius_m / M_PER_DEG_LAT
+    # Guard the pole singularity; irrelevant for France but free.
+    dlng = radius_m / (M_PER_DEG_LAT * max(math.cos(math.radians(lat)), 0.01))
+    return dlat, dlng
+
+
+def _distance_sql(lat_col: str, lng_col: str) -> str:
+    """Equirectangular distance in metres between a DVF row and a candidate."""
+    return (
+        f"sqrt("
+        f"  pow((d.latitude - {lat_col}) * {M_PER_DEG_LAT}, 2)"
+        f"+ pow((d.longitude - {lng_col}) * {M_PER_DEG_LAT}"
+        f"      * cos(radians({lat_col})), 2))"
+    )
+
+
+def _values_clause(candidates: Sequence[Candidate]) -> str:
+    """Inline VALUES rows.
+
+    Candidates come from a live scrape, so they are not in listings.db yet
+    and cannot be joined from there. Every field is coerced to a Python
+    float/int before formatting, so nothing user-controlled reaches the SQL
+    text — the index, not the listing id, is what identifies a row.
+    """
+    rows = []
+    for i, c in enumerate(candidates):
+        rows.append(f"({int(i)}, {float(c.lat)}, {float(c.lng)}, {float(c.surface)})")
+    return ", ".join(rows)
+
+
+# Per basis: the value being compared, the dimension the surface band and the
+# comparability fit run on, and which DVF rows are even in the population.
+#
+# `flag` splits the land population in two without a second query: rows DVF
+# itself labels "terrain à bâtir" against every bare-land sale. Both aggregates
+# come back and Python picks — see `local_markets_sync`.
+_BASIS_SQL: dict[str, dict[str, str]] = {
+    BUILT: {
+        "value": "d.price_per_sqm",
+        "dim": "d.surface_reelle_bati",
+        "where": f"""AND d.price_per_sqm BETWEEN {PPSQM_MIN} AND {PPSQM_MAX}
+                     AND d.surface_reelle_bati > 0""",
+        "flag": "FALSE",
+    },
+    LAND: {
+        "value": "d.valeur_fonciere / d.surface_terrain",
+        "dim": "d.surface_terrain",
+        # No bâti and no type_local: what DVF records for a plot sold bare. A
+        # row carrying a dwelling would bring the building's value with it.
+        "where": f"""AND d.surface_terrain > 0
+                     AND coalesce(d.surface_reelle_bati, 0) = 0
+                     AND d.type_local IS NULL
+                     AND d.valeur_fonciere / d.surface_terrain
+                         BETWEEN {LAND_PPSQM_MIN} AND {LAND_PPSQM_MAX}""",
+        "flag": "d.nature_mutation ILIKE '%terrain à b%tir%'",
+    },
+    UNIT: {
+        "value": "d.valeur_fonciere",
+        # No dimension: a garage is priced whole, so there is no band to apply
+        # and no surface fit to compute. Comparability rests on proximity.
+        "dim": "NULL",
+        "where": f"""AND d.type_local = 'Dépendance'
+                     AND d.valeur_fonciere
+                         BETWEEN {UNIT_PRICE_MIN} AND {UNIT_PRICE_MAX}""",
+        "flag": "FALSE",
+    },
+}
+
+
+def zone_prices(
+    lat: float,
+    lng: float,
+    *,
+    property_type: Optional[str] = None,
+    radius_m: float = 1_000.0,
+) -> dict:
+    """What the DVF sales inside `radius_m` of a point actually went for.
+
+    `local_markets_sync` answers "is *this* listing cheap"; this answers "what
+    does a m² cost here", which is the question a dossier opens with and the
+    only one available before there is any listing to price. Same populations,
+    same bands, same multi-lot exclusion, so the two can never disagree — and
+    the same land split, since a zone's plots and its fields are two markets.
+    """
+    from .opendata import _open_duckdb
+
+    basis = basis_for(property_type)
+    b = _BASIS_SQL[basis]
+    dlat, dlng = _bbox_degrees(lat, radius_m)
+    dist = (
+        f"sqrt(pow((d.latitude - {float(lat)}) * {M_PER_DEG_LAT}, 2)"
+        f" + pow((d.longitude - {float(lng)}) * {M_PER_DEG_LAT}"
+        f" * cos(radians({float(lat)})), 2))"
+    )
+    type_local = DVF_TYPE_LOCAL.get(property_type or "", None)
+    type_filter = (
+        f"AND d.type_local = '{type_local}'" if type_local and basis == BUILT else ""
+    )
+    sql = f"""
+        WITH near AS (
+            SELECT {b['value']} AS value, {b['dim']} AS dim, {b['flag']} AS flagged,
+                   d.year,
+                   count(*) OVER (PARTITION BY {_MUTATION_KEY}) AS lots
+            FROM dvf d
+            WHERE d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?
+              AND {dist} <= {float(radius_m)}
+              {b['where']}
+              {type_filter}
+        ), clean AS (SELECT * FROM near WHERE lots = 1)
+        SELECT count(*) AS n, median(value) AS median,
+               quantile_cont(value, 0.25) AS p25,
+               quantile_cont(value, 0.75) AS p75,
+               median(dim) AS median_dim, max(year) AS last_year,
+               count(*) FILTER (flagged) AS n_flagged,
+               median(value) FILTER (flagged) AS median_flagged,
+               quantile_cont(value, 0.25) FILTER (flagged) AS p25_flagged,
+               quantile_cont(value, 0.75) FILTER (flagged) AS p75_flagged,
+               median(dim) FILTER (flagged) AS median_dim_flagged
+        FROM clean
+    """
+    con = _open_duckdb()
+    try:
+        row = con.execute(
+            sql, [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
+        ).fetchone()
+    finally:
+        con.close()
+
+    (n, med, p25, p75, dim, last_year, n_f, med_f, p25_f, p75_f, dim_f) = row
+    scope = None
+    if basis == LAND:
+        if int(n_f or 0) >= MIN_SALES_BY_BASIS[LAND]:
+            n, med, p25, p75, dim = n_f, med_f, p25_f, p75_f, dim_f
+            scope = "terrain à bâtir"
+        else:
+            scope = "terrain nu, tous usages"
+    return {
+        "basis": basis,
+        "unit": UNIT_LABEL[basis],
+        "scope": scope,
+        "n_sales": int(n or 0),
+        "radius_m": round(radius_m),
+        "median": round(med, 2) if med else None,
+        "p25": round(p25, 2) if p25 else None,
+        "p75": round(p75, 2) if p75 else None,
+        "median_surface": round(dim, 1) if dim else None,
+        "last_year": int(last_year) if last_year else None,
+        "usable": int(n or 0) >= MIN_SALES_BY_BASIS[basis],
+    }
+
+
+def population_sql(basis: str) -> dict[str, str]:
+    """The value, dimension and population filter of a basis, for callers that
+    need to list the same sales this module scores against.
+
+    Shared rather than restated: a dossier that listed a different population
+    from the one behind the score is the contradiction this project already fixed
+    once at cell level. Every expression is written against the alias `d`.
+    """
+    return dict(_BASIS_SQL[basis])
+
+
+def _query(
+    candidates: Sequence[Candidate],
+    *,
+    basis: str,
+    type_local: Optional[str],
+    k: int,
+) -> str:
+    """One statement: clean the DVF rows near the batch, then rank the k
+    nearest per candidate and aggregate. `clean` is evaluated once for the
+    whole batch rather than per candidate.
+
+    Two rankings per candidate, not one: `rn` over the whole population and
+    `rn_flag` over the flagged subset, so the aggregates below can serve
+    "nearest plots" and "nearest building plots" from a single scan.
+    """
+    b = _BASIS_SQL[basis]
+    dist = _distance_sql("c.lat", "c.lng")
+    type_filter = (
+        f"AND d.type_local = '{type_local}'" if type_local and basis == BUILT else ""
+    )
+    # A garage has no comparable surface, so the band is dropped rather than
+    # applied to a NULL — which would join nothing at all.
+    # `d.dim` here, not the raw column: by this point `d` is the `clean` CTE,
+    # which exposes the basis's dimension under that one name.
+    band = "" if b["dim"] == "NULL" else (
+        "AND d.dim BETWEEN c.dim * (1 - ?) AND c.dim * (1 + ?)"
+    )
+    agg = ", ".join(
+        f"""{fn} FILTER (WHERE {cond}) AS {name}"""
+        for cond, suffix in (("rn <= {k}", ""), ("flagged AND rn_flag <= {k}", "_f"))
+        for fn, name in (
+            ("count(*)", f"n{suffix}"),
+            ("median(value)", f"median{suffix}"),
+            ("quantile_cont(value, 0.25)", f"p25{suffix}"),
+            ("quantile_cont(value, 0.75)", f"p75{suffix}"),
+            ("max(dist_m)", f"radius{suffix}"),
+            ("list(value)", f"sample{suffix}"),
+            ("list(dim)", f"dims{suffix}"),
+        )
+    ).format(k=int(k))
+    return f"""
+        WITH cand(cid, lat, lng, dim) AS (VALUES {_values_clause(candidates)}),
+        near AS (
+            SELECT d.latitude, d.longitude,
+                   {b['value']} AS value,
+                   {b['dim']}   AS dim,
+                   {b['flag']}  AS flagged,
+                   count(*) OVER (PARTITION BY {_MUTATION_KEY}) AS lots
+            FROM dvf d
+            WHERE d.latitude  BETWEEN ? AND ?
+              AND d.longitude BETWEEN ? AND ?
+              {b['where']}
+              {type_filter}
+        ),
+        clean AS (SELECT * FROM near WHERE lots = 1),
+        pairs AS (
+            SELECT c.cid, d.value, d.dim, d.flagged,
+                   {dist} AS dist_m,
+                   row_number() OVER (PARTITION BY c.cid ORDER BY {dist}) AS rn,
+                   row_number() OVER (PARTITION BY c.cid, d.flagged
+                                      ORDER BY {dist}) AS rn_flag
+            FROM cand c
+            JOIN clean d
+              ON d.latitude  BETWEEN c.lat - ? AND c.lat + ?
+             AND d.longitude BETWEEN c.lng - ? AND c.lng + ?
+             {band}
+        )
+        SELECT cid, {agg}
+        FROM pairs
+        GROUP BY cid
+    """
+
+
+def local_markets_sync(
+    candidates: Sequence[Candidate],
+    *,
+    property_type: Optional[str] = None,
+    k: int = DEFAULT_K,
+    radius_m: float = DEFAULT_MAX_RADIUS_M,
+    surface_band: float = 0.4,
+) -> dict[str, LocalMarket]:
+    """Map candidate key → LocalMarket, for the candidates that have enough
+    nearby sales. Keys missing from the result have no local reference and
+    the caller should fall back to the commune cohort.
+
+    One query for the whole batch — per-candidate queries would re-scan the
+    DVF table once per listing.
+    """
+    from .opendata import _open_duckdb
+
+    basis = basis_for(property_type)
+    # A dwelling and a plot are unusable without their dimension; a garage is
+    # priced whole, so demanding one would throw every parking away.
+    usable = [
+        c for c in candidates
+        if c.lat and c.lng and (basis == UNIT or (c.surface and c.surface > 0))
+    ]
+    if not usable:
+        return {}
+
+    type_local = DVF_TYPE_LOCAL.get(property_type or "", None)
+    reach = max(radius_m, GRID_M)
+    dlat, dlng = _bbox_degrees(
+        sum(c.lat for c in usable) / len(usable), reach
+    )
+    sql = _query(usable, basis=basis, type_local=type_local, k=k)
+    # Outer box covering the whole batch (cheap pre-filter for the mutation
+    # window), then the per-candidate box inside the join.
+    params = [
+        min(c.lat for c in usable) - dlat, max(c.lat for c in usable) + dlat,
+        min(c.lng for c in usable) - dlng, max(c.lng for c in usable) + dlng,
+        dlat, dlat, dlng, dlng,
+    ]
+    if basis != UNIT:
+        params += [surface_band, surface_band]
+
+    con = _open_duckdb()
+    try:
+        rows = con.execute(sql, params).fetchall()
+    finally:
+        con.close()
+
+    out: dict[str, LocalMarket] = {}
+    for row in rows:
+        lm = _pick(row, basis)
+        if lm and lm.usable:
+            out[usable[int(row[0])].key] = lm
+    return out
+
+
+def _pick(row: tuple, basis: str) -> Optional[LocalMarket]:
+    """One result row → the LocalMarket to score against.
+
+    For land the query returns two cohorts: every bare-land sale nearby, and
+    the subset DVF calls "terrain à bâtir". The narrow one wins whenever it is
+    big enough, because farmland and a serviced plot differ by two orders of
+    magnitude and their median together means nothing. When it is not, the wide
+    cohort is used and `scope` says so — a caller can then decide whether to
+    trust it.
+    """
+    cid, n, med, p25, p75, rmax, sample, dims, nf, medf, p25f, p75f, rmaxf, samplef, dimsf = row
+    scope = None
+    if basis == LAND:
+        if int(nf or 0) >= MIN_SALES_BY_BASIS[LAND]:
+            n, med, p25, p75, rmax, sample, dims = nf, medf, p25f, p75f, rmaxf, samplef, dimsf
+            scope = "terrain à bâtir"
+        else:
+            scope = "terrain nu, tous usages"
+    if not n:
+        return None
+    return LocalMarket(
+        n=int(n),
+        median_ppsqm=float(med or 0.0),
+        p25_ppsqm=float(p25 or 0.0),
+        p75_ppsqm=float(p75 or 0.0),
+        radius_m=float(rmax or 0.0),
+        sample=[float(x) for x in (sample or [])],
+        surfaces=[float(x) for x in (dims or []) if x is not None],
+        basis=basis,
+        scope=scope,
+    )
+
+
+async def local_markets(
+    candidates: Sequence[Candidate],
+    *,
+    property_type: Optional[str] = None,
+    k: int = DEFAULT_K,
+    radius_m: float = DEFAULT_MAX_RADIUS_M,
+    surface_band: float = 0.4,
+) -> dict[str, LocalMarket]:
+    """Async wrapper — DuckDB is synchronous and holds the GIL during a scan."""
+    try:
+        return await asyncio.to_thread(
+            local_markets_sync, candidates,
+            property_type=property_type, k=k,
+            radius_m=radius_m, surface_band=surface_band,
+        )
+    except Exception as e:
+        # No local DVF file, unreadable DB, schema drift — the detector still
+        # works off the commune cohort, so this must never be fatal.
+        log.warning("local market lookup failed (%s: %s) — falling back to commune",
+                    type(e).__name__, e)
+        return {}

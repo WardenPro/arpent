@@ -1,0 +1,395 @@
+"""Offline tests for the listings cache — real SQLite in a temp dir."""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from mcp_scraper import store
+from mcp_scraper.schemas import Listing, Location, Money
+
+
+@pytest.fixture
+def db(tmp_path):
+    return tmp_path / "listings.db"
+
+
+def car(listing_id: str = "42", price: float = 8000.0) -> Listing:
+    return Listing(
+        site="leboncoin",
+        id=listing_id,
+        url=f"https://www.leboncoin.fr/voitures/{listing_id}.htm",
+        title="Renault Clio IV",
+        price=Money(amount=price),
+        location=Location(city="Nancy", zipcode="54000"),
+    )
+
+
+FULL_EXTRA = {
+    "kind": "car", "brand": "RENAULT", "model": "CLIO",
+    "year": 2015, "mileage_km": 120000, "fuel": "diesel",
+}
+
+
+# ---------- merge-on-update ----------
+
+def test_partial_reindex_does_not_erase_typed_fields(db):
+    """A later, less detailed upsert must not drop the row from the cohort.
+
+    `detect_underpriced_cars` records year/mileage/fuel; a plain `search`
+    may not. `query_cohort_cars` requires year AND mileage_km, so nulling
+    them silently shrank every subsequent cohort.
+    """
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car(), {"kind": "car"})], path=db)
+
+    rows = store.query_cohort_cars(brand="RENAULT", path=db)
+    assert len(rows) == 1
+    assert rows[0]["year"] == 2015
+    assert rows[0]["mileage_km"] == 120000
+    assert rows[0]["fuel"] == "diesel"
+
+
+def test_a_real_value_still_overwrites(db):
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car(), {**FULL_EXTRA, "mileage_km": 130000})], path=db)
+    assert store.query_cohort_cars(brand="RENAULT", path=db)[0]["mileage_km"] == 130000
+
+
+def _description(db, listing_id: str = "42") -> str | None:
+    with store._connect(db) as conn:
+        row = conn.execute(
+            "SELECT description FROM listings WHERE id=?", (listing_id,)
+        ).fetchone()
+    return row["description"]
+
+
+@pytest.mark.parametrize("blank", [None, ""])
+def test_a_search_page_does_not_erase_a_fetched_description(db, blank):
+    """The body costs a detail fetch; a re-index must not throw it away.
+
+    A search page carries no ad body, so re-sweeping an area used to blank
+    every description already paid for — `description` sat in
+    _ALWAYS_OVERWRITE, which made the UPDATE unconditional. Both shapes an
+    adapter can yield are checked: None, and the empty string that would slip
+    past a plain COALESCE.
+    """
+    with_body = car()
+    with_body.description = "Studio meublé, résidence hôtelière, bail commercial."
+    store.upsert_listings([(with_body, FULL_EXTRA)], path=db)
+    assert _description(db)
+
+    from_search = car()
+    from_search.description = blank
+    store.upsert_listings([(from_search, {"kind": "car"})], path=db)
+
+    assert _description(db) == with_body.description
+
+
+def test_a_fresh_body_still_replaces_an_older_one(db):
+    first = car()
+    first.description = "Ancienne description."
+    store.upsert_listings([(first, FULL_EXTRA)], path=db)
+
+    revised = car()
+    revised.description = "Prix baissé, travaux à prévoir."
+    store.upsert_listings([(revised, FULL_EXTRA)], path=db)
+
+    assert _description(db) == "Prix baissé, travaux à prévoir."
+
+
+def test_price_change_is_recorded_and_missing_price_does_not_erase(db):
+    store.upsert_listings([(car(price=8000), FULL_EXTRA)], path=db)
+    r = store.upsert_listings([(car(price=7000), FULL_EXTRA)], path=db)
+    assert r["price_changed"] == 1
+
+    # A parse hiccup yields a priceless Listing — the known price must survive.
+    priceless = car()
+    priceless.price = None
+    store.upsert_listings([(priceless, FULL_EXTRA)], path=db)
+    assert store.query_cohort_cars(brand="RENAULT", path=db)[0]["price"] == 7000
+
+
+def test_last_seen_at_always_advances(db):
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    first = store.query_cohort_cars(brand="RENAULT", path=db)[0]
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    second = store.query_cohort_cars(brand="RENAULT", path=db)[0]
+    assert second["last_seen_at"] >= first["last_seen_at"]
+    assert second["first_seen_at"] == first["first_seen_at"]
+
+
+# ---------- batched freshness ----------
+
+def test_decote_reports_the_launch_price_not_the_current_one(db):
+    """One query for many listings: the detectors score up to 50 per call."""
+    store.upsert_listings(
+        [(car("1", 10000), FULL_EXTRA), (car("2", 20000), FULL_EXTRA)], path=db
+    )
+    store.upsert_listings([(car("1", 9000), FULL_EXTRA)], path=db)
+
+    out = store.decote(["1", "2", "missing"], path=db)
+    assert out["1"]["initial_price"] == 10000
+    assert out["1"]["current_price"] == 9000
+    assert out["2"]["initial_price"] == 20000
+    assert "missing" not in out
+
+
+def test_decote_empty_input_hits_no_db(db):
+    assert store.decote([], path=db) == {}
+    assert store.price_cuts([], path=db) == {}
+
+
+# ---------- price cuts ----------
+
+def test_price_cuts_pairs_consecutive_levels(db):
+    store.upsert_listings([(car("1", 200_000), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("1", 180_000), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("1", 171_000), FULL_EXTRA)], path=db)
+
+    cuts = store.price_cuts(["1"], path=db)["1"]
+    assert [(c["old_price"], c["new_price"]) for c in cuts] == [
+        (200_000, 180_000), (180_000, 171_000)]
+    assert cuts[0]["cut_pct"] == 10.0
+    assert cuts[1]["cut_pct"] == 5.0
+    # Absolute and relative disagree on which cut was bigger, which is the
+    # whole reason both are stored.
+    assert cuts[0]["cut_abs"] == 20_000 and cuts[1]["cut_abs"] == 9_000
+
+
+def test_price_cuts_records_a_raise_as_a_negative_cut(db):
+    """A seller who re-lists higher must not read the same as one who held."""
+    store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("1", 110_000), FULL_EXTRA)], path=db)
+
+    cut = store.price_cuts(["1"], path=db)["1"][0]
+    assert cut["cut_abs"] == -10_000
+    assert cut["cut_pct"] == -10.0
+    d = store.decote(["1"], path=db)["1"]
+    assert d["n_cuts"] == 0 and d["n_raises"] == 1
+
+
+def test_listing_that_never_moved_is_present_with_zero_cuts(db):
+    """The old price_drop field could not tell "never moved" from "unknown"."""
+    store.upsert_listings([(car("1", 90_000), FULL_EXTRA)], path=db)
+    assert "1" not in store.price_cuts(["1"], path=db)
+    d = store.decote(["1"], path=db)["1"]
+    assert d["n_cuts"] == 0
+    assert d["total_pct"] == 0.0
+    assert d["last_cut_pct"] is None
+
+
+def test_reobserving_the_same_price_extends_the_level(db):
+    """The observation that changes nothing is what dates the next cut."""
+    store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        # Backdate the level so "seen again later" is measurable without sleeping.
+        conn.execute("UPDATE price_history SET observed_at=observed_at-864000, "
+                     "last_observed_at=last_observed_at-864000")
+        conn.execute("UPDATE listings SET first_seen_at=first_seen_at-864000")
+
+    store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        rows = conn.execute("SELECT observed_at, last_observed_at, price "
+                            "FROM price_history WHERE listing_id='1'").fetchall()
+    assert len(rows) == 1, "an unchanged price must not open a new level"
+    assert rows[0]["last_observed_at"] - rows[0]["observed_at"] >= 864000 - 5
+
+    store.upsert_listings([(car("1", 95_000), FULL_EXTRA)], path=db)
+    cut = store.price_cuts(["1"], path=db)["1"][0]
+    # The old price is known to have stood ~10 days, and the cut is bracketed
+    # tightly because we saw the old price moments before it moved.
+    assert cut["days_at_old_price"] >= 9.9
+    assert cut["bracket_days"] <= 0.1
+
+
+def test_decote_separates_pace_from_total(db):
+    store.upsert_listings([(car("1", 300_000), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET first_seen_at=first_seen_at-5270400")  # 61 j
+        conn.execute("UPDATE price_history SET observed_at=observed_at-5270400, "
+                     "last_observed_at=last_observed_at-5270400")
+    store.upsert_listings([(car("1", 240_000), FULL_EXTRA)], path=db)
+
+    d = store.decote(["1"], path=db)["1"]
+    assert d["total_pct"] == 20.0
+    assert d["n_cuts"] == 1
+    assert d["days_on_market"] >= 60.9
+    # 20 % over ~2 months, not 20 % per month.
+    assert 9.0 <= d["pct_per_month"] <= 11.0
+    assert d["days_since_last_cut"] <= 0.1
+
+
+def test_decote_suppresses_pace_on_a_fresh_listing(db):
+    """A 5 % cut on day two does not annualise to anything meaningful."""
+    store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("1", 95_000), FULL_EXTRA)], path=db)
+    d = store.decote(["1"], path=db)["1"]
+    assert d["total_pct"] == 5.0
+    assert d["pct_per_month"] is None
+
+
+def test_price_history_timestamps_are_seconds_not_nanoseconds(db):
+    """Mixed units in one file silently break every date comparison."""
+    store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        row = conn.execute("SELECT observed_at, last_observed_at, "
+                           "(SELECT first_seen_at FROM listings WHERE id='1') fs "
+                           "FROM price_history").fetchone()
+    assert row["observed_at"] < store._NS_THRESHOLD
+    assert abs(row["observed_at"] - row["fs"]) <= 2
+
+
+def test_migration_converts_nanosecond_history_and_backfills_end_date(db):
+    """A file written by v3 must come out queryable, not just readable."""
+    store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE price_history SET observed_at=observed_at*1000000000, "
+                     "last_observed_at=NULL")
+    store._initialized.discard(str(db))   # force the migration path to run again
+
+    with store._connect(db) as conn:
+        row = conn.execute("SELECT observed_at, last_observed_at FROM price_history").fetchone()
+    assert row["observed_at"] < store._NS_THRESHOLD
+    assert row["last_observed_at"] == row["observed_at"]
+
+
+# ---------- department derivation ----------
+
+@pytest.mark.parametrize(
+    "zipcode,expected",
+    [("54000", "54"), ("75001", "75"), ("20137", "2A"), ("20250", "2B"),
+     ("97400", "974"), ("", None), (None, None), ("x", None)],
+)
+def test_department_from_zipcode(zipcode, expected):
+    assert store.department_from_zipcode(zipcode) == expected
+
+
+def test_department_comes_from_the_zipcode_not_the_search_scope(db):
+    """A sweep of one department returns ads from its neighbours.
+
+    `_extra` in the indexer stamps the swept department onto every listing it
+    finds, and leboncoin answers a city query with nearby towns — so a dept-74
+    sweep filed Boulogne-sur-Mer (62200) under "74". Querying Haute-Savoie then
+    returned buildings 800 km away. The listing's own postal code decides.
+    """
+    far = car("1")
+    far.location = Location(city="Boulogne-sur-Mer", zipcode="62200")
+    store.upsert_listings([(far, {**FULL_EXTRA, "department": "74"})], path=db)
+
+    with store._connect(db) as conn:
+        row = conn.execute("SELECT department, zipcode FROM listings WHERE id='1'").fetchone()
+    assert row["department"] == "62"
+
+
+def test_the_search_scope_still_fills_in_a_listing_with_no_zipcode(db):
+    """Fallback, not override: an ad without a postal code keeps the scope."""
+    nowhere = car("2")
+    nowhere.location = Location(city="Quelque part", zipcode=None)
+    store.upsert_listings([(nowhere, {**FULL_EXTRA, "department": "74"})], path=db)
+
+    with store._connect(db) as conn:
+        row = conn.execute("SELECT department FROM listings WHERE id='2'").fetchone()
+    assert row["department"] == "74"
+
+
+# ---------- removal guard ----------
+
+def test_mark_missing_refuses_to_wipe_a_scope_a_partial_sweep_never_covered(db):
+    """A 2-page sweep is no evidence that the other 11 000 listings are gone.
+
+    refresh_pool reads ~70 ads per search against 11 553 active for_sale rows in
+    one department, and had --mark-missing on by default. Every read path filters
+    removed_at, so the first scheduled run would have emptied the map, the
+    cohorts and the rankings in one statement.
+    """
+    old = int(time.time()) - 48 * 3600
+    for i in range(40):
+        store.upsert_listings([(car(str(i), 10_000 + i), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET last_seen_at=?", (old,))
+
+    # The sweep "saw" 3 of 40 — nowhere near enough to condemn the other 37.
+    n = store.mark_missing({"0", "1", "2"}, kind="car", path=db)
+    assert n == 0
+    with store._connect(db) as conn:
+        still = conn.execute(
+            "SELECT COUNT(*) c FROM listings WHERE removed_at IS NULL").fetchone()["c"]
+    assert still == 40
+
+
+def test_mark_missing_still_removes_a_plausible_handful(db):
+    """The guard must not block the case it exists to permit."""
+    old = int(time.time()) - 48 * 3600
+    for i in range(40):
+        store.upsert_listings([(car(str(i), 10_000 + i), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET last_seen_at=?", (old,))
+
+    # 38 of 40 seen: the 2 absent ones are credibly gone (5 % < 20 % ceiling).
+    seen = {str(i) for i in range(40)} - {"7", "19"}
+    assert store.mark_missing(seen, kind="car", path=db) == 2
+    with store._connect(db) as conn:
+        gone = {r["id"] for r in conn.execute(
+            "SELECT id FROM listings WHERE removed_at IS NOT NULL")}
+    assert gone == {"7", "19"}
+
+
+def test_mark_missing_spares_listings_seen_in_this_very_pass(db):
+    """A listing just upserted is not stale, whatever the seen-set says."""
+    store.upsert_listings([(car("1", 10_000), FULL_EXTRA)], path=db)
+    assert store.mark_missing(set(), kind="car", path=db) == 0
+
+
+# ---------- photos (schema v5) ----------
+
+def _images(db, listing_id: str = "42"):
+    import json
+    with store._connect(db) as conn:
+        raw = conn.execute("SELECT images FROM listings WHERE id=?", (listing_id,)).fetchone()[0]
+    return json.loads(raw) if raw else None
+
+
+def test_photos_are_persisted(db):
+    l = car().model_copy(update={"images": ["https://img.leboncoin.fr/a.jpg",
+                                            "https://img.leboncoin.fr/b.jpg"]})
+    store.upsert_listings([(l, FULL_EXTRA)], path=db)
+    assert _images(db) == ["https://img.leboncoin.fr/a.jpg", "https://img.leboncoin.fr/b.jpg"]
+
+
+def test_a_pass_without_photos_keeps_the_stored_ones(db):
+    with_photos = car().model_copy(update={"images": ["https://img.leboncoin.fr/a.jpg"]})
+    store.upsert_listings([(with_photos, FULL_EXTRA)], path=db)
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    assert _images(db) == ["https://img.leboncoin.fr/a.jpg"]
+
+
+def test_photo_list_is_capped(db):
+    many = [f"https://img.leboncoin.fr/{i}.jpg" for i in range(store.MAX_IMAGES + 10)]
+    store.upsert_listings([(car().model_copy(update={"images": many}), FULL_EXTRA)], path=db)
+    assert len(_images(db)) == store.MAX_IMAGES
+
+
+def test_migration_adds_the_images_column_to_a_v4_file(db):
+    import sqlite3
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    raw = sqlite3.connect(db)
+    # A v4 file, rebuilt by hand rather than with DROP COLUMN: older SQLite
+    # builds (the CI runners') rewrite the CREATE text for that and trip on the
+    # schema's comments. The store recreates the view on the next connection.
+    cols = [r[1] for r in raw.execute("PRAGMA table_info(listings)") if r[1] != "images"]
+    raw.execute("DROP VIEW IF EXISTS price_cuts")
+    raw.execute(f"CREATE TABLE v4 AS SELECT {', '.join(cols)} FROM listings")
+    raw.execute("DROP TABLE listings")
+    raw.execute("ALTER TABLE v4 RENAME TO listings")
+    raw.execute("PRAGMA user_version = 4")
+    raw.commit()
+    raw.close()
+    store._initialized.discard(str(db))
+
+    with store._connect(db) as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(listings)")}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    assert "images" in cols
+    assert version == 5
+    assert _images(db) is None

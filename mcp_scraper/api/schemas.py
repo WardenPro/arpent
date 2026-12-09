@@ -1,0 +1,549 @@
+"""Response models of `/api/v1/*` — the OpenAPI contract the TS client is built from.
+
+Kept separate from the domain dicts (`tools.cache_search.card`) on purpose:
+the domain may grow fields, the contract only changes when this file does,
+and the contract test diffs the generated schema.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+
+class MarketPosition(BaseModel):
+    """Where the asking price sits against its local market (None = not scored)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    score: Optional[float] = None
+    decote_pct: Optional[float] = None
+    robust_z: Optional[float] = None
+    confidence: Optional[str] = None
+    penalties: Optional[Any] = None
+    market: Optional[dict[str, Any]] = None
+
+
+class ListingCard(BaseModel):
+    id: str
+    site: str
+    kind: Optional[str] = None
+    title: Optional[str] = None
+    url: Optional[str] = None
+    price: Optional[float] = None
+    price_per_sqm: Optional[float] = None
+    surface: Optional[float] = None
+    rooms: Optional[int] = None
+    bedrooms: Optional[int] = None
+    property_type: Optional[str] = None
+    dpe: Optional[str] = None
+    ges: Optional[str] = None
+    seller_kind: Optional[str] = None
+    city: Optional[str] = None
+    zipcode: Optional[str] = None
+    insee_code: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    brand: Optional[str] = None
+    model: Optional[str] = None
+    year: Optional[int] = None
+    mileage_km: Optional[int] = None
+    fuel: Optional[str] = None
+    gearbox: Optional[str] = None
+    first_seen_at: Optional[int] = None
+    last_seen_at: Optional[int] = None
+    images: list[str]
+    excerpt: str
+    is_new: bool
+    market: Optional[MarketPosition] = None
+
+
+class SearchPage(BaseModel):
+    total: int
+    median_price: Optional[float] = None
+    median_ppsqm: Optional[float] = None
+    page: int
+    page_size: int
+    ranked_within: Optional[int] = None
+    listings: list[ListingCard]
+
+
+class ListingFull(ListingCard):
+    description: Optional[str] = None
+
+
+class ListingDetail(BaseModel):
+    """The detail page: the listing and the market evidence behind its score."""
+
+    model_config = ConfigDict(extra="allow")
+
+    listing: ListingFull
+    sales: list[dict[str, Any]] = []
+    cells: list[dict[str, Any]] = []
+    comparables: Optional[Any] = None
+
+
+class ApiError(BaseModel):
+    detail: str
+
+
+class Chip(BaseModel):
+    """One removable filter pill. `value` is set for keyword chips (one per term)."""
+
+    field: str
+    label: str
+    value: Optional[str] = None
+
+
+class ParsedQuery(BaseModel):
+    filters: dict[str, Any]
+    chips: list[Chip]
+
+
+# ------------------------------------------------------------------ agents
+
+TOOL_NAME = r"^[a-z_]{1,40}$"
+
+
+class AgentOut(BaseModel):
+    id: str
+    name: str
+    initials: str
+    color: str
+    description: str
+    instructions: str
+    tools: Optional[list[str]] = None  # None = every tool the site allows
+    model: Optional[str] = None
+    system: bool  # provided with the site: read-only
+    created_at: int
+
+
+class AgentIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field("", max_length=300)
+    instructions: str = Field("", max_length=8000)
+    tools: Optional[list[Annotated[str, StringConstraints(pattern=TOOL_NAME)]]] = Field(
+        None, max_length=40)
+    model: Optional[str] = Field(None, max_length=120)
+    color: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class AgentPatch(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=80)
+    description: Optional[str] = Field(None, max_length=300)
+    instructions: Optional[str] = Field(None, max_length=8000)
+    tools: Optional[list[Annotated[str, StringConstraints(pattern=TOOL_NAME)]]] = Field(
+        None, max_length=40)
+    all_tools: bool = False  # `tools: null` cannot say « every tool » in a patch
+    model: Optional[str] = Field(None, max_length=120)
+    color: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class AgentTool(BaseModel):
+    name: str
+    description: str
+
+
+# --------------------------------------------------------------------- map
+
+
+class CommuneOut(BaseModel):
+    code_commune: str
+    commune: Optional[str] = None
+    sales: int
+    median_ppsqm: Optional[float] = None
+    lat: float
+    lng: float
+    ads: int
+
+
+class MapZone(BaseModel):
+    communes: int
+    sales: int
+    ads: int
+    median_ppsqm: Optional[float] = None
+
+
+class CommunesMap(BaseModel):
+    """GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus
+    the commune list and the legend's six classes."""
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    features: list[dict[str, Any]]
+    communes: list[CommuneOut]
+    breaks: list[float]
+    too_wide: bool
+    truncated: bool = False
+    value_kind: str
+    zone: Optional[MapZone] = None
+
+
+class Place(BaseModel):
+    name: str
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    lat: float
+    lng: float
+
+
+# ---------------------------------------------------------------- accounts
+
+LISTING_ID = r"^[A-Za-z0-9_.:-]+$"
+
+
+class Me(BaseModel):
+    id: str
+    email: str
+    name: str
+    is_admin: bool
+    # Echoed in the X-CSRF-Token header of every write (see api/auth.py).
+    csrf_token: str
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+
+
+class RegisterIn(BaseModel):
+    token: str = Field(max_length=100)
+    email: str = Field(max_length=254)
+    name: str = Field(default="", max_length=80)
+    password: str = Field(max_length=256)
+
+
+class PasswordIn(BaseModel):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+
+
+class SessionOut(BaseModel):
+    # A hash of the stored id, never the stored id (accounts.public_id).
+    id: str
+    created_at: int
+    last_seen_at: int
+    user_agent: Optional[str] = None
+    current: bool
+
+
+class ResetInfo(BaseModel):
+    email: str
+    expires_at: int
+
+
+class ResetIn(BaseModel):
+    token: str = Field(max_length=100)
+    password: str = Field(max_length=256)
+
+
+class ResetCreated(BaseModel):
+    url: str
+    expires_at: int
+
+
+class InviteInfo(BaseModel):
+    email: Optional[str] = None
+    expires_at: int
+
+
+class InviteIn(BaseModel):
+    email: Optional[str] = Field(default=None, max_length=254)
+    days: int = Field(default=7, ge=1, le=30)
+
+
+class InviteCreated(BaseModel):
+    token: str
+    url: str
+    expires_at: int
+
+
+class MonthOut(BaseModel):
+    """« Votre mois » : what the assistant cost this calendar month (UTC).
+
+    A limit of 0 means none on that measure; `percent` is the fuller one."""
+
+    spent_usd: float
+    tokens: int
+    limit_usd: float
+    limit_tokens: int
+    percent: float
+    resets_at: int
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    name: str
+    is_admin: bool
+    disabled: bool
+    created_at: int
+    # The person's own override; None = the site default (see `month`).
+    quota_usd: Optional[float] = None
+    quota_tokens: Optional[int] = None
+    month: Optional[MonthOut] = None
+
+
+class UserPatch(BaseModel):
+    """Admin edit of an account. A field left out is unchanged; a quota set to
+    null goes back to the site default, 0 lifts that limit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    disabled: Optional[bool] = None
+    is_admin: Optional[bool] = None
+    quota_usd: Optional[float] = Field(default=None, ge=0, le=100_000)
+    quota_tokens: Optional[int] = Field(default=None, ge=0, le=10_000_000_000)
+
+
+class PendingInvite(BaseModel):
+    """An invitation not used yet. `id` is the token's hash, never the token."""
+
+    id: str
+    email: Optional[str] = None
+    created_at: int
+    expires_at: int
+
+
+class ProviderStatus(BaseModel):
+    name: str
+    type: str
+    models: list[str]
+    # Whether the variable its apiKey names is set; never the key itself (T7).
+    key_set: bool
+
+
+class McpStatus(BaseModel):
+    ok: bool
+    tools: int = 0
+
+
+class ServiceStatus(BaseModel):
+    """The admin's dashboard: what the site depends on, and what it spends."""
+
+    providers: list[ProviderStatus]
+    problems: list[str]
+    default_model: Optional[str] = None
+    mcp: McpStatus
+    databases: dict[str, bool]
+    brightdata_today_usd: float
+    brightdata_max_usd: Optional[float] = None
+
+
+class BrightDataField(BaseModel):
+    """One credential as the admin page sees it: never a secret in full."""
+
+    key: str
+    secret: bool
+    set: bool
+    source: Optional[Literal["env", "site"]] = None
+    hint: Optional[str] = None
+
+
+class BrightDataBackends(BaseModel):
+    unlocker: bool
+    residential: bool
+    datacenter: bool
+
+
+class BrightDataStatus(BaseModel):
+    encryption_ready: bool
+    readable: bool
+    fields: list[BrightDataField]
+    backends: BrightDataBackends
+
+
+_ZONE = r"^[A-Za-z0-9_-]{0,64}$"
+_PRINTABLE = r"^[!-~]{0,200}$"  # printable ASCII, no space: no stray newline in a header
+
+
+class BrightDataIn(BaseModel):
+    """A partial update: a key left out is unchanged, an empty string clears it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: Optional[str] = Field(None, max_length=200, pattern=_PRINTABLE)
+    zone: Optional[str] = Field(None, max_length=64, pattern=_ZONE)
+    customer: Optional[str] = Field(None, max_length=40, pattern=r"^(hl_[A-Za-z0-9]{4,32})?$")
+    residential_zone: Optional[str] = Field(None, max_length=64, pattern=_ZONE)
+    residential_password: Optional[str] = Field(None, max_length=200, pattern=_PRINTABLE)
+    datacenter_zone: Optional[str] = Field(None, max_length=64, pattern=_ZONE)
+    datacenter_password: Optional[str] = Field(None, max_length=200, pattern=_PRINTABLE)
+    max_usd_per_day: Optional[str] = Field(None, max_length=8,
+                                           pattern=r"^(\d{1,5}(\.\d{1,2})?)?$")
+
+
+class BrightDataTestIn(BaseModel):
+    kind: Literal["unlocker", "residential", "datacenter"]
+
+
+class BrightDataTestOut(BaseModel):
+    ok: bool
+    duration_ms: int
+    detail: str
+
+
+class ProviderTestIn(BaseModel):
+    model: str = Field(min_length=1, max_length=200)
+
+
+class ProviderTestOut(BaseModel):
+    ok: bool
+    duration_ms: int
+    error: Optional[str] = None
+
+
+class SavedListing(BaseModel):
+    """What the sidebar shows of a favourite or a recent view."""
+
+    id: str = Field(max_length=64, pattern=LISTING_ID)
+    title: Optional[str] = Field(default=None, max_length=200)
+    price: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    kind: Optional[Literal["for_sale", "for_rent", "car"]] = None
+    # Only a photo URL the image proxy would accept is stored.
+    image: Optional[str] = Field(default=None, max_length=2048, pattern=r"^https://")
+    city: Optional[str] = Field(default=None, max_length=100)
+
+
+class SavedSearchIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    # The explorer's URL query, e.g. « city=La+Ciotat&q=vue+mer&vue=carte ».
+    query: str = Field(max_length=2000)
+
+
+class SavedSearchOut(SavedSearchIn):
+    id: str
+    created_at: int
+    # Alerts (lot 9): new ads, price drops, and a copy by e-mail.
+    alert_new: bool = False
+    alert_price_drop: bool = False
+    alert_email: bool = False
+
+
+class SearchAlertsIn(BaseModel):
+    """Absent fields stay as they are."""
+
+    alert_new: Optional[bool] = None
+    alert_price_drop: Optional[bool] = None
+    alert_email: Optional[bool] = None
+
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: Literal["new_listing", "price_drop"]
+    listing_id: str
+    title: str
+    detail: str
+    search_id: Optional[str] = None
+    search_name: str
+    created_at: int
+    read: bool
+
+
+class NotificationsOut(BaseModel):
+    unread: int
+    items: list[NotificationOut]
+
+
+class NotificationsRead(BaseModel):
+    """Mark these as read — or every one when `ids` is absent."""
+
+    ids: Optional[list[int]] = Field(None, max_length=500)
+
+
+class ModelOut(BaseModel):
+    """A model of `providers.yaml` as the picker shows it — no URL, no key."""
+
+    id: str
+    label: str
+    provider: str
+    tools: bool
+    default: bool
+
+
+class ModelsOut(BaseModel):
+    models: list[ModelOut]
+    # Why the assistant is off or partial, for admins (empty for others).
+    problems: list[str] = []
+
+
+class ChatOut(BaseModel):
+    id: str
+    title: str
+    model: Optional[str] = None
+    agent_id: Optional[str] = None
+    created_at: int
+    updated_at: int
+
+
+class ChatIn(BaseModel):
+    title: Optional[str] = Field(None, min_length=1, max_length=120)
+
+
+class ChatCreate(ChatIn):
+    agent_id: Optional[str] = Field(None, pattern=r"^[a-f0-9]{32}$")
+
+
+class ToolUse(BaseModel):
+    name: str
+    ok: bool
+    duration_ms: int
+
+
+class DocumentRef(BaseModel):
+    """A document as a chat message names it (it may since have been deleted)."""
+
+    id: str
+    name: str
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    role: str
+    content: str
+    tools: list[ToolUse] = []
+    blocks: list[dict[str, Any]] = []
+    documents: list[DocumentRef] = []
+    created_at: int
+
+
+class ChatDetail(BaseModel):
+    chat: ChatOut
+    messages: list[ChatMessageOut]
+
+
+DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+
+
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    model: Optional[str] = Field(None, max_length=120)
+    # Documents joined with « + » (lot 8): yours only, three at most.
+    document_ids: list[DocumentId] = Field(default_factory=list, max_length=3)
+
+
+# The keys of documents.categories.CATEGORIES (a test keeps them equal).
+DocumentCategory = Literal["revenus", "financement", "epargne", "bien", "autre"]
+
+
+class DocumentOut(BaseModel):
+    id: str
+    name: str
+    size: int
+    pages: int
+    chars: int
+    truncated: bool
+    # Why the assistant cannot read it (scan, password…); None = readable.
+    error: Optional[str] = None
+    created_at: int
+    # Knowledge base (lot 16): offered to the assistant in every conversation.
+    memory: bool = False
+    category: DocumentCategory = "autre"
+    note: str = ""
+
+
+class DocumentPatch(BaseModel):
+    """A field left out is unchanged."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    memory: Optional[bool] = None
+    category: Optional[DocumentCategory] = None
+    note: Optional[str] = Field(None, max_length=200)

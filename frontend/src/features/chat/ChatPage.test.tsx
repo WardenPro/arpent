@@ -1,0 +1,267 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { makeAgent, makeCard, makeDocument, renderPage, sent, stubApi } from '../../test/utils'
+import { ChatPage } from './ChatPage'
+
+const MODELS = {
+  models: [
+    { id: 'local/rapide', label: 'Rapide', provider: 'local', tools: true, default: true },
+    { id: 'ant/deep', label: 'Approfondi', provider: 'ant', tools: true, default: false },
+  ],
+  problems: [],
+}
+const CHAT = {
+  id: 'c'.repeat(32),
+  title: 'Budget Nancy',
+  model: null,
+  created_at: 1,
+  updated_at: 1,
+}
+const BLOCK = {
+  type: 'listings',
+  title: 'Annonces à Nancy',
+  listing_ids: ['a1', 'a2'],
+  filters: { city: 'Nancy', property_type: 'apartment' },
+  total: 12,
+}
+
+function page(path = `/chat/${CHAT.id}`) {
+  return renderPage(<ChatPage />, {
+    path,
+    route: path.startsWith('/chat/') ? '/chat/:id' : '/chat',
+  })
+}
+
+describe('ChatPage', () => {
+  it('streams an answer with tools and the listings card, then shows the stored one', async () => {
+    let stored: unknown[] = []
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
+      'GET /api/v1/listings/cards': () => ({
+        body: [makeCard('a1', { city: 'Nancy' }), makeCard('a2', { city: 'Nancy' })],
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        expect(req.headers.get('X-CSRF-Token')).toBeDefined()
+        expect(await req.json()).toEqual({ text: 'Budget ?', model: 'ant/deep', document_ids: [] })
+        stored = [
+          { id: 1, role: 'user', content: 'Budget ?', tools: [], blocks: [], created_at: 1 },
+          {
+            id: 2,
+            role: 'assistant',
+            content: 'Votre budget : **182 600 €**.',
+            tools: [{ name: 'borrowing_capacity', ok: true, duration_ms: 40 }],
+            blocks: [BLOCK],
+            created_at: 2,
+          },
+        ]
+        return {
+          sse: [
+            ['tool_start', { id: 't1', name: 'borrowing_capacity', arguments: {} }],
+            [
+              'tool_end',
+              { id: 't1', name: 'borrowing_capacity', ok: true, duration_ms: 40, preview: '' },
+            ],
+            ['token', { text: 'Votre budget : ' }],
+            ['token', { text: '**182 600 €**.' }],
+            ['ui_block', BLOCK],
+            ['done', { text: '' }],
+          ],
+        }
+      },
+    })
+    page()
+    expect(await screen.findByRole('heading', { name: 'Budget Nancy' })).toBeInTheDocument()
+    await userEvent.selectOptions(await screen.findByLabelText('Modèle'), 'ant/deep')
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Budget ?{Enter}')
+    expect(await screen.findByText('182 600 €')).toBeInTheDocument()
+    expect(screen.getByText('1 appel d’outil')).toBeInTheDocument()
+    const card = await screen.findByRole('region', { name: 'Annonces à Nancy' })
+    expect(within(card).getByRole('link', { name: 'Voir les 12 annonces' })).toHaveAttribute(
+      'href',
+      '/annonces?city=Nancy&property_type=apartment',
+    )
+    expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=a1&ids=a2')
+    // Ouvrir à droite: the selection beside the chat, closable.
+    await userEvent.click(within(card).getByRole('button', { name: /Ouvrir à droite/ }))
+    const right = screen.getByRole('complementary', { name: 'Annonces choisies' })
+    expect(within(right).getByText(/2 annonces choisies/)).toBeInTheDocument()
+    const divider = screen.getByRole('separator', { name: 'Redimensionner' })
+    divider.focus()
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(divider).toHaveAttribute('aria-valuenow', '45')
+    await userEvent.click(within(right).getByRole('button', { name: 'Fermer le panneau' }))
+    expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
+  })
+
+  it('a first message creates the conversation, then sends it there', async () => {
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({
+        body: { models: [MODELS.models[0]], problems: [] },
+      }),
+      'POST /api/v1/chats': () => ({ status: 201, body: CHAT }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+        sse: [
+          ['token', { text: 'Bonjour.' }],
+          ['done', { text: 'Bonjour.' }],
+        ],
+      }),
+    })
+    const { location } = renderPage(<ChatPage />, { path: '/chat', route: '/chat/:id?' })
+    expect(await screen.findByText('Que cherchez-vous ?')).toBeInTheDocument()
+    expect(await screen.findByText('Rapide')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Salut')
+    await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+    await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
+    await waitFor(() => expect(sent(spy)).toContain(`POST /api/v1/chats/${CHAT.id}/messages`))
+  })
+
+  it('starts a conversation with an agent and keeps showing it', async () => {
+    const agent = makeAgent('af', { name: 'L’Analyste foncier', description: 'Terrains.' })
+    let created: unknown = null
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/agents/${agent.id}`]: () => ({ body: agent }),
+      'POST /api/v1/chats': async (_u, req) => {
+        created = await req.json()
+        return { status: 201, body: { ...CHAT, agent_id: agent.id } }
+      },
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: { chat: { ...CHAT, agent_id: agent.id }, messages: [] },
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+        sse: [['done', { text: '' }]],
+      }),
+    })
+    const { location } = renderPage(<ChatPage />, {
+      path: `/chat?agent=${agent.id}`,
+      route: '/chat/:id?',
+    })
+    expect(await screen.findByText('Terrains.')).toBeInTheDocument()
+    expect(screen.getByText('avec L’Analyste foncier')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Un terrain à Fessy{Enter}')
+    await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
+    expect(created).toEqual({ agent_id: agent.id })
+    expect(await screen.findByText('avec L’Analyste foncier')).toBeInTheDocument()
+  })
+
+  it('joins documents with « + » and from the Documents page link', async () => {
+    const docs = [
+      makeDocument('compromis'),
+      makeDocument('dpe'),
+      makeDocument('scan', { chars: 0 }),
+      makeDocument('offre'),
+    ]
+    const ids = (names: string[]) => names.map((n) => n.padEnd(32, '0'))
+    let body: unknown = null
+    let stored: unknown[] = []
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({
+        body: { models: [MODELS.models[0]], problems: [] },
+      }),
+      'GET /api/v1/documents': () => ({ body: docs }),
+      'POST /api/v1/chats': () => ({ status: 201, body: CHAT }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        body = await req.json()
+        stored = [
+          {
+            id: 1,
+            role: 'user',
+            content: 'Relis',
+            documents: [{ id: ids(['dpe'])[0], name: 'dpe.pdf' }],
+            created_at: 1,
+          },
+        ]
+        return { sse: [['done', { text: 'Lu.' }]] }
+      },
+    })
+    renderPage(<ChatPage />, {
+      path: `/chat?document=${ids(['compromis'])[0]}`,
+      route: '/chat/:id?',
+    })
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    expect(within(joined).getByText('compromis.pdf')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Joindre un document' }))
+    const menu = await screen.findByRole('list', { name: 'Vos documents' })
+    // Already joined and unreadable documents are not offered.
+    expect(
+      within(menu)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['dpe.pdf', 'offre.pdf'])
+    await userEvent.click(within(menu).getByText('dpe.pdf'))
+    await userEvent.click(screen.getByRole('button', { name: 'Joindre un document' }))
+    await userEvent.click(
+      within(await screen.findByRole('list', { name: 'Vos documents' })).getByText('offre.pdf'),
+    )
+    expect(screen.getByRole('button', { name: 'Joindre un document' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer offre.pdf' }))
+
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Relis{Enter}')
+    await waitFor(() => expect(body).not.toBeNull())
+    expect(body).toEqual({
+      text: 'Relis',
+      model: 'local/rapide',
+      document_ids: ids(['compromis', 'dpe']),
+    })
+    const bubble = await screen.findByText('Relis')
+    expect(within(bubble.closest('li') as HTMLElement).getByText(/dpe\.pdf/)).toBeInTheDocument()
+  })
+
+  it('sends a new PDF from the composer and joins it', async () => {
+    const fresh = makeDocument('nouveau')
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      'POST /api/v1/documents': () => ({ status: 201, body: fresh }),
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Joindre un document' }))
+    expect(await screen.findByText('Aucun autre document lisible.')).toBeInTheDocument()
+    const file = new File(['%PDF-1.4'], 'nouveau.pdf', { type: 'application/pdf' })
+    await userEvent.upload(screen.getByLabelText('Choisir un PDF à joindre'), file)
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    expect(within(joined).getByText('nouveau.pdf')).toBeInTheDocument()
+  })
+
+  it('shows provider errors, a missing configuration and a missing chat', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: { models: [], problems: [] } }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+        status: 400,
+        body: { detail: 'modèle inconnu ou assistant non configuré' },
+      }),
+    })
+    const view = page()
+    expect(await screen.findByText(/Aucun modèle n’est configuré/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'x{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('assistant non configuré')
+    view.unmount()
+    stubApi({ '/api/v1/chats/*': () => ({ status: 404, body: { detail: 'introuvable' } }) })
+    page()
+    expect(
+      await screen.findByRole('heading', { name: 'Conversation introuvable' }),
+    ).toBeInTheDocument()
+  })
+
+  it('a stream error mid-answer stays visible', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+        sse: [
+          ['token', { text: 'Je ' }],
+          ['error', { message: 'le fournisseur a répondu 401 : bad key' }],
+        ],
+      }),
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('401')
+  })
+})

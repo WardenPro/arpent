@@ -1,0 +1,119 @@
+# Batterie de tests
+
+Ce document fait correspondre chaque catégorie de la grille de référence
+(« Pre-production / Testing in production ») à un outil concret, à l'endroit où
+il tourne et au lot du [plan web](PLAN-WEB.md) qui l'apporte. Un test n'est
+marqué ✅ que s'il tourne vraiment en CI ; les autres indiquent leur lot.
+
+## Lancer en local
+
+```bash
+# Python : lint, types, sécurité, tests + couverture
+.venv/bin/python -m ruff check .
+.venv/bin/mypy mcp_scraper/api
+.venv/bin/bandit -q -c pyproject.toml -r mcp_scraper/api
+.venv/bin/python -m pytest -q --cov
+
+# Front
+cd frontend
+npm ci
+npm run format:check && npm run lint && npm run typecheck
+npm run coverage
+npm run build          # écrit dans mcp_scraper/api/static, servi par lbc-api
+
+# E2E : Playwright contre lbc-api sur le monde de démo (e2e/server.py), hors ligne
+npx playwright install chromium     # ou PW_CHROMIUM_PATH=/chemin/vers/chromium
+npm run e2e                          # build + scénarios + axe + captures visuelles
+npm run gen:api                      # régénère le client TS depuis l'OpenAPI figée
+npm run screenshots                  # refait les images du README (docs/images/)
+```
+
+Les images du README sont prises par `e2e/screenshots/readme.spec.ts`, sur un
+serveur de démo neuf qui ne sert qu'à elles. Le workflow manuel
+*README screenshots* les refait sur un runner GitHub, où les fonds de carte se
+chargent ; l'artefact `screenshots` contient les fichiers à committer.
+
+`e2e/server.py` construit à chaque lancement un petit monde déterministe
+(`e2e/demo_world.py` : La Ciotat, Boulogne-Billancourt, Paris 15e, Nancy,
+ventes DVF et 64 annonces avec photos générées) et sert l'API réelle dessus.
+Pratique aussi pour regarder le site sans données :
+`.venv/bin/python e2e/server.py --port 8010`.
+
+```bash
+# Le site complet (API + SPA + carte historique sur /legacy)
+.venv/bin/lbc-api      # http://127.0.0.1:8003
+```
+
+En développement, `cd frontend && npm run dev` sert la SPA avec rechargement à
+chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
+
+## Grille
+
+### Pré-production — à chaque PR (`.github/workflows/ci.yml`)
+
+| Catégorie | Outil | État |
+|---|---|---|
+| Unit tests | pytest (`tests/`), Vitest (`frontend/src/**/*.test.ts`) | ✅ |
+| Functional tests | `TestClient` FastAPI sur les routes (`tests/test_api.py`, `tests/test_web.py`), outils MCP (`tests/test_mcp_tools.py`) ; boucle de l'assistant avec le vrai serveur MCP par le transport mémoire du SDK et un modèle scripté (`tests/test_assistant_loop.py`, `tests/test_api_chats.py`) ; agents fournis et personnels, liste d'outils appliquée par le serveur, isolation (`tests/test_api_agents.py`) ; documents envoyés, extraits, joints à un chat et lus par `read_document` (`tests/test_api_documents.py`, `tests/test_documents_store.py`, PDF faits main dans `tests/pdfs.py`) ; alertes du worker à horloge figée (`run_once(now=…)`) : nouvelles annonces et baisses de prix une seule fois, fenêtre de décantation, une notification par personne et par annonce, filigrane qui n'avance que jusqu'au dernier événement lu, récapitulatif e-mail (`tests/test_worker_alerts.py`) ; notifications lues / non lues et isolation (`tests/test_api_notifications.py`) ; quota du mois (mois civil UTC, mesure la plus remplie, blocage à 100 %, réglage et retour au défaut par l'admin), comptes désactivés et supprimés avec leurs fichiers, invitations révoquées, état du service et test d'un fournisseur (`tests/test_api_admin.py`) ; changement de mot de passe (l'actuel exigé, au rythme du login, les autres sessions fermées), sessions listées et fermées par leur seul propriétaire, expiration après 7 jours d'inactivité, lien de réinitialisation à usage unique, refus de plusieurs workers (`tests/test_api_password.py`) | ✅ |
+| Component tests | Vitest + Testing Library : barre latérale, explorateur (puces, tri, tiroir de filtres, pagination, états vide/erreur), fiche, carte des résultats et carte des communes (MapLibre simulé : couches, bulles, bascule Plan/Satellite/3D, repli sans fond), page Carte (légende, panneau de commune, recherche → centrage), page Agents (création, édition, erreurs, suppression), chat avec un agent, page Documents (envoi, refus, suppression), « + » du composeur (joindre, retirer, envoyer un PDF), dictée | ✅ |
+| Static analysis | ruff, mypy strict sur `mcp_scraper/api`, bandit, tsc strict, ESLint, CodeQL (`codeql.yml`) | ✅ |
+| Coverage | pytest-cov + Vitest v8, résumé dans l'onglet *Summary* du run ; seuils : 60 % global Python, **90 %** sur `mcp_scraper/api` et `mcp_scraper/tools`, 80 % front | ✅ |
+| Lint tests | ruff, ESLint, Prettier, actionlint, hadolint (`deploy/Dockerfile`, `.devcontainer/Dockerfile`) | ✅ |
+| Smoke tests | le wheel installé démarre ; `/healthz`, SPA, `/legacy`, OpenAPI, 404 JSON ; job `docker` (non requis) : image construite, pile compose (api, mcp, worker, Caddy) sur le monde de démo, `deploy/smoke.sh` : sondes, HSTS et Permissions-Policy, accès fermé (401, `/metrics` en 404), connexion admin, recherche, `list_tools` du MCP avec le jeton et 401 sans, adresse du visiteur (et non celle de Caddy) dans le journal d'audit, un message de chat (fournisseur factice), métriques ; job `devcontainer` (non requis) : `.devcontainer/` construit par la CLI officielle, script de création exécuté, puis pytest, Vitest et un test Playwright dans le conteneur, et `lbc-serve demo` lancé depuis le dossier personnel, qui répond sur `/healthz` après la fin de la commande | ✅ |
+| Penetration (audits) | pip-audit sur `requirements-dev.lock` et `deploy/requirements.lock` (l'image), `npm audit`, gitleaks sur l'historique | ✅ |
+| Fuzz tests | schemathesis génère des requêtes pour chaque route de l'OpenAPI (`tests/test_api_fuzz.py`, 25 exemples par route en PR, `LBC_FUZZ_EXAMPLES` en nightly) ; hypothesis sur le parseur de mots-clés ; octets arbitraires derrière un en-tête `%PDF-` envoyés à l'extraction (toujours une réponse, jamais un plantage) | ✅ |
+| Property based | hypothesis : motifs de mots-clés sans métacaractère, toute coordonnée valide acceptée (`tests/test_cache_search.py`) ; `borrowing_capacity` jamais négatif, croissant avec le revenu et l'apport, décroissant avec le taux (`tests/test_borrowing.py`) | ✅ |
+| Benchmark | pytest-benchmark sur 20 000 annonces (`tests/test_benchmarks.py`, dont la requête bbox de la carte), job `benchmark` avec tableau dans le résumé du run | ✅ |
+| Contract tests | instantanés de `list_tools` du MCP et de l'OpenAPI (`tests/contracts/`, `tests/test_contracts.py`), et des agents fournis (rôle, outils : `agents.json`) ; client TS `frontend/src/api/schema.d.ts` régénéré depuis l'OpenAPI figée, tout diff casse la CI ; adaptateurs LLM (compatible OpenAI, Anthropic) contre des flux SSE enregistrés via `httpx.MockTransport` (`tests/test_assistant_providers.py`) | ✅ |
+| Acceptance tests | Playwright (`frontend/e2e/explorer.spec.ts`) : recherche « appartements vus mer à la Ciotat » → puces → résultats, Vente/Location, tri par décote, tiroir de filtres, liste ↔ carte, fiche + favori + vues récentes ; desktop et mobile ; `chat.spec.ts` : la capture La Ciotat jouée par le modèle scripté de `e2e/server.py`, qui appelle les vrais outils MCP (transport mémoire) sur le monde de démo → carte « Annonces à La Ciotat », rechargement, vue scindée, axe ; `map.spec.ts` : « appartement 3 pièces à Nancy » → carte centrée → bulle → panneau → explorateur pré-filtré, bascules Marché/Fond, axe, fonds de carte coupés, mailles réellement rendues ; `agents.spec.ts` : agents fournis, création d'un agent, conversation avec lui (outil hors liste refusé par le serveur), suppression, axe ; `documents.spec.ts` : envoi d'un PDF (texte extrait par l'API), « Analyser » → conversation avec le document joint, suppression, faux PDF refusé, axe ; `notifications.spec.ts` : alertes produites par le vrai worker sur le monde de démo (nouvelle annonce, baisse de prix), badge, marquer comme lu, interrupteurs d'une recherche, axe ; `accounts.spec.ts` : invitation, changement de mot de passe qui ferme l'autre session, lien de réinitialisation créé depuis l'administration, axe ; `home.spec.ts` : accueil (question posée à l'assistant, nouveautés des alertes), Tarifs, administration (comptes, invitation créée puis révoquée, état du service), axe | ✅ |
+| Regression tests | captures visuelles Playwright (`visual.spec.ts`) de l'explorateur et de la fiche, sombre et clair, desktop et mobile. Les références, dans `frontend/e2e/__snapshots__/`, ont été rendues sur le runner GitHub (le poste local rend les polices autrement) ; la CI tourne en `--update-snapshots=none` : une référence manquante ou un écart au-delà de 1 % des pixels fait échouer le run. Après un changement visuel voulu, le rapport Playwright (artefact `playwright-report`) montre l'attendu, l'obtenu et l'écart ; un run de branche en `--update-snapshots=changed` donne les fichiers à committer | ✅ |
+| Usability / UI-UX | axe-core (`@axe-core/playwright`) sans aucune violation sur l'explorateur et la fiche, en desktop et en Pixel 7 ; contrastes AA (orange foncé `accent-strong` pour le texte blanc) | ✅ |
+| Threat modeling | [THREAT_MODEL.md](THREAT_MODEL.md), un test par mesure | ✅ v1, revu à chaque lot |
+| Config tests | Alembic `check` (aucun changement de modèle sans migration) sur Postgres en CI, et modèles comparés aux migrations sur SQLite (`tests/test_appdb.py`) ; `providers.yaml` validé au chargement (`tests/test_assistant_config.py`) ; toute variable lue par le code figure dans `.env.example`, toute action GitHub est épinglée par SHA et toute image (Dockerfiles de `deploy/` et `.devcontainer/`, compose, workflows) par digest (`tests/test_config_files.py`) ; `docker compose config` (job `docker`) | ✅ |
+| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`LBC_TEST_POSTGRES_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
+| Tap compare | `/api/v1/map/communes` contre `web.data.cells` de `/legacy` sur le même jeu de données : mêmes mailles, mêmes ventes, mêmes médianes (`tests/test_map_communes.py`) | ✅ |
+| Formal verification | hors périmètre : remplacée par des invariants hypothesis documentés | — |
+
+### Nightly (`.github/workflows/nightly.yml`, chaque nuit et à la demande)
+
+| Catégorie | Outil | État |
+|---|---|---|
+| Mutation tests | mutmut sur `tools/borrowing.py` (`[tool.mutmut]` du `pyproject.toml`) ; score affiché dans le résumé, échec sous 95 % ; 368 mutants tués sur 375, les 7 restants équivalents (même sortie pour toute entrée) ; survivants en artefact | ✅ |
+| Fuzz tests (long) | schemathesis à 500 exemples par route (`LBC_FUZZ_EXAMPLES`) | ✅ |
+| Benchmark (tendance) | pytest-benchmark comparé à la nuit précédente (cache) : échec si une médiane prend plus de 20 % | ✅ |
+| Performance / Load | k6 (`perf/load.js`) : recherche, carte, parseur, montée à 30 utilisateurs ; p95 < 800 ms, < 1 % d'erreurs | ✅ |
+| Soak tests | k6 (`perf/soak.js`) : 5 requêtes/s pendant 30 min ; p95 < 500 ms, p99 < 1,5 s | ✅ |
+| Penetration | OWASP ZAP baseline (règles passives) sur `e2e/server.py` ; rapport en artefact | ✅ |
+| Usability | Lighthouse CI (`perf/lighthouserc.json`) : accessibilité et bonnes pratiques ≥ 0,9 bloquants, performance ≥ 0,8 signalée | ✅ |
+| Restauration | sauvegarde de la pile → restauration dans un volume vide (`python -m mcp_scraper.backup restore`) → la pile redémarre dessus et `smoke.sh` passe (job `chaos`) | ✅ |
+| Chaos testing | `deploy/chaos.sh` sur la pile compose : MCP arrêté → sondes vertes, l'admin le voit en panne, le chat répond quand même ; MCP relancé → retour à la normale. DuckDB absent → 503 propre (`SMOKE_NO_DATA=1`). LLM muet : un conteneur `lbc-silent` accepte la connexion sans répondre ; le tour finit au délai du fournisseur `silent` (3 s) par un événement `error`, sans token compté. Même scénario en pytest (`tests/test_chaos_slow_llm.py`) | ✅ |
+| Shadowing / teeing, évals LLM | conversations de référence contre un vrai modèle | ⏳ attend une clé de fournisseur en secret (décision du propriétaire) |
+| Stryker (front) | mutation des utilitaires front | ⏳ plus tard |
+
+### Release et production (`release.yml`, `deploy.yml`)
+
+| Catégorie | Mise en œuvre | État |
+|---|---|---|
+| Image | sur un tag `v*` : image construite, scannée par trivy (HIGH/CRITICAL corrigeables bloquants) **avant** publication sur GHCR, SBOM SPDX joint à la release, attestation de provenance | ✅ |
+| Canarying | staging puis production (relecteurs requis sur l'environnement `production`), smoke après chaque déploiement ; retour arrière = `deploy.yml` lancé à la main avec le tag précédent | ✅ (inactif tant que les environnements ne sont pas configurés) |
+| Feature flags | `FEATURE_*` : à créer avec la première fonctionnalité qui en a besoin | ⏳ |
+| Monitoring | `/healthz`, `/readyz`, healthchecks Docker, `/metrics` Prometheus (`LBC_METRICS=1`, privé) ; Sentry/GlitchTip en option | ✅ (Sentry ⏳) |
+| Logs / Tracing | logs JSON (`LBC_LOG_FORMAT=json`, défaut de l'image) ; OpenTelemetry, py-spy à la demande | ✅ (OTel ⏳) |
+| Real user monitoring | web-vitals envoyées à `/api/v1/rum` | ⏳ |
+| Auditing | table `audit_log` : connexions, échecs, invitations, inscriptions, actions de l'admin (`tests/test_api_accounts.py`, `tests/test_api_admin.py`) ; appels d'outils dans `tool_calls` | ✅ |
+| A/B tests | variantes de prompt d'agent derrière un flag, évaluées hors ligne | ⏳ |
+
+## Règles
+
+- **Hors ligne par défaut.** Aucun test de PR n'appelle leboncoin, BrightData,
+  un fournisseur LLM ni une API open data. Les tests qui en ont besoin passent
+  en nightly, derrière un secret.
+- **Un run qui ne vérifie rien échoue** : `tests/conftest.py` fait échouer une
+  session où tous les tests ont été ignorés.
+- **Contrat modifié volontairement** : régénérer les instantanés avec
+  `UPDATE_SNAPSHOTS=1 .venv/bin/python -m pytest tests/test_contracts.py`, puis
+  committer le diff — il documente le changement pour la relecture.
+- Les dépendances Python de CI sont figées dans `requirements-dev.lock`.
+  Régénération :
+  `uv pip compile pyproject.toml --extra dev --universal --python-version 3.11 -o requirements-dev.lock`.
+  Côté front, c'est `frontend/package-lock.json`.

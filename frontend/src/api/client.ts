@@ -1,0 +1,121 @@
+import createClient from 'openapi-fetch'
+import type { components, operations, paths } from './schema'
+
+/**
+ * The typed client of `/api/v1/*`. `schema.d.ts` is generated from the
+ * OpenAPI snapshot the backend contract test keeps (`npm run gen:api`), and
+ * CI fails when the two drift — so a renamed field breaks the build here,
+ * not the page in production.
+ */
+export const api = createClient<paths>({
+  baseUrl: globalThis.location?.origin ?? '',
+  // Resolved at call time, not captured at import: tests stub `fetch`.
+  fetch: (request: Request) => globalThis.fetch(request),
+  credentials: 'same-origin',
+})
+
+const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+let csrfToken = ''
+
+/** Set from `/api/v1/me` or the login answer; echoed on every write (api/auth.py). */
+export function setCsrfToken(token: string) {
+  csrfToken = token
+}
+
+/** For the requests that bypass openapi-fetch (the chat's SSE stream). */
+export function getCsrfToken(): string {
+  return csrfToken
+}
+
+api.use({
+  onRequest({ request }) {
+    if (csrfToken && UNSAFE.has(request.method)) request.headers.set('X-CSRF-Token', csrfToken)
+    return request
+  },
+})
+
+type Schemas = components['schemas']
+export type ListingCard = Schemas['ListingCard']
+export type ListingFull = Schemas['ListingFull']
+export type ListingDetail = Schemas['ListingDetail']
+export type SearchPage = Schemas['SearchPage']
+export type Chip = Schemas['Chip']
+export type ParsedQuery = Schemas['ParsedQuery']
+export type Me = Schemas['Me']
+export type SavedListing = Schemas['SavedListing']
+export type SavedSearch = Schemas['SavedSearchOut']
+export type InviteCreated = Schemas['InviteCreated']
+export type Chat = Schemas['ChatOut']
+export type ChatDetail = Schemas['ChatDetail']
+export type ChatMessage = Schemas['ChatMessageOut']
+export type ModelOut = Schemas['ModelOut']
+export type ToolUse = Schemas['ToolUse']
+export type DocumentOut = Schemas['DocumentOut']
+export type DocumentPatch = Schemas['DocumentPatch']
+export type DocumentCategory = DocumentOut['category']
+export type DocumentRef = Schemas['DocumentRef']
+export type Notification = Schemas['NotificationOut']
+export type Notifications = Schemas['NotificationsOut']
+export type Month = Schemas['MonthOut']
+export type AdminUser = Schemas['UserOut']
+export type UserPatch = Schemas['UserPatch']
+export type PendingInvite = Schemas['PendingInvite']
+export type SessionOut = Schemas['SessionOut']
+export type ResetCreated = Schemas['ResetCreated']
+export type ServiceStatus = Schemas['ServiceStatus']
+export type BrightDataStatus = Schemas['BrightDataStatus']
+export type BrightDataField = Schemas['BrightDataField']
+export type BrightDataIn = Schemas['BrightDataIn']
+export type BrightDataKind = Schemas['BrightDataTestIn']['kind']
+export type SearchFilters = NonNullable<
+  operations['search_listings_api_v1_listings_get']['parameters']['query']
+>
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+interface Result<T> {
+  data?: T
+  error?: unknown
+  response: Response
+}
+
+/** openapi-fetch result → the data, or an `ApiError` carrying the API's `detail`. */
+export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
+  const { data, error, response } = await call
+  if (data !== undefined && response.ok) return data
+  throw failure(error, response)
+}
+
+/** For a 204 answer: nothing to return, but a refusal still says why. */
+export async function done(call: Promise<Result<unknown>>): Promise<void> {
+  const { error, response } = await call
+  if (!response.ok) throw failure(error, response)
+}
+
+function failure(error: unknown, response: Response): ApiError {
+  const detail =
+    error && typeof error === 'object' && 'detail' in error && typeof error.detail === 'string'
+      ? error.detail
+      : response.statusText || 'erreur'
+  return new ApiError(response.status, detail)
+}
+
+/** Photos go through the API's proxy: no hotlinking, and the CSP stays `img-src 'self'`-friendly. */
+export function imageUrl(url: string): string {
+  return `/api/v1/img?u=${encodeURIComponent(url)}`
+}
+export type CommunesMap = Schemas['CommunesMap']
+export type Commune = Schemas['CommuneOut']
+export type Place = Schemas['Place']
+export type Agent = Schemas['AgentOut']
+export type AgentInput = Schemas['AgentIn']
+export type AgentPatch = Schemas['AgentPatch']
+export type AgentTool = Schemas['AgentTool']

@@ -1,0 +1,94 @@
+"""Optional e-mail digest of new notifications (lot 9).
+
+Off unless `LBC_SMTP_HOST` is set, and only for the saved searches whose
+owner ticked « par e-mail ». One message per person per pass, with links back
+to the site; nothing from the ad but its title and price goes in it. The
+SMTP password, like every secret, comes from the environment only.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import smtplib
+from collections import defaultdict
+from collections.abc import Callable
+from email.message import EmailMessage
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..appdb.models import Notification, SavedSearch, User
+
+log = logging.getLogger(__name__)
+
+MAX_LINES = 20
+FRESH_S = 86_400  # never mail a backlog: only what appeared in the last day
+
+Sender = Callable[[EmailMessage], None]
+
+
+def configured() -> bool:
+    return bool(os.getenv("LBC_SMTP_HOST"))
+
+
+def smtp_send(msg: EmailMessage) -> None:
+    host = os.environ["LBC_SMTP_HOST"]
+    port = int(os.getenv("LBC_SMTP_PORT", "587"))
+    with smtplib.SMTP(host, port, timeout=30) as smtp:
+        if os.getenv("LBC_SMTP_STARTTLS", "1") != "0":
+            smtp.starttls()
+        if user := os.getenv("LBC_SMTP_USER"):
+            smtp.login(user, os.getenv("LBC_SMTP_PASSWORD", ""))
+        smtp.send_message(msg)
+
+
+def _site() -> str:
+    return os.getenv("LBC_PUBLIC_URL", "http://127.0.0.1:8003").rstrip("/")
+
+
+def message(user: User, items: list[Notification]) -> EmailMessage:
+    lines = [f"- {n.title} — {n.detail}\n  {_site()}/annonces/{n.listing_id}"
+             for n in items[:MAX_LINES]]
+    more = len(items) - MAX_LINES
+    if more > 0:
+        lines.append(f"… et {more} autre{'s' if more > 1 else ''}.")
+    msg = EmailMessage()
+    msg["Subject"] = f"{len(items)} nouveauté{'s' if len(items) > 1 else ''} sur vos recherches"
+    msg["From"] = os.getenv("LBC_SMTP_FROM", "lbc@localhost")
+    msg["To"] = user.email
+    msg.set_content(f"Bonjour {user.name},\n\n" + "\n".join(lines)
+                    + f"\n\nToutes vos alertes : {_site()}/notifications\n")
+    return msg
+
+
+def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
+    """Mail each person their unmailed, recent, e-mail-enabled notifications;
+    returns how many messages went out. A failed send is retried next pass."""
+    if send is None:
+        if not configured():
+            return 0
+        send = smtp_send
+    rows = db.scalars(
+        select(Notification).join(SavedSearch, SavedSearch.id == Notification.search_id)
+        .where(SavedSearch.alert_email, Notification.emailed.is_(False),
+               Notification.read_at.is_(None), Notification.created_at >= now - FRESH_S)
+        .order_by(Notification.id)).all()
+    by_user: dict[str, list[Notification]] = defaultdict(list)
+    for n in rows:
+        by_user[n.user_id].append(n)
+    sent = 0
+    for user_id, items in by_user.items():
+        user = db.get(User, user_id)
+        if user is None or user.disabled:
+            continue
+        try:
+            send(message(user, items))
+        except (OSError, smtplib.SMTPException) as e:
+            log.warning("alerts: mail to a user failed: %s", type(e).__name__)
+            continue
+        for n in items:
+            n.emailed = True
+        db.commit()
+        sent += 1
+    return sent

@@ -1,0 +1,230 @@
+"""Free text from the search box → explorer filters and the chips that show them.
+
+« appartement vue mer à La Ciotat moins de 400k » becomes
+`{property_type: apartment, city: la ciotat, q: "vue mer", price_max: 400000}`
+and three chips the user can remove one by one — the reference capture's
+« Appartement × · La Ciotat × · Vue mer × ».
+
+Deterministic rules, no LLM: the box must answer instantly and offline, and
+the assistant (lot 4) is where open-ended phrasing goes. What the rules do not
+recognise is not dropped silently: leftover words become keywords, so they
+still narrow the search and appear as a chip the user can remove.
+
+City detection checks candidate phrases against the communes of the DVF grid,
+so « la » in « La Ciotat » is kept while « à la plage » is not read as a town.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any, Optional
+
+from ..text import fold
+
+# Words that carry no filter: politeness, verbs of searching, articles.
+STOP = frozenset("""
+    je j cherche recherche cherchons voudrais veux trouve trouver moi nous un une des
+    de du d le la les l a au aux en dans sur pour avec et ou proche pres vers
+    bien biens annonce annonces achat acheter vente vendre pas cher bon bonne
+    qui que quel quelle environ autour secteur quartier ville commune
+""".split())
+
+PROPERTY_WORDS = {
+    "apartment": ("appartement", "appartements", "appart", "apparts", "studio",
+                  "studios", "duplex", "loft", "lofts", "t1", "t2", "t3", "t4",
+                  "t5", "f1", "f2", "f3", "f4", "f5"),
+    "house": ("maison", "maisons", "villa", "villas", "pavillon", "pavillons"),
+    "land": ("terrain", "terrains", "parcelle", "parcelles"),
+    "parking": ("parking", "parkings", "garage", "garages", "box"),
+}
+PROPERTY_LABELS = {"apartment": "Appartement", "house": "Maison", "land": "Terrain",
+                   "parking": "Parking"}
+RENT_WORDS = ("location", "louer", "loyer", "locations")
+
+# Multi-word features first: « vue sur la mer » must win over « mer ».
+FEATURES = {
+    "vue mer": ("vue sur la mer", "vue sur mer", "vues mer", "vus mer", "vue mer"),
+    "vue montagne": ("vue sur la montagne", "vue sur montagne", "vue montagne"),
+    "bord de mer": ("bord de mer", "pieds dans l eau", "front de mer"),
+    "piscine": ("piscine",), "jardin": ("jardin",), "terrasse": ("terrasse",),
+    "balcon": ("balcon",), "ascenseur": ("ascenseur",), "cave": ("cave",),
+    "garage": ("avec garage",), "neuf": ("neuf", "programme neuf"),
+    "travaux": ("a renover", "travaux"),
+}
+
+_NUM = r"(\d[\d\s.,]*)\s*(k|m|keur|k€|millions?)?"
+# Never a surface: « moins de 50 m2 » is read by _SURFACE, which runs first.
+_NOT_AREA = r"(?!\s*(?:m2|m²|metres?))"
+_PRICE_MAX = re.compile(rf"\b(?:moins de|max(?:imum)?|jusqu a|budget|sous)\s+{_NUM}{_NOT_AREA}\s*(?:€|eur\b|euros?\b)?")
+_PRICE_MIN = re.compile(rf"\b(?:plus de|min(?:imum)?|a partir de)\s+{_NUM}{_NOT_AREA}\s*(?:€|eur\b|euros?\b)?")
+# No bare « m »: « 1,2 M » is a price in millions, not 2 m².
+_SURFACE = re.compile(r"\b(?:(plus de|min(?:imum)?|au moins|moins de|max(?:imum)?)\s+)?(\d{1,4})\s*(?:m2|m²|metres? carres?)")
+# « T3 » / « F3 » are read with the property words (they also mean a flat).
+_ROOMS = re.compile(r"\b(\d)\s*(?:pieces?|p)\b")
+_ZIP = re.compile(r"\b(\d{5})\b")
+_DEPT = re.compile(r"\b(?:dept|departement|dpt)\s*(2[ab]|\d{2,3})\b")
+_DPE = re.compile(r"\bdpe\s*(?:max\s*)?([a-g])\b")
+
+CommuneLookup = Callable[[str], Optional[str]]
+
+
+def _amount(digits: str, unit: Optional[str]) -> Optional[float]:
+    """« 300 000 » / « 300.000 » → 300000 ; with a unit the separator is a
+    decimal point instead: « 1,2 M » → 1 200 000."""
+    raw = re.sub(r"\s", "", digits).rstrip(".,")
+    unit = (unit or "").lower()
+    if unit and raw.count(",") + raw.count(".") == 1:
+        raw = raw.replace(",", ".")
+    else:
+        raw = re.sub(r"[.,]", "", raw)
+    try:
+        value = float(raw or 0)
+    except ValueError:
+        return None
+    if unit.startswith("k"):
+        value *= 1_000
+    elif unit.startswith("m"):
+        value *= 1_000_000
+    return value or None
+
+
+def _take(pattern: re.Pattern, text: str) -> tuple[Optional[re.Match], str]:
+    m = pattern.search(text)
+    if not m:
+        return None, text
+    return m, (text[: m.start()] + " " + text[m.end():])
+
+
+def _numbers(text: str, filters: dict, chips: list) -> str:
+    text = _surface(text, filters, chips)
+    m, text = _take(_PRICE_MAX, text)
+    if m and (v := _amount(m.group(1), m.group(2))):
+        filters["price_max"] = v
+        chips.append({"field": "price_max", "label": f"≤ {_euros(v)}"})
+    m, text = _take(_PRICE_MIN, text)
+    if m and (v := _amount(m.group(1), m.group(2))):
+        filters["price_min"] = v
+        chips.append({"field": "price_min", "label": f"≥ {_euros(v)}"})
+    m, text = _take(_ROOMS, text)
+    if m:
+        rooms = int(m.group(1))
+        filters["rooms_min"] = rooms
+        chips.append({"field": "rooms_min", "label": f"{rooms} pièces et +"})
+    return text
+
+
+def _surface(text: str, filters: dict, chips: list) -> str:
+    m, text = _take(_SURFACE, text)
+    if m:
+        is_max = (m.group(1) or "").startswith(("moins", "max"))
+        field = "surface_max" if is_max else "surface_min"
+        filters[field] = float(m.group(2))
+        chips.append({"field": field, "label": f"{'≤' if is_max else '≥'} {m.group(2)} m²"})
+    return text
+
+
+def _euros(v: float) -> str:
+    return f"{v:,.0f} €".replace(",", "\u202f")
+
+
+def _codes(text: str, filters: dict, chips: list) -> str:
+    m, text = _take(_DEPT, text)
+    if m:
+        filters["department"] = m.group(1).upper()
+        chips.append({"field": "department", "label": f"Dépt. {m.group(1).upper()}"})
+    m, text = _take(_ZIP, text)
+    if m:
+        filters["zipcode"] = m.group(1)
+        chips.append({"field": "zipcode", "label": m.group(1)})
+    m, text = _take(_DPE, text)
+    if m:
+        filters["dpe_max"] = m.group(1).upper()
+        chips.append({"field": "dpe_max", "label": f"DPE {m.group(1).upper()} ou mieux"})
+    return text
+
+
+def _features(text: str) -> tuple[list[str], str]:
+    found = []
+    for name, phrases in FEATURES.items():
+        for phrase in phrases:
+            pat = re.compile(rf"\b{re.escape(phrase)}\b")
+            if pat.search(text):
+                found.append(name)
+                text = pat.sub(" ", text)
+                break
+    return found, text
+
+
+def _words_filters(words: list[str], filters: dict, chips: list) -> list[str]:
+    rest = []
+    for w in words:
+        ptype = next((p for p, ws in PROPERTY_WORDS.items() if w in ws), None)
+        if ptype and "property_type" not in filters:
+            filters["property_type"] = ptype
+            chips.append({"field": "property_type", "label": PROPERTY_LABELS[ptype]})
+            if w[0] in "tf" and w[1:].isdigit() and "rooms_min" not in filters:
+                filters["rooms_min"] = int(w[1:])
+                chips.append({"field": "rooms_min", "label": f"{w[1:]} pièces et +"})
+        elif w in RENT_WORDS:
+            filters["kind"] = "for_rent"
+        elif not ptype:
+            rest.append(w)
+    return rest
+
+
+def _city(words: list[str], lookup: CommuneLookup) -> tuple[Optional[tuple[str, str]], list[str]]:
+    """Longest run of words (stop words allowed inside: « la ciotat ») that names
+    a commune. Returns ((query value, display name), remaining words)."""
+    for size in range(min(4, len(words)), 0, -1):
+        for i in range(len(words) - size + 1):
+            phrase = " ".join(words[i: i + size])
+            if words[i] in STOP and size == 1:
+                continue
+            name = lookup(phrase)
+            if name:
+                return (phrase, name), words[:i] + words[i + size:]
+    return None, words
+
+
+def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
+    """`{"filters": {...CacheQuery fields}, "chips": [{field, label, value?}]}`."""
+    filters: dict[str, Any] = {}
+    chips: list[dict[str, str]] = []
+    folded = fold(text)[:300].replace("-", " ").replace("'", " ")
+    folded = _numbers(folded, filters, chips)
+    folded = _codes(folded, filters, chips)
+    features, folded = _features(folded)
+    words = re.findall(r"\w+", folded)
+    words = _words_filters(words, filters, chips)
+    city, words = _city(words, lookup)
+    if city:
+        # The commune's own spelling, not the folded phrase: the city filter is
+        # a substring match that ignores case and accents but not hyphens, so
+        # « boulogne billancourt » would miss every Boulogne-Billancourt ad.
+        filters["city"] = city[1]
+        chips.append({"field": "city", "label": city[1]})
+    leftovers = [w for w in words if w not in STOP and len(w) > 2 and not w.isdigit()]
+    terms = features + leftovers
+    if terms:
+        filters["q"] = ", ".join(terms)
+        chips += [{"field": "q", "value": t, "label": t.capitalize()} for t in terms]
+    return {"filters": filters, "chips": chips}
+
+
+def dvf_commune_lookup(phrase: str) -> Optional[str]:
+    """A commune name from the DVF grid matching `phrase` exactly, or an
+    arrondissement of it (« paris » → the Paris arrondissements)."""
+    from ..duck import query
+
+    rows = query(
+        """SELECT any_value(commune) AS commune FROM dvf_h3
+           WHERE res = 8 AND (
+               replace(lower(strip_accents(commune)), '-', ' ') = ?
+               OR replace(lower(strip_accents(commune)), '-', ' ') LIKE ? || ' %arrondissement')
+           GROUP BY code_commune ORDER BY sum(n) DESC LIMIT 1""",
+        (phrase, phrase),
+    )
+    if not rows:
+        return None
+    name = rows[0]["commune"]
+    return re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "", name, flags=re.I)

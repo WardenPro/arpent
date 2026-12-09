@@ -1,0 +1,157 @@
+import { BellRing, CheckCheck, TrendingDown } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { useSearches, useSetAlerts, type AlertSwitches } from '../../api/account'
+import type { Notification, SavedSearch } from '../../api/client'
+import { useMarkRead, useNotifications } from '../../api/notifications'
+
+const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
+const KIND = {
+  new_listing: { label: 'Nouvelle annonce', icon: BellRing },
+  price_drop: { label: 'Baisse de prix', icon: TrendingDown },
+} as const
+
+function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
+  const kind = KIND[n.kind]
+  const Icon = kind.icon
+  return (
+    <li className={`flex items-start gap-3 px-4 py-3 ${n.read ? '' : 'bg-panel-hover/60'}`}>
+      <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-accent-fg" />
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-muted">
+          {kind.label} · {n.search_name} · {WHEN.format(new Date(n.created_at * 1000))}
+          {!n.read && <span className="sr-only"> (non lue)</span>}
+        </p>
+        <Link
+          to={`/annonces/${encodeURIComponent(n.listing_id)}`}
+          onClick={onOpen}
+          className={`block truncate text-sm hover:underline ${n.read ? '' : 'font-semibold'}`}
+        >
+          {n.title || 'Annonce'}
+        </Link>
+        <p className="text-sm text-muted">{n.detail}</p>
+      </div>
+    </li>
+  )
+}
+
+const SWITCHES: [keyof AlertSwitches, string][] = [
+  ['alert_new', 'Nouvelles annonces'],
+  ['alert_price_drop', 'Baisses de prix'],
+  ['alert_email', 'Par e-mail'],
+]
+
+function SearchAlerts({ search }: { search: SavedSearch }) {
+  const set = useSetAlerts()
+  const watching = search.alert_new || search.alert_price_drop
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+      <Link
+        to={`/annonces${search.query ? `?${search.query}` : ''}`}
+        className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
+      >
+        {search.name}
+      </Link>
+      {SWITCHES.map(([field, label]) => (
+        <label key={field} className="flex items-center gap-1.5 text-sm">
+          <input
+            type="checkbox"
+            checked={!!search[field]}
+            // E-mail only makes sense for a search that is watched.
+            disabled={set.isPending || (field === 'alert_email' && !watching)}
+            onChange={(e) => set.mutate({ id: search.id, body: { [field]: e.target.checked } })}
+            aria-label={`${label} pour « ${search.name} »`}
+          />
+          {label}
+        </label>
+      ))}
+    </li>
+  )
+}
+
+/** « Notifications » : what your saved searches found, and their switches. */
+export function NotificationsPage() {
+  const notes = useNotifications()
+  const read = useMarkRead()
+  const searches = useSearches().data ?? []
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const items = (notes.data?.items ?? []).filter((n) => !unreadOnly || !n.read)
+  const unread = notes.data?.unread ?? 0
+  return (
+    <div className="mx-auto max-w-4xl px-6 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
+          <p className="mt-1 text-sm text-muted">
+            Nouvelles annonces et baisses de prix de vos recherches sauvegardées, relevées dans les
+            annonces déjà indexées : une alerte ne lance jamais de recherche payante.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => read.mutate(undefined)}
+          disabled={unread === 0 || read.isPending}
+          className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover disabled:opacity-50"
+        >
+          <CheckCheck size={15} aria-hidden="true" /> Tout marquer comme lu
+        </button>
+      </div>
+      <div role="group" aria-label="Filtre" className="mt-6 flex gap-1 text-sm">
+        {[
+          [false, 'Toutes'],
+          [true, `Non lues (${unread})`],
+        ].map(([value, label]) => (
+          <button
+            key={String(value)}
+            type="button"
+            aria-pressed={unreadOnly === value}
+            onClick={() => setUnreadOnly(value as boolean)}
+            className="rounded-md px-3 py-1 aria-pressed:bg-panel-hover aria-pressed:font-medium"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {notes.isError && (
+        <p role="alert" className="mt-4 text-sm">
+          Les notifications ne se chargent pas.
+        </p>
+      )}
+      {notes.isSuccess && items.length === 0 && (
+        <p className="mt-4 text-sm text-muted">
+          {unreadOnly ? 'Rien de non lu.' : 'Aucune notification pour l’instant.'}
+        </p>
+      )}
+      {items.length > 0 && (
+        <ul
+          aria-label="Notifications"
+          className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
+        >
+          {items.map((n) => (
+            <Item key={n.id} n={n} onOpen={() => !n.read && read.mutate([n.id])} />
+          ))}
+        </ul>
+      )}
+      <section aria-labelledby="alerts" className="mt-10">
+        <h2 id="alerts" className="text-sm font-semibold text-muted">
+          Vos alertes
+        </h2>
+        {searches.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">
+            Sauvegardez une recherche depuis{' '}
+            <Link to="/annonces" className="text-accent-fg hover:underline">
+              les annonces
+            </Link>{' '}
+            pour être prévenu de ses nouveautés.
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
+            {searches.map((s) => (
+              <SearchAlerts key={s.id} search={s} />
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}

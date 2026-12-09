@@ -1,0 +1,180 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { vi } from 'vitest'
+import type { Agent, DocumentOut, ListingCard, SearchPage } from '../api/client'
+
+/** Renders `ui` at `path` with a fresh query cache (no retries, no sharing between tests). */
+export function renderPage(ui: ReactElement, { path = '/', route = '*' } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const location = { current: '' }
+  function Spy() {
+    const loc = useLocation()
+    location.current = loc.pathname + loc.search
+    return null
+  }
+  const utils = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path={route} element={ui} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Spy />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return { ...utils, location }
+}
+
+export function makeCard(id: string, extra: Partial<ListingCard> = {}): ListingCard {
+  return {
+    id,
+    site: 'leboncoin',
+    kind: 'for_sale',
+    title: `Appartement ${id}`,
+    url: `https://www.leboncoin.fr/ad/ventes_immobilieres/${id}`,
+    price: 250000,
+    price_per_sqm: 4000,
+    surface: 62.5,
+    rooms: 3,
+    property_type: 'apartment',
+    dpe: 'C',
+    seller_kind: 'private',
+    city: 'La Ciotat',
+    zipcode: '13600',
+    lat: 43.17,
+    lng: 5.6,
+    images: [],
+    excerpt: 'Bel appartement vue mer.',
+    is_new: false,
+    market: null,
+    ...extra,
+  }
+}
+
+export function makePage(listings: ListingCard[], extra: Partial<SearchPage> = {}): SearchPage {
+  return {
+    total: listings.length,
+    page: 1,
+    page_size: 20,
+    listings,
+    median_price: null,
+    median_ppsqm: null,
+    ...extra,
+  }
+}
+
+type Reply = { status?: number; body?: unknown; sse?: [string, unknown][] }
+type Handler = (url: URL, request: Request) => Reply | Promise<Reply>
+
+export function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
+  return {
+    id: id.padEnd(32, '0'),
+    name: `Agent ${id}`,
+    initials: 'AG',
+    color: '#1f7a6f',
+    description: `Description ${id}`,
+    instructions: '',
+    tools: ['search_cache'],
+    model: null,
+    system: true,
+    created_at: 1,
+    ...extra,
+  }
+}
+
+export function makeDocument(id: string, extra: Partial<DocumentOut> = {}): DocumentOut {
+  return {
+    id: id.padEnd(32, '0'),
+    name: `${id}.pdf`,
+    size: 120_000,
+    pages: 4,
+    chars: 9000,
+    truncated: false,
+    error: null,
+    created_at: 1_700_000_000,
+    memory: false,
+    category: 'autre',
+    note: '',
+    ...extra,
+  }
+}
+
+export const ME = {
+  id: 'u1',
+  email: 'moi@exemple.fr',
+  name: 'Camille',
+  is_admin: false,
+  csrf_token: 'csrf-1',
+}
+
+export const MONTH = {
+  spent_usd: 0.5,
+  tokens: 12_000,
+  limit_usd: 5,
+  limit_tokens: 2_000_000,
+  percent: 10,
+  resets_at: 1_798_761_600,
+}
+
+/** A signed-in user with no personal data yet — overridden per test. */
+const DEFAULTS: Record<string, Handler> = {
+  'GET /api/v1/me': () => ({ body: ME }),
+  'GET /api/v1/me/favorites': () => ({ body: [] }),
+  'GET /api/v1/me/recent': () => ({ body: [] }),
+  'GET /api/v1/me/searches': () => ({ body: [] }),
+  'GET /api/v1/agents': () => ({ body: [] }),
+  'GET /api/v1/documents': () => ({ body: [] }),
+  'GET /api/v1/notifications': () => ({ body: { unread: 0, items: [] } }),
+  'GET /api/v1/me/month': () => ({ body: MONTH }),
+  'PUT /api/v1/me/recent/*': () => ({ status: 204 }),
+}
+
+function find(routes: Record<string, Handler>, method: string, path: string): Handler | undefined {
+  for (const key of [`${method} ${path}`, path]) if (routes[key]) return routes[key]
+  for (const [key, handler] of Object.entries(routes)) {
+    const [m, p] = key.includes(' ') ? key.split(' ') : [null, key]
+    if ((m === null || m === method) && p?.endsWith('*') && path.startsWith(p.slice(0, -1)))
+      return handler
+  }
+  return undefined
+}
+
+/**
+ * Stubs `fetch` with a router: keys are « METHOD /path », « /path » (any
+ * method) or a trailing `*` prefix. Returns the spy to inspect calls.
+ */
+export function stubApi(routes: Record<string, Handler> = {}) {
+  const all = { ...DEFAULTS, ...routes }
+  const spy = vi.fn(async (input: Request | string, init?: RequestInit) => {
+    const request = typeof input === 'string' ? new Request(input, init) : input
+    const url = new URL(request.url)
+    const handler =
+      find(routes, request.method, url.pathname) ?? find(all, request.method, url.pathname)
+    const {
+      status = 200,
+      body,
+      sse,
+    } = handler ? await handler(url, request) : { status: 404, body: { detail: 'not found' } }
+    if (sse) {
+      // A server-sent-event stream: `[event, data]` pairs, sent as one body.
+      const text = sse.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
+      return new Response(text, { status, headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const payload = status === 204 ? null : JSON.stringify(body ?? null)
+    return new Response(payload, { status, headers: { 'Content-Type': 'application/json' } })
+  })
+  vi.stubGlobal('fetch', spy)
+  return spy
+}
+
+/** The requests the app sent, as `METHOD /path?query`. */
+export function sent(spy: ReturnType<typeof stubApi>): string[] {
+  return spy.mock.calls.map(([req, init]) => {
+    const r = typeof req === 'string' ? new Request(req, init) : req
+    const u = new URL(r.url)
+    return `${r.method} ${u.pathname}${u.search}`
+  })
+}

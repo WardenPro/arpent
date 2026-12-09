@@ -1,0 +1,86 @@
+name: Release
+
+# On a version tag: the image goes to GHCR with its SBOM, is scanned, then is
+# deployed to staging and, after approval, to production (deploy.yml). A
+# rollback is deploy.yml run by hand with the previous tag.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Image (GHCR, SBOM, trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the SBOM is attached to the GitHub release
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/lbc-mcp
+      # This job can write packages and releases: no third-party action runs
+      # in it. Its tools are images pinned by digest: a tag, an action's
+      # included, can be re-pointed under us; a digest cannot.
+      BUILDKIT: moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      SBOM_SCANNER: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+      SYFT: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The docker-container driver: the default one cannot attach the
+      # SBOM and provenance attestations to the pushed image.
+      - name: Builder
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$BUILDKIT"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # Built and scanned before anything is pushed: a critical finding
+      # stops the release with nothing published.
+      - name: Build
+        run: docker buildx build -f deploy/Dockerfile --load -t lbc:release .
+      - name: Trivy (HIGH, CRITICAL, fixable)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress lbc:release
+      # Same builder, same inputs: every layer comes from the cache of the
+      # build just scanned.
+      - name: Push
+        run: |
+          docker buildx build -f deploy/Dockerfile --push --provenance=mode=max \
+            --attest "type=sbom,generator=$SBOM_SCANNER" \
+            -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" .
+      - name: SBOM (SPDX)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$SYFT" \
+            docker:lbc:release -q -o "spdx-json=/out/lbc-$GITHUB_REF_NAME.spdx.json"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --generate-notes "lbc-$GITHUB_REF_NAME.spdx.json" ||
+            gh release upload "$GITHUB_REF_NAME" "lbc-$GITHUB_REF_NAME.spdx.json" --clobber
+
+  staging:
+    needs: image
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      tag: ${{ github.ref_name }}
+    secrets: inherit
+
+  production:
+    needs: staging
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      tag: ${{ github.ref_name }}
+    secrets: inherit

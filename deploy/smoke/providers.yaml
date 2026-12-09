@@ -1,0 +1,15 @@
+# The smoke test's model: scripted, no network, no key (deploy/smoke.sh).
+providers:
+  smoke:
+    type: fake
+    models:
+      rapide: {label: Rapide}
+  # deploy/chaos.sh: a real HTTP provider whose host takes the connection and
+  # never answers (the `lbc-silent` container it starts for that step).
+  silent:
+    type: openai-compatible
+    baseURL: http://lbc-silent:8080/v1
+    timeout: 3
+    models:
+      muet: {label: Muet, cost_in: 3, cost_out: 15}
+default_model: smoke/rapide

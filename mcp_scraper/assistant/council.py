@@ -1,0 +1,133 @@
+"""The general agent's one tool: ask the provided specialists, then synthesise.
+
+`consult_agents` runs up to `MAX_AGENTS` specialists (`agents.SEED`) as
+sub-agents, in parallel. Each one is an ordinary loop turn with its own role
+and its own tool ceiling, and the same guard rails as a chat with it:
+
+- never a paid tool — a sub-agent's policy is built here with
+  `allow_paid=False`, whoever asked (THREAT_MODEL T1); the general agent's own
+  allowlist holds no MCP tool at all;
+- fewer model calls per sub-agent (`SUB_MAX_CALLS`) and a wall-clock ceiling
+  for the whole consultation (`TIMEOUT_S`), so one question costs at most
+  `1 + MAX_AGENTS × SUB_MAX_CALLS + a few` model calls;
+- the specialists' answers come back to the general agent as data, cut to
+  `MAX_ANSWER_CHARS` each; their token usage is reported like any other.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from . import agents, loop, mcp_bridge, ui_tools
+from .providers.base import Message, Provider, ToolSpec
+
+MAX_AGENTS = 3
+SUB_MAX_CALLS = 4
+TIMEOUT_S = 240.0
+MAX_ANSWER_CHARS = 4000
+
+CONSULT_AGENTS = ToolSpec(
+    "consult_agents",
+    "Pose une question à 1 à 3 agents spécialisés du site, en parallèle, et renvoie "
+    "leurs réponses. Choisis seulement les agents utiles. Agents : "
+    + "; ".join(f"{s.slug} ({s.description})" for s in agents.SEED),
+    {
+        "type": "object",
+        "properties": {
+            "consultations": {
+                "type": "array", "minItems": 1, "maxItems": MAX_AGENTS,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "agent": {"type": "string", "enum": [s.slug for s in agents.SEED]},
+                        "question": {"type": "string", "maxLength": 2000,
+                                     "description": "question autonome, avec le lieu, "
+                                                    "le budget, etc."},
+                    },
+                    "required": ["agent", "question"],
+                },
+            },
+        },
+        "required": ["consultations"],
+    },
+)
+
+ToolsFactory = Callable[[mcp_bridge.ToolPolicy], Any]  # service.ToolsFactory
+Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list[loop.LoopEvent]]]]
+
+
+def system_prompt(seed: agents.Seed) -> str:
+    """Same shape as a chat with the specialist (`service.system_prompt`),
+    never the paid rule."""
+    return (f"{loop.system_prompt(False)}\n\n# Ton rôle : {seed.name}\n\n"
+            f"{agents.instructions(seed)}\n\nUn autre agent te consulte : réponds "
+            "en points courts et chiffrés, sans formule de politesse.")
+
+
+@dataclass
+class Council:
+    provider: Provider
+    tools: ToolsFactory
+    exists: ui_tools.Exists
+    max_tokens: int = 2048
+
+    async def consult(self, args: dict[str, Any]) -> tuple[str, list[loop.LoopEvent]]:
+        asks = _asks(args)
+        if isinstance(asks, str):
+            return json.dumps({"error": asks}, ensure_ascii=False), []
+        runs = [self._one(seed, q) for seed, q in asks]
+        try:
+            done = await asyncio.wait_for(asyncio.gather(*runs), TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return json.dumps({"error": f"consultation trop longue ({TIMEOUT_S:.0f} s)"}), []
+        answers, events = [], []
+        for (seed, _), (answer, evs) in zip(asks, done, strict=True):
+            answers.append({"agent": seed.name, **answer})
+            events.extend(evs)
+        return json.dumps({"answers": answers}, ensure_ascii=False), events
+
+    async def _one(self, seed: agents.Seed,
+                   question: str) -> tuple[dict[str, Any], list[loop.LoopEvent]]:
+        policy = mcp_bridge.ToolPolicy(allow_paid=False, allowlist=frozenset(seed.tools))
+        history = [Message("system", system_prompt(seed)), Message("user", question)]
+        used: list[str] = []
+        events: list[loop.LoopEvent] = []
+        result: dict[str, Any] = {"ok": False, "answer": "pas de réponse"}
+        async with self.tools(policy) as box:
+            turn = loop.Turn(self.provider, box, self.exists, max_tokens=self.max_tokens,
+                             max_calls=SUB_MAX_CALLS)
+            async for ev in loop.run(turn, history):
+                if ev.type == "usage":
+                    events.append(ev)
+                elif ev.type == "tool_end":
+                    used.append(ev.data["name"])
+                elif ev.type == "done":
+                    result = {"ok": True, "answer": mcp_bridge.clip(ev.data["text"],
+                                                                    MAX_ANSWER_CHARS)}
+                elif ev.type == "error":
+                    result = {"ok": False, "answer": f"échec : {ev.data['message']}"}
+        return {**result, "tools": used}, events
+
+
+def _asks(args: dict[str, Any]) -> list[tuple[agents.Seed, str]] | str:
+    items = args.get("consultations")
+    if not isinstance(items, list) or not items:
+        return "consultations : au moins un agent"
+    if len(items) > MAX_AGENTS:
+        return f"au plus {MAX_AGENTS} agents par question : garde les plus utiles"
+    out: list[tuple[agents.Seed, str]] = []
+    for item in items:
+        slug = item.get("agent") if isinstance(item, dict) else None
+        seed: Optional[agents.Seed] = agents.specialist(str(slug))
+        question = str(item.get("question") or "").strip()[:2000] if isinstance(item, dict) else ""
+        if seed is None:
+            return f"agent inconnu : {slug}"
+        if not question:
+            return f"question vide pour {slug}"
+        if any(s.slug == seed.slug for s, _ in out):
+            return f"{slug} demandé deux fois"
+        out.append((seed, question))
+    return out

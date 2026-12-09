@@ -1,0 +1,119 @@
+"""The provider-neutral shapes the tool loop speaks.
+
+Messages, tools and stream events are plain dataclasses here; each adapter
+translates them to and from its wire format. Keeping that translation inside
+the adapter is what lets one loop drive Ollama, Anthropic and OpenAI alike.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Iterable
+from dataclasses import dataclass, field
+from typing import Any, Literal, Optional, Protocol, Union
+
+import httpx
+
+Role = Literal["system", "user", "assistant", "tool"]
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    # The model's raw argument text when it was not valid JSON: the loop sends
+    # the error back to the model instead of guessing what it meant.
+    invalid: Optional[str] = None
+
+
+@dataclass
+class Message:
+    role: Role
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_call_id: Optional[str] = None  # role == "tool": which call this answers
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class Done:
+    stop_reason: str = "end"  # "end" | "tool_use" | "length" | provider-specific
+
+
+Event = Union[TextDelta, ToolCall, Usage, Done]
+
+
+class ProviderError(RuntimeError):
+    """The provider answered with an error or broke the stream; the message
+    is safe to show (no key, no URL with credentials)."""
+
+
+class Provider(Protocol):
+    def stream(self, messages: list[Message], tools: list[ToolSpec],
+               max_tokens: int) -> AsyncIterator[Event]: ...
+
+
+def parse_arguments(call_id: str, name: str, raw: str) -> ToolCall:
+    """A tool call from the model's JSON argument string, tolerating the empty
+    string some servers send for a call without arguments."""
+    try:
+        args = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError:
+        return ToolCall(call_id, name, {}, invalid=raw[:2000])
+    if not isinstance(args, dict):
+        return ToolCall(call_id, name, {}, invalid=raw[:2000])
+    return ToolCall(call_id, name, args)
+
+
+async def sse_data(lines: AsyncIterator[str]) -> AsyncIterator[str]:
+    """The `data:` payloads of a server-sent-event stream (one per event)."""
+    buffer: list[str] = []
+    async for line in lines:
+        if line.startswith("data:"):
+            buffer.append(line[5:].lstrip())
+        elif not line.strip() and buffer:
+            yield "\n".join(buffer)
+            buffer = []
+    if buffer:
+        yield "\n".join(buffer)
+
+
+def error_text(status: int, body: bytes) -> str:
+    """A short, key-free description of an HTTP error from a provider."""
+    try:
+        data = json.loads(body)
+        detail = data.get("error", data)
+        msg = detail.get("message") if isinstance(detail, dict) else str(detail)
+    except (ValueError, AttributeError):
+        msg = body[:200].decode("utf-8", "replace")
+    return f"le fournisseur a répondu {status} : {str(msg)[:300]}"
+
+
+def transport_error(e: httpx.HTTPError, timeout: float) -> ProviderError:
+    """The request never got a full answer. A model that stays silent past
+    the provider's `timeout` is said to be slow, not unreachable: the first
+    sends the admin to the model's load, the second to the network."""
+    if isinstance(e, httpx.TimeoutException):
+        return ProviderError(f"le modèle n'a pas répondu à temps (délai de {timeout:g} s dépassé)")
+    return ProviderError(f"fournisseur injoignable : {type(e).__name__}")
+
+
+def system_text(messages: Iterable[Message]) -> str:
+    return "\n\n".join(m.content for m in messages if m.role == "system")

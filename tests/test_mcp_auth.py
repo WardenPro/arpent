@@ -1,0 +1,58 @@
+"""The MCP server over HTTP answers only a client holding LBC_MCP_TOKEN
+(THREAT_MODEL T20): the paid and fetching tools are reachable through it."""
+from __future__ import annotations
+
+import pytest
+from starlette.testclient import TestClient
+
+from mcp_scraper import mcp_auth, server
+
+INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "test", "version": "0"}}}
+ACCEPT = {"Accept": "application/json, text/event-stream"}
+
+
+# Module scope: FastMCP's session manager runs once per server instance.
+@pytest.fixture(scope="module")
+def guarded():
+    app = mcp_auth.BearerAuth(server.mcp.streamable_http_app(), "s3cret")
+    # The context manager runs the lifespan: the MCP session manager starts.
+    with TestClient(app, base_url="http://localhost:8000") as c:
+        yield c
+
+
+@pytest.mark.parametrize("auth", [None, "Bearer nope", "s3cret", "Bearer s3cret2"])
+def test_without_the_token_every_request_is_refused(guarded, auth):
+    headers = {**ACCEPT, **({"Authorization": auth} if auth else {})}
+    r = guarded.post("/mcp", json=INIT, headers=headers)
+    assert r.status_code == 401
+    assert r.headers["www-authenticate"] == "Bearer"
+
+
+def test_with_the_token_the_server_answers(guarded):
+    r = guarded.post("/mcp", json=INIT, headers={**ACCEPT, "Authorization": "Bearer s3cret"})
+    assert r.status_code == 200, r.text
+    assert "serverInfo" in r.text
+
+
+@pytest.mark.parametrize("host,token,refused", [
+    ("127.0.0.1", "", False), ("localhost", "", False), ("::1", "", False),
+    ("0.0.0.0", "", True), ("10.0.0.5", "", True), ("0.0.0.0", "t", False),
+])
+def test_a_non_loopback_server_needs_a_token(host, token, refused):
+    assert (mcp_auth.startup_problem(host, token) is not None) is refused
+
+
+def test_the_bridge_sends_the_token_only_when_configured(monkeypatch):
+    monkeypatch.delenv("LBC_MCP_TOKEN", raising=False)
+    assert mcp_auth.headers() == {}
+    monkeypatch.setenv("LBC_MCP_TOKEN", " abc ")
+    assert mcp_auth.headers() == {"Authorization": "Bearer abc"}
+
+
+def test_serving_on_all_interfaces_without_a_token_exits(monkeypatch):
+    monkeypatch.setenv("MCP_HTTP_HOST", "0.0.0.0")
+    monkeypatch.delenv("LBC_MCP_TOKEN", raising=False)
+    with pytest.raises(SystemExit, match="LBC_MCP_TOKEN"):
+        server._serve_http()

@@ -1,0 +1,161 @@
+import { Search } from 'lucide-react'
+import { lazy, Suspense, useCallback, useState, type FormEvent } from 'react'
+import { ApiError } from '../../api/client'
+import { parseQuery } from '../../api/listings'
+import { fetchPlace, useCommunes, type Bbox, type MapKind } from '../../api/map'
+import type { Base } from './CommuneMap'
+import { CommunePanel } from './CommunePanel'
+import { Legend } from './Legend'
+
+const CommuneMap = lazy(() => import('./CommuneMap'))
+
+const KINDS: [MapKind, string][] = [
+  ['for_sale', 'Vente'],
+  ['for_rent', 'Location'],
+]
+const BASES: [Base, string][] = [
+  ['plan', 'Plan'],
+  ['satellite', 'Satellite'],
+  ['3d', '3D'],
+]
+
+function Toggle<T extends string>(props: {
+  label: string
+  options: [T, string][]
+  value: T
+  onChange: (v: T) => void
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={props.label}
+      className="flex rounded-lg border border-line bg-bg/95 p-0.5 text-sm shadow"
+    >
+      {props.options.map(([v, text]) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={props.value === v}
+          onClick={() => props.onChange(v)}
+          className="rounded-md px-3 py-1 aria-pressed:bg-panel-hover aria-pressed:font-medium"
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Filters the search bar understood, minus the town (the panel's commune replaces it). */
+function linkFilters(filters: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(filters))
+    if (k !== 'city' && k !== 'kind' && v != null) out[k] = String(v)
+  return out
+}
+
+function useMapSearch(setFocus: (b: Bbox) => void) {
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const [status, setStatus] = useState('')
+  const run = async (text: string) => {
+    setStatus('Recherche…')
+    try {
+      const parsed = await parseQuery(text)
+      setFilters(linkFilters(parsed.filters))
+      const city = parsed.filters.city
+      if (typeof city !== 'string') {
+        setStatus('Précisez une commune, par exemple « à Rennes ».')
+        return
+      }
+      const place = await fetchPlace(city)
+      setFocus(place.bbox as Bbox)
+      setStatus(`Carte centrée sur ${place.name}.`)
+    } catch (e) {
+      setStatus(
+        e instanceof ApiError && e.status === 404
+          ? 'Aucune vente connue dans cette commune.'
+          : 'La recherche a échoué.',
+      )
+    }
+  }
+  return { filters, status, run }
+}
+
+/** « Carte » (capture 4): sale prices by commune, ads as orange bubbles. */
+export function MapPage() {
+  const [kind, setKind] = useState<MapKind>('for_sale')
+  const [base, setBase] = useState<Base>('plan')
+  const [bbox, setBbox] = useState<Bbox | null>(null)
+  const [focus, setFocus] = useState<Bbox | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const communes = useCommunes(bbox, kind)
+  const search = useMapSearch(setFocus)
+  const onMove = useCallback((b: Bbox) => setBbox(b), [])
+  const commune = communes.data?.communes.find((c) => c.code_commune === selected)
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (text.trim()) void search.run(text.trim())
+  }
+
+  return (
+    <div className="relative h-full min-h-[480px]">
+      <h1 className="sr-only">Carte</h1>
+      <Suspense fallback={<div className="h-full animate-pulse bg-panel" />}>
+        <CommuneMap
+          data={communes.data}
+          base={base}
+          focus={focus}
+          selected={selected}
+          onMove={onMove}
+          onSelect={setSelected}
+        />
+      </Suspense>
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start gap-2">
+        <form
+          role="search"
+          onSubmit={submit}
+          className="pointer-events-auto flex min-w-0 flex-1 basis-80 items-center gap-2 rounded-xl border border-line bg-bg/95 px-3 py-2 shadow"
+        >
+          <Search size={16} aria-hidden="true" className="shrink-0 text-muted" />
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            aria-label="Décrire le bien"
+            placeholder="Décrivez le bien : maison 3 chambres avec jardin à Rennes"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+          />
+        </form>
+        <div className="pointer-events-auto flex flex-wrap gap-2">
+          <Toggle label="Marché" options={KINDS} value={kind} onChange={setKind} />
+          <Toggle label="Fond de carte" options={BASES} value={base} onChange={setBase} />
+        </div>
+        <p role="status" className="pointer-events-auto w-full text-sm empty:hidden">
+          {search.status && (
+            <span className="rounded-md bg-bg/95 px-2 py-1 shadow">{search.status}</span>
+          )}
+        </p>
+      </div>
+      <div className="absolute bottom-8 left-3 z-10 max-w-[calc(100%-4.5rem)]">
+        {communes.isError ? (
+          <p role="alert" className="rounded-xl border border-line bg-bg/95 p-3 text-sm shadow">
+            Données de prix indisponibles.
+          </p>
+        ) : (
+          <Legend data={communes.data} loading={communes.isFetching} />
+        )}
+      </div>
+      {commune && (
+        <div className="absolute top-28 right-3 z-10 max-w-[calc(100%-1.5rem)]">
+          <CommunePanel
+            commune={commune}
+            kind={kind}
+            filters={search.filters}
+            onClose={() => setSelected(null)}
+          />
+        </div>
+      )}
+    </div>
+  )
+}

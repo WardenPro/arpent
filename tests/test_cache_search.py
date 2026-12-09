@@ -1,0 +1,256 @@
+"""`search_cache`: free search of the local cache (lot 1 of docs/PLAN-WEB.md).
+
+Runs on the same DuckDB + SQLite world as the map tests, plus a handful of
+ads written for the explorer: photos, sea-view wording, a pro seller, a DPE
+spread and a second department.
+"""
+from __future__ import annotations
+
+import functools
+import json
+import sqlite3
+import time
+
+import pytest
+from hypothesis import given, settings, strategies as st
+from pydantic import ValidationError
+
+from mcp_scraper.tools import cache_search, keywords
+from mcp_scraper.tools.cache_search import CacheQuery
+
+from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
+
+NOW = int(time.time())
+PHOTOS = [f"https://img.leboncoin.fr/api/v1/lbcpb1/images/{i}.jpg" for i in range(5)]
+
+_COLUMNS = """id, site, kind, property_type, surface, rooms, dpe, price, seller_kind,
+              title, url, lat, lng, zipcode, city, department, insee_code,
+              first_seen_at, last_seen_at, description, images"""
+
+
+def _ad(lid, price, *, title, desc="", dpe="C", seller="private", dept="54",
+        zipcode="54000", city="Nancy", images=None, first_seen=None, surface=50.0,
+        lat=LAT + 0.003, lng=LNG + 0.003):
+    return (lid, "leboncoin", "for_sale", "apartment", surface, 2, dpe, price, seller,
+            title, f"https://www.leboncoin.fr/ad/{lid}", lat, lng, zipcode, city,
+            dept, "54395", first_seen or NOW - 86400 * 10, NOW, desc,
+            json.dumps(images) if images is not None else None)
+
+
+EXPLORER_ADS = [
+    _ad("seaview", 90_000, title="Appartement lumineux",
+        desc="Superbe vue imprenable sur la mer, balcon.", images=PHOTOS, dpe="B"),
+    _ad("commerce", 95_000, title="Local proche commerces",
+        desc="Idéal commerce, pas de mer à l'horizon.", dpe="F"),
+    _ad("pro-flat", 120_000, title="T2 vue mer en agence", seller="pro", dpe="A",
+        first_seen=NOW - 3600),
+    _ad("far-away", 200_000, title="Appartement Strasbourg", dept="67", zipcode="67000",
+        city="Strasbourg", lat=48.58, lng=7.75, dpe="G"),
+    _ad("bad-images", 99_000, title="Photos cassées", images=None),
+]
+
+
+@pytest.fixture
+def explorer(world):  # noqa: F811 — pytest fixture injection
+    conn = sqlite3.connect(world / "listings.db")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
+    assert "images" in cols  # store._SCHEMA is at v5
+    conn.executemany(
+        f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", EXPLORER_ADS
+    )
+    conn.execute("UPDATE listings SET images = '{not json' WHERE id = 'bad-images'")
+    conn.commit()
+    conn.close()
+    cache_search._has_images_column.cache_clear()
+    yield world
+    cache_search._has_images_column.cache_clear()
+
+
+def ids(result):
+    return [l["id"] for l in result["listings"]]
+
+
+# --------------------------------------------------------------- keywords
+
+@pytest.mark.parametrize("text,hit", [
+    ("Superbe vue imprenable sur la mer", True),
+    ("vue mer", True),
+    ("VUE sur MER", True),
+    ("la mer et une belle vue", False),           # wrong order
+    ("vue sur la grande et belle mer", False),    # more than 3 words apart
+    ("proche commerce", False),                   # "mer" inside a word
+])
+def test_keyword_pattern_reads_like_a_person(text, hit):
+    import re
+
+    from mcp_scraper.text import fold
+    pat = keywords.pattern(keywords.terms("vue mer")[0])
+    assert bool(re.search(pat, fold(text))) is hit
+
+
+def test_terms_fold_and_cap():
+    assert keywords.terms("Vue Mer, Piscine") == [["vue", "mer"], ["piscine"]]
+    assert keywords.terms("   ,  ") == []
+    assert len(keywords.terms(",".join(["a"] * 50))) == keywords.MAX_TERMS
+
+
+@given(st.text(max_size=300))
+@settings(max_examples=200, deadline=None)
+def test_any_query_yields_metacharacter_free_patterns(q):
+    """Property: whatever is typed, the pattern holds only \\w words and our
+    own fixed syntax — a user can never smuggle regex into the SQL."""
+    for words in keywords.terms(q):
+        assert all(w.isalnum() or "_" in w for w in words)
+        assert len(words) <= keywords.MAX_WORDS
+    sql, params = keywords.keyword_sql(q)
+    assert sql.count("?") == len(params) <= keywords.MAX_TERMS
+
+
+# ------------------------------------------------------------ validation
+
+@pytest.mark.parametrize("bad", [
+    {"page_size": 0}, {"page_size": 101}, {"page": 0}, {"zipcode": "75"},
+    {"department": "999x"}, {"near": "48.0"}, {"near": "91,2"}, {"near": "48,181"},
+    {"radius_km": 0}, {"kind": "boat"},
+    {"dpe_max": "H"}, {"q": "x" * 201},
+])
+def test_rejects_out_of_contract_queries(bad):
+    with pytest.raises(ValidationError):
+        CacheQuery(**bad)
+
+
+# ----------------------------------------------------------------- search
+
+def test_keyword_search_finds_sea_views_only(explorer):
+    result = cache_search.search(CacheQuery(q="vue mer"))
+    assert set(ids(result)) == {"seaview", "pro-flat"}
+    assert result["total"] == 2
+
+
+def test_summary_counts_all_matches_not_just_the_page(explorer):
+    result = cache_search.search(CacheQuery(page_size=1))
+    assert len(result["listings"]) == 1
+    assert result["total"] > 1
+    assert result["median_price"] and result["median_ppsqm"]
+
+
+def test_pagination_has_no_overlap_and_no_gap(explorer):
+    total = cache_search.search(CacheQuery())["total"]
+    seen = []
+    for page in range(1, total + 1):
+        seen += ids(cache_search.search(CacheQuery(page=page, page_size=1)))
+    assert len(seen) == len(set(seen)) == total
+
+
+def test_department_and_seller_and_dpe_filters(explorer):
+    assert ids(cache_search.search(CacheQuery(department="67"))) == ["far-away"]
+    assert ids(cache_search.search(CacheQuery(seller_kind="pro"))) == ["pro-flat"]
+    better_than_c = ids(cache_search.search(CacheQuery(dpe_max="B", q="vue mer")))
+    assert set(better_than_c) == {"seaview", "pro-flat"}
+    assert "far-away" not in ids(cache_search.search(CacheQuery(dpe_max="F")))
+
+
+def test_near_filter_is_a_circle(explorer):
+    near_nancy = ids(cache_search.search(
+        CacheQuery(near=f"{LAT},{LNG}", radius_km=5, page_size=100)))
+    assert "seaview" in near_nancy
+    assert "far-away" not in near_nancy
+
+
+def test_cards_carry_photos_excerpt_badges_and_market(explorer):
+    by_id = {l["id"]: l for l in cache_search.search(CacheQuery(page_size=100))["listings"]}
+    sea = by_id["seaview"]
+    assert sea["images"] == PHOTOS
+    assert "vue imprenable" in sea["excerpt"]
+    assert sea["price_per_sqm"] == 1800.0
+    assert sea["is_new"] is False
+    assert by_id["pro-flat"]["is_new"] is True
+    assert by_id["bad-images"]["images"] == []        # malformed JSON → no photo
+    assert sea["market"] is not None                  # scored against the DVF block
+    assert sea["market"]["decote_pct"] > 0
+
+
+def test_discount_sort_puts_the_biggest_gap_first(explorer):
+    listings = cache_search.search(CacheQuery(sort="discount", page_size=100))["listings"]
+    gaps = [l["market"]["decote_pct"] for l in listings if l["market"]]
+    assert gaps == sorted(gaps, reverse=True)
+    # Unscored ads go last, not first.
+    tail = [l for l in listings if not l["market"]]
+    assert listings[len(listings) - len(tail):] == tail
+
+
+def test_relevance_prefers_a_title_hit(explorer):
+    first = ids(cache_search.search(CacheQuery(q="vue mer", sort="relevance")))[0]
+    assert first == "pro-flat"
+
+
+def test_price_sort_is_done_in_sql(explorer):
+    prices = [l["price"] for l in
+              cache_search.search(CacheQuery(sort="price_asc", page_size=100))["listings"]]
+    assert prices == sorted(prices)
+
+
+def test_removed_ads_are_hidden(explorer):
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute("UPDATE listings SET removed_at = ? WHERE id = 'seaview'", (NOW,))
+    conn.commit()
+    conn.close()
+    assert "seaview" not in ids(cache_search.search(CacheQuery(q="vue mer")))
+
+
+def test_a_v4_database_without_images_still_searches(explorer, monkeypatch):
+    # Wrapped in lru_cache so the fixture's teardown `cache_clear()` still works.
+    monkeypatch.setattr(cache_search, "_has_images_column", functools.lru_cache(lambda: False))
+    result = cache_search.search(CacheQuery(q="vue mer"))
+    assert all(l["images"] == [] for l in result["listings"])
+
+
+def test_detail_has_full_description_photos_and_sales(explorer):
+    d = cache_search.detail("seaview")
+    assert d["listing"]["description"].startswith("Superbe vue")
+    assert d["listing"]["images"] == PHOTOS
+    assert d["sales"]                                 # the DVF sales it was priced against
+    assert cache_search.detail("nope") is None
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, []), ("", []), ("{bad", []), ('"x"', []), ("[1, null]", []),
+    ('["http://insecure", "https://ok"]', ["https://ok"]),
+])
+def test_parse_images_is_defensive(raw, expected):
+    assert cache_search.parse_images(raw) == expected
+
+
+# --------------------------------------------------------------- MCP tool
+
+async def test_mcp_tool_wraps_the_same_search(explorer):
+    from mcp_scraper import server
+    out = await server.search_cache(q="vue mer", sort="relevance")
+    assert out["total"] == 2
+    assert out["listings"][0]["id"] == "pro-flat"
+
+
+async def test_mcp_tool_reports_bad_filters_instead_of_raising(explorer):
+    from mcp_scraper import server
+    assert "invalid filters" in (await server.search_cache(kind="boat"))["error"]
+    assert "go together" in (await server.search_cache(near_lat=48.0))["error"]
+
+
+async def test_mcp_tool_near_circle(explorer):
+    from mcp_scraper import server
+    out = await server.search_cache(near_lat=LAT, near_lng=LNG, radius_km=5, page_size=100)
+    assert "far-away" not in {l["id"] for l in out["listings"]}
+
+
+@given(st.floats(-90, 90, allow_nan=False), st.floats(-180, 180, allow_nan=False))
+def test_any_real_coordinate_is_accepted(lat, lng):
+    """Property: the "lat,lng" regex accepts the whole valid range."""
+    point = CacheQuery(near=f"{lat:.6f},{lng:.6f}").near_point()
+    assert point is not None
+    assert abs(point[0] - lat) < 1e-5 and abs(point[1] - lng) < 1e-5
+
+
+def test_playbook_routes_to_the_free_search_first():
+    from mcp_scraper import playbook
+    text = playbook.INSTRUCTIONS
+    assert text.index("search_cache") < text.index("`search` (payant)")

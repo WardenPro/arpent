@@ -1,0 +1,1557 @@
+{
+  "borrowing_capacity": {
+    "description_head": "Maximal purchase price, fees included, for a buyer's income — computed,",
+    "input": {
+      "properties": {
+        "charges_monthly": {
+          "default": 0.0,
+          "title": "Charges Monthly",
+          "type": "number"
+        },
+        "down_payment": {
+          "default": 0.0,
+          "title": "Down Payment",
+          "type": "number"
+        },
+        "income_basis": {
+          "default": "net",
+          "title": "Income Basis",
+          "type": "string"
+        },
+        "income_monthly": {
+          "title": "Income Monthly",
+          "type": "number"
+        },
+        "insurance_pct": {
+          "default": 0.3,
+          "title": "Insurance Pct",
+          "type": "number"
+        },
+        "new_build": {
+          "default": false,
+          "title": "New Build",
+          "type": "boolean"
+        },
+        "other_income_monthly": {
+          "default": 0.0,
+          "title": "Other Income Monthly",
+          "type": "number"
+        },
+        "rate_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate Pct"
+        },
+        "rental_income_monthly": {
+          "default": 0.0,
+          "title": "Rental Income Monthly",
+          "type": "number"
+        },
+        "status": {
+          "default": "non_cadre",
+          "title": "Status",
+          "type": "string"
+        },
+        "years": {
+          "default": 25,
+          "title": "Years",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "income_monthly"
+      ],
+      "title": "borrowing_capacityArguments",
+      "type": "object"
+    }
+  },
+  "cache_stats": {
+    "description_head": "Return the local listings cache summary.",
+    "input": {
+      "properties": {},
+      "title": "cache_statsArguments",
+      "type": "object"
+    }
+  },
+  "detect_underpriced": {
+    "description_head": "Detect underpriced listings by comparing the asking price to a DVF cohort.",
+    "input": {
+      "properties": {
+        "city": {
+          "title": "City",
+          "type": "string"
+        },
+        "department": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Department"
+        },
+        "exclude_renovation": {
+          "default": false,
+          "title": "Exclude Renovation",
+          "type": "boolean"
+        },
+        "k": {
+          "default": 10,
+          "title": "K",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 10,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "max_price": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Price"
+        },
+        "max_surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Surface"
+        },
+        "min_decote_pct": {
+          "default": 5.0,
+          "title": "Min Decote Pct",
+          "type": "number"
+        },
+        "min_surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Surface"
+        },
+        "property_type": {
+          "default": "apartment",
+          "title": "Property Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "city"
+      ],
+      "title": "detect_underpricedArguments",
+      "type": "object"
+    }
+  },
+  "detect_underpriced_cars": {
+    "description_head": "Detect underpriced car listings against a fitted price model.",
+    "input": {
+      "properties": {
+        "brand": {
+          "title": "Brand",
+          "type": "string"
+        },
+        "city": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "City"
+        },
+        "department": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Department"
+        },
+        "enrich": {
+          "default": false,
+          "title": "Enrich",
+          "type": "boolean"
+        },
+        "fuel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fuel"
+        },
+        "gearbox": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gearbox"
+        },
+        "k": {
+          "default": 20,
+          "title": "K",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 10,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "mileage_max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mileage Max"
+        },
+        "min_decote_pct": {
+          "default": 10.0,
+          "title": "Min Decote Pct",
+          "type": "number"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "pool_size": {
+          "default": 100,
+          "title": "Pool Size",
+          "type": "integer"
+        },
+        "price_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Max"
+        },
+        "year_max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Max"
+        },
+        "year_min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Min"
+        },
+        "zipcode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zipcode"
+        }
+      },
+      "required": [
+        "brand"
+      ],
+      "title": "detect_underpriced_carsArguments",
+      "type": "object"
+    }
+  },
+  "dossier": {
+    "description_head": "Everything this server knows about one place, in a single call.",
+    "input": {
+      "properties": {
+        "insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insee"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "for_sale",
+          "title": "Kind"
+        },
+        "lat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lat"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "lng": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lng"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Place"
+        },
+        "property_type": {
+          "default": "house",
+          "title": "Property Type",
+          "type": "string"
+        },
+        "radius_m": {
+          "default": 1500,
+          "title": "Radius M",
+          "type": "integer"
+        },
+        "scrape": {
+          "default": false,
+          "title": "Scrape",
+          "type": "boolean"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface"
+        }
+      },
+      "title": "dossierArguments",
+      "type": "object"
+    }
+  },
+  "dpe": {
+    "description_head": "Search DPE certificates from ADEME (DPE-v2, logements existants).",
+    "input": {
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Address"
+        },
+        "code_postal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Postal"
+        },
+        "commune": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commune"
+        },
+        "etiquettes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Etiquettes"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "surface_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface Max"
+        },
+        "surface_min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface Min"
+        }
+      },
+      "title": "dpeArguments",
+      "type": "object"
+    }
+  },
+  "dvf": {
+    "description_head": "Real notarial sale transactions (DVF — Demandes Valeurs Foncières).",
+    "input": {
+      "properties": {
+        "code_commune": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Commune"
+        },
+        "code_postal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Postal"
+        },
+        "limit": {
+          "default": 200,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "nom_commune": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nom Commune"
+        },
+        "type_local": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type Local"
+        },
+        "year_max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Max"
+        },
+        "year_min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Min"
+        }
+      },
+      "title": "dvfArguments",
+      "type": "object"
+    }
+  },
+  "dvf_db_info": {
+    "description_head": "Inspect the local DVF DuckDB: rows per year + last mutation",
+    "input": {
+      "properties": {},
+      "title": "dvf_db_infoArguments",
+      "type": "object"
+    }
+  },
+  "dvf_stats": {
+    "description_head": "Aggregate DVF: count/mean/median/p25/p75 for price, surface",
+    "input": {
+      "properties": {
+        "code_commune": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Commune"
+        },
+        "code_postal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Postal"
+        },
+        "limit": {
+          "default": 500,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "nom_commune": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nom Commune"
+        },
+        "type_local": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type Local"
+        },
+        "year_max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Max"
+        },
+        "year_min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Min"
+        }
+      },
+      "title": "dvf_statsArguments",
+      "type": "object"
+    }
+  },
+  "electricity_tariff": {
+    "description_head": "Regulated electricity tariff history (Tarif Bleu) from CRE open data.",
+    "input": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "option": {
+          "default": "base",
+          "title": "Option",
+          "type": "string"
+        },
+        "puissance_kva": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Puissance Kva"
+        },
+        "year_min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Min"
+        }
+      },
+      "title": "electricity_tariffArguments",
+      "type": "object"
+    }
+  },
+  "geocode": {
+    "description_head": "Resolve a place name to coordinates (Nominatim / OpenStreetMap).",
+    "input": {
+      "properties": {
+        "country": {
+          "default": "fr",
+          "title": "Country",
+          "type": "string"
+        },
+        "place": {
+          "title": "Place",
+          "type": "string"
+        }
+      },
+      "required": [
+        "place"
+      ],
+      "title": "geocodeArguments",
+      "type": "object"
+    }
+  },
+  "georisques": {
+    "description_head": "Risk data from georisques.gouv.fr for a commune (INSEE) or a",
+    "input": {
+      "properties": {
+        "code_insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Insee"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "lat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lat"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "lng": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lng"
+        },
+        "rayon_m": {
+          "default": 1000,
+          "title": "Rayon M",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "georisquesArguments",
+      "type": "object"
+    }
+  },
+  "get_listing": {
+    "description_head": "Fetch full details for a single listing URL.",
+    "input": {
+      "properties": {
+        "backend": {
+          "default": "auto",
+          "title": "Backend",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "get_listingArguments",
+      "type": "object"
+    }
+  },
+  "guide": {
+    "description_head": "Which tools to call for a given kind of question, in what order, and",
+    "input": {
+      "properties": {
+        "intent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intent"
+        }
+      },
+      "title": "guideArguments",
+      "type": "object"
+    }
+  },
+  "insee_lookup": {
+    "description_head": "Resolve a French postal code to INSEE commune codes (and centroid).",
+    "input": {
+      "properties": {
+        "code_postal": {
+          "title": "Code Postal",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code_postal"
+      ],
+      "title": "insee_lookupArguments",
+      "type": "object"
+    }
+  },
+  "list_georisques_kinds": {
+    "description_head": "List Géorisques endpoints exposed by `georisques`:",
+    "input": {
+      "properties": {},
+      "title": "list_georisques_kindsArguments",
+      "type": "object"
+    }
+  },
+  "list_poi_categories": {
+    "description_head": "List POI category keys accepted by the `pois` tool.",
+    "input": {
+      "properties": {},
+      "title": "list_poi_categoriesArguments",
+      "type": "object"
+    }
+  },
+  "list_sites": {
+    "description_head": "List adapters available on this server.",
+    "input": {
+      "properties": {},
+      "title": "list_sitesArguments",
+      "type": "object"
+    }
+  },
+  "listings_gap": {
+    "description_head": "Annotate each listing with its gap (%) vs. the median of `metric`.",
+    "input": {
+      "properties": {
+        "listings": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Listings",
+          "type": "array"
+        },
+        "max_gap_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Gap Pct"
+        },
+        "metric": {
+          "default": "price_per_sqm",
+          "title": "Metric",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listings"
+      ],
+      "title": "listings_gapArguments",
+      "type": "object"
+    }
+  },
+  "listings_stats": {
+    "description_head": "Compute count/mean/median/p25/p75 over a previously-fetched",
+    "input": {
+      "properties": {
+        "listings": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Listings",
+          "type": "array"
+        },
+        "metric": {
+          "default": "price",
+          "title": "Metric",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listings"
+      ],
+      "title": "listings_statsArguments",
+      "type": "object"
+    }
+  },
+  "opendata_market": {
+    "description_head": "Real-estate market price statistics per commune, from OpenDataSoft DVF.",
+    "input": {
+      "properties": {
+        "code_postal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Postal"
+        },
+        "commune": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commune"
+        },
+        "property_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Property Type"
+        }
+      },
+      "title": "opendata_marketArguments",
+      "type": "object"
+    }
+  },
+  "pois": {
+    "description_head": "Find OSM points-of-interest of `category` near (lat, lng) within radius.",
+    "input": {
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "lat": {
+          "title": "Lat",
+          "type": "number"
+        },
+        "limit": {
+          "default": 100,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "lng": {
+          "title": "Lng",
+          "type": "number"
+        },
+        "radius_m": {
+          "title": "Radius M",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "category",
+        "lat",
+        "lng",
+        "radius_m"
+      ],
+      "title": "poisArguments",
+      "type": "object"
+    }
+  },
+  "proxy_fetch": {
+    "description_head": "Fetch an approved public URL via a BrightData rotating-proxy zone.",
+    "input": {
+      "properties": {
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Headers"
+        },
+        "json_body": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Json Body"
+        },
+        "max_body_chars": {
+          "default": 4000,
+          "title": "Max Body Chars",
+          "type": "integer"
+        },
+        "method": {
+          "default": "GET",
+          "title": "Method",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session"
+        },
+        "timeout": {
+          "default": 30.0,
+          "title": "Timeout",
+          "type": "number"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "zone_kind": {
+          "default": "datacenter",
+          "title": "Zone Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "proxy_fetchArguments",
+      "type": "object"
+    }
+  },
+  "proxy_probe": {
+    "description_head": "Probe a BrightData proxy zone and return the exit IP details.",
+    "input": {
+      "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session"
+        },
+        "zone_kind": {
+          "default": "datacenter",
+          "title": "Zone Kind",
+          "type": "string"
+        }
+      },
+      "title": "proxy_probeArguments",
+      "type": "object"
+    }
+  },
+  "rent_capacity": {
+    "description_head": "Maximal monthly rent, charges included, landlords will accept for this",
+    "input": {
+      "properties": {
+        "charges_monthly": {
+          "default": 0.0,
+          "title": "Charges Monthly",
+          "type": "number"
+        },
+        "income_basis": {
+          "default": "net",
+          "title": "Income Basis",
+          "type": "string"
+        },
+        "income_monthly": {
+          "title": "Income Monthly",
+          "type": "number"
+        },
+        "other_income_monthly": {
+          "default": 0.0,
+          "title": "Other Income Monthly",
+          "type": "number"
+        },
+        "status": {
+          "default": "non_cadre",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "income_monthly"
+      ],
+      "title": "rent_capacityArguments",
+      "type": "object"
+    }
+  },
+  "rental_yield": {
+    "description_head": "Gross rental yield of a commune: asked rents against signed sale prices.",
+    "input": {
+      "properties": {
+        "city": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "City"
+        },
+        "insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insee"
+        },
+        "property_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Property Type"
+        }
+      },
+      "title": "rental_yieldArguments",
+      "type": "object"
+    }
+  },
+  "scrape_backends": {
+    "description_head": "Report which scrape transports are currently usable, and what this",
+    "input": {
+      "properties": {},
+      "title": "scrape_backendsArguments",
+      "type": "object"
+    }
+  },
+  "search": {
+    "description_head": "Search a marketplace for listings.",
+    "input": {
+      "properties": {
+        "backend": {
+          "default": "auto",
+          "title": "Backend",
+          "type": "string"
+        },
+        "filters": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filters"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        },
+        "site": {
+          "title": "Site",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site"
+      ],
+      "title": "searchArguments",
+      "type": "object"
+    }
+  },
+  "search_cache": {
+    "description_head": "Search listings ALREADY in the local cache — free, instant, no scraping.",
+    "input": {
+      "properties": {
+        "brand": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Brand"
+        },
+        "city": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "City"
+        },
+        "department": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Department"
+        },
+        "dpe_max": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dpe Max"
+        },
+        "kind": {
+          "default": "for_sale",
+          "title": "Kind",
+          "type": "string"
+        },
+        "mileage_max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mileage Max"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "near_lat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Near Lat"
+        },
+        "near_lng": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Near Lng"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 10,
+          "title": "Page Size",
+          "type": "integer"
+        },
+        "price_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Max"
+        },
+        "price_min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Min"
+        },
+        "property_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Property Type"
+        },
+        "q": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Q"
+        },
+        "radius_km": {
+          "default": 10.0,
+          "title": "Radius Km",
+          "type": "number"
+        },
+        "rooms_min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rooms Min"
+        },
+        "seller_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seller Kind"
+        },
+        "sort": {
+          "default": "recent",
+          "title": "Sort",
+          "type": "string"
+        },
+        "surface_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface Max"
+        },
+        "surface_min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface Min"
+        },
+        "year_min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Year Min"
+        },
+        "zipcode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zipcode"
+        }
+      },
+      "title": "search_cacheArguments",
+      "type": "object"
+    }
+  },
+  "shutdown_browser": {
+    "description_head": "Close the warm browser context (frees memory). Auto-restarts on next call.",
+    "input": {
+      "properties": {},
+      "title": "shutdown_browserArguments",
+      "type": "object"
+    }
+  }
+}

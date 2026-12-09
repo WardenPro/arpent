@@ -1,0 +1,163 @@
+import { MessageSquare, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { useAgents, useCreateAgent, useDeleteAgent, useUpdateAgent } from '../../api/agents'
+import type { Agent } from '../../api/client'
+import { Modal } from '../../components/Modal'
+import { AgentAvatar } from './AgentAvatar'
+import { AgentForm } from './AgentForm'
+import { draftOf, type AgentDraft } from './draft'
+
+type Editing = { agent?: Agent } | null
+
+function toBody(d: AgentDraft) {
+  return {
+    name: d.name,
+    description: d.description,
+    instructions: d.instructions,
+    model: d.model || null,
+    tools: d.allTools ? null : (d.tools ?? []),
+  }
+}
+
+function AgentCard({ agent, onEdit }: { agent: Agent; onEdit: () => void }) {
+  const remove = useDeleteAgent()
+  const tools =
+    agent.tools == null
+      ? 'tous les outils gratuits'
+      : agent.tools.includes('consult_agents')
+        ? 'consulte jusqu’à 3 agents spécialisés'
+        : `${agent.tools.length} outils`
+  return (
+    <li className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-4">
+      <div className="flex items-start gap-3">
+        <AgentAvatar agent={agent} />
+        <div className="min-w-0">
+          <h3 className="font-semibold">{agent.name}</h3>
+          <p className="text-sm text-muted">{agent.description || 'Sans description.'}</p>
+          <p className="mt-1 text-xs text-muted">{tools}</p>
+        </div>
+      </div>
+      <div className="mt-auto flex items-center gap-2">
+        <Link
+          to={`/chat?agent=${agent.id}`}
+          aria-label={`Discuter avec ${agent.name}`}
+          className="inline-flex items-center gap-1.5 rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
+        >
+          <MessageSquare size={14} aria-hidden="true" /> Discuter
+        </Link>
+        {!agent.system && (
+          <>
+            <button
+              type="button"
+              onClick={onEdit}
+              aria-label={`Modifier ${agent.name}`}
+              className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+            >
+              <Pencil size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm(`Supprimer « ${agent.name} » ? Ses conversations restent.`))
+                  remove.mutate(agent.id)
+              }}
+              aria-label={`Supprimer ${agent.name}`}
+              className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+            >
+              <Trash2 size={15} />
+            </button>
+          </>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function AgentDialog({ editing, onClose }: { editing: NonNullable<Editing>; onClose: () => void }) {
+  const create = useCreateAgent()
+  const update = useUpdateAgent()
+  const { agent } = editing
+  const submit = (d: AgentDraft) => {
+    const body = toBody(d)
+    if (!agent) return create.mutate(body, { onSuccess: onClose })
+    const { tools, ...rest } = body
+    update.mutate(
+      {
+        id: agent.id,
+        // `model: ""` = back to the default; « every tool » is a flag in a patch.
+        body: { ...rest, model: body.model ?? '', all_tools: !tools, ...(tools ? { tools } : {}) },
+      },
+      { onSuccess: onClose },
+    )
+  }
+  const failed = create.error ?? update.error
+  return (
+    <Modal title={agent ? `Modifier ${agent.name}` : 'Nouvel agent'} onClose={onClose}>
+      <AgentForm
+        initial={draftOf(agent)}
+        busy={create.isPending || update.isPending}
+        error={failed ? failed.message : undefined}
+        onSubmit={submit}
+      />
+    </Modal>
+  )
+}
+
+/** « Agents » : the provided agents, yours, and a way to make one. */
+export function AgentsPage() {
+  const agents = useAgents()
+  const [editing, setEditing] = useState<Editing>(null)
+  const provided = agents.data?.filter((a) => a.system) ?? []
+  const mine = agents.data?.filter((a) => !a.system) ?? []
+  return (
+    <div className="mx-auto max-w-5xl px-6 py-8">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
+          <p className="mt-1 text-sm text-muted">
+            Un assistant spécialisé : son rôle, ses outils, son modèle. Aucun ne peut lancer de
+            recherche payante.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setEditing({})}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
+        >
+          <Plus size={15} aria-hidden="true" /> Nouvel agent
+        </button>
+      </div>
+      {agents.isError && (
+        <p role="alert" className="mt-6 text-sm">
+          Les agents ne se chargent pas.
+        </p>
+      )}
+      <section aria-labelledby="mine" className="mt-8">
+        <h2 id="mine" className="text-sm font-semibold text-muted">
+          Vos agents
+        </h2>
+        {mine.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">Vous n’avez pas encore créé d’agent.</p>
+        ) : (
+          <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {mine.map((a) => (
+              <AgentCard key={a.id} agent={a} onEdit={() => setEditing({ agent: a })} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <section aria-labelledby="provided" className="mt-8">
+        <h2 id="provided" className="text-sm font-semibold text-muted">
+          Fournis avec le site
+        </h2>
+        <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy={agents.isPending}>
+          {provided.map((a) => (
+            <AgentCard key={a.id} agent={a} onEdit={() => undefined} />
+          ))}
+        </ul>
+      </section>
+      {editing && <AgentDialog editing={editing} onClose={() => setEditing(null)} />}
+    </div>
+  )
+}

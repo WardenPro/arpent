@@ -1,0 +1,205 @@
+"""Offline tests for the area sweep.
+
+No network, no BrightData: a fake leboncoin whose page count is driven by a
+per-band `total` exercises the three things the sweeper actually decides —
+where to cut the price axis, which pages it may skip on resume, and when to
+give up. The fetch chain itself is the adapter's job and is not retested here.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from mcp_scraper.indexer import area as sw
+from mcp_scraper.schemas import Listing, Location, Money, SearchResult
+
+
+def _listing(i: int) -> Listing:
+    return Listing(
+        site="leboncoin", id=str(i), url=f"https://example.test/{i}",
+        title=f"Appartement {i}", price=Money(amount=100_000 + i),
+        location=Location(city="Annecy", zipcode="74000"),
+    )
+
+
+class FakeLBC:
+    """Serves `totals(band) -> int` ads, 40 per page, capped like leboncoin."""
+
+    def __init__(self, totals, fail_pages=()):
+        self.totals = totals
+        self.fail_pages = set(fail_pages)
+        self.calls: list[tuple[float | None, float | None, int]] = []
+        self._next_id = 0
+
+    async def _search_with(self, *, query, filters, start_page, limit, backend, max_pages):
+        lo, hi = filters.price_min, filters.price_max
+        self.calls.append((lo, hi, start_page))
+        total = self.totals(lo, hi)
+        if start_page in self.fail_pages:
+            return SearchResult(site="leboncoin", query={}, total=None, page=start_page)
+        offset = (start_page - 1) * sw.PAGE_SIZE
+        if offset >= min(total, sw.DEPTH_CAP):
+            return SearchResult(site="leboncoin", query={}, total=total, page=start_page)
+        n = min(sw.PAGE_SIZE, total - offset)
+        out = []
+        for _ in range(n):
+            self._next_id += 1
+            out.append(_listing(self._next_id))
+        return SearchResult(site="leboncoin", query={}, total=total,
+                            page=start_page, listings=out)
+
+
+@pytest.fixture
+def sweeper(tmp_path, monkeypatch):
+    """Sweeper wired to a fake adapter and a stubbed store."""
+    stored: list[Listing] = []
+
+    def fake_upsert(items, **kw):
+        rows = list(items)
+        stored.extend(l for l, _ in rows)
+        return {"inserted": len(rows), "updated": 0, "price_changed": 0}
+
+    monkeypatch.setattr(sw.store, "upsert_listings", fake_upsert)
+
+    def build(totals, **kw):
+        s = sw.Sweeper(department="74", pause=0.0,
+                       checkpoint=tmp_path / "cp.json", **kw)
+        s.adapter = FakeLBC(totals)
+        return s
+
+    build.stored = stored
+    return build
+
+
+def test_small_bands_are_not_split(sweeper):
+    s = sweeper(lambda lo, hi: 100)
+    report = asyncio.run(s.run())
+    # 11 seed bands × 100 ads, none over the cap → nothing split.
+    assert report["bands"] == len(sw.SEED_EDGES) - 1
+    assert report["ads_seen"] == report["announced"] == 1100
+    assert report["stopped"] is None
+    assert report["truncated_bands"] == []
+
+
+def test_band_over_the_cap_is_split_until_it_fits(sweeper):
+    # One fat band: everything between 100k and 150k holds 9 000 ads, far more
+    # than can be asked for in one query. Ads are spread evenly across it, so a
+    # narrower slice holds proportionally fewer — which is what makes splitting
+    # converge at all. A fake that returned a constant total for every slice
+    # would only ever converge by luck of the cap's magnitude, and quietly
+    # stopped converging the day DEPTH_CAP dropped.
+    WIDTH = 49_999
+
+    def totals(lo, hi):
+        if lo is None or hi is None or not 100_000 <= lo < 150_000:
+            return 50
+        return round(9_000 * (hi - lo) / WIDTH)
+
+    s = sweeper(totals)
+    report = asyncio.run(s.run())
+    swept = {(lo, hi) for lo, hi, _ in s.adapter.calls}
+    assert (100_000, 149_999) in swept          # probed
+    assert (100_000, 124_999) in swept          # and split
+    assert (125_000, 149_999) in swept
+    # The fat band itself must not be paginated — only its halves.
+    assert not any(lo == 100_000 and hi == 149_999 and p > 1
+                   for lo, hi, p in s.adapter.calls)
+    assert report["truncated_bands"] == []
+
+
+def test_uncuttable_band_is_reported_not_silently_short(sweeper):
+    # Every split still comes back over the cap: the sweeper must give up
+    # splitting and say so rather than pretend the department is covered.
+    # `plan()` alone, because a run would then paginate 700 uncuttable bands.
+    s = sweeper(lambda lo, hi: 9_000)
+    bands = asyncio.run(s.plan())
+    assert s.truncated, "an over-cap band must be reported"
+    assert all(b.depth == sw.MAX_SPLIT_DEPTH for b in bands)
+
+
+def test_resume_skips_pages_already_stored(sweeper, tmp_path):
+    s1 = sweeper(lambda lo, hi: 200)
+    asyncio.run(s1.run())
+    first_pass = len(s1.adapter.calls)
+    assert s1.progress.path.exists()
+
+    s2 = sweeper(lambda lo, hi: 200)
+    report = asyncio.run(s2.run())
+    # Page 1 of each band is always re-probed (it is how `total` is read);
+    # pages 2+ are checkpointed and must not be paid for twice.
+    bands = len(sw.SEED_EDGES) - 1
+    assert len(s2.adapter.calls) == bands < first_pass
+    assert report["pages_done"] == len(s1.progress.done)
+
+
+def test_a_page_no_tier_could_fetch_is_reported_not_hidden(sweeper):
+    # 200 ads = 5 pages per band; page 3 never comes back. The sweep still
+    # finishes, but `complete` must be false and the gap counted — a run that
+    # is 40 ads short must not look like a full one.
+    s = sweeper(lambda lo, hi: 200)
+    s.adapter.fail_pages = {3}
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["pages_failed"] == bands
+    assert report["complete"] is False
+    assert report["stopped"] is None
+    assert report["ads_seen"] == report["announced"] - bands * sw.PAGE_SIZE
+    # Not checkpointed → the next run retries exactly those pages.
+    assert not any(k.endswith(":3") for k in s.progress.done)
+
+
+def test_a_walled_band_is_abandoned_without_grinding_through_it(sweeper):
+    # Every page after the probe is blocked. Each band gives up after
+    # `max_empty_streak` tries instead of paying for all its remaining pages,
+    # and the whole run is reported incomplete.
+    #
+    # Exactly at the cap on purpose: this test is about giving up on a walled
+    # band, not about splitting. A total above the cap would make `plan()` cut
+    # the band first, and since the fake reports the same total whatever the
+    # width it would cut to MAX_SPLIT_DEPTH — 704 bands, and an assertion on
+    # `bands` that no longer means anything.
+    s = sweeper(lambda lo, hi: sw.DEPTH_CAP)
+    s.max_empty_streak = 3
+    s.adapter.fail_pages = set(range(2, 500))
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["complete"] is False
+    # 3 attempts per band, not 99 pages × 11 bands.
+    attempts = [p for _, _, p in s.adapter.calls if p > 1]
+    assert len(attempts) == 3 * bands
+    # Everything it did not try is still named as missing.
+    assert report["pages_failed"] == bands * (sw.DEPTH_CAP // sw.PAGE_SIZE - 1)
+
+
+def test_budget_ceiling_stops_the_sweep(sweeper, monkeypatch):
+    s = sweeper(lambda lo, hi: 200)
+    calls = {"n": 0}
+    real = s.adapter._search_with
+
+    async def blow_up(**kw):
+        calls["n"] += 1
+        if calls["n"] > 3:
+            raise sw.budget.BudgetExceeded("ceiling reached")
+        return await real(**kw)
+
+    s.adapter._search_with = blow_up
+    report = asyncio.run(s.run())
+    assert report["stopped"] and "plafond" in report["stopped"]
+    # Whatever was fetched before the ceiling is still checkpointed.
+    assert s.progress.path.exists()
+
+
+def test_split_stops_at_max_depth():
+    b = sw.Band(0, 1_000)
+    for _ in range(sw.MAX_SPLIT_DEPTH):
+        halves = b.split()
+        assert halves is not None
+        b = halves[0]
+    assert b.split() is None
+
+
+def test_open_ended_top_band_grows_instead_of_halving():
+    lower, upper = sw.Band(1_000_000, None).split()
+    assert lower.lo == 1_000_000 and lower.hi == 2_000_000
+    assert upper.lo == 2_000_000 and upper.hi is None

@@ -1,0 +1,54 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+
+# The repository is private without GitHub code scanning, so results cannot be
+# uploaded to the Security tab. The analysis still runs: its SARIF is kept as
+# an artifact and the job fails on any error-level finding.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          languages: ${{ matrix.language }}
+      - uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          upload: never
+          output: sarif-results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: sarif-results
+      - name: Fail on error-level findings
+        run: |
+          python3 - <<'EOF'
+          import glob, json, sys
+          bad = []
+          for path in glob.glob("sarif-results/*.sarif"):
+              for run in json.load(open(path))["runs"]:
+                  rules = {r["id"]: r for r in run["tool"]["driver"].get("rules", [])}
+                  for res in run.get("results", []):
+                      rule = rules.get(res.get("ruleId"), {})
+                      level = res.get("level") or rule.get("defaultConfiguration", {}).get("level", "warning")
+                      loc = res["locations"][0]["physicalLocation"]
+                      where = f'{loc["artifactLocation"]["uri"]}:{loc.get("region", {}).get("startLine", 0)}'
+                      print(f"{level}: {res.get('ruleId')} {where} {res['message']['text'][:200]}")
+                      if level == "error":
+                          bad.append(where)
+          sys.exit(1 if bad else 0)
+          EOF

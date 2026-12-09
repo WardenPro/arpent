@@ -1,0 +1,111 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { streamMessage, type ListingsBlock, type StreamEvent } from '../../api/chats'
+import type { DocumentRef } from '../../api/client'
+
+export interface LiveTool {
+  id: string
+  name: string
+  ok?: boolean
+  duration_ms?: number
+}
+
+/** The answer being written: drawn until the stored version replaces it. */
+export interface LiveAnswer {
+  question: string
+  documents: DocumentRef[]
+  /** Stored messages when it was sent: more than that = the question is stored. */
+  baseline: number
+  /** The stream ended: the refetch that follows carries the stored answer. */
+  finished: boolean
+  text: string
+  tools: LiveTool[]
+  blocks: ListingsBlock[]
+  error: string | null
+}
+
+const EMPTY = (question: string, documents: DocumentRef[], baseline: number): LiveAnswer => ({
+  question,
+  documents,
+  baseline,
+  finished: false,
+  text: '',
+  tools: [],
+  blocks: [],
+  error: null,
+})
+
+export function reduce(live: LiveAnswer, e: StreamEvent): LiveAnswer {
+  switch (e.event) {
+    case 'token':
+      return { ...live, text: live.text + e.data.text }
+    case 'tool_start':
+      return { ...live, tools: [...live.tools, { id: e.data.id, name: e.data.name }] }
+    case 'tool_end':
+      return {
+        ...live,
+        tools: live.tools.map((t) =>
+          t.id === e.data.id ? { ...t, ok: e.data.ok, duration_ms: e.data.duration_ms } : t,
+        ),
+      }
+    case 'ui_block':
+      return { ...live, blocks: [...live.blocks, e.data] }
+    case 'error':
+      return { ...live, error: e.data.message }
+    default:
+      return live
+  }
+}
+
+/**
+ * Sends a message and follows its stream. When the stream ends — answered,
+ * failed or cut — the conversation is refetched: the server stored every step
+ * as it went, so the refetch is the truth and the live copy is dropped.
+ */
+export function useChatStream(chatId: string | undefined) {
+  const client = useQueryClient()
+  const [live, setLive] = useState<LiveAnswer | null>(null)
+  const abort = useRef<AbortController | null>(null)
+
+  useEffect(() => () => abort.current?.abort(), [chatId])
+
+  const send = useCallback(
+    async (text: string, model?: string | null, documents: DocumentRef[] = [], baseline = 0) => {
+      if (!chatId) return
+      const controller = new AbortController()
+      abort.current = controller
+      let current = EMPTY(text, documents, baseline)
+      setLive(current)
+      try {
+        await streamMessage(
+          chatId,
+          { text, model, document_ids: documents.map((d) => d.id) },
+          (e) => {
+            current = reduce(current, e)
+            setLive(current)
+          },
+          controller.signal,
+        )
+      } catch (err) {
+        if (controller.signal.aborted) return
+        current = { ...current, error: err instanceof Error ? err.message : 'Erreur réseau' }
+        setLive(current)
+      }
+      current = { ...current, finished: true }
+      setLive(current)
+      // On a new conversation the page's first fetch can still be in flight,
+      // started before the answer was stored; invalidating would reuse it (a
+      // query with no data yet is not refetched over), and the answer would
+      // vanish. Cancel it so the refetch below reads the stored turn.
+      await client.cancelQueries({ queryKey: ['chat', chatId] })
+      await client.invalidateQueries({ queryKey: ['chat', chatId] })
+      void client.invalidateQueries({ queryKey: ['chats'] })
+      void client.invalidateQueries({ queryKey: ['me', 'month'] })
+      // Keep a failure visible: there may be no stored answer to show instead.
+      setLive(current.error ? current : null)
+    },
+    [chatId, client],
+  )
+
+  return { live, send, busy: live !== null && live.error === null }
+}

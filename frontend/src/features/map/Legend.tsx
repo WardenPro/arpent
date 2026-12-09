@@ -1,0 +1,63 @@
+import type { CommunesMap } from '../../api/client'
+import { formatPpsqm } from '../../lib/format'
+import { legendClasses } from './palette'
+
+const count = new Intl.NumberFormat('fr-FR')
+const short = (v: number) => count.format(Math.round(v))
+
+function range(from: number | null, to: number | null): string {
+  if (from == null && to == null) return 'Une seule commune avec un prix'
+  if (from == null) return `< ${short(to!)} €/m²`
+  if (to == null) return `≥ ${short(from)} €/m²`
+  return `${short(from)} – ${short(to)} €/m²`
+}
+
+const plural = (n: number, word: string) => `${count.format(n)} ${word}${n > 1 ? 's' : ''}`
+
+/** « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE », the zone's totals and the six classes. */
+export function Legend({ data, loading }: { data?: CommunesMap; loading: boolean }) {
+  const zone = data?.zone
+  return (
+    <section
+      aria-label="Légende"
+      aria-busy={loading}
+      className="w-72 max-w-full rounded-xl border border-line bg-bg/95 p-3 text-xs shadow-lg backdrop-blur"
+    >
+      <h2 className="font-semibold tracking-wide text-muted uppercase">
+        Prix de vente (€/m², ventes) · zone affichée
+      </h2>
+      {data?.too_wide ? (
+        <p className="mt-2">Zoomez sur une région pour afficher les prix par commune.</p>
+      ) : zone && zone.communes > 0 ? (
+        <>
+          <p className="mt-2 text-sm">
+            <strong className="text-base">{formatPpsqm(zone.median_ppsqm) ?? '—'}</strong>{' '}
+            <span className="text-muted">
+              · {plural(zone.sales, 'vente')} · {plural(zone.communes, 'commune')} ·{' '}
+              {plural(zone.ads, 'annonce')}
+            </span>
+          </p>
+          <ul className="mt-2 grid gap-1">
+            {legendClasses(data.breaks, zone.median_ppsqm != null).map((c) => (
+              <li key={c.color} className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="h-3 w-6 rounded-sm"
+                  style={{ background: c.color }}
+                />
+                {range(c.from, c.to)}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="mt-2 text-muted">{loading ? 'Chargement…' : 'Aucune vente dans la zone.'}</p>
+      )}
+      {data?.truncated && (
+        <p className="mt-2 text-muted">
+          Zone dense : seules les mailles les plus actives sont tracées.
+        </p>
+      )}
+    </section>
+  )
+}

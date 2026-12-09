@@ -1,0 +1,153 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeDocument, renderPage, sent, stubApi } from '../../test/utils'
+import { DocumentsPage } from './DocumentsPage'
+import { formatSize, memorySummary, readability } from './format'
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('DocumentsPage', () => {
+  it('lists documents with what the assistant can read, and deletes one', async () => {
+    let docs = [
+      makeDocument('compromis', { pages: 12, size: 2_400_000 }),
+      makeDocument('scan', { chars: 0 }),
+      makeDocument('secret', { error: 'PDF protégé par un mot de passe' }),
+    ]
+    const spy = stubApi({
+      'GET /api/v1/documents': () => ({ body: docs }),
+      'DELETE /api/v1/documents/*': () => {
+        docs = docs.slice(1)
+        return { status: 204 }
+      },
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderPage(<DocumentsPage />)
+    const list = await screen.findByRole('list', { name: 'Autres' })
+    expect(within(list).getByText(/12 pages · 2,3 Mo/)).toBeInTheDocument()
+    expect(within(list).getByText(/Aucun texte lisible/)).toBeInTheDocument()
+    expect(within(list).getByText(/mot de passe/)).toBeInTheDocument()
+    // Only a readable document offers « Analyser ».
+    expect(screen.getAllByRole('link', { name: /^Analyser/ })).toHaveLength(1)
+    expect(
+      screen.getByRole('link', { name: 'Analyser compromis.pdf avec l’assistant' }),
+    ).toHaveAttribute('href', `/chat?document=${'compromis'.padEnd(32, '0')}`)
+    expect(screen.getByRole('link', { name: 'Télécharger scan.pdf' })).toHaveAttribute(
+      'href',
+      `/api/v1/documents/${'scan'.padEnd(32, '0')}/file`,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer compromis.pdf' }))
+    await waitFor(() => expect(screen.queryByText('compromis.pdf')).not.toBeInTheDocument())
+    expect(sent(spy)).toContain(`DELETE /api/v1/documents/${'compromis'.padEnd(32, '0')}`)
+  })
+
+  it('uploads a PDF and says what came out of it, or why not', async () => {
+    let docs: unknown[] = []
+    let calls = 0
+    stubApi({
+      'GET /api/v1/documents': () => ({ body: docs }),
+      'POST /api/v1/documents': async (_u, req) => {
+        expect(req.headers.get('X-CSRF-Token')).not.toBeNull()
+        const form = await req.formData()
+        expect(form.has('file')).toBe(true)
+        // Kept in memory unless the box is unticked.
+        expect(form.get('memory')).toBe(calls === 0 ? 'true' : 'false')
+        calls += 1
+        if (calls > 1) return { status: 400, body: { detail: 'ce fichier n’est pas un PDF' } }
+        const doc = makeDocument('compromis', { pages: 3 })
+        docs = [doc]
+        return { status: 201, body: doc }
+      },
+    })
+    renderPage(<DocumentsPage />)
+    expect(await screen.findByText(/aucun document/)).toBeInTheDocument()
+    const input = screen.getByLabelText('Choisir un PDF')
+    await userEvent.upload(
+      input,
+      new File(['%PDF-1.4'], 'compromis.pdf', { type: 'application/pdf' }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('compromis.pdf : 3 pages.')
+    expect(await screen.findByRole('list', { name: 'Autres' })).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: 'Garder en mémoire pour toutes les conversations' }),
+    )
+    await userEvent.upload(input, new File(['x'], 'image.png', { type: 'image/png' }), {
+      applyAccept: false,
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'image.png : ce fichier n’est pas un PDF',
+    )
+  })
+
+  it('refuses a file over 10 Mo before sending it', async () => {
+    const spy = stubApi()
+    renderPage(<DocumentsPage />)
+    const big = new File(['x'], 'gros.pdf', { type: 'application/pdf' })
+    Object.defineProperty(big, 'size', { value: 11 * 1024 * 1024 })
+    await userEvent.upload(screen.getByLabelText('Choisir un PDF'), big)
+    expect(await screen.findByRole('alert')).toHaveTextContent('trop gros')
+    expect(sent(spy)).not.toContain('POST /api/v1/documents')
+  })
+
+  it('sorts documents by category, keeps them in memory, and takes a note', async () => {
+    let docs = [
+      makeDocument('paie', { category: 'revenus', memory: true, pages: 2 }),
+      makeDocument('pret', { category: 'financement', note: 'offre de la banque' }),
+      makeDocument('scan', { chars: 0 }),
+    ]
+    const patches: unknown[] = []
+    const spy = stubApi({
+      'GET /api/v1/documents': () => ({ body: docs }),
+      'PATCH /api/v1/documents/*': async (url, req) => {
+        const patch = (await req.json()) as Record<string, unknown>
+        patches.push(patch)
+        const id = url.pathname.split('/').pop()
+        docs = docs.map((d) => (d.id === id ? { ...d, ...patch } : d))
+        return { body: docs.find((d) => d.id === id) }
+      },
+    })
+    renderPage(<DocumentsPage />)
+    expect(await screen.findByRole('heading', { name: /Revenus/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Financement/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Bien immobilier/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/1 document en mémoire · 2 pages/)).toBeInTheDocument()
+    expect(screen.getByText('offre de la banque')).toBeInTheDocument()
+
+    const keep = screen.getByRole('switch', { name: /^En mémoire ?: pret\.pdf$/ })
+    expect(keep).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: /^En mémoire ?: paie\.pdf$/ })).toBeChecked()
+    // Nothing readable: nothing to remember.
+    expect(screen.getByRole('switch', { name: /^En mémoire ?: scan\.pdf$/ })).toBeDisabled()
+    await userEvent.click(keep)
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: /^En mémoire ?: pret\.pdf$/ })).toBeChecked(),
+    )
+    expect(screen.getByText(/2 documents en mémoire/)).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText('Catégorie de pret.pdf'), 'bien')
+    expect(await screen.findByRole('heading', { name: /Bien immobilier/ })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Écrire une note sur paie.pdf' }))
+    await userEvent.type(screen.getByLabelText('Note sur paie.pdf'), 'mars, Julie{Enter}')
+    expect(await screen.findByText('mars, Julie')).toBeInTheDocument()
+    // Escape leaves the note as it was.
+    await userEvent.click(screen.getByRole('button', { name: 'Écrire une note sur pret.pdf' }))
+    await userEvent.type(screen.getByLabelText('Note sur pret.pdf'), ' modifiée{Escape}')
+    expect(screen.getByText('offre de la banque')).toBeInTheDocument()
+
+    expect(patches).toEqual([{ memory: true }, { category: 'bien' }, { note: 'mars, Julie' }])
+    expect(sent(spy)).toContain(`PATCH /api/v1/documents/${'pret'.padEnd(32, '0')}`)
+  })
+
+  it('formats sizes and states', () => {
+    expect([formatSize(900), formatSize(2048), formatSize(5 * 1024 * 1024)]).toEqual([
+      '900 o',
+      '2 Ko',
+      '5 Mo',
+    ])
+    expect(readability(makeDocument('a', { pages: 1, truncated: true })).text).toBe(
+      '1 page, texte tronqué',
+    )
+    expect(memorySummary([makeDocument('a')])).toBe('Aucun document en mémoire pour l’instant.')
+  })
+})

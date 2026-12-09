@@ -1,0 +1,233 @@
+name: Nightly
+
+# The slow half of the test battery (docs/TESTING.md): what is too long or too
+# noisy for every PR. Nothing here talks to leboncoin, BrightData or a paid
+# model: the site runs over the demo world (e2e/server.py) or the compose
+# stack with the fake provider.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  mutation:
+    name: Mutation (borrowing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock mutmut
+          pip install -e . --no-deps
+      # Config in pyproject.toml ([tool.mutmut]). 368 of 375 mutants are
+      # killed; the 7 left are equivalent (same output for every input, e.g.
+      # `paid_down > 0` vs `r > 0` in annuity_factor). The floor leaves room
+      # for a mutmut upgrade that adds operators, not for a weaker suite.
+      - name: mutmut
+        run: |
+          mutmut run || true
+          mutmut export-cicd-stats
+          python - <<'EOF'
+          import json, os
+          s = json.load(open("mutants/mutmut-cicd-stats.json"))
+          score = s["killed"] / s["total"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"### Mutation testing\n\n{s['killed']}/{s['total']} mutants tués ({score:.0%}), "
+                        f"{s['survived']} survivants, {s['timeout']} timeouts.\n")
+          assert score >= 0.95, f"mutation score {score:.0%} under the 95 % floor"
+          EOF
+      - name: Survivors
+        if: ${{ !cancelled() }}
+        run: mutmut results > mutants/survivors.txt || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mutation
+          path: mutants/*.txt
+
+  fuzz:
+    name: Fuzz (long)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - name: Schemathesis, 20x the PR budget
+        env:
+          LBC_FUZZ_EXAMPLES: "500"
+        run: pytest tests/test_api_fuzz.py -q -p no:randomly
+
+  benchmarks:
+    name: Benchmark trend
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # last night's artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      # Last night's results: the newest "benchmarks" artifact, whatever the
+      # rest of that run did. A median 20 % slower than them fails the run
+      # (the plan's alert threshold). The first night has nothing to compare.
+      - name: Previous results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=benchmarks&per_page=1" \
+            --jq '.artifacts[0] | select(.expired == false) | .id')
+          if [ -n "$id" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > previous.zip
+            mkdir -p .benchmarks && unzip -q previous.zip -d .benchmarks
+          fi
+      - name: Run and compare
+        run: |
+          if ls .benchmarks/*/*.json >/dev/null 2>&1; then
+            COMPARE="--benchmark-compare --benchmark-compare-fail=median:20%"
+          fi
+          # shellcheck disable=SC2086
+          pytest tests/test_benchmarks.py --benchmark-only --benchmark-autosave $COMPARE -q
+          # The ten latest nights are history enough.
+          find .benchmarks -name '*.json' -printf '%f %p\n' | sort | head -n -10 | cut -d' ' -f2 | xargs -r rm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks
+          path: .benchmarks
+          include-hidden-files: true
+          retention-days: 30
+
+  web:
+    name: Load, soak, ZAP, Lighthouse
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      # Tools as images pinned by digest (Dependabot does not see them:
+      # bump by hand, with the digest from the registry).
+      K6: grafana/k6:1.8.3@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+      ZAP: ghcr.io/zaproxy/zaproxy:2.16.1@sha256:7840969c7c9fead565bf9734b12f49f6886db90b1d35b1f74d79710bbd081dab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install the API
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the site
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Start the demo server
+        run: |
+          nohup python e2e/server.py --port 8010 > server.log 2>&1 &
+          for _ in $(seq 60); do curl -fs http://127.0.0.1:8010/healthz && break; sleep 1; done
+      - name: Lighthouse
+        if: ${{ !cancelled() }}
+        run: npx -y @lhci/cli@0.14 autorun --config=perf/lighthouserc.json
+      # Baseline scan: passive rules only, nothing is attacked. Warnings are
+      # reported (artifact) without failing; a FAIL-level rule fails the job.
+      - name: OWASP ZAP baseline
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" "$ZAP" \
+            zap-baseline.py -t http://127.0.0.1:8010 -I -r zap.html -J zap.json
+      - name: k6 load
+        if: ${{ !cancelled() }}
+        run: docker run --rm --network host --user "$(id -u)" -v "$PWD:/w" -w /w "$K6" run --summary-export=k6-load.json perf/load.js
+      - name: k6 soak
+        if: ${{ !cancelled() }}
+        run: docker run --rm --network host --user "$(id -u)" -v "$PWD:/w" -w /w "$K6" run --summary-export=k6-soak.json perf/soak.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: web-reports
+          path: |
+            lighthouse
+            zap
+            k6-*.json
+            server.log
+          if-no-files-found: ignore
+
+  chaos:
+    name: Compose stack, smoke, chaos
+    runs-on: ubuntu-latest
+    env:
+      LBC_IMAGE: lbc:nightly
+      LBC_DATA_DIR: ${{ github.workspace }}/smoke-data
+      LBC_CONFIG_DIR: ./smoke
+      # Throwaway, per run: the stack refuses to start without one.
+      LBC_MCP_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Build the image
+        run: docker build -f deploy/Dockerfile -t "$LBC_IMAGE" .
+      - name: Seed the data volume
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+          python -c "from pathlib import Path; from e2e import demo_world; demo_world.build(Path('$LBC_DATA_DIR'))"
+          sudo chown -R 10001 "$LBC_DATA_DIR"
+      - name: Start the stack
+        run: docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
+      - name: Smoke
+        run: deploy/smoke.sh https://localhost
+      - name: Chaos (MCP server down, then back)
+        run: deploy/chaos.sh https://localhost
+      # A backup nobody restored is a hope: take one, restore it into an
+      # empty data folder, start the stack on it and smoke-test it again.
+      - name: Backup, restore into a fresh volume, smoke
+        run: |
+          docker compose -f deploy/compose.yml exec -T api python -m mcp_scraper.backup /data/backups
+          docker compose -f deploy/compose.yml down
+          FRESH="$RUNNER_TEMP/restored"
+          mkdir -p "$FRESH" && sudo chown 10001 "$FRESH"
+          docker run --rm -v "$LBC_DATA_DIR/backups:/backups:ro" -v "$FRESH:/data" "$LBC_IMAGE" \
+            python -m mcp_scraper.backup restore /backups
+          sudo cp "$LBC_DATA_DIR/dvf.duckdb" "$FRESH/"   # re-downloadable, not backed up
+          LBC_DATA_DIR="$FRESH" docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
+          LBC_DATA_DIR="$FRESH" deploy/smoke.sh https://localhost
+      - name: Logs
+        if: failure()
+        run: docker compose -f deploy/compose.yml logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose -f deploy/compose.yml down

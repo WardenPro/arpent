@@ -1,0 +1,111 @@
+import { FileText } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import type { ListingsBlock } from '../../api/chats'
+import type { ChatMessage, DocumentRef } from '../../api/client'
+import { ListingsBlockView } from './ListingsBlockView'
+import { ToolsDisclosure } from './ToolsDisclosure'
+import type { LiveAnswer } from './useChatStream'
+
+interface Props {
+  messages: ChatMessage[]
+  live: LiveAnswer | null
+  onOpenRight: (block: ListingsBlock) => void
+}
+
+/** The conversation: stored messages, then the answer being streamed. */
+export function Messages({ messages, live, onOpenRight }: Props) {
+  // The question is stored first, the answer only as the stream ends. A fetch
+  // mid-stream may bring the question alone: the live answer stays until the
+  // stream has finished and the refetch holds more than the question. Only a
+  // failure (which may not be stored) stays after that.
+  const asked = !!live && messages.length > live.baseline
+  const answered = !!live && live.finished && messages.length > live.baseline + 1
+  return (
+    <ol className="flex flex-col gap-6" aria-live="polite">
+      {messages.map((m) =>
+        m.role === 'user' ? (
+          <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} />
+        ) : (
+          <Answer
+            key={m.id}
+            text={m.content}
+            tools={m.tools}
+            blocks={m.blocks as unknown as ListingsBlock[]}
+            onOpenRight={onOpenRight}
+          />
+        ),
+      )}
+      {live && (!answered || live.error) && (
+        <>
+          {!asked && <UserBubble text={live.question} documents={live.documents} />}
+          <Answer
+            text={live.text}
+            tools={live.tools}
+            blocks={live.blocks}
+            onOpenRight={onOpenRight}
+            pending={!live.error}
+            error={live.error}
+          />
+        </>
+      )}
+    </ol>
+  )
+}
+
+function UserBubble({ text, documents }: { text: string; documents: DocumentRef[] }) {
+  return (
+    <li className="flex max-w-[85%] flex-col items-end gap-1 self-end">
+      {documents.length > 0 && (
+        <ul aria-label="Documents joints" className="flex flex-wrap justify-end gap-1.5">
+          {documents.map((d) => (
+            <li
+              key={d.id}
+              className="flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-muted"
+            >
+              <FileText size={12} aria-hidden="true" /> {d.name}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="rounded-2xl bg-panel-hover px-4 py-2 text-sm whitespace-pre-wrap">{text}</p>
+    </li>
+  )
+}
+
+interface AnswerProps {
+  text: string
+  tools: { name: string; ok?: boolean; duration_ms?: number }[]
+  blocks: ListingsBlock[]
+  onOpenRight: (block: ListingsBlock) => void
+  pending?: boolean
+  error?: string | null
+}
+
+function Answer({ text, tools, blocks, onOpenRight, pending, error }: AnswerProps) {
+  return (
+    <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
+      <ToolsDisclosure tools={tools} />
+      {text && (
+        // react-markdown renders no raw HTML: a model echoing an ad's text
+        // cannot inject markup (THREAT_MODEL T8).
+        <div className="prose-chat text-sm leading-relaxed">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+        </div>
+      )}
+      {pending && !text && tools.length === 0 && (
+        <p className="text-sm text-muted">L’assistant réfléchit…</p>
+      )}
+      {blocks
+        .filter((b) => b.type === 'listings')
+        .map((b, i) => (
+          <ListingsBlockView key={i} block={b} onOpenRight={onOpenRight} />
+        ))}
+      {error && (
+        <p role="alert" className="text-sm text-red-500">
+          {error}
+        </p>
+      )}
+    </li>
+  )
+}

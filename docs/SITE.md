@@ -1,0 +1,210 @@
+# Le site web
+
+Le site (`lbc-api`) : explorateur d'annonces, carte, assistant IA branché sur
+le serveur MCP, agents, documents, alertes et administration. Pour le
+déployer, voir [l'exploitation](EXPLOITATION.md#déployer-le-site--deploy).
+
+---
+
+## Site web — `lbc-api` → http://127.0.0.1:8003
+
+Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
+`lbc-api` (FastAPI) sert :
+
+- la coque React (`frontend/`) avec, sur `/annonces`, **l'explorateur
+  d'annonces** : barre de recherche en texte libre (« appartement vue mer à
+  La Ciotat moins de 400k ») avec dictée vocale, puces de filtres retirables,
+  tiroir de filtres, Vente/Location, tri (récentes, décote, prix, €/m²),
+  vue liste ou carte, cartes avec mosaïque de photos, DPE et badge
+  « Opportunité, x % sous le marché » ; et sur `/annonces/:id` la fiche
+  (photos, caractéristiques, médiane locale, prix au m² à chaque échelle,
+  ventes DVF comparables). L'état de la recherche est dans l'URL : une
+  recherche se partage par son lien ;
+- des **comptes sur invitation** : favoris, recherches sauvegardées et vues
+  récentes par personne, dans la barre latérale. Sans session, toutes les
+  pages et routes `/api` répondent par la connexion (401) ;
+- `GET /api/v1/listings` : la recherche gratuite dans le cache (la même
+  fonction que l'outil MCP `search_cache`), `GET /api/v1/listings/{id}` et
+  `GET /api/v1/listings/parse?text=` (texte libre → filtres et puces, par
+  règles, sans LLM) ;
+- `GET /api/v1/img?u=` : un proxy de photos limité aux CDN des sites
+  d'annonces, avec cache disque (`LBC_IMAGE_CACHE`, hôtes en plus :
+  `LBC_IMAGE_HOSTS`) ;
+- **l'assistant** sur `/chat` (`/api/v1/chats`, réponses en flux SSE) :
+  appels d'outils dépliables, carte « Annonces à … » et vue scindée
+  « Ouvrir à droite ». Un modèle au
+  choix — auto-hébergé (Ollama, vLLM, LM Studio…) ou par clé API (Anthropic,
+  OpenAI, OpenRouter…) — qui interroge ce MCP. Les fournisseurs se déclarent
+  dans `providers.yaml`, à la façon d'opencode (voir
+  `deploy/providers.example.yaml`) ; les clés restent dans l'environnement.
+  Le site ne déclenche jamais de scraping payant ;
+- **la carte** sur `/carte` (`GET /api/v1/map/communes?bbox=`) : prix de
+  vente au m² par commune dans la zone affichée (six classes), bulles orange
+  du nombre d'annonces actives, fonds Plan / Satellite / 3D, barre « Décrivez
+  le bien » qui centre la carte sur la commune nommée, et panneau de commune
+  menant à l'explorateur pré-filtré ;
+- **les agents** sur `/agents` (`/api/v1/agents`) : huit assistants
+  spécialisés fournis (analyste foncier, conseiller budget, expert auto…),
+  chacun avec son rôle et sa liste d'outils, et les vôtres (instructions,
+  outils, modèle). La liste d'outils est appliquée par le serveur ;
+- **les documents** sur `/documents` (`/api/v1/documents`) : vos PDF
+  (compromis, diagnostics, offre de prêt), dont le texte est extrait pour
+  l'assistant ; le « + » du chat en joint un à un message. C'est aussi une
+  base de connaissances : un document « en mémoire » (bulletins de salaire,
+  offre de prêt, relevés…) est lu par l'assistant dans toutes vos
+  conversations, rangé par catégorie (devinée à l'envoi, modifiable) avec
+  votre note. Stockés hors du site, un dossier par personne
+  (`LBC_DOCUMENTS_DIR`) ;
+- **les notifications** sur `/notifications` (`/api/v1/notifications`) :
+  nouvelles annonces et baisses de prix des recherches sauvegardées qui ont
+  une alerte, avec un badge dans la barre latérale et, si `LBC_SMTP_HOST` est
+  défini, un récapitulatif par e-mail. Elles sont produites par `lbc-worker`,
+  qui relit les annonces déjà indexées et ne scrape jamais ;
+- **l'accueil** sur `/` : une question part directement à l'assistant, et
+  les conversations, nouveautés, recherches et agents sont à portée ;
+- **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
+  (coût estimé et tokens, `LBC_QUOTA_USD` / `LBC_QUOTA_TOKENS`), montré par
+  la jauge « Votre mois » ;
+- **l'administration** sur `/admin` (admins seulement) : comptes, quotas,
+  invitations, état des fournisseurs, du MCP et des bases, et les
+  identifiants BrightData (voir plus bas) ;
+- les sondes `/healthz` et `/readyz` et le schéma OpenAPI sur `/api/docs` ;
+- la carte historique sur `/legacy`, avec ses routes `/api/*` inchangées.
+
+```bash
+cd frontend && npm ci && npm run build && cd ..   # compile la SPA dans mcp_scraper/api/static
+.venv/bin/lbc-api create-admin --email moi@exemple.fr   # premier compte (mot de passe demandé)
+.venv/bin/lbc-api invite --email ami@exemple.fr  # lien d'invitation à usage unique
+.venv/bin/lbc-api reset-link --email moi@exemple.fr  # mot de passe perdu : lien valable 24 h
+.venv/bin/lbc-api
+.venv/bin/lbc-worker      # alertes, toutes les LBC_WORKER_INTERVAL s (--once : une passe)
+```
+
+Pour l'assistant, lancez aussi le MCP en HTTP (`lbc-mcp --http`, écouté sur
+`LBC_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
+`~/.lbc-cache/providers.yaml` (ou `LBC_PROVIDERS`).
+
+Les comptes vivent dans une base séparée de `listings.db` :
+`LBC_APP_DB_URL` (SQLite `~/.lbc-cache/app.db` par défaut, Postgres avec
+l'extra `postgres`), migrée automatiquement au démarrage. Le cookie de session
+est `Secure` : en http local, `LBC_COOKIE_SECURE=0`. `LBC_PUBLIC_URL` fixe la
+base des liens d'invitation et de réinitialisation.
+
+Sur « Mon compte » (`/compte`), chacun change son mot de passe (l'actuel est
+demandé, les autres sessions sont fermées) et voit ou ferme ses sessions ; une
+session inutilisée 7 jours se ferme d'elle-même. Pour un mot de passe oublié,
+l'admin crée depuis `/admin` un lien à usage unique, valable 24 h, à transmettre
+à la main (pas de SMTP nécessaire) ; l'admin qui a perdu le sien utilise
+`lbc-api reset-link` sur le serveur. Le site tourne avec un seul worker
+uvicorn : `WEB_CONCURRENCY` > 1 est refusé au démarrage (les limites de débit
+vivent dans la mémoire du processus).
+
+### BrightData depuis le site
+
+Le panneau « BrightData » de `/admin` reçoit le jeton du Web Unlocker et sa
+zone, l'ID client et les zones résidentielle et datacenter avec leurs mots de
+passe, et le plafond de dépense journalier. Ils servent au serveur MCP, à
+l'indexation et à la recherche en direct de l'assistant, sans redémarrage.
+
+- Il faut une clé maître dans `.env` : `LBC_SECRET_KEY` (32 caractères au
+  moins, `openssl rand -hex 32`). Les valeurs sont chiffrées avec elle dans
+  `LBC_SECRETS_FILE` (par défaut `brightdata.secret` à côté de
+  `listings.db`). Changer la clé rend le fichier illisible : on les ressaisit.
+- Une valeur saisie n'est jamais réaffichée : le panneau dit « configuré ·
+  …4f2a » (les 4 derniers caractères d'un secret ; une zone, l'ID client et
+  le plafond s'affichent en clair). Seuls les champs modifiés sont envoyés,
+  et « Effacer » retire une valeur.
+- Une variable `BRD_*` définie dans `.env` reste prioritaire : son champ est
+  grisé.
+- « Tester » envoie une vraie requête par ce mode (≈ 0,002 $ pour le Web
+  Unlocker), 10 tests par admin et par 10 minutes.
+- Une fois le Web Unlocker ou le proxy résidentiel prêt, l'assistant d'un
+  **compte admin** peut chercher en direct (`search`, `get_listing`,
+  `dossier` avec scraping), sous le plafond journalier. Il essaie d'abord
+  `search_cache` et dit quand il a cherché en direct. Les autres comptes
+  restent sur les outils gratuits ; un agent sans `search` dans sa liste
+  n'y a jamais droit.
+
+Pour voir le site sans base locale, `.venv/bin/python e2e/server.py --port 8010`
+le sert sur un petit jeu de données de démonstration (celui des tests E2E),
+avec le compte `demo@lbc.test` / `demo password 2026`.
+
+### Environnement de développement (devcontainer, Coder)
+
+`.devcontainer/` décrit un poste de développement complet, utilisable par VS
+Code (Dev Containers), Coder et GitHub Codespaces :
+
+- **Image** (`.devcontainer/Dockerfile`) : Python 3.12 et Node, sur les mêmes
+  images épinglées que la production, plus git, curl et sudo. L'utilisateur
+  `dev` a l'uid 1000.
+- **À la création** (`.devcontainer/post-create.sh`) :
+  - `.venv` avec les dépendances verrouillées (`requirements-dev.lock`) et le
+    projet en mode éditable ;
+  - les extensions DuckDB de la carte ;
+  - `npm ci` et la compilation du site ;
+  - Chromium pour Playwright.
+- **Données** : `~/.lbc-cache` (bases, documents, `providers.yaml`, coffre
+  BrightData) et `~/lbc/.cache/dvf` sont des liens vers `.cache/` du dossier
+  de travail, ignoré par git. Elles survivent donc à une reconstruction du
+  conteneur.
+- **Ports** proposés : 8010 (démo), 8003 (`lbc-api`), 8000 (MCP en HTTP),
+  5173 (Vite), 8002 (carte historique).
+
+Sur **Coder** (par exemple sur un serveur Unraid), depuis un poste où la CLI
+`coder` est connectée au serveur (`coder login`) :
+
+1. **Modèle d'espace**, une seule fois : `coder templates init lbc-template`,
+   choisir l'exemple Docker qui construit l'espace avec envbuilder
+   (`docker-envbuilder`, « Docker (Devcontainer) » sur les versions plus
+   anciennes), puis `cd lbc-template && coder templates push lbc`.
+2. **Accès au dépôt**, qui est privé : envbuilder le clone lui-même. Sans
+   authentification GitHub externe configurée sur le serveur Coder, ajoutez
+   `ENVBUILDER_GIT_USERNAME` et `ENVBUILDER_GIT_PASSWORD` aux variables
+   d'envbuilder du modèle (`main.tf`), avec un jeton GitHub à grain fin en
+   lecture seule sur ce dépôt, puis repoussez le modèle. Le jeton ne va jamais
+   dans le dépôt.
+3. **Espace** : `coder create lbc --template lbc`, avec comme dépôt
+   `https://github.com/WardenPro/lbc-mcp`. La première création prend
+   quelques minutes (image, dépendances Python et npm, Chromium) ; le serveur
+   a besoin d'un accès sortant vers les dépôts Debian, PyPI, npm et le CDN de
+   Playwright. `coder list` montre où elle en est.
+4. **Héberger** : `coder ssh lbc -- lbc-serve demo`. La démo reste en ligne
+   après la déconnexion.
+5. **Y accéder** depuis le poste : `coder port-forward lbc --tcp 8010:8010`,
+   puis http://localhost:8010 (`demo@lbc.test` / `demo password 2026`).
+6. **VS Code** (facultatif) : `coder config-ssh`, puis Remote-SSH vers
+   `coder.lbc`.
+
+`lbc-serve` (`.devcontainer/serve.sh`, installé par `post-create.sh`) lance
+les serveurs dans une session à part, journaux dans `.cache/logs/` :
+
+| Commande | Effet |
+|---|---|
+| `lbc-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement |
+| `lbc-serve site` | le site réel : `lbc-mcp --http` sur 8000 et `lbc-api` sur 8003 |
+| `lbc-serve status` / `logs` / `stop` | ce qui tourne, les dernières lignes des journaux, tout arrêter |
+
+Pour le site réel, mettez un `.env` à la racine du dossier de travail
+(modèle : `.env.example`) : `lbc-serve site` le lit (une variable déjà définie
+l'emporte), et le serveur MCP aussi. Créez le premier compte avec
+`.venv/bin/lbc-api create-admin --email …`, puis
+`coder port-forward lbc --tcp 8003:8003`. Les données restent dans `.cache/`
+du dossier de travail. Tout écoute sur 127.0.0.1 : le transfert de port de
+Coder passe par l'agent de l'espace.
+
+Les ports du tableau de bord Coder ne conviennent qu'avec une URL d'accès
+*wildcard* (`CODER_WILDCARD_ACCESS_URL`) : le site appelle `/api/…` à la
+racine, ce qu'une application servie sous `/@utilisateur/lbc/apps/…` casse.
+Sans elle, passez par `coder port-forward`. Vite (`npm run dev`) refuse par
+défaut un nom d'hôte qui n'est pas `localhost` : derrière l'adresse d'une
+application Coder, exportez `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` avec ce
+nom. La pile `docker compose` (`deploy/`) n'est pas lancée dans l'espace :
+elle demande Docker, qu'un espace Coder n'a pas par défaut.
+
+La CI construit ce devcontainer à chaque PR (job « Devcontainer ») avec la
+CLI officielle. Elle y lance quelques tests Python, front et un test
+Playwright, puis `lbc-serve demo` depuis le dossier personnel : un script
+cassé se voit là, avant d'arriver sur le serveur.
+
+Les tests et la CI sont décrits dans [docs/TESTING.md](TESTING.md), et le
+modèle de menaces dans [docs/THREAT_MODEL.md](THREAT_MODEL.md).

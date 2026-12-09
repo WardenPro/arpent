@@ -1,0 +1,38 @@
+{
+  // Dev environment for lbc: VS Code Dev Containers, Coder (envbuilder) or
+  // Codespaces. Everything is set up by post-create.sh; see docs/SITE.md,
+  // « Environnement de développement ».
+  "name": "lbc",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "dev",
+  "containerUser": "dev",
+  "containerEnv": {
+    // The dev servers speak plain http behind the port forwarding.
+    "LBC_COOKIE_SECURE": "0",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "forwardPorts": [8010, 8003, 8000, 5173, 8002],
+  "portsAttributes": {
+    "8010": { "label": "Site de démo (e2e/server.py)" },
+    "8003": { "label": "Site (lbc-api)" },
+    "8000": { "label": "Serveur MCP (lbc-mcp --http)" },
+    "5173": { "label": "Vite (npm run dev)" },
+    "8002": { "label": "Carte historique (ops/map.sh)" }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python",
+        "python.testing.pytestEnabled": true
+      },
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss"
+      ]
+    }
+  }
+}

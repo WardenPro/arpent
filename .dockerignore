@@ -1,0 +1,15 @@
+# Only what deploy/Dockerfile copies needs to reach the daemon; caches,
+# virtualenvs and local databases would bloat the context or leak data.
+**
+!pyproject.toml
+!README.md
+!mcp_scraper/
+!frontend/
+!deploy/requirements.lock
+mcp_scraper/api/static/
+**/__pycache__/
+frontend/node_modules/
+frontend/test-results/
+frontend/playwright-report/
+frontend/coverage/
+frontend/e2e/__snapshots__/

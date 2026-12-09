@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lbc · carte marché</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='5.5' fill='%23d93a26'/></svg>">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet"
+      integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="map"></div>
+<div id="tip"></div>
+
+<div id="find">
+  <input id="q" type="search" autocomplete="off" spellcheck="false"
+         placeholder="Aller à une commune…" aria-label="Rechercher une commune">
+  <div id="hits" role="listbox" aria-label="Résultats"></div>
+</div>
+
+<div id="modes">
+  <div class="grp" id="kinds"></div>
+  <div class="grp" id="views">
+    <button data-view="list">Liste</button>
+    <button data-view="map" class="on">Carte</button>
+  </div>
+</div>
+
+<div class="panel" id="layers">
+  <div class="ph"><h2 id="ptitle">Couches</h2><button class="x" data-action="hide-panel">×</button></div>
+  <div id="pbody"></div>
+</div>
+
+<div class="panel" id="compare">
+  <div class="ph"><h2>Zones comparables</h2><button class="x" data-action="clear-compare">×</button></div>
+  <div id="cbody"></div>
+</div>
+
+<div class="panel" id="dossier">
+  <div class="ph"><h2 id="dtitle">Dossier</h2><button class="x" data-action="close-dossier">×</button></div>
+  <div id="dbody"></div>
+</div>
+
+<div class="panel" id="list">
+  <div class="ph"><h2 id="ltitle">Liste</h2><button class="x" data-action="show-map">×</button></div>
+  <div id="lbody"></div>
+</div>
+
+<div id="bar">
+  <button data-tab="cockpit">Cockpit</button>
+  <button data-tab="couches" class="on">Couches</button>
+  <button data-tab="filtres">Filtres</button>
+  <button data-tab="zones">Zones</button>
+  <button id="theme" title="Clair / sombre" aria-label="Basculer entre thème clair et sombre">☾</button>
+</div>
+<div id="foot">—</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
+        integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
+<script src="/static/map.js"></script>
+<script src="/static/panels.js"></script>
+<script src="/static/dossier.js"></script>
+<script src="/static/interactions.js"></script>
+</body>
+</html>

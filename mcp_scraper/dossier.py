@@ -1,0 +1,307 @@
+"""Everything this server knows about one place, in a single call.
+
+The tools are composable, which is not the same as composed. Asked whether a
+plot in Fessy is a good deal, a model with twenty tools calls two of them and
+answers from those — never learning that the clay shrink-swell map, the flood
+zone and the plot-versus-field split were one call away, and that on land those
+are what the price *is*.
+
+So this fans out instead: the DVF price on the right basis, the risk families
+that actually move a value, the commune's DPE stock, the gross rental yield, a
+few POI counts, and whatever the local cache already holds nearby — all in
+parallel, all isolated. One source failing (Overpass down, no DVF file, a
+commune outside ADEME) degrades its own block and nothing else; `sources` says
+which answered, which failed and why.
+
+**Nothing here scrapes** unless `scrape=True` is passed. Every other call is
+either a local read or an open-data endpoint with no metered cost, which is
+what makes a "just look at everything" tool affordable in the first place.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from typing import Any, Optional
+
+from . import market, yields
+from .geo import geocode as geo_geocode, pois as geo_pois
+from .opendata import (
+    dpe_aggregate,
+    dpe_search,
+    georisques as od_georisques,
+    insee_from_postal,
+    ods_market_stats,
+)
+
+log = logging.getLogger(__name__)
+
+# The risk families worth six HTTP calls. `rga` is first on purpose: on land
+# and on houses it is the one that turns into a five-figure foundation bill,
+# and it is the one nobody thinks to look up.
+RISK_KINDS = ("rga", "azi", "catnat", "sismicite", "radon", "icpe")
+
+# POI presets that change a price rather than describing a lifestyle. Four
+# calls, not fourteen: each one is an Overpass round-trip.
+POI_KINDS = ("primary_school", "supermarket", "train_station", "doctor")
+
+# Per-source timeout. An open-data endpoint that hangs must not hold the whole
+# dossier: the block comes back as an error and the rest still ships.
+TIMEOUT_S = 12.0
+
+# How far out to look for comparable sales, and for POIs. 1.5 km is a walkable
+# neighbourhood in town and a hamlet's whole surroundings in the country.
+DEFAULT_RADIUS_M = 1_500
+
+# Typical surface to price a zone at when the caller gives none, per basis.
+# A €/m² needs a size to be comparable at all: DVF's own bands are relative.
+DEFAULT_SURFACE = {market.BUILT: 90.0, market.LAND: 700.0, market.UNIT: 0.0}
+
+
+async def _guard(name: str, coro) -> tuple[str, Any, Optional[str]]:
+    """Run one source, never let it take the others down."""
+    try:
+        return name, await asyncio.wait_for(coro, timeout=TIMEOUT_S), None
+    except asyncio.TimeoutError:
+        return name, None, f"timeout after {TIMEOUT_S:.0f}s"
+    except Exception as e:  # noqa: BLE001 — a missing dataset is a normal state
+        log.info("dossier: %s unavailable (%s: %s)", name, type(e).__name__, e)
+        return name, None, f"{type(e).__name__}: {e}"
+
+
+async def _risks(insee: Optional[str], lat: float, lng: float,
+                 radius_m: int) -> dict:
+    """One entry per risk family, summarised to what a decision needs."""
+    async def one(kind: str):
+        return kind, await od_georisques(
+            kind, code_insee=insee, lat=lat, lng=lng, rayon_m=radius_m, limit=20,
+        )
+
+    results = await asyncio.gather(
+        *(_guard(k, one(k)) for k in RISK_KINDS), return_exceptions=False,
+    )
+    out: dict[str, Any] = {}
+    for name, payload, error in results:
+        if error:
+            out[name] = {"error": error}
+            continue
+        _, data = payload
+        items = (data or {}).get("data") or (data or {}).get("results") or []
+        items = items if isinstance(items, list) else []
+        out[name] = {
+            "n": len(items),
+            # The first record verbatim: the field names differ per family and
+            # summarising them here would be inventing a schema Géorisques
+            # does not have.
+            "first": items[0] if items else None,
+        }
+    return out
+
+
+async def _pois(lat: float, lng: float, radius_m: int) -> dict:
+    async def one(kind: str):
+        return kind, await geo_pois(kind, lat, lng, radius_m, limit=30)
+
+    results = await asyncio.gather(*(_guard(k, one(k)) for k in POI_KINDS))
+    out: dict[str, Any] = {}
+    for name, payload, error in results:
+        if error:
+            out[name] = {"error": error}
+            continue
+        _, items = payload
+        nearest = min((p.distance_m for p in items if p.distance_m), default=None)
+        out[name] = {"n": len(items),
+                     "nearest_m": round(nearest) if nearest else None}
+    return out
+
+
+async def _dpe(commune: Optional[str], code_postal: Optional[str]) -> dict:
+    records = await dpe_search(commune=commune, code_postal=code_postal, limit=200)
+    return dpe_aggregate(records)
+
+
+def _cached_listings(
+    lat: float, lng: float, radius_m: int,
+    property_type: Optional[str], kind: Optional[str], limit: int,
+) -> dict:
+    """What the local cache already holds around the point — free, no scrape.
+
+    Read through `duck` rather than the map's module: the same joined read
+    model, without importing the web package into the MCP server.
+    """
+    from .duck import query
+
+    dlat = radius_m / market.M_PER_DEG_LAT
+    dlng = dlat / max(abs(math.cos(math.radians(lat))), 0.01)
+    where = ["removed_at IS NULL", "lat BETWEEN ? AND ?", "lng BETWEEN ? AND ?"]
+    params: list[Any] = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
+    if kind:
+        where.append("kind = ?")
+        params.append(kind)
+    if property_type:
+        where.append("property_type = ?")
+        params.append(property_type)
+    rows = query(
+        f"""SELECT id, kind, property_type, title, price, surface, rooms, dpe,
+                   city, url, first_seen_at, last_seen_at
+            FROM lbc.listings WHERE {' AND '.join(where)}
+            ORDER BY last_seen_at DESC LIMIT {int(limit)}""",
+        tuple(params),
+    )
+    prices = [r["price"] for r in rows if r.get("price")]
+    return {
+        "n": len(rows),
+        "median_price": round(sorted(prices)[len(prices) // 2]) if prices else None,
+        "items": rows,
+    }
+
+
+async def _resolve_place(
+    place: Optional[str], lat: Optional[float], lng: Optional[float],
+    insee: Optional[str],
+) -> dict:
+    """Coordinates, commune name and INSEE code from whatever the caller gave.
+
+    A postal code goes through INSEE rather than the geocoder: "74890" resolves
+    to several communes and picking the first silently would answer about the
+    wrong village.
+    """
+    out: dict[str, Any] = {"lat": lat, "lng": lng, "insee": insee,
+                           "commune": None, "postal_code": None, "source": None}
+    if place and place.strip().isdigit() and len(place.strip()) == 5:
+        out["postal_code"] = place.strip()
+        communes = await insee_from_postal(place.strip())
+        if communes:
+            out["insee"] = out["insee"] or communes[0].get("code_insee")
+            out["commune"] = communes[0].get("nom_commune")
+            out["source"] = "insee_from_postal"
+            out["also_matching"] = [c.get("nom_commune") for c in communes[1:]]
+        place = out["commune"] or place
+    if (lat is None or lng is None) and place:
+        gp = await geo_geocode(place)
+        if gp:
+            out.update(lat=gp.lat, lng=gp.lng,
+                       commune=out["commune"] or gp.display_name,
+                       source=out["source"] or "geocode")
+    return out
+
+
+async def build(
+    *,
+    place: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    insee: Optional[str] = None,
+    property_type: str = "house",
+    surface: Optional[float] = None,
+    radius_m: int = DEFAULT_RADIUS_M,
+    kind: Optional[str] = "for_sale",
+    scrape: bool = False,
+    limit: int = 20,
+) -> dict:
+    """Assemble the dossier. See the module docstring for the contract."""
+    where = await _resolve_place(place, lat, lng, insee)
+    if where["lat"] is None or where["lng"] is None:
+        return {
+            "error": f"could not locate {place!r}",
+            "hint": "pass lat/lng, or a commune name the geocoder knows",
+        }
+
+    basis = market.basis_for(property_type)
+    surface = surface or DEFAULT_SURFACE[basis]
+    lat_f, lng_f = float(where["lat"]), float(where["lng"])
+
+    jobs = {
+        "prices": asyncio.to_thread(
+            market.zone_prices, lat_f, lng_f,
+            property_type=property_type, radius_m=float(radius_m),
+        ),
+        "risks": _risks(where.get("insee"), lat_f, lng_f, radius_m),
+        "pois": _pois(lat_f, lng_f, radius_m),
+        "dpe": _dpe(where.get("commune"), where.get("postal_code")),
+        "market_stats": ods_market_stats(
+            commune=where.get("commune"), property_type=property_type,
+        ),
+        "cached_listings": asyncio.to_thread(
+            _cached_listings, lat_f, lng_f, radius_m,
+            property_type if basis != market.BUILT else None, kind, limit,
+        ),
+    }
+    if where.get("insee"):
+        jobs["yield"] = asyncio.to_thread(
+            yields.commune_yield, insee=where["insee"],
+        )
+    if scrape:
+        # The only paid branch, and only on request: ~0.0015 $/page.
+        jobs["live_listings"] = _live_search(
+            where, property_type, kind, limit,
+        )
+
+    settled = await asyncio.gather(*(_guard(k, c) for k, c in jobs.items()))
+
+    out: dict[str, Any] = {
+        "location": where,
+        "property_type": property_type,
+        "basis": basis,
+        "unit": market.UNIT_LABEL[basis],
+        "radius_m": radius_m,
+        "surface_assumed": surface or None,
+        "read_this_first": _notes(basis, where),
+        "sources": {},
+    }
+    for name, payload, error in settled:
+        if error:
+            out["sources"][name] = {"ok": False, "error": error}
+            continue
+        out["sources"][name] = {"ok": True}
+        out[name] = payload.model_dump() if hasattr(payload, "model_dump") else payload
+    out["cost"] = ("1 fetch leboncoin (~0,0015 $)" if scrape
+                   else "0 — aucune requête payante")
+    return out
+
+
+async def _live_search(where: dict, property_type: str, kind: Optional[str],
+                       limit: int) -> dict:
+    """One paid page of leboncoin for this zone, indexed on the way in."""
+    from .adapters import registry
+
+    filters: dict[str, Any] = {"kind": kind or "for_sale",
+                              "property_type": property_type}
+    if where.get("postal_code"):
+        filters["zipcode"] = where["postal_code"]
+    elif where.get("commune"):
+        filters["city"] = where["commune"]
+    sr = await registry.get("leboncoin").search(filters=filters, limit=limit)
+    return {
+        "n": len(sr.listings),
+        "items": [
+            {"title": lst.title, "url": lst.url,
+             "price": lst.price.amount if lst.price else None}
+            for lst in sr.listings
+        ],
+    }
+
+
+def _notes(basis: str, where: dict) -> list[str]:
+    """What this dossier cannot tell you. First, because it is what gets
+    forgotten once there are numbers on the screen."""
+    notes = []
+    if basis == market.LAND:
+        notes += [
+            "constructibilité NON vérifiée : aucun PLU dans ce projet. Le "
+            "certificat d'urbanisme de la mairie est la seule source qui "
+            "tranche.",
+            "la surface d'un terrain vient de l'annonce, jamais du cadastre.",
+            "viabilisation, servitudes et bornage ne sont dans aucune donnée "
+            "ouverte ici.",
+        ]
+    if basis == market.UNIT:
+        notes.append("un garage se compare au prix entier : le €/m² d'un box "
+                     "de 12 m² n'est pas un prix négociable.")
+    notes.append("les prix DVF sont des ventes signées (2 à 5 ans d'historique "
+                 "selon la base locale) ; les annonces sont des prix demandés.")
+    if where.get("also_matching"):
+        notes.append("ce code postal couvre plusieurs communes ("
+                     + ", ".join(str(c) for c in where["also_matching"][:4])
+                     + ") : le dossier porte sur la première.")
+    return notes

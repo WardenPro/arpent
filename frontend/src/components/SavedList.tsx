@@ -1,0 +1,50 @@
+import { ImageOff } from 'lucide-react'
+import { Link } from 'react-router'
+import { imageUrl } from '../api/client'
+import { formatPrice } from '../lib/format'
+import type { SavedListing } from '../api/client'
+import { EmptyHint } from './SidebarSection'
+
+interface Props {
+  items: SavedListing[]
+  empty: string
+  limit?: number
+}
+
+/** Sidebar rows « vignette · prix · titre » for favourites and recent views. */
+export function SavedList({ items, empty, limit = 5 }: Props) {
+  if (items.length === 0) return <EmptyHint>{empty}</EmptyHint>
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {items.slice(0, limit).map((item) => (
+        <li key={item.id}>
+          <Link
+            to={`/annonces/${encodeURIComponent(item.id)}`}
+            className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-panel-hover"
+          >
+            {item.image ? (
+              <img
+                src={imageUrl(item.image)}
+                alt=""
+                loading="lazy"
+                className="h-8 w-8 shrink-0 rounded object-cover"
+              />
+            ) : (
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-panel-hover text-muted">
+                <ImageOff size={14} aria-hidden />
+              </span>
+            )}
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-medium">
+                {formatPrice(item.price, item.kind)}
+              </span>
+              <span className="block truncate text-xs text-muted">
+                {item.title ?? item.city ?? 'Annonce'}
+              </span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}

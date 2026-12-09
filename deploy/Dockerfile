@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# One image for the three processes of the site; compose picks the command:
+#   lbc-api (default)   the web site and its API, port 8003
+#   lbc-mcp --http      the MCP server the assistant calls, port 8000
+#   lbc-worker          the alerts of saved searches
+# Built from the repository root: docker build -f deploy/Dockerfile .
+# Base images are pinned by digest (Dependabot moves them): a tag can be
+# re-pointed under us, a digest cannot.
+
+# --- The SPA: Node only here, never in the final image (plan: no Node in prod).
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS front
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=secret,id=ca \
+    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; \
+    npm ci --no-audit --no-fund
+COPY frontend/ ./
+# Vite writes into ../mcp_scraper/api/static, where the wheel picks it up.
+RUN mkdir -p /src/mcp_scraper/api && npm run build
+
+# --- The wheel, with the compiled SPA inside.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS wheel
+WORKDIR /src
+COPY pyproject.toml README.md ./
+COPY mcp_scraper/ mcp_scraper/
+COPY --from=front /src/mcp_scraper/api/static/ mcp_scraper/api/static/
+RUN --mount=type=secret,id=ca \
+    if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
+    pip wheel --no-cache-dir --no-deps -w /dist .
+
+# --- Runtime.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# The map's SQL needs DuckDB's h3 and sqlite extensions; they are fetched at
+# build time so the containers run without outbound access. 0 only for a
+# local build on a network that cannot reach extensions.duckdb.org.
+ARG DUCKDB_EXTENSIONS=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    LBC_CACHE_DB=/data/listings.db \
+    DVF_DB_PATH=/data/dvf.duckdb \
+    LBC_APP_DB_URL=sqlite:////data/app.db \
+    LBC_DOCUMENTS_DIR=/data/documents \
+    LBC_IMAGE_CACHE=/data/cache/img \
+    LBC_API_HOST=0.0.0.0 \
+    MCP_HTTP_HOST=0.0.0.0 \
+    LBC_LOG_FORMAT=json
+# Debian's security fixes land between two base images: the pinned digest
+# would otherwise ship a fixed CVE until Dependabot's next bump (trivy
+# gates the release on exactly that).
+# --error-on=any: an unreachable mirror is a failed build, not a warning
+# that quietly ships the old packages.
+RUN apt-get update --error-on=any && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+RUN useradd --create-home --uid 10001 lbc && mkdir /data && chown lbc:lbc /data
+# Pinned dependencies first (a layer that changes rarely), then the app itself.
+COPY deploy/requirements.lock /tmp/requirements.lock
+# A network that intercepts TLS can pass its CA as a build secret
+# (--secret id=ca,src=ca.pem); nothing of it stays in the image.
+RUN --mount=type=secret,id=ca \
+    if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
+    pip install --no-cache-dir --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock
+COPY --from=wheel /dist/ /tmp/dist/
+RUN pip install --no-cache-dir --no-deps /tmp/dist/*.whl && rm -rf /tmp/dist
+USER 10001
+WORKDIR /home/lbc
+RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
+      python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')"; \
+    fi
+VOLUME ["/data"]
+EXPOSE 8003 8000
+# The site's probe; compose replaces it for the MCP server and the worker.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/healthz', timeout=4)"]
+CMD ["lbc-api"]

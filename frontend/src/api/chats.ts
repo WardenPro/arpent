@@ -1,0 +1,96 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { readSse } from '../lib/sse'
+import { ApiError, api, getCsrfToken, unwrap } from './client'
+
+export function useModels() {
+  return useQuery({
+    queryKey: ['models'],
+    queryFn: () => unwrap(api.GET('/api/v1/assistant/models')),
+    staleTime: 5 * 60_000,
+  })
+}
+
+export function useChats() {
+  return useQuery({ queryKey: ['chats'], queryFn: () => unwrap(api.GET('/api/v1/chats')) })
+}
+
+export function useChat(id: string | undefined) {
+  return useQuery({
+    queryKey: ['chat', id],
+    enabled: !!id,
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id ?? '' } } })),
+  })
+}
+
+export function useCreateChat() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (agentId?: string | null) =>
+      unwrap(api.POST('/api/v1/chats', { body: agentId ? { agent_id: agentId } : {} })),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['chats'] }),
+  })
+}
+
+export function useDeleteChat() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.DELETE('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } } }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['chats'] }),
+  })
+}
+
+export function useListingCards(ids: string[]) {
+  return useQuery({
+    queryKey: ['cards', ids],
+    enabled: ids.length > 0,
+    queryFn: () => unwrap(api.GET('/api/v1/listings/cards', { params: { query: { ids } } })),
+    staleTime: 60_000,
+  })
+}
+
+export type StreamEvent =
+  | { event: 'token'; data: { text: string } }
+  | { event: 'tool_start'; data: { id: string; name: string; arguments: Record<string, unknown> } }
+  | {
+      event: 'tool_end'
+      data: { id: string; name: string; ok: boolean; duration_ms: number; preview: string }
+    }
+  | { event: 'ui_block'; data: ListingsBlock }
+  | { event: 'usage'; data: { input_tokens: number; output_tokens: number } }
+  | { event: 'done'; data: { text: string } }
+  | { event: 'error'; data: { message: string } }
+
+export interface ListingsBlock {
+  type: 'listings'
+  title: string
+  subtitle?: string
+  listing_ids: string[]
+  filters?: Record<string, unknown>
+  total?: number
+}
+
+/** POST a message and hand each SSE event to `onEvent` as it arrives. */
+export async function streamMessage(
+  chatId: string,
+  body: { text: string; model?: string | null; document_ids?: string[] },
+  onEvent: (e: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const origin = globalThis.location?.origin ?? ''
+  const url = `${origin}/api/v1/chats/${encodeURIComponent(chatId)}/messages`
+  const resp = await globalThis.fetch(url, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!resp.ok || !resp.body) {
+    const detail = (await resp.json().catch(() => ({}))) as { detail?: unknown }
+    const msg = typeof detail.detail === 'string' ? detail.detail : `Erreur ${resp.status}`
+    throw new ApiError(resp.status, msg)
+  }
+  for await (const ev of readSse(resp.body)) onEvent(ev as StreamEvent)
+}

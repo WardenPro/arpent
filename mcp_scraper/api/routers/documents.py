@@ -1,0 +1,136 @@
+"""`/api/v1/documents` — the PDFs a person sends, for the assistant to read (lot 8),
+and keeps « en mémoire » for every conversation (knowledge base, lot 16).
+
+Each person sees only their own (another's id answers 404). The upload is
+checked by content (`documents/store.check`), its text is extracted in a
+bounded child process, and the file is kept outside the web root. Getting
+it back is a download (`attachment`, sandboxed), never a page of this site.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Any, cast
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ...appdb.db import get_db
+from ...appdb.models import Document, User
+from ...documents import categories, store
+from ..auth import current_user
+from ..schemas import ApiError, DocumentCategory, DocumentOut, DocumentPatch
+
+router = APIRouter(prefix="/api/v1/documents", tags=["documents"],
+                   responses={401: {"model": ApiError}})
+
+DB = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(current_user)]
+DocId = Annotated[str, Path(max_length=32, pattern=r"^[a-f0-9]{32}$")]
+_404: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
+# 413 described explicitly: its default reason phrase differs between Python
+# versions ("Request Entity Too Large" before 3.13), which broke the contract test.
+_UPLOAD: dict[int | str, dict[str, Any]] = {
+    400: {"model": ApiError},
+    413: {"model": ApiError, "description": "Fichier trop gros"},
+}
+
+
+def out(doc: Document) -> DocumentOut:
+    return DocumentOut(id=doc.id, name=doc.name, size=doc.size, pages=doc.pages,
+                       chars=len(doc.text), truncated=doc.truncated, error=doc.error,
+                       created_at=doc.created_at, memory=doc.memory,
+                       category=cast(DocumentCategory, doc.category), note=doc.note)
+
+
+def _own(db: Session, user: User, doc_id: str) -> Document:
+    doc = db.scalar(select(Document).where(Document.id == doc_id, Document.user_id == user.id))
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document introuvable")
+    return doc
+
+
+@router.get("", response_model=list[DocumentOut])
+def list_documents(db: DB, user: CurrentUser) -> Any:
+    """Vos documents, les plus récents d'abord."""
+    rows = db.scalars(select(Document).where(Document.user_id == user.id)
+                      .order_by(Document.created_at.desc(), Document.id))
+    return [out(d) for d in rows]
+
+
+@router.post("", response_model=DocumentOut, status_code=201, responses=_UPLOAD)
+async def upload_document(db: DB, user: CurrentUser,
+                          file: Annotated[UploadFile, File(description="un PDF, 10 Mo au plus")],
+                          memory: Annotated[bool, Form(
+                              description="le garder en mémoire pour toutes les conversations")
+                          ] = False,
+                          ) -> Any:
+    """Envoie un PDF ; son texte est extrait pour l'assistant, et sa catégorie devinée."""
+    data = await file.read(store.MAX_BYTES + 1)
+    if len(data) > store.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="fichier trop gros (10 Mo au plus)")
+    try:
+        store.check(data)
+    except store.Rejected as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    count = db.scalar(select(func.count()).select_from(Document)
+                      .where(Document.user_id == user.id)) or 0
+    if count >= store.MAX_DOCUMENTS:
+        raise HTTPException(status_code=400, detail="trop de documents : supprimez-en un d'abord")
+    text = await run_in_threadpool(store.extract, data)
+    name = store.clean_name(file.filename)
+    doc = Document(user_id=user.id, name=name, size=len(data),
+                   sha256=store.sha256(data), pages=text.pages, text=text.text,
+                   truncated=text.truncated, error=text.error, memory=memory,
+                   category=categories.guess(name, text.text))
+    db.add(doc)
+    db.flush()  # the id names the file
+    store.save(user.id, doc.id, data)
+    db.commit()
+    return out(doc)
+
+
+@router.get("/{doc_id}", response_model=DocumentOut, responses=_404)
+def get_document(doc_id: DocId, db: DB, user: CurrentUser) -> Any:
+    return out(_own(db, user, doc_id))
+
+
+@router.patch("/{doc_id}", response_model=DocumentOut,
+               responses={**_404, 400: {"model": ApiError}})
+def update_document(doc_id: DocId, body: DocumentPatch, db: DB, user: CurrentUser) -> Any:
+    """Met un document en mémoire (ou l'en retire), change sa catégorie ou sa note."""
+    doc = _own(db, user, doc_id)
+    if body.memory is not None:
+        doc.memory = body.memory
+    if body.category is not None:
+        doc.category = body.category
+    if body.note is not None:
+        doc.note = store.clean_note(body.note)
+    db.commit()
+    return out(doc)
+
+
+@router.get("/{doc_id}/file", response_class=FileResponse, responses={
+    **_404, 200: {"content": {"application/pdf": {}}, "description": "Le PDF envoyé"}})
+def download_document(doc_id: DocId, db: DB, user: CurrentUser) -> FileResponse:
+    """Le PDF tel qu'envoyé, en téléchargement."""
+    doc = _own(db, user, doc_id)
+    path = store.path_for(user.id, doc.id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="fichier introuvable")
+    # Never rendered as a page of this origin, whatever the bytes are.
+    return FileResponse(path, media_type="application/pdf", filename=doc.name,
+                        content_disposition_type="attachment",
+                        headers={"Content-Security-Policy": "sandbox; default-src 'none'",
+                                 "Cache-Control": "private, no-store"})
+
+
+@router.delete("/{doc_id}", status_code=204, responses=_404)
+def delete_document(doc_id: DocId, db: DB, user: CurrentUser) -> Response:
+    """Supprime le fichier et son texte ; les conversations gardent son nom."""
+    doc = _own(db, user, doc_id)
+    db.delete(doc)
+    db.commit()
+    store.remove(user.id, doc_id)
+    return Response(status_code=204)

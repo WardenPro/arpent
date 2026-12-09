@@ -1,0 +1,71 @@
+"""`/api/v1/listings` — the explorer's search and detail, over the local cache.
+
+Nothing here scrapes: it reads what the indexer and the MCP server stored.
+DuckDB is synchronous, hence `to_thread` (see web/app.py for the same rule).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from typing import Annotated, Any
+
+import duckdb
+from fastapi import APIRouter, HTTPException, Path, Query
+from pydantic import StringConstraints
+
+from ...tools import cache_search, query_parse
+from ...tools.cache_search import CacheQuery
+from ..schemas import ApiError, ListingCard, ListingDetail, ParsedQuery, SearchPage
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/listings", tags=["listings"])
+
+_UNAVAILABLE: dict[int | str, dict[str, Any]] = {503: {"model": ApiError, "description": "Base DVF ou annonces indisponible"}}
+
+
+async def _run(fn: Callable[..., Any], *args: Any) -> Any:
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except (OSError, RuntimeError, duckdb.IOException) as e:
+        # A missing or locked database file: the page should say "data not
+        # available", not a stack trace — and not a 500 that pages someone.
+        log.warning("listings read failed: %s: %s", type(e).__name__, e)
+        raise HTTPException(status_code=503, detail="données indisponibles") from e
+
+
+@router.get("", response_model=SearchPage, responses=_UNAVAILABLE)
+async def search_listings(cq: Annotated[CacheQuery, Query()]) -> Any:
+    """Recherche gratuite dans les annonces en cache, notées contre le marché local."""
+    return await _run(cache_search.search, cq)
+
+
+@router.get("/parse", response_model=ParsedQuery, responses=_UNAVAILABLE)
+async def parse_query(text: Annotated[str, Query(max_length=300)] = "") -> Any:
+    """Texte libre de la barre de recherche → filtres + puces retirables."""
+    return await _run(query_parse.parse, text, query_parse.dvf_commune_lookup)
+
+
+@router.get("/cards", response_model=list[ListingCard], responses=_UNAVAILABLE)
+async def listing_cards(
+    ids: Annotated[list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")]],
+                   Query(min_length=1, max_length=cache_search.MAX_CARDS)],
+) -> Any:
+    """Les cartes de quelques annonces, dans l'ordre demandé (sélections de l'assistant)."""
+    return await _run(cache_search.cards, ids)
+
+
+@router.get(
+    "/{listing_id}",
+    response_model=ListingDetail,
+    responses={404: {"model": ApiError}, **_UNAVAILABLE},
+)
+async def get_listing(
+    listing_id: Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")],
+) -> Any:
+    """Une annonce, sa description complète et les ventes DVF qui fondent sa note."""
+    found = await _run(cache_search.detail, listing_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="annonce introuvable")
+    return found

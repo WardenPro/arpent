@@ -1,0 +1,266 @@
+"""Accounts over HTTP: access control, CSRF, IDOR, throttling, audit (Lot 3).
+
+The client uses an https base URL: session cookies are `Secure`, and a
+cookie jar does not send them over plain http — just like a browser.
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from mcp_scraper.api import __main__ as cli, main, ratelimit
+from mcp_scraper.appdb import accounts, db
+from mcp_scraper.appdb.models import AuditLog
+
+PASSWORD = "correct horse battery"
+
+
+def make_user(email: str, *, admin: bool = False) -> None:
+    with db.session() as s:
+        accounts.create_user(s, email, email.split("@")[0].title(), PASSWORD, is_admin=admin)
+        s.commit()
+
+
+def client() -> TestClient:
+    return TestClient(main.create_app(), base_url="https://testserver")
+
+
+def logged_in(email: str, *, admin: bool = False) -> TestClient:
+    make_user(email, admin=admin)
+    c = client()
+    r = c.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    c.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    return c
+
+
+def actions() -> list[str]:
+    with db.session() as s:
+        return [a.action for a in s.scalars(select(AuditLog).order_by(AuditLog.id))]
+
+
+SNAP = {"id": "lbc1", "title": "T3 vue mer", "price": 250000, "kind": "for_sale",
+        "image": "https://img.leboncoin.fr/a.jpg", "city": "La Ciotat"}
+
+
+@pytest.mark.parametrize("path", [
+    "/api/v1/listings", "/api/v1/listings/x", "/api/v1/listings/parse?text=x",
+    "/api/v1/img?u=https://img.leboncoin.fr/a.jpg", "/api/v1/me", "/api/v1/me/favorites",
+    "/api/v1/admin/users", "/api/v1/nope", "/api/cells", "/api/risks?lat=1&lng=1", "/legacy",
+    "/static/map.js",
+])
+def test_data_needs_a_session(path):
+    r = client().get(path)
+    assert r.status_code == 401
+    assert r.json() == {"detail": "connexion requise"}
+    # Security headers are on the refusal too (the middleware order matters).
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("path", ["/healthz", "/api/v1/meta", "/api/openapi.json", "/connexion", "/"])
+def test_public_paths(path):
+    assert client().get(path).status_code in (200, 503)   # 503 = SPA not built
+
+
+def test_login_sets_a_locked_down_cookie_and_me_works():
+    make_user("a@b.fr")
+    c = client()
+    r = c.post("/api/v1/auth/login", json={"email": "A@b.fr", "password": PASSWORD})
+    assert r.status_code == 200
+    me = r.json()
+    assert me["email"] == "a@b.fr" and me["csrf_token"] and not me["is_admin"]
+    cookie = r.headers["set-cookie"].lower()
+    for flag in ("httponly", "secure", "samesite=lax", "path=/"):
+        assert flag in cookie
+    assert c.get("/api/v1/me").json()["csrf_token"] == me["csrf_token"]
+    assert c.get("/api/v1/listings").status_code != 401
+
+
+def test_plain_http_dev_mode_drops_secure(monkeypatch):
+    monkeypatch.setenv("LBC_COOKIE_SECURE", "0")
+    make_user("a@b.fr")
+    r = TestClient(main.create_app()).post("/api/v1/auth/login", json={"email": "a@b.fr", "password": PASSWORD})
+    assert "secure" not in r.headers["set-cookie"].lower()
+
+
+def test_writes_need_the_csrf_header():
+    c = logged_in("a@b.fr")
+    token = c.headers.pop("X-CSRF-Token")
+    r = c.put("/api/v1/me/favorites/lbc1", json=SNAP)
+    assert r.status_code == 403
+    assert c.put("/api/v1/me/favorites/lbc1", json=SNAP, headers={"X-CSRF-Token": "forged"}).status_code == 403
+    assert c.put("/api/v1/me/favorites/lbc1", json=SNAP, headers={"X-CSRF-Token": token}).status_code == 204
+
+
+def test_logout_revokes_the_session():
+    c = logged_in("a@b.fr")
+    cookie = c.cookies.get("lbc_session")
+    assert c.post("/api/v1/auth/logout").status_code == 204
+    replay = client()
+    replay.cookies.set("lbc_session", cookie, domain="testserver.local")
+    assert replay.get("/api/v1/me", cookies={"lbc_session": cookie}).status_code == 401
+    assert actions() == ["login", "logout"]
+
+
+def test_wrong_password_is_vague_throttled_and_audited():
+    make_user("a@b.fr")
+    c = client()
+    bodies = [{"email": "a@b.fr", "password": "wrong password"}, {"email": "ghost@b.fr", "password": PASSWORD}]
+    assert c.post("/api/v1/auth/login", json=bodies[0]).json() == c.post("/api/v1/auth/login", json=bodies[1]).json()
+    for _ in range(3):   # 5 failures from this IP in all
+        assert c.post("/api/v1/auth/login", json=bodies[0]).status_code == 401
+    # Locked out, even with the right password now.
+    r = c.post("/api/v1/auth/login", json={"email": "a@b.fr", "password": PASSWORD})
+    assert r.status_code == 429
+    assert actions().count("login_failed") == 5 and actions()[-1] == "login_throttled"
+    ratelimit.LOGIN._hits.clear()
+    assert c.post("/api/v1/auth/login", json={"email": "a@b.fr", "password": PASSWORD}).status_code == 200
+
+
+def test_invite_flow_end_to_end():
+    admin = logged_in("admin@b.fr", admin=True)
+    r = admin.post("/api/v1/admin/invites", json={"email": "Guest@b.fr", "days": 3})
+    assert r.status_code == 201
+    token = r.json()["token"]
+    assert r.json()["url"].endswith(f"/invitation/{token}")
+    guest = client()
+    assert guest.get(f"/api/v1/auth/invite/{token}").json()["email"] == "guest@b.fr"
+    assert guest.get("/api/v1/auth/invite/nope").status_code == 404
+    bad = guest.post("/api/v1/auth/register", json={"token": token, "email": "x@b.fr", "password": PASSWORD})
+    assert bad.status_code == 403 and "autre adresse" in bad.json()["detail"]
+    ok = guest.post("/api/v1/auth/register", json={"token": token, "email": "guest@b.fr", "name": "Invité",
+                                                   "password": PASSWORD})
+    assert ok.status_code == 200 and ok.json()["name"] == "Invité"
+    assert guest.get("/api/v1/me").status_code == 200          # logged in straight away
+    again = client().post("/api/v1/auth/register", json={"token": token, "email": "guest@b.fr", "password": PASSWORD})
+    assert again.status_code == 404  # an invite opens one account only
+    users = admin.get("/api/v1/admin/users").json()
+    assert [u["email"] for u in users] == ["admin@b.fr", "guest@b.fr"]
+    assert "password_hash" not in users[0]
+    assert actions() == ["login", "invite_created", "register"]
+
+
+def test_admin_routes_refuse_members():
+    c = logged_in("member@b.fr")
+    assert c.post("/api/v1/admin/invites", json={}).status_code == 403
+    assert c.get("/api/v1/admin/users").status_code == 403
+
+
+def test_one_user_never_sees_another_users_data():
+    alice, bob = logged_in("alice@b.fr"), logged_in("bob@b.fr")
+    assert alice.put("/api/v1/me/favorites/lbc1", json=SNAP).status_code == 204
+    assert alice.put("/api/v1/me/recent/lbc1", json=SNAP).status_code == 204
+    search = alice.post("/api/v1/me/searches", json={"name": "Vue mer", "query": "city=La+Ciotat&q=vue+mer"}).json()
+    assert bob.get("/api/v1/me/favorites").json() == []
+    assert bob.get("/api/v1/me/recent").json() == []
+    assert bob.get("/api/v1/me/searches").json() == []
+    # Bob deleting Alice's ids is a no-op, not a deletion.
+    assert bob.delete(f"/api/v1/me/searches/{search['id']}").status_code == 204
+    assert bob.delete("/api/v1/me/favorites/lbc1").status_code == 204
+    assert bob.delete("/api/v1/me/recent").status_code == 204
+    assert [s["id"] for s in alice.get("/api/v1/me/searches").json()] == [search["id"]]
+    assert alice.get("/api/v1/me/favorites").json() == [SNAP]
+    assert len(alice.get("/api/v1/me/recent").json()) == 1
+
+
+def test_favorites_upsert_validate_and_cap(monkeypatch):
+    c = logged_in("a@b.fr")
+    assert c.put("/api/v1/me/favorites/other", json=SNAP).status_code == 400
+    assert c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "image": "javascript:x"}).status_code == 422
+    assert c.put("/api/v1/me/favorites/lbc1", json=SNAP).status_code == 204
+    assert c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 1}).status_code == 204
+    assert c.get("/api/v1/me/favorites").json()[0]["price"] == 1
+    monkeypatch.setattr("mcp_scraper.api.routers.me.MAX_FAVORITES", 1)
+    assert c.put("/api/v1/me/favorites/lbc2", json={**SNAP, "id": "lbc2"}).status_code == 409
+    assert c.delete("/api/v1/me/favorites/lbc1").status_code == 204
+    assert c.get("/api/v1/me/favorites").json() == []
+
+
+def test_recent_views_keep_the_newest(monkeypatch):
+    c = logged_in("a@b.fr")
+    t = iter(range(1_000, 2_000))
+    monkeypatch.setattr("mcp_scraper.api.routers.me.now", lambda: next(t))
+    monkeypatch.setattr("mcp_scraper.appdb.models.now", lambda: next(t))
+    for i in range(55):
+        assert c.put(f"/api/v1/me/recent/a{i}", json={**SNAP, "id": f"a{i}"}).status_code == 204
+    c.put("/api/v1/me/recent/a3", json={**SNAP, "id": "a3"})     # seen again: back on top
+    shown = [r["id"] for r in c.get("/api/v1/me/recent").json()]
+    assert len(shown) == 20 and shown[:2] == ["a3", "a54"]
+    with db.session() as s:
+        from mcp_scraper.appdb.models import RecentView
+        kept = {r.listing_id for r in s.scalars(select(RecentView))}
+    assert len(kept) == 50 and "a3" in kept and "a4" not in kept
+    assert c.delete("/api/v1/me/recent").status_code == 204
+    assert c.get("/api/v1/me/recent").json() == []
+
+
+@pytest.mark.parametrize("query,status", [
+    ("city=La+Ciotat&q=vue+mer&vue=carte", 201),
+    ("", 201),
+    ("evil=1", 400),
+    ("price_max=-5", 400),
+    ("city=a&city=b", 400),
+])
+def test_saved_searches_must_be_runnable(query, status):
+    c = logged_in("a@b.fr")
+    assert c.post("/api/v1/me/searches", json={"name": "x", "query": query}).status_code == status
+
+
+def test_saved_searches_cap(monkeypatch):
+    c = logged_in("a@b.fr")
+    monkeypatch.setattr("mcp_scraper.api.routers.me.MAX_SEARCHES", 1)
+    assert c.post("/api/v1/me/searches", json={"name": "a", "query": ""}).status_code == 201
+    assert c.post("/api/v1/me/searches", json={"name": "b", "query": ""}).status_code == 409
+
+
+def test_cli_creates_the_admin_and_invites(monkeypatch, capsys):
+    monkeypatch.setenv("LBC_ADMIN_PASSWORD", PASSWORD)
+    monkeypatch.setenv("LBC_PUBLIC_URL", "https://lbc.example/")
+    cli.main(["create-admin", "--email", "Root@b.fr", "--name", "Root"])
+    assert "root@b.fr" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="existe déjà"):
+        cli.main(["create-admin", "--email", "root@b.fr"])
+    cli.main(["invite", "--email", "friend@b.fr", "--days", "2"])
+    url = capsys.readouterr().out.strip()
+    assert url.startswith("https://lbc.example/invitation/")
+    with pytest.raises(SystemExit, match="invalide"):
+        cli.main(["invite", "--email", "nope"])
+    assert client().get(f"/api/v1/auth/invite/{url.rsplit('/', 1)[1]}").json()["email"] == "friend@b.fr"
+    assert actions() == ["admin_created", "invite_created"]
+
+
+def _fail_login(c: TestClient, email: str, ip: str) -> int:
+    body = {"email": email, "password": "wrong password"}
+    return c.post("/api/v1/auth/login", json=body, headers={"X-Forwarded-For": ip}).status_code
+
+
+def _audited_ips() -> list[str | None]:
+    with db.session() as s:
+        return [a.ip for a in s.scalars(select(AuditLog).order_by(AuditLog.id))]
+
+
+def test_behind_a_trusted_proxy_each_visitor_has_its_own_address(monkeypatch):
+    # The test client's peer plays the reverse proxy (Caddy in deploy/).
+    monkeypatch.setenv("LBC_TRUSTED_PROXIES", "testclient")
+    make_user("a@b.fr")
+    c = client()
+    for n in range(5):   # a stranger hammering other addresses from one IP
+        assert _fail_login(c, f"ghost{n}@b.fr", "203.0.113.9") == 401
+    assert _fail_login(c, "ghost9@b.fr", "203.0.113.9") == 429
+    # …does not lock out someone else coming through the same proxy.
+    r = c.post("/api/v1/auth/login", json={"email": "a@b.fr", "password": PASSWORD},
+               headers={"X-Forwarded-For": "198.51.100.4"})
+    assert r.status_code == 200
+    assert _audited_ips()[-1] == "198.51.100.4"
+
+
+def test_x_forwarded_for_from_an_untrusted_peer_is_ignored():
+    # Default trust is loopback only: the test client is not a proxy, so a
+    # forged header can neither dodge the rate limit nor fake the audit log.
+    make_user("a@b.fr")
+    c = client()
+    for n in range(5):
+        assert _fail_login(c, "a@b.fr", f"203.0.113.{n}") == 401
+    assert _fail_login(c, "zz@b.fr", "198.51.100.77") == 429
+    assert "203.0.113.0" not in _audited_ips()

@@ -1,0 +1,112 @@
+"""Offline tests for the typed settings view."""
+from __future__ import annotations
+
+import pytest
+
+from mcp_scraper.settings import Settings
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for var in (
+        "BRD_TOKEN", "BRD_CUSTOMER", "BRD_RESIDENTIAL_ZONE",
+        "BRD_RESIDENTIAL_PASSWORD", "BRD_MAX_USD_PER_DAY", "DISPLAY", "HEADLESS",
+        # conftest sets this for test isolation; it would otherwise mask the
+        # shipped default this test is asserting.
+        "CACHE_DISK_TTL_SECONDS", "CACHE_TTL_SECONDS", "LBC_CACHE_DB",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
+def make(**kw) -> Settings:
+    # _env_file=None so a developer's real .env cannot leak into the assertions.
+    return Settings(_env_file=None, **kw)
+
+
+def test_unlocker_needs_a_token():
+    assert not make().unlocker_ready
+    assert make(brd_token="x").unlocker_ready
+
+
+def test_residential_needs_all_three_parts():
+    assert not make(brd_customer="hl_1").residential_ready
+    assert not make(brd_customer="hl_1", brd_residential_zone="z").residential_ready
+    assert make(
+        brd_customer="hl_1", brd_residential_zone="z", brd_residential_password="p",
+    ).residential_ready
+
+
+def test_browser_needs_a_display_unless_headless():
+    assert not make().browser_ready
+    assert make(display=":99").browser_ready
+    assert make(headless=True).browser_ready
+
+
+def test_half_configured_proxy_is_reported():
+    """The failure this catches: BRD_CUSTOMER set, zone forgotten — the
+    proxy silently never engages and every scrape falls back."""
+    problems = make(brd_customer="hl_1").problems()
+    assert any("residential zone" in p for p in problems)
+
+
+def test_orphan_zone_is_reported():
+    problems = make(brd_residential_zone="z").problems()
+    assert any("BRD_CUSTOMER" in p for p in problems)
+
+
+def test_missing_dvf_is_reported(tmp_path):
+    problems = make(dvf_db_path=tmp_path / "nope.duckdb").problems()
+    assert any("DVF" in p for p in problems)
+
+
+def test_no_usable_backend_is_reported():
+    assert any("no usable scrape backend" in p for p in make().problems())
+
+
+def test_a_working_setup_reports_no_backend_problem(tmp_path):
+    db = tmp_path / "dvf.duckdb"
+    db.write_bytes(b"x")
+    problems = make(brd_token="t", display=":99", dvf_db_path=db).problems()
+    assert problems == []
+
+
+def test_describe_lists_live_backends(tmp_path):
+    db = tmp_path / "dvf.duckdb"
+    db.write_bytes(b"x")
+    text = make(brd_token="t", display=":99", dvf_db_path=db,
+                brd_max_usd_per_day=2.5).describe()
+    assert "unlocker" in text and "browser" in text
+    assert "$2.50/day" in text
+    assert "dvf=yes" in text
+
+
+def test_describe_says_no_cap_when_unset():
+    assert "no cap" in make().describe()
+
+
+def test_env_vars_are_read(monkeypatch):
+    monkeypatch.setenv("BRD_TOKEN", "from-env")
+    monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "7.5")
+    cfg = Settings(_env_file=None)
+    assert cfg.brd_token == "from-env"
+    assert cfg.brd_max_usd_per_day == 7.5
+
+
+def test_configured_paths_expand_the_home_directory():
+    cfg = make(lbc_cache_db="~/cache/listings.db", dvf_db_path="~/dvf.duckdb")
+    assert "~" not in str(cfg.lbc_cache_db)
+    assert "~" not in str(cfg.dvf_db_path)
+
+
+def test_unknown_env_vars_do_not_break_startup(monkeypatch):
+    monkeypatch.setenv("SOMETHING_ELSE_ENTIRELY", "1")
+    assert Settings(_env_file=None) is not None
+
+
+def test_defaults_match_the_documented_ones():
+    cfg = make()
+    assert cfg.cache_ttl_seconds == 600
+    assert cfg.cache_disk_ttl_seconds == 3600
+    assert cfg.brd_proxy_port == 44445
+    assert cfg.brd_unlocker_usd_per_req == 0.0015
+    assert cfg.brd_proxy_usd_per_gb == 8.40

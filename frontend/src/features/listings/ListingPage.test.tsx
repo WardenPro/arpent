@@ -1,0 +1,133 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { makeCard, renderPage, sent, stubApi } from '../../test/utils'
+import { ListingPage } from './ListingPage'
+
+const flat = {
+  ...makeCard('a1', {
+    images: ['https://img.leboncoin.fr/1.jpg', 'https://img.leboncoin.fr/2.jpg'],
+    market: {
+      decote_pct: 12.4,
+      confidence: 'haute',
+      market: { median_ppsqm: 4500, p25_ppsqm: 4000, p75_ppsqm: 5100, n_sales: 37 },
+    },
+    bedrooms: 2,
+    first_seen_at: 1_700_000_000,
+  }),
+  description: 'Lumineux.\nProche plage.',
+}
+
+function page(path = '/annonces/a1') {
+  return renderPage(<ListingPage />, { path, route: '/annonces/:id' })
+}
+
+describe('ListingPage', () => {
+  it('shows the facts, the market evidence and records the view', async () => {
+    let favorites: unknown[] = []
+    const spy = stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: favorites }),
+      'PUT /api/v1/me/favorites/a1': async (_u, req) => {
+        favorites = [await req.json()]
+        return { status: 204 }
+      },
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: flat,
+          cells: [
+            { res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 },
+            { res: 99, n: 3, median_ppsqm: null },
+          ],
+          sales: [
+            { date: '2024-03-01', price: 240000, surface: 60, ppsqm: 4000, dist_m: 120 },
+            { date: '2023-01-01' },
+          ],
+        },
+      }),
+    })
+    page()
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Appartement, 3 pièces, 63 m²' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Opportunité, 12 % sous le marché')).toBeInTheDocument()
+    expect(screen.getByText('12 % sous')).toBeInTheDocument()
+    expect(screen.getByText(/37 références/)).toBeInTheDocument()
+    expect(screen.getByText('Voisinage (~0,7 km²)')).toBeInTheDocument()
+    expect(screen.getByText('H3 99')).toBeInTheDocument()
+    expect(
+      screen.getByRole('table', { name: 'Ventes comparables à proximité' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Chambres').nextSibling).toHaveTextContent('2')
+    expect(screen.getByRole('link', { name: /Voir l’annonce sur leboncoin/ })).toHaveAttribute(
+      'rel',
+      'noopener noreferrer',
+    )
+    expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Photo 2 sur 2' }))
+    expect(screen.getByRole('button', { name: 'Photo 2 sur 2' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter aux favoris' }))
+    expect(await screen.findByRole('button', { name: 'Retirer des favoris' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(favorites).toEqual([
+      expect.objectContaining({
+        id: 'a1',
+        image: 'https://img.leboncoin.fr/1.jpg',
+        kind: 'for_sale',
+      }),
+    ])
+    // Viewed once, not once per render or refetch.
+    expect(sent(spy).filter((r) => r === 'PUT /api/v1/me/recent/a1')).toHaveLength(1)
+  })
+
+  it('shows a car with its comparables and no unsafe link', async () => {
+    stubApi({
+      '/api/v1/listings/c1': () => ({
+        body: {
+          listing: {
+            ...makeCard('c1', {
+              kind: 'car',
+              brand: 'Peugeot',
+              model: '208',
+              year: 2019,
+              mileage_km: 45000,
+              url: 'javascript:alert(1)',
+              dpe: null,
+            }),
+            market: { decote_pct: -8, market: { expected_price: 12000, n: 14 } },
+          },
+          comparables: [
+            { id: 'c2', title: '208 Allure', price: 11500, year: 2018, mileage_km: 60000 },
+            { title: 'x' },
+          ],
+        },
+      }),
+    })
+    page('/annonces/c1')
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Peugeot 208, 2019/ }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('8 % au-dessus')).toBeInTheDocument()
+    expect(screen.getByText('Prix attendu')).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Véhicules comparables' })
+    expect(within(table).getByText('208 Allure')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Voir l’annonce/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Marque')).toBeInTheDocument()
+  })
+
+  it('says when the ad is gone or the data is down', async () => {
+    stubApi({
+      '/api/v1/listings/zz': () => ({ status: 404, body: { detail: 'annonce introuvable' } }),
+    })
+    const missing = page('/annonces/zz')
+    expect(await screen.findByRole('heading', { name: 'Annonce introuvable' })).toBeInTheDocument()
+    missing.unmount()
+    stubApi({ '/api/v1/listings/zz': () => ({ status: 503, body: {} }) })
+    page('/annonces/zz')
+    expect(await screen.findByRole('heading', { name: 'Annonce indisponible' })).toBeInTheDocument()
+  })
+})

@@ -1,0 +1,18 @@
+import { screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { MONTH, renderPage, stubApi } from '../../test/utils'
+import { PricingPage } from './PricingPage'
+
+describe('PricingPage', () => {
+  it('says what is free and shows the month', async () => {
+    stubApi({ 'GET /api/v1/me/month': () => ({ body: { ...MONTH, limit_tokens: 0 } }) })
+    renderPage(<PricingPage />)
+    expect(screen.getByRole('heading', { name: 'Tarifs' })).toBeInTheDocument()
+    expect(screen.getByText(/rien à payer/)).toBeInTheDocument()
+    const month = await screen.findByRole('region', { name: 'Votre mois' })
+    expect(month).toHaveTextContent('10 %')
+    expect(month).toHaveTextContent('0,50 $US sur 5,00 $US')
+    expect(month).toHaveTextContent('12 000 (pas de limite)')
+    expect(month).toHaveTextContent('le 1 janvier')
+  })
+})

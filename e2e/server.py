@@ -1,0 +1,176 @@
+"""`lbc-api` over the demo world, for Playwright and for a quick look.
+
+    .venv/bin/python e2e/server.py --port 8010
+
+Offline by construction: the DuckDB extensions are replaced by the test shim
+when they cannot be downloaded, and the photo proxy answers with generated
+PNGs instead of calling the CDN. The SPA must have been built first
+(`cd frontend && npm run build`).
+
+Signs in as the demo administrator below; the app database lives in the
+same throwaway directory as the demo world.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "e2e"))
+
+import demo_world  # noqa: E402
+import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
+import uvicorn  # noqa: E402
+
+from mcp_scraper import duck, opendata  # noqa: E402
+from mcp_scraper.api import images, main  # noqa: E402
+from mcp_scraper.appdb import accounts, db  # noqa: E402
+from tests import h3_shim  # noqa: E402
+
+DEMO_EMAIL = "demo@lbc.test"
+DEMO_PASSWORD = "demo password 2026"
+
+
+def _alerts() -> None:
+    """A saved search with its alerts on, and one real pass of the worker over
+    the demo world: the Notifications page has something true to show."""
+    import time
+
+    from sqlalchemy import select
+
+    from mcp_scraper.appdb.models import SavedSearch, User
+    from mcp_scraper.worker import alerts
+
+    now = int(time.time())
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == DEMO_EMAIL))
+        s.add(SavedSearch(user_id=user.id, name="La Ciotat", query="city=La+Ciotat",
+                          alert_new=True, alert_price_drop=True, checked_at=now - 3 * 86400))
+        s.commit()
+    alerts.run_once(now=now + alerts.SETTLE_S)
+
+
+def _accounts(workdir: Path) -> None:
+    os.environ["LBC_APP_DB_URL"] = f"sqlite:///{workdir / 'app.db'}"
+    os.environ["LBC_DOCUMENTS_DIR"] = str(workdir / "documents")
+    # Plain http on 127.0.0.1: a Secure cookie would never come back.
+    os.environ["LBC_COOKIE_SECURE"] = "0"
+    # BrightData credentials typed on /admin (lot 14): a demo master key and
+    # a vault of this run's own, never the developer's.
+    os.environ["LBC_SECRET_KEY"] = "demo-master-key-" + "0" * 32
+    os.environ["LBC_SECRETS_FILE"] = str(workdir / "brightdata.secret")
+    with db.session() as s:
+        accounts.create_user(s, DEMO_EMAIL, "Camille", DEMO_PASSWORD, is_admin=True)
+        s.commit()
+
+
+# The La Ciotat capture, played by the scripted model: search the cache, show
+# the three sea-view flats (demo000/002/004 are La Ciotat sales with « vue mer »),
+# then answer. The tools really run, against the demo world.
+CHAT_SCRIPT = [
+    {"tool_calls": [{"name": "search_cache", "arguments": {
+        "city": "La Ciotat", "property_type": "apartment", "q": "vue mer"}}]},
+    {"tool_calls": [{"name": "present_listings", "arguments": {
+        "title": "Annonces à La Ciotat", "subtitle": "Appartements avec vue sur la mer",
+        "listing_ids": ["demo002", "demo000", "demo004"],
+        "filters": {"city": "La Ciotat", "property_type": "apartment", "q": "vue mer"},
+        "total": 6}}]},
+    {"text": "J’ai trouvé **6 appartements avec vue mer** à La Ciotat. "
+             "Voici les trois qui correspondent le mieux à votre demande."},
+]
+
+
+# « L'Agent général » (any question): it consults two specialists in
+# parallel — each plays its own role script and really runs its tools — then
+# writes a synthesis that says who said what.
+GENERAL_SCRIPT = [
+    {"tool_calls": [{"name": "consult_agents", "arguments": {"consultations": [
+        {"agent": "clerc-de-contexte",
+         "question": "Que sait-on du marché des appartements avec vue mer à La Ciotat ?"},
+        {"agent": "investisseur-locatif",
+         "question": "Un appartement vue mer à La Ciotat est-il un bon investissement locatif ?"},
+    ]}}]},
+    {"text": "**En bref** : La Ciotat offre plusieurs appartements vue mer en cache ; "
+             "c'est un bon cadre de vie, un rendement locatif à vérifier.\n\n"
+             "**Points clés par agent**\n"
+             "- **Le Clerc de contexte** : 6 appartements vue mer indexés, sur un marché "
+             "littoral tendu.\n"
+             "- **L'Investisseur locatif** : la vue mer se paie à l'achat ; le rendement "
+             "brut reste un plafond.\n\n"
+             "**Convergences** : les deux voient un marché recherché.\n\n"
+             "**Divergences** : le Clerc décrit le lieu, l'Investisseur doute du rendement.\n\n"
+             "**Risques** : prix d'achat élevé, risques littoraux à consulter.\n\n"
+             "**Prochaines étapes** : comparer les loyers de la commune, puis relire "
+             "le DPE des annonces retenues."},
+]
+SPECIALIST_SCRIPTS = {
+    "Le Clerc de contexte": [
+        {"tool_calls": [{"name": "search_cache", "arguments": {
+            "city": "La Ciotat", "property_type": "apartment", "q": "vue mer"}}]},
+        {"text": "- 6 appartements vue mer indexés à La Ciotat.\n- Marché littoral tendu."},
+    ],
+    "L'Investisseur locatif": [
+        {"text": "- La vue mer se paie à l'achat.\n- Le rendement brut est un plafond."},
+    ],
+}
+
+
+def _assistant(workdir: Path) -> object:
+    """The scripted model, with the real MCP server in memory instead of HTTP."""
+    from contextlib import asynccontextmanager
+
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from mcp_scraper import server
+    from mcp_scraper.assistant import config, mcp_bridge, service
+
+    (workdir / "providers.yaml").write_text(
+        "providers:\n  demo:\n    type: fake\n    models:\n      rapide: {label: Rapide}\n")
+    (workdir / "script.json").write_text(json.dumps({
+        "default": CHAT_SCRIPT,
+        "roles": {"L'Agent général": GENERAL_SCRIPT, **SPECIALIST_SCRIPTS}}))
+    os.environ["LBC_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
+
+    @asynccontextmanager
+    async def memory_tools(policy):  # type: ignore[no-untyped-def]
+        async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+            yield mcp_bridge.ToolBox(session, policy)
+
+    return service.Assistant(config=config.load(workdir / "providers.yaml"), tools=memory_tools)
+
+
+def serve(port: int) -> None:
+    patch = pytest.MonkeyPatch()
+    h3_shim.install(patch)
+    workdir = Path(tempfile.mkdtemp(prefix="lbc-e2e-"))
+    dvf, listings = demo_world.build(workdir)
+    _accounts(workdir)
+    patch.setattr(duck, "DVF_DB_PATH", str(dvf))
+    patch.setattr(duck, "LISTINGS_DB", listings)
+    patch.setattr(opendata, "DVF_DB_PATH", str(dvf))
+    patch.setattr(duck, "_con", None)
+    _alerts()
+
+    async def fake_fetch(url: str, client: object = None) -> images.Image:
+        images.check_url(url)
+        return images.Image(demo_world.png(url), "image/png")
+
+    patch.setattr(images, "fetch", fake_fetch)
+    import logging
+
+    # The in-memory MCP server logs every request at INFO: noise in test output.
+    logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
+    app = main.create_app()
+    app.state.assistant = _assistant(workdir)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=8010)
+    serve(parser.parse_args().port)

@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "lbc-scraper": {
+      "type": "stdio",
+      "command": "./run_mcp.sh",
+      "env": {
+        "DISPLAY": ":99"
+      }
+    },
+    "codegraph": {
+      "type": "stdio",
+      "command": "codegraph",
+      "args": [
+        "serve",
+        "--mcp"
+      ]
+    }
+  }
+}

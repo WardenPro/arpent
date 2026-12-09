@@ -1,0 +1,170 @@
+# The site behind Caddy (TLS), the MCP server and the alerts worker, from one
+# image. From the repository root:
+#   cp .env.example deploy/.env        # then set LBC_DOMAIN, keys, quotas…
+#   docker compose -f deploy/compose.yml up -d
+#   docker compose -f deploy/compose.yml exec api lbc-api create-admin --email you@example.org
+# Optional: --profile postgres (app database), --profile ollama (local LLM).
+#
+# Data lives in LBC_DATA_DIR (default deploy/data): listings.db and dvf.duckdb
+# go there, app.db and the documents are created there. The containers run as
+# uid 10001, which must be able to write it (chown -R 10001 deploy/data).
+name: lbc
+
+# Docker's json-file logs grow without end unless told: 5 x 10 MB a service.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+# Each process can write /data and a small /tmp, nothing else: no new
+# privileges, no capabilities (they run as uid 10001 and bind ports > 1024),
+# a bounded number of processes (see `deploy.resources` of each service).
+# A compromise of the API cannot rewrite the code it runs.
+x-hardened: &hardened
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: *logging
+
+x-app: &app
+  <<: *hardened
+  image: ${LBC_IMAGE:-ghcr.io/wardenpro/lbc-mcp:latest}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - ${LBC_DATA_DIR:-./data}:/data
+
+services:
+  api:
+    <<: *app
+    deploy:
+      resources:
+        limits:
+          memory: ${LBC_API_MEMORY:-2g}
+          cpus: "${LBC_API_CPUS:-2}"
+          pids: 256
+    environment:
+      LBC_MCP_URL: http://mcp:8000/mcp
+      LBC_PROVIDERS: /config/providers.yaml
+      LBC_PUBLIC_URL: https://${LBC_DOMAIN:-localhost}
+      # Scraped by Prometheus on the compose network; Caddy refuses it outside.
+      LBC_METRICS: "1"
+      # Every request reaches the API through Caddy: X-Forwarded-For is
+      # believed from the compose network only (the API port is not published).
+      LBC_TRUSTED_PROXIES: ${LBC_SUBNET:-172.30.89.0/24}
+      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+    volumes:
+      - ${LBC_DATA_DIR:-./data}:/data
+      - ${LBC_CONFIG_DIR:-./config}:/config:ro
+    depends_on:
+      mcp:
+        condition: service_healthy
+
+  mcp:
+    <<: *app
+    deploy:
+      resources:
+        limits:
+          memory: ${LBC_MCP_MEMORY:-1g}
+          cpus: "${LBC_MCP_CPUS:-1}"
+          pids: 256
+    command: ["lbc-mcp", "--http"]
+    environment:
+      # FastMCP only admits localhost Host headers unless told otherwise.
+      MCP_ALLOWED_HOSTS: mcp:8000,mcp
+      # Without it the server refuses to listen beyond loopback (mcp_auth.py).
+      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+
+  worker:
+    <<: *app
+    deploy:
+      resources:
+        limits:
+          memory: ${LBC_WORKER_MEMORY:-512m}
+          cpus: "${LBC_WORKER_CPUS:-1}"
+          pids: 256
+    command: ["lbc-worker"]
+    environment:
+      # A verified snapshot of listings.db, app.db and the PDFs, once a day,
+      # into the data volume: copy that folder off the machine as well.
+      LBC_BACKUP_DIR: /data/backups
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy  # the API runs the app-db migrations first
+
+  caddy:
+    <<: *hardened
+    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    restart: unless-stopped
+    # Root in its image, for ports 80 and 443: that one capability back.
+    cap_add: [NET_BIND_SERVICE]
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          pids: 256
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      LBC_DOMAIN: ${LBC_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+  postgres:
+    profiles: ["postgres"]
+    logging: *logging
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lbc
+      POSTGRES_DB: lbc
+      # Set it in deploy/.env; the postgres image refuses to start without one.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lbc"]
+      interval: 10s
+
+  ollama:
+    profiles: ["ollama"]
+    logging: *logging
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+
+# A fixed subnet, so the API can name the proxies it trusts. Change
+# LBC_SUBNET if it collides with a network of the host.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${LBC_SUBNET:-172.30.89.0/24}
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres:
+  ollama:

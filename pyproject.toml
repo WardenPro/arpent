@@ -1,0 +1,191 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lbc-mcp"
+version = "0.1.0"
+description = "MCP server for French real-estate and car listings (leboncoin, SeLoger) with DVF/DPE/Georisques open data"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+
+dependencies = [
+    # Upper bound is load-bearing: mcp 2.0 dropped `mcp.server.fastmcp`
+    # (it lives at `mcp.server.mcpserver.MCPServer` now), so a fresh install
+    # resolving to 2.x fails at import time — every tool in server.py is
+    # registered on a FastMCP instance. Lift the pin only together with the
+    # migration to the 2.x server API.
+    "mcp[cli]>=1.2.0,<2",
+    "patchright>=1.48",
+    "pydantic>=2.5",
+    "anyio>=4.0",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "brotli>=1.0",
+    # Transport for the BrightData proxy zones. Its Chrome TLS/JA3 impersonation
+    # is what gets past DataDome: measured 7/10 usable leboncoin pages vs 2/10
+    # for httpx through the same residential zone.
+    "curl_cffi>=0.7",
+    # SeLoger SERP parsing — without it the residential-proxy path silently
+    # returns zero listings and falls through to the browser.
+    "beautifulsoup4>=4.12",
+    "duckdb>=1.1",
+    # Retries on the free open-data APIs (ADEME, Géorisques, CRE, Nominatim):
+    # they have no SLA and have already gone down mid-session.
+    "tenacity>=8.0",
+    # Typed, validated view of the environment reported at startup.
+    "pydantic-settings>=2.0",
+    # The map is a separately runnable process; declare its imports directly
+    # instead of relying on the MCP package's transitive dependencies.
+    "starlette>=0.37",
+    "uvicorn>=0.30",
+    # The web site's API (mcp_scraper/api): FastAPI for the OpenAPI schema that
+    # generates the TypeScript client and drives the contract/fuzz tests.
+    "fastapi>=0.115",
+    # Accounts, favourites, saved searches, audit (mcp_scraper/appdb): one
+    # schema for SQLite (default, zero setup) and Postgres, migrated by Alembic.
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    # Password hashing: argon2id, the OWASP recommendation.
+    "argon2-cffi>=23.1",
+    # Documents (lot 8): uploads arrive as multipart forms; text is pulled
+    # out of PDFs by pypdf, pure Python, in a bounded child process.
+    "python-multipart>=0.0.9",
+    "pypdf>=5.0",
+    # BrightData credentials typed on the site (lot 14) are stored encrypted
+    # (Fernet, key derived from LBC_SECRET_KEY). Already pulled in by mcp;
+    # declared because brd_secrets imports it directly.
+    "cryptography>=42",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    # `ops/browse.sh` — read-only UI over the listings cache.
+    "datasette>=0.64",
+    # The offline substitutes for the two DuckDB extensions the map's SQL needs
+    # (see tests/h3_shim.py). Declared rather than optional because when they
+    # are missing the shim skips the *whole* suite — 441 tests, exit 0, green
+    # tick — instead of the map tests it means to guard. numpy is not used
+    # directly: `duckdb.create_function` requires it to register the UDFs, and
+    # without it every h3 call failed as "function does not exist" far from the
+    # cause. tests/conftest.py fails a fully-skipped run as a second line of
+    # defence.
+    "h3>=4.0",
+    "numpy>=1.24",
+    "duckdb-extension-sqlite-scanner>=1.1",
+    # Test battery (docs/TESTING.md): property-based tests, coverage, typing
+    # of the new packages, security static analysis and dependency audit.
+    "hypothesis>=6.100",
+    "pytest-cov>=5.0",
+    "mypy>=1.10",
+    "bandit>=1.7",
+    "pip-audit>=2.7",
+    # Fuzzing the HTTP API from its OpenAPI schema (tests/test_api_fuzz.py).
+    "schemathesis>=4.0",
+    # tests/test_benchmarks.py — run for real by the `benchmark` CI job.
+    "pytest-benchmark>=4.0",
+    # The `integration` CI job runs the app-db tests against a real Postgres.
+    "psycopg[binary]>=3.1",
+]
+postgres = ["psycopg[binary]>=3.1"]
+
+[project.scripts]
+lbc-mcp = "mcp_scraper.server:main"
+lbc-web = "mcp_scraper.web.__main__:main"
+lbc-api = "mcp_scraper.api.__main__:main"
+lbc-worker = "mcp_scraper.worker.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["mcp_scraper*"]
+
+[tool.setuptools.package-data]
+"mcp_scraper.web" = ["static/*"]
+# The React build (frontend/ → vite outDir). Absent from a source checkout
+# until `npm run build`; CI builds it before the wheel and asserts it's inside.
+"mcp_scraper.api" = ["static/*", "static/assets/*"]
+# Alembic scripts are loaded by path, not imported, so they ship as data.
+"mcp_scraper.appdb" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["mcp_scraper"]
+branch = true
+# Thin argparse/uvicorn launchers, exercised by the CI smoke test instead.
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+skip_empty = true
+# Global floor at the measured level (62 % on 2026-12-08) so it can only rise.
+# The web packages carry a stricter floor, enforced separately in CI:
+#   coverage report --include='mcp_scraper/api/*,mcp_scraper/tools/*' --fail-under=90
+fail_under = 60
+
+[tool.mypy]
+# Strict on the new web packages only: annotating the whole legacy codebase
+# in one pass would be churn with no bug found. Widen package by package.
+python_version = "3.11"
+ignore_missing_imports = true
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = ["mcp_scraper.api.*", "mcp_scraper.tools.*", "mcp_scraper.appdb.*", "mcp_scraper.assistant.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+warn_return_any = true
+no_implicit_optional = true
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv", "frontend"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".venv", "artifacts", ".cache"]
+
+[tool.ruff.lint]
+# Deliberately a bug-catcher, not a formatter. A cosmetic ruleset would have
+# rewritten ~330 `Optional[X]` annotations on day one and buried every real
+# finding under the churn; run `ruff check --select UP --fix` by hand if you
+# ever want that pass.
+select = [
+    "E",    # pycodestyle
+    "F",    # pyflakes — undefined names, unused imports
+    "W",    # pycodestyle warnings
+    "I",    # isort
+    "B",    # bugbear — mutable defaults, `except` without `from`, zip strict
+    "C4",   # comprehensions
+    "UP035", "UP037",  # deprecated imports / quoted annotations
+]
+ignore = [
+    "E501",  # line length: prose-heavy docstrings are deliberate here
+    "E701",  # `if x: return` and paired append() calls — house style
+    "E702",
+    "E741",  # `l` for a Listing, `I` for INSEE — unambiguous in context
+    "B008",  # function call in default arg — FastMCP tool signatures use it
+]
+
+[tool.ruff.lint.isort]
+# Without this, isort splits `from .filters import (a as x, b as y, ...)` into
+# one statement per alias — 20 blocks where the codebase had a single one.
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+# `.env` must load before `from mcp.server.fastmcp import ...` reads it.
+"mcp_scraper/server.py" = ["E402"]
+# Adapters register themselves as an import side effect.
+"mcp_scraper/adapters/__init__.py" = ["F401"]
+
+# Nightly mutation testing (nightly.yml): the loan maths, where a flipped sign
+# or an off-by-one would still look plausible to the person reading the result.
+[tool.mutmut]
+source_paths = ["mcp_scraper/"]
+only_mutate = ["mcp_scraper/tools/borrowing.py"]
+pytest_add_cli_args_test_selection = ["tests/test_borrowing.py"]

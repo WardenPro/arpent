@@ -1,0 +1,243 @@
+"""`/api/v1/me` — the signed-in user and their own data.
+
+Every query filters on the session's user id, never on an id from the
+request (threat T4): there is no route that takes a user id, so there is no
+other user's row to ask for.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Any
+from urllib.parse import parse_qsl
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from pydantic import ValidationError
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from ...appdb import accounts, quota
+from ...appdb.db import get_db
+from ...appdb.models import Favorite, RecentView, SavedSearch, User, now
+from ...tools.cache_search import CacheQuery
+from .. import ratelimit
+from ..auth import client_ip, current_user
+from ..schemas import (
+    LISTING_ID,
+    ApiError,
+    Me,
+    MonthOut,
+    PasswordIn,
+    SavedListing,
+    SavedSearchIn,
+    SavedSearchOut,
+    SearchAlertsIn,
+    SessionOut,
+)
+
+router = APIRouter(prefix="/api/v1/me", tags=["me"], responses={401: {"model": ApiError}})
+
+DB = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(current_user)]
+ListingId = Annotated[str, Path(max_length=64, pattern=LISTING_ID)]
+SearchId = Annotated[str, Path(max_length=32, pattern=r"^[a-f0-9]+$")]
+SessionId = Annotated[str, Path(max_length=32, pattern=r"^[a-f0-9]{32}$")]
+
+MAX_FAVORITES = 500
+MAX_SEARCHES = 100
+KEEP_RECENT = 50
+SHOW_RECENT = 20
+# Explorer URL keys that are display state, not filters.
+VIEW_KEYS = {"vue"}
+
+
+@router.get("", response_model=Me)
+def me(request: Request, user: CurrentUser) -> Any:
+    return Me(id=user.id, email=user.email, name=user.name, is_admin=user.is_admin,
+              csrf_token=request.state.session.csrf_token)
+
+
+def month_out(db: Session, user: User) -> MonthOut:
+    m = quota.month(db, user)
+    return MonthOut(spent_usd=round(m.spent_usd, 4), tokens=m.tokens, limit_usd=m.limit_usd,
+                    limit_tokens=m.limit_tokens, percent=m.percent, resets_at=m.resets_at)
+
+
+@router.get("/month", response_model=MonthOut)
+def month(user: CurrentUser, db: DB) -> Any:
+    """« Votre mois » : the assistant's cost so far this month against the quota."""
+    return month_out(db, user)
+
+
+def _snapshots(rows: list[Any]) -> list[SavedListing]:
+    out = []
+    for row in rows:
+        try:
+            out.append(SavedListing.model_validate_json(row.snapshot))
+        except ValidationError:
+            continue  # written by an older version with other fields
+    return out
+
+
+@router.get("/favorites", response_model=list[SavedListing])
+def favorites(user: CurrentUser, db: DB) -> Any:
+    rows = db.scalars(select(Favorite).where(Favorite.user_id == user.id)
+                      .order_by(Favorite.created_at.desc())).all()
+    return _snapshots(list(rows))
+
+
+@router.put("/favorites/{listing_id}", status_code=204, responses={400: {"model": ApiError}, 409: {"model": ApiError}})
+def add_favorite(listing_id: ListingId, body: SavedListing, user: CurrentUser, db: DB) -> None:
+    if body.id != listing_id:
+        raise HTTPException(status_code=400, detail="identifiant incohérent")
+    found = db.get(Favorite, (user.id, listing_id))
+    if found:
+        found.snapshot = body.model_dump_json()
+    else:
+        count = db.scalar(select(func.count()).select_from(Favorite).where(Favorite.user_id == user.id))
+        if (count or 0) >= MAX_FAVORITES:
+            raise HTTPException(status_code=409, detail=f"au plus {MAX_FAVORITES} favoris")
+        db.add(Favorite(user_id=user.id, listing_id=listing_id, snapshot=body.model_dump_json()))
+    db.commit()
+
+
+@router.delete("/favorites/{listing_id}", status_code=204)
+def remove_favorite(listing_id: ListingId, user: CurrentUser, db: DB) -> None:
+    db.execute(delete(Favorite).where(Favorite.user_id == user.id, Favorite.listing_id == listing_id))
+    db.commit()
+
+
+@router.get("/recent", response_model=list[SavedListing])
+def recent(user: CurrentUser, db: DB) -> Any:
+    rows = db.scalars(select(RecentView).where(RecentView.user_id == user.id)
+                      .order_by(RecentView.viewed_at.desc()).limit(SHOW_RECENT)).all()
+    return _snapshots(list(rows))
+
+
+@router.put("/recent/{listing_id}", status_code=204, responses={400: {"model": ApiError}})
+def record_view(listing_id: ListingId, body: SavedListing, user: CurrentUser, db: DB) -> None:
+    if body.id != listing_id:
+        raise HTTPException(status_code=400, detail="identifiant incohérent")
+    found = db.get(RecentView, (user.id, listing_id))
+    if found:
+        found.snapshot, found.viewed_at = body.model_dump_json(), now()
+    else:
+        db.add(RecentView(user_id=user.id, listing_id=listing_id, snapshot=body.model_dump_json()))
+    db.flush()
+    # Keep the newest KEEP_RECENT: the table is a history, not an archive.
+    stale = select(RecentView.listing_id).where(RecentView.user_id == user.id) \
+        .order_by(RecentView.viewed_at.desc()).offset(KEEP_RECENT)
+    db.execute(delete(RecentView).where(RecentView.user_id == user.id,
+                                        RecentView.listing_id.in_(stale.scalar_subquery())))
+    db.commit()
+
+
+@router.delete("/recent", status_code=204)
+def clear_recent(user: CurrentUser, db: DB) -> None:
+    db.execute(delete(RecentView).where(RecentView.user_id == user.id))
+    db.commit()
+
+
+def validate_query(query: str) -> str:
+    """The saved query must be one the explorer (and the alert worker) can run."""
+    pairs = parse_qsl(query, keep_blank_values=False, strict_parsing=False)
+    filters = {k: v for k, v in pairs if k not in VIEW_KEYS}
+    unknown = set(filters) - set(CacheQuery.model_fields)
+    if unknown or len(pairs) != len({k for k, _ in pairs}):
+        raise HTTPException(status_code=400, detail="paramètres de recherche inconnus ou répétés")
+    try:
+        CacheQuery.model_validate(filters)
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail="filtres invalides") from e
+    return query
+
+
+def search_out(r: SavedSearch) -> SavedSearchOut:
+    return SavedSearchOut(id=r.id, name=r.name, query=r.query, created_at=r.created_at,
+                          alert_new=r.alert_new, alert_price_drop=r.alert_price_drop,
+                          alert_email=r.alert_email)
+
+
+@router.get("/searches", response_model=list[SavedSearchOut])
+def searches(user: CurrentUser, db: DB) -> Any:
+    rows = db.scalars(select(SavedSearch).where(SavedSearch.user_id == user.id)
+                      .order_by(SavedSearch.created_at.desc())).all()
+    return [search_out(r) for r in rows]
+
+
+@router.post("/searches", response_model=SavedSearchOut, status_code=201,
+             responses={400: {"model": ApiError}, 409: {"model": ApiError}})
+def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
+    query = validate_query(body.query)
+    count = db.scalar(select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user.id))
+    if (count or 0) >= MAX_SEARCHES:
+        raise HTTPException(status_code=409, detail=f"au plus {MAX_SEARCHES} recherches")
+    row = SavedSearch(user_id=user.id, name=body.name.strip(), query=query)
+    db.add(row)
+    db.commit()
+    return search_out(row)
+
+
+# 400 = a body that is not JSON at all, refused before validation.
+@router.patch("/searches/{search_id}", response_model=SavedSearchOut,
+              responses={400: {"model": ApiError}, 404: {"model": ApiError}})
+def set_alerts(search_id: SearchId, body: SearchAlertsIn, user: CurrentUser, db: DB) -> Any:
+    """Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix, e-mail)."""
+    row = db.scalar(select(SavedSearch).where(SavedSearch.user_id == user.id,
+                                              SavedSearch.id == search_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="recherche introuvable")
+    was_on = row.alert_new or row.alert_price_drop
+    for field in ("alert_new", "alert_price_drop", "alert_email"):
+        if (value := getattr(body, field)) is not None:
+            setattr(row, field, value)
+    if not was_on and (row.alert_new or row.alert_price_drop):
+        # Alerts start from now: switching them on must not flood the page
+        # with every ad the search ever matched.
+        row.checked_at = now()
+    db.commit()
+    return search_out(row)
+
+
+@router.delete("/searches/{search_id}", status_code=204)
+def delete_search(search_id: SearchId, user: CurrentUser, db: DB) -> None:
+    db.execute(delete(SavedSearch).where(SavedSearch.user_id == user.id, SavedSearch.id == search_id))
+    db.commit()
+
+
+
+
+@router.post("/password", status_code=204, responses={
+    400: {"model": ApiError}, 403: {"model": ApiError}, 429: {"model": ApiError}})
+def change_password(body: PasswordIn, request: Request, user: CurrentUser, db: DB) -> None:
+    # The current password is a second factor for this one route: a session
+    # left open must not be enough to lock its owner out. Guessed at the
+    # same pace as a login.
+    keys = (f"ip:{client_ip(request)}", f"email:{user.email}")
+    if ratelimit.LOGIN.blocked(*keys):
+        raise HTTPException(status_code=429, detail="trop de tentatives, réessayez dans quelques minutes")
+    try:
+        accounts.change_password(db, user, body.current_password, body.new_password, request.state.session)
+    except accounts.AccountError as e:
+        db.rollback()
+        if e.status == 403:
+            ratelimit.LOGIN.hit(*keys)
+            accounts.audit(db, "password_change_failed", user_id=user.id, ip=client_ip(request))
+            db.commit()
+        raise HTTPException(status_code=e.status, detail=str(e)) from e
+    accounts.audit(db, "password_changed", user_id=user.id, ip=client_ip(request))
+    db.commit()
+
+
+@router.get("/sessions", response_model=list[SessionOut])
+def sessions(request: Request, user: CurrentUser, db: DB) -> Any:
+    mine = request.state.session
+    return [SessionOut(id=accounts.public_id(s), created_at=s.created_at, last_seen_at=s.last_seen_at,
+                       user_agent=s.user_agent, current=mine is not None and s.id == mine.id)
+            for s in accounts.own_sessions(db, user)]
+
+
+@router.delete("/sessions/{session_id}", status_code=204, responses={404: {"model": ApiError}})
+def revoke_session(session_id: SessionId, request: Request, user: CurrentUser, db: DB) -> None:
+    if not accounts.revoke_session(db, user, session_id):
+        raise HTTPException(status_code=404, detail="session introuvable")
+    accounts.audit(db, "session_revoked", user_id=user.id, ip=client_ip(request))
+    db.commit()

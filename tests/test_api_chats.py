@@ -1,0 +1,173 @@
+"""/api/v1/chats and /api/v1/assistant/models: SSE answers from the scripted
+model, the real MCP server in memory, persistence, isolation between users."""
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+from mcp.shared.memory import create_connected_server_and_client_session
+from sqlalchemy import select
+
+from mcp_scraper import server
+from mcp_scraper.api import main, ratelimit
+from mcp_scraper.appdb import accounts, db
+from mcp_scraper.appdb.models import ChatMessage, ToolCallLog, Usage
+from mcp_scraper.assistant import config, mcp_bridge, service
+from mcp_scraper.assistant.providers.fake import FakeProvider
+
+PASSWORD = "correct horse battery"
+PROVIDERS = """
+providers:
+  local: {type: fake, models: {rapide: {label: Rapide, cost_in: 1, cost_out: 2}}}
+"""
+SCRIPT = [
+    {"text": "Je calcule.", "tool_calls": [{"name": "borrowing_capacity",
+                                            "arguments": {"income_monthly": 3000, "rate_pct": 3}}]},
+    {"tool_calls": [{"name": "present_listings",
+                     "arguments": {"title": "Annonces à Nancy", "listing_ids": ["a1"]}}]},
+    {"text": "Votre budget est calculé."},
+]
+
+
+@asynccontextmanager
+async def memory_tools(policy):
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        yield mcp_bridge.ToolBox(session, policy)
+
+
+def app_with(script, tools=memory_tools):
+    app = main.create_app()
+    fake = FakeProvider(script)
+    app.state.assistant = service.Assistant(
+        config=config.parse(PROVIDERS), provider_for=lambda spec, model: fake,
+        tools=tools, exists=lambda ids: {i for i in ids if i == "a1"})
+    return app, fake
+
+
+def login(app, email, admin=False):
+    with db.session() as s:
+        accounts.create_user(s, email, "X", PASSWORD, is_admin=admin)
+        s.commit()
+    c = TestClient(app, base_url="https://testserver")
+    r = c.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+    c.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    return c
+
+
+def events(resp):
+    out = []
+    for chunk in resp.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in chunk.split("\n"))
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+def test_models_hide_everything_but_labels():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    body = c.get("/api/v1/assistant/models").json()
+    assert body == {"models": [{"id": "local/rapide", "label": "Rapide", "provider": "local",
+                                "tools": True, "default": True}], "problems": []}
+
+
+def test_a_conversation_streams_and_is_stored():
+    app, fake = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Mon budget avec 3000 net ?"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    evs = events(r)
+    types = [t for t, _ in evs]
+    assert types[0] == "token" and types[-1] == "done"
+    assert [d["name"] for t, d in evs if t == "tool_end"] == ["borrowing_capacity", "present_listings"]
+    assert next(d for t, d in evs if t == "ui_block")["listing_ids"] == ["a1"]
+
+    detail = c.get(f"/api/v1/chats/{chat['id']}").json()
+    assert detail["chat"]["title"] == "Mon budget avec 3000 net ?"
+    assert detail["chat"]["model"] == "local/rapide"
+    msgs = detail["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "assistant"]
+    final = msgs[-1]
+    assert final["content"] == "Votre budget est calculé."
+    assert [t["name"] for t in final["tools"]] == ["borrowing_capacity", "present_listings"]
+    assert final["blocks"][0]["title"] == "Annonces à Nancy"
+    with db.session() as s:
+        assert s.scalar(select(ToolCallLog.name).order_by(ToolCallLog.id)) == "borrowing_capacity"
+        usage = s.scalars(select(Usage)).all()
+        assert len(usage) == 3 and all(u.model == "local/rapide" for u in usage)
+        assert usage[0].cost_usd == pytest.approx((usage[0].input_tokens + 2 * usage[0].output_tokens) / 1e6)
+        roles = [m.role for m in s.scalars(select(ChatMessage).order_by(ChatMessage.id))]
+    assert roles == ["user", "assistant", "tool", "assistant", "tool", "assistant"]
+
+    # A second message replays the history to the model.
+    fake.script, fake.turn = [{"text": "Oui."}], 0
+    c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Et à Metz ?"})
+    seen = fake.seen[-1]
+    assert seen[0].role == "system" and [m.role for m in seen[1:]][-2:] == ["assistant", "user"]
+    assert len(c.get("/api/v1/chats").json()) == 1
+
+
+def test_mcp_down_still_answers():
+    @asynccontextmanager
+    async def no_tools(policy):
+        yield None
+
+    app, _ = app_with([{"tool_calls": [{"name": "search_cache", "arguments": {}}]},
+                       {"text": "Recherche indisponible."}], tools=no_tools)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={"title": "Test"}).json()
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"}))
+    assert not next(d for t, d in evs if t == "tool_end")["ok"]
+    assert evs[-1][0] == "done"
+
+
+def test_provider_errors_are_streamed():
+    app, _ = app_with([{"error": "le fournisseur a répondu 401 : invalid key"}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"}))
+    assert evs == [("error", {"message": "le fournisseur a répondu 401 : invalid key"})]
+
+
+def test_users_only_see_their_own_chats():
+    app, _ = app_with(SCRIPT)
+    alice, bob = login(app, "a@x.fr"), login(app, "b@x.fr")
+    chat = alice.post("/api/v1/chats", json={"title": "Secret"}).json()
+    for method, extra in (("get", {}), ("patch", {"json": {"title": "x"}}), ("delete", {}),
+                          ("post", {"json": {"text": "x"}})):
+        path = f"/api/v1/chats/{chat['id']}" + ("/messages" if method == "post" else "")
+        assert getattr(bob, method)(path, **extra).status_code == 404
+    assert bob.get("/api/v1/chats").json() == []
+    assert alice.patch(f"/api/v1/chats/{chat['id']}", json={"title": "Renommé"}).json()["title"] == "Renommé"
+    assert alice.delete(f"/api/v1/chats/{chat['id']}").status_code == 204
+    assert alice.get(f"/api/v1/chats/{chat['id']}").status_code == 404
+
+
+def test_validation_throttle_and_unknown_model(monkeypatch):
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()["id"]
+    url = f"/api/v1/chats/{chat}/messages"
+    assert c.post(url, json={"text": ""}).status_code == 422
+    assert c.post(url, json={"text": "x" * 4001}).status_code == 422
+    assert c.post(url, json={"text": "x", "model": "other/model"}).status_code == 400
+    assert c.get("/api/v1/chats/not-a-chat-id").status_code == 422
+    monkeypatch.setattr(ratelimit.CHAT, "limit", 2)
+    assert c.post(url, json={"text": "1"}).status_code == 200
+    assert c.post(url, json={"text": "2"}).status_code == 429
+    # The CSRF header is required, like every write.
+    del c.headers["X-CSRF-Token"]
+    assert c.post("/api/v1/chats", json={}).status_code == 403
+
+
+def test_problems_are_for_admins_and_no_config_means_no_model(monkeypatch, tmp_path):
+    monkeypatch.setenv("LBC_PROVIDERS", str(tmp_path / "none.yaml"))
+    app = main.create_app()
+    admin = login(app, "boss@x.fr", admin=True)
+    member = login(app, "m@x.fr")
+    assert "assistant désactivé" in admin.get("/api/v1/assistant/models").json()["problems"][0]
+    assert member.get("/api/v1/assistant/models").json() == {"models": [], "problems": []}
+    chat = member.post("/api/v1/chats", json={}).json()["id"]
+    assert member.post(f"/api/v1/chats/{chat}/messages", json={"text": "x"}).status_code == 400

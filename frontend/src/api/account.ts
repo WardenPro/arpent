@@ -1,0 +1,273 @@
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import {
+  api,
+  ApiError,
+  done,
+  setCsrfToken,
+  unwrap,
+  type ListingCard,
+  type Me,
+  type SavedListing,
+  type SavedSearch,
+} from './client'
+
+const ME = ['me'] as const
+const FAVORITES = ['me', 'favorites'] as const
+const RECENT = ['me', 'recent'] as const
+const SEARCHES = ['me', 'searches'] as const
+
+/** The signed-in user, `null` when signed out (a 401 is an answer, not an error). */
+export function useMe() {
+  return useQuery({
+    queryKey: ME,
+    queryFn: async (): Promise<Me | null> => {
+      try {
+        const me = await unwrap(api.GET('/api/v1/me'))
+        setCsrfToken(me.csrf_token)
+        return me
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null
+        throw e
+      }
+    },
+    staleTime: Infinity,
+  })
+}
+
+/**
+ * Forget every cached answer but the `me` query itself: its observer (the
+ * auth gate) must keep watching the same query, which `clear()` would remove
+ * from under it — the page would then never notice the login.
+ */
+function forgetUserData(client: QueryClient) {
+  client.removeQueries({ predicate: (q) => !(q.queryKey.length === 1 && q.queryKey[0] === 'me') })
+}
+
+/** After a login or a registration: this user, and nothing cached from before. */
+function signedIn(client: QueryClient, me: Me) {
+  setCsrfToken(me.csrf_token)
+  forgetUserData(client)
+  client.setQueryData(ME, me)
+}
+
+export function useLogin() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { email: string; password: string }) =>
+      unwrap(api.POST('/api/v1/auth/login', { body })),
+    onSuccess: (me) => signedIn(client, me),
+  })
+}
+
+export function useRegister() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { token: string; email: string; name: string; password: string }) =>
+      unwrap(api.POST('/api/v1/auth/register', { body })),
+    onSuccess: (me) => signedIn(client, me),
+  })
+}
+
+export function useLogout() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      await api.POST('/api/v1/auth/logout')
+    },
+    onSettled: () => {
+      setCsrfToken('')
+      forgetUserData(client)
+      client.setQueryData(ME, null)
+    },
+  })
+}
+
+export function useInvite(token: string) {
+  return useQuery({
+    queryKey: ['invite', token],
+    queryFn: () => unwrap(api.GET('/api/v1/auth/invite/{token}', { params: { path: { token } } })),
+    retry: false,
+  })
+}
+
+export function useCreateInvite() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (email: string | null) =>
+      unwrap(api.POST('/api/v1/admin/invites', { body: { email, days: 7 } })),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['admin', 'invites'] }),
+  })
+}
+
+/** `/reinitialiser/:token` — whose password the link resets. */
+export function useReset(token: string) {
+  return useQuery({
+    queryKey: ['reset', token],
+    queryFn: () => unwrap(api.GET('/api/v1/auth/reset/{token}', { params: { path: { token } } })),
+    retry: false,
+  })
+}
+
+/** Sets the new password and signs in with it (every other session ended). */
+export function useApplyReset() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { token: string; password: string }) =>
+      unwrap(api.POST('/api/v1/auth/reset', { body })),
+    onSuccess: (me) => signedIn(client, me),
+  })
+}
+
+export function useChangePassword() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: { current_password: string; new_password: string }) => {
+      await done(api.POST('/api/v1/me/password', { body }))
+    },
+    // The other sessions are gone: the list must say so.
+    onSuccess: () => void client.invalidateQueries({ queryKey: SESSIONS }),
+  })
+}
+
+const SESSIONS = ['me', 'sessions'] as const
+
+export function useSessions() {
+  return useQuery({ queryKey: SESSIONS, queryFn: () => unwrap(api.GET('/api/v1/me/sessions')) })
+}
+
+export function useRevokeSession() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await done(
+        api.DELETE('/api/v1/me/sessions/{session_id}', { params: { path: { session_id: id } } }),
+      )
+    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: SESSIONS }),
+  })
+}
+
+/** « Votre mois » : refreshed after each answer (see useChatStream). */
+export function useMonth() {
+  return useQuery({
+    queryKey: ['me', 'month'],
+    queryFn: () => unwrap(api.GET('/api/v1/me/month')),
+  })
+}
+
+export function snapshot(card: ListingCard): SavedListing {
+  const image = card.images.find((u) => u.startsWith('https://')) ?? null
+  return {
+    id: card.id,
+    title: card.title?.slice(0, 200) ?? null,
+    price: card.price ?? null,
+    kind:
+      card.kind === 'for_sale' || card.kind === 'for_rent' || card.kind === 'car'
+        ? card.kind
+        : null,
+    image,
+    city: card.city?.slice(0, 100) ?? null,
+  }
+}
+
+export function useFavorites() {
+  return useQuery({
+    queryKey: FAVORITES,
+    queryFn: () => unwrap(api.GET('/api/v1/me/favorites')),
+  })
+}
+
+/** Heart on/off, drawn at once and rolled back if the server refuses. */
+export function useToggleFavorite() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ card, on }: { card: ListingCard; on: boolean }) => {
+      const path = { params: { path: { listing_id: card.id } } }
+      const res = on
+        ? await api.PUT('/api/v1/me/favorites/{listing_id}', { ...path, body: snapshot(card) })
+        : await api.DELETE('/api/v1/me/favorites/{listing_id}', path)
+      if (!res.response.ok) throw new ApiError(res.response.status, 'favori refusé')
+    },
+    onMutate: async ({ card, on }) => {
+      await client.cancelQueries({ queryKey: FAVORITES })
+      const before = client.getQueryData<SavedListing[]>(FAVORITES)
+      const rest = (before ?? []).filter((f) => f.id !== card.id)
+      client.setQueryData(FAVORITES, on ? [snapshot(card), ...rest] : rest)
+      return { before }
+    },
+    onError: (_e, _v, ctx) => client.setQueryData(FAVORITES, ctx?.before),
+    onSettled: () => client.invalidateQueries({ queryKey: FAVORITES }),
+  })
+}
+
+export function useRecent() {
+  return useQuery({ queryKey: RECENT, queryFn: () => unwrap(api.GET('/api/v1/me/recent')) })
+}
+
+export function useRecordView() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (card: ListingCard) =>
+      api.PUT('/api/v1/me/recent/{listing_id}', {
+        params: { path: { listing_id: card.id } },
+        body: snapshot(card),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: RECENT }),
+  })
+}
+
+export function useClearRecent() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.DELETE('/api/v1/me/recent'),
+    onSuccess: () => client.setQueryData(RECENT, []),
+  })
+}
+
+export function useSearches() {
+  return useQuery({ queryKey: SEARCHES, queryFn: () => unwrap(api.GET('/api/v1/me/searches')) })
+}
+
+export function useSaveSearch() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name: string; query: string }) =>
+      unwrap(api.POST('/api/v1/me/searches', { body })),
+    onSuccess: (saved) =>
+      client.setQueryData<SavedSearch[]>(SEARCHES, (list) => [saved, ...(list ?? [])]),
+  })
+}
+
+export function useDeleteSearch() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.DELETE('/api/v1/me/searches/{search_id}', { params: { path: { search_id: id } } }),
+    onSuccess: (_r, id) =>
+      client.setQueryData<SavedSearch[]>(SEARCHES, (list) =>
+        (list ?? []).filter((s) => s.id !== id),
+      ),
+  })
+}
+
+export type AlertSwitches = Partial<
+  Pick<SavedSearch, 'alert_new' | 'alert_price_drop' | 'alert_email'>
+>
+
+/** Turns a saved search's alerts on or off (the worker reads them, lot 9). */
+export function useSetAlerts() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: AlertSwitches }) =>
+      unwrap(
+        api.PATCH('/api/v1/me/searches/{search_id}', {
+          params: { path: { search_id: id } },
+          body,
+        }),
+      ),
+    onSuccess: (saved) =>
+      client.setQueryData<SavedSearch[]>(SEARCHES, (list) =>
+        (list ?? []).map((s) => (s.id === saved.id ? saved : s)),
+      ),
+  })
+}
