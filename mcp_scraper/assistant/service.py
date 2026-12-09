@@ -173,7 +173,15 @@ class Recorder:
                 cache_read_tokens=int(d.get("cache_read", 0)),
                 cache_write_tokens=int(d.get("cache_write", 0)),
                 agent_id=self.specialists.get(slug) if slug else self.chat.agent_id,
-                cost_usd=usage_cost(self.model, d)))
+                cost_usd=billed(self.model, d)))
+
+
+def billed(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
+    """What a model call cost: the provider's own bill when it sent one, else the
+    prices of the file. The provider's figure is the one that counts."""
+    if d.get("cost_usd") is not None:
+        return float(d["cost_usd"])
+    return usage_cost(model, d)
 
 
 def usage_cost(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
