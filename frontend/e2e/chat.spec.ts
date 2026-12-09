@@ -17,7 +17,11 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await expect(page.getByText('2 appels d’outil')).toBeVisible()
   const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
   await expect(card.getByRole('article')).toHaveCount(1)
-  await expect(card.getByText('Les suivantes')).toBeVisible()
+  // A stacked deck, the best ad on top: the arrow brings the next one forward.
+  await expect(card.getByText('Le meilleur choix')).toBeVisible()
+  await card.getByRole('button', { name: 'Annonce suivante' }).click()
+  await expect(card.getByText('Annonce 2 sur 3')).toBeAttached()
+  await expect(card.getByRole('article')).toHaveCount(1)
   await expect(card.getByRole('link', { name: 'Voir les 6 annonces' })).toHaveAttribute(
     'href',
     /city=La\+Ciotat/,

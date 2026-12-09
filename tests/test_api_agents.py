@@ -289,3 +289,31 @@ def test_the_general_agent_may_consult_a_second_round_not_a_third():
     assert "déjà 2 consultations" in ends[2]["preview"]
     roles = {m[0].content.split("# Ton rôle : ")[1].split("\n")[0] for m in fake.seen}
     assert "L'Analyste de zone" not in roles  # the third round ran nobody
+
+
+def test_the_ads_a_specialist_presented_reach_the_general_agents_card():
+    script = {
+        "default": [{"text": "hors rôle"}],
+        "roles": {
+            "L'Agent général": [
+                {"tool_calls": [{"name": "consult_agents", "arguments": {"consultations": [
+                    {"agent": "chasseur-affaires", "question": "Une affaire à Nancy ?"}]}}]},
+                {"text": "Synthèse : une affaire."},  # and no present_listings
+            ],
+            "Le Chasseur d'affaires": [
+                {"tool_calls": [{"name": "present_listings", "arguments": {
+                    "title": "Affaires", "listing_ids": ["a1"]}}]},
+                {"text": "a1, décote de 20 %."},
+            ],
+        },
+    }
+    app, fake = app_with(script)
+    c = login(app, "a@x.fr")
+    chat = _general_chat(c)
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Nancy ?"}))
+    result = json.loads(next(m for m in fake.seen[-1] if m.role == "tool").content)
+    assert result["answers"][0]["presented"] == ["a1"]
+    # The specialist's own card stays inside the consultation; the general agent's goes out.
+    blocks = [d for t, d in evs if t == "ui_block"]
+    assert [b["listing_ids"] for b in blocks] == [["a1"]]
+    assert [t for t, _ in evs][-2:] == ["ui_block", "done"]

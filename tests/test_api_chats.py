@@ -173,3 +173,38 @@ def test_problems_are_for_admins_and_no_config_means_no_model(monkeypatch, tmp_p
         "models": [], "council_default": None, "problems": []}
     chat = member.post("/api/v1/chats", json={}).json()["id"]
     assert member.post(f"/api/v1/chats/{chat}/messages", json={"text": "x"}).status_code == 400
+
+
+def test_an_ad_given_as_a_link_is_shown_as_a_card():
+    """The model forgot present_listings and wrote links: the card goes out all the same,
+    for the ads the cache knows (`a1`), in the order the answer names them."""
+    linked = [{"text": "Voir [l'immeuble](https://www.leboncoin.fr/ad/ventes_immobilieres/a1) "
+                       "et [l'autre](https://www.leboncoin.fr/ad/ventes_immobilieres/9999999999)."}]
+    app, _ = app_with(linked)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Un immeuble ?"}))
+    assert [t for t, _ in evs][-2:] == ["ui_block", "done"]
+    block = evs[-2][1]
+    assert block["type"] == "listings" and block["listing_ids"] == ["a1"]
+    final = c.get(f"/api/v1/chats/{chat['id']}").json()["messages"][-1]
+    assert final["blocks"] == [block]
+
+
+def test_no_second_card_when_the_model_showed_one():
+    shown = [{"tool_calls": [{"name": "present_listings", "arguments": {
+                 "title": "Annonces", "listing_ids": ["a1"]}}]},
+             {"text": "La [meilleure](/annonces/a1)."}]
+    app, _ = app_with(shown)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "?"}))
+    assert [d["title"] for t, d in evs if t == "ui_block"] == ["Annonces"]
+
+
+def test_a_link_to_an_unknown_ad_makes_no_card():
+    app, _ = app_with([{"text": "Voir https://www.leboncoin.fr/ad/ventes_immobilieres/123456789"}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "?"}))
+    assert "ui_block" not in [t for t, _ in evs]

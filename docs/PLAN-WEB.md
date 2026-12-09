@@ -1080,8 +1080,11 @@ Police Inter.
     système le précise. C'est la défense contre l'injection de prompt via les descriptions.
 - **Outils d'interface** (rendus par le front, non envoyés au MCP) :
   - `present_listings(title, subtitle, listing_ids, filters, total)` affiche la carte
-    « Annonces à Paris — La plus proche de votre demande » : grande annonce, « Les suivantes »,
-    « Voir les N annonces », « Ouvrir à droite ».
+    « Annonces à Paris — La plus proche de votre demande » : un paquet de cartes empilées, la
+    meilleure dessus (décote, puis adéquation : l'ordre du modèle), les suivantes par flèches,
+    ← →, glissé ou défilement horizontal ; « Voir les N annonces », « Ouvrir à droite ».
+    Un modèle qui cite des annonces par lien sans l'appeler reçoit la carte quand même
+    (`ui_tools.auto_block`, en fin de tour), avec les annonces montrées par les spécialistes.
   - `present_budget(...)` affiche l'encart de budget.
   - Le backend vérifie que les `listing_ids` existent.
 - **Nouveaux outils MCP** :
