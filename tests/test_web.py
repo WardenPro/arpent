@@ -820,6 +820,26 @@ def test_zone_prices_on_land_picks_building_plots_over_fields(client):
     assert z["usable"]
 
 
+def test_zone_prices_land_keeps_building_plots_when_the_band_is_thin(client):
+    """1 500 m² lies outside the band of every plot in the fixture (520-905 m²).
+    The answer must still be the building plots, not the fields' 3 €/m²."""
+    z = market.zone_prices(LAT, LNG, property_type="land", radius_m=2_000, surface=1_500)
+    assert z["scope"] == "terrain à bâtir"
+    assert z["surface_filtered"] is False and z["surface_band"] is None
+    assert z["n_sales"] == z["n_sales_unbanded"] == 8
+    assert 100 < z["median"] < 140
+
+
+def test_zone_prices_land_bounds_building_plots_to_the_asked_surface(client):
+    """700 m² puts all eight plots and all ten fields in the band. The plot split
+    still decides, so the median is the plots' 120 €/m², not a mix with fields."""
+    z = market.zone_prices(LAT, LNG, property_type="land", radius_m=2_000, surface=700)
+    assert z["scope"] == "terrain à bâtir" and z["surface_filtered"] is True
+    assert z["surface_band"] == [420.0, 980.0]
+    assert z["median"] == pytest.approx(120.0)
+    assert z["n_sales"] == z["n_sales_unbanded"] == 8
+
+
 def test_zone_prices_far_from_any_sale_says_so(client):
     z = market.zone_prices(0.0, 0.0, property_type="apartment", radius_m=500)
     assert z["n_sales"] == 0 and not z["usable"]
