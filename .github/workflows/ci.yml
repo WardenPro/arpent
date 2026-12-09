@@ -293,6 +293,75 @@ jobs:
           path: frontend/playwright-report
           retention-days: 14
 
+  # Bombadil (antithesishq/bombadil) explores the signed-in demo site at
+  # random — clicks, typing, back and forward — and checks its default
+  # properties (no uncaught exception, no console error, no failed request…)
+  # on every state it reaches. Not a required check (yet): it runs a few
+  # minutes against the throwaway demo world, nothing leaves the runner. On a
+  # violation the trace is in the `bombadil-trace` artifact; replay it with
+  # `bombadil browser test <origin> --reproduce trace.json`.
+  bombadil:
+    name: Bombadil (exploration du site)
+    needs: test-front
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BOMBADIL_VERSION: v0.8.1
+      BOMBADIL_SHA256: 5a776ff47bf7408dda3878abd13b8e7757bdf05ec3a7249fcb95b9764181023f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install the API
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-dist
+          path: mcp_scraper/api/static
+      # Pinned release binary, checked against the digest GitHub publishes.
+      - name: Install Bombadil
+        run: |
+          curl -fsSL -o bombadil \
+            "https://github.com/antithesishq/bombadil/releases/download/$BOMBADIL_VERSION/bombadil-x86_64-linux"
+          echo "$BOMBADIL_SHA256  bombadil" | sha256sum -c -
+          chmod +x bombadil
+          ./bombadil --version
+      - name: Start the demo server and sign in
+        run: |
+          nohup python e2e/server.py --port 8010 > server.log 2>&1 &
+          for _ in $(seq 90); do curl -fs http://127.0.0.1:8010/healthz && break; sleep 1; done
+          curl -fsS -c jar -H 'Content-Type: application/json' \
+            -d '{"email":"demo@lbc.test","password":"demo password 2026"}' \
+            http://127.0.0.1:8010/api/v1/auth/login -o /dev/null
+          token=$(awk '$6 == "lbc_session" {print $7}' jar)
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "LBC_SESSION=$token" >> "$GITHUB_ENV"
+      # The runner's Chrome; --no-sandbox because the runner forbids the
+      # user namespaces Chrome's sandbox needs.
+      - name: Explore
+        run: |
+          mkdir -p bombadil-out
+          ./bombadil browser test --headless --no-sandbox \
+            --time-limit 4m --exit-on-violation \
+            --cookie "lbc_session=$LBC_SESSION" \
+            --output-path bombadil-out/trace.json \
+            http://127.0.0.1:8010/ 2>&1 | grep -v 'instrument' | tail -n 200
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: bombadil-trace
+          path: |
+            bombadil-out
+            server.log
+          retention-days: 14
+
   # Not a required check (yet): the image is what release.yml ships, and the
   # compose smoke is step 4 of the plan's per-lot verification.
   docker:
