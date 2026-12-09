@@ -255,10 +255,13 @@ Reste ouvert, et à mesurer avant d'aller plus loin :
 - [x] **Constructibilité : le texte, pas le zonage.** `non_constructible` lit
       l'annonce. Le PLU (phase 3 de la carte) le dirait vraiment.
       → Fait au point exact : zonage PLU/PLUi/POS, carte communale, RNU.
-- [ ] **API Carto jamais appelée en réel** : le réseau de développement la
-      bloque, client écrit sur le schéma documenté et testé sur réponses
-      simulées. Un appel réel sur le serveur confirmera les champs
-      (`contenance`, `typezone`, `typesect`, `is_rnu`).
+- [x] **API Carto appelée en réel** (09/12/2026, Paris, Brenthonne, Thonon,
+      Mende, Le Gault-Saint-Denis) : `contenance`, `typezone`, `is_rnu`
+      conformes. Deux corrections tirées de ces réponses : la table `typesect`
+      des cartes communales avait 02 et 03 inversés (03 = « non ouvert à la
+      construction », un champ en Beauce sortait constructible), et `datappro`
+      est vide en pratique — la date d'approbation est lue en repli à la fin de
+      `idurba`.
 
 ## 🔨 Chantier à part — les immeubles de rapport ne sont pas notables
 

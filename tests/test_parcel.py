@@ -165,8 +165,8 @@ async def test_a_plu_zone_keeps_its_label_and_approval_date(monkeypatch):
 
 @pytest.mark.parametrize("typesect, expected", [
     ("01", "constructible"),
-    ("02", "non constructible"),
-    ("03", "constructible"),
+    ("02", "constructible"),        # reserved for activities
+    ("03", "non constructible"),    # live answer: "Secteur non ouvert à la construction"
 ])
 async def test_a_carte_communale_sector_is_read_by_its_type(monkeypatch, typesect, expected):
     sector = {"libelle": "Bourg", "typesect": typesect, "datappro": "20200101"}
@@ -307,3 +307,31 @@ async def test_the_parcel_tool_is_served_with_its_point_warning():
     assert tool.inputSchema["required"] == ["lat", "lng"]
     # The description is what routes the model, so the warning has to travel with it.
     assert "exact" in tool.description and "listing" in tool.description
+
+
+async def test_a_field_under_a_carte_communale_is_not_constructible(monkeypatch):
+    """The live answer for a field in the Beauce (Le Gault-Saint-Denis, 28176),
+    verbatim: an inverted sector table once read it as constructible."""
+    sector = {"gid": 11747, "partition": "DU_28176", "libelle": "ZnC",
+              "libelong": "Secteur non ouvert à la construction, sauf exceptions "
+                          "prévue par la loi",
+              "typesect": "03", "datappro": None, "datvalid": None,
+              "idurba": "28176_CC_20080115"}
+    stub_apicarto(monkeypatch, answer_by_endpoint(secteur=[feat(sector)]))
+
+    out = await parcel.zoning_at(48.25, 1.5)
+
+    assert out["constructibility"] == "non constructible"
+    assert out["label_long"].startswith("Secteur non ouvert")
+    assert out["approved"] == "2008-01-15"      # from idurba, datappro is null
+
+
+async def test_the_approval_date_falls_back_on_the_document_id(monkeypatch):
+    """Live PLU answers carry datappro null; idurba ends with the date."""
+    zone = {"libelle": "UV", "libelong": "Zone urbaine verte", "typezone": "U",
+            "datappro": None, "datvalid": "20260616", "idurba": "75056_PLU_20260616"}
+    stub_apicarto(monkeypatch, answer_by_endpoint(zone=[feat(zone)]))
+
+    out = await parcel.zoning_at(48.8584, 2.2945)
+
+    assert out["approved"] == "2026-06-16"

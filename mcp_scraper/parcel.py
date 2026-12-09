@@ -46,15 +46,19 @@ _MUNICIPALITY = "/gpu/municipality"
 # exactly. ±15 % is the starting bar, to be tuned on real cases.
 SURFACE_TOLERANCE = 0.15
 
-# Carte communale sectors, keyed by the API's `typesect`.
+# Carte communale sectors, keyed by the API's `typesect` (CNIG standard for
+# cartes communales). Checked against a live answer: a field in the Beauce comes
+# back as typesect "03", libelong "Secteur non ouvert à la construction, sauf
+# exceptions prévue par la loi". "02" is the sector reserved for activities.
 _CC_SECTORS = {
-    "01": ("constructible", "Secteur constructible de la carte communale."),
-    "02": ("non constructible",
-           "Secteur non constructible de la carte communale : la construction y est, "
-           "en principe, interdite."),
-    "03": ("constructible",
-           "Secteur de carte communale constructible pour les activités : le logement "
-           "n'y est pas forcément admis, à vérifier."),
+    "01": ("constructible", "Secteur ouvert à la construction de la carte communale."),
+    "02": ("constructible",
+           "Secteur de carte communale réservé aux activités : le logement n'y est pas "
+           "admis en principe, à vérifier."),
+    "03": ("non constructible",
+           "Secteur non ouvert à la construction de la carte communale : la construction "
+           "y est interdite, sauf exceptions prévues par la loi (extension, réfection, "
+           "équipements collectifs, exploitation agricole)."),
 }
 
 
@@ -91,6 +95,20 @@ def _area_m2(raw: Any) -> Optional[int]:
     except (TypeError, ValueError, OverflowError):
         return None
     return value if value > 0 else None
+
+
+def _approval_date(props: dict) -> Optional[str]:
+    """When the planning document was approved, as an ISO date, or None.
+
+    `datappro` is the field meant for it, and in live answers it is mostly null.
+    The document id `idurba` ends with the same date by the CNIG convention
+    ("75056_PLU_20260616", "28176_CC_20080115"), so it is the fallback.
+    """
+    direct = _iso_date(props.get("datappro"))
+    if direct:
+        return direct
+    tail = str(props.get("idurba") or "").rsplit("_", 1)[-1]
+    return _iso_date(tail)
 
 
 def _iso_date(raw: Any) -> Optional[str]:
@@ -189,7 +207,7 @@ def _plu_reading(props: dict) -> dict:
     constructibility, explanation = _plu_constructibility(zone_type)
     return _zoning(
         document="PLU", zone=props.get("libelle"), zone_type=zone_type,
-        label_long=props.get("libelong"), approved=_iso_date(props.get("datappro")),
+        label_long=props.get("libelong"), approved=_approval_date(props),
         constructibility=constructibility, explanation=explanation,
     )
 
@@ -231,7 +249,7 @@ def _cc_reading(props: dict) -> dict:
     )
     return _zoning(
         document="CC", zone=props.get("libelle"), zone_type=sector,
-        label_long=None, approved=_iso_date(props.get("datappro")),
+        label_long=props.get("libelong"), approved=_approval_date(props),
         constructibility=constructibility, explanation=explanation,
     )
 
