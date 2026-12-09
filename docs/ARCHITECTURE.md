@@ -81,12 +81,15 @@ réelles nécessitent des accès et peuvent être facturées.
 
 Une seule image, `ghcr.io/wardenpro/lbc-mcp`, construite par
 `deploy/Dockerfile` (SPA compilée dans la roue, pas de Node en production) et
-publiée par `release.yml` à chaque tag `v*` : scan trivy avant tout push, SBOM
-et provenance attachés, puis staging et production via `deploy.yml`. Le nom
-d'image est écrit en minuscules : GHCR refuse `WardenPro`.
+publiée par `release.yml` à chaque fusion dont la CI de `main` passe (version
+patch suivante, taguée sur le commit testé) ou à chaque tag `v*` poussé à la
+main : scan trivy avant tout push, SBOM et provenance attachés, puis staging et
+production via `deploy.yml`. Une seule image pour l'API, le serveur MCP et le
+worker : même code, mêmes migrations, couches stockées une fois sur l'hôte. Le
+nom d'image est écrit en minuscules : GHCR refuse `WardenPro`.
 
 ```bash
-git tag v0.1.1 && git push origin v0.1.1   # publie :v0.1.1 et :latest
+git tag v0.2.0 && git push origin v0.2.0   # saut mineur ou majeur ; les patchs sont automatiques
 docker compose -f deploy/compose.yml up -d # tire l'image, ou la construit
 ```
 
