@@ -1,20 +1,27 @@
-"""`lbc-worker`: checks the saved searches' alerts every few minutes.
+"""`lbc-worker`: the saved searches' alerts, and the agents' background runs.
 
-    lbc-worker              # every LBC_WORKER_INTERVAL seconds (default 900)
-    lbc-worker --once       # one pass, then exit (cron, tests, debugging)
+    lbc-worker              # alerts every LBC_WORKER_INTERVAL seconds (default 900)
+    lbc-worker --once       # one pass of each, then exit (cron, tests, debugging)
+
+Agent runs (`assistant/runs.py`) are looked for every LBC_RUNS_POLL seconds
+(default 5) and answered LBC_RUNS_CONCURRENCY at a time (default 2, 0 turns
+them off): the worker then needs the assistant's settings, like the API —
+LBC_PROVIDERS, LBC_MCP_URL and LBC_MCP_TOKEN.
 
 With LBC_BACKUP_DIR set, it also takes the daily backup (mcp_scraper/backup.py)
 once the last one is LBC_BACKUP_HOURS old (24 by default): a container stack
 then needs no cron of its own.
 
-A plain loop rather than a scheduler library: there is one job, its period
-is fixed, and a pass that overruns simply delays the next one. A pass that
+A plain loop rather than a scheduler library: two jobs with fixed periods,
+and an alerts pass that overruns simply delays the next one (it runs in a
+thread, so the agent runs go on meanwhile). A pass that
 fails (database away, DuckDB locked) is logged and retried at the next tick;
 the watermarks make the retry pick up exactly where it stopped.
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import os
 import time
@@ -22,6 +29,7 @@ from pathlib import Path
 
 from .. import backup, logs
 from ..appdb import db as appdb
+from ..assistant import runs, service
 from . import alerts, mail
 
 log = logging.getLogger("lbc.worker")
@@ -51,6 +59,72 @@ def maybe_backup(now: float | None = None) -> bool:
     return True
 
 
+class Runs:
+    """The agent runs being answered, at most `limit` at a time."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.tasks: set[asyncio.Task[str]] = set()
+        self._assistant: service.Assistant | None = None
+
+    @property
+    def assistant(self) -> service.Assistant:
+        if self._assistant is None:  # read providers.yaml once, when first needed
+            self._assistant = service.Assistant()
+        return self._assistant
+
+    def start_due(self) -> int:
+        """Claim queued runs while there is room; returns how many started."""
+        if self.limit <= 0:
+            return 0
+        started = 0
+        with appdb.session() as db:
+            if swept := runs.sweep(db):
+                log.warning("runs: %d interrupted run(s) ended", swept)
+            while len(self.tasks) < self.limit and (run_id := runs.claim(db)):
+                task = asyncio.create_task(runs.execute(self.assistant, run_id))
+                self.tasks.add(task)
+                task.add_done_callback(self._done)
+                started += 1
+        return started
+
+    def _done(self, task: asyncio.Task[str]) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and task.exception() is None:
+            log.info("runs: one run %s", task.result())
+
+    async def drain(self) -> None:
+        """--once: every queued run, then return."""
+        while self.start_due() or self.tasks:
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+
+
+async def serve(args: argparse.Namespace) -> int:
+    pool = Runs(int(os.getenv("LBC_RUNS_CONCURRENCY", "2")))
+    poll = max(1.0, float(os.getenv("LBC_RUNS_POLL", "5")))
+    alerts_at = 0.0
+    while True:
+        if time.monotonic() >= alerts_at:
+            alerts_at = time.monotonic() + max(30.0, args.interval)
+            try:
+                await asyncio.to_thread(tick)
+            except Exception as e:  # noqa: BLE001 — the loop outlives any one pass
+                log.warning("alerts: pass failed: %s", type(e).__name__)
+                if args.once:
+                    return 1
+            await asyncio.to_thread(maybe_backup)
+        try:
+            if args.once:
+                await pool.drain()
+                return 0
+            pool.start_due()
+        except Exception as e:  # noqa: BLE001 — database away: retried at the next poll
+            log.warning("runs: pass failed: %s", type(e).__name__)
+            if args.once:
+                return 1
+        await asyncio.sleep(poll)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lbc-worker", description=__doc__.splitlines()[0])
     parser.add_argument("--once", action="store_true", help="une passe, puis quitter")
@@ -58,17 +132,7 @@ def main(argv: list[str] | None = None) -> int:
                         default=float(os.getenv("LBC_WORKER_INTERVAL", "900")))
     args = parser.parse_args(argv)
     logs.setup()
-    while True:
-        try:
-            tick()
-        except Exception as e:  # noqa: BLE001 — the loop outlives any one pass
-            log.warning("alerts: pass failed: %s", type(e).__name__)
-            if args.once:
-                return 1
-        maybe_backup()
-        if args.once:
-            return 0
-        time.sleep(max(30.0, args.interval))
+    return asyncio.run(serve(args))
 
 
 if __name__ == "__main__":

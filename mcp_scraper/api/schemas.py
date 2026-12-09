@@ -547,3 +547,23 @@ class DocumentPatch(BaseModel):
     memory: Optional[bool] = None
     category: Optional[DocumentCategory] = None
     note: Optional[str] = Field(None, max_length=200)
+
+
+# ------------------------------------------------------------ agent runs
+
+
+class RunIn(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    model: Optional[str] = Field(None, max_length=120)
+
+
+class RunOut(BaseModel):
+    id: str
+    agent_id: Optional[str] = None
+    chat_id: Optional[str] = None  # the conversation the answer is written in
+    question: str
+    status: str  # queued | running | done | error
+    error: Optional[str] = None
+    created_at: int
+    started_at: Optional[int] = None
+    finished_at: Optional[int] = None
