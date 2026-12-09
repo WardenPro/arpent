@@ -311,14 +311,24 @@ def _planned_bands(kind: str, totals) -> list[str]:
 
     sw = Sweeper(department="57", kind=kind, checkpoint=Path(tempfile.mkdtemp()) / "cp.json")
     seen: list[str] = []
-
-    async def fake_page(band, page):
-        seen.append(band.key)
-        return [], totals(band)
-
-    sw._page = fake_page
+    _stub_probes(sw, totals, seen)
     asyncio.run(sw.plan())
     return seen
+
+
+def _stub_probes(sw, totals, seen=None):
+    """Answer each page-1 probe the way a real one does: its ads, and the count.
+
+    A count with no ads is an unusable probe now, so the stub has to return
+    ads whenever the band is not empty. The ads themselves are never stored."""
+    async def fake_page(band, page, **_kw):
+        if seen is not None:
+            seen.append(band.key)
+        total = totals(band)
+        return [object()] * min(total, 40), total, "unlocker"
+
+    sw._page = fake_page
+    sw._store = lambda listings: None
 
 
 def test_car_sweep_cuts_on_car_prices_not_property_prices():
@@ -354,10 +364,7 @@ def test_dense_car_band_is_split_rather_than_truncated():
     sw = Sweeper(department="57", kind="car",
                  checkpoint=Path(tempfile.mkdtemp()) / "cp.json")
 
-    async def fake_page(band, page):
-        return [], totals(band)
-
-    sw._page = fake_page
+    _stub_probes(sw, totals)
     bands = asyncio.run(sw.plan())
     assert not sw.truncated
     assert all((b.total or 0) <= DEPTH_CAP for b in bands)
@@ -448,7 +455,7 @@ def _search_pages(monkeypatch, pages, **filter_kw):
     urls: list[str] = []
     queue = list(pages)
 
-    async def fake_fetch_page(url, backend="auto"):
+    async def fake_fetch_page(url, backend="auto", **_chain_kwargs):
         urls.append(url)
         # Past the end: no ads and no total, so an exhausted queue cannot
         # overwrite the total the real pages reported.

@@ -18,10 +18,12 @@ import logging
 import os
 import random
 import re
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any, Optional
 from urllib.parse import urlencode
 
-from .. import brd
+from .. import brd, budget
 from ..backends import normalize_backend
 from ..browser import get_pool, human_move, human_pause, human_scroll
 from ..filters import SearchFilters, matches
@@ -516,6 +518,111 @@ def _build_api_body(
 
 # ---------- adapter ----------
 
+# Backends a caller can pin. Anything else means `auto`, as it always has.
+_PINNED = ("proxy", "unlocker", "browser")
+
+PageAnswer = tuple[list[dict], Optional[int]]
+
+
+def _chain_name(backend: str) -> str:
+    """Canonical backend name, with anything unrecognised read as `auto`."""
+    name = normalize_backend(backend)
+    return name if name in _PINNED else "auto"
+
+
+class FetchError(RuntimeError):
+    """Every tier of a fetch raised, so nothing answered at all.
+
+    A miss that some tier did answer is not this error: it comes back as an
+    empty page, which the caller counts as a gap.
+    """
+
+
+def _is_hit(ads: list[dict], total: Optional[int], expect_results: bool) -> bool:
+    """Whether one tier's answer ends the chain.
+
+    Ads end it. So does leboncoin's own count, zero included, when the caller
+    did not expect ads: "no match" is a real answer, and sending it on to the
+    proxy and the browser would pay for the same empty result twice. Everything
+    else is a miss: no ads and no count (a block page, an interstitial, a
+    garbled body), or no ads where the caller expected some.
+    """
+    return bool(ads) or (total is not None and not expect_results)
+
+
+def _next_data_total(data: Any) -> Optional[int]:
+    """leboncoin's count for the search in an SSR payload, or None if it has none.
+
+    Zero is kept: it is leboncoin saying there is no match. The old `> 0` filter
+    turned it into None, which read as a miss. A positive count wins over a zero
+    found earlier in the payload, so a stray facet cannot hide the real count.
+    """
+    counts = [
+        node["total"] for node in _walk(data)
+        if isinstance(node, dict) and isinstance(node.get("total"), int)
+    ]
+    if not counts:
+        return None
+    positive = [c for c in counts if c > 0]
+    return positive[0] if positive else 0
+
+
+async def _run_tiers(
+    tiers: list[tuple[str, Callable[[], Awaitable[Any]]]],
+    *,
+    accept: Callable[[Any], bool],
+) -> tuple[Any, str]:
+    """Run `tiers` in order until one answer is accepted.
+
+    Returns `(answer, tier_name)`. When no answer is accepted, the last one comes
+    back under the name `miss`, so the caller can count the gap. A tier that
+    raises is a miss too, unless it is the only tier: a pinned backend fails
+    loudly. `BudgetExceeded` always propagates, so a spent ceiling stops the
+    fetch instead of sending it to a free tier. When every tier raised, nothing
+    answered and `FetchError` says why.
+    """
+    last: Any = None
+    answered = False
+    errors: list[str] = []
+    for name, fetch in tiers:
+        try:
+            answer = await fetch()
+        except budget.BudgetExceeded:
+            raise
+        except Exception as e:
+            if len(tiers) == 1:
+                raise
+            errors.append(f"{name}: {type(e).__name__}: {e}")
+            _log.warning("backend=%s err — fallback: %s", name, e)
+            continue
+        answered = True
+        if accept(answer):
+            _log.info("backend=%s served the page", name)
+            return answer, name
+        last = answer
+        _log.info("backend=%s miss — fallback", name)
+    if not answered:
+        raise FetchError("no tier answered: " + "; ".join(errors))
+    return last, "miss"
+
+
+def _detail_ad_from_data(data: Any) -> Optional[dict]:
+    """The ad node of a detail page's `__NEXT_DATA__`: the richest one with a list_id."""
+    best: Optional[dict] = None
+    for node in _walk(data):
+        if isinstance(node, dict) and "list_id" in node and ("subject" in node or "body" in node):
+            if best is None or len(node) > len(best):
+                best = node
+    return best
+
+
+def _detail_listing(data: Any, url: str) -> Listing:
+    listing = listing_from_ad(_detail_ad_from_data(data) or {})
+    if not listing:
+        raise ValueError(f"could not extract listing from {url}")
+    return listing
+
+
 class LeboncoinAdapter(ScrapeAdapter):
     id = "leboncoin"
     description = "Leboncoin.fr — French classifieds across 80+ categories"
@@ -554,8 +661,18 @@ class LeboncoinAdapter(ScrapeAdapter):
         limit: int,
         backend: str = "auto",
         max_pages: int = 5,
+        *,
+        expect_results: bool = False,
+        served: Optional[list[str]] = None,
     ) -> SearchResult:
-        """Loop pages until `limit` matching listings, or `max_pages` exhausted."""
+        """Loop pages until `limit` matching listings, or `max_pages` exhausted.
+
+        `expect_results`: the caller knows these pages hold ads (a sweep inside a
+        price band whose count it has already read). An empty page is then a
+        miss to escalate, not the legitimate end of a result set. `served`, when
+        given, gets one entry per page: the tier that answered (`unlocker`,
+        `proxy`, `browser`) or `miss`.
+        """
         kept: list[Listing] = []
         seen_ids: set[str] = set()
         total: Optional[int] = None
@@ -575,19 +692,14 @@ class LeboncoinAdapter(ScrapeAdapter):
         match_filters = filters.model_copy(update={"near": None}) if filters.near else filters
 
         # leboncoin's JSON finder API (~70 KB/page) is far lighter than the SSR
-        # HTML (~370 KB/page), so we prefer it for both the explicit `unlocker`
-        # backend and `auto`. It requires Web Unlocker (residential refuses
-        # POST) and filters that map to an API location (geo area or
-        # city+zipcode). If the API path hard-fails, we degrade to the HTML
-        # path: `unlocker` → HTML-via-unlocker, `auto` → unlocker → proxy →
-        # browser chain.
+        # HTML (~370 KB/page), so the unlocker tier asks it first. It needs
+        # filters that map to an API location (geo area or city+zipcode).
         norm = normalize_backend(backend)
         use_api = (
             norm in ("unlocker", "auto")
             and brd.is_enabled()
             and _build_api_body(query, filters, 0, limit) is not None
         )
-        html_backend = "unlocker" if norm == "unlocker" else norm  # for fallback
 
         # `u_car_model` has to spell the model exactly as leboncoin does (see
         # `_car_model_token`), which no caller can be expected to know. When it
@@ -599,30 +711,15 @@ class LeboncoinAdapter(ScrapeAdapter):
         may_drop_model = bool(filters.model)
 
         while len(kept) < limit and page < start_page + max_pages:
+            url = _build_url(query, url_filters, page)
+            api_call = None
             if use_api:
-                try:
-                    offset = (page - 1) * _API_PAGE_SIZE
-                    ads, page_total = await self._fetch_api(query, url_filters, offset, limit)
-                except brd.BRDRobotsError as e:
-                    # Intermittent: the zone honours leboncoin's robots.txt,
-                    # which disallows /finder/. Retried inside brd already, so
-                    # take the HTML path for this search — but keep trying the
-                    # API on the next one, it is ~5x lighter when it lands.
-                    _log.warning(
-                        "leboncoin JSON API refused by robots policy (%s) — "
-                        "HTML fallback for this search", e
-                    )
-                    use_api = False
-                    continue  # re-fetch this page via the HTML path
-                except Exception as e:
-                    _log.warning(
-                        "leboncoin JSON API failed (%s) — falling back to HTML", e
-                    )
-                    use_api = False
-                    continue  # re-fetch this page via the HTML path
-            else:
-                url = _build_url(query, url_filters, page)
-                ads, page_total = await self._fetch_page(url, backend=html_backend)
+                api_call = partial(self._fetch_api, query, url_filters,
+                                   (page - 1) * _API_PAGE_SIZE, limit)
+            ads, page_total = await self._fetch_page(
+                url, backend=norm, api_call=api_call,
+                expect_results=expect_results, served=served,
+            )
             if page_total is not None:
                 total = page_total
             if not ads and may_drop_model:
@@ -666,7 +763,10 @@ class LeboncoinAdapter(ScrapeAdapter):
         body = _build_api_body(query, filters, offset, limit)
         if body is None:
             return [], None
-        raw = await brd.fetch_post_json(API_SEARCH_URL, body, _API_HEADERS)
+        # Same timeout as the HTML route. brd's 45 s default turned the slow
+        # GeeTest solves into ReadTimeouts on this route too.
+        raw = await brd.fetch_post_json(API_SEARCH_URL, body, _API_HEADERS,
+                                        timeout=self.UNLOCKER_TIMEOUT)
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
@@ -676,89 +776,80 @@ class LeboncoinAdapter(ScrapeAdapter):
         return ads, (total if isinstance(total, int) else None)
 
     async def _fetch_page(
-        self, url: str, backend: str = "auto",
-    ) -> tuple[list[dict], Optional[int]]:
-        """Fetch one search page using the requested backend.
+        self,
+        url: str,
+        backend: str = "auto",
+        *,
+        api_call: Optional[Callable[[], Awaitable[PageAnswer]]] = None,
+        expect_results: bool = False,
+        served: Optional[list[str]] = None,
+    ) -> PageAnswer:
+        """Fetch one search page through the tiers `backend` allows.
 
-        backend (aliases normalized via backends.normalize_backend):
-          - "proxy"    → residential rotating proxy + Chrome headers (fastest
-                         on-demand path: ~1.5s/page, ~$0.015/page residential).
-                         Aliases: "residential", "resi".
-          - "unlocker" → Web Unlocker. For leboncoin this POSTs the JSON
-                         finder API (~70 KB/page vs ~370 KB HTML) when the
-                         filters map to a geo area or city+zipcode, falling
-                         back to HTML otherwise. Server-side anti-bot;
-                         ~5-30s/page, $0.0015/req; ValueError if no token.
-                         Aliases: "web", "brd" (legacy).
-          - "browser"  → local patchright (no BD spend; slow cold-start, needs DISPLAY)
-          - "auto"     → unlocker → proxy → browser, in order, on hard failure only
+        `auto` walks unlocker → proxy → browser. Each tier is reached only on a
+        miss of the one before (`_is_hit`): an error, a timeout, a block page,
+        or an empty page where ads were expected. A page leboncoin reports as
+        zero results is not a miss. A pinned backend is a single tier: its
+        errors surface and it never escalates.
 
-        Bulk indexers should pin "unlocker", not "proxy". Measured per page of
-        40 ads: proxy 410 KB × $8.40/GB = $0.0033, unlocker a flat $0.0015 —
-        the unlocker is 2.2x cheaper *and* lands ~100% of the time, against 13%
-        for the residential pool once DataDome has it (72 of 83 pages came back
-        403 on a July 2026 sweep, and every failure then escalates to the
-        unlocker anyway, so the proxy attempt is pure added latency).
+        `api_call` is the unlocker's JSON-API route for this page, tried before
+        the HTML page. `served` gets the tier that answered, or `miss`.
+
+        Why the unlocker leads: it is a flat $0.0015 per page that lands, and it
+        solves DataDome server-side. A page costs 410 KB × $8.40/GB = $0.0033 on
+        the residential proxy, and that pool refuses most of its exits (72 of 83
+        pages in July 2026).
         """
-        backend = normalize_backend(backend)
+        backend = _chain_name(backend)
         brd_ready = brd.is_enabled()
         proxy_ready = self._proxy_ready()
 
-        if backend == "proxy":
-            if not proxy_ready:
-                raise ValueError(
-                    "backend='proxy' requires BRD_CUSTOMER + BRD_RESIDENTIAL_ZONE + "
-                    "BRD_RESIDENTIAL_PASSWORD in .env"
-                )
-            return await self._fetch_page_proxy(url)
+        if backend == "proxy" and not proxy_ready:
+            raise ValueError(
+                "backend='proxy' requires BRD_CUSTOMER + BRD_RESIDENTIAL_ZONE + "
+                "BRD_RESIDENTIAL_PASSWORD in .env"
+            )
+        if backend == "unlocker" and not brd_ready:
+            raise ValueError("backend='unlocker' requested but BRD_TOKEN is not configured")
 
-        if backend == "unlocker":
-            if not brd_ready:
-                raise ValueError("backend='unlocker' requested but BRD_TOKEN is not configured")
-            return await self._fetch_page_brd(url)
+        tiers: list[tuple[str, Callable[[], Awaitable[PageAnswer]]]] = []
+        if backend in ("auto", "unlocker") and brd_ready:
+            tiers.append(("unlocker", partial(self._unlocker_page, url, api_call)))
+        if backend in ("auto", "proxy") and proxy_ready:
+            tiers.append(("proxy", partial(self._fetch_page_proxy, url)))
+        if backend in ("auto", "browser"):
+            tiers.append(("browser", partial(self._fetch_page_browser, url)))
 
-        if backend == "browser":
-            return await self._fetch_page_browser(url)
+        (ads, total), tier = await _run_tiers(
+            tiers, accept=lambda answer: _is_hit(answer[0], answer[1], expect_results),
+        )
+        if served is not None:
+            served.append(tier)
+        return ads, total
 
-        # auto: Web Unlocker first. The residential pool is DataDome-blocked
-        # most of the time (403 + geo.captcha-delivery.com page, 72/83 pages
-        # in July 2026, 2/2 probes on 10/10/2026), and an exhausted proxy
-        # returns an empty page that reads like "no results". The unlocker
-        # solves the challenge server-side and is cheaper per page anyway.
-        # Proxy stays as a fallback, browser is last resort.
-        chain: list[str] = []
-        if brd_ready:   chain.append("unlocker")
-        if proxy_ready: chain.append("proxy")
-        chain.append("browser")
+    async def _unlocker_page(
+        self, url: str, api_call: Optional[Callable[[], Awaitable[PageAnswer]]],
+    ) -> PageAnswer:
+        """The unlocker tier: the JSON API when the search allows it, else the HTML page.
 
-        last_ads: list[dict] = []
-        last_total: Optional[int] = None
-        for be in chain:
+        A robots refusal of the API is a route policy, not a miss: the zone
+        honours leboncoin's robots.txt, which disallows /finder/, and the HTML
+        page of the same search is still served by the unlocker. So it is asked
+        for here, on this page only. Any other API failure raises, and counts as
+        a miss of this tier.
+        """
+        if api_call is not None:
             try:
-                ads, total = await self._dispatch_fetch(be, url)
-                if ads or (total is not None and total > 0):
-                    _log.info("backend=%s ok url=%s ads=%d total=%s", be, url, len(ads), total)
-                    return ads, total
-                last_ads, last_total = ads, total
-                _log.info("backend=%s empty url=%s — fallback", be, url)
-            except Exception as e:
-                _log.warning("backend=%s err url=%s %s — fallback", be, url, e)
-                continue
-        return last_ads, last_total
+                return await api_call()
+            except brd.BRDRobotsError as e:
+                _log.warning("leboncoin JSON API refused by robots policy (%s) — "
+                             "HTML page instead", e)
+        return await self._fetch_page_brd(url)
 
     @staticmethod
     def _proxy_ready() -> bool:
         from .. import brd_secrets
         return brd_secrets.proxy_ready("residential")
-
-    async def _dispatch_fetch(
-        self, backend: str, url: str,
-    ) -> tuple[list[dict], Optional[int]]:
-        if backend == "proxy":
-            return await self._fetch_page_proxy(url)
-        if backend == "unlocker":
-            return await self._fetch_page_brd(url)
-        return await self._fetch_page_browser(url)
 
     # Navigation headers DataDome expects on a document request. User-Agent,
     # Sec-Ch-Ua and Accept-Encoding are deliberately absent: `ProxyClient`
@@ -786,12 +877,12 @@ class LeboncoinAdapter(ScrapeAdapter):
     # the zone has been worked, 3 tries ≈ 1-(1-p)³.
     PROXY_ATTEMPTS = int(os.getenv("LBC_PROXY_ATTEMPTS", "3"))
 
-    async def _fetch_page_proxy(self, url: str) -> tuple[list[dict], Optional[int]]:
-        """Fetch via BD residential proxy, retrying on a fresh exit IP.
+    async def _proxy_next_data(self, url: str) -> Optional[dict]:
+        """GET `url` through the residential proxy, retrying on a fresh exit IP.
 
         Each `ProxyClient` picks a new sticky-session token, so every attempt
-        leaves from a different IP. Returns empty on exhaustion, which is what
-        makes the `auto` chain escalate to Web Unlocker.
+        leaves from a different IP. Returns the parsed `__NEXT_DATA__`, or None
+        once every attempt was refused (a DataDome 403, or a page without data).
         """
         from ..proxy_client import ProxyClient, ProxyConfig
         cfg = ProxyConfig.from_env("residential")
@@ -803,21 +894,19 @@ class LeboncoinAdapter(ScrapeAdapter):
             if r.status_code == 200:
                 data = _extract_next_data_from_html(r.text)
                 if data:
-                    break
+                    return data
             if attempt < self.PROXY_ATTEMPTS:
                 # Immediate retries land on the same DataDome decision; a short
                 # jittered gap is enough for the pool to hand out a cold IP.
                 await asyncio.sleep(random.uniform(0.8, 2.0))
-        else:
+        return None
+
+    async def _fetch_page_proxy(self, url: str) -> PageAnswer:
+        """Search page via the residential proxy; `([], None)` once every try is refused."""
+        data = await self._proxy_next_data(url)
+        if data is None:
             return [], None
-        ads = _walk_for_ads(data)
-        total: Optional[int] = None
-        for node in _walk(data):
-            if isinstance(node, dict):
-                t = node.get("total")
-                if isinstance(t, int) and t > 0 and total is None:
-                    total = t
-        return ads, total
+        return _walk_for_ads(data), _next_data_total(data)
 
     # leboncoin is one of the slow ones for Web Unlocker: it has to solve a
     # GeeTest challenge server-side. Measured on search pages: 16 s, 65 s,
@@ -825,20 +914,13 @@ class LeboncoinAdapter(ScrapeAdapter):
     # paid the wait and threw the answer away.
     UNLOCKER_TIMEOUT = float(os.getenv("LBC_UNLOCKER_TIMEOUT", "150"))
 
-    async def _fetch_page_brd(self, url: str) -> tuple[list[dict], Optional[int]]:
-        """Fetch via BrightData Web Unlocker — no local browser needed."""
+    async def _fetch_page_brd(self, url: str) -> PageAnswer:
+        """Search page via the Web Unlocker HTML route; `([], None)` without a search payload."""
         html = await brd.fetch_html(url, timeout=self.UNLOCKER_TIMEOUT)
         data = _extract_next_data_from_html(html)
         if not data:
             return [], None
-        ads = _walk_for_ads(data)
-        total: Optional[int] = None
-        for node in _walk(data):
-            if isinstance(node, dict):
-                t = node.get("total")
-                if isinstance(t, int) and t > 0 and total is None:
-                    total = t
-        return ads, total
+        return _walk_for_ads(data), _next_data_total(data)
 
     async def _fetch_page_browser(self, url: str) -> tuple[list[dict], Optional[int]]:
         captured: list[dict] = []
@@ -878,50 +960,39 @@ class LeboncoinAdapter(ScrapeAdapter):
         return ads, total
 
     async def get_detail(self, url: str, backend: str = "auto") -> Listing:
-        backend = normalize_backend(backend)
+        """One listing page, through the same tiers and miss rule as `search`.
+
+        A tier that raises (no listing in the page, a timeout, a block) is a miss,
+        so `auto` escalates. The last error surfaces only when no tier answered.
+        """
+        backend = _chain_name(backend)
         brd_ready = brd.is_enabled()
+        proxy_ready = self._proxy_ready()
 
-        if backend == "unlocker":
-            if not brd_ready:
-                raise ValueError("backend='unlocker' requested but BRD_TOKEN is not configured")
-            return await self._get_detail_brd(url)
+        if backend == "unlocker" and not brd_ready:
+            raise ValueError("backend='unlocker' requested but BRD_TOKEN is not configured")
+        if backend == "proxy" and not proxy_ready:
+            raise ValueError(
+                "backend='proxy' requires BRD_CUSTOMER + BRD_RESIDENTIAL_ZONE + "
+                "BRD_RESIDENTIAL_PASSWORD in .env"
+            )
 
-        if backend == "browser":
-            return await self._get_detail_browser(url)
-
-        # auto: try preferred backend, fall back on parse failure.
-        primary, secondary = ("unlocker", "browser") if brd_ready else ("browser", "unlocker")
-        try:
-            return await self._dispatch_detail(primary, url)
-        except Exception as e:
-            primary_err = e
-        if secondary == "unlocker" and not brd_ready:
-            raise primary_err
-        try:
-            return await self._dispatch_detail(secondary, url)
-        except Exception:
-            # Surface the primary backend's error: the fallback failing too
-            # is expected noise, and chaining it buries the useful traceback.
-            raise primary_err from None
-
-    async def _dispatch_detail(self, backend: str, url: str) -> Listing:
-        if backend == "unlocker":
-            return await self._get_detail_brd(url)
-        return await self._get_detail_browser(url)
+        tiers: list[tuple[str, Callable[[], Awaitable[Any]]]] = []
+        if backend in ("auto", "unlocker") and brd_ready:
+            tiers.append(("unlocker", partial(self._get_detail_brd, url)))
+        if backend in ("auto", "proxy") and proxy_ready:
+            tiers.append(("proxy", partial(self._get_detail_proxy, url)))
+        if backend in ("auto", "browser"):
+            tiers.append(("browser", partial(self._get_detail_browser, url)))
+        listing, _ = await _run_tiers(tiers, accept=lambda _: True)
+        return listing
 
     async def _get_detail_brd(self, url: str) -> Listing:
-        html = await brd.fetch_html(url)
-        data = _extract_next_data_from_html(html)
-        ad: Optional[dict] = None
-        if data:
-            for node in _walk(data):
-                if isinstance(node, dict) and "list_id" in node and ("subject" in node or "body" in node):
-                    if ad is None or len(node) > len(ad):
-                        ad = node
-        listing = listing_from_ad(ad or {})
-        if not listing:
-            raise ValueError(f"could not extract listing from {url}")
-        return listing
+        html = await brd.fetch_html(url, timeout=self.UNLOCKER_TIMEOUT)
+        return _detail_listing(_extract_next_data_from_html(html), url)
+
+    async def _get_detail_proxy(self, url: str) -> Listing:
+        return _detail_listing(await self._proxy_next_data(url), url)
 
     async def _get_detail_browser(self, url: str) -> Listing:
         async with get_pool().page() as p:
@@ -961,13 +1032,7 @@ class LeboncoinAdapter(ScrapeAdapter):
             )
             if not raw:
                 return None
-            data = json.loads(raw)
-            best: Optional[dict] = None
-            for node in _walk(data):
-                if isinstance(node, dict) and "list_id" in node and ("subject" in node or "body" in node):
-                    if best is None or len(node) > len(best):
-                        best = node
-            return best
+            return _detail_ad_from_data(json.loads(raw))
         except Exception:
             return None
 

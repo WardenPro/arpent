@@ -287,13 +287,17 @@ def test_auto_tries_unlocker_before_proxy(monkeypatch):
 
     tried: list[str] = []
 
-    async def fake_dispatch(self, backend, url):
-        tried.append(backend)
-        return [], None  # every path empty -> the whole chain runs
+    def every_tier_misses(name):
+        async def fake(self, *args, **kwargs):
+            tried.append(name)
+            return [], None  # a miss: no ads and no count -> the whole chain runs
+        return fake
 
     monkeypatch.setattr(brd, "is_enabled", lambda: True)
     monkeypatch.setattr(LeboncoinAdapter, "_proxy_ready", staticmethod(lambda: True))
-    monkeypatch.setattr(LeboncoinAdapter, "_dispatch_fetch", fake_dispatch)
+    monkeypatch.setattr(LeboncoinAdapter, "_unlocker_page", every_tier_misses("unlocker"))
+    monkeypatch.setattr(LeboncoinAdapter, "_fetch_page_proxy", every_tier_misses("proxy"))
+    monkeypatch.setattr(LeboncoinAdapter, "_fetch_page_browser", every_tier_misses("browser"))
 
     asyncio.run(LeboncoinAdapter()._fetch_page("https://www.leboncoin.fr/recherche", "auto"))
     assert tried == ["unlocker", "proxy", "browser"]

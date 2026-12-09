@@ -17,11 +17,12 @@ Why this is not just "loop over pages":
    is swept as deep as it goes and reported as truncated rather than silently
    short.
 
-2. **The residential pool degrades under sustained load.** Measured on one
-   afternoon against leboncoin: ~50-70 % of pages usable at first, 0/20 after
-   ~150 requests through the same zone. So the sweep paces itself, backs off
-   when pages start coming back empty, and stops rather than burning credit
-   on a wall.
+2. **Pages come back empty when a tier is walled.** The unlocker leads and the
+   residential proxy is reached only on a miss, but that pool degrades under
+   sustained load too (measured on one afternoon: ~50-70 % of pages usable at
+   first, 0/20 after ~150 requests through one zone). So the sweep paces itself,
+   counts every page that no tier served as a gap, and stops rather than
+   burning credit on a wall.
 
 3. **It therefore has to be resumable.** Progress is checkpointed per
    (slice, page) to a JSON file, so a stopped sweep resumes where it left off
@@ -29,8 +30,11 @@ Why this is not just "loop over pages":
    is a cheap no-op; delete the checkpoint to force a full re-scrape.
 
 Fetching itself is *not* reimplemented here: `backend="auto"` in the adapter
-already chains residential proxy (3 attempts on fresh exit IPs) → Web Unlocker
-→ local browser, escalating whenever a tier comes back empty.
+chains Web Unlocker → residential proxy (3 attempts on fresh exit IPs) → local
+browser, each tier reached only on a miss of the one before (see
+`adapters.leboncoin._fetch_page`). The sweep asks for pages it has already
+counted as non-empty (`expect_results`), so an empty page here is a miss to
+escalate, never a legitimate answer.
 """
 from __future__ import annotations
 
@@ -251,6 +255,9 @@ class Sweeper:
         self.stopped: Optional[str] = None
         self.truncated: list[str] = []
         self.failed: list[str] = []
+        # Every page fetched in this run, by the tier that served it. `failed`
+        # is a page no tier answered with ads, after the whole chain.
+        self.served: dict[str, int] = {"unlocker": 0, "proxy": 0, "browser": 0, "failed": 0}
         self._since_save = 0
 
     def _checkpoint(self, force: bool = False) -> None:
@@ -261,27 +268,45 @@ class Sweeper:
 
     # ---------------------------------------------------------------- fetch
 
-    async def _page(self, band: Band, page: int) -> tuple[list[Listing], Optional[int]]:
+    async def _page(
+        self, band: Band, page: int, *, expect_results: bool,
+    ) -> tuple[list[Listing], Optional[int], Optional[str]]:
         """One search page. `max_pages=1` is the point: the public `search()`
         walks forward until it has `limit` matches, which would re-fetch pages
-        the sweep is about to ask for itself and pay twice for them."""
+        the sweep is about to ask for itself and pay twice for them.
+
+        Returns `(listings, total, tier)`. `tier` is the backend that answered,
+        `miss` when the whole chain gave nothing usable, or None when the spend
+        ceiling stopped the sweep before this page was asked for."""
         async with self.sem:
             if self.stopped:
-                return [], None
+                return [], None, None
+            served: list[str] = []
             try:
                 res = await self.adapter._search_with(
                     query=None, filters=band.filters(self.base), start_page=page,
                     limit=PAGE_SIZE, backend=self.backend, max_pages=1,
+                    expect_results=expect_results, served=served,
                 )
             except budget.BudgetExceeded as e:
                 self.stopped = f"plafond de dépense atteint ({e})"
-                return [], None
+                return [], None, None
             except Exception as e:
+                # Every tier raised (or the pinned one did): a failure of the
+                # chain, not of the unlocker alone.
                 log.warning("band %s page %d failed: %s: %s", band.key, page,
                             type(e).__name__, e)
-                return [], None
+                return [], None, "miss"
             await asyncio.sleep(random.uniform(self.pause, self.pause * 2))
-            return res.listings, res.total
+            tier = served[-1] if served else "miss"
+            if res.listings:
+                log.info("band %s page %d served by %s (%d ads)",
+                         band.key, page, tier, len(res.listings))
+            return res.listings, res.total, tier
+
+    def _tally(self, tier: str) -> None:
+        """Count one fetched page under the backend that served it, or as failed."""
+        self.served[tier if tier in ("unlocker", "proxy", "browser") else "failed"] += 1
 
     def _store(self, listings: list[Listing]) -> None:
         if not listings:
@@ -306,12 +331,25 @@ class Sweeper:
         bands: list[Band] = []
         while queue:
             band = queue.pop(0)
-            listings, total = await self._page(band, 1)
+            # Not expect_results: the probe is what tells us the band's size.
+            listings, total, tier = await self._page(band, 1, expect_results=False)
             if self.stopped:
                 break
             self._store(listings)
+            if total is None or (total and not listings):
+                # No count, or a count with no ads: the band's size is unknown,
+                # so it is neither swept nor checkpointed. Read as "empty", it
+                # would vanish from the report and the run would still say
+                # complete; counted as failed, a rerun probes it again.
+                self._tally("miss")
+                self.failed.append(f"{band.key}:1")
+                log.warning("band %s: page 1 unusable (total=%s, ads=%d) — "
+                            "not swept, rerun to retry it", band.key, total, len(listings))
+                self._checkpoint()
+                continue
+            self._tally(tier)
             self.progress.done.add(f"{band.key}:1")
-            band.total = total or 0
+            band.total = total
             if band.total > DEPTH_CAP:
                 halves = band.split()
                 if halves:
@@ -345,8 +383,12 @@ class Sweeper:
             key = f"{band.key}:{page}"
             if key in self.progress.done:
                 continue
-            listings, _ = await self._page(band, page)
+            # Inside the band's announced range, so an empty page is a miss.
+            listings, _, tier = await self._page(band, page, expect_results=True)
+            if tier is None:            # ceiling reached before the page was asked for
+                return
             if listings:
+                self._tally(tier)
                 streak = 0
                 self._store(listings)
                 self.progress.done.add(key)
@@ -355,6 +397,7 @@ class Sweeper:
                 # browser). The page is NOT checkpointed, so the next run
                 # retries it — but the report has to say the gap exists, or a
                 # sweep that finished 96 ads short reads as complete.
+                self._tally("miss")
                 self.failed.append(key)
                 streak += 1
                 if streak >= self.max_empty_streak:
@@ -387,6 +430,10 @@ class Sweeper:
             # run picks them up; until then the department is short by up to
             # 40 ads each.
             "pages_failed": len(self.failed),
+            # Pages fetched in this run (planning probes included) by the tier
+            # that served them: unlocker, proxy, browser — or `failed`, which no
+            # tier answered. Measures the throughput each tier really delivers.
+            "pages_by_backend": dict(self.served),
             "complete": not self.stopped and not self.failed and not self.truncated,
             "truncated_bands": self.truncated,
             "stopped": self.stopped,
