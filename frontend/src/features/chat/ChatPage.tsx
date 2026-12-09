@@ -208,7 +208,11 @@ function Conversation({
           <SquarePen size={16} />
         </Link>
       </header>
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        className="relative flex-1 overflow-x-hidden overflow-y-auto"
+      >
         <div className="mx-auto w-full max-w-3xl px-4 py-6">
           {empty ? (
             <div className="pt-[18vh] text-center">
