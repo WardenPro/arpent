@@ -428,10 +428,13 @@ async def test_a_house_never_gets_a_parcel_block(stubs, parcel_answers):
 async def test_a_failing_cadastre_costs_only_the_parcel_block(stubs, monkeypatch):
     from mcp_scraper import parcel as parcel_mod
 
-    async def broken(lat, lng, **kw):
+    # The HTTP layer itself is broken, not one lookup: the parcel and the zone
+    # layers go out in parallel, so stubbing only `parcel_at` would let the zone
+    # requests reach the network.
+    async def broken(path, params):
         raise RuntimeError("API Carto 500")
 
-    monkeypatch.setattr(parcel_mod, "parcel_at", broken)
+    monkeypatch.setattr(parcel_mod, "_features", broken)
     out = await dossier.build(lat=46.31, lng=6.44, property_type="land")
 
     assert out["sources"]["parcel"] == {"ok": False, "error": "RuntimeError: API Carto 500"}

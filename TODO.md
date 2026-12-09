@@ -138,13 +138,22 @@ part sur l'immobilier, `property_type` décide de la base de prix (un terrain
 passé en `house` se compare à des maisons), et un `score: null` veut dire
 « pas assez de comparables », pas « pas d'affaire ».
 
-Ce que le dossier ne dira jamais : **la constructibilité**. Aucun PLU ici, la
-pénalité `non_constructible` lit le texte de l'annonce ; le certificat
-d'urbanisme de la mairie est la seule source qui tranche, et `read_this_first`
-le dit avant les chiffres.
+Ce que le dossier ne tranche jamais : **la constructibilité**. Le zonage PLU
+n'est lu qu'au point exact (bloc `parcel`, voir plus bas) ; ailleurs la pénalité
+`non_constructible` lit le texte de l'annonce. Dans tous les cas le certificat
+d'urbanisme de la mairie est la seule source qui engage la commune, et
+`read_this_first` le dit avant les chiffres.
 
-- [ ] Le bloc `prices` de `dossier` ignore `surface` : le paramètre sert à
-      annoncer l'hypothèse, pas encore à borner les ventes comparées.
+- [x] Le bloc `prices` borne les ventes à ±40 % de la `surface` demandée
+      (`market.DEFAULT_SURFACE_BAND`, la bande du détecteur), en une seule
+      requête. La bande est une préférence : trop peu de ventes dedans et la
+      cohorte entière répond, `surface_filtered` et `read_this_first` le disent.
+      Sur un terrain, le tri terrain à bâtir / champ passe avant la bande. La
+      surface par défaut (90 / 700 m²) ne borne rien : elle étiquette.
+- [ ] **Le détecteur terrain peut encore mélanger terrains et champs.**
+      `market._pick` n'a pas l'étape « terrain à bâtir hors bande » de
+      `zone_prices` : si terrain à bâtir ∩ bande compte moins de 5 ventes, il
+      retombe sur tous les terrains ∩ bande, champs compris.
 - [ ] Pas de fiche `immeuble de rapport` — le chantier ci-dessous n'est pas
       fait, autant ne pas router vers un score qui n'existe pas.
 
@@ -177,17 +186,30 @@ borné à ×0,5, inactif sous 5 % d'écart, expliqué en clair dans `anchor.note
 
 Reste ouvert :
 
-- [ ] **Les options et la finition ne sont pas dans le modèle.** Une GTI et une
+- [x] **Les options et la finition ne sont pas dans le modèle.** Une GTI et une
       Active de même année et même kilométrage sont pour lui la même voiture ;
       l'écart part dans σ. La finition est dans le titre de l'annonce le plus
       souvent — une extraction par modèle serait le prochain gain net.
-- [ ] **La cote lacentrale est elle aussi un prix demandé**, sur une place de
+      → Fait : `trims.extract_trim` (table par marque, mots entiers, la plus
+      longue étiquette gagne) et des indicatrices de finition, référence =
+      annonce sans finition lue. 10 annonces minimum par finition
+      (`MIN_EFFECT_ROWS`) : en dessous, l'indicatrice mangerait le z de l'affaire
+      qu'elle contient. Reste : les options isolées (toit, cuir, attelage).
+- [x] **La cote lacentrale est elle aussi un prix demandé**, sur une place de
       marché à vendeurs pro. C'est un ancrage de niveau, pas une vérité de
       transaction : seul l'argus (repli actuel) prétend à une cote, et son
       scrape est « best effort ».
-- [ ] **Un modèle national ignore la géographie.** Le prix d'une Clio bouge peu
+      → Fait : chaque cote porte `kind` (`asking_price` / `cote`). Contre un
+      prix demandé, une cohorte *en dessous* n'est plus pénalisée (des
+      particuliers demandent moins que des pros) ; au-dessus, inchangé.
+      Reste : la cote est une médiane toutes finitions, la référence de cohorte
+      un prix sans finition — l'écart mesuré dépend du mélange.
+- [x] **Un modèle national ignore la géographie.** Le prix d'une Clio bouge peu
       d'une région à l'autre, mais pas de zéro ; une indicatrice de département
       serait mesurable si la base couvrait assez de départements.
+      → Fait : indicatrices de département sur une cohorte multi-départements
+      (référence = le plus fréquent, 10 annonces minimum). À mesurer sur des
+      cohortes réelles : primes et σ ne sont validés que sur données synthétiques.
 
 ## ✅ Fait — noter les terrains et les parkings (bases de prix DVF)
 
@@ -221,13 +243,22 @@ logements. C'est exactement le `null` d'avant, mais assumé et expliqué.
 
 Reste ouvert, et à mesurer avant d'aller plus loin :
 
-- [ ] **La surface d'un terrain vient de l'annonce**, jamais vérifiée contre le
+- [x] **La surface d'un terrain vient de l'annonce**, jamais vérifiée contre le
       cadastre : une annonce qui affiche la surface plancher constructible au
       lieu de la parcelle fausse le prix unitaire sans que rien ne le signale.
       Une sonde sur les 612 `land` du cache (surface annoncée vs `surface_terrain`
       de la parcelle DVF la plus proche) dirait si le problème est réel.
-- [ ] **Constructibilité : le texte, pas le zonage.** `non_constructible` lit
+      → Fait au point exact : `parcel.py` (API Carto, IGN) lit la contenance
+      cadastrale et `surface_check` la compare (±15 %, hypothèse). Outil MCP
+      `parcel` et bloc `parcel` de `dossier` quand lat/lng sont donnés. Jamais
+      sur le point d'une annonce, flouté par leboncoin.
+- [x] **Constructibilité : le texte, pas le zonage.** `non_constructible` lit
       l'annonce. Le PLU (phase 3 de la carte) le dirait vraiment.
+      → Fait au point exact : zonage PLU/PLUi/POS, carte communale, RNU.
+- [ ] **API Carto jamais appelée en réel** : le réseau de développement la
+      bloque, client écrit sur le schéma documenté et testé sur réponses
+      simulées. Un appel réel sur le serveur confirmera les champs
+      (`contenance`, `typezone`, `typesect`, `is_rnu`).
 
 ## 🔨 Chantier à part — les immeubles de rapport ne sont pas notables
 
