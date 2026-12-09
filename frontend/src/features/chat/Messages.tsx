@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock } from '../../api/chats'
 import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
+import { ChatImage } from './ChatImage'
 import { ListingsBlockView } from './ListingsBlockView'
 import { Thinking } from './Thinking'
 import { ToolsDisclosure } from './ToolsDisclosure'
@@ -95,15 +96,20 @@ interface AnswerProps {
   error?: string | null
 }
 
+const MARKDOWN = { img: ChatImage }
+
 function Answer({ text, tools, blocks, onOpenRight, pending, since, error }: AnswerProps) {
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
       <ToolsDisclosure tools={tools} />
       {text && (
         // react-markdown renders no raw HTML: a model echoing an ad's text
-        // cannot inject markup (THREAT_MODEL T8).
+        // cannot inject markup (THREAT_MODEL T8). Its images go through the
+        // photo proxy, never to a host the model chose (T26).
         <div className="prose-chat text-sm leading-relaxed">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>
+            {text}
+          </ReactMarkdown>
         </div>
       )}
       {pending && !text && <Thinking since={since} />}
