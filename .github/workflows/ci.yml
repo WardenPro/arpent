@@ -38,9 +38,9 @@ jobs:
       - name: Ruff
         run: ruff check .
       - name: Mypy (strict on the web packages)
-        run: mypy arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py
+        run: mypy arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py arpent/buildings.py
       - name: Bandit (web packages)
-        run: bandit -q -c pyproject.toml -r arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py
+        run: bandit -q -c pyproject.toml -r arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py arpent/buildings.py
 
   test-py:
     name: Tests (Python ${{ matrix.python-version }})

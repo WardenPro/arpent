@@ -197,6 +197,8 @@ def serve(port: int) -> None:
 
     patch.setattr(images, "fetch", fake_fetch)
     _offline_surroundings(patch)
+    # The map's sections, zones and building sheet: open sources answered here.
+    demo_world.patch_open_data(patch)
     import logging
 
     # The in-memory MCP server logs every request at INFO: noise in test output.

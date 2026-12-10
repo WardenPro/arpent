@@ -26,7 +26,19 @@ EXAMPLES = int(os.getenv("ARPENT_FUZZ_EXAMPLES", "25"))
 
 
 @pytest.fixture
-def api_schema(explorer):  # noqa: F811
+def api_schema(explorer, monkeypatch):  # noqa: F811
+    # The map panels' open-data sources (zones comparables, fiche bâtiment)
+    # answer "down" at once: no network, and the degraded answers must honour
+    # the schema too. Their real readings are covered in test_map_*.py.
+    from arpent import buildings, geo, opendata, parcel
+
+    async def offline(*a, **kw):
+        raise RuntimeError("offline")
+
+    for module, name in ((opendata, "dpe_distribution"), (opendata, "dpe_at_address"),
+                         (geo, "pois"), (parcel, "parcel_at"), (parcel, "zoning_at"),
+                         (buildings, "rnb_closest"), (buildings, "bdnb_building")):
+        monkeypatch.setattr(module, name, offline)
     return schemathesis.openapi.from_asgi("/api/openapi.json", main.create_app(require_auth=False))
 
 

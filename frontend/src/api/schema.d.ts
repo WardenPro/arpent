@@ -671,6 +671,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/map/building': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Building
+     * @description Fiche bâtiment : parcelle, PLU, RNB/BDNB, DPE de l'adresse et ventes DVF de la parcelle.
+     */
+    get: operations['building_api_v1_map_building_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/communes': {
     parameters: {
       query?: never
@@ -700,7 +720,7 @@ export interface paths {
     }
     /**
      * Listings
-     * @description Les annonces actives d'une petite zone, une épingle chacune (carte zoomée).
+     * @description Les annonces actives de la zone affichée qui répondent aux filtres, une épingle chacune.
      */
     get: operations['listings_api_v1_map_listings_get']
     put?: never
@@ -723,6 +743,46 @@ export interface paths {
      * @description Emprise d'une commune (là où elle a des ventes), pour centrer la carte.
      */
     get: operations['place_api_v1_map_place_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/map/sections': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Sections
+     * @description Médiane €/m² des ventes par section cadastrale dans la zone affichée (contours Etalab).
+     */
+    get: operations['sections_api_v1_map_sections_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/map/zones/compare': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Compare Zones
+     * @description Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone.
+     */
+    get: operations['compare_zones_api_v1_map_zones_compare_get']
     put?: never
     post?: never
     delete?: never
@@ -1359,6 +1419,141 @@ export interface components {
       /** Ok */
       ok: boolean
     }
+    /** BuildingDpe */
+    BuildingDpe: {
+      /** Complement */
+      complement?: string | null
+      /** Conso Kwh M2 */
+      conso_kwh_m2?: number | null
+      /** Date */
+      date?: string | null
+      /** Energie */
+      energie?: string | null
+      /** Etiquette Dpe */
+      etiquette_dpe?: string | null
+      /** Etiquette Ges */
+      etiquette_ges?: string | null
+      /** Surface */
+      surface?: number | null
+    }
+    /** BuildingDpeBlock */
+    BuildingDpeBlock: {
+      /** Floors */
+      floors: components['schemas']['BuildingFloor'][]
+      /** Total */
+      total: number
+    }
+    /** BuildingFacts */
+    BuildingFacts: {
+      /** Annee Construction */
+      annee_construction?: number | null
+      /** Logements */
+      logements?: number | null
+      /** Niveaux */
+      niveaux?: number | null
+      /** Periode */
+      periode?: string | null
+      /** Source */
+      source: string
+      /** Usage */
+      usage?: string | null
+    }
+    /** BuildingFloor */
+    BuildingFloor: {
+      /** Floor */
+      floor?: number | null
+      /** Items */
+      items: components['schemas']['BuildingDpe'][]
+      /** Label */
+      label: string
+    }
+    /** BuildingParcel */
+    BuildingParcel: {
+      /** Code Insee */
+      code_insee?: string | null
+      /** Commune */
+      commune?: string | null
+      /** Contenance M2 */
+      contenance_m2?: number | null
+      /** Idu */
+      idu: string
+      /** Numero */
+      numero?: string | null
+      /** Section */
+      section?: string | null
+      /** Section Code */
+      section_code?: string | null
+    }
+    /** BuildingSale */
+    BuildingSale: {
+      /** Date */
+      date: string
+      /** Lots */
+      lots: number
+      /** Ppsqm */
+      ppsqm?: number | null
+      /** Price */
+      price?: number | null
+      /** Surface */
+      surface?: number | null
+      /** Type Local */
+      type_local?: string | null
+    }
+    /** BuildingSaleYear */
+    BuildingSaleYear: {
+      /** Median Ppsqm */
+      median_ppsqm?: number | null
+      /** N */
+      n: number
+      /** Sales */
+      sales: components['schemas']['BuildingSale'][]
+      /** Year */
+      year: number
+    }
+    /** BuildingSales */
+    BuildingSales: {
+      /** Available */
+      available: boolean
+      /** Total */
+      total: number
+      /** Years */
+      years: components['schemas']['BuildingSaleYear'][]
+    }
+    /** BuildingSheet */
+    BuildingSheet: {
+      /** Address */
+      address?: string | null
+      building?: components['schemas']['BuildingFacts'] | null
+      commune_median?: components['schemas']['MedianRef'] | null
+      dpe: components['schemas']['BuildingDpeBlock']
+      /** Errors */
+      errors: {
+        [key: string]: string
+      }
+      /** Id */
+      id: string
+      /** Lat */
+      lat: number
+      /** Lng */
+      lng: number
+      parcel?: components['schemas']['BuildingParcel'] | null
+      /** Rnb Id */
+      rnb_id?: string | null
+      sales: components['schemas']['BuildingSales']
+      section_median?: components['schemas']['MedianRef'] | null
+      zoning?: components['schemas']['BuildingZoning'] | null
+    }
+    /** BuildingZoning */
+    BuildingZoning: {
+      /** Document */
+      document: string
+      /** Label Long */
+      label_long?: string | null
+      /** Zone */
+      zone?: string | null
+      /** Zone Type */
+      zone_type?: string | null
+    }
     /** ChatCreate */
     ChatCreate: {
       /** Agent Id */
@@ -1492,6 +1687,19 @@ export interface components {
       /** Value Kind */
       value_kind: string
       zone?: components['schemas']['MapZone'] | null
+    }
+    /** CompareTab */
+    CompareTab: {
+      /** Available */
+      available: boolean
+      /** Key */
+      key: string
+      /** Label */
+      label: string
+      /** Reason */
+      reason?: string | null
+      /** Source */
+      source?: string | null
     }
     /** DocumentOut */
     DocumentOut: {
@@ -1814,7 +2022,7 @@ export interface components {
     }
     /**
      * MapListing
-     * @description One pin of the map at street level: enough to label it and open the ad.
+     * @description One pin of the map: enough to label it and open the ad.
      */
     MapListing: {
       /** City */
@@ -1843,8 +2051,9 @@ export interface components {
     }
     /**
      * MapListings
-     * @description The active ads of a small box, newest first, capped. `too_wide`: the box
-     *     is a town or more, where the page keeps its commune bubbles.
+     * @description The active ads of the box that match the filters, newest first, capped
+     *     (`truncated`, `total` counting them all). `too_wide`: wider than a country,
+     *     nothing is pinned.
      */
     MapListings: {
       /** Listings */
@@ -1911,6 +2120,17 @@ export interface components {
       is_admin: boolean
       /** Name */
       name: string
+    }
+    /** MedianRef */
+    MedianRef: {
+      /** Code */
+      code: string
+      /** Label */
+      label?: string | null
+      /** Median Ppsqm */
+      median_ppsqm?: number | null
+      /** N */
+      n: number
     }
     /** MessageIn */
     MessageIn: {
@@ -2446,6 +2666,39 @@ export interface components {
       total: number
     }
     /**
+     * SectionsMap
+     * @description GeoJSON FeatureCollection of cadastral sections coloured by their median
+     *     €/m² (`properties.value`), and the legend's six classes. `available` is
+     *     false when the DVF file predates the sections build.
+     */
+    SectionsMap: {
+      /** Available */
+      available: boolean
+      /** Breaks */
+      breaks: number[]
+      /** Features */
+      features: {
+        [key: string]: unknown
+      }[]
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'all' | 'apartment' | 'house'
+      /** Too Wide */
+      too_wide: boolean
+      /** Truncated */
+      truncated: boolean
+      /**
+       * Type
+       * @default FeatureCollection
+       * @constant
+       */
+      type: 'FeatureCollection'
+      /** Value Kind */
+      value_kind: string
+    }
+    /**
      * ServiceStatus
      * @description The admin's dashboard: what the site depends on, and what it spends.
      */
@@ -2576,6 +2829,140 @@ export interface components {
       msg: string
       /** Error Type */
       type: string
+    }
+    /** ZoneCompare */
+    ZoneCompare: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'all' | 'apartment' | 'house'
+      /** Tabs */
+      tabs: components['schemas']['CompareTab'][]
+      /** Zones */
+      zones: components['schemas']['ZoneOut'][]
+    }
+    /** ZoneDoctors */
+    ZoneDoctors: {
+      /** N */
+      n: number
+      /** Radius M */
+      radius_m: number
+    }
+    /** ZoneDpe */
+    ZoneDpe: {
+      /** Counts */
+      counts: {
+        [key: string]: number
+      }
+      /** Passoires Pct */
+      passoires_pct?: number | null
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: 'commune' | 'section_bbox'
+      /** Total */
+      total: number
+    }
+    /** ZoneEvolution */
+    ZoneEvolution: {
+      /** Change Pct */
+      change_pct?: number | null
+      /** From Year */
+      from_year?: number | null
+      /** To Year */
+      to_year?: number | null
+      /** Years */
+      years: components['schemas']['ZoneYear'][]
+    }
+    /** ZoneOut */
+    ZoneOut: {
+      /** Bbox */
+      bbox?: number[] | null
+      /** Code */
+      code: string
+      /** Code Commune */
+      code_commune: string
+      /** Commune */
+      commune?: string | null
+      doctors?: components['schemas']['ZoneDoctors'] | null
+      dpe?: components['schemas']['ZoneDpe'] | null
+      /** Errors */
+      errors: {
+        [key: string]: string
+      }
+      evolution?: components['schemas']['ZoneEvolution'] | null
+      /** Found */
+      found: boolean
+      /** Label */
+      label: string
+      /** Lat */
+      lat?: number | null
+      /** Lng */
+      lng?: number | null
+      prices?: components['schemas']['ZonePrices'] | null
+      rents?: components['schemas']['ZoneRents'] | null
+      /**
+       * Type
+       * @enum {string}
+       */
+      type: 'section' | 'commune'
+      yield?: components['schemas']['ZoneYield'] | null
+    }
+    /** ZonePrices */
+    ZonePrices: {
+      /** Median */
+      median?: number | null
+      /** N */
+      n: number
+      /** P25 */
+      p25?: number | null
+      /** P75 */
+      p75?: number | null
+    }
+    /** ZoneRents */
+    ZoneRents: {
+      /** Dominant Type */
+      dominant_type?: string | null
+      /** Median Ppsqm */
+      median_ppsqm?: number | null
+      /** Median Rent */
+      median_rent?: number | null
+      /** N */
+      n: number
+      /**
+       * Scope
+       * @constant
+       */
+      scope: 'commune'
+    }
+    /** ZoneYear */
+    ZoneYear: {
+      /** Median */
+      median?: number | null
+      /** N */
+      n: number
+      /** Year */
+      year: number
+    }
+    /** ZoneYield */
+    ZoneYield: {
+      /** Gross Yield Pct */
+      gross_yield_pct?: number | null
+      /** N Rents */
+      n_rents: number
+      /** N Sales */
+      n_sales: number
+      /** Sale Basis */
+      sale_basis?: string | null
+      /** Sale Ppsqm */
+      sale_ppsqm?: number | null
+      /**
+       * Scope
+       * @constant
+       */
+      scope: 'commune'
     }
   }
   responses: never
@@ -4972,6 +5359,38 @@ export interface operations {
       }
     }
   }
+  building_api_v1_map_building_get: {
+    parameters: {
+      query: {
+        lat: number
+        lng: number
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['BuildingSheet']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   communes_api_v1_map_communes_get: {
     parameters: {
       query: {
@@ -5017,9 +5436,33 @@ export interface operations {
   listings_api_v1_map_listings_get: {
     parameters: {
       query: {
+        kind?: 'for_sale' | 'for_rent'
+        /** @description Mots-clés, termes séparés par des virgules (« vue mer, piscine ») */
+        q?: string | null
+        property_type?: ('apartment' | 'house' | 'land' | 'parking' | 'other') | null
+        city?: string | null
+        zipcode?: string | null
+        department?: string | null
+        price_min?: number | null
+        price_max?: number | null
+        surface_min?: number | null
+        surface_max?: number | null
+        rooms_min?: number | null
+        dpe_max?: ('A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G') | null
+        seller_kind?: ('private' | 'pro') | null
+        brand?: string | null
+        model?: string | null
+        year_min?: number | null
+        year_max?: number | null
+        mileage_max?: number | null
+        fuel?: string | null
+        gearbox?: string | null
+        /** @description Centre du cercle, « lat,lng » */
+        near?: string | null
+        radius_km?: number
+        seen_days?: number | null
         /** @description ouest,sud,est,nord */
         bbox: string
-        kind?: 'for_sale' | 'for_rent'
       }
       header?: never
       path?: never
@@ -5101,6 +5544,81 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  sections_api_v1_map_sections_get: {
+    parameters: {
+      query: {
+        /** @description ouest,sud,est,nord */
+        bbox: string
+        kind?: 'all' | 'apartment' | 'house'
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SectionsMap']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  compare_zones_api_v1_map_zones_compare_get: {
+    parameters: {
+      query: {
+        /** @description communes (INSEE) et/ou sections, séparées par des virgules ; la première est la référence */
+        codes: string
+        kind?: 'all' | 'apartment' | 'house'
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ZoneCompare']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }

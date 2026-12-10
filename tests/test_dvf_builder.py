@@ -146,3 +146,23 @@ def test_a_broken_grid_does_not_fail_the_sales_build(tmp_path, capsys):
     # not fatal.
     build_dvf._build_h3(tmp_path / "does-not-exist.duckdb")
     assert "H3" in capsys.readouterr().out
+
+
+def test_the_grid_loads_h3_from_a_shallow_path_like_the_image(monkeypatch):
+    """Régression : dans l'image du builder le script est /app/build_h3.py, qui
+    n'a pas de grand-parent. `parents[2]` levait IndexError et la grille H3
+    n'était jamais construite, sans que le build échoue."""
+    import arpent.duckdb_ext as duckdb_ext
+
+    spec = importlib.util.spec_from_file_location(
+        "build_h3_shallow",
+        Path(__file__).resolve().parent.parent / "docker" / "dvf" / "build_h3.py")
+    build_h3 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_h3)
+    monkeypatch.setattr(build_h3, "__file__", "/app/build_h3.py")
+    loaded: list[tuple] = []
+    monkeypatch.setattr(duckdb_ext, "load_extension",
+                        lambda con, name, community=False: loaded.append((name, community)))
+
+    build_h3._load_h3(object())
+    assert loaded == [("h3", True)]

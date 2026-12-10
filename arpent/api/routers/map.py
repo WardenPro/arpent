@@ -4,14 +4,28 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import Field
 
-from ...tools import map_communes
-from ..schemas import ApiError, CommunesMap, MapListings, Place
+from ...tools import map_building, map_communes, map_sections, map_zones
+from ...tools.cache_search import CacheFilters
+from ..schemas import (
+    ApiError,
+    BuildingSheet,
+    CommunesMap,
+    MapListings,
+    Place,
+    SectionsMap,
+    ZoneCompare,
+)
 from .listings import _UNAVAILABLE, _run
 
 router = APIRouter(prefix="/api/v1/map", tags=["map"])
 
 BBOX = r"^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$"
+# One to four codes, commune (« 33063 », « 2A004 ») or section (« 33063000HT »):
+# INSEE code, then optionally a three-digit prefix and a two-character section.
+_ZONE = r"\d[\dAB]\d{3}(\d{3}[0-9A-Z]{2})?"
+ZONE_CODES = rf"^{_ZONE}(,{_ZONE}){{0,3}}$"
 
 
 def parse_bbox(raw: str) -> tuple[float, float, float, float]:
@@ -31,14 +45,48 @@ async def communes(
     return await _run(map_communes.communes, box, kind)
 
 
+class MapListingsQuery(CacheFilters):
+    """The explorer's filters, minus its order and page, plus the box shown.
+    Immobilier only: a car has no place on the price map."""
+
+    bbox: str = Field(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")
+    kind: Literal["for_sale", "for_rent"] = "for_sale"
+
+
 @router.get("/listings", response_model=MapListings, responses=_UNAVAILABLE)
-async def listings(
+async def listings(q: Annotated[MapListingsQuery, Query()]) -> Any:
+    """Les annonces actives de la zone affichée qui répondent aux filtres, une épingle chacune."""
+    box = parse_bbox(q.bbox)
+    return await _run(map_communes.listings, box, q)
+
+
+@router.get("/sections", response_model=SectionsMap, responses=_UNAVAILABLE)
+async def sections(
     bbox: Annotated[str, Query(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")],
-    kind: Literal["for_sale", "for_rent"] = "for_sale",
+    kind: Literal["all", "apartment", "house"] = "all",
 ) -> Any:
-    """Les annonces actives d'une petite zone, une épingle chacune (carte zoomée)."""
-    box = parse_bbox(bbox)
-    return await _run(map_communes.listings, box, kind)
+    """Médiane €/m² des ventes par section cadastrale dans la zone affichée (contours Etalab)."""
+    return await _run(map_sections.sections, parse_bbox(bbox), kind)
+
+
+@router.get("/zones/compare", response_model=ZoneCompare)
+async def compare_zones(
+    codes: Annotated[str, Query(max_length=60, pattern=ZONE_CODES,
+                                description="communes (INSEE) et/ou sections, séparées par des virgules ; la première est la référence")],
+    kind: Literal["all", "apartment", "house"] = "all",
+) -> Any:
+    """Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone."""
+    # The pattern already holds every rule parse_codes checks; it also dedupes.
+    return await map_zones.compare(map_zones.parse_codes(codes), kind)
+
+
+@router.get("/building", response_model=BuildingSheet)
+async def building(
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lng: Annotated[float, Query(ge=-180, le=180)],
+) -> Any:
+    """Fiche bâtiment : parcelle, PLU, RNB/BDNB, DPE de l'adresse et ventes DVF de la parcelle."""
+    return await map_building.building(lat, lng)
 
 
 @router.get("/place", response_model=Place, responses={**_UNAVAILABLE, 404: {"model": ApiError, "description": "commune inconnue"}})

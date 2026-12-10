@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from arpent.api import main
-from arpent.tools import map_communes
+from arpent.tools import cache_search, map_communes
+from arpent.tools.cache_search import CacheFilters
 from arpent.web import data
 
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
@@ -227,7 +228,7 @@ def test_street_level_lists_the_ads_themselves(explorer):  # noqa: F811
     assert pin == {"id": "pin-paris", "title": "Annonce pin-paris", "price": 100_000.0,
                    "kind": "for_sale", "property_type": "apartment", "surface": 50.0,
                    "rooms": 2, "city": "Paris", "lat": LAT + 0.004, "lng": LNG + 0.004}
-    rents = map_communes.listings(STREET, "for_rent")["listings"]
+    rents = map_communes.listings(STREET, CacheFilters(kind="for_rent"))["listings"]
     assert "pin-rent" in {l["id"] for l in rents}
     assert all(l["kind"] == "for_rent" for l in rents)
 
@@ -245,8 +246,8 @@ def test_street_level_is_capped_newest_first(explorer, monkeypatch):  # noqa: F8
     assert map_communes.listings(STREET) == out
 
 
-def test_street_level_refuses_wide_boxes_and_empty_ones(explorer):  # noqa: F811
-    wide = map_communes.listings(BOX)
+def test_pins_refuse_only_boxes_wider_than_a_country(explorer):  # noqa: F811
+    wide = map_communes.listings((-30.0, 30.0, 30.0, 60.0))
     assert wide == {"listings": [], "total": 0, "truncated": False, "too_wide": True}
     empty = map_communes.listings((1.0, 45.0, 1.01, 45.01))
     assert empty == {"listings": [], "total": 0, "truncated": False, "too_wide": False}
@@ -268,8 +269,88 @@ def test_listings_route(api):
     assert body["listings"] and body["total"] == len(body["listings"]) and not body["too_wide"]
     rents = api.get("/api/v1/map/listings", params={"bbox": bbox, "kind": "for_rent"}).json()
     assert all(l["kind"] == "for_rent" for l in rents["listings"])
-    wide = ",".join(str(v) for v in BOX)
-    assert api.get("/api/v1/map/listings", params={"bbox": wide}).json()["too_wide"]
+    planisphere = "-30,30,30,60"
+    assert api.get("/api/v1/map/listings", params={"bbox": planisphere}).json()["too_wide"]
     for bad in ("1,2,3", "a,b,c,d", "1,2,3,4,5"):
         assert api.get("/api/v1/map/listings", params={"bbox": bad}).status_code == 422, bad
     assert api.get("/api/v1/map/listings", params={"bbox": bbox, "kind": "car"}).status_code == 422
+    assert api.get("/api/v1/map/listings").status_code == 422  # no box, no pins
+
+
+# ------------------------------------- the explorer's map: its search, any zoom
+#
+# La vue « Carte » de l'explorateur épingle les annonces de la recherche en
+# cours dans la zone affichée, à tous les zooms : mêmes filtres que la liste,
+# des boîtes aussi larges qu'une région ou la France, un plafond sur le nombre.
+
+def _pins(box=STREET, **filters):
+    return {l["id"] for l in map_communes.listings(box, CacheFilters(**filters))["listings"]}
+
+
+def test_pins_follow_the_explorers_filters(explorer):  # noqa: F811
+    _add_ads(explorer, [_map_ad("cheap-far", *LONELY, price=50_000),
+                        _map_ad("dear", LAT + 0.004, LNG + 0.004, price=400_000)])
+    every = _pins()
+    assert {"seaview", "commerce", "pro-flat", "bargain", "dear"} <= every
+    assert "cheap-far" not in every  # outside the box, whatever its price
+    assert "dear" not in _pins(price_max=150_000)
+    assert {"seaview", "commerce"} <= _pins(price_max=150_000)
+    # Keywords, seller, DPE: the explorer's own SQL, not a copy of it.
+    assert _pins(q="vue mer") == {"seaview", "pro-flat"}
+    assert _pins(seller_kind="pro") == {"pro-flat"}
+    assert {"seaview", "pro-flat"} <= _pins(dpe_max="B")
+    assert "commerce" not in _pins(dpe_max="B")
+    assert _pins(property_type="house") == set()
+    assert "seaview" in _pins(city="nancy") and _pins(city="Strasbourg") == set()
+
+
+def test_pins_match_the_explorers_count_inside_the_box(explorer):  # noqa: F811
+    """The pins of a box holding the whole search are the search itself."""
+    whole = (LNG - 2, LAT - 2, LNG + 2, LAT + 2)  # Nancy and Strasbourg, ~ a region
+    for filters in ({}, {"q": "vue mer"}, {"price_max": 100_000}, {"department": "67"}):
+        pins = map_communes.listings(whole, CacheFilters(**filters))
+        listed = cache_search.search(cache_search.CacheQuery(**filters, page_size=100))
+        located = {l["id"] for l in listed["listings"] if l["lat"] is not None}
+        assert listed["total"] <= 100
+        assert {l["id"] for l in pins["listings"]} == located, filters
+        assert pins["total"] == len(located) and not pins["too_wide"]
+
+
+def test_a_region_wide_box_is_pinned(explorer):  # noqa: F811
+    """Zoomed out to a town (0.4°), a region (4°), France: the pins are still there."""
+    near = _pins(BOX)
+    assert {"seaview", "pro-flat"} <= near and "far-away" not in near
+    region = _pins((LNG - 2, LAT - 2, LNG + 2, LAT + 2))
+    assert "far-away" in region and near <= region
+    france = map_communes.listings((-5.2, 41.3, 9.6, 51.1))
+    assert not france["too_wide"]
+    assert {"far-away", "seaview"} <= {l["id"] for l in france["listings"]}
+
+
+def test_a_capped_search_keeps_the_newest_in_a_fixed_order(explorer, monkeypatch):  # noqa: F811
+    now = int(time.time())
+    _add_ads(explorer, [_map_ad(f"cap-{i}", LAT + 0.004, LNG + 0.004, first_seen=now - i,
+                                price=60_000 + i) for i in range(6)]
+             + [_map_ad(f"tie-{c}", LAT + 0.004, LNG + 0.004, first_seen=now + 10, price=61_000)
+                for c in "cab"])
+    monkeypatch.setattr(map_communes, "LISTING_LIMIT", 5)
+    out = map_communes.listings(BOX, CacheFilters(price_min=60_000, price_max=61_000))
+    assert [l["id"] for l in out["listings"]] == ["tie-a", "tie-b", "tie-c", "cap-0", "cap-1"]
+    # `total` counts the filtered search, not the whole box.
+    assert out["total"] == 9 and out["truncated"]
+    assert map_communes.listings(BOX, CacheFilters(price_min=60_000, price_max=61_000)) == out
+
+
+def test_route_takes_the_explorers_filters(api):
+    base = {"bbox": ",".join(str(v) for v in BOX)}
+    every = api.get("/api/v1/map/listings", params=base).json()
+    keyed = api.get("/api/v1/map/listings", params={**base, "q": "vue mer"}).json()
+    assert {l["id"] for l in keyed["listings"]} == {"seaview", "pro-flat"}
+    assert keyed["total"] == 2 < every["total"]
+    cheap = api.get("/api/v1/map/listings",
+                    params={**base, "price_max": 92_000, "property_type": "apartment"}).json()
+    assert cheap["listings"] and all(l["price"] <= 92_000 for l in cheap["listings"])
+    # The explorer's validation, word for word.
+    for bad in ({"zipcode": "75"}, {"dpe_max": "Z"}, {"near": "91,2"}, {"price_min": -1},
+                {"property_type": "castle"}):
+        assert api.get("/api/v1/map/listings", params={**base, **bad}).status_code == 422, bad
