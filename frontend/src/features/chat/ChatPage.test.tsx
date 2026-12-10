@@ -255,6 +255,35 @@ describe('ChatPage', () => {
     expect(within(joined).getByText('nouveau.pdf')).toBeInTheDocument()
   })
 
+  it('closes the document menu on a click elsewhere, on focus elsewhere and on Escape', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+    })
+    page()
+    const plus = await screen.findByRole('button', { name: 'Joindre un document' })
+    const field = screen.getByLabelText('Votre message')
+
+    await userEvent.click(plus)
+    expect(await screen.findByText('Aucun autre document lisible.')).toBeInTheDocument()
+    await userEvent.click(field)
+    expect(screen.queryByRole('list', { name: 'Vos documents' })).not.toBeInTheDocument()
+    expect(field).toHaveFocus()
+
+    await userEvent.click(plus)
+    expect(await screen.findByRole('list', { name: 'Vos documents' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('list', { name: 'Vos documents' })).not.toBeInTheDocument()
+    expect(plus).toHaveFocus()
+
+    await userEvent.click(plus)
+    expect(await screen.findByRole('list', { name: 'Vos documents' })).toBeInTheDocument()
+    field.focus()
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'Vos documents' })).not.toBeInTheDocument(),
+    )
+  })
+
   it('shows provider errors, a missing configuration and a missing chat', async () => {
     stubApi({
       'GET /api/v1/assistant/models': () => ({ body: { models: [], problems: [] } }),
