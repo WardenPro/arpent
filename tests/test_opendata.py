@@ -6,7 +6,15 @@ query". Verified against the live endpoint when written.
 """
 from __future__ import annotations
 
+import httpx
+import pytest
+import tenacity
+
+from arpent import opendata
 from arpent.opendata import _ods_commune_where
+
+# Captured once: stubbing twice in one test would wrap an already-stubbed client.
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
 def test_matching_is_case_insensitive_and_keeps_compound_names():
@@ -55,3 +63,144 @@ def test_baseline_quality_filters_always_present():
     for clause in ("surface_reelle_bati>9", "valeur_fonciere>5000",
                    "nature_mutation='Vente'"):
         assert clause in where
+
+
+# ====================================================================
+# Régression : Géorisques sur réponses enregistrées, zéro réseau.
+# ====================================================================
+
+# Captures abrégées de l'API v1 (forme réelle : pagination + `data`).
+GASPAR_REPLY = {
+    "results": 2, "page": 1, "total_pages": 1, "response_code": 200,
+    "message": "OK", "next": None, "previous": None,
+    "data": [
+        {"code_insee": "54395", "libelle_commune": "Nancy",
+         "risques_detail": [{"num_risque": "11", "libelle_risque_long": "Inondation"}]},
+        {"code_insee": "54395", "libelle_commune": "Nancy",
+         "risques_detail": [{"num_risque": "13", "libelle_risque_long": "Mouvement de terrain"}]},
+    ],
+}
+RGA_REPLY = {"codeExposition": "2", "exposition": "Exposition moyenne"}
+
+
+def stub_georisques(monkeypatch, handler) -> list[httpx.Request]:
+    """Every request the client sends, answered by `handler`; no backoff wait."""
+    seen: list[httpx.Request] = []
+
+    def build(*a, **kw):
+        def wrapped(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return handler(request)
+        kw["transport"] = httpx.MockTransport(wrapped)
+        return _REAL_ASYNC_CLIENT(*a, **kw)
+
+    monkeypatch.setattr(opendata.httpx, "AsyncClient", build)
+    monkeypatch.setattr(opendata.georisques.retry, "wait", tenacity.wait_none())
+    return seen
+
+
+async def test_a_recorded_reply_is_returned_verbatim(monkeypatch):
+    stub_georisques(monkeypatch, lambda r: httpx.Response(200, json=GASPAR_REPLY))
+    assert await opendata.georisques("gaspar", code_insee="54395") == GASPAR_REPLY
+
+
+async def test_an_insee_query_sends_the_code_and_a_first_page(monkeypatch):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, json=GASPAR_REPLY))
+    await opendata.georisques("gaspar", code_insee="54395", limit=20)
+    url = seen[0].url
+    assert str(url).startswith("https://www.georisques.gouv.fr/api/v1/gaspar/risques?")
+    assert dict(url.params) == {"page": "1", "page_size": "20", "code_insee": "54395"}
+    assert seen[0].headers["User-Agent"].startswith("arpent/")
+
+
+async def test_a_point_query_sends_longitude_first(monkeypatch):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, json=RGA_REPLY))
+    out = await opendata.georisques("rga", lat=48.69, lng=6.18, rayon_m=500)
+    assert out == RGA_REPLY
+    params = seen[0].url.params
+    assert params["latlon"] == "6.18,48.69"          # lon,lat : l'ordre de l'API
+    assert params["rayon"] == "500"
+    assert "code_insee" not in params
+
+
+async def test_a_latitude_alone_is_not_a_point(monkeypatch):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, json={}))
+    await opendata.georisques("rga", code_insee="54395", lat=48.69)
+    assert "latlon" not in seen[0].url.params and "rayon" not in seen[0].url.params
+
+
+@pytest.mark.parametrize("limit,page_size", [(1, "1"), (50, "50"), (100, "100"), (500, "100")])
+async def test_page_size_is_capped_at_100(monkeypatch, limit, page_size):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, json={}))
+    await opendata.georisques("catnat", code_insee="54395", limit=limit)
+    assert seen[0].url.params["page_size"] == page_size
+
+
+@pytest.mark.parametrize("kind,path", [
+    ("gaspar", "/gaspar/risques"), ("ppr", "/gaspar/ppr"), ("catnat", "/gaspar/catnat"),
+    ("tri", "/gaspar/tri"), ("azi", "/gaspar/azi"), ("sismicite", "/zonage_sismique"),
+    ("rga", "/rga"), ("icpe", "/installations_classees"), ("sis", "/sis"),
+    ("radon", "/radon"), ("mvt", "/mvt"), ("cavites", "/cavites"),
+])
+async def test_each_kind_reaches_its_endpoint(monkeypatch, kind, path):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, json={}))
+    await opendata.georisques(kind, code_insee="54395")
+    assert seen[0].url.path == "/api/v1" + path
+
+
+def test_the_kinds_list_is_sorted_and_covers_the_dossier():
+    from arpent import dossier
+    kinds = opendata.georisques_kinds()
+    assert kinds == sorted(kinds) and len(kinds) == 12
+    assert set(dossier.RISK_KINDS) <= set(kinds)
+
+
+async def test_an_unknown_kind_sends_nothing(monkeypatch):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, json={}))
+    with pytest.raises(ValueError, match="unknown georisques kind: inondation"):
+        await opendata.georisques("inondation", code_insee="54395")
+    assert seen == []
+
+
+@pytest.mark.parametrize("status", [400, 404, 422])
+async def test_a_client_error_is_an_answer_not_retried(monkeypatch, status):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(status, json={"message": "x"}))
+    with pytest.raises(httpx.HTTPStatusError):
+        await opendata.georisques("gaspar", code_insee="00000")
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+async def test_a_transient_error_is_retried_then_succeeds(monkeypatch, status):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status) if len(seen) == 1 else httpx.Response(200, json=RGA_REPLY)
+
+    seen = stub_georisques(monkeypatch, handler)
+    assert await opendata.georisques("rga", code_insee="54395") == RGA_REPLY
+    assert len(seen) == 2
+
+
+async def test_three_failures_raise_the_original_http_error(monkeypatch):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(503, text="maintenance"))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        await opendata.georisques("rga", code_insee="54395")
+    assert exc.value.response.status_code == 503
+    assert len(seen) == 3
+
+
+async def test_a_timeout_is_retried(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if len(seen) < 3:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(200, json=GASPAR_REPLY)
+
+    seen = stub_georisques(monkeypatch, handler)
+    assert (await opendata.georisques("gaspar", code_insee="54395"))["results"] == 2
+    assert len(seen) == 3
+
+
+async def test_a_malformed_body_raises_without_retrying(monkeypatch):
+    seen = stub_georisques(monkeypatch, lambda r: httpx.Response(200, text="<html>oops</html>"))
+    with pytest.raises(ValueError):
+        await opendata.georisques("gaspar", code_insee="54395")
+    assert len(seen) == 1
