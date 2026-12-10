@@ -1,7 +1,7 @@
-import { BellRing, CheckCheck, TrendingDown } from 'lucide-react'
+import { BellRing, CheckCheck, Sparkles, TrendingDown } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { useSearches, useSetAlerts, type AlertSwitches } from '../../api/account'
+import { useSearches, useSetAlerts, WATCH_EVERY, type AlertSwitches } from '../../api/account'
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
@@ -10,6 +10,7 @@ const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 
 const KIND = {
   new_listing: { label: 'Nouvelle annonce', icon: BellRing },
   price_drop: { label: 'Baisse de prix', icon: TrendingDown },
+  ai_pick: { label: 'Sélection IA', icon: Sparkles },
 } as const
 
 function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
@@ -36,10 +37,11 @@ function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
   )
 }
 
-const SWITCHES: [keyof AlertSwitches, string][] = [
+const SWITCHES: [Exclude<keyof AlertSwitches, 'watch_every_h'>, string][] = [
   ['alert_new', 'Nouvelles annonces'],
   ['alert_price_drop', 'Baisses de prix'],
   ['alert_email', 'Par e-mail'],
+  ['watch', 'Veille IA'],
 ]
 
 function SearchAlerts({ search }: { search: SavedSearch }) {
@@ -58,14 +60,36 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
           <input
             type="checkbox"
             checked={!!search[field]}
-            // E-mail only makes sense for a search that is watched.
-            disabled={set.isPending || (field === 'alert_email' && !watching)}
+            // E-mail and the veille only make sense for a search that is watched.
+            disabled={
+              set.isPending || (field !== 'alert_new' && field !== 'alert_price_drop' && !watching)
+            }
             onChange={(e) => set.mutate({ id: search.id, body: { [field]: e.target.checked } })}
             aria-label={`${label} pour « ${search.name} »`}
           />
           {label}
         </label>
       ))}
+      {search.watch && (
+        <select
+          value={search.watch_every_h}
+          disabled={set.isPending}
+          onChange={(e) =>
+            set.mutate({
+              id: search.id,
+              body: { watch_every_h: Number(e.target.value) as typeof search.watch_every_h },
+            })
+          }
+          aria-label={`Fréquence de la veille de « ${search.name} »`}
+          className="rounded-md border border-line bg-bg px-2 py-1 text-sm"
+        >
+          {WATCH_EVERY.map(([hours, label]) => (
+            <option key={hours} value={hours}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
     </li>
   )
 }
@@ -85,8 +109,10 @@ export function NotificationsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
           <p className="mt-1 text-sm text-muted">
-            Nouvelles annonces et baisses de prix de vos recherches sauvegardées, relevées dans les
-            annonces déjà indexées : une alerte ne lance jamais de recherche payante.
+            Nouvelles annonces et baisses de prix de vos recherches sauvegardées. Une alerte simple
+            lit les annonces déjà indexées ; avec la veille IA, la recherche est relancée sur
+            leboncoin au rythme choisi et seuls les 3 biens les plus intéressants vous sont
+            notifiés.
           </p>
         </div>
         <button

@@ -826,7 +826,8 @@ export interface paths {
     head?: never
     /**
      * Set Alerts
-     * @description Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix, e-mail).
+     * @description Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix,
+     *     e-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures).
      */
     patch: operations['set_alerts_api_v1_me_searches__search_id__patch']
     trace?: never
@@ -1744,7 +1745,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: 'new_listing' | 'price_drop'
+      kind: 'new_listing' | 'price_drop' | 'ai_pick'
       /** Listing Id */
       listing_id: string
       /** Read */
@@ -1966,10 +1967,31 @@ export interface components {
     }
     /** SavedSearchIn */
     SavedSearchIn: {
+      /**
+       * Alert New
+       * @default false
+       */
+      alert_new: boolean
+      /**
+       * Alert Price Drop
+       * @default false
+       */
+      alert_price_drop: boolean
       /** Name */
       name: string
       /** Query */
       query: string
+      /**
+       * Watch
+       * @default false
+       */
+      watch: boolean
+      /**
+       * Watch Every H
+       * @default 24
+       * @enum {integer}
+       */
+      watch_every_h: 1 | 3 | 6 | 12 | 24
     }
     /** SavedSearchOut */
     SavedSearchOut: {
@@ -1996,6 +2018,19 @@ export interface components {
       name: string
       /** Query */
       query: string
+      /**
+       * Watch
+       * @default false
+       */
+      watch: boolean
+      /**
+       * Watch Every H
+       * @default 24
+       * @enum {integer}
+       */
+      watch_every_h: 1 | 3 | 6 | 12 | 24
+      /** Watched At */
+      watched_at?: number | null
     }
     /** ScheduleIn */
     ScheduleIn: {
@@ -2059,6 +2094,10 @@ export interface components {
       alert_new?: boolean | null
       /** Alert Price Drop */
       alert_price_drop?: boolean | null
+      /** Watch */
+      watch?: boolean | null
+      /** Watch Every H */
+      watch_every_h?: (1 | 3 | 6 | 12 | 24) | null
     }
     /** SearchPage */
     SearchPage: {

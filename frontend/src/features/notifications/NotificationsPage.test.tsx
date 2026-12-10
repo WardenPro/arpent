@@ -25,6 +25,8 @@ const SEARCH: SavedSearch = {
   alert_new: true,
   alert_price_drop: false,
   alert_email: false,
+  watch: false,
+  watch_every_h: 24,
 }
 
 describe('NotificationsPage', () => {
@@ -83,6 +85,38 @@ describe('NotificationsPage', () => {
     await userEvent.click(screen.getByLabelText('Nouvelles annonces pour « Nancy »'))
     await userEvent.click(screen.getByLabelText('Baisses de prix pour « Nancy »'))
     await waitFor(() => expect(screen.getByLabelText('Par e-mail pour « Nancy »')).toBeDisabled())
+    expect(screen.getByLabelText('Veille IA pour « Nancy »')).toBeDisabled()
+  })
+
+  it('shows the AI picks and switches a search’s veille and its rhythm', async () => {
+    let search: SavedSearch = { ...SEARCH, alert_price_drop: true }
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/notifications': () => ({
+        body: {
+          unread: 1,
+          items: [note(1, { kind: 'ai_pick', detail: '20 % sous le marché, sans risque.' })],
+        },
+      }),
+      'GET /api/v1/me/searches': () => ({ body: [search] }),
+      'PATCH /api/v1/me/searches/s1': async (_u, req) => {
+        const patch = (await req.json()) as Partial<SavedSearch>
+        bodies.push(patch)
+        search = { ...search, ...patch }
+        return { body: search }
+      },
+    })
+    renderPage(<NotificationsPage />)
+    const list = await screen.findByRole('list', { name: 'Notifications' })
+    expect(within(list).getByText(/^Sélection IA · Nancy/)).toBeInTheDocument()
+    expect(within(list).getByText('20 % sous le marché, sans risque.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Fréquence de la veille de « Nancy »')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText('Veille IA pour « Nancy »'))
+    const every = await screen.findByLabelText('Fréquence de la veille de « Nancy »')
+    expect(every).toHaveValue('24')
+    await userEvent.selectOptions(every, '3')
+    await waitFor(() => expect(every).toHaveValue('3'))
+    expect(bodies).toEqual([{ watch: true }, { watch_every_h: 3 }])
   })
 
   it('draws placeholders for the notifications and the alerts while they load', async () => {

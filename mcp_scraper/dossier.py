@@ -114,6 +114,10 @@ async def _risks(insee: Optional[str], lat: float, lng: float,
     return out
 
 
+# The veille (worker/watch.py) ranks its shortlist on the same summary.
+risks = _risks
+
+
 async def _pois(lat: float, lng: float, radius_m: int) -> dict:
     async def one(kind: str):
         return kind, await geo_pois(kind, lat, lng, radius_m, limit=30)

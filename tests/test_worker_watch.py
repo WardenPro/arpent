@@ -1,0 +1,204 @@
+"""Veille IA (worker/watch.py): the saved search run live at its rhythm, its new
+ads and price drops ranked, and only the model's picks notified.
+
+The live run and the model are scripted: the fake `search` tool writes its ad
+into the demo world's listings.db, as the MCP server does; Géorisques and the
+yield are stubbed, so the points of each ad are known."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+from contextlib import asynccontextmanager
+
+import pytest
+from sqlalchemy import select
+
+from mcp_scraper import duck
+from mcp_scraper.appdb import accounts, db
+from mcp_scraper.appdb.models import Notification, SavedSearch, Usage, User
+from mcp_scraper.assistant import config, service
+from mcp_scraper.assistant.providers.fake import FakeProvider
+from mcp_scraper.tools.cache_search import CacheQuery
+from mcp_scraper.worker import alerts, watch
+
+from .test_cache_search import _COLUMNS, _ad
+from .test_web import world  # noqa: F401 — fixture re-export
+from .test_worker_alerts import HOUR, T0, listings  # noqa: F401 — fixture re-export
+
+PROVIDERS = """
+providers:
+  local: {type: fake, models: {rapide: {label: Rapide, cost_in: 1, cost_out: 2}}}
+"""
+
+
+class Tools:
+    """A ToolBox stand-in: records each live search and writes its ad."""
+
+    def __init__(self, path, *, error=False):
+        self.path, self.error, self.calls = path, error, []
+
+    @asynccontextmanager
+    async def __call__(self, policy):
+        assert policy.allow_paid and policy.allowlist == frozenset({"search"})
+        yield self
+
+    async def call(self, name, args):
+        self.calls.append((name, args))
+        if self.error:
+            return json.dumps({"error": "budget du jour atteint"}), True
+        conn = sqlite3.connect(self.path)
+        conn.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                     _ad("live", 120_000, title="Trouvé en direct", first_seen=T0 + 3 * HOUR - 10))
+        conn.commit()
+        conn.close()
+        duck.close()
+        return "{}", False
+
+
+def _assistant(tools, script=None):
+    fake = FakeProvider(script or [{"text": "pas du JSON"}])
+    return service.Assistant(config=config.parse(PROVIDERS), provider_for=lambda s, m: fake,
+                             tools=tools), fake
+
+
+def _user(email="a@x.fr", admin=True):
+    with db.session() as s:
+        user = accounts.create_user(s, email, "Camille", "correct horse battery", is_admin=admin)
+        s.commit()
+        return user.id
+
+
+def _search(user_id, query="city=Nancy", every=6, **kw):
+    with db.session() as s:
+        row = SavedSearch(user_id=user_id, name="Nancy", query=query, created_at=T0,
+                          alert_new=kw.get("new", True), alert_price_drop=kw.get("drop", True),
+                          watch=True, watch_every_h=every)
+        s.add(row)
+        s.commit()
+        return row.id
+
+
+@pytest.fixture
+def figures(monkeypatch):
+    """Discounts, yields and risks of the ads, by id."""
+    decote = {"fresh": 5.0, "cut": 20.0, "live": 12.0}
+    real = watch.listing_cards
+
+    def cards(ids):
+        found = real(ids)
+        for lid, card in found.items():
+            card["market"] = {"decote_pct": decote.get(lid)}
+        return found
+
+    async def risks(card):
+        return ["zone inondable"] if card["id"] == "fresh" else []
+
+    monkeypatch.setattr(watch, "listing_cards", cards)
+    monkeypatch.setattr(watch, "commune_yield", lambda insee, ptype: 6.0)
+    monkeypatch.setattr(watch, "risks_near", risks)
+    monkeypatch.setattr(watch.brd_secrets, "search_ready", lambda: True)
+
+
+def _notes():
+    with db.session() as s:
+        return [(n.kind, n.listing_id, n.detail)
+                for n in s.scalars(select(Notification).order_by(Notification.id))]
+
+
+def run(assistant, now):
+    return asyncio.run(watch.run_once(assistant, now=now))
+
+
+def test_live_run_then_the_model_picks_and_only_its_picks_are_notified(listings, figures):  # noqa: F811 — pytest fixture injection
+    uid = _user()
+    sid = _search(uid)
+    tools = Tools(listings)
+    picks = {"picks": [{"id": "cut", "why": "20 % sous le marché et prix en baisse."},
+                       {"id": "live", "why": "Nouveau, 12 % sous le marché."},
+                       {"id": "inconnu", "why": "pas dans la liste"}]}
+    assistant, fake = _assistant(tools, [{"text": "```json\n" + json.dumps(picks) + "\n```"}])
+    result = run(assistant, T0 + 3 * HOUR)
+    assert (result.searches, result.live, result.picked, result.failed) == (1, 1, 2, [])
+    ((name, args),) = tools.calls
+    assert name == "search" and args == {
+        "site": "leboncoin", "limit": watch.LIVE_LIMIT,
+        "filters": {"kind": "for_sale", "city": "Nancy"}}
+    assert _notes() == [("ai_pick", "cut", "20 % sous le marché et prix en baisse."),
+                        ("ai_pick", "live", "Nouveau, 12 % sous le marché.")]
+    # The model saw the shortlist with its figures, best first.
+    body = json.loads(fake.seen[0][-1].content)
+    assert [b["id"] for b in body["biens"]] == ["cut", "live", "fresh"]
+    assert body["biens"][2]["risques"] == ["zone inondable"]
+    assert body["criteres"] == {"kind": "for_sale", "city": "Nancy"}
+    with db.session() as s:
+        row = s.get(SavedSearch, sid)
+        assert (row.watched_at, row.checked_at) == (T0 + 3 * HOUR, T0 + 3 * HOUR)
+        (usage,) = s.scalars(select(Usage)).all()
+        assert usage.user_id == uid and usage.chat_id is None and usage.cost_usd > 0
+    # The plain alerts leave a watched search alone.
+    assert alerts.run_once(now=T0 + 3 * HOUR).searches == 0
+
+
+def test_the_rhythm_and_no_pick_twice(listings, figures):  # noqa: F811 — pytest fixture injection
+    _search(_user(), every=6)
+    tools = Tools(listings)
+    assistant, _ = _assistant(tools)
+    assert run(assistant, T0 + 3 * HOUR).picked == 3  # unreadable answer: the top three
+    assert run(assistant, T0 + 8 * HOUR).searches == 0  # 5 h later: not due
+    again = run(assistant, T0 + 9 * HOUR)
+    assert (again.searches, again.picked) == (1, 0)
+    assert len(tools.calls) == 2
+    assert [n[1] for n in _notes()] == ["cut", "live", "fresh"]
+
+
+def test_fallback_lines_say_the_figures(listings, figures):  # noqa: F811 — pytest fixture injection
+    _search(_user())
+    assistant, _ = _assistant(Tools(listings))
+    run(assistant, T0 + 3 * HOUR)
+    lines = {lid: detail for _, lid, detail in _notes()}
+    drop = f"−10 % : {alerts.euros(200_000)} → {alerts.euros(180_000)}"
+    assert lines["cut"] == (f"20 % sous le marché; prix en baisse ({drop}); "
+                            "rendement brut de la commune 6 %; aucun risque majeur relevé")
+    assert lines["fresh"].endswith("risques : zone inondable")
+
+
+def test_no_live_run_for_others_nor_a_model_past_the_quota(listings, figures):  # noqa: F811 — pytest fixture injection
+    uid = _user("b@x.fr", admin=False)
+    _search(uid)
+    with db.session() as s:
+        s.get(User, uid).quota_usd = 0.000001
+        s.add(Usage(user_id=uid, model="local/rapide", input_tokens=10, output_tokens=10,
+                    cost_usd=1.0))
+        s.commit()
+    tools = Tools(listings)
+    assistant, fake = _assistant(tools)
+    result = run(assistant, T0 + 3 * HOUR)
+    assert (result.live, result.picked) == (0, 2)  # the index only: no « live » ad
+    assert tools.calls == [] and fake.seen == []
+
+
+def test_a_failed_live_run_still_reads_the_index(listings, figures):  # noqa: F811 — pytest fixture injection
+    _search(_user())
+    assistant, _ = _assistant(Tools(listings, error=True))
+    result = run(assistant, T0 + 3 * HOUR)
+    assert (result.live, result.picked, result.failed) == (0, 2, [])
+
+
+def test_live_arguments_carry_every_filter():
+    cq = CacheQuery(kind="for_sale", q="vue mer, piscine", department="2a", dpe_max="C",
+                    near="43.17,5.6", radius_km=2.5, price_max=300000, rooms_min=3)
+    assert watch.live_arguments(cq) == {
+        "site": "leboncoin", "limit": watch.LIVE_LIMIT, "query": "vue mer piscine",
+        "filters": {"kind": "for_sale", "department": "2A", "price_max": 300000.0,
+                    "rooms_min": 3, "dpe": ["A", "B", "C"],
+                    "near": {"lat": 43.17, "lng": 5.6, "radius_m": 2500}}}
+
+
+def test_parse_picks_keeps_only_shortlisted_ids():
+    e = alerts.Event("new_listing", "a", 1, "T", "d")
+    short = [watch.Candidate(e, {"id": "a"})]
+    assert watch.parse_picks('{"picks": [{"id": "a", "why": " ok \\n "}, {"id": "a"}]}',
+                             short)[0].why == "ok"
+    assert watch.parse_picks("rien", short) == []
+    assert watch.parse_picks('{"picks": "a"}', short) == []

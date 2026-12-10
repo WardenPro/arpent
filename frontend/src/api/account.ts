@@ -228,11 +228,16 @@ export function useSearches() {
   return useQuery({ queryKey: SEARCHES, queryFn: () => unwrap(api.GET('/api/v1/me/searches')) })
 }
 
+/** A name and the explorer's query, and what the dialog ticked of the veille IA. */
+export type SaveSearchBody = Pick<
+  SavedSearch,
+  'name' | 'query' | 'watch' | 'alert_new' | 'alert_price_drop' | 'watch_every_h'
+>
+
 export function useSaveSearch() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (body: { name: string; query: string }) =>
-      unwrap(api.POST('/api/v1/me/searches', { body })),
+    mutationFn: (body: SaveSearchBody) => unwrap(api.POST('/api/v1/me/searches', { body })),
     onSuccess: (saved) =>
       client.setQueryData<SavedSearch[]>(SEARCHES, (list) => [saved, ...(list ?? [])]),
   })
@@ -251,8 +256,17 @@ export function useDeleteSearch() {
 }
 
 export type AlertSwitches = Partial<
-  Pick<SavedSearch, 'alert_new' | 'alert_price_drop' | 'alert_email'>
+  Pick<SavedSearch, 'alert_new' | 'alert_price_drop' | 'alert_email' | 'watch' | 'watch_every_h'>
 >
+
+/** How often the veille IA runs a search live, as the dialog and the alerts list offer it. */
+export const WATCH_EVERY: [SavedSearch['watch_every_h'], string][] = [
+  [1, 'Toutes les heures'],
+  [3, 'Toutes les 3 h'],
+  [6, 'Toutes les 6 h'],
+  [12, 'Toutes les 12 h'],
+  [24, 'Une fois par jour'],
+]
 
 /** Turns a saved search's alerts on or off (the worker reads them, lot 9). */
 export function useSetAlerts() {
