@@ -6,7 +6,7 @@ import { formatDistance } from '../../lib/format'
 const n = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 
 const STATUS: Record<RiskLine['status'], { label: string; className: string }> = {
-  high: { label: 'À regarder', className: 'bg-accent/15 text-accent-fg' },
+  high: { label: 'À regarder', className: 'border border-accent/40 text-accent-fg' },
   low: { label: 'Faible', className: 'bg-panel-hover text-fg/80' },
   none: { label: 'Rien de recensé', className: 'bg-success/15 text-success-fg' },
   unknown: { label: 'Non renseigné', className: 'bg-panel-hover text-muted' },

@@ -306,3 +306,31 @@ def test_unusable_coordinates_read_as_none(lat, lng):
 async def test_a_point_family_needs_a_point(sources):
     with pytest.raises(ValueError, match="sans coordonnées"):
         await environs._risk("rga", "13028", None, None)
+
+
+async def test_the_demo_world_answers_every_block_offline(monkeypatch):
+    """The e2e server swaps Géorisques and Overpass for e2e/demo_world: its
+    fixed answers must fill every block, through the real summaries."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "demo_world_env", Path(__file__).resolve().parent.parent / "e2e" / "demo_world.py")
+    assert spec and spec.loader
+    demo_world = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo_world)
+
+    async def no_network(*a, **kw):  # pragma: no cover — reached only on a regression
+        raise AssertionError("network")
+
+    monkeypatch.setattr(dossier, "od_georisques", demo_world.georisques)
+    monkeypatch.setattr(geo, "pois_many", demo_world.places)
+    monkeypatch.setattr(geo, "_overpass", no_network)
+    out = await environs.build(ROW)
+
+    assert all(s["ok"] for s in out["sources"])
+    assert {r["status"] for r in out["risks"]} >= {"high", "low", "none"}
+    for group in ("transports", "schools", "health", "shops"):
+        assert any(c["count"] for c in out[group]), group
+    assert out["transports"][0]["nearest"] == [{"name": "Gare centrale", "distance_m": 1450}]
+    assert await demo_world.georisques("sis") == {"results": 0, "data": []}
