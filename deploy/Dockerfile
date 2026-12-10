@@ -71,7 +71,12 @@ RUN --mount=type=secret,id=ca \
     if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
     pip install --no-cache-dir --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock
 COPY --from=wheel /dist/ /tmp/dist/
-RUN pip install --no-cache-dir --no-deps /tmp/dist/*.whl && rm -rf /tmp/dist
+# pip goes once the app is in: nothing runs it in the container, and it ships
+# its own vendored msgpack, urllib3 and pkg_resources (setuptools), which trivy
+# reports as fixable HIGH CVEs (pip 26.2.2, in the Python 3.13 base) that only a
+# new pip release could clear. Without it, the image is what the app needs.
+RUN pip install --no-cache-dir --no-deps /tmp/dist/*.whl && rm -rf /tmp/dist \
+    && python -m pip uninstall --yes pip
 USER 10001
 WORKDIR /home/lbc
 # Readable by any uid, and named as the directory of installed extensions
