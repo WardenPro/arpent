@@ -16,7 +16,7 @@ export function ThemeToggle() {
       onClick={toggle}
       aria-label={label}
       title={label}
-      className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+      className="rounded-md p-2 text-muted hover:bg-panel-hover hover:text-fg md:p-1.5"
     >
       {theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
     </button>

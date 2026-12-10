@@ -11,6 +11,7 @@ import { NavEntry } from './NavEntry'
 import { SavedList } from './SavedList'
 import { Skeleton, SkeletonGroup } from './Skeleton'
 import { EmptyHint, SidebarSection } from './SidebarSection'
+import { useSwipeToClose } from './useSwipeToClose'
 import { useUnroll } from './useUnroll'
 import { ThemeToggle } from './ThemeToggle'
 
@@ -24,13 +25,16 @@ interface Props {
  * The left rail of the reference captures. Favourites, saved searches and
  * recent views are the signed-in user's own (Lot 3), chats too (Lot 5).
  *
- * Three bands: the header, the lists — the only part that scrolls when they
- * outgrow the screen — and, under a rule, « Tarifs », the month gauge and the
- * account, always pinned to the bottom edge.
+ * Three bands: the header, the lists and, under a rule, « Tarifs », the month
+ * gauge and the account. On a wide screen the lists are the only part that
+ * scrolls and the last band stays pinned to the bottom edge. On a phone that
+ * band would take half of a small screen and leave the lists a sliver to
+ * scroll in, so there the whole drawer scrolls as one page instead.
  */
 export function Sidebar({ me, collapsed, onToggle }: Props) {
   const unread = useNotifications().data?.unread ?? 0
   const monthQuery = useMonth()
+  const swipe = useSwipeToClose(onToggle)
   if (collapsed) {
     // A phone keeps only the button, floating over the page's top-left corner:
     // a full-height rail would be an empty strip eating a tenth of the width.
@@ -49,17 +53,24 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
   }
   return (
     <>
-      {/* On a phone the open rail is a drawer over the page; a tap beside it folds it. */}
+      {/* On a phone the open rail is a drawer over the page; a tap beside it,
+          or a swipe to the left on it, folds it. */}
       <button
         type="button"
         tabIndex={-1}
         onClick={onToggle}
         aria-label="Fermer le menu"
-        className="fixed inset-0 z-30 bg-black/50 md:hidden"
+        className="fixed inset-0 z-30 animate-fade-in bg-black/50 motion-reduce:animate-none md:hidden"
       />
       <aside
         aria-label="Navigation principale"
-        className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col overflow-hidden border-r border-line bg-panel py-3 shadow-xl md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:shadow-none"
+        {...swipe.handlers}
+        style={
+          swipe.offset
+            ? { transform: `translateX(${swipe.offset}px)`, transition: 'none' }
+            : undefined
+        }
+        className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] touch-pan-y animate-drawer-in flex-col overflow-y-auto overscroll-contain border-r border-line bg-panel pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl transition-transform motion-reduce:animate-none md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:animate-none md:overflow-hidden md:py-3 md:shadow-none"
       >
         <div className="flex shrink-0 items-center justify-between px-4">
           <span className="text-sm font-semibold tracking-tight">lbc</span>
@@ -67,7 +78,7 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
             <Link
               to="/annonces"
               aria-label="Rechercher"
-              className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+              className="rounded-md p-2 text-muted hover:bg-panel-hover hover:text-fg md:p-1.5"
             >
               <Search size={16} />
             </Link>
@@ -76,15 +87,15 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
               type="button"
               onClick={onToggle}
               aria-label="Replier la barre latérale"
-              className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+              className="rounded-md p-2 text-muted hover:bg-panel-hover hover:text-fg md:p-1.5"
             >
               <ArrowLeft size={16} />
             </button>
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          <section className="mt-5">
+        <div className="flex-1 px-2 pb-3 md:min-h-0 md:overflow-y-auto">
+          <section className="mt-4 md:mt-5">
             <p className="px-2 text-xs text-muted">Explorer</p>
             <nav className="mt-1.5 flex flex-col gap-0.5">
               {EXPLORER.map((item) => (
@@ -96,7 +107,7 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
           <RecentChats />
           <PersonalBlocks />
 
-          <section className="mt-5">
+          <section className="mt-4 md:mt-5">
             <p className="px-2 text-xs text-muted">Vos alertes</p>
             <div className="mt-1.5">
               <NavEntry item={NOTIFICATIONS} badge={unread} />
@@ -144,7 +155,7 @@ function RecentChats() {
               <NavLink
                 to={`/chat/${c.id}`}
                 className={({ isActive }) =>
-                  `block truncate rounded-md px-2 py-1 text-sm hover:bg-panel-hover ${isActive ? 'bg-panel-hover' : ''}`
+                  `block truncate rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover md:py-1 ${isActive ? 'bg-panel-hover' : ''}`
                 }
               >
                 {c.pending && (
@@ -199,7 +210,7 @@ function PersonalBlocks() {
               <li key={s.id}>
                 <Link
                   to={`/annonces${s.query ? `?${s.query}` : ''}`}
-                  className="block truncate rounded-md px-2 py-1 text-sm hover:bg-panel-hover"
+                  className="block truncate rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover md:py-1"
                 >
                   {s.name}
                 </Link>

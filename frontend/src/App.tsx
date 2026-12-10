@@ -20,10 +20,7 @@ import { ListingPage } from './features/listings/ListingPage'
 import { MapPage } from './features/map/MapPage'
 import { PricingPage } from './features/pricing/PricingPage'
 import { NotFound } from './pages/Placeholder'
-
-function narrowScreen(): boolean {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches
-}
+import { narrowScreen } from './lib/screen'
 
 /** Signed out: only the login and the invite pages exist. */
 export function App() {
