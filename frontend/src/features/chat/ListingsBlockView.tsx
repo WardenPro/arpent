@@ -3,11 +3,18 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEven
 import { Link } from 'react-router'
 import { useListingCards, type ListingsBlock } from '../../api/chats'
 import type { ListingCard } from '../../api/client'
+import { describe, formatPrice, place } from '../../lib/format'
 import { ListingCardSkeleton, ListingCardView } from '../listings/ListingCardView'
 import { explorerLink } from './links'
 
 /** Cards drawn behind the top one: enough to read as a deck, few enough to stay light. */
 const BEHIND = 2
+/**
+ * How far each card behind sticks out below the top one, in px: the next one
+ * shows a strip with its price and what it is, the one after only its edge.
+ * The deck's bottom padding leaves room for the lowest still there.
+ */
+const PEEK = [0, 46, 56] as const
 /** A horizontal swipe or trackpad scroll shorter than this is not a « next ». */
 const SWIPE_PX = 50
 const WHEEL_PX = 30
@@ -33,6 +40,8 @@ export function ListingsBlockView({
   const [index, setIndex] = useState(0)
   const at = Math.min(index, Math.max(cards.length - 1, 0))
   const total = Math.max(block.total ?? 0, block.listing_ids.length)
+  // Room below the top card for the lowest card still behind it, none after the last.
+  const below = PEEK[Math.min(cards.length - 1 - at, BEHIND)] ?? 0
   const go = (step: number) => setIndex(Math.max(0, Math.min(cards.length - 1, at + step)))
 
   const wheelAt = useRef(0)
@@ -94,7 +103,8 @@ export function ListingsBlockView({
           onPointerDown={(e) => (pressX.current = e.clientX)}
           onPointerUp={onPointerUp}
           onPointerCancel={() => (pressX.current = null)}
-          className="mt-3 grid touch-pan-y rounded-xl pb-7 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          style={{ paddingBottom: below ? below + 6 : 4 }}
+          className="relative mt-3 grid touch-pan-y rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           {cards.map((card, i) => (
             <DeckCard key={card.id} card={card} offset={i - at} />
@@ -145,31 +155,51 @@ export function ListingsBlockView({
 
 /**
  * One card of the deck, placed by its distance to the top card: 0 is on top,
- * 1 and 2 peek out below it, tilted; a card already seen (< 0) has slid out
- * to the left. All share one grid cell, so the deck is as tall as its
- * tallest card. Only the top card can be reached or read: the ones behind
- * show their edge, not their text, and their photos are already loading.
+ * 1 and 2 peek out below it, slightly tilted; a card already seen (< 0) has
+ * slid out to the left. Only the top card is in the flow, so the deck is as
+ * tall as it: the others are laid over the same cell (both lines named: an
+ * absolute item's `auto` line is the padding edge) and cut to its height,
+ * whatever their own, and stick out by `PEEK` alone. Only the top card can be
+ * reached or read; the next one shows its price and kind in the strip that
+ * sticks out, so one sees what comes before going there, and the photos of
+ * those behind are already loading.
  */
 function DeckCard({ card, offset }: { card: ListingCard; offset: number }) {
   const top = offset === 0
   const hidden = offset < 0 || offset > BEHIND
+  const peek = PEEK[Math.min(Math.max(offset, 0), BEHIND)] ?? 0
   const transform =
     offset < 0
       ? 'translateX(-115%) rotate(-8deg)'
-      : `translateY(${offset * 12}px) scale(${1 - offset * 0.04}) rotate(${offset === 0 ? 0 : offset % 2 ? 2.5 : -2}deg)`
+      : `translateY(${peek}px) scale(${1 - offset * 0.03}) rotate(${offset === 0 ? 0 : offset % 2 ? 1 : -1.5}deg)`
   return (
     <div
       aria-hidden={!top}
       inert={!top}
       style={{ transform, zIndex: 10 - Math.abs(offset) }}
-      className={`relative [grid-area:1/1] origin-bottom transition-[transform,opacity] duration-500 ease-[cubic-bezier(.34,1.4,.64,1)] motion-reduce:transition-none ${
-        hidden ? 'pointer-events-none opacity-0' : 'opacity-100'
-      }`}
+      className={`[grid-area:1/1/2/2] origin-bottom transition-[transform,opacity] duration-500 ease-[cubic-bezier(.34,1.4,.64,1)] motion-reduce:transition-none ${
+        top ? 'relative' : 'absolute inset-0 overflow-hidden rounded-xl'
+      } ${hidden ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
     >
       <ListingCardView card={card} />
       {!top && (
-        <div className="absolute inset-0 rounded-xl border border-line bg-panel-hover shadow-lg" />
+        <div className="absolute inset-0 flex flex-col justify-end rounded-xl border border-line bg-panel-hover px-3 pb-2 shadow-lg">
+          {offset === 1 && <Peek card={card} />}
+        </div>
       )}
+    </div>
+  )
+}
+
+/** The next ad, in the strip it shows below the top card: price, then kind and town. */
+function Peek({ card }: { card: ListingCard }) {
+  return (
+    <div data-testid="deck-peek" className="min-w-0 text-xs leading-4">
+      <p className="truncate">
+        <span className="font-semibold">{formatPrice(card.price, card.kind)}</span>
+        <span className="text-muted">{` · ${describe(card)}`}</span>
+      </p>
+      <p className="truncate text-muted">{place(card)}</p>
     </div>
   )
 }
