@@ -4,9 +4,10 @@ The project was called lbc until the rename to Arpent. An install from
 before the rename keeps working without touching anything:
 
 * its `LBC_*` variables are read as the `ARPENT_*` of the same name, unless
-  that one was chosen too (`adopt_legacy_env`, run when the package is
-  imported and again after a `.env` is loaded). A default the Docker image
-  sets is not a choice: an `LBC_*` from an env file replaces it;
+  that one is set too (`adopt_legacy_env`, run when the package is imported
+  and again after a `.env` is loaded). The Docker image's own defaults come
+  last: it sets `ARPENT_DEFAULT_X`, never `ARPENT_X`, so the order is
+  `ARPENT_X` > `LBC_X` > `ARPENT_DEFAULT_X`, whoever set the first two;
 * its `~/.lbc-cache` (listings, app database, documents…) and `~/lbc/.cache`
   (DVF) stay in use as long as the new `~/.arpent` and `~/arpent/.cache` do
   not exist (`data_home`, `dvf_home`).
@@ -19,33 +20,60 @@ from pathlib import Path
 
 PREFIX = "ARPENT_"
 LEGACY_PREFIX = "LBC_"
-# Set by deploy/Dockerfile: the `ARPENT_X=value` pairs of its own `ENV`.
-IMAGE_DEFAULTS = "ARPENT_IMAGE_DEFAULTS"
+# deploy/Dockerfile sets its defaults under this prefix, not as ARPENT_X: a
+# value the image chose must never look like one the operator chose.
+DEFAULT_PREFIX = "ARPENT_DEFAULT_"
+# The ARPENT_X that hold an image default, so a later `.env` or LBC_X still
+# replaces them (space-separated names).
+FROM_IMAGE = "ARPENT_FROM_IMAGE"
 
 
-def image_defaults(environ: MutableMapping[str, str]) -> dict[str, str]:
-    """The values the Docker image set, by name (empty outside the image)."""
-    pairs = (item.partition("=") for item in environ.get(IMAGE_DEFAULTS, "").split())
-    return {name: value for name, sep, value in pairs if sep}
+def from_image(environ: MutableMapping[str, str] | None = None) -> set[str]:
+    """The ARPENT_X names that hold the image's default, not a choice."""
+    env = os.environ if environ is None else environ
+    return set(env.get(FROM_IMAGE, "").split())
+
+
+def choose(name: str, value: str, environ: MutableMapping[str, str] | None = None) -> None:
+    """Set `name` as a choice: it no longer counts as the image's default."""
+    env = os.environ if environ is None else environ
+    env[name] = value
+    _remember(env, from_image(env) - {name})
+
+
+def _remember(env: MutableMapping[str, str], names: set[str]) -> None:
+    if names:
+        env[FROM_IMAGE] = " ".join(sorted(names))
+    else:
+        env.pop(FROM_IMAGE, None)
 
 
 def adopt_legacy_env(environ: MutableMapping[str, str] | None = None) -> None:
-    """Copy each `LBC_X` into `ARPENT_X` when `ARPENT_X` is unset or empty, or
-    still holds the image's default.
+    """Fill each ARPENT_X, in this order: its own value, else `LBC_X` (an env
+    file from before the rename), else `ARPENT_DEFAULT_X` (the image).
 
-    The image sets `ARPENT_CACHE_DB=/data/listings.db`; a container started
-    with an env file from before the rename says `LBC_CACHE_DB=…` and means
-    it. Without the second rule the image's default won and the worker ran on
-    an empty SQLite database instead of the Postgres the env file names.
+    An image default set as ARPENT_X could not be told apart from an
+    operator's choice of the same value: with LBC_APP_DB_URL=postgresql… in
+    an env file, the image's SQLite won; with ARPENT_API_HOST=0.0.0.0 in the
+    Unraid template and LBC_API_HOST=127.0.0.1 in the shared env file, the
+    site answered only to itself. Keeping the image's values under their own
+    prefix leaves nothing to guess.
     """
     env = os.environ if environ is None else environ
-    defaults = image_defaults(env)
+    image = from_image(env)
     for name, value in list(env.items()):
         if name.startswith(LEGACY_PREFIX):
             new = PREFIX + name[len(LEGACY_PREFIX):]
-            current = env.get(new)
-            if not current or defaults.get(new) == current:
+            if not env.get(new) or new in image:
                 env[new] = value
+                image.discard(new)
+    for name, value in list(env.items()):
+        if name.startswith(DEFAULT_PREFIX):
+            new = PREFIX + name[len(DEFAULT_PREFIX):]
+            if not env.get(new):
+                env[new] = value
+                image.add(new)
+    _remember(env, image)
 
 
 def prefer(new: Path, legacy: Path) -> Path:

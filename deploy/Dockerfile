@@ -34,16 +34,19 @@ FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9
 # build time so the containers run without outbound access. 0 only for a
 # local build on a network that cannot reach extensions.duckdb.org.
 ARG DUCKDB_EXTENSIONS=1
+# The image's settings are ARPENT_DEFAULT_X, not ARPENT_X: an ARPENT_X or an
+# LBC_X (env file from before the rename) given at run time always wins over
+# them, even with the same value (arpent/paths.py).
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    ARPENT_CACHE_DB=/data/listings.db \
+    ARPENT_DEFAULT_CACHE_DB=/data/listings.db \
     DVF_DB_PATH=/data/dvf.duckdb \
-    ARPENT_APP_DB_URL=sqlite:////data/app.db \
-    ARPENT_DOCUMENTS_DIR=/data/documents \
-    ARPENT_IMAGE_CACHE=/data/cache/img \
-    ARPENT_API_HOST=0.0.0.0 \
+    ARPENT_DEFAULT_APP_DB_URL=sqlite:////data/app.db \
+    ARPENT_DEFAULT_DOCUMENTS_DIR=/data/documents \
+    ARPENT_DEFAULT_IMAGE_CACHE=/data/cache/img \
+    ARPENT_DEFAULT_API_HOST=0.0.0.0 \
     MCP_HTTP_HOST=0.0.0.0 \
-    ARPENT_LOG_FORMAT=json
+    ARPENT_DEFAULT_LOG_FORMAT=json
 # The release builds from a layer cache: a new value (release.yml passes the
 # day) rebuilds from here on, so the upgrade below is at most a day old
 # instead of frozen in the cache.
@@ -87,12 +90,7 @@ RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
       python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')" \
       && chmod -R a+rX /home/arpent/.duckdb && chmod 755 /home/arpent; \
     fi
-ENV ARPENT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions
-# Which of the values above are the image's defaults rather than an operator's
-# choice: an env file from before the rename (LBC_*) replaces these and only
-# these (arpent/paths.py). Keep it listing every ARPENT_* this file sets;
-# tests/test_paths.py checks it.
-ENV ARPENT_IMAGE_DEFAULTS="ARPENT_CACHE_DB=${ARPENT_CACHE_DB} ARPENT_APP_DB_URL=${ARPENT_APP_DB_URL} ARPENT_DOCUMENTS_DIR=${ARPENT_DOCUMENTS_DIR} ARPENT_IMAGE_CACHE=${ARPENT_IMAGE_CACHE} ARPENT_API_HOST=${ARPENT_API_HOST} ARPENT_LOG_FORMAT=${ARPENT_LOG_FORMAT} ARPENT_DUCKDB_EXTENSION_DIR=${ARPENT_DUCKDB_EXTENSION_DIR}"
+ENV ARPENT_DEFAULT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions
 VOLUME ["/data"]
 EXPOSE 8003 8000
 # The site's probe; compose replaces it for the MCP server and the worker.

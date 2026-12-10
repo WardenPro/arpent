@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .paths import adopt_legacy_env
+from .paths import adopt_legacy_env, choose, from_image
 
 _ROOT_ENV = Path(__file__).resolve().parent.parent / ".env"
 
@@ -30,9 +30,10 @@ def load(candidates: tuple[Path, ...] | None = None) -> Path | None:
             k, _, v = line.partition("=")
             key = k.strip().removeprefix("export ").strip()
             val = v.strip().strip('"').strip("'")
-            # Force-set if missing OR empty (e.g. DISPLAY="" inherited from parent)
-            if not os.environ.get(key):
-                os.environ[key] = val
+            # Force-set if missing OR empty (e.g. DISPLAY="" inherited from
+            # parent), or if it only holds the Docker image's default.
+            if not os.environ.get(key) or key in from_image():
+                choose(key, val)
         adopt_legacy_env()
         return candidate
     return None
