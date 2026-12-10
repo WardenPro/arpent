@@ -64,7 +64,7 @@ describe('ListingPage', () => {
     )
     expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
     // The top line carries the app's mark at its right end (shown on a phone only).
-    expect(screen.getByRole('link', { name: 'lbc, accueil' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'Arpent, accueil' })).toHaveAttribute('href', '/')
     await userEvent.click(screen.getByRole('button', { name: 'Photo 2 sur 2' }))
     expect(screen.getByRole('button', { name: 'Photo 2 sur 2' })).toHaveAttribute(
       'aria-current',

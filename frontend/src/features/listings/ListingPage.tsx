@@ -122,7 +122,7 @@ function TopRow() {
   return (
     <div className="flex items-center justify-between">
       <BackLink />
-      <Link to="/" aria-label="lbc, accueil" className="-my-2 -mr-1 rounded-md p-1 md:hidden">
+      <Link to="/" aria-label="Arpent, accueil" className="-my-2 -mr-1 rounded-md p-1 md:hidden">
         <img src="/favicon.svg" alt="" width={24} height={24} className="size-6" />
       </Link>
     </div>
