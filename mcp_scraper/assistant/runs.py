@@ -27,7 +27,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..appdb import db as appdb, quota
-from ..appdb.models import Agent, AgentRun, Chat, Usage, User, now
+from ..appdb.models import Agent, AgentRun, Chat, Notification, Usage, User, now
 from . import service
 
 log = logging.getLogger(__name__)
@@ -167,11 +167,16 @@ async def execute(assistant: service.Assistant, run_id: str,
             finish(db, run, quota.refusal(month))
             return run.status
         error: Optional[str] = None
+        routine = service.Routine(routine_since(db, run)) if run.schedule_id else None
+        shown: list[str] = []
         try:
             async with asyncio.timeout(timeout):
-                async for ev in service.answer(assistant, db, chat, run.question, run.model):
+                async for ev in service.answer(assistant, db, chat, run.question, run.model,
+                                               routine=routine):
                     if ev.type == "error":
                         error = str(ev.data.get("message") or "échec")
+                    elif ev.type == "ui_block" and ev.data.get("type") == "listings":
+                        shown += [str(i) for i in ev.data.get("listing_ids") or []]
         except TimeoutError:
             error = f"délai dépassé ({timeout:.0f} s)"
         except (KeyError, StopIteration):
@@ -181,5 +186,52 @@ async def execute(assistant: service.Assistant, run_id: str,
             error = f"échec : {type(e).__name__}"
         db.rollback()  # whatever the turn left half-written; its saved rows are committed
         run = db.get(AgentRun, run_id) or run
+        if routine is not None and error is None and shown:
+            try:
+                notify_picks(db, run, chat.title, shown, routine.since)
+            except Exception as e:  # noqa: BLE001 — the answer stands without its notifications
+                db.rollback()
+                log.warning("run %s: picks not notified: %s", run_id, type(e).__name__)
         finish(db, run, error)
         return run.status
+
+
+ROUTINE_FIRST_S = 7 * 86400  # a schedule's first occurrence looks back a week
+PICKS = 3
+
+
+def routine_since(db: Session, run: AgentRun) -> int:
+    """When the previous occurrence of this run's schedule was due."""
+    at = run.scheduled_for or run.created_at
+    before = db.scalar(select(func.max(AgentRun.scheduled_for)).where(
+        AgentRun.schedule_id == run.schedule_id, AgentRun.id != run.id,
+        AgentRun.scheduled_for < at))
+    return int(before) if before else at - ROUTINE_FIRST_S
+
+
+def notify_picks(db: Session, run: AgentRun, label: str, ids: list[str], since: int) -> int:
+    """The first `PICKS` ads a scheduled run showed, as « Sélection IA »
+    notifications (and pushes): only ads first seen since the previous
+    occurrence, each once per appearance."""
+    from ..tools import cache_search
+    from ..worker.alerts import euros
+
+    added = 0
+    for card in cache_search.cards(list(dict.fromkeys(ids))[:PICKS]):
+        first_seen = int(card.get("first_seen_at") or 0)
+        if first_seen < since:
+            continue  # an old ad shown again is not news
+        seen = db.scalar(select(Notification.id).where(
+            Notification.user_id == run.user_id, Notification.kind == "ai_pick",
+            Notification.listing_id == card["id"], Notification.event_at == first_seen))
+        if seen is not None:
+            continue
+        place = f" · {card['city']}" if card.get("city") else ""
+        price = euros(card["price"]) if card.get("price") else "Prix non indiqué"
+        db.add(Notification(user_id=run.user_id, search_id=None, kind="ai_pick",
+                            listing_id=card["id"], event_at=first_seen,
+                            title=str(card.get("title") or "Annonce")[:200],
+                            detail=f"{price}{place}"[:300], search_name=label[:120]))
+        added += 1
+    db.commit()
+    return added
