@@ -58,8 +58,20 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
 - **les notifications** sur `/notifications` (`/api/v1/notifications`) :
   nouvelles annonces et baisses de prix des recherches sauvegardées qui ont
   une alerte, avec un badge dans la barre latérale et, si `LBC_SMTP_HOST` est
-  défini, un récapitulatif par e-mail. Elles sont produites par `lbc-worker`,
-  qui relit les annonces déjà indexées et ne scrape jamais ;
+  défini, un récapitulatif par e-mail. Elles sont produites par `lbc-worker`.
+  Une alerte simple relit les annonces déjà indexées et ne scrape jamais. Une
+  recherche avec la **veille IA** (case à l'enregistrement ou sur la page
+  Notifications, avec nouveautés / baisses et une fréquence de 1 h à 24 h) est
+  relancée en direct sur leboncoin à ce rythme — pour un admin, BrightData
+  configuré, sous le plafond journalier ; l'index seul sinon — puis ses
+  nouveautés et baisses sont classées (décote DVF, rendement brut de la
+  commune, risques Géorisques) et le modèle n'en notifie que les 3 meilleures,
+  avec une phrase sur le pourquoi (`worker/watch.py`). Avec
+  `LBC_VAPID_PRIVATE_KEY` (générée par `python -m mcp_scraper.worker.push
+  --keys`, donnée à l'API et au worker), « Notifications sur cet appareil »
+  les envoie aussi en **push** au navigateur, même site fermé ; sur iPhone, le
+  site doit d'abord être ajouté à l'écran d'accueil (`worker/push.py`,
+  `public/sw.js`) ;
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
   les conversations, nouveautés, recherches et agents sont à portée ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
@@ -146,7 +158,25 @@ Code (Dev Containers), Coder et GitHub Codespaces :
 - **Données** : `~/.lbc-cache` (bases, documents, `providers.yaml`, coffre
   BrightData) et `~/lbc/.cache/dvf` sont des liens vers `.cache/` du dossier
   de travail, ignoré par git. Elles survivent donc à une reconstruction du
-  conteneur.
+  conteneur, mais pas à la suppression de l'espace.
+- **Données persistantes** : si un dossier est monté sur `/data`
+  (`LBC_PERSIST_DIR`, fixé par `devcontainer.json`), `post-create.sh` y place
+  `.env`, `.cache/lbc-cache` et `.cache/dvf`, et ne laisse que des liens dans
+  l'espace. Ce que l'espace contenait est déplacé la première fois ; ce que le
+  dossier contient déjà l'emporte (l'ancien contenu est mis de côté en
+  `*.avant-<date>`, jamais supprimé). Supprimer puis recréer l'espace ne perd
+  alors rien. Sur Coder, le modèle monte le dossier de l'hôte :
+
+  ```hcl
+  volumes {
+    host_path      = "/mnt/user/appdata/lbc"   # partage Unraid, propriété uid 1000
+    container_path = "/data"
+  }
+  ```
+
+  Dans `/data/.env`, faites pointer les chemins vers ce dossier :
+  `LBC_CACHE_DB=/data/lbc-cache/listings.db`, `DVF_DB_PATH=/data/dvf/dvf.duckdb`
+  et `LBC_PROVIDERS=/data/providers.yaml`.
 - **Ports** proposés : 8010 (démo), 8003 (`lbc-api`), 8000 (MCP en HTTP),
   5173 (Vite), 8002 (carte historique).
 

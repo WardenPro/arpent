@@ -1,6 +1,7 @@
 """Alerts on saved searches (lot 9): new ads and price drops since the last pass.
 
-The worker never scrapes. It reads what the indexer and the refresh timer
+These alerts never scrape (the veille IA does, see watch.py, and takes the
+searches it watches out of this pass). They read what the indexer and the refresh timer
 already stored in listings.db — `first_seen_at` for new ads, the
 `price_cuts` view for drops — through the same read-only DuckDB connection
 and the same filters as the explorer (`cache_search.where_clause`), so an
@@ -145,11 +146,13 @@ def store(db: Session, search: SavedSearch, events: list[Event]) -> int:
 
 def run_once(now: Optional[int] = None,
              session: Callable[[], Session] = appdb.session) -> Pass:
-    """One pass over every search with an alert on."""
+    """One pass over every search with an alert on and no veille."""
     until = (now if now is not None else int(time.time())) - SETTLE_S
     result = Pass()
     with session() as db:
+        # A watched search is the veille's (worker/watch.py): it notifies only its picks.
         searches = db.scalars(select(SavedSearch).where(
+            SavedSearch.watch.is_(False),
             or_(SavedSearch.alert_new, SavedSearch.alert_price_drop))).all()
         for search in searches:
             result.searches += 1

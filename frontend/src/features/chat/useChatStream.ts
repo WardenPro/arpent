@@ -18,6 +18,8 @@ export interface LiveAnswer {
   baseline: number
   /** The stream ended: the refetch that follows carries the stored answer. */
   finished: boolean
+  /** When it was sent, in epoch seconds: the thinking time counts from there. */
+  started: number
   text: string
   tools: LiveTool[]
   blocks: ListingsBlock[]
@@ -29,6 +31,7 @@ const EMPTY = (question: string, documents: DocumentRef[], baseline: number): Li
   documents,
   baseline,
   finished: false,
+  started: Date.now() / 1000,
   text: '',
   tools: [],
   blocks: [],
@@ -70,7 +73,14 @@ export function useChatStream(chatId: string | undefined) {
   useEffect(() => () => abort.current?.abort(), [chatId])
 
   const send = useCallback(
-    async (text: string, model?: string | null, documents: DocumentRef[] = [], baseline = 0) => {
+    async (
+      text: string,
+      model?: string | null,
+      documents: DocumentRef[] = [],
+      baseline = 0,
+      // Undefined: the conversation keeps the specialists' model it already has.
+      council?: string,
+    ) => {
       if (!chatId) return
       const controller = new AbortController()
       abort.current = controller
@@ -79,7 +89,7 @@ export function useChatStream(chatId: string | undefined) {
       try {
         await streamMessage(
           chatId,
-          { text, model, document_ids: documents.map((d) => d.id) },
+          { text, model, document_ids: documents.map((d) => d.id), council_model: council },
           (e) => {
             current = reduce(current, e)
             setLive(current)

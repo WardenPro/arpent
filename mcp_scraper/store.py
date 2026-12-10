@@ -129,6 +129,39 @@ CREATE TABLE IF NOT EXISTS spend (
     proxy_bytes       INTEGER NOT NULL DEFAULT 0,
     updated_at        INTEGER NOT NULL
 );
+
+-- One row per area a live search or a sweep has read (v6, see freshness.py).
+-- A search the cache already answers for the same area, with filters at least
+-- as narrow and a sweep younger than the freshness window, is not scraped
+-- again: two users asking for Metz the same week pay for one search.
+-- `scope` is the JSON of the non-location filters, `query` the folded free
+-- text ('' for none): both are part of the key, because a sweep for houses
+-- under 300 k€ says nothing about flats.
+CREATE TABLE IF NOT EXISTS area_sweeps (
+    site       TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    area_kind  TEXT NOT NULL,          -- department | zipcode | city | near
+    area_value TEXT NOT NULL,
+    scope      TEXT NOT NULL,
+    query      TEXT NOT NULL DEFAULT '',
+    swept_at   REAL NOT NULL,          -- unix seconds, sub-second: see sweeps_since
+    total      INTEGER,                -- what the site announced
+    scanned    INTEGER,                -- distinct ads actually read
+    complete   INTEGER NOT NULL DEFAULT 0,
+    source     TEXT NOT NULL,          -- search | indexer
+    PRIMARY KEY (site, kind, area_kind, area_value, scope, query)
+);
+CREATE INDEX IF NOT EXISTS idx_area_sweeps_recent ON area_sweeps(site, kind, swept_at);
+
+-- One live search per area at a time, across processes: the MCP server is
+-- replicable, and two replicas each holding an in-memory lock would still
+-- scrape the same city twice. A lease that outlives its owner (a killed
+-- process) simply expires.
+CREATE TABLE IF NOT EXISTS search_leases (
+    key        TEXT PRIMARY KEY,
+    owner      TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
 """
 
 # Views live apart from _SCHEMA and are dropped before each create: a view is
@@ -182,7 +215,8 @@ WHERE prev_price IS NOT NULL AND price <> prev_price;
 # Recorded in SQLite's own `user_version` header field so a future migration
 # can tell which shape it is looking at without inspecting every table.
 # v4: price_history.last_observed_at + unix-seconds timestamps + price_cuts view.
-SCHEMA_VERSION = 5
+# v6: area_sweeps + search_leases (freshness of an area, one live search per area).
+SCHEMA_VERSION = 6
 
 
 def _ensure_dir(path: Path) -> None:
@@ -895,6 +929,79 @@ def spend_clear(*, path: Optional[Path] = None) -> None:
     """Wipe the usage table. For tests; the server never calls this."""
     with _connect(path or _DEFAULT_PATH) as conn:
         conn.execute("DELETE FROM spend")
+
+
+# ---------- area sweeps and search leases (backing store for freshness.py) ----------
+
+def sweep_record(
+    *,
+    site: str,
+    kind: str,
+    area_kind: str,
+    area_value: str,
+    scope: str,
+    query: str = "",
+    total: Optional[int] = None,
+    scanned: Optional[int] = None,
+    complete: bool = False,
+    source: str = "search",
+    swept_at: Optional[float] = None,
+    path: Optional[Path] = None,
+) -> None:
+    """Record that `site` was read for this area and scope, now."""
+    with _connect(path or _DEFAULT_PATH) as conn:
+        conn.execute(
+            "INSERT INTO area_sweeps(site, kind, area_kind, area_value, scope, query,"
+            " swept_at, total, scanned, complete, source) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(site, kind, area_kind, area_value, scope, query) DO UPDATE SET"
+            " swept_at=excluded.swept_at, total=excluded.total, scanned=excluded.scanned,"
+            " complete=excluded.complete, source=excluded.source",
+            (site, kind, area_kind, area_value, scope, query,
+             float(swept_at if swept_at is not None else time.time()),
+             total, scanned, int(bool(complete)), source),
+        )
+
+
+def sweeps_since(
+    site: str, kind: str, since: float, *, path: Optional[Path] = None,
+) -> list[dict]:
+    """Every sweep of `site`/`kind` at or after `since`, newest first.
+
+    Compared to the sub-second: a `refresh` accepts only a sweep finished after
+    it arrived, and one finished earlier in the same second is not that."""
+    with _connect(path or _DEFAULT_PATH) as conn:
+        rows = conn.execute(
+            "SELECT * FROM area_sweeps WHERE site=? AND kind=? AND swept_at>=?"
+            " ORDER BY swept_at DESC",
+            (site, kind, float(since)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def lease_acquire(key: str, owner: str, ttl_s: float, *, path: Optional[Path] = None) -> bool:
+    """Take the lease on `key` for `ttl_s` seconds. True when `owner` holds it.
+
+    One statement, so two processes racing for a free or expired lease cannot
+    both win: SQLite serialises writers, and the losing upsert's WHERE leaves
+    the winner's row alone.
+    """
+    now = time.time()
+    with _connect(path or _DEFAULT_PATH) as conn:
+        conn.execute(
+            "INSERT INTO search_leases(key, owner, expires_at) VALUES(?,?,?)"
+            " ON CONFLICT(key) DO UPDATE SET owner=excluded.owner,"
+            " expires_at=excluded.expires_at"
+            " WHERE search_leases.expires_at<=? OR search_leases.owner=excluded.owner",
+            (key, owner, now + ttl_s, now),
+        )
+        row = conn.execute("SELECT owner FROM search_leases WHERE key=?", (key,)).fetchone()
+    return bool(row) and row["owner"] == owner
+
+
+def lease_release(key: str, owner: str, *, path: Optional[Path] = None) -> None:
+    """Give the lease back — only if `owner` still holds it."""
+    with _connect(path or _DEFAULT_PATH) as conn:
+        conn.execute("DELETE FROM search_leases WHERE key=? AND owner=?", (key, owner))
 
 
 def schema_version(*, path: Optional[Path] = None) -> int:

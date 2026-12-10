@@ -8,6 +8,7 @@ score once it disagrees with the cohort.
 from __future__ import annotations
 
 import math
+import sys
 
 import pytest
 
@@ -53,7 +54,7 @@ class FakeLbc:
         listings = [
             Listing(
                 site=self.id, id=r["id"], url=f"https://example.test/{r['id']}",
-                title=f"Peugeot 208 {r['year']}",
+                title=r.get("title", f"Peugeot 208 {r['year']}"),
                 price=Money(amount=float(r["price"]), currency="EUR"),
                 attributes={
                     "Année-modèle": str(r["year"]),
@@ -84,7 +85,8 @@ class FakeQuote:
         self.calls += 1
         if self.price is None:
             return None
-        return {"price": self.price, "source": "lacentrale", "sample_size": 12}
+        return {"price": self.price, "source": "lacentrale",
+                "kind": "asking_price", "sample_size": 12}
 
 
 @pytest.fixture
@@ -251,3 +253,29 @@ async def test_one_unreachable_row_quote_does_not_cost_the_cohort_cross_check(
     # The rows that did get a quote still carry it.
     assert any("lacentrale_ref" in r for r in out["results"])
     assert all("enrich_error" not in r for r in out["results"])
+
+
+@pytest.mark.asyncio
+async def test_the_response_names_the_trim_and_the_kind_of_quote(world, monkeypatch):
+    """A GT Line is named on its row, and the anchor says which kind of quote it
+    was checked against."""
+    base_fleet = _fleet                      # captured before the module name is patched
+
+    def titled_fleet():
+        return [
+            {**r, "title": f"Peugeot 208 {r['year']} GT Line"} if i % 2 else dict(r)
+            for i, r in enumerate(base_fleet())
+        ]
+
+    monkeypatch.setattr(sys.modules[__name__], "_fleet", titled_fleet)
+    _quote(monkeypatch, price=12_000)
+    out = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=-1000.0, limit=50, enrich=True,
+    )
+
+    rows = out["results"]
+    assert {r["trim"] for r in rows} == {"gt line", None}
+    assert "gt line" in out["price_model"]["trim_premiums_pct"]
+    assert out["anchor"]["reference_kind"] == "asking_price"
+    quoted = [r for r in rows if "lacentrale_ref" in r]
+    assert quoted and all(r["lacentrale_kind"] == "asking_price" for r in quoted)

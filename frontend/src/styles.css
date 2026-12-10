@@ -14,6 +14,19 @@
   --color-accent-strong: #c94a18;
   --color-accent-hover: #b23f12;
   --color-success: #22c55e;
+  /* The phone drawer slides in from the left, over a backdrop that fades in. */
+  --animate-drawer-in: drawer-in 200ms ease-out;
+  --animate-fade-in: fade-in 200ms ease-out;
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 :root {
@@ -61,7 +74,12 @@ body {
 }
 
 /* Assistant answers (react-markdown output): just enough rhythm for
-   paragraphs, lists, tables and code without pulling a typography plugin. */
+   paragraphs, lists, tables and code without pulling a typography plugin.
+   On a phone nothing may widen the column: a long link or identifier wraps,
+   a wide table or code block scrolls inside itself, never the whole page. */
+.prose-chat {
+  overflow-wrap: anywhere;
+}
 .prose-chat > * + * {
   margin-top: 0.75em;
 }
@@ -83,9 +101,21 @@ body {
   border-radius: 0.25rem;
   padding: 0.1em 0.3em;
 }
+.prose-chat pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.prose-chat pre code {
+  display: block;
+  padding: 0.5em 0.75em;
+}
 .prose-chat table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   font-size: 0.85em;
+  overflow-wrap: normal;
 }
 .prose-chat th,
 .prose-chat td {

@@ -101,11 +101,24 @@ services:
       # A verified snapshot of listings.db, app.db and the PDFs, once a day,
       # into the data volume: copy that folder off the machine as well.
       LBC_BACKUP_DIR: /data/backups
+      # The agents' background runs (assistant/runs.py) use the assistant
+      # exactly as the API does: same models, same MCP server.
+      LBC_MCP_URL: http://mcp:8000/mcp
+      LBC_PROVIDERS: /config/providers.yaml
+      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+      LBC_RUNS_CONCURRENCY: ${LBC_RUNS_CONCURRENCY:-2}
+      # Links in the alert e-mails, and the contact of the push messages.
+      LBC_PUBLIC_URL: https://${LBC_DOMAIN:-localhost}
+    volumes:
+      - ${LBC_DATA_DIR:-./data}:/data
+      - ${LBC_CONFIG_DIR:-./config}:/config:ro
     healthcheck:
       disable: true
     depends_on:
       api:
         condition: service_healthy  # the API runs the app-db migrations first
+      mcp:
+        condition: service_healthy
 
   caddy:
     <<: *hardened
@@ -118,9 +131,11 @@ services:
         limits:
           memory: 256m
           pids: 256
+    # Host ports: 80/443 for a real site (Let's Encrypt needs them); another
+    # pair where those are taken, as on the CI runners.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${LBC_HTTP_PORT:-80}:80"
+      - "${LBC_HTTPS_PORT:-443}:443"
     environment:
       LBC_DOMAIN: ${LBC_DOMAIN:-localhost}
     volumes:

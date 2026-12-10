@@ -1,25 +1,84 @@
 name: Release
 
-# On a version tag: the image goes to GHCR with its SBOM, is scanned, then is
-# deployed to staging and, after approval, to production (deploy.yml). A
-# rollback is deploy.yml run by hand with the previous tag.
+# Every merge whose CI on main is green becomes a release: the next patch
+# version is tagged on the commit CI tested, then the image goes to GHCR with
+# its SBOM, is scanned, and is deployed to staging and, after approval, to
+# production (deploy.yml). A version tag pushed by hand (a minor or major
+# bump) is released the same way. A rollback is deploy.yml run by hand with
+# the previous tag.
 
 on:
   push:
     tags: ["v*"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
+# One release at a time: two merges in a row get two versions, in order.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    name: Version
+    # A tag pushed by hand, or a green CI run on a push to main (not a PR
+    # whose head branch happens to be called main).
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # pushes the new tag
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: true   # the tag is pushed with this job's token
+      # A tag pushed with GITHUB_TOKEN starts no workflow: this run carries
+      # the release on, and the push trigger above cannot fire twice.
+      - name: Tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [ "$EVENT" = push ]; then
+            tag="$GITHUB_REF_NAME"
+          elif tag=$(git tag --points-at "$sha" --list 'v*' | sort -V | tail -n 1) && [ -n "$tag" ]; then
+            echo "::notice::$sha est déjà publié en $tag"
+          else
+            last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)
+            IFS=. read -r major minor patch <<< "${last#v}"
+            tag="v${major:-0}.${minor:-0}.$(( ${patch:-0} + 1 ))"
+            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+              tag -a "$tag" -m "$tag" "$sha"
+            git push origin "refs/tags/$tag"
+            echo "::notice::$sha publié en $tag (après $last)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   image:
     name: Image (GHCR, SBOM, trivy)
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the SBOM is attached to the GitHub release
       packages: write
     env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/lbc-mcp
+      # Written lowercase: a registry refuses "WardenPro", and
+      # github.repository_owner keeps its case (v0.1.0 failed on it).
+      IMAGE: ghcr.io/wardenpro/lbc-mcp
       # This job can write packages and releases: no third-party action runs
       # in it. Its tools are images pinned by digest: a tag, an action's
       # included, can be re-pointed under us; a digest cannot.
@@ -27,8 +86,12 @@ jobs:
       TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
       SBOM_SCANNER: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
       SYFT: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
       # The docker-container driver: the default one cannot attach the
       # SBOM and provenance attestations to the pushed image.
       - name: Builder
@@ -39,48 +102,75 @@ jobs:
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       # Built and scanned before anything is pushed: a critical finding
       # stops the release with nothing published.
+      # Layers come from the previous release's cache on GHCR (no third-party
+      # action: a registry cache needs only the login above). APT_REFRESH,
+      # the day, rebuilds the apt upgrade and what follows once a day, so
+      # the cache never freezes Debian's security fixes.
       - name: Build
-        run: docker buildx build -f deploy/Dockerfile --load -t lbc:release .
+        run: |
+          echo "APT_REFRESH=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+          docker buildx build -f deploy/Dockerfile --load \
+            --build-arg "APT_REFRESH=$(date -u +%Y-%m-%d)" \
+            --cache-from "type=registry,ref=$IMAGE:buildcache" \
+            -t lbc:release .
+      # Trivy's vulnerability database (~30 s to download) is kept between
+      # runs; trivy still refreshes it when it is more than a few hours old.
+      # actions/cache is GitHub's own, pinned by commit; on a workflow_run
+      # or a tag it reads caches written on main only, never a PR's.
+      - name: Trivy database cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
       - name: Trivy (HIGH, CRITICAL, fixable)
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY" \
             image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress lbc:release
       # Same builder, same inputs: every layer comes from the cache of the
       # build just scanned.
       - name: Push
         run: |
           docker buildx build -f deploy/Dockerfile --push --provenance=mode=max \
+            --build-arg "APT_REFRESH=$APT_REFRESH" \
+            --cache-from "type=registry,ref=$IMAGE:buildcache" \
+            --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max" \
             --attest "type=sbom,generator=$SBOM_SCANNER" \
-            -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" .
+            -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
       - name: SBOM (SPDX)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$SYFT" \
-            docker:lbc:release -q -o "spdx-json=/out/lbc-$GITHUB_REF_NAME.spdx.json"
+            docker:lbc:release -q -o "spdx-json=/out/lbc-$TAG.spdx.json"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --generate-notes "lbc-$GITHUB_REF_NAME.spdx.json" ||
-            gh release upload "$GITHUB_REF_NAME" "lbc-$GITHUB_REF_NAME.spdx.json" --clobber
+          gh release create "$TAG" --verify-tag --generate-notes "lbc-$TAG.spdx.json" ||
+            gh release upload "$TAG" "lbc-$TAG.spdx.json" --clobber
 
   staging:
-    needs: image
+    needs: [version, image]
+    if: vars.DEPLOY_ENABLED == 'true'
+    # Skipped until a host is set up for it: set the repository variable
+    # DEPLOY_ENABLED to true once the environments hold DEPLOY_HOST & co.
     permissions:
       contents: read
       packages: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
-      tag: ${{ github.ref_name }}
+      tag: ${{ needs.version.outputs.tag }}
     secrets: inherit
 
   production:
-    needs: staging
+    needs: [version, staging]
+    if: vars.DEPLOY_ENABLED == 'true'
     permissions:
       contents: read
       packages: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
-      tag: ${{ github.ref_name }}
+      tag: ${{ needs.version.outputs.tag }}
     secrets: inherit

@@ -10,8 +10,13 @@ export function useModels() {
   })
 }
 
+/** While an answer is being written somewhere, the list looks again now and then. */
 export function useChats() {
-  return useQuery({ queryKey: ['chats'], queryFn: () => unwrap(api.GET('/api/v1/chats')) })
+  return useQuery({
+    queryKey: ['chats'],
+    queryFn: () => unwrap(api.GET('/api/v1/chats')),
+    refetchInterval: (q) => (q.state.data?.some((c) => c.pending) ? 5_000 : false),
+  })
 }
 
 export function useChat(id: string | undefined) {
@@ -20,6 +25,8 @@ export function useChat(id: string | undefined) {
     enabled: !!id,
     queryFn: () =>
       unwrap(api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id ?? '' } } })),
+    // Came back while the answer is still being written: look until it is there.
+    refetchInterval: (q) => (q.state.data?.pending ? 3_000 : false),
   })
 }
 
@@ -74,7 +81,12 @@ export interface ListingsBlock {
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(
   chatId: string,
-  body: { text: string; model?: string | null; document_ids?: string[] },
+  body: {
+    text: string
+    model?: string | null
+    document_ids?: string[]
+    council_model?: string
+  },
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

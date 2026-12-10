@@ -159,9 +159,11 @@ function Table({
       tabIndex={0}
       role="region"
       aria-label={caption}
-      className="overflow-x-auto rounded-xl border border-line"
+      className="relative overflow-x-auto rounded-xl border border-line"
     >
-      <table className="w-full text-sm [&_td]:px-3 [&_td]:py-1.5 [&_th]:px-3 [&_th]:py-2 [&_tr]:border-t [&_tr]:border-line">
+      {/* Tighter on a phone, and no value broken over two lines: five columns
+          then fit a 390 px screen. */}
+      <table className="w-full text-sm whitespace-nowrap max-sm:text-xs [&_td]:px-3 [&_td]:py-1.5 max-sm:[&_td]:px-2 [&_th]:px-3 [&_th]:py-2 max-sm:[&_th]:px-2 [&_tr]:border-t [&_tr]:border-line">
         <caption className="px-3 pt-3 text-left font-medium">{caption}</caption>
         <thead className="text-left text-xs text-muted">
           <tr>

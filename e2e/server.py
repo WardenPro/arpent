@@ -23,6 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "e2e"))
 
+# First, before any of mcp_scraper is imported: no `.env`, no real credential
+# (the demo's admin password is public — see demo_env).
+import demo_env  # noqa: E402
+
+demo_env.isolate(os.environ)
+
 import demo_world  # noqa: E402
 import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
@@ -129,8 +135,12 @@ def _assistant(workdir: Path) -> object:
     from mcp_scraper import server
     from mcp_scraper.assistant import config, mcp_bridge, service
 
+    # Two models of one fake provider: the picker shows both, priced relatively (« $ », « $$$ »),
+    # and the general agent's specialists may run on the other one.
     (workdir / "providers.yaml").write_text(
-        "providers:\n  demo:\n    type: fake\n    models:\n      rapide: {label: Rapide}\n")
+        "providers:\n  demo:\n    type: fake\n    models:\n"
+        "      rapide: {label: Rapide, cost_in: 1, cost_out: 5}\n"
+        "      approfondi: {label: Approfondi, cost_in: 15, cost_out: 75}\n")
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,
         "roles": {"L'Agent général": GENERAL_SCRIPT, **SPECIALIST_SCRIPTS}}))

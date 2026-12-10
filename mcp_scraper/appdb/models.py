@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -126,6 +127,12 @@ class SavedSearch(Base):
     alert_price_drop: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     alert_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     checked_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Veille IA (worker/watch.py): every `watch_every_h` hours the search is run
+    # live on leboncoin, then the new ads and price drops are ranked and only the
+    # best few notified. Off, the plain alerts above notify every event.
+    watch: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    watch_every_h: Mapped[int] = mapped_column(Integer, default=24, server_default="24")
+    watched_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 class AuditLog(Base):
@@ -180,6 +187,9 @@ class Chat(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(120), default="Nouvelle conversation")
     model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    # The model the general agent's specialists run on, as chosen in this conversation;
+    # NULL = providers.yaml's `council_model`, else the conversation's model.
+    council_model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     # The agent the chat was started with; the chat survives the agent's deletion.
     agent_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("agents.id", ondelete="SET NULL", name="fk_chats_agent_id_agents"), nullable=True)
@@ -221,7 +231,15 @@ class ToolCallLog(Base):
 
 
 class Usage(Base):
-    """Tokens per model call — the « Votre mois » gauge and quota (lot 10)."""
+    """Tokens and cost per model call: the « Votre mois » gauge and quota (lot 10),
+    and the admin's spend per agent and per run.
+
+    `input_tokens` is every token the model read, cached or not; the two cache
+    counters say how many were read back from the prompt cache and how many were
+    written to it. `agent_id` is who made the call (a consulted specialist, else
+    the chat's agent). A run's calls are found through their conversation, see
+    `assistant/runs.spend`.
+    """
 
     __tablename__ = "usage"
     __table_args__ = (Index("ix_usage_user_at", "user_id", "at"),)
@@ -232,7 +250,10 @@ class Usage(Base):
     model: Mapped[str] = mapped_column(String(120))
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    agent_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     at: Mapped[int] = mapped_column(Integer, default=now)
 
 
@@ -284,7 +305,7 @@ class Notification(Base):
     search_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("saved_searches.id", ondelete="SET NULL", name="fk_notifications_search"),
         nullable=True)
-    kind: Mapped[str] = mapped_column(String(20))  # new_listing | price_drop
+    kind: Mapped[str] = mapped_column(String(20))  # new_listing | price_drop | ai_pick
     listing_id: Mapped[str] = mapped_column(String(64))
     event_at: Mapped[int] = mapped_column(Integer)
     # A snapshot, like favourites: readable after the ad is gone.
@@ -292,5 +313,98 @@ class Notification(Base):
     detail: Mapped[str] = mapped_column(String(300), default="")
     search_name: Mapped[str] = mapped_column(String(120), default="")
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Sent to the person's devices by Web Push (worker/push.py).
+    pushed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[int] = mapped_column(Integer, default=now)
     read_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class PushSubscription(Base):
+    """One browser (or, later, app) where this person accepted push notifications.
+
+    `endpoint` is the push service's URL for that device, `p256dh` and `auth`
+    the keys the message is encrypted to (RFC 8291). A device is one row:
+    subscribing again from it, even signed in as someone else, takes it over.
+    """
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE", name="fk_push_subscriptions_user"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1000), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+
+
+class AgentRun(Base):
+    """A question put to an agent to be answered in the background, by the
+    worker rather than during an HTTP request (long dossiers, many listings).
+
+    The answer is an ordinary conversation (`chat_id`), created with the run:
+    the person reads it, and follows up, like any other. A run is tried once:
+    a worker stopped mid-run leaves it `error`, never re-run on its own — it
+    may already have spent paid searches.
+    """
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_status_created", "status", "created_at"),
+                      Index("ix_agent_runs_user_created", "user_id", "created_at"),
+                      # A schedule answers each of its occurrences once, whoever runs the worker.
+                      Index("uq_agent_runs_occurrence", "schedule_id", "scheduled_for", unique=True))
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL", name="fk_agent_runs_agent"), nullable=True)
+    chat_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("chats.id", ondelete="SET NULL", name="fk_agent_runs_chat"), nullable=True)
+    question: Mapped[str] = mapped_column(Text)
+    model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|done|error
+    error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
+    started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    finished_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Set when a schedule made this run: the occurrence (epoch seconds) it answers.
+    schedule_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agent_schedules.id", ondelete="SET NULL", name="fk_agent_runs_schedule"),
+        nullable=True)
+    scheduled_for: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class AgentSchedule(Base):
+    """« Chaque lundi, refais le point sur Nancy » : a question an agent answers
+    at a fixed rhythm. The worker turns each occurrence into an ordinary
+    `AgentRun` (`assistant/schedules.py`).
+
+    The rhythm is deliberately simple: ISO weekdays (`days`, « 1,3 » = lundi et
+    mercredi) and one local time (`at_time`, « 08:00 » in `tz`), so a schedule
+    fires at most once a day. `next_run_at` is the occurrence still to fire,
+    NULL while paused; it only moves by compare-and-set, so two workers, or a
+    restart, never fire the same occurrence twice.
+    """
+
+    __tablename__ = "agent_schedules"
+    __table_args__ = (Index("ix_agent_schedules_due", "active", "next_run_at"),
+                      Index("ix_agent_schedules_user", "user_id"))
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    agent_id: Mapped[str] = mapped_column(
+        ForeignKey("agents.id", ondelete="CASCADE", name="fk_agent_schedules_agent"))
+    question: Mapped[str] = mapped_column(Text)
+    model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    days: Mapped[str] = mapped_column(String(13))  # ISO weekdays, "1,3,5"
+    at_time: Mapped[str] = mapped_column(String(5))  # "08:00", in `tz`
+    tz: Mapped[str] = mapped_column(String(64), default="Europe/Paris")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # The occurrence still to fire, in epoch seconds; NULL while paused.
+    next_run_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_fired_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # The run the last occurrence made, when it made one.
+    last_run_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Why the last occurrence made no run (quota, queue full, account off); NULL when it did.
+    skipped: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=now)

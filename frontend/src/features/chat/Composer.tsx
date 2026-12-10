@@ -3,6 +3,16 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import type { DocumentRef, ModelOut } from '../../api/client'
 import { listen, speechSupported } from '../../lib/speech'
 import { DocumentPicker } from './DocumentPicker'
+import { optionLabel } from './prices'
+
+/** The specialists' model of a conversation whose agent consults them (the general agent). */
+export interface SpecialistsChoice {
+  /** The chosen model's id, or '' for the default. */
+  value: string
+  /** What the default is, in words: « Comme l’agent général », or the file's model. */
+  defaultLabel: string
+  onChange: (id: string) => void
+}
 
 interface Props {
   onSend: (text: string) => void
@@ -13,12 +23,14 @@ interface Props {
   models: ModelOut[]
   model: string | null
   onModel: (id: string) => void
+  specialists?: SpecialistsChoice
   placeholder?: string
 }
 
 /** « Répondre à Assistant… » with the model picker (« Rapide ») and the mic. */
 export function Composer(props: Props) {
   const { onSend, busy, models, model, onModel, placeholder, attached, onAttached } = props
+  const { specialists } = props
   const [text, setText] = useState('')
   const [listening, setListening] = useState(false)
   const stop = useRef<(() => void) | null>(null)
@@ -95,7 +107,23 @@ export function Composer(props: Props) {
           >
             {models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label}
+                {optionLabel(m, true)}
+              </option>
+            ))}
+          </select>
+        )}
+        {specialists && models.length > 1 && (
+          <select
+            aria-label="Modèle des spécialistes"
+            title="Modèle des spécialistes : « $ » moins cher, « $$$ » plus cher"
+            value={specialists.value}
+            onChange={(e) => specialists.onChange(e.target.value)}
+            className="rounded-md bg-transparent px-1.5 py-1 text-xs text-muted hover:text-fg"
+          >
+            <option value="">{specialists.defaultLabel}</option>
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {optionLabel(m, true)}
               </option>
             ))}
           </select>

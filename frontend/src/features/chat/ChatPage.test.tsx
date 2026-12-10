@@ -1,23 +1,50 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
-import { makeAgent, makeCard, makeDocument, renderPage, sent, stubApi } from '../../test/utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  holdReplies,
+  makeAgent,
+  makeCard,
+  makeDocument,
+  renderPage,
+  sent,
+  stubApi,
+} from '../../test/utils'
 import { ChatPage } from './ChatPage'
 
 const MODELS = {
   models: [
-    { id: 'local/rapide', label: 'Rapide', provider: 'local', tools: true, default: true },
-    { id: 'ant/deep', label: 'Approfondi', provider: 'ant', tools: true, default: false },
+    {
+      id: 'local/rapide',
+      label: 'Rapide',
+      provider: 'local',
+      tools: true,
+      default: true,
+      price_level: 1,
+    },
+    {
+      id: 'ant/deep',
+      label: 'Approfondi',
+      provider: 'ant',
+      tools: true,
+      default: false,
+      price_level: 3,
+    },
   ],
+  council_default: null as string | null,
   problems: [],
 }
 const CHAT = {
   id: 'c'.repeat(32),
   title: 'Budget Nancy',
-  model: null,
+  model: null as string | null,
+  council_model: null as string | null,
+  agent_id: null as string | null,
   created_at: 1,
   updated_at: 1,
 }
+const GENERAL = makeAgent('general', { name: 'L’Agent général', consults: true })
+const FONCIER = makeAgent('foncier', { name: 'L’Analyste foncier', consults: false })
 const BLOCK = {
   type: 'listings',
   title: 'Annonces à Nancy',
@@ -228,6 +255,35 @@ describe('ChatPage', () => {
     expect(within(joined).getByText('nouveau.pdf')).toBeInTheDocument()
   })
 
+  it('closes the document menu on a click elsewhere, on focus elsewhere and on Escape', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+    })
+    page()
+    const plus = await screen.findByRole('button', { name: 'Joindre un document' })
+    const field = screen.getByLabelText('Votre message')
+
+    await userEvent.click(plus)
+    expect(await screen.findByText('Aucun autre document lisible.')).toBeInTheDocument()
+    await userEvent.click(field)
+    expect(screen.queryByRole('list', { name: 'Vos documents' })).not.toBeInTheDocument()
+    expect(field).toHaveFocus()
+
+    await userEvent.click(plus)
+    expect(await screen.findByRole('list', { name: 'Vos documents' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('list', { name: 'Vos documents' })).not.toBeInTheDocument()
+    expect(plus).toHaveFocus()
+
+    await userEvent.click(plus)
+    expect(await screen.findByRole('list', { name: 'Vos documents' })).toBeInTheDocument()
+    field.focus()
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'Vos documents' })).not.toBeInTheDocument(),
+    )
+  })
+
   it('shows provider errors, a missing configuration and a missing chat', async () => {
     stubApi({
       'GET /api/v1/assistant/models': () => ({ body: { models: [], problems: [] } }),
@@ -263,5 +319,173 @@ describe('ChatPage', () => {
     page()
     await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('401')
+  })
+
+  it('draws the conversation as placeholders while it loads, then shows it', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: hold.reply({ chat: CHAT, messages: [] }),
+    })
+    page()
+    expect(screen.getByRole('status', { name: 'Chargement de la conversation…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.queryByText('Que cherchez-vous ?')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Nouvelle conversation' })).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByRole('heading', { name: 'Budget Nancy' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Chargement de la conversation…' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not say no model is configured before the models are known', async () => {
+    const hold = holdReplies()
+    stubApi({ 'GET /api/v1/assistant/models': hold.reply({ models: [], problems: [] }) })
+    renderPage(<ChatPage />, { path: '/chat', route: '/chat/:id?' })
+    expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument()
+    expect(screen.queryByText(/Aucun modèle n’est configuré/)).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByText(/Aucun modèle n’est configuré/)).toBeInTheDocument()
+  })
+
+  describe('coming back to an answer written while away', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('shows the thinking time, then the answer once it is stored', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const now = Date.now() / 1000
+      const question = {
+        id: 1,
+        role: 'user',
+        content: 'Dossier complet ?',
+        tools: [],
+        blocks: [],
+        documents: [],
+        created_at: 1,
+      }
+      let done = false
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: done
+            ? {
+                chat: CHAT,
+                pending: null,
+                messages: [question, { ...question, id: 2, role: 'assistant', content: 'Voici.' }],
+              }
+            : {
+                chat: { ...CHAT, pending: true },
+                pending: { status: 'running', created_at: now - 75, started_at: now - 72 },
+                messages: [question],
+              },
+        }),
+      })
+      page()
+      expect(await screen.findByText(/L’agent réfléchit depuis 1 min 1\d s/)).toBeInTheDocument()
+      // The next question can be typed, not sent: one answer at a time.
+      await userEvent.type(screen.getByLabelText('Votre message'), 'Et Metz ?')
+      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+      done = true
+      await vi.advanceTimersByTimeAsync(3_100)
+      expect(await screen.findByText('Voici.')).toBeInTheDocument()
+      expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('the specialists’ model of the general agent', () => {
+  /** A conversation with `agent`, its stored choices, and the models the file offers. */
+  function conversation(agent = GENERAL, stored: Partial<typeof CHAT> = {}, models = MODELS) {
+    return stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: models }),
+      [`GET /api/v1/agents/${agent.id}`]: () => ({ body: agent }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: { chat: { ...CHAT, agent_id: agent.id, ...stored }, messages: [] },
+      }),
+    })
+  }
+
+  it('is offered with the general agent only, each model with its relative price', async () => {
+    const spy = conversation(FONCIER)
+    page()
+    await waitFor(() => expect(sent(spy)).toContain(`GET /api/v1/agents/${FONCIER.id}`))
+    expect(await screen.findByLabelText('Modèle')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Modèle des spécialistes')).toBeNull()
+  })
+
+  it('lists the default and each model, priced relatively, for the general agent', async () => {
+    conversation()
+    page()
+    const choice = await screen.findByLabelText('Modèle des spécialistes')
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Comme l’agent général', 'Rapide · $', 'Approfondi · $$$'])
+    expect(
+      within(screen.getByLabelText('Modèle'))
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Rapide · $', 'Approfondi · $$$'])
+  })
+
+  it('names the model the file gives the specialists as the default', async () => {
+    conversation(GENERAL, {}, { ...MODELS, council_default: 'ant/deep' })
+    page()
+    const choice = await screen.findByLabelText('Modèle des spécialistes')
+    expect(within(choice).getAllByRole('option')[0]).toHaveTextContent('Par défaut : Approfondi')
+  })
+
+  it('is sent with the message, so the conversation keeps it', async () => {
+    let body: unknown = null
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/agents/${GENERAL.id}`]: () => ({ body: GENERAL }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: { chat: { ...CHAT, agent_id: GENERAL.id }, messages: [] },
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        body = await req.json()
+        return {
+          sse: [
+            ['token', { text: 'OK' }],
+            ['done', { text: 'OK' }],
+          ],
+        }
+      },
+    })
+    page()
+    await userEvent.selectOptions(
+      await screen.findByLabelText('Modèle des spécialistes'),
+      'ant/deep',
+    )
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Ce terrain ?{Enter}')
+    await waitFor(() =>
+      expect(body).toEqual({
+        text: 'Ce terrain ?',
+        model: 'local/rapide',
+        document_ids: [],
+        council_model: 'ant/deep',
+      }),
+    )
+    expect(sent(spy)).toContain(`POST /api/v1/chats/${CHAT.id}/messages`)
+  })
+
+  it('restores the choices a conversation stored, and drops one the file no longer offers', async () => {
+    conversation(GENERAL, { model: 'ant/deep', council_model: 'ant/deep' })
+    page()
+    expect(await screen.findByLabelText('Modèle')).toHaveValue('ant/deep')
+    expect(await screen.findByLabelText('Modèle des spécialistes')).toHaveValue('ant/deep')
+  })
+
+  it('falls back to the default when the stored choice is not offered any more', async () => {
+    conversation(GENERAL, { council_model: 'gone/x' })
+    page()
+    expect(await screen.findByLabelText('Modèle des spécialistes')).toHaveValue('')
   })
 })

@@ -24,28 +24,42 @@ def _listing(i: int) -> Listing:
 
 
 class FakeLBC:
-    """Serves `totals(band) -> int` ads, 40 per page, capped like leboncoin."""
+    """Serves `totals(band) -> int` ads, 40 per page, capped like leboncoin.
 
-    def __init__(self, totals, fail_pages=()):
+    `tier_of` names the tier that serves a given page number (default: the
+    unlocker), so the per-backend count can be checked. Past the announced count
+    an empty answer is the truth, as in the adapter.
+    """
+
+    def __init__(self, totals, fail_pages=(), tier_of=None):
         self.totals = totals
         self.fail_pages = set(fail_pages)
+        self.tier_of = dict(tier_of or {})
         self.calls: list[tuple[float | None, float | None, int]] = []
         self._next_id = 0
 
-    async def _search_with(self, *, query, filters, start_page, limit, backend, max_pages):
+    async def _search_with(self, *, query, filters, start_page, limit, backend, max_pages,
+                           served=None):
         lo, hi = filters.price_min, filters.price_max
         self.calls.append((lo, hi, start_page))
         total = self.totals(lo, hi)
+        tier = self.tier_of.get(start_page, "unlocker")
         if start_page in self.fail_pages:
+            if served is not None:
+                served.append("miss")
             return SearchResult(site="leboncoin", query={}, total=None, page=start_page)
         offset = (start_page - 1) * sw.PAGE_SIZE
         if offset >= min(total, sw.DEPTH_CAP):
+            if served is not None:
+                served.append(tier)
             return SearchResult(site="leboncoin", query={}, total=total, page=start_page)
         n = min(sw.PAGE_SIZE, total - offset)
         out = []
         for _ in range(n):
             self._next_id += 1
             out.append(_listing(self._next_id))
+        if served is not None:
+            served.append(tier)
         return SearchResult(site="leboncoin", query={}, total=total,
                             page=start_page, listings=out)
 
@@ -61,6 +75,9 @@ def sweeper(tmp_path, monkeypatch):
         return {"inserted": len(rows), "updated": 0, "price_changed": 0}
 
     monkeypatch.setattr(sw.store, "upsert_listings", fake_upsert)
+    recorded: list[dict] = []
+    monkeypatch.setattr(sw.freshness, "record_department_sweep",
+                        lambda **kw: recorded.append(kw))
 
     def build(totals, **kw):
         s = sw.Sweeper(department="74", pause=0.0,
@@ -69,6 +86,7 @@ def sweeper(tmp_path, monkeypatch):
         return s
 
     build.stored = stored
+    build.recorded = recorded
     return build
 
 
@@ -133,6 +151,19 @@ def test_resume_skips_pages_already_stored(sweeper, tmp_path):
     assert report["pages_done"] == len(s1.progress.done)
 
 
+def test_a_sweep_is_recorded_as_fresh_coverage_unless_resumed(sweeper):
+    """`search` answers the department from the store for the next days on the
+    strength of this record (freshness.py) — so a resumed run, whose skipped
+    pages were read at some earlier date, must not stamp it fresh."""
+    asyncio.run(sweeper(lambda lo, hi: 100).run())
+    assert sweeper.recorded == [{
+        "site": "leboncoin", "kind": "for_sale", "department": "74",
+        "announced": 1100, "seen": 1100, "complete": True,
+    }]
+    asyncio.run(sweeper(lambda lo, hi: 100).run())
+    assert len(sweeper.recorded) == 1
+
+
 def test_a_page_no_tier_could_fetch_is_reported_not_hidden(sweeper):
     # 200 ads = 5 pages per band; page 3 never comes back. The sweep still
     # finishes, but `complete` must be false and the gap counted — a run that
@@ -188,6 +219,81 @@ def test_budget_ceiling_stops_the_sweep(sweeper, monkeypatch):
     assert report["stopped"] and "plafond" in report["stopped"]
     # Whatever was fetched before the ceiling is still checkpointed.
     assert s.progress.path.exists()
+
+
+def test_an_unusable_page_one_is_not_read_as_an_empty_band(sweeper):
+    # Page 1 of every band comes back without a count. Read as "empty", the
+    # bands would vanish and the run would still say complete. They must be
+    # reported, not swept, and not checkpointed, so a rerun probes them again.
+    s = sweeper(lambda lo, hi: 200)
+    s.adapter.fail_pages = {1}
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["bands"] == 0
+    assert report["pages_failed"] == bands
+    assert report["complete"] is False
+    assert not any(k.endswith(":1") for k in s.progress.done)
+    assert report["pages_by_backend"]["failed"] == bands
+
+
+def test_a_band_leboncoin_reports_empty_is_an_answer_not_a_gap(sweeper):
+    # `total: 0` on page 1 is leboncoin saying there is no match: nothing to
+    # sweep, and nothing missing either.
+    s = sweeper(lambda lo, hi: 0)
+    report = asyncio.run(s.run())
+    assert report["bands"] == 0
+    assert report["pages_failed"] == 0
+    assert report["complete"] is True
+
+
+def test_the_report_names_each_tier_that_served_a_page(sweeper):
+    # 200 ads = 5 pages per band, all inside the count: p1 and p4-p5 unlocker,
+    # p2 proxy, p3 browser.
+    s = sweeper(lambda lo, hi: 200)
+    s.adapter.tier_of = {2: "proxy", 3: "browser"}
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["pages_by_backend"] == {
+        "unlocker": 3 * bands, "proxy": bands, "browser": bands, "failed": 0,
+    }
+
+
+def test_a_page_no_tier_served_counts_as_failed_not_as_a_tier(sweeper):
+    s = sweeper(lambda lo, hi: 200)
+    s.adapter.fail_pages = {3}
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["pages_by_backend"] == {
+        "unlocker": 4 * bands, "proxy": 0, "browser": 0, "failed": bands,
+    }
+
+
+def test_a_count_that_shrinks_mid_sweep_leaves_complete_pages_not_gaps(sweeper):
+    # The probe reads 200 ads per band. By the time the pages are read, the
+    # count has dropped to 80: pages 3 to 5 start past the last ad. Those are
+    # answers, not gaps, so the run is complete, and a rerun does not ask for
+    # them again.
+    seen: dict = {}
+
+    def totals(lo, hi):
+        seen[(lo, hi)] = seen.get((lo, hi), 0) + 1
+        return 200 if seen[(lo, hi)] == 1 else 80
+
+    s = sweeper(totals)
+    report = asyncio.run(s.run())
+    bands = len(sw.SEED_EDGES) - 1
+    assert report["complete"] is True
+    assert report["pages_failed"] == 0
+    assert report["pages_past_end"] == 3 * bands
+    # Per band: the probe and page 2 served, pages 3 to 5 answered past the end.
+    assert report["pages_by_backend"] == {
+        "unlocker": 5 * bands, "proxy": 0, "browser": 0, "failed": 0,
+    }
+
+    again = sweeper(lambda lo, hi: 80)  # same checkpoint, the count stays at 80
+    rerun = asyncio.run(again.run())
+    assert rerun["complete"] is True
+    assert [p for _, _, p in again.adapter.calls if p > 1] == []
 
 
 def test_split_stops_at_max_depth():

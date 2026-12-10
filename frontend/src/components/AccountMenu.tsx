@@ -34,7 +34,7 @@ export function AccountMenu({ me }: { me: Me }) {
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <Link
           to="/compte"
-          className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg"
+          className="-my-1 inline-flex items-center gap-1.5 py-1 text-xs text-muted hover:text-fg"
         >
           <KeyRound size={13} aria-hidden="true" /> Mon compte
         </Link>
@@ -44,13 +44,13 @@ export function AccountMenu({ me }: { me: Me }) {
           <button
             type="button"
             onClick={() => setInviting(true)}
-            className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg"
+            className="-my-1 inline-flex items-center gap-1.5 py-1 text-xs text-muted hover:text-fg"
           >
             <UserPlus size={13} /> Inviter un proche
           </button>
           <Link
             to="/admin"
-            className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg"
+            className="-my-1 inline-flex items-center gap-1.5 py-1 text-xs text-muted hover:text-fg"
           >
             <Settings size={13} aria-hidden="true" /> Administration
           </Link>

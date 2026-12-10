@@ -153,7 +153,9 @@ def validate_query(query: str) -> str:
 def search_out(r: SavedSearch) -> SavedSearchOut:
     return SavedSearchOut(id=r.id, name=r.name, query=r.query, created_at=r.created_at,
                           alert_new=r.alert_new, alert_price_drop=r.alert_price_drop,
-                          alert_email=r.alert_email)
+                          alert_email=r.alert_email, watch=r.watch,
+                          watch_every_h=r.watch_every_h,  # type: ignore[arg-type]
+                          watched_at=r.watched_at)
 
 
 @router.get("/searches", response_model=list[SavedSearchOut])
@@ -170,7 +172,11 @@ def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
     count = db.scalar(select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user.id))
     if (count or 0) >= MAX_SEARCHES:
         raise HTTPException(status_code=409, detail=f"au plus {MAX_SEARCHES} recherches")
-    row = SavedSearch(user_id=user.id, name=body.name.strip(), query=query)
+    row = SavedSearch(user_id=user.id, name=body.name.strip(), query=query,
+                      watch=body.watch, watch_every_h=body.watch_every_h,
+                      alert_new=body.alert_new, alert_price_drop=body.alert_price_drop)
+    if row.alert_new or row.alert_price_drop:
+        row.checked_at = now()  # alerts start from now, as when switched on later
     db.add(row)
     db.commit()
     return search_out(row)
@@ -180,15 +186,18 @@ def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
 @router.patch("/searches/{search_id}", response_model=SavedSearchOut,
               responses={400: {"model": ApiError}, 404: {"model": ApiError}})
 def set_alerts(search_id: SearchId, body: SearchAlertsIn, user: CurrentUser, db: DB) -> Any:
-    """Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix, e-mail)."""
+    """Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix,
+    e-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures)."""
     row = db.scalar(select(SavedSearch).where(SavedSearch.user_id == user.id,
                                               SavedSearch.id == search_id))
     if row is None:
         raise HTTPException(status_code=404, detail="recherche introuvable")
     was_on = row.alert_new or row.alert_price_drop
-    for field in ("alert_new", "alert_price_drop", "alert_email"):
+    for field in ("alert_new", "alert_price_drop", "alert_email", "watch", "watch_every_h"):
         if (value := getattr(body, field)) is not None:
             setattr(row, field, value)
+    if body.watch or body.watch_every_h is not None:
+        row.watched_at = None  # a veille switched on or re-timed runs at the next pass
     if not was_on and (row.alert_new or row.alert_price_drop):
         # Alerts start from now: switching them on must not flood the page
         # with every ad the search ever matched.

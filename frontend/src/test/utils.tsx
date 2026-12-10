@@ -80,6 +80,7 @@ export function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     tools: ['search_cache'],
     model: null,
     system: true,
+    consults: false,
     created_at: 1,
     ...extra,
   }
@@ -168,6 +169,24 @@ export function stubApi(routes: Record<string, Handler> = {}) {
   })
   vi.stubGlobal('fetch', spy)
   return spy
+}
+
+/**
+ * Holds replies until `release()`: a request answered with `reply(body)` stays
+ * pending, as on a slow or offline link, so the loading state can be checked.
+ */
+export function holdReplies() {
+  let open: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    open = () => resolve()
+  })
+  return {
+    release: () => open(),
+    reply: (body: unknown) => async () => {
+      await held
+      return { body }
+    },
+  }
 }
 
 /** The requests the app sent, as `METHOD /path?query`. */

@@ -5,15 +5,26 @@ import { useAgent } from '../../api/agents'
 import { useChat, useCreateChat, useModels, type ListingsBlock } from '../../api/chats'
 import type { Agent, DocumentRef } from '../../api/client'
 import { useDocuments } from '../../api/documents'
+import { Skeleton } from '../../components/Skeleton'
 import { AgentAvatar } from '../agents/AgentAvatar'
 import { Composer } from './Composer'
-import { Messages } from './Messages'
+import { Messages, MessagesSkeleton } from './Messages'
 import { SplitPanel } from './SplitPanel'
 import { useChatStream } from './useChatStream'
 
 interface Pending {
   send?: string
   documents?: DocumentRef[]
+  // The pickers' choices of the page that created the conversation.
+  model?: string | null
+  council?: string
+}
+
+/** What the person picked on this page, per conversation (« new » before it has an id).
+ * A pick wins over what the conversation stores, for as long as the page stays open. */
+interface Picks {
+  model?: string
+  council?: string
 }
 
 /** `/chat?document=…` (« Analyser » on the Documents page) joins that document. */
@@ -29,9 +40,22 @@ export function ChatPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const chat = useChat(id)
-  const models = useModels().data?.models ?? []
-  const [model, setModel] = useState<string | null>(null)
-  const chosen = model ?? models.find((m) => m.default)?.id ?? null
+  const modelQuery = useModels()
+  const modelList = modelQuery.data
+  const models = modelList?.models ?? []
+  const [picks, setPicks] = useState<Record<string, Picks>>({})
+  const pickKey = id ?? 'new'
+  const pick = picks[pickKey] ?? {}
+  const update = (patch: Picks) =>
+    setPicks((all) => ({ ...all, [pickKey]: { ...all[pickKey], ...patch } }))
+  // The conversation's own choices come first, when the configuration still offers them.
+  const stored = chat.data?.chat
+  const offered = (value: string | null | undefined) => models.some((m) => m.id === value)
+  const defaultModel = models.find((m) => m.default)?.id ?? null
+  const chosen = pick.model ?? (offered(stored?.model) ? stored?.model : null) ?? defaultModel
+  // '' is the default: the file's council_model, else the conversation's own model.
+  const storedCouncil = offered(stored?.council_model) ? (stored?.council_model ?? '') : ''
+  const councilChosen = pick.council ?? storedCouncil
   const { live, send, busy } = useChatStream(id)
   const create = useCreateChat()
   const [right, setRight] = useState<ListingsBlock | null>(null)
@@ -40,6 +64,17 @@ export function ChatPage() {
   const [params] = useSearchParams()
   const agentId = id ? chat.data?.chat.agent_id : params.get('agent')
   const agent = useAgent(agentId).data
+  // Only the general agent consults specialists, so only its conversations choose their model.
+  const consults = !!agent?.consults
+  const councilName = models.find((m) => m.id === modelList?.council_default)?.label
+  const specialists =
+    consults && models.length > 1
+      ? {
+          value: councilChosen,
+          defaultLabel: councilName ? `Par défaut : ${councilName}` : 'Comme l’agent général',
+          onChange: (value: string) => update({ council: value }),
+        }
+      : undefined
   // null = untouched: the preset applies until the person changes the list.
   const [picked, setPicked] = useState<DocumentRef[] | null>(null)
   const preset = usePreset(id, params.get('document'))
@@ -51,16 +86,20 @@ export function ChatPage() {
   useEffect(() => {
     if (id && pending) {
       void navigate(location.pathname, { replace: true, state: null })
-      void send(pending, chosen, state?.documents ?? [])
+      void send(pending, state?.model ?? chosen, state?.documents ?? [], 0, state?.council)
     }
   }, [id, pending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSend = (text: string) => {
     const documents = attached
+    const council = consults ? councilChosen : undefined
     setPicked([])
-    if (id) return void send(text, chosen, documents, chat.data?.messages.length ?? 0)
+    if (id) return void send(text, chosen, documents, chat.data?.messages.length ?? 0, council)
     create.mutate(agentId, {
-      onSuccess: (c) => void navigate(`/chat/${c.id}`, { state: { send: text, documents } }),
+      onSuccess: (c) =>
+        void navigate(`/chat/${c.id}`, {
+          state: { send: text, documents, model: chosen, council },
+        }),
     })
   }
 
@@ -74,24 +113,42 @@ export function ChatPage() {
       </div>
     )
   }
+  // An existing conversation still on its way: its title and messages are placeholders.
+  const loading = !!id && chat.isPending
   const messages = chat.data?.messages ?? []
-  const empty = !id || (messages.length === 0 && !live)
+  const empty = !loading && (!id || (messages.length === 0 && !live))
   const conversation = (
     <Conversation
       title={chat.data?.chat.title ?? 'Nouvelle conversation'}
+      loading={loading}
       agent={agent}
       empty={empty}
-      noModel={models.length === 0}
+      // Said only once the models are known: while they load, none is not yet a fact.
+      noModel={!modelQuery.isPending && models.length === 0}
     >
-      {!empty && <Messages messages={messages} live={live} onOpenRight={setRight} />}
+      {loading ? (
+        <MessagesSkeleton />
+      ) : (
+        !empty && (
+          <Messages
+            messages={messages}
+            live={live}
+            pending={chat.data?.pending}
+            onOpenRight={setRight}
+          />
+        )
+      )}
       <Composer
         onSend={onSend}
         attached={attached}
         onAttached={setPicked}
-        busy={busy || create.isPending}
+        // One answer at a time: the composer waits, also for one written
+        // while the page was closed.
+        busy={busy || create.isPending || !!chat.data?.pending}
         models={models}
         model={chosen}
-        onModel={setModel}
+        onModel={(value) => update({ model: value })}
+        specialists={specialists}
       />
     </Conversation>
   )
@@ -107,12 +164,14 @@ export function ChatPage() {
 
 function Conversation({
   title,
+  loading,
   agent,
   empty,
   noModel,
   children,
 }: {
   title: string
+  loading: boolean
   agent?: Agent
   empty: boolean
   noModel: boolean
@@ -131,10 +190,15 @@ function Conversation({
   }
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
+      {/* pl-12: room for the rail's floating button on a phone. */}
+      <header className="flex items-center justify-between border-b border-line py-2.5 pr-4 pl-12 md:pl-4">
         <div className="flex min-w-0 items-center gap-2">
           {agent && <AgentAvatar agent={agent} size="sm" />}
-          <h1 className="truncate text-sm font-semibold">{title}</h1>
+          {loading ? (
+            <Skeleton className="h-3.5 w-40" />
+          ) : (
+            <h1 className="truncate text-sm font-semibold">{title}</h1>
+          )}
           {agent && <span className="shrink-0 text-xs text-muted">avec {agent.name}</span>}
         </div>
         <Link
@@ -145,7 +209,11 @@ function Conversation({
           <SquarePen size={16} />
         </Link>
       </header>
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        className="relative flex-1 overflow-x-hidden overflow-y-auto"
+      >
         <div className="mx-auto w-full max-w-3xl px-4 py-6">
           {empty ? (
             <div className="pt-[18vh] text-center">

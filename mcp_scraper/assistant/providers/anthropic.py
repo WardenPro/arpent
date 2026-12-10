@@ -1,4 +1,12 @@
-"""Anthropic Messages API, streamed, with `tool_use` blocks."""
+"""Anthropic Messages API, streamed, with `tool_use` blocks.
+
+Prompt caching: an agent turn re-sends the whole conversation at every model
+call (up to `loop.MAX_MODEL_CALLS`), and the rules, the memory block and the
+earlier turns at every new message. Two cache breakpoints, on the system
+prompt and on the last message, make each call read that prefix from the
+cache, at a fraction of the input price (a tenth on most models: the file's
+`cache_read_in` says the real one) instead of paying it again.
+"""
 from __future__ import annotations
 
 import json
@@ -24,6 +32,7 @@ from .base import (
 )
 
 API_VERSION = "2023-06-01"
+CACHE = {"type": "ephemeral"}
 STOP = {"end_turn": "end", "tool_use": "tool_use", "max_tokens": "length", "stop_sequence": "end"}
 
 
@@ -55,6 +64,21 @@ def wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
     return out
 
 
+def mark_cache(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A cache breakpoint on the last block of the last message: the next
+    call, which repeats all of it, reads it back from the cache."""
+    if not messages:
+        return messages
+    last = messages[-1]
+    content = last["content"]
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}] if content else []
+    if content:
+        content = [*content[:-1], {**content[-1], "cache_control": CACHE}]
+        messages[-1] = {**last, "content": content}
+    return messages
+
+
 class AnthropicProvider:
     def __init__(self, spec: ProviderSpec, model: str,
                  transport: Optional[httpx.AsyncBaseTransport] = None) -> None:
@@ -63,9 +87,11 @@ class AnthropicProvider:
     def _request(self, messages: list[Message], tools: list[ToolSpec],
                  max_tokens: int) -> dict[str, Any]:
         body: dict[str, Any] = {"model": self.model, "max_tokens": max_tokens, "stream": True,
-                                "messages": wire_messages(messages)}
+                                "messages": mark_cache(wire_messages(messages))}
         if system := system_text(messages):
-            body["system"] = system
+            # Tools come before the system prompt in the cached prefix: this
+            # one breakpoint covers both.
+            body["system"] = [{"type": "text", "text": system, "cache_control": CACHE}]
         if tools:
             body["tools"] = [{"name": t.name, "description": t.description,
                               "input_schema": t.input_schema} for t in tools]
@@ -89,14 +115,19 @@ class AnthropicProvider:
 
 async def _events(lines: AsyncIterator[str]) -> AsyncIterator[Event]:
     tool: Optional[dict[str, str]] = None
-    stop, tokens_in = "end", 0
+    stop, tokens_in, cache_read, cache_write = "end", 0, 0, 0
     async for data in sse_data(lines):
         ev = json.loads(data)
         kind = ev.get("type")
         if kind == "error":
             raise ProviderError(error_text(200, data.encode()))
         if kind == "message_start":
-            tokens_in = ev["message"].get("usage", {}).get("input_tokens", 0)
+            usage = ev["message"].get("usage", {})
+            cache_read = usage.get("cache_read_input_tokens") or 0
+            cache_write = usage.get("cache_creation_input_tokens") or 0
+            # input_tokens leaves the cached part out: added back, so quotas
+            # in tokens keep counting everything the model read.
+            tokens_in = (usage.get("input_tokens") or 0) + cache_read + cache_write
         elif kind == "content_block_start" and ev["content_block"]["type"] == "tool_use":
             block = ev["content_block"]
             tool = {"id": block["id"], "name": block["name"], "args": ""}
@@ -111,5 +142,6 @@ async def _events(lines: AsyncIterator[str]) -> AsyncIterator[Event]:
             tool = None
         elif kind == "message_delta":
             stop = STOP.get(ev["delta"].get("stop_reason") or "", stop)
-            yield Usage(tokens_in, ev.get("usage", {}).get("output_tokens", 0))
+            yield Usage(tokens_in, ev.get("usage", {}).get("output_tokens", 0),
+                        cache_read, cache_write)
     yield Done(stop)

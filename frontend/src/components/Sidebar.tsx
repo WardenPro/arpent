@@ -2,16 +2,17 @@ import { ArrowLeft, PanelLeft, Search, SquarePen } from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink } from 'react-router'
 import { useClearRecent, useFavorites, useMonth, useRecent, useSearches } from '../api/account'
-import { useAgents } from '../api/agents'
 import { useChats } from '../api/chats'
 import { useNotifications } from '../api/notifications'
 import type { Me } from '../api/client'
-import { AgentAvatar } from '../features/agents/AgentAvatar'
 import { EXPLORER, NOTIFICATIONS, PRICING } from '../lib/nav'
 import { AccountMenu } from './AccountMenu'
 import { NavEntry } from './NavEntry'
 import { SavedList } from './SavedList'
+import { Skeleton, SkeletonGroup } from './Skeleton'
 import { EmptyHint, SidebarSection } from './SidebarSection'
+import { useSwipeToClose } from './useSwipeToClose'
+import { useUnroll } from './useUnroll'
 import { ThemeToggle } from './ThemeToggle'
 
 interface Props {
@@ -22,20 +23,28 @@ interface Props {
 
 /**
  * The left rail of the reference captures. Favourites, saved searches and
- * recent views are the signed-in user's own (Lot 3), chats too (Lot 5),
- * and the agents list starts a chat with one (Lot 7).
+ * recent views are the signed-in user's own (Lot 3), chats too (Lot 5).
+ *
+ * Three bands: the header, the lists and, under a rule, « Tarifs », the month
+ * gauge and the account. On a wide screen the lists are the only part that
+ * scrolls and the last band stays pinned to the bottom edge. On a phone that
+ * band would take half of a small screen and leave the lists a sliver to
+ * scroll in, so there the whole drawer scrolls as one page instead.
  */
 export function Sidebar({ me, collapsed, onToggle }: Props) {
   const unread = useNotifications().data?.unread ?? 0
-  const month = useMonth().data
+  const monthQuery = useMonth()
+  const swipe = useSwipeToClose(onToggle)
   if (collapsed) {
+    // A phone keeps only the button, floating over the page's top-left corner:
+    // a full-height rail would be an empty strip eating a tenth of the width.
     return (
-      <aside className="flex w-12 flex-col items-center border-r border-line bg-panel py-3">
+      <aside className="fixed top-2 left-2 z-30 md:static md:flex md:w-12 md:shrink-0 md:flex-col md:items-center md:border-r md:border-line md:bg-panel md:py-3">
         <button
           type="button"
           onClick={onToggle}
           aria-label="Déplier la barre latérale"
-          className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
+          className="rounded-md border border-line bg-panel p-1.5 text-muted shadow-sm hover:bg-panel-hover hover:text-fg md:border-transparent md:bg-transparent md:shadow-none"
         >
           <PanelLeft size={16} />
         </button>
@@ -43,107 +52,96 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
     )
   }
   return (
-    <aside
-      aria-label="Navigation principale"
-      className="flex w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel px-2 py-3"
-    >
-      <div className="flex items-center justify-between px-2">
-        <span className="text-sm font-semibold tracking-tight">lbc</span>
-        <div className="flex items-center gap-0.5">
-          <Link
-            to="/annonces"
-            aria-label="Rechercher"
-            className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
-          >
-            <Search size={16} />
-          </Link>
-          <ThemeToggle />
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-label="Replier la barre latérale"
-            className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
-          >
-            <ArrowLeft size={16} />
-          </button>
+    <>
+      {/* On a phone the open rail is a drawer over the page; a tap beside it,
+          or a swipe to the left on it, folds it. */}
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={onToggle}
+        aria-label="Fermer le menu"
+        className="fixed inset-0 z-30 animate-fade-in bg-black/50 motion-reduce:animate-none md:hidden"
+      />
+      <aside
+        aria-label="Navigation principale"
+        {...swipe.handlers}
+        style={
+          swipe.offset
+            ? { transform: `translateX(${swipe.offset}px)`, transition: 'none' }
+            : undefined
+        }
+        className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] touch-pan-y animate-drawer-in flex-col overflow-y-auto overscroll-contain border-r border-line bg-panel pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl transition-transform motion-reduce:animate-none md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:animate-none md:overflow-hidden md:py-3 md:shadow-none"
+      >
+        <div className="flex shrink-0 items-center justify-between px-4">
+          <span className="text-sm font-semibold tracking-tight">lbc</span>
+          <div className="flex items-center gap-0.5">
+            <Link
+              to="/annonces"
+              aria-label="Rechercher"
+              className="rounded-md p-2 text-muted hover:bg-panel-hover hover:text-fg md:p-1.5"
+            >
+              <Search size={16} />
+            </Link>
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-label="Replier la barre latérale"
+              className="rounded-md p-2 text-muted hover:bg-panel-hover hover:text-fg md:p-1.5"
+            >
+              <ArrowLeft size={16} />
+            </button>
+          </div>
         </div>
-      </div>
 
-      <section className="mt-5">
-        <p className="px-2 text-xs text-muted">Explorer</p>
-        <nav className="mt-1.5 flex flex-col gap-0.5">
-          {EXPLORER.map((item) => (
-            <NavEntry key={item.to} item={item} />
-          ))}
-        </nav>
-      </section>
+        <div className="flex-1 px-2 pb-3 md:min-h-0 md:overflow-y-auto">
+          <section className="mt-4 md:mt-5">
+            <p className="px-2 text-xs text-muted">Explorer</p>
+            <nav className="mt-1.5 flex flex-col gap-0.5">
+              {EXPLORER.map((item) => (
+                <NavEntry key={item.to} item={item} />
+              ))}
+            </nav>
+          </section>
 
-      <RecentChats />
-      <PersonalBlocks />
+          <RecentChats />
+          <PersonalBlocks />
 
-      <section className="mt-5">
-        <p className="px-2 text-xs text-muted">Vos alertes</p>
-        <div className="mt-1.5">
-          <NavEntry item={NOTIFICATIONS} badge={unread} />
+          <section className="mt-4 md:mt-5">
+            <p className="px-2 text-xs text-muted">Vos alertes</p>
+            <div className="mt-1.5">
+              <NavEntry item={NOTIFICATIONS} badge={unread} />
+            </div>
+          </section>
         </div>
-      </section>
-      <YourAgents />
 
-      <div className="mt-auto pt-5">
-        <NavEntry item={PRICING} />
-        <MonthGauge value={month?.percent ?? 0} />
-        <AccountMenu me={me} />
-      </div>
-    </aside>
+        <div className="shrink-0 border-t border-line px-2 pt-3">
+          <NavEntry item={PRICING} />
+          {monthQuery.isPending ? (
+            <MonthGaugeSkeleton />
+          ) : (
+            <MonthGauge value={monthQuery.data?.percent ?? 0} />
+          )}
+          <AccountMenu me={me} />
+        </div>
+      </aside>
+    </>
   )
 }
 
 const CHATS_SHOWN = 5
-const AGENTS_SHOWN = 3
-
-/** « Vos agents » : yours first, then the provided ones; each starts a chat. */
-function YourAgents() {
-  const all = useAgents().data ?? []
-  const agents = [...all.filter((a) => !a.system), ...all.filter((a) => a.system)]
-  return (
-    <SidebarSection title="Vos agents">
-      {agents.length === 0 ? (
-        <EmptyHint>Aucun agent.</EmptyHint>
-      ) : (
-        <ul className="flex flex-col gap-0.5">
-          {agents.slice(0, AGENTS_SHOWN).map((a) => (
-            <li key={a.id}>
-              <Link
-                to={`/chat?agent=${a.id}`}
-                className="flex items-center gap-2 truncate rounded-md px-2 py-1 text-sm hover:bg-panel-hover"
-              >
-                <AgentAvatar agent={a} size="sm" />
-                <span className="truncate">{a.name}</span>
-              </Link>
-            </li>
-          ))}
-          {agents.length > AGENTS_SHOWN && (
-            <li>
-              <Link to="/agents" className="px-2 py-1 text-xs text-muted hover:text-fg">
-                Voir les {agents.length - AGENTS_SHOWN} autres
-              </Link>
-            </li>
-          )}
-        </ul>
-      )}
-    </SidebarSection>
-  )
-}
 
 function RecentChats() {
-  const chats = useChats().data ?? []
+  const chatsQuery = useChats()
+  const chats = chatsQuery.data ?? []
   const [all, setAll] = useState(false)
   const shown = all ? chats : chats.slice(0, CHATS_SHOWN)
   return (
     <SidebarSection
       title="Chats récents"
+      loading={chatsQuery.isPending}
       action={
-        <Link to="/chat" aria-label="Nouveau chat" className="hover:text-fg">
+        <Link to="/chat" aria-label="Nouveau chat" className="-m-2 p-2 hover:text-fg">
           <SquarePen size={13} />
         </Link>
       }
@@ -157,9 +155,17 @@ function RecentChats() {
               <NavLink
                 to={`/chat/${c.id}`}
                 className={({ isActive }) =>
-                  `block truncate rounded-md px-2 py-1 text-sm hover:bg-panel-hover ${isActive ? 'bg-panel-hover' : ''}`
+                  `block truncate rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover md:py-1 ${isActive ? 'bg-panel-hover' : ''}`
                 }
               >
+                {c.pending && (
+                  <span
+                    role="img"
+                    aria-label="Réponse en cours"
+                    title="Réponse en cours"
+                    className="mr-1.5 inline-block size-2 animate-pulse rounded-full bg-accent align-middle"
+                  />
+                )}
                 {c.title}
               </NavLink>
             </li>
@@ -182,38 +188,49 @@ function RecentChats() {
 }
 
 function PersonalBlocks() {
-  const favorites = useFavorites().data ?? []
-  const recent = useRecent().data ?? []
-  const searches = useSearches().data ?? []
+  const favoritesQuery = useFavorites()
+  const favorites = favoritesQuery.data ?? []
+  const recentQuery = useRecent()
+  const recent = recentQuery.data ?? []
+  const searchesQuery = useSearches()
+  const searches = searchesQuery.data ?? []
+  const { shown: shownSearches, toggle: searchesToggle } = useUnroll(searches)
   const clear = useClearRecent()
   return (
     <>
-      <SidebarSection title="Favoris">
+      <SidebarSection title="Favoris" loading={favoritesQuery.isPending} rows="thumb">
         <SavedList items={favorites} empty="Aucun favori." />
       </SidebarSection>
-      <SidebarSection title="Recherches">
+      <SidebarSection title="Recherches" loading={searchesQuery.isPending}>
         {searches.length === 0 ? (
           <EmptyHint>Aucune recherche sauvegardée.</EmptyHint>
         ) : (
           <ul className="flex flex-col gap-0.5">
-            {searches.slice(0, 5).map((s) => (
+            {shownSearches.map((s) => (
               <li key={s.id}>
                 <Link
                   to={`/annonces${s.query ? `?${s.query}` : ''}`}
-                  className="block truncate rounded-md px-2 py-1 text-sm hover:bg-panel-hover"
+                  className="block truncate rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover md:py-1"
                 >
                   {s.name}
                 </Link>
               </li>
             ))}
+            {searchesToggle}
           </ul>
         )}
       </SidebarSection>
       <SidebarSection
         title="Vues récemment"
+        loading={recentQuery.isPending}
+        rows="thumb"
         action={
           recent.length > 0 ? (
-            <button type="button" onClick={() => clear.mutate()} className="text-xs hover:text-fg">
+            <button
+              type="button"
+              onClick={() => clear.mutate()}
+              className="-my-1.5 py-1.5 text-xs hover:text-fg"
+            >
               Effacer
             </button>
           ) : null
@@ -222,6 +239,19 @@ function PersonalBlocks() {
         <SavedList items={recent} empty="Aucune annonce consultée." />
       </SidebarSection>
     </>
+  )
+}
+
+/** The month gauge while its figure is on its way: a label row, then the bar. */
+function MonthGaugeSkeleton() {
+  return (
+    <SkeletonGroup label="Chargement de votre mois…" className="mt-3 px-2">
+      <div className="flex h-4 items-center justify-between">
+        <Skeleton className="h-2.5 w-20" />
+        <Skeleton className="h-2.5 w-8" />
+      </div>
+      <Skeleton className="mt-1.5 h-1 w-full" />
+    </SkeletonGroup>
   )
 }
 

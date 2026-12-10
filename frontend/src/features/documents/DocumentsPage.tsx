@@ -9,6 +9,7 @@ import {
   useUpdateDocument,
   useUploadDocument,
 } from '../../api/documents'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { CATEGORIES, formatSize, memorySummary, readability } from './format'
 
 const DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
@@ -150,6 +151,31 @@ function useUploads(memory: boolean) {
   return { send, status, busy: upload.isPending }
 }
 
+/** The knowledge base on its way: three rows, drawn as a DocumentRow draws them. */
+function DocumentsSkeleton() {
+  return (
+    <SkeletonGroup
+      label="Chargement des documents…"
+      className="mt-6 divide-y divide-line rounded-xl border border-line bg-panel"
+    >
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <Skeleton className="size-4.5 shrink-0" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton className="h-3.5 w-1/2" />
+            <Skeleton className="h-3 w-2/3" />
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <Skeleton className="h-6 w-24" />
+            <Skeleton className="h-6 w-16" />
+            <Skeleton className="size-6" />
+          </div>
+        </div>
+      ))}
+    </SkeletonGroup>
+  )
+}
+
 /** One shelf of the knowledge base; absent when empty. */
 function Shelf(props: { shelf: string; label: string; hint: string; docs: DocumentOut[] }) {
   const { label, hint, docs } = props
@@ -190,7 +216,7 @@ export function DocumentsPage() {
     void uploads.send([...e.dataTransfer.files])
   }
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
+    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
       <p className="mt-1 text-sm text-muted">
         Votre base de connaissances : bulletins de salaire, offre de prêt, relevés, compromis… Les
@@ -249,6 +275,7 @@ export function DocumentsPage() {
       >
         {uploads.status?.text}
       </p>
+      {docs.isPending && <DocumentsSkeleton />}
       {docs.isError && (
         <p role="alert" className="mt-6 text-sm">
           Les documents ne se chargent pas.

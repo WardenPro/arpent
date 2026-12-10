@@ -2,12 +2,38 @@ import { CircleAlert, CircleCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useServiceStatus, useTestProvider } from '../../api/admin'
 import type { ServiceStatus } from '../../api/client'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
 const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' })
 const DATABASES: Record<string, string> = {
   listings_db: 'Annonces (listings.db)',
   dvf_db: 'Ventes DVF',
   frontend: 'Site compilé',
+}
+
+/** The status panel on its way, drawn in the same two columns. */
+function StatusSkeleton() {
+  return (
+    <SkeletonGroup
+      label="Vérification du service…"
+      className="mt-3 grid gap-5 rounded-xl border border-line bg-panel p-4 md:grid-cols-2"
+    >
+      <div className="space-y-3">
+        <Skeleton className="h-3 w-1/3" />
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-3.5 w-3/4" />
+        ))}
+      </div>
+      <div className="space-y-4">
+        <div className="space-y-3">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-3.5 w-1/2" />
+          ))}
+        </div>
+        <Skeleton className="h-3.5 w-3/4" />
+      </div>
+    </SkeletonGroup>
+  )
 }
 
 function State({ ok, children }: { ok: boolean; children: ReactNode }) {
@@ -32,7 +58,7 @@ function ModelTest({ model }: { model: string }) {
         type="button"
         onClick={() => test.mutate(model)}
         disabled={test.isPending}
-        className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-panel-hover disabled:opacity-50"
+        className="rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover disabled:opacity-50"
       >
         {test.isPending ? 'Test…' : 'Tester la connexion'}
       </button>
@@ -77,7 +103,7 @@ export function ServicePanel() {
       <h2 id="admin-status" className="text-sm font-semibold text-muted">
         État du service
       </h2>
-      {status.isPending && <p className="mt-2 text-sm text-muted">Vérification…</p>}
+      {status.isPending && <StatusSkeleton />}
       {status.isError && (
         <p role="alert" className="mt-2 text-sm">
           L’état ne se charge pas.

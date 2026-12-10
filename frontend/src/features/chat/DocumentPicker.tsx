@@ -1,5 +1,5 @@
 import { FileText, Plus, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DocumentRef } from '../../api/client'
 import { useDocuments, useUploadDocument } from '../../api/documents'
 import { readability } from '../documents/format'
@@ -17,6 +17,8 @@ export function DocumentPicker({ attached, onAttach }: Props) {
   const docs = useDocuments({ enabled: open })
   const upload = useUploadDocument()
   const input = useRef<HTMLInputElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
   const full = attached.length >= MAX_ATTACHED
   const choices = (docs.data ?? []).filter(
     (d) => readability(d).ok && !attached.some((a) => a.id === d.id),
@@ -25,13 +27,35 @@ export function DocumentPicker({ attached, onAttach }: Props) {
     onAttach({ id: doc.id, name: doc.name })
     setOpen(false)
   }
+  // The menu closes as soon as you press or focus anywhere else (the message
+  // field, the thread…), and on Escape, which hands focus back to the « + ».
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: Event) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      toggle.current?.focus()
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
   const send = (file: File | undefined) => {
     if (file) upload.mutate(file, { onSuccess: (doc) => readability(doc).ok && pick(doc) })
   }
 
   return (
-    <div className="relative">
+    <div ref={root} className="relative">
       <button
+        ref={toggle}
         type="button"
         onClick={() => setOpen((o) => !o)}
         disabled={full}

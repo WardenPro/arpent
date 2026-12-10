@@ -9,8 +9,10 @@ it runs, and it fails closed in two situations this project actually hits:
 2. A cold start where the extension is *already* on disk. The round trip is
    pure latency; `LOAD` alone would have worked.
 
-So the order is: `LOAD` first (installed → no network at all), then a local
-repository if the operator points at one, then the upstream repository. When
+So the order is: `LOAD` first (installed → no network at all), then `LOAD`
+from a read-only directory of installed extensions if the operator names one,
+then a local repository if the operator points at one, then the upstream
+repository. When
 all of them fail we raise `ExtensionUnavailable` naming every attempt, so a
 caller can skip the H3-dependent path instead of reporting a network error as
 a data error.
@@ -20,6 +22,13 @@ directory laid out the way DuckDB expects (`<repo>/v<version>/<platform>/`)
 and export:
 
     LBC_DUCKDB_EXTENSION_REPO=/opt/duckdb-extensions
+
+A repository only serves `INSTALL`, which re-checks signatures and refuses a
+community extension copied from another machine's install. The image instead
+names its own install, readable by any uid, so a container run as another
+user (whose $HOME has no extensions) loads them in place:
+
+    LBC_DUCKDB_EXTENSION_DIR=/home/lbc/.duckdb/extensions
 """
 from __future__ import annotations
 
@@ -32,6 +41,9 @@ log = logging.getLogger(__name__)
 
 #: Local (or mirrored) extension repository, used before the upstream one.
 EXTENSION_REPO_ENV = "LBC_DUCKDB_EXTENSION_REPO"
+#: Directory of already installed extensions (DuckDB's extension_directory),
+#: loaded in place when $HOME has none.
+EXTENSION_DIR_ENV = "LBC_DUCKDB_EXTENSION_DIR"
 
 # Extension names are interpolated into SQL — DuckDB has no parameter slot for
 # them — so they are constrained to what an extension name can actually be.
@@ -74,6 +86,21 @@ def load_extension(con: Any, name: str, *, community: bool = False) -> None:
         return
     except Exception as e:
         attempts.append(f"LOAD {name} → {type(e).__name__}: {e}")
+
+    # Installed somewhere else, readable but not ours: the image's own install
+    # seen from a container run as another uid. Undone when it does not hold
+    # the extension, so an INSTALL below writes where it normally would.
+    ext_dir = os.getenv(EXTENSION_DIR_ENV, "").strip()
+    if ext_dir:
+        if "'" in ext_dir:
+            raise ValueError(f"{EXTENSION_DIR_ENV} may not contain a quote: {ext_dir!r}")
+        try:
+            con.execute(f"SET extension_directory = '{ext_dir}'")
+            con.execute(f"LOAD {name}")
+            return
+        except Exception as e:
+            attempts.append(f"LOAD {name} from {ext_dir} → {type(e).__name__}: {e}")
+            con.execute("RESET extension_directory")
 
     sources = []
     repo = os.getenv(EXTENSION_REPO_ENV, "").strip()

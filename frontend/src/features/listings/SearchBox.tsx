@@ -75,7 +75,7 @@ export function SearchBox({
           placeholder={placeholder}
           aria-label="Rechercher des annonces"
           maxLength={300}
-          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+          className="-my-2.5 min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-muted"
         />
         {speechSupported() && (
           <button

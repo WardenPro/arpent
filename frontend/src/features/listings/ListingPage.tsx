@@ -4,6 +4,8 @@ import { Link, useParams } from 'react-router'
 import { ApiError, imageUrl, type ListingFull } from '../../api/client'
 import { useRecordView } from '../../api/account'
 import { useListing } from '../../api/listings'
+import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
+import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { describe, formatPpsqm, formatPrice, opportunity, place } from '../../lib/format'
 import { DpeBadge } from './DpeBadge'
 import { FavoriteButton } from './FavoriteButton'
@@ -26,15 +28,8 @@ export function ListingPage() {
     }
   }, [listing, recordView])
 
-  if (query.isPending) {
-    return (
-      <div
-        aria-busy="true"
-        aria-label="Chargement de l’annonce"
-        className="mx-auto h-96 max-w-5xl animate-pulse px-8 py-8"
-      />
-    )
-  }
+  if (query.isPending) return <ListingSkeleton />
+
   if (query.isError || !listing) {
     const missing = query.error instanceof ApiError && query.error.status === 404
     return (
@@ -48,7 +43,7 @@ export function ListingPage() {
   }
   const deal = listing.kind === 'for_sale' ? opportunity(listing.market?.decote_pct) : null
   return (
-    <article className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-8">
+    <article className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-14 pb-6 sm:px-8 md:pt-6">
       <BackLink />
       <Gallery listing={listing} />
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -84,11 +79,45 @@ export function ListingPage() {
   )
 }
 
+/** The page as it will be, while the ad loads: the layout holds still when it arrives. */
+function ListingSkeleton() {
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-8">
+      <BackLink />
+      <SkeletonGroup label="Chargement de l’annonce" className="flex flex-col gap-6">
+        <Skeleton className="aspect-[4/3] max-h-[480px] w-full rounded-xl" />
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-7 w-72 max-w-full" />
+            <Skeleton className="h-4 w-40" />
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            <Skeleton className="h-7 w-36" />
+            <Skeleton className="h-4 w-24" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-x-8 gap-y-3 rounded-xl border border-line bg-panel p-4 sm:grid-cols-2">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="flex justify-between gap-4">
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-4 w-20" />
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-5 w-28" />
+          <SkeletonText lines={4} />
+        </div>
+      </SkeletonGroup>
+    </div>
+  )
+}
+
 function BackLink() {
   return (
     <Link
       to="/annonces"
-      className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
+      className="-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg"
     >
       <ArrowLeft size={15} /> Annonces
     </Link>
@@ -98,13 +127,18 @@ function BackLink() {
 function Gallery({ listing }: { listing: ListingFull }) {
   const [index, setIndex] = useState(0)
   const images = listing.images
-  if (images.length === 0) return null
-  const current = images[Math.min(index, images.length - 1)] ?? ''
+  // No photo at all: a stand-in in the hero's frame, as for a photo that fails.
+  if (images.length === 0) {
+    return <PlaceholderPhoto seed={`${listing.id}-0`} className="max-h-[480px] w-full rounded-xl" />
+  }
+  const shown = Math.min(index, images.length - 1)
+  const current = images[shown] ?? ''
   return (
     <section aria-label="Photos" className="flex flex-col gap-2">
-      <img
+      <SafePhoto
         src={imageUrl(current)}
         alt={listing.title ?? ''}
+        seed={`${listing.id}-${shown}`}
         className="max-h-[480px] w-full rounded-xl bg-panel object-cover"
       />
       {images.length > 1 && (
@@ -118,7 +152,13 @@ function Gallery({ listing }: { listing: ListingFull }) {
               aria-current={i === index}
               className={`shrink-0 overflow-hidden rounded-md border-2 ${i === index ? 'border-accent' : 'border-transparent'}`}
             >
-              <img src={imageUrl(url)} alt="" loading="lazy" className="h-16 w-24 object-cover" />
+              <SafePhoto
+                src={imageUrl(url)}
+                alt=""
+                seed={`${listing.id}-${i}`}
+                loading="lazy"
+                className="h-16 w-24 object-cover"
+              />
             </button>
           ))}
         </div>

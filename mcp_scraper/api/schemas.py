@@ -115,6 +115,8 @@ class AgentOut(BaseModel):
     tools: Optional[list[str]] = None  # None = every tool the site allows
     model: Optional[str] = None
     system: bool  # provided with the site: read-only
+    # The general agent: it consults specialists, and its conversations choose their model.
+    consults: bool = False
     created_at: int
 
 
@@ -327,6 +329,35 @@ class ServiceStatus(BaseModel):
     brightdata_max_usd: Optional[float] = None
 
 
+class SpendLine(BaseModel):
+    """What the assistant spent over a period: in total, for an agent, or for a run."""
+
+    label: str = Field(max_length=120)
+    calls: int
+    input_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    output_tokens: int
+    # Cache reads over every input token the model read (0 to 1).
+    cache_rate: float
+    cost_usd: float
+
+
+class RunSpend(SpendLine):
+    """A background run: the agent it was asked of, and how it ended."""
+
+    id: str = Field(max_length=32)
+    status: str = Field(max_length=10)
+    created_at: int
+
+
+class SpendReport(BaseModel):
+    days: int
+    total: SpendLine
+    agents: list[SpendLine]
+    runs: list[RunSpend]
+
+
 class BrightDataField(BaseModel):
     """One credential as the admin page sees it: never a secret in full."""
 
@@ -402,19 +433,29 @@ class SavedListing(BaseModel):
     city: Optional[str] = Field(default=None, max_length=100)
 
 
+# How often the « veille IA » runs a saved search live, in hours.
+WatchEvery = Literal[1, 3, 6, 12, 24]
+
+
 class SavedSearchIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     # The explorer's URL query, e.g. « city=La+Ciotat&q=vue+mer&vue=carte ».
     query: str = Field(max_length=2000)
+    # Ticked in the save dialog: switch the veille on straight away, watching
+    # new ads, price drops or both, every `watch_every_h` hours.
+    watch: bool = False
+    alert_new: bool = False
+    alert_price_drop: bool = False
+    watch_every_h: WatchEvery = 24
 
 
 class SavedSearchOut(SavedSearchIn):
     id: str
     created_at: int
     # Alerts (lot 9): new ads, price drops, and a copy by e-mail.
-    alert_new: bool = False
-    alert_price_drop: bool = False
     alert_email: bool = False
+    # When the veille last ran the search live; None until its first run.
+    watched_at: Optional[int] = None
 
 
 class SearchAlertsIn(BaseModel):
@@ -423,11 +464,13 @@ class SearchAlertsIn(BaseModel):
     alert_new: Optional[bool] = None
     alert_price_drop: Optional[bool] = None
     alert_email: Optional[bool] = None
+    watch: Optional[bool] = None
+    watch_every_h: Optional[WatchEvery] = None
 
 
 class NotificationOut(BaseModel):
     id: int
-    kind: Literal["new_listing", "price_drop"]
+    kind: Literal["new_listing", "price_drop", "ai_pick"]
     listing_id: str
     title: str
     detail: str
@@ -449,17 +492,22 @@ class NotificationsRead(BaseModel):
 
 
 class ModelOut(BaseModel):
-    """A model of `providers.yaml` as the picker shows it — no URL, no key."""
+    """A model of `providers.yaml` as the picker shows it — no URL, no key, no price:
+    only its price relative to the others, from 0 (free) to 3 (the dearest)."""
 
     id: str
     label: str
     provider: str
     tools: bool
     default: bool
+    price_level: int
 
 
 class ModelsOut(BaseModel):
     models: list[ModelOut]
+    # The model the specialists run on when a conversation has not chosen one
+    # (providers.yaml's council_model); None: the conversation's own model.
+    council_default: Optional[str] = None
     # Why the assistant is off or partial, for admins (empty for others).
     problems: list[str] = []
 
@@ -468,9 +516,11 @@ class ChatOut(BaseModel):
     id: str
     title: str
     model: Optional[str] = None
+    council_model: Optional[str] = None
     agent_id: Optional[str] = None
     created_at: int
     updated_at: int
+    pending: bool = False  # an answer is being written (or waits in the queue)
 
 
 class ChatIn(BaseModel):
@@ -504,9 +554,18 @@ class ChatMessageOut(BaseModel):
     created_at: int
 
 
+class PendingOut(BaseModel):
+    """The answer being written while nobody watches the stream."""
+
+    status: str  # queued | running
+    created_at: int
+    started_at: Optional[int] = None
+
+
 class ChatDetail(BaseModel):
     chat: ChatOut
     messages: list[ChatMessageOut]
+    pending: Optional[PendingOut] = None
 
 
 DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
@@ -515,6 +574,9 @@ DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     model: Optional[str] = Field(None, max_length=120)
+    # The specialists' model, kept on the conversation: absent = the one already chosen,
+    # "" = the default, else a model of `model_ids()`.
+    council_model: Optional[str] = Field(None, max_length=120)
     # Documents joined with « + » (lot 8): yours only, three at most.
     document_ids: list[DocumentId] = Field(default_factory=list, max_length=3)
 
@@ -547,3 +609,81 @@ class DocumentPatch(BaseModel):
     memory: Optional[bool] = None
     category: Optional[DocumentCategory] = None
     note: Optional[str] = Field(None, max_length=200)
+
+
+# ------------------------------------------------------------ agent runs
+
+
+class RunIn(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    model: Optional[str] = Field(None, max_length=120)
+
+
+class RunOut(BaseModel):
+    id: str
+    agent_id: Optional[str] = None
+    chat_id: Optional[str] = None  # the conversation the answer is written in
+    question: str
+    status: str  # queued | running | done | error
+    error: Optional[str] = None
+    created_at: int
+    started_at: Optional[int] = None
+    finished_at: Optional[int] = None
+    # Made by a schedule: the occurrence (epoch seconds) it answers.
+    schedule_id: Optional[str] = None
+    scheduled_for: Optional[int] = None
+    # Dollars spent by its model calls; None while it made none.
+    cost_usd: Optional[float] = None
+
+
+# ------------------------------------------------------------ schedules
+
+
+class ScheduleIn(BaseModel):
+    agent_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    question: str = Field(min_length=1, max_length=4000)
+    model: Optional[str] = Field(None, max_length=120)
+    days: list[int] = Field(min_length=1, max_length=7)  # ISO weekdays: 1 = lundi … 7 = dimanche
+    time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # HH:MM, in `tz`
+    tz: str = Field("Europe/Paris", max_length=64)
+
+
+class SchedulePatch(BaseModel):
+    active: bool  # false = pause, true = resume
+
+
+class ScheduleOut(BaseModel):
+    id: str
+    agent_id: str
+    agent_name: str
+    question: str
+    model: Optional[str] = None
+    days: list[int]  # ISO weekdays, sorted
+    time: str  # HH:MM, in `tz`
+    tz: str
+    active: bool
+    next_run_at: Optional[int] = None  # epoch seconds; None while paused
+    last_fired_at: Optional[int] = None
+    skipped: Optional[str] = None  # why the last occurrence made no run
+    last_run: Optional[RunOut] = None  # the run the last occurrence made
+
+
+class PushKeyOut(BaseModel):
+    # The VAPID applicationServerKey, base64url; None while push is not configured.
+    public_key: Optional[str] = None
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=200, pattern=r"^[A-Za-z0-9_=-]+$")
+    auth: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_=-]+$")
+
+
+class PushSubscriptionIn(BaseModel):
+    """What `PushSubscription.toJSON()` gives in the browser."""
+
+    endpoint: str = Field(max_length=1000)
+    keys: PushKeys
+
+
+class PushUnsubscribeIn(BaseModel):
+    endpoint: str = Field(max_length=1000)

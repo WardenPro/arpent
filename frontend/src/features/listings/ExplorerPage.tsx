@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { useSearchParams } from 'react-router'
 import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
 import { parseQuery, useListingsSearch } from '../../api/listings'
+import { MapSkeleton } from '../../components/MapSkeleton'
 import { formatPpsqm } from '../../lib/format'
 import {
   applyParsed,
@@ -53,7 +54,7 @@ export function ExplorerPage() {
   const chips = chipsFromFilters(filters)
 
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 sm:px-8">
+    <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 pt-14 pb-6 sm:px-8 md:pt-6">
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Explorer les annonces</h1>
         {first?.median_ppsqm != null && (
@@ -158,7 +159,7 @@ function Results({ search, listings, view, onClear }: ResultsProps) {
   }
   if (view === 'map') {
     return (
-      <Suspense fallback={<div className="h-[480px] animate-pulse rounded-xl bg-panel" />}>
+      <Suspense fallback={<MapSkeleton className="h-[480px] rounded-xl" />}>
         <div className="h-[70vh]">
           <ResultsMap listings={listings} />
         </div>

@@ -6,6 +6,7 @@ import { useAgents } from '../../api/agents'
 import { useChats, useCreateChat } from '../../api/chats'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { AgentAvatar } from '../agents/AgentAvatar'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
@@ -26,8 +27,42 @@ function Card({ title, more, children }: { title: string; more?: ReactNode; chil
   )
 }
 
-const MORE = 'text-xs text-muted hover:text-fg'
+// Padded beyond its text, margins giving it back: a finger-sized target, same layout.
+const MORE = '-my-2 py-2 text-xs text-muted hover:text-fg'
 const ROW = 'flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover'
+
+/** Three rows of a card's list while it loads, drawn as the list draws them. */
+function RowsSkeleton({
+  label,
+  avatar = false,
+  end = false,
+}: {
+  label: string
+  avatar?: boolean
+  end?: boolean
+}) {
+  return (
+    <SkeletonGroup label={label} className="flex flex-col">
+      {[0, 1, 2].map((i) =>
+        avatar ? (
+          <div key={i} className="flex items-center gap-3 px-2 py-1.5">
+            <span aria-hidden className="size-9 shrink-0 rounded-full bg-panel-hover" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className="h-3.5 w-2/5" />
+              <Skeleton className="h-3 w-3/5" />
+            </div>
+          </div>
+        ) : (
+          <div key={i} className="flex h-8 items-center gap-2 px-2">
+            <Skeleton className="size-3.5 shrink-0" />
+            <Skeleton className="h-3.5 flex-1" />
+            {end && <Skeleton className="h-3 w-14 shrink-0" />}
+          </div>
+        ),
+      )}
+    </SkeletonGroup>
+  )
+}
 
 /** The question box: creates a conversation and sends from the chat page. */
 function Ask() {
@@ -76,10 +111,13 @@ function Ask() {
 }
 
 function Conversations() {
-  const chats = (useChats().data ?? []).slice(0, SHOWN)
+  const query = useChats()
+  const chats = (query.data ?? []).slice(0, SHOWN)
   return (
     <Card title="Reprendre une conversation">
-      {chats.length === 0 ? (
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des conversations…" end />
+      ) : chats.length === 0 ? (
         <p className="text-sm text-muted">Aucune conversation pour l’instant.</p>
       ) : (
         <ul>
@@ -88,7 +126,7 @@ function Conversations() {
               <Link to={`/chat/${c.id}`} className={ROW}>
                 <MessageSquare size={14} aria-hidden="true" className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                <span className="text-xs text-muted">
+                <span className="shrink-0 text-xs text-muted">
                   {WHEN.format(new Date(c.updated_at * 1000))}
                 </span>
               </Link>
@@ -101,7 +139,8 @@ function Conversations() {
 }
 
 function Searches() {
-  const searches = (useSearches().data ?? []).slice(0, SHOWN)
+  const query = useSearches()
+  const searches = (query.data ?? []).slice(0, SHOWN)
   return (
     <Card
       title="Vos recherches"
@@ -111,7 +150,9 @@ function Searches() {
         </Link>
       }
     >
-      {searches.length === 0 ? (
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des recherches…" />
+      ) : searches.length === 0 ? (
         <p className="text-sm text-muted">
           Sauvegardez une recherche depuis{' '}
           <Link to="/annonces" className="text-accent-fg hover:underline">
@@ -136,7 +177,8 @@ function Searches() {
 }
 
 function News() {
-  const items = (useNotifications().data?.items ?? []).slice(0, SHOWN)
+  const query = useNotifications()
+  const items = (query.data?.items ?? []).slice(0, SHOWN)
   return (
     <Card
       title="Nouveautés"
@@ -146,7 +188,9 @@ function News() {
         </Link>
       }
     >
-      {items.length === 0 ? (
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des nouveautés…" end />
+      ) : items.length === 0 ? (
         <p className="text-sm text-muted">Rien de neuf sur vos recherches.</p>
       ) : (
         <ul>
@@ -166,7 +210,8 @@ function News() {
 }
 
 function Agents() {
-  const agents = (useAgents().data ?? []).slice(0, SHOWN)
+  const query = useAgents()
+  const agents = (query.data ?? []).slice(0, SHOWN)
   return (
     <Card
       title="Agents"
@@ -176,19 +221,23 @@ function Agents() {
         </Link>
       }
     >
-      <ul>
-        {agents.map((a) => (
-          <li key={a.id}>
-            <Link to={`/chat?agent=${a.id}`} className={ROW}>
-              <AgentAvatar agent={a} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">{a.name}</span>
-                <span className="block truncate text-xs text-muted">{a.description}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {query.isPending ? (
+        <RowsSkeleton label="Chargement des agents…" avatar />
+      ) : (
+        <ul>
+          {agents.map((a) => (
+            <li key={a.id}>
+              <Link to={`/chat?agent=${a.id}`} className={ROW}>
+                <AgentAvatar agent={a} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{a.name}</span>
+                  <span className="block truncate text-xs text-muted">{a.description}</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   )
 }
@@ -197,13 +246,16 @@ function Agents() {
 export function HomePage({ me }: { me: Me }) {
   const first = me.name.split(' ')[0]
   return (
-    <div className="mx-auto max-w-4xl px-6 py-10">
+    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
       <h1 className="text-2xl font-semibold tracking-tight">Bonjour {first}</h1>
       <p className="mt-1 text-sm text-muted">
         Posez une question à l’assistant, ou reprenez là où vous en étiez.
       </p>
       <Ask />
-      <div className="mt-8 grid gap-4 md:grid-cols-2">
+      {/* One explicit column on a phone: an implicit one is as wide as its
+          longest unbroken line, so a long conversation title would widen the
+          page sideways instead of being cut with « … ». */}
+      <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
         <Conversations />
         <News />
         <Searches />

@@ -1015,6 +1015,39 @@
       "type": "object"
     }
   },
+  "parcel": {
+    "description_head": "Cadastral parcel, planning zone and surface check at one exact point. Free.",
+    "input": {
+      "properties": {
+        "lat": {
+          "title": "Lat",
+          "type": "number"
+        },
+        "lng": {
+          "title": "Lng",
+          "type": "number"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface"
+        }
+      },
+      "required": [
+        "lat",
+        "lng"
+      ],
+      "title": "parcelArguments",
+      "type": "object"
+    }
+  },
   "pois": {
     "description_head": "Find OSM points-of-interest of `category` near (lat, lng) within radius.",
     "input": {
@@ -1267,6 +1300,18 @@
           "title": "Limit",
           "type": "integer"
         },
+        "max_age_days": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Age Days"
+        },
         "page": {
           "default": 1,
           "title": "Page",
@@ -1283,6 +1328,11 @@
           ],
           "default": null,
           "title": "Query"
+        },
+        "refresh": {
+          "default": false,
+          "title": "Refresh",
+          "type": "boolean"
         },
         "site": {
           "title": "Site",

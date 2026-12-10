@@ -10,27 +10,15 @@ import math
 import os
 import sys
 import time
-from pathlib import Path
 from typing import Any, Optional
 
 
 def _load_dotenv() -> None:
-    """Tiny dotenv loader so MCP launched via SSH/Claude Desktop picks
-    up BRD_TOKEN / BRD_ZONE without an extra dependency."""
-    for candidate in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"):
-        if not candidate.is_file():
-            continue
-        for raw in candidate.read_text().splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            key = k.strip()
-            val = v.strip().strip('"').strip("'")
-            # Force-set if env var is missing OR empty (e.g. DISPLAY="" inherited from parent)
-            if not os.environ.get(key):
-                os.environ[key] = val
-        return
+    """Pick up BRD_TOKEN / BRD_ZONE… from `.env` when the MCP is launched via
+    SSH or Claude Desktop, without an extra dependency."""
+    from .dotenv import load
+
+    load()
 
 
 _load_dotenv()
@@ -39,25 +27,12 @@ import asyncio
 
 from mcp.server.fastmcp import FastMCP
 
-from . import budget, detect, playbook, settings, store
+from . import budget, detect, freshness, playbook, search_index, settings, store
 from .adapters import registry
 from .aggregate import stats, with_gap_from_median
 from .browser import get_pool
 from .cache import TTLCache
-from .filters import (
-    SearchFilters,
-    listing_brand as _listing_brand,
-    listing_dpe as _listing_dpe,
-    listing_fuel as _listing_fuel,
-    listing_gearbox as _listing_gearbox,
-    listing_mileage as _listing_mileage,
-    listing_model as _listing_model,
-    listing_property_type as _listing_property_type,
-    listing_rooms as _listing_rooms,
-    listing_surface as _listing_surface,
-    listing_vehicle_type as _listing_vehicle_type,
-    listing_year as _listing_year,
-)
+from .filters import SearchFilters
 from .geo import POI_PRESETS, geocode as geo_geocode, pois as geo_pois
 from .opendata import (
     dpe_aggregate as od_dpe_aggregate,
@@ -165,7 +140,8 @@ async def dossier(
                        `property_type` implies: €/m² habitable for a home,
                        €/m² **de terrain** for `land` (and it separates
                        "terrain à bâtir" from bare field — a 40x gap), whole
-                       price for a `parking`.
+                       price for a `parking`. With a `surface`, only sales
+                       within ±40 % of it are priced (`prices_bounded_on_m2`).
     - `risks`          Géorisques: `rga` (clay shrink-swell → foundation
                        costs), `azi` (flood), `catnat`, `sismicite`, `radon`,
                        `icpe`. On land these *are* the price.
@@ -175,6 +151,9 @@ async def dossier(
     - `market_stats`   the open-data price index for the commune.
     - `yield`          gross rental yield, when an INSEE code is known.
     - `cached_listings` what the local cache already holds nearby.
+    - `parcel`         land only, and only with an exact lat/lng: the cadastral
+                       parcel, its planning zone (PLU, carte communale, RNU) and
+                       a check of `surface`. Otherwise `parcel.skipped` says why.
 
     **Cost: zero unless `scrape=True`.** Everything above is a local read or
     an open-data endpoint. `scrape=True` adds one metered leboncoin page
@@ -182,28 +161,35 @@ async def dossier(
     user wants what is on the market *right now*.
 
     Read `read_this_first` before the numbers: it names what this data cannot
-    settle (a terrain's constructibility above all — there is no PLU here) and
-    `sources` says which blocks answered and which failed, and why.
+    settle (a terrain's constructibility above all: the PLU is only read at an
+    exact point, see `parcel`) and `sources` says which blocks answered and
+    which failed, and why.
 
     Args:
         place:         commune name or 5-digit postal code ("Thonon",
                        "74890"). A postal code goes through INSEE, and
                        `location.also_matching` lists the other communes it
                        covers.
-        lat, lng:      exact point, wins over `place`
+        lat, lng:      exact point, wins over `place`; on a land it also unlocks
+                       the `parcel` block
         insee:         INSEE code, unlocks the `yield` block
         property_type: "house" | "apartment" | "land" | "parking" — decides
                        the price basis, so passing a plot as "house" compares
                        it to houses and returns nothing usable
-        surface:       m² aimed for; defaults to 90 built / 700 land
+        surface:       m² aimed for. Without it the prices cover every sale in
+                       the radius and the size is only assumed (90 built / 700
+                       land). With it, sales are bounded to ±40 % of it, and
+                       when too few fall in that band, all sizes are used and
+                       `read_this_first` says so.
         radius_m:      search radius for sales and POIs (default 1500)
         kind:          "for_sale" | "for_rent", for the cached listings
         scrape:        True to also fetch one live page (metered)
         limit:         max cached/live ads returned
 
     Returns:
-        {location, basis, unit, read_this_first[], prices, risks, pois, dpe,
-         market_stats, yield, cached_listings, sources{}, cost}
+        {location, basis, unit, read_this_first[], prices, prices_bounded_on_m2,
+         risks, pois, dpe, market_stats, yield, cached_listings, parcel?,
+         sources{}, cost}
     """
     from . import dossier as dossier_mod
 
@@ -212,6 +198,39 @@ async def dossier(
         property_type=property_type, surface=surface, radius_m=radius_m,
         kind=kind, scrape=scrape, limit=limit,
     )
+
+
+@mcp.tool()
+async def parcel(
+    lat: float,
+    lng: float,
+    surface: Optional[float] = None,
+) -> dict:
+    """Cadastral parcel, planning zone and surface check at one exact point. Free.
+
+    Use it on a land once you know where the plot is: a point inside the
+    parcel, or a reference you already trust. **Never pass the point of a
+    listing.** leboncoin blurs it (commune centre, or a shift of several hundred
+    metres), and the cadastre would answer for a neighbour's plot.
+
+    The zoning says what the planning document says at this point. Only the
+    certificat d'urbanisme of the mairie binds the commune. The surface check is
+    a signal to verify, not proof that the ad is wrong.
+
+    Args:
+        lat: latitude of the exact point (WGS84), e.g. 46.31
+        lng: longitude of the exact point (WGS84), e.g. 6.44
+        surface: area announced, in m², to compare with the cadastral area
+
+    Returns:
+        {parcel: {idu, code_insee, commune, section, numero, contenance_m2} | None,
+         zoning: {document, zone, zone_type, label_long, approved, constructibility,
+                  explanation},
+         surface_check: {verdict, ratio, explanation} (only when `surface` is given)}
+    """
+    from . import parcel as parcel_mod
+
+    return await parcel_mod.land_report(lat, lng, surface=surface)
 
 
 @mcp.tool()
@@ -255,8 +274,8 @@ async def scrape_backends() -> dict:
         "unlocker_enabled": brd_ready,
         "brd_enabled": brd_ready,  # legacy alias for unlocker_enabled
         "notes": {
-            "proxy":    "Residential rotating IP + Chrome headers. ~1.5s/page, ~$0.015/page. Fastest. Aliases: residential, resi.",
-            "unlocker": "Web Unlocker API. ~5-30s/page, $0.0015/req. Cheapest per request, slow. Aliases: web, brd (legacy).",
+            "proxy":    "Residential rotating IP + Chrome headers. ~1.5s/page when it lands, ~$0.0033/page (410 KB at $8.40/GB); DataDome refuses most exits. Second tier of auto. Aliases: residential, resi.",
+            "unlocker": "Web Unlocker API. ~5-30s/page, $0.0015/req, flat. Cheapest page that lands. First tier of auto. Aliases: web, brd (legacy).",
             "browser":  "Local patchright. Free, but needs DISPLAY + cold-start.",
         },
         "aliases": {"brd": "unlocker", "residential": "proxy", "resi": "proxy", "web": "unlocker"},
@@ -417,8 +436,17 @@ async def search(
     page: int = 1,
     limit: int = 20,
     backend: str = "auto",
+    refresh: bool = False,
+    max_age_days: Optional[float] = None,
 ) -> dict:
     """Search a marketplace for listings.
+
+    Paid, except when the area was read recently: a search whose area (city,
+    postcode, department or circle) was already searched with filters at
+    least as wide less than `max_age_days` ago is answered from the stored
+    listings, free — `source: "cache"` and a `freshness` block saying how old
+    that sweep is. Quote that age. Concurrent searches of one area are run
+    once: the second waits for the first and reuses its results.
 
     Args:
         site: adapter id from `list_sites`.
@@ -429,10 +457,13 @@ async def search(
         page: 1-indexed starting page.
         limit: max listings to return after filtering.
         backend: scrape transport — one of:
-            "auto"     (default) — prefer Web Unlocker, then the
+            "auto"     (default) — Web Unlocker first, then the
                        residential proxy (often DataDome-blocked), then the
-                       local browser; on apparent block in the preferred
-                       path, transparently retry with the next.
+                       local browser. The next tier is tried only on a miss
+                       of the one before: an error, a timeout, a block page,
+                       or an empty page inside the count leboncoin announced.
+                       A page leboncoin reports as zero results is an answer,
+                       not a miss.
                        Recommended for resilience.
             "proxy"    force the BrightData residential rotating proxy
                        ($/GB, ~1.5s/page, no server-side captcha solve).
@@ -446,6 +477,11 @@ async def search(
             "browser"  force the local patchright browser. No external
                        cost but at risk of DataDome challenges from a
                        single IP.
+        refresh: true ONLY when the user explicitly asks for live / today's
+            listings. Skips the freshness rule and scrapes (still once per
+            area when several such requests arrive together).
+        max_age_days: freshness window for this call (default
+            LBC_SEARCH_MAX_AGE_DAYS, 5). 0 behaves like refresh.
 
     Filter schema (all optional):
         kind: "for_sale" | "for_rent" | "car"
@@ -491,9 +527,11 @@ async def search(
         seller_kind: "private" | "pro"
     """
     adapter = registry.get(site)
+    started = time.time()
+    sf = SearchFilters(**(filters or {}))
     # Stable cache key from filter dict (include backend so a forced
     # retry via different transport doesn't return the cached payload).
-    fk = SearchFilters(**(filters or {})).model_dump(exclude_none=True)
+    fk = sf.model_dump(exclude_none=True)
     key = f"search:{site}:{query}:{sorted(fk.items())}:{page}:{limit}:{backend}"
 
     async def _do() -> SearchResult:
@@ -501,53 +539,31 @@ async def search(
             query=query, filters=filters or {}, page=page, limit=limit, backend=backend,
         )
 
-    result = await _cache.get_or_set(key, _do)
+    age = freshness.max_age_days() if max_age_days is None else max(0.0, max_age_days)
+    refresh = refresh or age == 0
+    req = freshness.request_of(site, query, sf, page, limit)
+    if req is None:
+        result = await (_do() if refresh else _cache.get_or_set(key, _do))
+        await search_index.index(result, filters or {})
+        return {**result.model_dump(), "source": "live"}
 
-    # Auto-index every search result in the DB
-    if result.listings:
-        f = filters or {}
-        filter_kind = f.get("kind")
-        upsert_items: list[tuple] = []
-        for lst in result.listings:
-            extra: dict[str, Any] = {}
-            # Infer kind: filter > URL pattern > car heuristic
-            url = (lst.url or "").lower()
-            if filter_kind:
-                kind = filter_kind
-            elif "ventes_immobilieres" in url or "locations" in url:
-                kind = "for_sale" if "ventes_immobilieres" in url else "for_rent"
-            elif "voitures" in url or any(
-                f.get(k) for k in ("brand", "model", "fuel", "gearbox", "vehicle_type")
-            ):
-                kind = "car"
-            else:
-                kind = None
-            if kind:
-                extra["kind"] = kind
-            if kind in ("for_sale", "for_rent"):
-                extra["property_type"] = f.get("property_type") or _listing_property_type(lst)
-                extra["surface"] = _listing_surface(lst)
-                extra["rooms"] = _listing_rooms(lst)
-                extra["dpe"] = _listing_dpe(lst)
-            elif kind == "car":
-                # Extract the same field set as `detect_underpriced_cars`.
-                # `query_cohort_cars` requires year AND mileage_km, so a car
-                # indexed without them never joins a cohort.
-                brand = _listing_brand(lst) or f.get("brand")
-                model = _listing_model(lst) or f.get("model")
-                extra["brand"] = brand.upper() if brand else None
-                extra["model"] = model.upper() if model else None
-                extra["year"] = _listing_year(lst)
-                extra["mileage_km"] = _listing_mileage(lst)
-                extra["fuel"] = _listing_fuel(lst)
-                extra["gearbox"] = _listing_gearbox(lst)
-                extra["vehicle_type"] = _listing_vehicle_type(lst)
-            if f.get("department"):
-                extra["department"] = f["department"]
-            upsert_items.append((lst, extra))
-        await asyncio.to_thread(store.upsert_listings, upsert_items)
-
-    return result.model_dump()
+    since = started if refresh else started - age * freshness.DAY
+    if not refresh:
+        hit = await asyncio.to_thread(freshness.lookup, req, since)
+        if hit is not None:
+            return hit
+    async with freshness.area_lease(req):
+        # Another request may have searched this area while we waited for it.
+        hit = await asyncio.to_thread(freshness.lookup, req, since, refresh=refresh)
+        if hit is not None:
+            return hit
+        # The response cache may hold this exact request for up to an hour:
+        # fine inside a 5-day window, not inside a window shorter than that.
+        reuse = not refresh and age * freshness.DAY >= max(_cache.ttl, _cache.disk_ttl)
+        result = await (_cache.get_or_set(key, _do) if reuse else _do())
+        await search_index.index(result, filters or {})
+        await asyncio.to_thread(freshness.record, req, result)
+    return {**result.model_dump(), "source": "live"}
 
 
 @mcp.tool()
@@ -565,7 +581,10 @@ async def get_listing(url: str, backend: str = "auto") -> dict:
     key = f"detail:{adapter.id}:{url}:{backend}"
 
     async def _do() -> Listing:
-        return await adapter.get_detail(url, backend=backend)
+        # Paid like a search page: stored on the way in, whoever asked.
+        listing = await adapter.get_detail(url, backend=backend)
+        await search_index.index_detail(listing)
+        return listing
 
     result = await _cache.get_or_set(key, _do)
     return result.model_dump()
@@ -1054,9 +1073,10 @@ async def detect_underpriced_cars(
     reference is built from comparable ads. Two ways, and the pool decides:
 
       hedonic     a regression fitted on the cohort,
-                  log(price) ~ year + mileage + fuel + gearbox, which gives an
-                  expected price for *this* car and a residual σ to size the
-                  gap against. Used whenever the pool supports it (~25 ads+).
+                  log(price) ~ year + mileage + fuel + gearbox + trim + department,
+                  which gives an expected price for *this* car and a residual σ
+                  to size the gap against. Used whenever the pool supports it
+                  (~25 ads+).
       knn_median  the median of the `k` nearest ads in (year, mileage), the
                   previous behaviour, kept as the fallback for thin cohorts.
 
@@ -1067,12 +1087,22 @@ async def detect_underpriced_cars(
     coefficients, σ and r² are in `price_model` at the top level — a
     depreciation of x %/year and y %/100 000 km you can argue with.
 
+    The trim (finition) is read from the ad's title, and its premium is
+    estimated from the cohort, so a GTI is not priced against the Lifes around
+    it. An ad naming no trim is the reference. The department is a term of the
+    fit when the cohort spans several; the most frequent one is the reference.
+    `price_model` reports both as `trim_premiums_pct` and `department_effects_pct`.
+
     `enrich=True` adds the external quote (lacentrale.fr, argus fallback) and
     with it the one thing an asking-price market cannot see about itself: its
     own *level*. If every seller of that model in that region asks 15 % over
     the going rate, the cohort learns the inflated level and calls itself fair.
     The quote is compared to the cohort's reference at its median year and
-    mileage, and `anchor.bias_pct` reports the gap.
+    mileage, and `anchor.bias_pct` reports the gap. Its kind is
+    `anchor.reference_kind`: "asking_price" for the lacentrale median of ads,
+    "cote" for the argus price guide. A lacentrale asking price is mostly set by
+    professionals, so a cohort *below* it is what a private market looks like and
+    is not penalised; a cote is penalised in either direction.
 
     That gap lowers **confidence**, never the expected price: one scraped
     figure, for a car whose options and condition are unknown, does not get to
@@ -1103,11 +1133,11 @@ async def detect_underpriced_cars(
           brand, model, pool_size_loaded, analyzed,
           reference_model, price_model, anchor,
           results: [{
-            title, price, year, mileage_km, brand, model, fuel, gearbox,
+            title, price, year, mileage_km, brand, model, fuel, gearbox, trim,
             reference_model, expected_price, expected_range,
             cohort_size, cohort_median_price, decote_pct, score, confidence,
             seller_kind, url,
-            [lacentrale_ref, lacentrale_decote_pct]  # if enrich=True
+            [lacentrale_ref, lacentrale_decote_pct, lacentrale_kind]  # if enrich=True
           }]
         }
     """

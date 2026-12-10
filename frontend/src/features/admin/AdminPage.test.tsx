@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AdminUser } from '../../api/client'
-import { ME, MONTH, renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../../test/utils'
 import { AdminPage } from './AdminPage'
 
 const ADMIN = { ...ME, is_admin: true }
@@ -54,6 +54,23 @@ function stubAdmin(extra = {}) {
     'DELETE /api/v1/admin/invites/*': () => ({ status: 204 }),
     'GET /api/v1/admin/status': () => ({ body: STATUS }),
     'POST /api/v1/admin/providers/test': () => ({ body: { ok: true, duration_ms: 87 } }),
+    'GET /api/v1/admin/usage': () => ({
+      body: {
+        days: 30,
+        total: {
+          label: 'Total',
+          calls: 0,
+          input_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          output_tokens: 0,
+          cache_rate: 0,
+          cost_usd: 0,
+        },
+        agents: [],
+        runs: [],
+      },
+    }),
     ...extra,
   })
 }
@@ -126,6 +143,46 @@ describe('AdminPage', () => {
     expect(screen.getByText(/BrightData aujourd’hui/)).toHaveTextContent('0,42')
     await userEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }))
     expect(await screen.findByRole('status')).toHaveTextContent('répond (87 ms)')
+  })
+
+  it('draws placeholder rows for the accounts and the invites while they load', async () => {
+    const hold = holdReplies()
+    stubAdmin({
+      'GET /api/v1/admin/users': hold.reply([
+        user('u1', { name: 'Camille', is_admin: true }),
+        user('bob'),
+      ]),
+      'GET /api/v1/admin/invites': hold.reply([
+        { id: 'f'.repeat(64), email: null, created_at: 1, expires_at: 1_765_000_000 },
+      ]),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    const table = screen.getByRole('table')
+    expect(table.querySelector('tbody')).toHaveAttribute('aria-busy', 'true')
+    expect(within(table).getAllByRole('row', { hidden: true })).toHaveLength(4)
+    expect(screen.queryByText('Aucune invitation en attente.')).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByText('bob@exemple.fr')).toBeInTheDocument()
+    expect(await screen.findByText('Lien ouvert')).toBeInTheDocument()
+    expect(within(table).getAllByRole('row', { hidden: true })).toHaveLength(3)
+  })
+
+  it('draws the service status as placeholders while it is checked', async () => {
+    const hold = holdReplies()
+    stubAdmin({ 'GET /api/v1/admin/status': hold.reply(STATUS) })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(screen.getByRole('status', { name: 'Vérification du service…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    expect(screen.queryByText(/Serveur MCP/)).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await screen.findByText(/Serveur MCP \(28 outils\)/)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('status', { name: 'Vérification du service…' }),
+    ).not.toBeInTheDocument()
   })
 
   it('says when the status does not load or a model fails', async () => {

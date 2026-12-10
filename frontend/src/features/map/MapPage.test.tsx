@@ -128,4 +128,17 @@ describe('MapPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'bouger' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Données de prix indisponibles.')
   })
+
+  it('says when the map stops updating for want of a connection', () => {
+    stubApi({ 'GET /api/v1/map/communes': () => ({ body: MAP }) })
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    renderPage(<MapPage />)
+    try {
+      expect(
+        screen.getByText('Hors connexion : la carte ne se met plus à jour'),
+      ).toBeInTheDocument()
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
 })

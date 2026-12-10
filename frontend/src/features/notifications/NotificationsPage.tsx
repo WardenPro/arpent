@@ -1,21 +1,26 @@
-import { BellRing, CheckCheck, TrendingDown } from 'lucide-react'
+import { BellRing, CheckCheck, Sparkles, TrendingDown } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { useSearches, useSetAlerts, type AlertSwitches } from '../../api/account'
+import { useSearches, useSetAlerts, WATCH_EVERY, type AlertSwitches } from '../../api/account'
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
+import { DevicePush } from './DevicePush'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
 const KIND = {
   new_listing: { label: 'Nouvelle annonce', icon: BellRing },
   price_drop: { label: 'Baisse de prix', icon: TrendingDown },
+  ai_pick: { label: 'Sélection IA', icon: Sparkles },
 } as const
 
 function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
   const kind = KIND[n.kind]
   const Icon = kind.icon
   return (
-    <li className={`flex items-start gap-3 px-4 py-3 ${n.read ? '' : 'bg-panel-hover/60'}`}>
+    <li
+      className={`relative flex items-start gap-3 px-4 py-3 ${n.read ? '' : 'bg-panel-hover/60'}`}
+    >
       <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-accent-fg" />
       <div className="min-w-0 flex-1">
         <p className="text-xs text-muted">
@@ -25,7 +30,8 @@ function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
         <Link
           to={`/annonces/${encodeURIComponent(n.listing_id)}`}
           onClick={onOpen}
-          className={`block truncate text-sm hover:underline ${n.read ? '' : 'font-semibold'}`}
+          // Stretched over the row: the whole notification is the target, not its one line.
+          className={`block truncate text-sm after:absolute after:inset-0 hover:underline ${n.read ? '' : 'font-semibold'}`}
         >
           {n.title || 'Annonce'}
         </Link>
@@ -35,10 +41,11 @@ function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
   )
 }
 
-const SWITCHES: [keyof AlertSwitches, string][] = [
+const SWITCHES: [Exclude<keyof AlertSwitches, 'watch_every_h'>, string][] = [
   ['alert_new', 'Nouvelles annonces'],
   ['alert_price_drop', 'Baisses de prix'],
   ['alert_email', 'Par e-mail'],
+  ['watch', 'Veille IA'],
 ]
 
 function SearchAlerts({ search }: { search: SavedSearch }) {
@@ -48,7 +55,8 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
       <Link
         to={`/annonces${search.query ? `?${search.query}` : ''}`}
-        className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
+        // Its own line on a phone: sharing one with the switches, it shrank to a letter.
+        className="-my-1 min-w-0 basis-full truncate py-1 text-sm font-medium hover:underline sm:flex-1"
       >
         {search.name}
       </Link>
@@ -57,14 +65,36 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
           <input
             type="checkbox"
             checked={!!search[field]}
-            // E-mail only makes sense for a search that is watched.
-            disabled={set.isPending || (field === 'alert_email' && !watching)}
+            // E-mail and the veille only make sense for a search that is watched.
+            disabled={
+              set.isPending || (field !== 'alert_new' && field !== 'alert_price_drop' && !watching)
+            }
             onChange={(e) => set.mutate({ id: search.id, body: { [field]: e.target.checked } })}
             aria-label={`${label} pour « ${search.name} »`}
           />
           {label}
         </label>
       ))}
+      {search.watch && (
+        <select
+          value={search.watch_every_h}
+          disabled={set.isPending}
+          onChange={(e) =>
+            set.mutate({
+              id: search.id,
+              body: { watch_every_h: Number(e.target.value) as typeof search.watch_every_h },
+            })
+          }
+          aria-label={`Fréquence de la veille de « ${search.name} »`}
+          className="rounded-md border border-line bg-bg px-2 py-1 text-sm"
+        >
+          {WATCH_EVERY.map(([hours, label]) => (
+            <option key={hours} value={hours}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
     </li>
   )
 }
@@ -73,18 +103,21 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
 export function NotificationsPage() {
   const notes = useNotifications()
   const read = useMarkRead()
-  const searches = useSearches().data ?? []
+  const searchQuery = useSearches()
+  const searches = searchQuery.data ?? []
   const [unreadOnly, setUnreadOnly] = useState(false)
   const items = (notes.data?.items ?? []).filter((n) => !unreadOnly || !n.read)
   const unread = notes.data?.unread ?? 0
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
+    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
           <p className="mt-1 text-sm text-muted">
-            Nouvelles annonces et baisses de prix de vos recherches sauvegardées, relevées dans les
-            annonces déjà indexées : une alerte ne lance jamais de recherche payante.
+            Nouvelles annonces et baisses de prix de vos recherches sauvegardées. Une alerte simple
+            lit les annonces déjà indexées ; avec la veille IA, la recherche est relancée sur
+            leboncoin au rythme choisi et seuls les 3 biens les plus intéressants vous sont
+            notifiés.
           </p>
         </div>
         <button
@@ -96,6 +129,7 @@ export function NotificationsPage() {
           <CheckCheck size={15} aria-hidden="true" /> Tout marquer comme lu
         </button>
       </div>
+      <DevicePush />
       <div role="group" aria-label="Filtre" className="mt-6 flex gap-1 text-sm">
         {[
           [false, 'Toutes'],
@@ -112,6 +146,23 @@ export function NotificationsPage() {
           </button>
         ))}
       </div>
+      {notes.isPending && (
+        <SkeletonGroup
+          label="Chargement des notifications…"
+          className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
+        >
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-start gap-3 px-4 py-3">
+              <Skeleton className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <Skeleton className="h-3 w-2/5" />
+                <Skeleton className="h-3.5 w-3/4" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            </div>
+          ))}
+        </SkeletonGroup>
+      )}
       {notes.isError && (
         <p role="alert" className="mt-4 text-sm">
           Les notifications ne se chargent pas.
@@ -136,7 +187,21 @@ export function NotificationsPage() {
         <h2 id="alerts" className="text-sm font-semibold text-muted">
           Vos alertes
         </h2>
-        {searches.length === 0 ? (
+        {searchQuery.isPending ? (
+          <SkeletonGroup
+            label="Chargement de vos alertes…"
+            className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel"
+          >
+            {[0, 1].map((i) => (
+              <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                <Skeleton className="h-3.5 w-40" />
+                {[0, 1, 2].map((j) => (
+                  <Skeleton key={j} className="h-3.5 w-20" />
+                ))}
+              </div>
+            ))}
+          </SkeletonGroup>
+        ) : searches.length === 0 ? (
           <p className="mt-2 text-sm text-muted">
             Sauvegardez une recherche depuis{' '}
             <Link to="/annonces" className="text-accent-fg hover:underline">

@@ -7,9 +7,12 @@ and its own tool ceiling, and the same guard rails as a chat with it:
 - never a paid tool — a sub-agent's policy is built here with
   `allow_paid=False`, whoever asked (THREAT_MODEL T1); the general agent's own
   allowlist holds no MCP tool at all;
-- fewer model calls per sub-agent (`SUB_MAX_CALLS`) and a wall-clock ceiling
-  for the whole consultation (`TIMEOUT_S`), so one question costs at most
-  `1 + MAX_AGENTS × SUB_MAX_CALLS + a few` model calls;
+- fewer model calls per sub-agent (`SUB_MAX_CALLS`), a wall-clock ceiling
+  for each consultation (`TIMEOUT_S`) and at most `MAX_ROUNDS` consultations
+  per question (a second round when the first one opens a question another
+  specialist must settle: a price found → can it be borrowed?), so one
+  question costs at most `MAX_ROUNDS × MAX_AGENTS × SUB_MAX_CALLS + a few`
+  model calls;
 - the specialists' answers come back to the general agent as data, cut to
   `MAX_ANSWER_CHARS` each; their token usage is reported like any other.
 """
@@ -25,15 +28,24 @@ from . import agents, loop, mcp_bridge, ui_tools
 from .providers.base import Message, Provider, ToolSpec
 
 MAX_AGENTS = 3
+MAX_ROUNDS = 2
 SUB_MAX_CALLS = 4
 TIMEOUT_S = 240.0
 MAX_ANSWER_CHARS = 4000
 
+def _roster() -> str:
+    """Who holds which tool: the general agent has none, so this is how it knows that
+    a loan is the budget adviser's `borrowing_capacity` and not a sum to do itself."""
+    return "\n".join(f"- {s.slug} : {s.description} Outils : {', '.join(s.tools)}."
+                     for s in agents.SEED)
+
+
 CONSULT_AGENTS = ToolSpec(
     "consult_agents",
     "Pose une question à 1 à 3 agents spécialisés du site, en parallèle, et renvoie "
-    "leurs réponses. Choisis seulement les agents utiles. Agents : "
-    + "; ".join(f"{s.slug} ({s.description})" for s in agents.SEED),
+    "leurs réponses. Eux seuls ont les données et les calculateurs : tout chiffre "
+    f"(crédit, budget, prix, rendement) passe par eux. {MAX_ROUNDS} appels au plus "
+    "par question. Agents :\n" + _roster(),
     {
         "type": "object",
         "properties": {
@@ -69,15 +81,26 @@ def system_prompt(seed: agents.Seed) -> str:
 
 @dataclass
 class Council:
+    """`provider` is the specialists' own: the model they run on (`model`, "provider/model")
+    need not be the conversation's, so their calls are priced from that model's file entry."""
+
     provider: Provider
     tools: ToolsFactory
     exists: ui_tools.Exists
     max_tokens: int = 2048
+    model: Optional[str] = None
+    # Consultations already run for this question: one Council per answer (`service._council`).
+    rounds: int = 0
 
     async def consult(self, args: dict[str, Any]) -> tuple[str, list[loop.LoopEvent]]:
+        if self.rounds >= MAX_ROUNDS:
+            return json.dumps({"error": f"déjà {MAX_ROUNDS} consultations pour cette question : "
+                                        "fais la synthèse avec leurs réponses"},
+                              ensure_ascii=False), []
         asks = _asks(args)
         if isinstance(asks, str):
             return json.dumps({"error": asks}, ensure_ascii=False), []
+        self.rounds += 1
         runs = [self._one(seed, q) for seed, q in asks]
         try:
             done = await asyncio.wait_for(asyncio.gather(*runs), TIMEOUT_S)
@@ -94,21 +117,27 @@ class Council:
         policy = mcp_bridge.ToolPolicy(allow_paid=False, allowlist=frozenset(seed.tools))
         history = [Message("system", system_prompt(seed)), Message("user", question)]
         used: list[str] = []
+        shown: list[str] = []  # the ads it presented: the general agent may show them
         events: list[loop.LoopEvent] = []
         result: dict[str, Any] = {"ok": False, "answer": "pas de réponse"}
         async with self.tools(policy) as box:
             turn = loop.Turn(self.provider, box, self.exists, max_tokens=self.max_tokens,
-                             max_calls=SUB_MAX_CALLS)
+                             max_calls=SUB_MAX_CALLS, model=self.model)
             async for ev in loop.run(turn, history):
                 if ev.type == "usage":
-                    events.append(ev)
+                    # Charged to this specialist, not to the general agent (`service.Recorder`).
+                    events.append(loop.LoopEvent("usage", {**ev.data, "agent": seed.slug}))
                 elif ev.type == "tool_end":
                     used.append(ev.data["name"])
+                elif ev.type == "ui_block" and ev.data.get("type") == "listings":
+                    shown.extend(ev.data["listing_ids"])
                 elif ev.type == "done":
                     result = {"ok": True, "answer": mcp_bridge.clip(ev.data["text"],
                                                                     MAX_ANSWER_CHARS)}
                 elif ev.type == "error":
                     result = {"ok": False, "answer": f"échec : {ev.data['message']}"}
+        if shown:
+            result["presented"] = list(dict.fromkeys(shown))
         return {**result, "tools": used}, events
 
 

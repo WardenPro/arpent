@@ -115,6 +115,29 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/admin/usage': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Usage
+     * @description What the assistant spent over the last `days`: in total, per agent, and per
+     *     recent run. The cache rate is the share of input tokens read back from the prompt
+     *     cache. No question and no person is named: only agents, runs and their cost. A
+     *     run's figures are those of `runs.spend`, the same as its own cost.
+     */
+    get: operations['usage_api_v1_admin_usage_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/admin/users': {
     parameters: {
       query?: never
@@ -215,6 +238,26 @@ export interface paths {
      * @description Champs absents = inchangés ; `model: ""` revient au modèle par défaut.
      */
     patch: operations['update_agent_api_v1_agents__agent_id__patch']
+    trace?: never
+  }
+  '/api/v1/agents/{agent_id}/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Create Run
+     * @description Pose une question à un agent ; il répond en arrière-plan dans une nouvelle conversation.
+     */
+    post: operations['create_run_api_v1_agents__agent_id__runs_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
     trace?: never
   }
   '/api/v1/assistant/models': {
@@ -410,7 +453,7 @@ export interface paths {
     put?: never
     /**
      * Post Message
-     * @description Envoie un message ; la réponse arrive en flux SSE.
+     * @description Envoie un message ; la réponse arrive en flux SSE, et continue si on part.
      */
     post: operations['post_message_api_v1_chats__chat_id__messages_post']
     delete?: never
@@ -783,7 +826,8 @@ export interface paths {
     head?: never
     /**
      * Set Alerts
-     * @description Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix, e-mail).
+     * @description Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix,
+     *     e-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures).
      */
     patch: operations['set_alerts_api_v1_me_searches__search_id__patch']
     trace?: never
@@ -879,6 +923,171 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/push': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Key
+     * @description La clé publique VAPID à donner au navigateur ; null quand le push n'est pas configuré.
+     */
+    get: operations['key_api_v1_push_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/push/subscriptions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Subscribe
+     * @description Enregistre cet appareil (ou le reprend, s'il était à quelqu'un d'autre).
+     */
+    post: operations['subscribe_api_v1_push_subscriptions_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/push/unsubscribe': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Unsubscribe
+     * @description Oublie cet appareil (le sien seulement).
+     */
+    post: operations['unsubscribe_api_v1_push_unsubscribe_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List Runs
+     * @description Vos questions en arrière-plan, les plus récentes d'abord.
+     */
+    get: operations['list_runs_api_v1_runs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/runs/{run_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Run */
+    get: operations['get_run_api_v1_runs__run_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/schedules': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List Schedules
+     * @description Vos planifications, les plus récentes d'abord.
+     */
+    get: operations['list_schedules_api_v1_schedules_get']
+    put?: never
+    /**
+     * Create Schedule
+     * @description Pose une question à un agent à heure fixe : chaque passage donne une réponse dans une nouvelle conversation.
+     */
+    post: operations['create_schedule_api_v1_schedules_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/schedules/{schedule_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /**
+     * Delete Schedule
+     * @description Supprime la planification ; les réponses déjà données restent.
+     */
+    delete: operations['delete_schedule_api_v1_schedules__schedule_id__delete']
+    options?: never
+    head?: never
+    /**
+     * Update Schedule
+     * @description Met en pause (`active: false`) ou reprend une planification. Reprendre ne rattrape pas les passages manqués.
+     */
+    patch: operations['update_schedule_api_v1_schedules__schedule_id__patch']
+    trace?: never
+  }
+  '/api/v1/schedules/{schedule_id}/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Schedule Runs
+     * @description Les réponses que cette planification a produites, les plus récentes d'abord.
+     */
+    get: operations['schedule_runs_api_v1_schedules__schedule_id__runs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/healthz': {
     parameters: {
       query?: never
@@ -942,6 +1151,11 @@ export interface components {
     AgentOut: {
       /** Color */
       color: string
+      /**
+       * Consults
+       * @default false
+       */
+      consults: boolean
       /** Created At */
       created_at: number
       /** Description */
@@ -1094,6 +1308,7 @@ export interface components {
       chat: components['schemas']['ChatOut']
       /** Messages */
       messages: components['schemas']['ChatMessageOut'][]
+      pending?: components['schemas']['PendingOut'] | null
     }
     /** ChatIn */
     ChatIn: {
@@ -1132,12 +1347,19 @@ export interface components {
     ChatOut: {
       /** Agent Id */
       agent_id?: string | null
+      /** Council Model */
+      council_model?: string | null
       /** Created At */
       created_at: number
       /** Id */
       id: string
       /** Model */
       model?: string | null
+      /**
+       * Pending
+       * @default false
+       */
+      pending: boolean
       /** Title */
       title: string
       /** Updated At */
@@ -1511,6 +1733,8 @@ export interface components {
     }
     /** MessageIn */
     MessageIn: {
+      /** Council Model */
+      council_model?: string | null
       /** Document Ids */
       document_ids?: string[]
       /** Model */
@@ -1520,7 +1744,8 @@ export interface components {
     }
     /**
      * ModelOut
-     * @description A model of `providers.yaml` as the picker shows it — no URL, no key.
+     * @description A model of `providers.yaml` as the picker shows it — no URL, no key, no price:
+     *     only its price relative to the others, from 0 (free) to 3 (the dearest).
      */
     ModelOut: {
       /** Default */
@@ -1529,6 +1754,8 @@ export interface components {
       id: string
       /** Label */
       label: string
+      /** Price Level */
+      price_level: number
       /** Provider */
       provider: string
       /** Tools */
@@ -1536,6 +1763,8 @@ export interface components {
     }
     /** ModelsOut */
     ModelsOut: {
+      /** Council Default */
+      council_default?: string | null
       /** Models */
       models: components['schemas']['ModelOut'][]
       /**
@@ -1576,7 +1805,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: 'new_listing' | 'price_drop'
+      kind: 'new_listing' | 'price_drop' | 'ai_pick'
       /** Listing Id */
       listing_id: string
       /** Read */
@@ -1633,6 +1862,18 @@ export interface components {
       /** Id */
       id: string
     }
+    /**
+     * PendingOut
+     * @description The answer being written while nobody watches the stream.
+     */
+    PendingOut: {
+      /** Created At */
+      created_at: number
+      /** Started At */
+      started_at?: number | null
+      /** Status */
+      status: string
+    }
     /** Place */
     Place: {
       /** Bbox */
@@ -1669,6 +1910,32 @@ export interface components {
       /** Ok */
       ok: boolean
     }
+    /** PushKeyOut */
+    PushKeyOut: {
+      /** Public Key */
+      public_key?: string | null
+    }
+    /** PushKeys */
+    PushKeys: {
+      /** Auth */
+      auth: string
+      /** P256Dh */
+      p256dh: string
+    }
+    /**
+     * PushSubscriptionIn
+     * @description What `PushSubscription.toJSON()` gives in the browser.
+     */
+    PushSubscriptionIn: {
+      /** Endpoint */
+      endpoint: string
+      keys: components['schemas']['PushKeys']
+    }
+    /** PushUnsubscribeIn */
+    PushUnsubscribeIn: {
+      /** Endpoint */
+      endpoint: string
+    }
     /** RegisterIn */
     RegisterIn: {
       /** Email */
@@ -1704,6 +1971,68 @@ export interface components {
       /** Expires At */
       expires_at: number
     }
+    /** RunIn */
+    RunIn: {
+      /** Model */
+      model?: string | null
+      /** Question */
+      question: string
+    }
+    /** RunOut */
+    RunOut: {
+      /** Agent Id */
+      agent_id?: string | null
+      /** Chat Id */
+      chat_id?: string | null
+      /** Cost Usd */
+      cost_usd?: number | null
+      /** Created At */
+      created_at: number
+      /** Error */
+      error?: string | null
+      /** Finished At */
+      finished_at?: number | null
+      /** Id */
+      id: string
+      /** Question */
+      question: string
+      /** Schedule Id */
+      schedule_id?: string | null
+      /** Scheduled For */
+      scheduled_for?: number | null
+      /** Started At */
+      started_at?: number | null
+      /** Status */
+      status: string
+    }
+    /**
+     * RunSpend
+     * @description A background run: the agent it was asked of, and how it ended.
+     */
+    RunSpend: {
+      /** Cache Rate */
+      cache_rate: number
+      /** Cache Read Tokens */
+      cache_read_tokens: number
+      /** Cache Write Tokens */
+      cache_write_tokens: number
+      /** Calls */
+      calls: number
+      /** Cost Usd */
+      cost_usd: number
+      /** Created At */
+      created_at: number
+      /** Id */
+      id: string
+      /** Input Tokens */
+      input_tokens: number
+      /** Label */
+      label: string
+      /** Output Tokens */
+      output_tokens: number
+      /** Status */
+      status: string
+    }
     /**
      * SavedListing
      * @description What the sidebar shows of a favourite or a recent view.
@@ -1724,10 +2053,31 @@ export interface components {
     }
     /** SavedSearchIn */
     SavedSearchIn: {
+      /**
+       * Alert New
+       * @default false
+       */
+      alert_new: boolean
+      /**
+       * Alert Price Drop
+       * @default false
+       */
+      alert_price_drop: boolean
       /** Name */
       name: string
       /** Query */
       query: string
+      /**
+       * Watch
+       * @default false
+       */
+      watch: boolean
+      /**
+       * Watch Every H
+       * @default 24
+       * @enum {integer}
+       */
+      watch_every_h: 1 | 3 | 6 | 12 | 24
     }
     /** SavedSearchOut */
     SavedSearchOut: {
@@ -1754,6 +2104,70 @@ export interface components {
       name: string
       /** Query */
       query: string
+      /**
+       * Watch
+       * @default false
+       */
+      watch: boolean
+      /**
+       * Watch Every H
+       * @default 24
+       * @enum {integer}
+       */
+      watch_every_h: 1 | 3 | 6 | 12 | 24
+      /** Watched At */
+      watched_at?: number | null
+    }
+    /** ScheduleIn */
+    ScheduleIn: {
+      /** Agent Id */
+      agent_id: string
+      /** Days */
+      days: number[]
+      /** Model */
+      model?: string | null
+      /** Question */
+      question: string
+      /** Time */
+      time: string
+      /**
+       * Tz
+       * @default Europe/Paris
+       */
+      tz: string
+    }
+    /** ScheduleOut */
+    ScheduleOut: {
+      /** Active */
+      active: boolean
+      /** Agent Id */
+      agent_id: string
+      /** Agent Name */
+      agent_name: string
+      /** Days */
+      days: number[]
+      /** Id */
+      id: string
+      /** Last Fired At */
+      last_fired_at?: number | null
+      last_run?: components['schemas']['RunOut'] | null
+      /** Model */
+      model?: string | null
+      /** Next Run At */
+      next_run_at?: number | null
+      /** Question */
+      question: string
+      /** Skipped */
+      skipped?: string | null
+      /** Time */
+      time: string
+      /** Tz */
+      tz: string
+    }
+    /** SchedulePatch */
+    SchedulePatch: {
+      /** Active */
+      active: boolean
     }
     /**
      * SearchAlertsIn
@@ -1766,6 +2180,10 @@ export interface components {
       alert_new?: boolean | null
       /** Alert Price Drop */
       alert_price_drop?: boolean | null
+      /** Watch */
+      watch?: boolean | null
+      /** Watch Every H */
+      watch_every_h?: (1 | 3 | 6 | 12 | 24) | null
     }
     /** SearchPage */
     SearchPage: {
@@ -1817,6 +2235,38 @@ export interface components {
       last_seen_at: number
       /** User Agent */
       user_agent?: string | null
+    }
+    /**
+     * SpendLine
+     * @description What the assistant spent over a period: in total, for an agent, or for a run.
+     */
+    SpendLine: {
+      /** Cache Rate */
+      cache_rate: number
+      /** Cache Read Tokens */
+      cache_read_tokens: number
+      /** Cache Write Tokens */
+      cache_write_tokens: number
+      /** Calls */
+      calls: number
+      /** Cost Usd */
+      cost_usd: number
+      /** Input Tokens */
+      input_tokens: number
+      /** Label */
+      label: string
+      /** Output Tokens */
+      output_tokens: number
+    }
+    /** SpendReport */
+    SpendReport: {
+      /** Agents */
+      agents: components['schemas']['SpendLine'][]
+      /** Days */
+      days: number
+      /** Runs */
+      runs: components['schemas']['RunSpend'][]
+      total: components['schemas']['SpendLine']
     }
     /** ToolUse */
     ToolUse: {
@@ -2299,6 +2749,55 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  usage_api_v1_admin_usage_get: {
+    parameters: {
+      query?: {
+        days?: number
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SpendReport']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
@@ -2796,6 +3295,77 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  create_run_api_v1_agents__agent_id__runs_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        agent_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RunIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
         }
       }
     }
@@ -3464,6 +4034,15 @@ export interface operations {
       }
       /** @description Not Found */
       404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Conflict */
+      409: {
         headers: {
           [name: string]: unknown
         }
@@ -4846,6 +5425,476 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  key_api_v1_push_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PushKeyOut']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  subscribe_api_v1_push_subscriptions_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PushSubscriptionIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  unsubscribe_api_v1_push_unsubscribe_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PushUnsubscribeIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_runs_api_v1_runs_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunOut'][]
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  get_run_api_v1_runs__run_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        run_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunOut']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_schedules_api_v1_schedules_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ScheduleOut'][]
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  create_schedule_api_v1_schedules_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ScheduleIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ScheduleOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  delete_schedule_api_v1_schedules__schedule_id__delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        schedule_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  update_schedule_api_v1_schedules__schedule_id__patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        schedule_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SchedulePatch']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ScheduleOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  schedule_runs_api_v1_schedules__schedule_id__runs_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        schedule_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunOut'][]
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
         headers: {
           [name: string]: unknown
         }

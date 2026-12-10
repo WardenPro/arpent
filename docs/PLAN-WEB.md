@@ -21,7 +21,7 @@
 | 14 | BrightData depuis le site : identifiants chiffrés, recherche en direct pour les admins (voir « Lot 14 ») | ✅ fait (#32) |
 | — | Devcontainer pour Coder (Unraid) | ✅ fait (#33) |
 | 15 | Héberger lbc dans l'espace Coder pour des tests (voir « Lot 15 ») | à faire |
-| 16 | Documents en base de connaissances : mémoire de l'assistant (voir « Lot 16 ») | en cours |
+| 16 | Documents en base de connaissances : mémoire de l'assistant, cherchée par grep (voir « Lot 16 ») | ✅ fait |
 
 ## Lot 16 — Documents en base de connaissances
 
@@ -41,11 +41,26 @@ les conversations, sans qu'on lui redise sa situation.
   `PATCH /api/v1/documents/{id}` change mémoire, catégorie et note.
 - **Assistant** (`assistant/memory.py`) : un bloc `<memoire>` en tête du
   premier message rejoué, cadré comme donnée (T1) et jamais dans le prompt
-  système ; extraits bornés (4 000 caractères par document, 24 000 en
-  tout), le reste par deux outils du site, limités aux documents joints à
-  la conversation et à ceux en mémoire : `read_document` et le nouveau
-  `search_documents` (mots, sans accents ni casse, meilleurs passages
-  d'abord, coût borné).
+  système. C'est un **catalogue**, sans le texte : id, nom, catégorie, note,
+  pages et lignes de chaque document, ou « illisible ». Cent documents y
+  tiennent en quelques lignes de contexte.
+- **Grep** (`assistant/attachments.py`) : l'assistant va chercher ce qu'il
+  lui faut avec deux outils du site, limités aux documents joints à la
+  conversation et à ceux en mémoire :
+  - `grep_documents` renvoie chaque ligne qui contient le texte, avec le
+    document, la page, le numéro de ligne et les lignes autour (`12:` la
+    ligne trouvée, `11-` le contexte, comme `grep -C`). Majuscules, accents
+    et espaces sont ignorés, `|` sépare des variantes, le reste est littéral.
+    Pas d'expression régulière venue du modèle : une expression
+    pathologique bloquerait le serveur, et une page piégée pourrait
+    l'écrire. Le coût est borné : 30 lignes montrées, 2 000 comptées par
+    document, 300 caractères par ligne ;
+  - `read_document` lit une partie, ou 80 lignes à partir d'une ligne
+    donnée par le grep (comme `sed -n`).
+- **Pages** : l'extraction sépare les pages par une ligne contenant un saut
+  de page (`\f`), pages vides comprises, pour que l'assistant cite
+  « page 2 ». Les PDF envoyés avant ce changement n'ont pas de numéro de
+  page tant qu'ils ne sont pas renvoyés ; ils restent cherchables.
 - **Page Documents** : rangée par catégorie, résumé « Mémoire de
   l'assistant », interrupteur « En mémoire » par document, catégorie,
   note ; case « Garder en mémoire » cochée par défaut à l'envoi.
@@ -767,7 +782,8 @@ Points ouverts hérités du lot 0 :
   - le texte arrive au modèle encadré comme donnée ; seule la première partie
     (6 000 caractères) est dans le message, la suite se lit avec
     `read_document`, un outil du site limité aux documents joints à la
-    conversation ; un document supprimé est dit supprimé au tour suivant ;
+    conversation (et, depuis le lot 16, cherchée avec `grep_documents`) ;
+    un document supprimé est dit supprimé au tour suivant ;
   - les fichiers d'un compte supprimé sont effacés avec lui (lot 10).
 - Lot 9 :
   - `lbc-worker` est une simple boucle (`LBC_WORKER_INTERVAL`, 900 s par
@@ -1080,8 +1096,11 @@ Police Inter.
     système le précise. C'est la défense contre l'injection de prompt via les descriptions.
 - **Outils d'interface** (rendus par le front, non envoyés au MCP) :
   - `present_listings(title, subtitle, listing_ids, filters, total)` affiche la carte
-    « Annonces à Paris — La plus proche de votre demande » : grande annonce, « Les suivantes »,
-    « Voir les N annonces », « Ouvrir à droite ».
+    « Annonces à Paris — La plus proche de votre demande » : un paquet de cartes empilées, la
+    meilleure dessus (décote, puis adéquation : l'ordre du modèle), les suivantes par flèches,
+    ← →, glissé ou défilement horizontal ; « Voir les N annonces », « Ouvrir à droite ».
+    Un modèle qui cite des annonces par lien sans l'appeler reçoit la carte quand même
+    (`ui_tools.auto_block`, en fin de tour), avec les annonces montrées par les spécialistes.
   - `present_budget(...)` affiche l'encart de budget.
   - Le backend vérifie que les `listing_ids` existent.
 - **Nouveaux outils MCP** :

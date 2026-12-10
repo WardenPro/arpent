@@ -2,30 +2,41 @@ import { FileText } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock } from '../../api/chats'
-import type { ChatMessage, DocumentRef } from '../../api/client'
+import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
+import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
+import { elapsed } from '../../lib/elapsed'
+import { formatFullDate, formatMessageTime } from '../../lib/format'
+import { answerTimes } from './answerTimes'
+import { ChatImage } from './ChatImage'
 import { ListingsBlockView } from './ListingsBlockView'
+import { Thinking } from './Thinking'
 import { ToolsDisclosure } from './ToolsDisclosure'
 import type { LiveAnswer } from './useChatStream'
 
 interface Props {
   messages: ChatMessage[]
   live: LiveAnswer | null
+  /** An answer written while nobody followed its stream (the page was left). */
+  pending?: PendingAnswer | null
   onOpenRight: (block: ListingsBlock) => void
 }
 
 /** The conversation: stored messages, then the answer being streamed. */
-export function Messages({ messages, live, onOpenRight }: Props) {
+export function Messages({ messages, live, pending, onOpenRight }: Props) {
   // The question is stored first, the answer only as the stream ends. A fetch
   // mid-stream may bring the question alone: the live answer stays until the
   // stream has finished and the refetch holds more than the question. Only a
   // failure (which may not be stored) stays after that.
   const asked = !!live && messages.length > live.baseline
   const answered = !!live && live.finished && messages.length > live.baseline + 1
+  // The last answer is still being written: no « répondu en » on it yet.
+  const writing = (!!live && !answered) || (!live && !!pending)
+  const timing = answerTimes(messages, writing)
   return (
     <ol className="flex flex-col gap-6" aria-live="polite">
       {messages.map((m) =>
         m.role === 'user' ? (
-          <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} />
+          <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} at={m.created_at} />
         ) : (
           <Answer
             key={m.id}
@@ -33,27 +44,74 @@ export function Messages({ messages, live, onOpenRight }: Props) {
             tools={m.tools}
             blocks={m.blocks as unknown as ListingsBlock[]}
             onOpenRight={onOpenRight}
+            at={m.created_at}
+            took={timing.get(m.id)}
           />
         ),
       )}
       {live && (!answered || live.error) && (
         <>
-          {!asked && <UserBubble text={live.question} documents={live.documents} />}
+          {!asked && (
+            <UserBubble text={live.question} documents={live.documents} at={live.started} />
+          )}
           <Answer
             text={live.text}
             tools={live.tools}
             blocks={live.blocks}
             onOpenRight={onOpenRight}
             pending={!live.error}
+            since={live.started}
             error={live.error}
           />
         </>
+      )}
+      {!live && pending && (
+        <li className="flex flex-col gap-3" aria-busy="true">
+          <Thinking
+            since={pending.started_at ?? pending.created_at}
+            queued={pending.status === 'queued'}
+          />
+        </li>
       )}
     </ol>
   )
 }
 
-function UserBubble({ text, documents }: { text: string; documents: DocumentRef[] }) {
+/** When a message was sent, and for an answer how long it took. */
+function Stamp({ at, took, align }: { at: number; took?: number; align: 'start' | 'end' }) {
+  return (
+    <p className={`text-xs text-muted ${align === 'end' ? 'self-end' : ''}`}>
+      <time dateTime={new Date(at * 1000).toISOString()} title={formatFullDate(at)}>
+        {formatMessageTime(at)}
+      </time>
+      {took !== undefined &&
+        // Stored to the second: 0 is « under one ».
+        ` · répondu en ${took < 1 ? 'moins d’une seconde' : elapsed(took)}`}
+    </p>
+  )
+}
+
+/** A stored conversation on its way: a few bubbles, the questions to the right, the answers to the left. */
+export function MessagesSkeleton() {
+  return (
+    <SkeletonGroup label="Chargement de la conversation…" className="flex flex-col gap-6">
+      <SkeletonText lines={3} />
+      <Skeleton className="h-9 w-2/5 self-end" />
+      <SkeletonText lines={2} />
+      <Skeleton className="h-9 w-1/3 self-end" />
+    </SkeletonGroup>
+  )
+}
+
+function UserBubble({
+  text,
+  documents,
+  at,
+}: {
+  text: string
+  documents: DocumentRef[]
+  at: number
+}) {
   return (
     <li className="flex max-w-[85%] flex-col items-end gap-1 self-end">
       {documents.length > 0 && (
@@ -69,6 +127,7 @@ function UserBubble({ text, documents }: { text: string; documents: DocumentRef[
         </ul>
       )}
       <p className="rounded-2xl bg-panel-hover px-4 py-2 text-sm whitespace-pre-wrap">{text}</p>
+      <Stamp at={at} align="end" />
     </li>
   )
 }
@@ -79,23 +138,41 @@ interface AnswerProps {
   blocks: ListingsBlock[]
   onOpenRight: (block: ListingsBlock) => void
   pending?: boolean
+  since?: number
   error?: string | null
+  /** When it was stored (epoch seconds); a live answer has none yet. */
+  at?: number
+  /** Seconds from the question to this, the answer's last message. */
+  took?: number
 }
 
-function Answer({ text, tools, blocks, onOpenRight, pending, error }: AnswerProps) {
+const MARKDOWN = { img: ChatImage }
+
+function Answer({
+  text,
+  tools,
+  blocks,
+  onOpenRight,
+  pending,
+  since,
+  error,
+  at,
+  took,
+}: AnswerProps) {
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
       <ToolsDisclosure tools={tools} />
       {text && (
         // react-markdown renders no raw HTML: a model echoing an ad's text
-        // cannot inject markup (THREAT_MODEL T8).
+        // cannot inject markup (THREAT_MODEL T8). Its images go through the
+        // photo proxy, never to a host the model chose (T26).
         <div className="prose-chat text-sm leading-relaxed">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>
+            {text}
+          </ReactMarkdown>
         </div>
       )}
-      {pending && !text && tools.length === 0 && (
-        <p className="text-sm text-muted">L’assistant réfléchit…</p>
-      )}
+      {pending && !text && <Thinking since={since} />}
       {blocks
         .filter((b) => b.type === 'listings')
         .map((b, i) => (
@@ -106,6 +183,7 @@ function Answer({ text, tools, blocks, onOpenRight, pending, error }: AnswerProp
           {error}
         </p>
       )}
+      {at !== undefined && <Stamp at={at} took={took} align="start" />}
     </li>
   )
 }

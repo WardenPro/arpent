@@ -279,3 +279,96 @@ async def test_a_broken_dvf_file_is_not_fatal(monkeypatch):
 
     monkeypatch.setattr("mcp_scraper.opendata._open_duckdb", boom)
     assert await M.local_markets([cand()], property_type="apartment") == {}
+
+
+def test_the_detector_and_the_dossier_share_one_surface_band():
+    import inspect
+
+    default = inspect.signature(M.local_markets_sync).parameters["surface_band"].default
+    assert default == M.DEFAULT_SURFACE_BAND == 0.4
+
+
+# ------------------------------------------------- zone_prices, surface band
+
+LAT, LNG = 48.6921, 6.1844
+
+
+def test_zone_prices_bounds_built_sales_to_the_asked_surface(dvf):
+    """A studio's €/m² is not a family flat's. Asked about 120 m², the answer
+    prices only the sales between 72 and 168 m²."""
+    for _ in range(12):
+        dvf.add(lat=LAT, lng=LNG, ppsqm=4000, surface=40)      # studios
+    for _ in range(12):
+        dvf.add(lat=LAT, lng=LNG, ppsqm=2000, surface=120)     # family flats
+    free = M.zone_prices(LAT, LNG, property_type="apartment", radius_m=500)
+    bound = M.zone_prices(LAT, LNG, property_type="apartment", radius_m=500,
+                          surface=120)
+
+    assert free["median"] == pytest.approx(3000)               # both sizes mixed
+    assert bound["median"] == pytest.approx(2000)
+    assert bound["median_surface"] == pytest.approx(120)
+    assert bound["n_sales"] == 12 and bound["n_sales_unbanded"] == 24
+    assert bound["surface_filtered"] is True
+    assert bound["surface_target"] == 120.0
+    assert bound["surface_band"] == [72.0, 168.0]
+
+
+def test_a_thin_band_gives_way_to_all_sizes_and_says_so(dvf):
+    for _ in range(12):
+        dvf.add(lat=LAT, lng=LNG, ppsqm=4000, surface=40)
+    for _ in range(3):                                         # too few at 120 m²
+        dvf.add(lat=LAT, lng=LNG, ppsqm=2000, surface=120)
+    z = M.zone_prices(LAT, LNG, property_type="apartment", radius_m=500, surface=120)
+
+    assert z["surface_filtered"] is False and z["surface_band"] is None
+    assert z["n_sales"] == z["n_sales_unbanded"] == 15
+    assert z["median"] == pytest.approx(4000)                  # all sizes
+    assert z["surface_target"] == 120.0                        # what was asked
+
+
+def test_without_a_surface_nothing_is_bounded(dvf):
+    for _ in range(12):
+        dvf.add(lat=LAT, lng=LNG, ppsqm=4000, surface=40)
+    for _ in range(12):
+        dvf.add(lat=LAT, lng=LNG, ppsqm=2000, surface=120)
+    plain = M.zone_prices(LAT, LNG, property_type="apartment", radius_m=500)
+
+    assert plain == M.zone_prices(LAT, LNG, property_type="apartment",
+                                  radius_m=500, surface=None)
+    assert plain == M.zone_prices(LAT, LNG, property_type="apartment",
+                                  radius_m=500, surface=0)
+    assert plain["surface_filtered"] is False and plain["surface_target"] is None
+    assert plain["n_sales"] == plain["n_sales_unbanded"] == 24
+
+
+def test_a_parking_is_priced_whole_whatever_surface_is_asked(dvf):
+    for price in (14_000, 14_500, 15_000, 15_500, 16_000, 16_500):
+        dvf.add(lat=LAT, lng=LNG, ppsqm=None, price=price,
+                type_local="Dépendance", surface=None)
+    z = M.zone_prices(LAT, LNG, property_type="parking", radius_m=500, surface=12)
+
+    assert z["basis"] == "unit" and z["usable"]
+    assert z["surface_target"] is None and z["surface_filtered"] is False
+    assert z["n_sales"] == z["n_sales_unbanded"] == 6
+    assert z["median"] == pytest.approx(15_250)
+
+
+@pytest.mark.parametrize("r, banded, expected", [
+    # Building plots inside the band are enough: they answer, banded.
+    ({"n": 40, "n_fb": 6, "n_f": 9, "n_b": 30}, True, ("_fb", "terrain à bâtir", True)),
+    # Too few of them in the band: the unbanded plots answer, not the fields.
+    ({"n": 40, "n_fb": 2, "n_f": 9, "n_b": 30}, True, ("_f", "terrain à bâtir", False)),
+    # No building plot to speak of: the fields inside the band, if there are enough.
+    ({"n": 40, "n_fb": 0, "n_f": 1, "n_b": 12}, True, ("_b", "terrain nu, tous usages", True)),
+    # Too few of everything: the widest cohort, unbanded, whatever its size.
+    ({"n": 3, "n_fb": 0, "n_f": 0, "n_b": 1}, True, ("", "terrain nu, tous usages", False)),
+    # Without a surface the band is not a candidate at all.
+    ({"n": 40, "n_fb": 6, "n_f": 9, "n_b": 30}, False, ("_f", "terrain à bâtir", False)),
+])
+def test_land_keeps_the_building_plot_split_ahead_of_the_surface(r, banded, expected):
+    assert M._choose_cohort(r, M.LAND, banded) == expected
+
+
+def test_built_falls_back_to_all_sizes_below_the_sale_floor():
+    assert M._choose_cohort({"n": 40, "n_b": 9}, M.BUILT, True) == ("_b", None, True)
+    assert M._choose_cohort({"n": 40, "n_b": 7}, M.BUILT, True) == ("", None, False)

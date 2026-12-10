@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { makeAgent, renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, makeAgent, renderPage, sent, stubApi } from '../../test/utils'
 import { AgentsPage } from './AgentsPage'
 
 const FONCIER = makeAgent('af', { name: 'L’Analyste foncier', initials: 'AF' })
@@ -31,6 +31,7 @@ function stub(extra: Parameters<typeof stubApi>[0] = {}) {
     'GET /api/v1/agents': () => ({ body: [GENERAL, FONCIER, MINE] }),
     'GET /api/v1/assistant/tools': () => ({ body: TOOLS }),
     'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+    'GET /api/v1/schedules': () => ({ body: [] }),
     ...extra,
   })
 }
@@ -107,6 +108,23 @@ describe('AgentsPage', () => {
     })
     await userEvent.click(screen.getByRole('button', { name: 'Supprimer Mon chasseur' }))
     expect(sent(spy)).toContain(`DELETE /api/v1/agents/${MINE.id}`)
+  })
+
+  it('draws cards while the agents load, then the agents', async () => {
+    const hold = holdReplies()
+    stub({ 'GET /api/v1/agents': hold.reply([GENERAL, FONCIER, MINE]) })
+    renderPage(<AgentsPage />)
+    const provided = screen.getByRole('region', { name: 'Fournis avec le site' })
+    const mine = screen.getByRole('region', { name: 'Vos agents' })
+    expect(within(provided).getByRole('list')).toHaveAttribute('aria-busy', 'true')
+    expect(within(provided).getAllByRole('listitem', { hidden: true })).toHaveLength(6)
+    expect(within(mine).getAllByRole('listitem', { hidden: true })).toHaveLength(3)
+    expect(screen.queryByText('Vous n’avez pas encore créé d’agent.')).not.toBeInTheDocument()
+
+    hold.release()
+    expect(await within(provided).findByText('L’Analyste foncier')).toBeInTheDocument()
+    expect(within(provided).getAllByRole('listitem', { hidden: true })).toHaveLength(2)
+    expect(within(mine).getAllByRole('listitem', { hidden: true })).toHaveLength(1)
   })
 
   it('says when the agents cannot load', async () => {

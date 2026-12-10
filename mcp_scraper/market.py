@@ -39,6 +39,12 @@ DEFAULT_K = 60
 DEFAULT_MAX_RADIUS_M = 3_000.0
 MIN_SALES = 8
 
+# Half-width of the surface band, as a share of the target surface: a 90 m²
+# dwelling is compared with 54-126 m². An assumption, not a measurement: it is
+# the value the detector has always used, named once so that the dossier and the
+# score bound the same population.
+DEFAULT_SURFACE_BAND = 0.4
+
 # Hard sanity bounds on €/m². Measured on this DVF file: p99 is 693 769 and
 # the maximum 31 590 909 — figures that are data errors, not property. The
 # band only removes the impossible; the widest real French market tops out
@@ -114,6 +120,12 @@ BASIS_BY_TYPE: dict[str, str] = {
 def basis_for(property_type: Optional[str]) -> str:
     """The pricing basis for one of our neutral property types."""
     return BASIS_BY_TYPE.get(property_type or "", BUILT)
+
+
+def surface_bounds(surface: float, band: float = DEFAULT_SURFACE_BAND) -> tuple[float, float]:
+    """The [lo, hi] m² range a sale must fall in to be comparable with a dwelling
+    or plot of `surface`. Applied to the dimension the basis prices."""
+    return surface * (1 - band), surface * (1 + band)
 
 
 # DVF type_local values, keyed by our neutral property_type. None = compare
@@ -260,20 +272,91 @@ _BASIS_SQL: dict[str, dict[str, str]] = {
 }
 
 
+# The cohorts one zone query aggregates in a single scan, as (column suffix,
+# condition): the whole population, the banded one, the flagged one, and flagged
+# ∩ banded. Which one answers is decided in Python by `_choose_cohort`, so the SQL
+# never has to know the fallback rules. `in_band` is a column, not a WHERE clause:
+# a band on the rows would change what the multi-lot window counts, and a building
+# sold in lots would come back in.
+_COHORTS: tuple[tuple[str, Optional[str]], ...] = (
+    ("", None),
+    ("_b", "in_band"),
+    ("_f", "flagged"),
+    ("_fb", "flagged AND in_band"),
+)
+_COHORT_AGG = {
+    "n": "count(*)",
+    "median": "median(value)",
+    "p25": "quantile_cont(value, 0.25)",
+    "p75": "quantile_cont(value, 0.75)",
+    "dim": "median(dim)",
+}
+# Result columns, in the order the zone query emits them.
+_ZONE_COLUMNS = ["last_year"] + [
+    f"{stat}{suffix}" for suffix, _ in _COHORTS for stat in _COHORT_AGG
+]
+
+
+def _cohort_columns(suffix: str, cond: Optional[str]) -> str:
+    """The aggregates of one cohort, each named `<stat><suffix>`."""
+    filt = f" FILTER (WHERE {cond})" if cond else ""
+    return ", ".join(
+        f"{agg}{filt} AS {stat}{suffix}" for stat, agg in _COHORT_AGG.items()
+    )
+
+
+def _choose_cohort(r: dict, basis: str, banded: bool) -> tuple[str, Optional[str], bool]:
+    """Which cohort answers a zone query, as (column suffix, scope, surface_filtered).
+
+    The steps are tried best first and the first one holding enough sales wins.
+    The last step is the answer of last resort, whatever its size: `usable` says
+    whether it is enough. For land the order is fixed. A plot and a field differ
+    by ~100x in €/m² and a surface by far less, so no surface band may outrank the
+    building-plot split.
+    """
+    plots, fields = "terrain à bâtir", "terrain nu, tous usages"
+    steps: list[tuple[str, Optional[str], bool]]
+    if basis == LAND:
+        steps = [("_fb", plots, True), ("_f", plots, False),
+                 ("_b", fields, True), ("", fields, False)]
+    elif basis == BUILT:
+        steps = [("_b", None, True), ("", None, False)]
+    else:
+        steps = [("", None, False)]
+    if not banded:
+        steps = [s for s in steps if not s[2]]
+    floor = MIN_SALES_BY_BASIS[basis]
+    for suffix, scope, filtered in steps[:-1]:
+        if int(r[f"n{suffix}"] or 0) >= floor:
+            return suffix, scope, filtered
+    return steps[-1]
+
+
 def zone_prices(
     lat: float,
     lng: float,
     *,
     property_type: Optional[str] = None,
     radius_m: float = 1_000.0,
+    surface: Optional[float] = None,
+    surface_band: float = DEFAULT_SURFACE_BAND,
 ) -> dict:
     """What the DVF sales inside `radius_m` of a point actually went for.
 
     `local_markets_sync` answers "is *this* listing cheap"; this answers "what
     does a m² cost here", which is the question a dossier opens with and the
     only one available before there is any listing to price. Same populations,
-    same bands, same multi-lot exclusion, so the two can never disagree — and
-    the same land split, since a zone's plots and its fields are two markets.
+    same multi-lot exclusion, same land split: a zone's plots and its fields are
+    two markets. The detector bounds the k nearest sales while this reads every
+    sale in the radius, so the two agree on who is comparable, not on the exact
+    cohort.
+
+    With `surface`, the sales are first bounded to ±`surface_band` of it, on the
+    dimension the basis prices: habitable m² for a dwelling, terrain m² for a
+    plot. A parking is priced whole and ignores it. The bound is a preference,
+    not a filter: when the banded cohort is under the sale floor, the unbanded
+    one answers instead, and `surface_filtered` says which happened. Without a
+    surface the answer is the unbanded one, as it has always been.
     """
     from .opendata import _open_duckdb
 
@@ -289,9 +372,16 @@ def zone_prices(
     type_filter = (
         f"AND d.type_local = '{type_local}'" if type_local and basis == BUILT else ""
     )
+    # The bounds are the caller's number: they go in as `?` parameters, never into
+    # the SQL text, and only a basis with a dimension can be bounded at all.
+    target = float(surface) if surface and surface > 0 and basis != UNIT else None
+    bounds = surface_bounds(target, surface_band) if target is not None else None
+    in_band = f"({b['dim']} BETWEEN ? AND ?)" if bounds is not None else "TRUE"
+    cols = ", ".join(_cohort_columns(suffix, cond) for suffix, cond in _COHORTS)
     sql = f"""
         WITH near AS (
             SELECT {b['value']} AS value, {b['dim']} AS dim, {b['flag']} AS flagged,
+                   {in_band} AS in_band,
                    d.year,
                    count(*) OVER (PARTITION BY {_MUTATION_KEY}) AS lots
             FROM dvf d
@@ -300,45 +390,41 @@ def zone_prices(
               {b['where']}
               {type_filter}
         ), clean AS (SELECT * FROM near WHERE lots = 1)
-        SELECT count(*) AS n, median(value) AS median,
-               quantile_cont(value, 0.25) AS p25,
-               quantile_cont(value, 0.75) AS p75,
-               median(dim) AS median_dim, max(year) AS last_year,
-               count(*) FILTER (flagged) AS n_flagged,
-               median(value) FILTER (flagged) AS median_flagged,
-               quantile_cont(value, 0.25) FILTER (flagged) AS p25_flagged,
-               quantile_cont(value, 0.75) FILTER (flagged) AS p75_flagged,
-               median(dim) FILTER (flagged) AS median_dim_flagged
+        SELECT max(year) AS last_year, {cols}
         FROM clean
     """
+    # The band's `?` come first: they sit in the SELECT list, before the WHERE.
+    params = [*(bounds or ()), lat - dlat, lat + dlat, lng - dlng, lng + dlng]
     con = _open_duckdb()
     try:
-        row = con.execute(
-            sql, [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
-        ).fetchone()
+        row = con.execute(sql, params).fetchone()
     finally:
         con.close()
+    r = dict(zip(_ZONE_COLUMNS, row, strict=True))
 
-    (n, med, p25, p75, dim, last_year, n_f, med_f, p25_f, p75_f, dim_f) = row
-    scope = None
-    if basis == LAND:
-        if int(n_f or 0) >= MIN_SALES_BY_BASIS[LAND]:
-            n, med, p25, p75, dim = n_f, med_f, p25_f, p75_f, dim_f
-            scope = "terrain à bâtir"
-        else:
-            scope = "terrain nu, tous usages"
+    suffix, scope, filtered = _choose_cohort(r, basis, banded=bounds is not None)
+    c = {stat: r[f"{stat}{suffix}"] for stat in _COHORT_AGG}
+    # The same population before the band, so a caller can see what it removed.
+    n_unbanded = r["n_f"] if suffix in ("_f", "_fb") else r["n"]
     return {
         "basis": basis,
         "unit": UNIT_LABEL[basis],
         "scope": scope,
-        "n_sales": int(n or 0),
+        "n_sales": int(c["n"] or 0),
+        "n_sales_unbanded": int(n_unbanded or 0),
         "radius_m": round(radius_m),
-        "median": round(med, 2) if med else None,
-        "p25": round(p25, 2) if p25 else None,
-        "p75": round(p75, 2) if p75 else None,
-        "median_surface": round(dim, 1) if dim else None,
-        "last_year": int(last_year) if last_year else None,
-        "usable": int(n or 0) >= MIN_SALES_BY_BASIS[basis],
+        "median": round(c["median"], 2) if c["median"] else None,
+        "p25": round(c["p25"], 2) if c["p25"] else None,
+        "p75": round(c["p75"], 2) if c["p75"] else None,
+        "median_surface": round(c["dim"], 1) if c["dim"] else None,
+        "last_year": int(r["last_year"]) if r["last_year"] else None,
+        "usable": int(c["n"] or 0) >= MIN_SALES_BY_BASIS[basis],
+        "surface_target": round(target, 1) if target is not None else None,
+        "surface_band": (
+            [round(bounds[0], 1), round(bounds[1], 1)]
+            if filtered and bounds is not None else None
+        ),
+        "surface_filtered": filtered,
     }
 
 
@@ -432,7 +518,7 @@ def local_markets_sync(
     property_type: Optional[str] = None,
     k: int = DEFAULT_K,
     radius_m: float = DEFAULT_MAX_RADIUS_M,
-    surface_band: float = 0.4,
+    surface_band: float = DEFAULT_SURFACE_BAND,
 ) -> dict[str, LocalMarket]:
     """Map candidate key → LocalMarket, for the candidates that have enough
     nearby sales. Keys missing from the result have no local reference and
@@ -522,7 +608,7 @@ async def local_markets(
     property_type: Optional[str] = None,
     k: int = DEFAULT_K,
     radius_m: float = DEFAULT_MAX_RADIUS_M,
-    surface_band: float = 0.4,
+    surface_band: float = DEFAULT_SURFACE_BAND,
 ) -> dict[str, LocalMarket]:
     """Async wrapper — DuckDB is synchronous and holds the GIL during a scan."""
     try:

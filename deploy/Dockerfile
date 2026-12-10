@@ -44,12 +44,24 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LBC_API_HOST=0.0.0.0 \
     MCP_HTTP_HOST=0.0.0.0 \
     LBC_LOG_FORMAT=json
+# The release builds from a layer cache: a new value (release.yml passes the
+# day) rebuilds from here on, so the upgrade below is at most a day old
+# instead of frozen in the cache.
+ARG APT_REFRESH=none
 # Debian's security fixes land between two base images: the pinned digest
 # would otherwise ship a fixed CVE until Dependabot's next bump (trivy
 # gates the release on exactly that).
 # --error-on=any: an unreachable mirror is a failed build, not a warning
 # that quietly ships the old packages.
-RUN apt-get update --error-on=any && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+# postgresql-client: pg_dump for the worker's daily backup and pg_restore to
+# put it back, when LBC_APP_DB_URL is Postgres (backup.py). Debian's client
+# (17 on trixie) dumps any server up to its own version. Not pinned, like the
+# upgrade above: the security fixes are the point, and a pin would break the
+# build at Debian's next point release.
+# hadolint ignore=DL3008
+RUN apt-get update --error-on=any && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 lbc && mkdir /data && chown lbc:lbc /data
 # Pinned dependencies first (a layer that changes rarely), then the app itself.
 COPY deploy/requirements.lock /tmp/requirements.lock
@@ -62,9 +74,15 @@ COPY --from=wheel /dist/ /tmp/dist/
 RUN pip install --no-cache-dir --no-deps /tmp/dist/*.whl && rm -rf /tmp/dist
 USER 10001
 WORKDIR /home/lbc
+# Readable by any uid, and named as the directory of installed extensions
+# (duckdb_ext.py): a container run as another user (--user 1000 on a NAS
+# whose data belongs to uid 1000) has its own empty $HOME: DuckDB loads the
+# extension in place from here, instead of failing on h3.
 RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
-      python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')"; \
+      python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')" \
+      && chmod -R a+rX /home/lbc/.duckdb && chmod 755 /home/lbc; \
     fi
+ENV LBC_DUCKDB_EXTENSION_DIR=/home/lbc/.duckdb/extensions
 VOLUME ["/data"]
 EXPOSE 8003 8000
 # The site's probe; compose replaces it for the MCP server and the worker.

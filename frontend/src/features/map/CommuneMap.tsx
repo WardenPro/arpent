@@ -1,9 +1,11 @@
 import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Commune, CommunesMap } from '../../api/client'
 import type { Bbox } from '../../api/map'
+import { MapSkeleton } from '../../components/MapSkeleton'
 import { maplibregl } from '../../lib/maplibre'
 import { readTheme } from '../../lib/theme'
+import { useOnline } from '../../lib/useOnline'
 import { fillColor } from './palette'
 
 export type Base = 'plan' | 'satellite' | '3d'
@@ -149,6 +151,8 @@ export default function CommuneMap({ data, base, focus, selected, onMove, onSele
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const applied = useRef(base)
+  const [ready, setReady] = useState(false)
+  const online = useOnline()
   // Read by the map's own listeners, which are attached once.
   const latest = useRef({ data, selected, onMove, onSelect, base })
   // Declared first, so it runs before the effects below that read it.
@@ -171,11 +175,14 @@ export default function CommuneMap({ data, base, focus, selected, onMove, onSele
     // A style (re)load drops our layers: put them back and repaint.
     const moved = () => latest.current.onMove(bounds(map), map.getZoom())
     map.on('style.load', () => {
+      setReady(true)
       const now = latest.current
       addLayers(map, now.base)
       paint(map, now.data, now.selected)
       moved()
     })
+    // The skeleton comes down once a basemap, or the blank fallback below, is up.
+    map.on('load', () => setReady(true))
     let fellBack = false
     map.on('error', () => {
       if (fellBack || map.isStyleLoaded()) return
@@ -234,12 +241,16 @@ export default function CommuneMap({ data, base, focus, selected, onMove, onSele
   }, [focus])
 
   return (
-    <div
-      ref={container}
-      data-testid="commune-map"
-      role="region"
-      aria-label="Carte des prix par commune"
-      className="h-full w-full"
-    />
+    <div className="relative h-full w-full">
+      <div
+        ref={container}
+        data-testid="commune-map"
+        role="region"
+        aria-label="Carte des prix par commune"
+        className="h-full w-full"
+      />
+      {/* A sibling, not a child: MapLibre owns what is drawn inside the container. */}
+      {!ready && <MapSkeleton className="absolute inset-0 z-10" offline={!online} />}
+    </div>
   )
 }

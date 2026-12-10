@@ -1,0 +1,147 @@
+"""A chat turn runs on its own: leaving the page does not stop it.
+
+The turn used to live inside the HTTP request and stopped when the browser
+went away, so a person who asked a long question and closed the tab lost
+the answer. Now:
+
+- the turn is an `asyncio` task of the API process, kept in `Turns`; the SSE
+  response only *follows* it, and dropping that response leaves it running;
+- an `agent_runs` row (status `running`) marks the conversation as being
+  answered, with `started_at`: a person who comes back sees « l'agent
+  réfléchit depuis 1 min 12 s », then the answer, read from the database
+  where the turn writes every step as it goes;
+- one turn at a time per conversation; a turn is bounded by
+  `runs.RUN_TIMEOUT_S`, and one left `running` by a stopped API is ended by
+  `runs.sweep`, never replayed (it may have spent paid searches).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..appdb import db as appdb
+from ..appdb.models import AgentRun, Chat, Document, now
+from . import loop, runs, service
+
+log = logging.getLogger(__name__)
+
+PENDING = ("queued", "running")
+
+
+def pending(db: Session, chat_id: str) -> Optional[AgentRun]:
+    """The run answering this conversation now, if any."""
+    return db.scalar(select(AgentRun).where(AgentRun.chat_id == chat_id,
+                                            AgentRun.status.in_(PENDING))
+                     .order_by(AgentRun.created_at.desc()).limit(1))
+
+
+def pending_chats(db: Session, chat_ids: list[str]) -> set[str]:
+    if not chat_ids:
+        return set()
+    return set(db.scalars(select(AgentRun.chat_id).where(
+        AgentRun.chat_id.in_(chat_ids), AgentRun.status.in_(PENDING))))
+
+
+class Busy(Exception):
+    """This conversation is already being answered."""
+
+
+def begin(db: Session, chat: Chat, text: str, model: Optional[str],
+          council: Optional[str] = None) -> AgentRun:
+    """Mark the conversation as being answered, or refuse a second turn. `council` is the
+    specialists' model the person chose: None keeps the conversation's, "" goes back to the
+    default (`service._specialists_model`). Stored only once the turn is accepted."""
+    runs.sweep(db)
+    if pending(db, chat.id) is not None:
+        raise Busy("une réponse est déjà en cours dans cette conversation")
+    if council is not None:
+        chat.council_model = council or None
+    run = AgentRun(user_id=chat.user_id, agent_id=chat.agent_id, chat_id=chat.id,
+                   question=text, model=model, status="running", started_at=now())
+    db.add(run)
+    db.commit()
+    return run
+
+
+@dataclass
+class Follower:
+    """What one SSE response reads; closed when the browser goes away."""
+
+    queue: asyncio.Queue[Optional[loop.LoopEvent]] = field(default_factory=asyncio.Queue)
+    closed: bool = False
+
+    def put(self, ev: Optional[loop.LoopEvent]) -> None:
+        if not self.closed:  # nobody reads it any more: drop, the database has it
+            self.queue.put_nowait(ev)
+
+    async def events(self) -> AsyncIterator[loop.LoopEvent]:
+        try:
+            while (ev := await self.queue.get()) is not None:
+                yield ev
+        finally:
+            self.closed = True
+
+
+@dataclass
+class Turns:
+    """The turns running in this API process (held on `app.state`)."""
+
+    timeout: float = runs.RUN_TIMEOUT_S
+    tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    def start(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,
+              text: str, model: Optional[str], document_ids: list[str]) -> Follower:
+        follower = Follower()
+        task = asyncio.create_task(self._run(helper, run_id, user_id, chat_id, text, model,
+                                             document_ids, follower))
+        self.tasks.add(task)  # a task nobody references can be collected mid-run
+        task.add_done_callback(self.tasks.discard)
+        return follower
+
+    async def _run(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,
+                   text: str, model: Optional[str], document_ids: list[str],
+                   follower: Follower) -> None:
+        error: Optional[str] = None
+        with appdb.session() as db:
+            try:
+                chat = db.scalar(select(Chat).where(Chat.id == chat_id, Chat.user_id == user_id))
+                if chat is None:  # deleted between the request and the task
+                    error = "conversation introuvable"
+                    follower.put(loop.LoopEvent("error", {"message": error}))
+                else:
+                    docs = _own_documents(db, user_id, document_ids)
+                    async with asyncio.timeout(self.timeout):
+                        async for ev in service.answer(helper, db, chat, text, model,
+                                                       documents=docs):
+                            if ev.type == "error":
+                                error = str(ev.data.get("message") or "échec")
+                            follower.put(ev)
+            except TimeoutError:
+                error = f"délai dépassé ({self.timeout:.0f} s)"
+                follower.put(loop.LoopEvent("error", {"message": error}))
+            except Exception as e:  # noqa: BLE001 — the run must end, whatever broke
+                log.warning("turn %s failed: %s", run_id, type(e).__name__)
+                error = f"échec : {type(e).__name__}"
+                follower.put(loop.LoopEvent("error", {"message": error}))
+            finally:
+                db.rollback()
+                run = db.get(AgentRun, run_id)
+                if run is not None and run.status == "running":
+                    runs.finish(db, run, error)
+                # Last: the page refetches when the stream ends, and must not
+                # find the conversation still marked as being answered.
+                follower.put(None)
+
+
+def _own_documents(db: Session, user_id: str, ids: list[str]) -> tuple[Document, ...]:
+    if not ids:
+        return ()
+    rows = {d.id: d for d in db.scalars(select(Document).where(
+        Document.id.in_(ids), Document.user_id == user_id))}
+    return tuple(rows[i] for i in ids if i in rows)

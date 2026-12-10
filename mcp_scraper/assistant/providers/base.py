@@ -48,8 +48,16 @@ class TextDelta:
 
 @dataclass(frozen=True)
 class Usage:
+    # input_tokens counts every token read, cached or not; the two below say
+    # how many of them were read from the prompt cache or written to it. Their
+    # price is the model's own (`config.ModelSpec`), not the input price.
     input_tokens: int = 0
     output_tokens: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    # What the provider billed for the call, in $, when it says so. None: the call is
+    # priced from the file's prices instead (`config.ModelSpec`).
+    cost_usd: Optional[float] = None
 
 
 @dataclass(frozen=True)

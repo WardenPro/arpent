@@ -1,5 +1,47 @@
 # TODO
 
+## Agents — la suite (décidé le 09/12/2026)
+
+Dans cet ordre, chacun une PR :
+
+- [x] **Mesurer** : tokens lus en cache dans `usage`, coût par agent, taux de
+      cache dans l'administration. **#9 gagne ×2, pas ×5 : chiffre SIMULÉ, pas une
+      mesure de production.** `scripts/mesure_cache.py` rejoue trois runs à travers
+      le vrai code, contre un faux serveur qui applique les règles documentées du
+      cache. Aucun appel à l'API réelle : tokens estimés à 3,5 caractères par token,
+      tarifs de la skill claude-api.
+      - run de spécialiste, 4 appels : ×2,12 à froid ; ×3,50 si son préfixe (outils
+        et système) est déjà écrit, c.-à-d. un run récent du même agent (5 min) ;
+      - run plein, 8 appels (le plafond d'un tour) : ×3,33 à froid ; ×4,25 préfixe écrit ;
+      - agent général, 3 spécialistes consultés, 10 appels : ×1,65 à froid ; ×4,31
+        préfixe écrit (chaque spécialiste écrit son propre préfixe).
+      Coût simulé à froid, Sonnet 5.5 : ~0,03 $ par run de spécialiste, ~0,05 $
+      pour le plein, ~0,08 $ pour l'agent général. Opus 5.5 : même facteur, coûts doublés.
+      La mesure de production viendra du panneau « Coût de l'assistant », sur un mois
+      de trafic réel ; ces chiffres ne doivent pas être relus comme une mesure de production.
+      Non simulé : les conversations de plusieurs tours, qui relisent l'historique
+      entier à chaque tour, là où le facteur peut monter plus haut.
+- [x] **Spécialistes sur un modèle moins cher** : `council_model` dans
+      `providers.yaml` ; la collecte (outils + résumé) sur le petit modèle, la
+      synthèse de l'agent général sur le gros. Fait : sélecteur « Modèle des
+      spécialistes » par conversation (`chats.council_model`, migration 0012),
+      à défaut `council_model`, à défaut le modèle de la conversation. Le
+      provider du council est celui du modèle choisi ; chaque appel est facturé
+      à son propre modèle (`usage.model`). Prix relatifs affichés ($ à $$$),
+      jamais les prix. Reste, à la mesure : un réglage par spécialiste côté
+      admin (`agents.model`), non fait.
+      Limite connue : les runs (agents en arrière-plan) et les planifications
+      n'ont pas de choix de modèle de spécialistes ; ils prennent le
+      `council_model` de la configuration, à défaut le modèle maître.
+- [x] **Agents planifiés** (« chaque lundi, refais le point sur Nancy ») : une
+      table de planifications, le worker crée les `agent_runs` à l'heure dite.
+      Fait : jours, heure et fuseau (Europe/Paris par défaut), une occurrence =
+      un run, sans doublon ni rattrapage, quota et file comme à la main, cinq
+      planifications actives au plus, coût du dernier run affiché. Reste, à la
+      mesure du premier point : le coût estimé *avant* de planifier.
+- Pas maintenant : plus d'agents, un conteneur par agent, des agents qui
+  exécutent du code (le seul cas qui justifierait un conteneur sans réseau).
+
 ## Coût par page — mesuré, à ne pas re-deviner
 
 | canal | par page de 40 annonces | pages utiles (28/07/2026) |
@@ -12,9 +54,9 @@ Contre-intuitif et pourtant net : **l'unlocker est le canal le moins cher pour
 un balayage de masse**, 2,2× moins que le résidentiel, parce qu'il facture à la
 requête et pas au volume. Le résidentiel n'a qu'un avantage, la latence (1-3 s
 contre 20-130 s), qui compte pour une recherche interactive et pas du tout pour
-un indexeur. Pire : quand le résidentiel échoue, on paie l'unlocker **en plus**,
-donc la tentative proxy n'est que de la latence ajoutée. `ops/index.sh` épingle
-donc `unlocker` ; un département complet coûte ~$0,5 et non ~$1,2.
+un indexeur. D'où la chaîne `auto` : l'unlocker d'abord, le proxy et le
+navigateur seulement sur un raté. Un département complet coûte ~$0,5 au lieu de
+~$1,2 quand le proxy passait en premier.
 
 ## ‼️ PRIORITÉ — le débit, plus le coût
 
@@ -24,7 +66,39 @@ résidentiel s'épuise (~60 % de pages utiles au début, **0/20 après ~150
 requêtes**), et tout ce qui retombe sur Web Unlocker prend 20 à 130 s par page.
 Une passe Haute-Savoie tient donc en 1,5-3 h au lieu de ~20 min.
 
-Pistes, par rapport gain/effort :
+**Décision du propriétaire, qui remplace la piste « rotation de zone » :
+Web Unlocker par défaut partout (le moins cher), et seulement en cas d'échec ou
+de page vide : proxy résidentiel, puis navigateur local.** Fait dans la PR
+`claude/debit-unlocker-par-defaut` :
+
+- [x] **Chaîne `auto` unlocker → proxy → navigateur partout.** `ops/index.sh`,
+      `scripts/bulk_scrape.py` et `scripts/refresh_pool.py` ne sont plus épinglés
+      sur l'unlocker. `get_detail` (fiche seule) suit la même chaîne : il lui
+      manquait le proxy.
+- [x] **Un raté de l'unlocker est défini et testé** (`_is_hit`) : une exception
+      ou un délai de 150 s sur la page de recherche, une page de blocage (pas de
+      données de recherche), une page vide située dans le total que leboncoin
+      annonce, page 1 comprise. Une vraie page « 0 résultat » (`total` explicite
+      à zéro), ou une page qui commence après la fin du total, n'est pas un
+      raté : ni proxy ni navigateur ne sont appelés pour une réponse vide que
+      leboncoin affirme.
+- [x] **La route JSON de l'unlocker retombe sur sa page HTML** avant le proxy,
+      sur une erreur ou une réponse vide, et n'est plus demandée pour le reste de
+      la recherche une fois en échec. Les délais de l'API et de la fiche restent
+      ceux de `main` : brd rejoue huit fois un timeout POST, donc 150 s y feraient
+      une attente de vingt minutes.
+- [x] **Corrigé au passage** : (a) `BudgetExceeded` était avalé par la chaîne,
+      et la passe continuait sur le navigateur gratuit au lieu de s'arrêter au
+      plafond. **Changement visible** : `search` en `auto` lève désormais
+      `BudgetExceeded` au plafond, au lieu de repasser sur le navigateur gratuit ;
+      (b) une page 1 de sonde sans total était lue comme une tranche vide, et le
+      rapport disait `complete` ; (c) une réponse non JSON de l'API unlocker ne
+      déclenchait aucun repli ; (d) le `total: 0` était perdu.
+- [x] **Mesure** : le rapport de l'indexeur donne `pages_by_backend` (unlocker,
+      proxy, navigateur, échec), et chaque page journalise le backend qui l'a
+      servie.
+
+Pistes déjà jugées :
 
 - [x] ~~**Zone datacenter en premier étage.**~~ **Testée le 28/07/2026 :
       inutilisable sur leboncoin.** La zone route correctement
@@ -34,14 +108,15 @@ Pistes, par rapport gain/effort :
       contre 1/4 pour le résidentiel sur les mêmes pages à la même minute. Le
       test complet coûte 12 Ko. Ne pas y revenir sans changement côté
       BrightData (IP dédiées, autre ASN).
-- [ ] **Rotation de zone quand le taux d'échec grimpe** plutôt que de continuer
-      à taper la même. Le sweeper abandonne aujourd'hui une tranche murée ; il
-      pourrait changer de zone avant d'abandonner. À noter depuis la mesure
-      ci-dessous : il ne reste que deux étages réellement utiles
-      (résidentiel, unlocker), donc la rotation a peu de marge.
 - [ ] **Mesurer le profil d'impersonation.** `BRD_IMPERSONATE=chrome131` par
       défaut, non départagé de `chrome124`/`chrome136` : l'A/B est tombé
       pendant que le pool était à 0/20, donc sans signal.
+- [ ] **Mesurer le débit réel d'une passe complète sur la chaîne `auto`** :
+      `pages_by_backend` et le temps écoulé du rapport d'`ops/index.sh`, un
+      département à la fois. C'est la seule mesure qui dit si le temps gagné
+      est là.
+- SeLoger garde proxy → navigateur : son module a retiré l'unlocker après une
+      mesure (GeeTest). Le réactiver là-bas est une décision à part.
 
 ## ✅ Fait — `dossier` + `playbook` : le serveur se documente pour l'IA
 
@@ -72,13 +147,22 @@ part sur l'immobilier, `property_type` décide de la base de prix (un terrain
 passé en `house` se compare à des maisons), et un `score: null` veut dire
 « pas assez de comparables », pas « pas d'affaire ».
 
-Ce que le dossier ne dira jamais : **la constructibilité**. Aucun PLU ici, la
-pénalité `non_constructible` lit le texte de l'annonce ; le certificat
-d'urbanisme de la mairie est la seule source qui tranche, et `read_this_first`
-le dit avant les chiffres.
+Ce que le dossier ne tranche jamais : **la constructibilité**. Le zonage PLU
+n'est lu qu'au point exact (bloc `parcel`, voir plus bas) ; ailleurs la pénalité
+`non_constructible` lit le texte de l'annonce. Dans tous les cas le certificat
+d'urbanisme de la mairie est la seule source qui engage la commune, et
+`read_this_first` le dit avant les chiffres.
 
-- [ ] Le bloc `prices` de `dossier` ignore `surface` : le paramètre sert à
-      annoncer l'hypothèse, pas encore à borner les ventes comparées.
+- [x] Le bloc `prices` borne les ventes à ±40 % de la `surface` demandée
+      (`market.DEFAULT_SURFACE_BAND`, la bande du détecteur), en une seule
+      requête. La bande est une préférence : trop peu de ventes dedans et la
+      cohorte entière répond, `surface_filtered` et `read_this_first` le disent.
+      Sur un terrain, le tri terrain à bâtir / champ passe avant la bande. La
+      surface par défaut (90 / 700 m²) ne borne rien : elle étiquette.
+- [ ] **Le détecteur terrain peut encore mélanger terrains et champs.**
+      `market._pick` n'a pas l'étape « terrain à bâtir hors bande » de
+      `zone_prices` : si terrain à bâtir ∩ bande compte moins de 5 ventes, il
+      retombe sur tous les terrains ∩ bande, champs compris.
 - [ ] Pas de fiche `immeuble de rapport` — le chantier ci-dessous n'est pas
       fait, autant ne pas router vers un score qui n'existe pas.
 
@@ -111,17 +195,30 @@ borné à ×0,5, inactif sous 5 % d'écart, expliqué en clair dans `anchor.note
 
 Reste ouvert :
 
-- [ ] **Les options et la finition ne sont pas dans le modèle.** Une GTI et une
+- [x] **Les options et la finition ne sont pas dans le modèle.** Une GTI et une
       Active de même année et même kilométrage sont pour lui la même voiture ;
       l'écart part dans σ. La finition est dans le titre de l'annonce le plus
       souvent — une extraction par modèle serait le prochain gain net.
-- [ ] **La cote lacentrale est elle aussi un prix demandé**, sur une place de
+      → Fait : `trims.extract_trim` (table par marque, mots entiers, la plus
+      longue étiquette gagne) et des indicatrices de finition, référence =
+      annonce sans finition lue. 10 annonces minimum par finition
+      (`MIN_EFFECT_ROWS`) : en dessous, l'indicatrice mangerait le z de l'affaire
+      qu'elle contient. Reste : les options isolées (toit, cuir, attelage).
+- [x] **La cote lacentrale est elle aussi un prix demandé**, sur une place de
       marché à vendeurs pro. C'est un ancrage de niveau, pas une vérité de
       transaction : seul l'argus (repli actuel) prétend à une cote, et son
       scrape est « best effort ».
-- [ ] **Un modèle national ignore la géographie.** Le prix d'une Clio bouge peu
+      → Fait : chaque cote porte `kind` (`asking_price` / `cote`). Contre un
+      prix demandé, une cohorte *en dessous* n'est plus pénalisée (des
+      particuliers demandent moins que des pros) ; au-dessus, inchangé.
+      Reste : la cote est une médiane toutes finitions, la référence de cohorte
+      un prix sans finition — l'écart mesuré dépend du mélange.
+- [x] **Un modèle national ignore la géographie.** Le prix d'une Clio bouge peu
       d'une région à l'autre, mais pas de zéro ; une indicatrice de département
       serait mesurable si la base couvrait assez de départements.
+      → Fait : indicatrices de département sur une cohorte multi-départements
+      (référence = le plus fréquent, 10 annonces minimum). À mesurer sur des
+      cohortes réelles : primes et σ ne sont validés que sur données synthétiques.
 
 ## ✅ Fait — noter les terrains et les parkings (bases de prix DVF)
 
@@ -155,13 +252,25 @@ logements. C'est exactement le `null` d'avant, mais assumé et expliqué.
 
 Reste ouvert, et à mesurer avant d'aller plus loin :
 
-- [ ] **La surface d'un terrain vient de l'annonce**, jamais vérifiée contre le
+- [x] **La surface d'un terrain vient de l'annonce**, jamais vérifiée contre le
       cadastre : une annonce qui affiche la surface plancher constructible au
       lieu de la parcelle fausse le prix unitaire sans que rien ne le signale.
       Une sonde sur les 612 `land` du cache (surface annoncée vs `surface_terrain`
       de la parcelle DVF la plus proche) dirait si le problème est réel.
-- [ ] **Constructibilité : le texte, pas le zonage.** `non_constructible` lit
+      → Fait au point exact : `parcel.py` (API Carto, IGN) lit la contenance
+      cadastrale et `surface_check` la compare (±15 %, hypothèse). Outil MCP
+      `parcel` et bloc `parcel` de `dossier` quand lat/lng sont donnés. Jamais
+      sur le point d'une annonce, flouté par leboncoin.
+- [x] **Constructibilité : le texte, pas le zonage.** `non_constructible` lit
       l'annonce. Le PLU (phase 3 de la carte) le dirait vraiment.
+      → Fait au point exact : zonage PLU/PLUi/POS, carte communale, RNU.
+- [x] **API Carto appelée en réel** (09/12/2026, Paris, Brenthonne, Thonon,
+      Mende, Le Gault-Saint-Denis) : `contenance`, `typezone`, `is_rnu`
+      conformes. Deux corrections tirées de ces réponses : la table `typesect`
+      des cartes communales avait 02 et 03 inversés (03 = « non ouvert à la
+      construction », un champ en Beauce sortait constructible), et `datappro`
+      est vide en pratique — la date d'approbation est lue en repli à la fin de
+      `idurba`.
 
 ## 🔨 Chantier à part — les immeubles de rapport ne sont pas notables
 

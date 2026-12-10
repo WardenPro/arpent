@@ -25,7 +25,7 @@ export function ListingCardView({ card }: { card: ListingCard }) {
   return (
     <article className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-panel transition-colors hover:border-muted/50">
       <div className="relative h-52">
-        <PhotoMosaic images={card.images} title={card.title} />
+        <PhotoMosaic images={card.images} title={card.title} seed={card.id} />
         <DpeBadge value={card.dpe} className="absolute top-2 left-2 shadow" />
         <FavoriteButton card={card} className="absolute top-2 right-2 z-10" />
       </div>

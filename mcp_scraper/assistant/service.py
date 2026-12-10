@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from .. import brd_secrets
 from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usage, User, now
-from . import agents, attachments, config as cfg, council, loop, mcp_bridge, memory
+from . import agents, attachments, compact, config as cfg, council, loop, mcp_bridge, memory
 from .providers import Message, Provider, ToolCall, make
 
 log = logging.getLogger(__name__)
@@ -60,7 +60,8 @@ class Assistant:
         return f"{name}/{model}", self.provider_for(spec, model), ms
 
 
-def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None) -> Message:
+def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
+               brief: bool = False) -> Message:
     calls = [ToolCall(c["id"], c["name"], c.get("arguments") or {})
              for c in json.loads(row.tool_calls or "[]")]
     content = row.content
@@ -69,7 +70,7 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None) -> 
         # said to be gone rather than replayed from an old copy.
         refs = json.loads(row.meta).get("documents", [])
         content = attachments.with_documents(
-            content, [attachments.frame((docs or {}).get(r["id"]), r) for r in refs])
+            content, [attachments.frame((docs or {}).get(r["id"]), r, brief) for r in refs])
     return Message(row.role, content, calls, row.tool_call_id)  # type: ignore[arg-type]
 
 
@@ -91,7 +92,7 @@ def joined_documents(db: Session, chat: Chat) -> dict[str, Document]:
 def system_prompt(agent: Optional[Agent], paid: bool = False) -> str:
     """The site's rules first, then the agent's role: an agent's
     instructions add to the rules, they cannot lift them."""
-    base = loop.system_prompt(paid)
+    base = loop.system_prompt(paid, delegate=agents.is_general(agent))
     if agent is None or not agent.instructions:
         return base
     return f"{base}\n\n# Ton rôle : {agent.name}\n\n{agent.instructions}"
@@ -103,7 +104,11 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id)
                       .order_by(ChatMessage.id.desc()).limit(HISTORY_LIMIT)).all()
     docs = joined_documents(db, chat) if docs is None else docs
-    msgs = [to_message(r, docs) for r in reversed(rows)]
+    rows = list(reversed(rows))
+    # A document joined to an earlier message was read then: only its
+    # reference is replayed, not its first part again (`attachments.frame`).
+    last_user = max((i for i, r in enumerate(rows) if r.role == "user"), default=-1)
+    msgs = [to_message(r, docs, brief=i < last_user) for i, r in enumerate(rows)]
     # Never start on an orphan tool result: providers reject it.
     while msgs and msgs[0].role != "user":
         msgs.pop(0)
@@ -126,6 +131,15 @@ class Recorder:
     model_id: str
     model: cfg.ModelSpec
     meta: dict[str, Any] = field(default_factory=lambda: {"tools": [], "blocks": []})
+    # Whom the usage is charged to: the provided agents by slug. A consulted
+    # specialist's calls are its own; the rest belong to the conversation's agent.
+    specialists: dict[str, str] = field(default_factory=dict)
+    # The prices of the other models this turn may call, by id: the specialists'
+    # model can differ from the conversation's. Each call is billed at its own model.
+    priced: dict[str, cfg.ModelSpec] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.priced.setdefault(self.model_id, self.model)
 
     def save_new(self, msgs: list[Message]) -> None:
         for m in msgs:
@@ -158,11 +172,33 @@ class Recorder:
         elif ev.type == "ui_block":
             self.meta["blocks"].append(d)
         elif ev.type == "usage":
-            cost = (d["input_tokens"] * self.model.cost_in
-                    + d["output_tokens"] * self.model.cost_out) / 1e6
-            self.db.add(Usage(user_id=self.chat.user_id, chat_id=self.chat.id, model=self.model_id,
-                              input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
-                              cost_usd=cost))
+            slug = d.get("agent")
+            # The model that made the call (`loop.Turn.model`), and its own prices.
+            model_id = d.get("model") or self.model_id
+            self.db.add(Usage(
+                user_id=self.chat.user_id, chat_id=self.chat.id, model=model_id,
+                input_tokens=d["input_tokens"], output_tokens=d["output_tokens"],
+                cache_read_tokens=int(d.get("cache_read", 0)),
+                cache_write_tokens=int(d.get("cache_write", 0)),
+                agent_id=self.specialists.get(slug) if slug else self.chat.agent_id,
+                cost_usd=billed(self.priced[model_id], d)))
+
+
+def billed(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
+    """What a model call cost: the provider's own bill when it sent one, else the
+    prices of the file. The provider's figure is the one that counts."""
+    if d.get("cost_usd") is not None:
+        return float(d["cost_usd"])
+    return usage_cost(model, d)
+
+
+def usage_cost(model: cfg.ModelSpec, d: dict[str, Any]) -> float:
+    """Dollars for one model call. `input_tokens` counts every token the model
+    read, cached or not: the cached part is taken out and billed at its own price."""
+    read, write = int(d.get("cache_read", 0)), int(d.get("cache_write", 0))
+    fresh = max(0, int(d["input_tokens"]) - read - write)
+    return (fresh * model.cost_in + read * model.cache_read_price()
+            + write * model.cache_write_price() + int(d["output_tokens"]) * model.cost_out) / 1e6
 
 
 def _agent_model(assistant: Assistant, agent: Optional[Agent]) -> Optional[str]:
@@ -170,6 +206,54 @@ def _agent_model(assistant: Assistant, agent: Optional[Agent]) -> Optional[str]:
     if agent is None or not agent.model:
         return None
     return agent.model if agent.model in assistant.config.model_ids() else None
+
+
+@dataclass(frozen=True)
+class Routine:
+    """A scheduled occurrence (`runs.execute`): what is wanted is what is NEW
+    since `since` (the previous occurrence), not what the cache already held."""
+
+    since: int
+
+
+ROUTINE_RULE = """
+
+# Tâche répétée
+Cette demande revient à intervalle régulier ; sa dernière exécution date du
+{since}. Ce qu'on attend : les biens NOUVEAUX depuis, pas ceux déjà vus.
+{how}
+- Retiens au plus 3 biens, les plus intéressants pour la demande (décote par
+  rapport au marché DVF, risques, rendement), et montre-les avec
+  present_listings, le meilleur d'abord : ils sont envoyés en notification.
+- Rien de nouveau, ou rien qui vaille d'être signalé : dis-le simplement, sans
+  present_listings."""
+
+ROUTINE_LIVE = """- Ne te contente pas du cache : lance `search` EN DIRECT sur leboncoin avec les
+  critères de la demande (une page suffit, c'est payant), puis compare avec
+  search_cache (seen_days={days}) pour la décote. Cette règle passe avant
+  « search_cache d'abord »."""
+ROUTINE_LIVE_DELEGATE = """- Pour cette tâche tu disposes aussi de `search` : lance-le EN DIRECT sur
+  leboncoin avec les critères de la demande (une page suffit, c'est payant),
+  puis fais évaluer par les agents les annonces trouvées (décote, risques,
+  rendement), en leur demandant de se limiter aux annonces vues depuis {days}
+  jour(s) (seen_days={days})."""
+ROUTINE_CACHE = """- Cherche avec search_cache en passant seen_days={days} : seules les annonces
+  apparues depuis la dernière exécution comptent{delegate}."""
+
+
+def routine_rule(routine: Routine, live: bool, delegate: bool, at: Optional[int] = None) -> str:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    at = now() if at is None else at
+    days = min(3650, max(1, -(-(at - routine.since) // 86400)))
+    if live:
+        how = (ROUTINE_LIVE_DELEGATE if delegate else ROUTINE_LIVE).format(days=days)
+    else:
+        how = ROUTINE_CACHE.format(
+            days=days, delegate=" (demande-le aux agents que tu consultes)" if delegate else "")
+    when = datetime.fromtimestamp(routine.since, ZoneInfo("Europe/Paris"))
+    return ROUTINE_RULE.format(since=when.strftime("%d/%m/%Y à %H:%M"), how=how)
 
 
 def paid_allowed(db: Session, chat: Chat) -> bool:
@@ -184,13 +268,22 @@ def _offers_search(policy: mcp_bridge.ToolPolicy) -> bool:
     return any(policy.permits(name) for name in mcp_bridge.PAID)
 
 
-def _council(assistant: Assistant, provider: Provider, spec: cfg.ModelSpec,
-             agent: Optional[Agent]) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
-    """The general agent's sub-agents run on the conversation's model."""
+def _specialists_model(assistant: Assistant, chat: Chat) -> Optional[str]:
+    """The model the general agent's specialists run on: the conversation's choice while
+    the configuration still offers it, else providers.yaml's `council_model` (checked when
+    the file loads), else None: the conversation's own model, as before."""
+    if chat.council_model in assistant.config.model_ids():
+        return chat.council_model
+    return assistant.config.council_model
+
+
+def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: Provider,
+             spec: cfg.ModelSpec) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
+    """The general agent's sub-agents, on the model `name` (its provider and specs)."""
     if not agents.is_general(agent):
         return None
     c = council.Council(provider, assistant.tools, assistant.exists,
-                        max_tokens=min(spec.max_output, 2048))
+                        max_tokens=min(spec.max_output, 2048), model=name)
     return council.CONSULT_AGENTS, c.consult
 
 
@@ -198,32 +291,50 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  model_id: Optional[str],
                  disconnected: Callable[[], Awaitable[bool]] | None = None,
                  documents: tuple[Document, ...] = (),
+                 routine: Optional[Routine] = None,
                  ) -> AsyncIterator[loop.LoopEvent]:
-    """Store the user's message, run the loop, store everything it produced."""
+    """Store the user's message, run the loop, store everything it produced.
+    A `routine` (a scheduled occurrence) looks for what is new since the last
+    one, live when the person may pay for it: the agent then also gets `search`."""
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
     model_name, provider, spec = assistant.provider(
         model_id or chat.model or _agent_model(assistant, agent))
     chat.model = model_name
     if chat.title == "Nouvelle conversation":
         chat.title = " ".join(text.split())[:60] or chat.title
-    rec = Recorder(db, chat, model_name, spec)
+    chosen = _specialists_model(assistant, chat) if agents.is_general(agent) else None
+    s_name, s_provider, s_spec = ((model_name, provider, spec) if chosen is None
+                                  else assistant.provider(chosen))
+    rec = Recorder(db, chat, model_name, spec, specialists=agents.provided_ids(db),
+                   priced={} if chosen is None else {s_name: s_spec})
     rec.save_user(text, list(documents))
     docs = joined_documents(db, chat)
     remembered = memory.load(db, chat.user_id)
-    # What read_document and search_documents may reach: this conversation's
+    # What read_document and grep_documents may reach: this conversation's
     # documents and the person's memory, nothing else of theirs.
     library = {**docs, **{d.id: d for d in remembered}}
     # Paid live search for admins only (lot 14), when BrightData is set up;
     # an agent narrows the rest to its own tools.
     policy = agents.policy(agent, paid_allowed(db, chat))
-    msgs = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
-                   remembered)
+    live = routine is not None and policy.allow_paid
+    if live and policy.allowlist is not None and "search" not in policy.allowlist:
+        # A scheduled occurrence wants NEW ads: the cache only knows the old ones.
+        policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=policy.allowlist | {"search"},
+                                       max_chars=policy.max_chars)
+    prompt = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
+                     remembered)
+    if routine is not None:
+        prompt[0] = Message("system", prompt[0].content + routine_rule(
+            routine, live, agents.is_general(agent)))
+    msgs, shelf = compact.compact(prompt)
     saved = len(msgs)
     pending: dict[str, Any] = {}
     async with assistant.tools(policy) as box:
         turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
+                         model=model_name,
                          documents=attachments.Library(library) if library else None,
-                         consult=_council(assistant, provider, spec, agent))
+                         consult=_council(assistant, agent, s_name, s_provider, s_spec),
+                         shelf=shelf)
         async for ev in loop.run(turn, msgs):
             rec.event(ev, pending)
             if ev.type in ("tool_end", "done", "error"):
