@@ -8,11 +8,11 @@ import time
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
-from mcp_scraper.api import main
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import AgentRun, Chat
-from mcp_scraper.assistant import config, service, turns
-from mcp_scraper.assistant.providers.base import Done, TextDelta, Usage
+from arpent.api import main
+from arpent.appdb import db
+from arpent.appdb.models import AgentRun, Chat
+from arpent.assistant import config, service, turns
+from arpent.assistant.providers.base import Done, TextDelta, Usage
 
 from .test_api_chats import PROVIDERS, login, memory_tools
 

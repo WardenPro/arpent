@@ -1,4 +1,4 @@
-# Audit du dépôt lbc-mcp
+# Audit du dépôt Arpent
 
 Date : 28 septembre 2026. Base : `7dccca1` (`main`). Périmètre : outils MCP,
 adaptateurs de scraping, cache et stockage, calculs de classement, API et page
@@ -58,7 +58,7 @@ demandent des accès réels et peuvent être facturés.
 ## Dépendances et secrets
 
 - `pip-audit` n'a trouvé aucune vulnérabilité connue parmi les dépendances
-  installées le 28 septembre 2026. Le paquet local `lbc-mcp` est ignoré par cet
+  installées le 28 septembre 2026. Le paquet local `arpent-mcp` est ignoré par cet
   outil ; l'image DVF et les ressources JavaScript externes ne sont pas couvertes
   par ce résultat. L'audit est une photographie, pas une garantie future.
 - Les fichiers d'environnement sont ignorés par Git et `.env.example` ne

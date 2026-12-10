@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.duckdb_ext import (
+from arpent.duckdb_ext import (
     EXTENSION_DIR_ENV,
     EXTENSION_REPO_ENV,
     ExtensionUnavailable,
@@ -112,7 +112,7 @@ def test_another_uid_loads_the_image_install_in_place(monkeypatch):
     # the named directory, no INSTALL: a copied community extension fails
     # INSTALL's signature check.
     monkeypatch.delenv(EXTENSION_REPO_ENV, raising=False)
-    monkeypatch.setenv(EXTENSION_DIR_ENV, "/home/lbc/.duckdb/extensions")
+    monkeypatch.setenv(EXTENSION_DIR_ENV, "/home/arpent/.duckdb/extensions")
 
     class HomeEmpty(FakeCon):
         def execute(self, sql):
@@ -125,21 +125,21 @@ def test_another_uid_loads_the_image_install_in_place(monkeypatch):
     load_extension(con, "h3", community=True)
     assert con.executed == [
         "LOAD h3",
-        "SET extension_directory = '/home/lbc/.duckdb/extensions'",
+        "SET extension_directory = '/home/arpent/.duckdb/extensions'",
         "LOAD h3",
     ]
 
 
 def test_an_extension_directory_without_it_is_undone_before_installing(monkeypatch):
     monkeypatch.delenv(EXTENSION_REPO_ENV, raising=False)
-    monkeypatch.setenv(EXTENSION_DIR_ENV, "/home/lbc/.duckdb/extensions")
+    monkeypatch.setenv(EXTENSION_DIR_ENV, "/home/arpent/.duckdb/extensions")
     con = FakeCon(fail=("LOAD h3",))
     with pytest.raises(ExtensionUnavailable) as err:
         load_extension(con, "h3", community=True)
     assert con.executed.index("RESET extension_directory") < con.executed.index(
         "INSTALL h3 FROM community"
     )
-    assert any("from /home/lbc/.duckdb/extensions" in a for a in err.value.attempts)
+    assert any("from /home/arpent/.duckdb/extensions" in a for a in err.value.attempts)
 
 
 def test_the_extension_directory_may_not_carry_a_quote(monkeypatch):

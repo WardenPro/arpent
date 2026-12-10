@@ -6,8 +6,8 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_scraper import duck
-from mcp_scraper.api import main, spa
+from arpent import duck
+from arpent.api import main, spa
 
 
 @pytest.fixture

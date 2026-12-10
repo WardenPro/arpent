@@ -14,13 +14,13 @@ from contextlib import asynccontextmanager
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper import duck
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Notification, SavedSearch, Usage, User
-from mcp_scraper.assistant import config, service
-from mcp_scraper.assistant.providers.fake import FakeProvider
-from mcp_scraper.tools.cache_search import CacheQuery
-from mcp_scraper.worker import alerts, watch
+from arpent import duck
+from arpent.appdb import accounts, db
+from arpent.appdb.models import Notification, SavedSearch, Usage, User
+from arpent.assistant import config, service
+from arpent.assistant.providers.fake import FakeProvider
+from arpent.tools.cache_search import CacheQuery
+from arpent.worker import alerts, watch
 
 from .test_cache_search import _COLUMNS, _ad
 from .test_web import world  # noqa: F401 — fixture re-export

@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lbc-mcp"
+name = "arpent"
 version = "0.1.0"
 description = "MCP server for French real-estate and car listings (leboncoin, SeLoger) with DVF/DPE/Georisques open data"
 readme = "README.md"
@@ -41,10 +41,10 @@ dependencies = [
     # instead of relying on the MCP package's transitive dependencies.
     "starlette>=0.37",
     "uvicorn>=0.30",
-    # The web site's API (mcp_scraper/api): FastAPI for the OpenAPI schema that
+    # The web site's API (arpent/api): FastAPI for the OpenAPI schema that
     # generates the TypeScript client and drives the contract/fuzz tests.
     "fastapi>=0.115",
-    # Accounts, favourites, saved searches, audit (mcp_scraper/appdb): one
+    # Accounts, favourites, saved searches, audit (arpent/appdb): one
     # schema for SQLite (default, zero setup) and Postgres, migrated by Alembic.
     "sqlalchemy>=2.0",
     "alembic>=1.13",
@@ -55,7 +55,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "pypdf>=5.0",
     # BrightData credentials typed on the site (lot 14) are stored encrypted
-    # (Fernet, key derived from LBC_SECRET_KEY). Already pulled in by mcp;
+    # (Fernet, key derived from ARPENT_SECRET_KEY). Already pulled in by mcp;
     # declared because brd_secrets imports it directly.
     "cryptography>=42",
     # Push notifications (worker/push.py): VAPID-signed, encrypted Web Push to
@@ -98,28 +98,28 @@ dev = [
 postgres = ["psycopg[binary]>=3.1"]
 
 [project.scripts]
-lbc-mcp = "mcp_scraper.server:main"
-lbc-web = "mcp_scraper.web.__main__:main"
-lbc-api = "mcp_scraper.api.__main__:main"
-lbc-worker = "mcp_scraper.worker.__main__:main"
+arpent-mcp = "arpent.server:main"
+arpent-web = "arpent.web.__main__:main"
+arpent-api = "arpent.api.__main__:main"
+arpent-worker = "arpent.worker.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["mcp_scraper*"]
+include = ["arpent*"]
 
 [tool.setuptools.package-data]
-"mcp_scraper.web" = ["static/*"]
+"arpent.web" = ["static/*"]
 # The React build (frontend/ → vite outDir). Absent from a source checkout
 # until `npm run build`; CI builds it before the wheel and asserts it's inside.
-"mcp_scraper.api" = ["static/*", "static/assets/*"]
+"arpent.api" = ["static/*", "static/assets/*"]
 # Alembic scripts are loaded by path, not imported, so they ship as data.
-"mcp_scraper.appdb" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
+"arpent.appdb" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["mcp_scraper"]
+source = ["arpent"]
 branch = true
 # Thin argparse/uvicorn launchers, exercised by the CI smoke test instead.
 omit = ["*/__main__.py"]
@@ -128,7 +128,7 @@ omit = ["*/__main__.py"]
 skip_empty = true
 # Global floor at the measured level (62 % on 2026-12-08) so it can only rise.
 # The web packages carry a stricter floor, enforced separately in CI:
-#   coverage report --include='mcp_scraper/api/*,mcp_scraper/tools/*' --fail-under=90
+#   coverage report --include='arpent/api/*,arpent/tools/*' --fail-under=90
 fail_under = 60
 
 [tool.mypy]
@@ -139,7 +139,7 @@ ignore_missing_imports = true
 follow_imports = "silent"
 
 [[tool.mypy.overrides]]
-module = ["mcp_scraper.api.*", "mcp_scraper.tools.*", "mcp_scraper.appdb.*", "mcp_scraper.assistant.*"]
+module = ["arpent.api.*", "arpent.tools.*", "arpent.appdb.*", "arpent.assistant.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 warn_return_any = true
@@ -182,13 +182,13 @@ combine-as-imports = true
 
 [tool.ruff.lint.per-file-ignores]
 # `.env` must load before `from mcp.server.fastmcp import ...` reads it.
-"mcp_scraper/server.py" = ["E402"]
+"arpent/server.py" = ["E402"]
 # Adapters register themselves as an import side effect.
-"mcp_scraper/adapters/__init__.py" = ["F401"]
+"arpent/adapters/__init__.py" = ["F401"]
 
 # Nightly mutation testing (nightly.yml): the loan maths, where a flipped sign
 # or an off-by-one would still look plausible to the person reading the result.
 [tool.mutmut]
-source_paths = ["mcp_scraper/"]
-only_mutate = ["mcp_scraper/tools/borrowing.py"]
+source_paths = ["arpent/"]
+only_mutate = ["arpent/tools/borrowing.py"]
 pytest_add_cli_args_test_selection = ["tests/test_borrowing.py"]

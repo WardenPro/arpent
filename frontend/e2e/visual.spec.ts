@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test'
 for (const theme of ['dark', 'light'] as const) {
   test.describe(theme, () => {
     test.beforeEach(async ({ page }) => {
-      await page.addInitScript((t) => localStorage.setItem('lbc.theme', t), theme)
+      await page.addInitScript((t) => localStorage.setItem('arpent.theme', t), theme)
       // Everything in the sidebar that belongs to the demo user (favourites,
       // history, chats, alerts, the month's usage, personal agents) changes
       // as the other specs run in parallel; the snapshots show a fixed state.

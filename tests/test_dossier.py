@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mcp_scraper import dossier, market, playbook
+from arpent import dossier, market, playbook
 
 
 class _Poi:
@@ -266,7 +266,7 @@ async def test_coordinates_skip_the_geocoder_entirely(stubs):
 @pytest.mark.asyncio
 async def test_the_mcp_tool_is_wired_to_the_builder(stubs):
     """The tool the model actually calls, not just the module behind it."""
-    from mcp_scraper import server
+    from arpent import server
 
     out = await server.dossier(place="Fessy", property_type="land")
     assert out["basis"] == market.LAND and out["sources"]["prices"]["ok"]
@@ -282,7 +282,7 @@ async def test_the_mcp_tool_is_wired_to_the_builder(stubs):
 
 @pytest.mark.asyncio
 async def test_the_guide_tool_serves_the_playbooks():
-    from mcp_scraper import server
+    from arpent import server
 
     assert (await server.guide("terrains"))["intent"] == "terrain"
     assert sorted((await server.guide())["intents"]) == sorted(playbook.PLAYBOOKS)
@@ -350,7 +350,7 @@ def test_the_terrain_playbook_says_when_to_call_the_parcel_tool():
 @pytest.fixture
 def parcel_answers(monkeypatch):
     """The cadastre and the zoning, answered from memory and counted."""
-    from mcp_scraper import parcel as parcel_mod
+    from arpent import parcel as parcel_mod
 
     calls = {"parcel_at": 0, "zone_layers": 0}
 
@@ -426,7 +426,7 @@ async def test_a_house_never_gets_a_parcel_block(stubs, parcel_answers):
 
 @pytest.mark.asyncio
 async def test_a_failing_cadastre_costs_only_the_parcel_block(stubs, monkeypatch):
-    from mcp_scraper import parcel as parcel_mod
+    from arpent import parcel as parcel_mod
 
     # The HTTP layer itself is broken, not one lookup: the parcel and the zone
     # layers go out in parallel, so stubbing only `parcel_at` would let the zone

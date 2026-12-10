@@ -94,7 +94,7 @@ describe('BrightDataPanel', () => {
   it('explains how to add the master key when there is none', async () => {
     stubApi({ 'GET /api/v1/admin/brightdata': () => ({ body: status({}, false) }) })
     renderPage(<BrightDataPanel />)
-    expect(await screen.findByRole('note')).toHaveTextContent('LBC_SECRET_KEY')
+    expect(await screen.findByRole('note')).toHaveTextContent('ARPENT_SECRET_KEY')
     expect(screen.getByLabelText('Jeton API')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })

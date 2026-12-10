@@ -5,7 +5,7 @@ import { api, done, unwrap } from './client'
 /**
  * Push notifications on this device: the browser asks the person, subscribes
  * with its push service using the site's VAPID key, and the subscription goes
- * to `/api/v1/push` for the worker to send to (mcp_scraper/worker/push.py).
+ * to `/api/v1/push` for the worker to send to (arpent/worker/push.py).
  */
 export type DevicePush =
   | 'loading'

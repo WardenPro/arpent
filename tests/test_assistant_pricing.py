@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.assistant import config
-from mcp_scraper.assistant.service import usage_cost
+from arpent.assistant import config
+from arpent.assistant.service import usage_cost
 
 SONNET = config.ModelSpec(cost_in=2.0, cost_out=10.0)  # cache : multiples par défaut
 

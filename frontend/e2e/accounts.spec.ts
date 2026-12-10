@@ -53,7 +53,7 @@ test('the admin invites a friend, who registers and has an empty space of their 
   const friend = await browser.newContext()
   const tab = await friend.newPage()
   await tab.goto(path)
-  await tab.getByLabel('E-mail').fill(`ami-${Date.now()}@lbc.test`)
+  await tab.getByLabel('E-mail').fill(`ami-${Date.now()}@arpent.test`)
   await tab.getByLabel('Prénom ou pseudo').fill('Ami')
   await tab.getByLabel(/Mot de passe/).fill('a long friend password')
   await tab.getByRole('button', { name: 'Créer mon compte' }).click()
@@ -87,7 +87,7 @@ test('a friend changes their password, then is locked out and reset by the admin
     headers: { 'X-CSRF-Token': admin.csrf_token },
   })
   const token = ((await invite.json()) as { token: string }).token
-  const email = `mdp-${Date.now()}@lbc.test`
+  const email = `mdp-${Date.now()}@arpent.test`
 
   // Two places signed in: the laptop and the phone.
   const laptop = await browser.newContext()

@@ -12,10 +12,10 @@ import time
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper.api import main
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import ChatMessage, Usage
-from mcp_scraper.assistant import config, service
+from arpent.api import main
+from arpent.appdb import db
+from arpent.appdb.models import ChatMessage, Usage
+from arpent.assistant import config, service
 
 from .test_api_chats import events, login, memory_tools
 

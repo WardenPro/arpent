@@ -1,4 +1,4 @@
-# lbc — MCP scraper immobilier & auto
+# Arpent — MCP scraper immobilier & auto
 
 ## Code intelligence : utiliser CodeGraph en premier
 
@@ -35,8 +35,8 @@ système des images distantes est géré par apt : `pip install -e .` y échoue 
 le hook écrit dans `$CLAUDE_ENV_FILE`.
 
 Deux dépendances ne sont pas satisfiables sans réseau sortant : les extensions DuckDB
-`h3` et `sqlite` (voir `mcp_scraper/duckdb_ext.py`). Les tests qui en dépendent se
-skippent d'eux-mêmes ; pour les exécuter, exporte `LBC_DUCKDB_EXTENSION_REPO` vers un
+`h3` et `sqlite` (voir `arpent/duckdb_ext.py`). Les tests qui en dépendent se
+skippent d'eux-mêmes ; pour les exécuter, exporte `ARPENT_DUCKDB_EXTENSION_REPO` vers un
 miroir local.
 
 Ne tombe sur `Read`/`Grep` bruts que pour confirmer un détail précis que CodeGraph
@@ -58,14 +58,14 @@ Claude conduit chaque PR de bout en bout, sans attendre qu'on le lui demande :
    en commits petits et lisibles ; un lot du [plan web](docs/PLAN-WEB.md) = une PR.
 2. **Avant d'ouvrir** : ruff, mypy, bandit, pytest + couverture, et côté front
    format/lint/typecheck/coverage/build + Playwright, tous verts en local.
-3. **Ouvrir** la PR vers `main` (`gh api repos/WardenPro/lbc-mcp/pulls`) : titre
+3. **Ouvrir** la PR vers `main` (`gh api repos/WardenPro/arpent/pulls`) : titre
    court, description qui dit le quoi, le pourquoi et ce qui a été vérifié.
 4. **Suivre** : s'abonner à l'activité de la PR (`subscribe_pr_activity`), lire
    chaque échec de CI et chaque commentaire, corriger par de nouveaux commits sur
    la branche. Jamais de test désactivé ou sauté pour obtenir du vert, jamais de
    commit vide pour relancer la CI.
 5. **Fusionner** soi-même dès que tous les contrôles requis passent : *squash*
-   via `gh api -X PUT repos/WardenPro/lbc-mcp/pulls/<n>/merge -f merge_method=squash`
+   via `gh api -X PUT repos/WardenPro/arpent/pulls/<n>/merge -f merge_method=squash`
    (ou l'auto-merge `.../pulls/<n>/ccr/auto_merge`), puis repartir de `main` à jour
    pour la PR suivante.
 6. **Signaler** au propriétaire ce qui a été fusionné, et s'arrêter pour lui

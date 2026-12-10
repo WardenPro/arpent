@@ -10,7 +10,7 @@ set -euo pipefail
 
 HOST="${1:-127.0.0.1}"
 PORT="${2:-8001}"
-DB="${LBC_CACHE_DB:-$HOME/.lbc-cache/listings.db}"
+DB="${ARPENT_CACHE_DB:-$HOME/.arpent/listings.db}"
 
 if [ ! -f "$DB" ]; then
   echo "no cache database at $DB" >&2

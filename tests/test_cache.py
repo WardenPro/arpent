@@ -12,9 +12,9 @@ import time
 
 import pytest
 
-from mcp_scraper import store
-from mcp_scraper.cache import TTLCache
-from mcp_scraper.schemas import Listing, Location, Money, SearchResult
+from arpent import store
+from arpent.cache import TTLCache
+from arpent.schemas import Listing, Location, Money, SearchResult
 
 
 @pytest.fixture

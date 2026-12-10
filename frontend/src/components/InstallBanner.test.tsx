@@ -147,7 +147,7 @@ describe('install helpers', () => {
   })
 
   it('ignores a garbled snooze', () => {
-    localStorage.setItem('lbc.install.dismissed', 'abc')
+    localStorage.setItem('arpent.install.dismissed', 'abc')
     expect(snoozed()).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "lbc-scraper": {
+    "arpent": {
       "type": "stdio",
       "command": "./run_mcp.sh",
       "env": {

@@ -156,7 +156,7 @@ function NoMasterKey() {
       </p>
       <pre className="mt-2 overflow-x-auto rounded bg-bg p-2 text-xs">
         {
-          'echo "LBC_SECRET_KEY=$(openssl rand -hex 32)" >> deploy/.env\ndocker compose -f deploy/compose.yml up -d'
+          'echo "ARPENT_SECRET_KEY=$(openssl rand -hex 32)" >> deploy/.env\ndocker compose -f deploy/compose.yml up -d'
         }
       </pre>
     </div>
@@ -287,8 +287,8 @@ export function BrightDataPanel() {
       {s && !s.encryption_ready && <NoMasterKey />}
       {s && s.encryption_ready && !s.readable && (
         <p role="alert" className="mt-3 text-sm text-accent-fg">
-          Le fichier des identifiants ne s’ouvre pas avec la clé actuelle (LBC_SECRET_KEY a changé
-          ?). Rétablissez l’ancienne clé, ou supprimez le fichier et saisissez-les à nouveau.
+          Le fichier des identifiants ne s’ouvre pas avec la clé actuelle (ARPENT_SECRET_KEY a
+          changé ?). Rétablissez l’ancienne clé, ou supprimez le fichier et saisissez-les à nouveau.
         </p>
       )}
       {s && <CredentialsForm status={s} />}

@@ -12,9 +12,9 @@ import sys
 
 import pytest
 
-from mcp_scraper import scoring, store
-from mcp_scraper.adapters.base import registry
-from mcp_scraper.schemas import Listing, Money, SearchResult
+from arpent import scoring, store
+from arpent.adapters.base import registry
+from arpent.schemas import Listing, Money, SearchResult
 
 # The market the fake fleet is drawn from.
 BASE, BASE_YEAR, PER_YEAR, PER_100K = 12_000.0, 2018, 0.09, 0.25
@@ -92,7 +92,7 @@ class FakeQuote:
 @pytest.fixture
 def world(monkeypatch, tmp_path):
     """A fake marketplace, an empty cache, and no response caching."""
-    from mcp_scraper import server
+    from arpent import server
 
     # Put the real leboncoin adapter back afterwards: popping the id would
     # unregister it for every test that runs after this module.
@@ -116,7 +116,7 @@ class _NoCache:
 
 def _quote(monkeypatch, price):
     q = FakeQuote(price)
-    import mcp_scraper.adapters.lacentrale as lc
+    import arpent.adapters.lacentrale as lc
     monkeypatch.setattr(lc, "LaCentraleAdapter", lambda: q)
     return q
 
@@ -241,7 +241,7 @@ async def test_one_unreachable_row_quote_does_not_cost_the_cohort_cross_check(
                     "sample_size": 12}
 
     q = FlakyQuote(None)
-    import mcp_scraper.adapters.lacentrale as lc
+    import arpent.adapters.lacentrale as lc
     monkeypatch.setattr(lc, "LaCentraleAdapter", lambda: q)
 
     out = await world.detect_underpriced_cars(

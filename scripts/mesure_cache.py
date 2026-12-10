@@ -47,11 +47,11 @@ import httpx
 import yaml
 from sqlalchemy import select
 
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Agent, Chat, Usage, User
-from mcp_scraper.assistant import agents, config, mcp_bridge, service
-from mcp_scraper.assistant.providers.anthropic import AnthropicProvider
-from mcp_scraper.assistant.providers.base import ToolSpec
+from arpent.appdb import accounts, db
+from arpent.appdb.models import Agent, Chat, Usage, User
+from arpent.assistant import agents, config, mcp_bridge, service
+from arpent.assistant.providers.anthropic import AnthropicProvider
+from arpent.assistant.providers.base import ToolSpec
 
 CHARS_PER_TOKEN = 3.5  # estimation : prose française et JSON, sans le tokenizer Anthropic
 LOOKBACK_BLOCKS = 20  # au-delà, un point de rupture ne retrouve plus l'entrée d'avant
@@ -298,7 +298,7 @@ class FakeToolBox:
 
 
 async def _tool_specs() -> list[ToolSpec]:
-    from mcp_scraper import server
+    from arpent import server
 
     return [ToolSpec(t.name, t.description or "", t.inputSchema)
             for t in await server.mcp.list_tools()]
@@ -414,8 +414,8 @@ def _print(result: dict[str, Any]) -> None:
 
 def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # une ligne par appel simulé, inutile
-    if not os.getenv("LBC_APP_DB_URL"):  # jamais la vraie base : une base jetable
-        os.environ["LBC_APP_DB_URL"] = f"sqlite:///{tempfile.mkdtemp(prefix='mesure-cache-')}/app.db"
+    if not os.getenv("ARPENT_APP_DB_URL"):  # jamais la vraie base : une base jetable
+        os.environ["ARPENT_APP_DB_URL"] = f"sqlite:///{tempfile.mkdtemp(prefix='mesure-cache-')}/app.db"
     _print(asyncio.run(measure()))
     print("Sensibilité du facteur (Sonnet 5.5) à la taille des résultats d'outils :")
     for scale in (0.5, 2.0):

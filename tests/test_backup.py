@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from mcp_scraper import backup
-from mcp_scraper.worker import __main__ as worker
+from arpent import backup
+from arpent.worker import __main__ as worker
 
 
 def _db(path: Path, rows: int) -> Path:
@@ -34,9 +34,9 @@ def _rows(path: Path) -> int:
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     """A host with all three sources (app.db and documents come from conftest)."""
-    monkeypatch.setenv("LBC_CACHE_DB", str(_db(tmp_path / "live" / "listings.db", 30)))
-    _db(Path(os.environ["LBC_APP_DB_URL"].removeprefix("sqlite:///")), 7)
-    docs = Path(os.environ["LBC_DOCUMENTS_DIR"])
+    monkeypatch.setenv("ARPENT_CACHE_DB", str(_db(tmp_path / "live" / "listings.db", 30)))
+    _db(Path(os.environ["ARPENT_APP_DB_URL"].removeprefix("sqlite:///")), 7)
+    docs = Path(os.environ["ARPENT_DOCUMENTS_DIR"])
     (docs / "u1").mkdir(parents=True)
     (docs / "u1" / "a.pdf").write_bytes(b"%PDF-1.4 a")
     (docs / "u1" / "b.pdf").write_bytes(b"%PDF-1.4 b")
@@ -59,9 +59,9 @@ def test_restore_round_trip_and_refusal_to_overwrite(site, monkeypatch):
         backup.restore(out)
     # A fresh machine: every target elsewhere and empty.
     fresh = site / "fresh"
-    monkeypatch.setenv("LBC_CACHE_DB", str(fresh / "listings.db"))
-    monkeypatch.setenv("LBC_APP_DB_URL", f"sqlite:///{fresh / 'app.db'}")
-    monkeypatch.setenv("LBC_DOCUMENTS_DIR", str(fresh / "documents"))
+    monkeypatch.setenv("ARPENT_CACHE_DB", str(fresh / "listings.db"))
+    monkeypatch.setenv("ARPENT_APP_DB_URL", f"sqlite:///{fresh / 'app.db'}")
+    monkeypatch.setenv("ARPENT_DOCUMENTS_DIR", str(fresh / "documents"))
     backup.restore(out)
     assert _rows(fresh / "listings.db") == 30 and _rows(fresh / "app.db") == 7
     assert (fresh / "documents" / "u1" / "b.pdf").read_bytes() == b"%PDF-1.4 b"
@@ -93,9 +93,9 @@ def test_an_unreadable_source_writes_nothing(tmp_path):
 
 
 def test_missing_sources_are_skipped_but_failures_are_reported(tmp_path, monkeypatch):
-    monkeypatch.setenv("LBC_CACHE_DB", str(tmp_path / "absent.db"))
+    monkeypatch.setenv("ARPENT_CACHE_DB", str(tmp_path / "absent.db"))
     assert backup.backup_all(tmp_path / "b") == []  # a bare install: nothing yet
-    monkeypatch.setenv("LBC_APP_DB_URL", "postgresql+psycopg://lbc@db/lbc")
+    monkeypatch.setenv("ARPENT_APP_DB_URL", "postgresql+psycopg://arpent@db/arpent")
     monkeypatch.setattr(backup.shutil, "which", lambda _name: None)
     with pytest.raises(backup.BackupError, match="pg_dump"):
         backup.backup_all(tmp_path / "b")
@@ -119,25 +119,25 @@ def test_cli(site, capsys):
 
 
 def test_the_worker_takes_the_daily_backup_when_configured(site, monkeypatch):
-    monkeypatch.delenv("LBC_BACKUP_DIR", raising=False)
+    monkeypatch.delenv("ARPENT_BACKUP_DIR", raising=False)
     assert worker.maybe_backup() is False
-    monkeypatch.setenv("LBC_BACKUP_DIR", str(site / "daily"))
+    monkeypatch.setenv("ARPENT_BACKUP_DIR", str(site / "daily"))
     assert worker.maybe_backup() is True
     assert worker.maybe_backup() is False  # not due again for a day
     assert worker.maybe_backup(now=time.time() + 25 * 3600) is True
 
 
 def test_a_failing_backup_never_stops_the_worker(site, monkeypatch, caplog):
-    monkeypatch.setenv("LBC_BACKUP_DIR", str(site / "daily"))
+    monkeypatch.setenv("ARPENT_BACKUP_DIR", str(site / "daily"))
     monkeypatch.setattr(backup, "backup_all", lambda _d: (_ for _ in ()).throw(backup.BackupError("disk full")))
     assert worker.maybe_backup() is False
     assert "backup FAILED: disk full" in caplog.text
 
 
 def test_the_brightdata_vault_is_backed_up_encrypted_and_restored(site, monkeypatch):
-    from mcp_scraper import brd_secrets
+    from arpent import brd_secrets
 
-    monkeypatch.setenv("LBC_SECRET_KEY", "k" * 40)
+    monkeypatch.setenv("ARPENT_SECRET_KEY", "k" * 40)
     token = "t" * 20 + "1234"  # low entropy: not a key to gitleaks
     brd_secrets.update({"BRD_TOKEN": token})
     out = site / "backups"
@@ -146,9 +146,9 @@ def test_the_brightdata_vault_is_backed_up_encrypted_and_restored(site, monkeypa
     saved = out / "brightdata-latest.secret"
     assert token.encode() not in saved.read_bytes()  # copied encrypted, as is
     assert saved.stat().st_mode & 0o777 == 0o600
-    monkeypatch.setenv("LBC_SECRETS_FILE", str(site / "fresh" / "brightdata.secret"))
-    monkeypatch.setenv("LBC_CACHE_DB", str(site / "fresh" / "listings.db"))
-    monkeypatch.setenv("LBC_APP_DB_URL", f"sqlite:///{site / 'fresh' / 'app.db'}")
-    monkeypatch.setenv("LBC_DOCUMENTS_DIR", str(site / "fresh" / "documents"))
+    monkeypatch.setenv("ARPENT_SECRETS_FILE", str(site / "fresh" / "brightdata.secret"))
+    monkeypatch.setenv("ARPENT_CACHE_DB", str(site / "fresh" / "listings.db"))
+    monkeypatch.setenv("ARPENT_APP_DB_URL", f"sqlite:///{site / 'fresh' / 'app.db'}")
+    monkeypatch.setenv("ARPENT_DOCUMENTS_DIR", str(site / "fresh" / "documents"))
     backup.restore(out)
     assert brd_secrets.get("BRD_TOKEN") == token

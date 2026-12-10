@@ -6,11 +6,11 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper.api import main
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Agent, Chat, Usage
-from mcp_scraper.assistant import config, loop, service
-from mcp_scraper.assistant.providers.fake import FakeProvider
+from arpent.api import main
+from arpent.appdb import accounts, db
+from arpent.appdb.models import Agent, Chat, Usage
+from arpent.assistant import config, loop, service
+from arpent.assistant.providers.fake import FakeProvider
 
 from .test_api_chats import events, login, memory_tools
 

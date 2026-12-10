@@ -51,8 +51,8 @@ Thumbs.db
 # Graphify knowledge graph output
 graphify-out/
 
-# Web front build output (served by mcp_scraper/api) and Node
-mcp_scraper/api/static/
+# Web front build output (served by arpent/api) and Node
+arpent/api/static/
 node_modules/
 frontend/coverage/
 

@@ -1,8 +1,8 @@
-# TLS by Let's Encrypt for LBC_DOMAIN (a local CA for "localhost").
-{$LBC_DOMAIN:localhost} {
+# TLS by Let's Encrypt for ARPENT_DOMAIN (a local CA for "localhost").
+{$ARPENT_DOMAIN:localhost} {
 	encode zstd gzip
 
-	# Here and not in the app: `lbc-api` also runs over plain http in
+	# Here and not in the app: `arpent-api` also runs over plain http in
 	# development, where HSTS would pin the browser to a TLS port that is
 	# not there. The microphone stays allowed for the search dictation.
 	header {

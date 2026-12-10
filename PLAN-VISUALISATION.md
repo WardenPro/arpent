@@ -3,7 +3,7 @@
 > **Document historique, conservé pour ses décisions de conception.** Écrit le
 > 2026-07-27 comme handoff avant une coupure de contexte, il décrivait alors un
 > travail à faire ; les phases 0 à 2 ont depuis été réalisées et livrées
-> (`mcp_scraper/web/`, `ops/map.sh`, `ops/atlas.sh`, `docker/dvf/build_h3.py`).
+> (`arpent/web/`, `ops/map.sh`, `ops/atlas.sh`, `docker/dvf/build_h3.py`).
 > Ce qui reste utile : le §2 (les captures de référence et ce qu'on en a
 > retenu), le §3 (les décisions arrêtées, à ne pas re-débattre) et la phase 3,
 > qui n'est pas faite.
@@ -76,7 +76,7 @@ bâtiment avec un **score de rattachement** (`building· 97%`).
 | Extension H3                | `**INSTALL h3 FROM community` dans DuckDB** — *vérifié, fonctionne*                                                                           | Zéro dépendance Python. Fonctions confirmées présentes : `h3_latlng_to_cell`, `h3_cell_to_lat/lng`, `h3_cell_to_boundary_wkt`, `h3_get_hexagon_edge_length_avg`, `h3_cell_to_parent`.                                                                                                                               |
 | Bibliothèque carte          | **MapLibre GL JS**, pas Mapbox                                                                                                                | API identique, pas de token, pas de facture (l'utilisateur est contraint budgétairement — cf. BrightData). Basculable sur Mapbox en changeant l'URL du style si un jour il veut le satellite Mapbox.                                                                                                                |
 | Serveur web                 | **Starlette + uvicorn**                                                                                                                       | *Déjà installés* (viennent avec `mcp`). Pas de FastAPI à ajouter.                                                                                                                                                                                                                                                   |
-| Base                        | **Une seule connexion DuckDB** qui `ATTACH` le SQLite des annonces (`INSTALL sqlite; ATTACH '~/.lbc-cache/listings.db' AS lbc (TYPE sqlite)`) | Permet de joindre annonces × DVF en une requête, comme `market.py`.                                                                                                                                                                                                                                                 |
+| Base                        | **Une seule connexion DuckDB** qui `ATTACH` le SQLite des annonces (`INSTALL sqlite; ATTACH '~/.arpent/listings.db' AS lbc (TYPE sqlite)`) | Permet de joindre annonces × DVF en une requête, comme `market.py`.                                                                                                                                                                                                                                                 |
 | Rendu des hexagones         | **Côté serveur** (`h3_cell_to_boundary_wkt`), pas h3-js dans le navigateur                                                                    | Évite un bundler / un CDN. ~2000 cellules par vue, coût négligeable.                                                                                                                                                                                                                                                |
 | Vue d'analyse               | **Embedding Atlas tel quel**, alimenté par un export Parquet                                                                                  | Reproduit la capture 1 sans écrire une ligne de front. Le « Copilote marché » est déjà couvert : le MCP dans Claude *est* le copilote.                                                                                                                                                                              |
 | Bâtiments 3D / PLU / permis | **Hors périmètre phase 1**                                                                                                                    | On n'a pas la donnée (BDNB ≈ 60 Go, PLU via WFS GPU, permis via Sitadel). À proposer en phase 3 avec le coût disque réel.                                                                                                                                                                                           |
@@ -86,14 +86,14 @@ bâtiment avec un **score de rattachement** (`building· 97%`).
 
 ```
 .cache/dvf/dvf.duckdb        7 214 760 lignes DVF, colonnes lat/lng/price_per_sqm/type_local/…
-~/.lbc-cache/listings.db     2 036 annonces (1506 car, 522 for_sale lbc, 5 seloger, 3 fake)
+~/.arpent/listings.db     2 036 annonces (1506 car, 522 for_sale lbc, 5 seloger, 3 fake)
                              2 028 avec lat/lng — colonnes : price, surface, rooms, dpe, ges,
                              property_type, city, insee_code, description, first_seen_at…
                              + tables price_history, kv_cache, spend
 Disque : 12 Go libres  (75 % utilisé)  ← plus confortable qu'en début de session
 ```
 
-APIs déjà branchées et testées dans `mcp_scraper/opendata.py` : Géorisques,
+APIs déjà branchées et testées dans `arpent/opendata.py` : Géorisques,
 DPE ADEME, INSEE, CRE, ODS. POI via Overpass dans `geo.py`.
 
 ---
@@ -124,7 +124,7 @@ rebuild régénère la grille.
 **Arborescence à créer**
 
 ```
-mcp_scraper/web/
+arpent/web/
 ├── __init__.py
 ├── app.py          # routes Starlette
 ├── data.py         # requêtes DuckDB (une connexion, DVF + SQLite attaché)

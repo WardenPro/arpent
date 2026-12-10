@@ -7,8 +7,8 @@ import json
 import httpx
 import pytest
 
-from mcp_scraper.assistant.config import ProviderSpec
-from mcp_scraper.assistant.providers import (
+from arpent.assistant.config import ProviderSpec
+from arpent.assistant.providers import (
     Done,
     Message,
     TextDelta,
@@ -19,8 +19,8 @@ from mcp_scraper.assistant.providers import (
     make,
     openai_compat,
 )
-from mcp_scraper.assistant.providers.base import ProviderError, sse_data
-from mcp_scraper.assistant.providers.fake import FakeProvider
+from arpent.assistant.providers.base import ProviderError, sse_data
+from arpent.assistant.providers.fake import FakeProvider
 
 TOOL = ToolSpec("search_cache", "Search the cache", {"type": "object", "properties": {"city": {"type": "string"}}})
 HISTORY = [
@@ -178,7 +178,7 @@ async def test_fake_provider_plays_its_script(tmp_path, monkeypatch):
               {"text": "Trois biens."}, {"error": "panne"}]
     path = tmp_path / "s.json"
     path.write_text(json.dumps(script))
-    monkeypatch.setenv("LBC_FAKE_LLM_SCRIPT", str(path))
+    monkeypatch.setenv("ARPENT_FAKE_LLM_SCRIPT", str(path))
     fake = make(spec("fake"), "m")
     assert isinstance(fake, FakeProvider)
     first = await collect(fake)

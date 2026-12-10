@@ -12,12 +12,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 READ = re.compile(r"""(?:getenv|environ\.get|environ\[)\(?\s*["']([A-Z][A-Z0-9_]{2,})["']""")
 # Not settings: set by the system, or only by the test harness.
-INTERNAL = {"DISPLAY", "LBC_FAKE_LLM_SCRIPT"}
+INTERNAL = {"DISPLAY", "ARPENT_FAKE_LLM_SCRIPT"}
 
 
 def _read_by_code() -> set[str]:
     found: set[str] = set()
-    for path in (ROOT / "mcp_scraper").rglob("*.py"):
+    for path in (ROOT / "arpent").rglob("*.py"):
         found.update(READ.findall(path.read_text(encoding="utf-8")))
     return found
 
@@ -31,7 +31,7 @@ def test_env_example_lists_every_variable_the_code_reads():
 
 def test_the_scan_sees_the_variables():
     # Guards the regex itself: an empty scan would pass the test above.
-    assert {"LBC_API_HOST", "LBC_METRICS", "MCP_HTTP_PORT"} <= _read_by_code()
+    assert {"ARPENT_API_HOST", "ARPENT_METRICS", "MCP_HTTP_PORT"} <= _read_by_code()
 
 
 # --- Supply chain: what CI and the deployment run is pinned, not followed.

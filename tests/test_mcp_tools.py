@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.adapters.base import ScrapeAdapter, registry
-from mcp_scraper.schemas import Listing, Money, SearchResult
+from arpent.adapters.base import ScrapeAdapter, registry
+from arpent.schemas import Listing, Money, SearchResult
 
 
 class FakeAdapter(ScrapeAdapter):
@@ -53,7 +53,7 @@ def _register_fake():
 
 @pytest.mark.asyncio
 async def test_list_sites_contains_fake():
-    from mcp_scraper.server import list_sites
+    from arpent.server import list_sites
     sites = await list_sites()
     ids = {s["id"] for s in sites}
     assert "fake" in ids
@@ -62,7 +62,7 @@ async def test_list_sites_contains_fake():
 
 @pytest.mark.asyncio
 async def test_search_returns_listings():
-    from mcp_scraper.server import search
+    from arpent.server import search
     result = await search(site="fake", query="hello", limit=3)
     assert result["site"] == "fake"
     assert result["total"] == 3
@@ -73,7 +73,7 @@ async def test_search_returns_listings():
 
 @pytest.mark.asyncio
 async def test_search_is_cached():
-    from mcp_scraper.server import search
+    from arpent.server import search
     a = await search(site="fake", query="cached", limit=2)
     b = await search(site="fake", query="cached", limit=2)
     assert a == b
@@ -81,7 +81,7 @@ async def test_search_is_cached():
 
 @pytest.mark.asyncio
 async def test_get_listing_resolves_adapter_from_url():
-    from mcp_scraper.server import get_listing
+    from arpent.server import get_listing
     result = await get_listing(url="https://example.test/ad/42")
     assert result["site"] == "fake"
     assert result["id"] == "42"
@@ -90,14 +90,14 @@ async def test_get_listing_resolves_adapter_from_url():
 
 @pytest.mark.asyncio
 async def test_get_listing_unknown_domain_errors():
-    from mcp_scraper.server import get_listing
+    from arpent.server import get_listing
     with pytest.raises(ValueError, match="no adapter handles"):
         await get_listing(url="https://nope.invalid/ad/1")
 
 
 @pytest.mark.asyncio
 async def test_proxy_fetch_rejects_unapproved_targets_before_using_credentials():
-    from mcp_scraper.server import proxy_fetch
+    from arpent.server import proxy_fetch
 
     with pytest.raises(ValueError, match="private or special-use"):
         await proxy_fetch(url="http://127.0.0.1/admin")
@@ -109,8 +109,8 @@ async def test_proxy_fetch_rejects_unapproved_targets_before_using_credentials()
 
 @pytest.mark.asyncio
 async def test_proxy_fetch_does_not_follow_a_redirect(monkeypatch):
-    from mcp_scraper import proxy_client
-    from mcp_scraper.server import proxy_fetch
+    from arpent import proxy_client
+    from arpent.server import proxy_fetch
 
     seen = {}
     cfg = proxy_client.ProxyConfig(customer="c", zone="z", password="p")
@@ -145,7 +145,7 @@ async def test_proxy_fetch_does_not_follow_a_redirect(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_search_unknown_site_errors():
-    from mcp_scraper.server import search
+    from arpent.server import search
     with pytest.raises(ValueError, match="unknown site"):
         await search(site="does-not-exist")
 
@@ -154,8 +154,8 @@ async def test_search_unknown_site_errors():
 
 @pytest.mark.asyncio
 async def test_scrape_backends_reports_spend():
-    from mcp_scraper import budget
-    from mcp_scraper.server import scrape_backends
+    from arpent import budget
+    from arpent.server import scrape_backends
 
     budget.reset()
     budget.add_unlocker_request(4)
@@ -174,8 +174,8 @@ async def test_scrape_backends_reports_spend():
 
 @pytest.mark.asyncio
 async def test_scrape_backends_surfaces_the_ceiling(monkeypatch):
-    from mcp_scraper import budget
-    from mcp_scraper.server import scrape_backends
+    from arpent import budget
+    from arpent.server import scrape_backends
 
     monkeypatch.setenv("BRD_MAX_USD_PER_SESSION", "2.00")
     budget.reset()
@@ -192,7 +192,7 @@ async def test_scrape_backends_surfaces_the_ceiling(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cache_stats_reports_both_tiers():
-    from mcp_scraper.server import cache_stats
+    from arpent.server import cache_stats
 
     out = await cache_stats()
     # listings cache
@@ -206,7 +206,7 @@ async def test_cache_stats_reports_both_tiers():
 
 @pytest.mark.asyncio
 async def test_search_indexes_into_the_listings_cache():
-    from mcp_scraper.server import cache_stats, search
+    from arpent.server import cache_stats, search
 
     before = (await cache_stats())["total_active"]
     await search(site="fake", query="indexing", limit=4)
@@ -217,7 +217,7 @@ async def test_search_indexes_into_the_listings_cache():
 @pytest.mark.asyncio
 async def test_a_car_search_is_indexed_as_a_car(monkeypatch):
     """`kind` reaches the store, so the row is visible to the car cohort."""
-    from mcp_scraper import server
+    from arpent import server
 
     captured: list[tuple] = []
     monkeypatch.setattr(server.store, "upsert_listings", lambda items: captured.extend(items))
@@ -237,7 +237,7 @@ async def test_a_car_search_is_indexed_as_a_car(monkeypatch):
 async def test_a_vehicle_filter_alone_still_infers_the_car_kind(monkeypatch):
     """The heuristic used to test `fuel_type`, a key no filter ever carries,
     so a fuel-only car search was indexed with kind NULL."""
-    from mcp_scraper import server
+    from arpent import server
 
     captured: list[tuple] = []
     monkeypatch.setattr(server.store, "upsert_listings", lambda items: captured.extend(items))
@@ -254,7 +254,7 @@ def test_seller_discount_distinguishes_a_fresh_cut_from_a_stale_one():
     `price_drop_pct_since_post` reported one number for both, which is what
     made it useless for deciding what to offer.
     """
-    from mcp_scraper.detect.discount import seller_discount as _seller_discount
+    from arpent.detect.discount import seller_discount as _seller_discount
 
     base = {"initial_price": 250_000.0, "current_price": 200_000.0,
             "total_abs": 50_000.0, "total_pct": 20.0, "n_raises": 0,
@@ -272,7 +272,7 @@ def test_seller_discount_distinguishes_a_fresh_cut_from_a_stale_one():
 
 def test_seller_discount_flags_an_unreliable_cut_date():
     """A cut seen across a 40-day gap is dated by our sweep, not by the seller."""
-    from mcp_scraper.detect.discount import seller_discount as _seller_discount
+    from arpent.detect.discount import seller_discount as _seller_discount
 
     d = {"initial_price": 100_000.0, "current_price": 90_000.0, "total_abs": 10_000.0,
          "total_pct": 10.0, "n_cuts": 1, "n_raises": 0, "last_cut_pct": 10.0,
@@ -286,7 +286,7 @@ def test_seller_discount_flags_an_unreliable_cut_date():
 
 
 def test_seller_discount_never_reports_a_raise_as_a_drop():
-    from mcp_scraper.detect.discount import seller_discount as _seller_discount
+    from arpent.detect.discount import seller_discount as _seller_discount
 
     out = _seller_discount(
         {"initial_price": 100_000.0, "current_price": 110_000.0, "total_abs": -10_000.0,
@@ -300,7 +300,7 @@ def test_seller_discount_never_reports_a_raise_as_a_drop():
 
 
 def test_seller_discount_tolerates_a_listing_with_no_history():
-    from mcp_scraper.detect.discount import seller_discount as _seller_discount
+    from arpent.detect.discount import seller_discount as _seller_discount
 
     assert _seller_discount(None) == {
         "price_drop_pct_since_post": None, "seller_discount": None}

@@ -2,7 +2,7 @@
 
 `store._DEFAULT_PATH` is resolved from the environment at import time, so a
 fixture would be too late: the suite would index its fake listings into the
-developer's real ~/.lbc-cache/listings.db. conftest is imported before any
+developer's real ~/.arpent/listings.db. conftest is imported before any
 test module, which is the only hook early enough.
 """
 from __future__ import annotations
@@ -22,15 +22,17 @@ from . import h3_shim
 # (`test_defaults_match_the_documented_ones`, the budget ceiling…) and a
 # BRD_MAX_USD_PER_DAY exported in the shell turned ten of them red with no
 # code change. Tests that need a value set it with monkeypatch.
-_KEEP = {"LBC_CACHE_DB", "LBC_DUCKDB_EXTENSION_REPO", "LBC_TEST_POSTGRES_URL"}
-for _name in [n for n in os.environ if n.startswith(("BRD_", "LBC_")) and n not in _KEEP]:
+# The names from before the rename (LBC_*) are read as ARPENT_*: same rule.
+_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL"}
+_KEEP |= {"LBC_" + n.removeprefix("ARPENT_") for n in _KEEP}
+for _name in [n for n in os.environ if n.startswith(("BRD_", "ARPENT_", "LBC_")) and n not in _KEEP]:
     del os.environ[_name]
 
-# Nor the developer's `.env`, which the entry points (lbc-api, lbc-mcp) load.
-os.environ["LBC_DOTENV"] = "0"
+# Nor the developer's `.env`, which the entry points (arpent-api, arpent-mcp) load.
+os.environ["ARPENT_DOTENV"] = "0"
 
-_TMP = Path(tempfile.mkdtemp(prefix="lbc-tests-"))
-os.environ["LBC_CACHE_DB"] = str(_TMP / "listings.db")
+_TMP = Path(tempfile.mkdtemp(prefix="arpent-tests-"))
+os.environ["ARPENT_CACHE_DB"] = str(_TMP / "listings.db")
 # Disk cache off by default: tests that want it build their own TTLCache
 # with an explicit disk_ttl_seconds, and cross-test bleed would be invisible.
 os.environ["CACHE_DISK_TTL_SECONDS"] = "0"
@@ -49,22 +51,22 @@ def _root_logging():
 
 @pytest.fixture(autouse=True)
 def _app_db(tmp_path, monkeypatch):
-    """A fresh app database per test, never ~/.lbc-cache/app.db.
+    """A fresh app database per test, never ~/.arpent/app.db.
 
     Created lazily (db.engine migrates on first use), so the tests that never
     touch accounts pay nothing for it. Rate limiters are reset too: their
     counters are process-wide and one test's failed logins would throttle
     the next test's.
     """
-    from mcp_scraper.api import ratelimit
-    from mcp_scraper.appdb import db
-    from mcp_scraper.assistant import agents
+    from arpent.api import ratelimit
+    from arpent.appdb import db
+    from arpent.assistant import agents
 
-    monkeypatch.setenv("LBC_APP_DB_URL", f"sqlite:///{tmp_path / 'app.db'}")
-    monkeypatch.setenv("LBC_DOCUMENTS_DIR", str(tmp_path / "documents"))
+    monkeypatch.setenv("ARPENT_APP_DB_URL", f"sqlite:///{tmp_path / 'app.db'}")
+    monkeypatch.setenv("ARPENT_DOCUMENTS_DIR", str(tmp_path / "documents"))
     # BrightData credentials typed on the site: one vault per test, so a
     # test that saves a token never turns on paid backends for the next one.
-    monkeypatch.setenv("LBC_SECRETS_FILE", str(tmp_path / "brightdata.secret"))
+    monkeypatch.setenv("ARPENT_SECRETS_FILE", str(tmp_path / "brightdata.secret"))
     yield
     db.dispose_all()
     for limiter in (ratelimit.LOGIN, ratelimit.REGISTER, ratelimit.CHAT, ratelimit.BRD_TEST):
@@ -123,7 +125,7 @@ def require_h3() -> None:
     surface as an error says "the code is broken", which is a lie that costs a
     debugging session every time.
     """
-    from mcp_scraper.duckdb_ext import ExtensionUnavailable, load_extension
+    from arpent.duckdb_ext import ExtensionUnavailable, load_extension
 
     con = duckdb.connect()
     try:

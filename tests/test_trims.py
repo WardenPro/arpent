@@ -1,4 +1,4 @@
-"""Trim (finition) read from a car ad's title, see mcp_scraper/trims.py.
+"""Trim (finition) read from a car ad's title, see arpent/trims.py.
 
 The reading has to be conservative: an invented trim puts a car in the wrong
 price band, a missed one only leaves it at the reference level. So the negative
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.trims import extract_trim
+from arpent.trims import extract_trim
 
 
 @pytest.mark.parametrize("title, brand, trim", [

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.assistant import config
+from arpent.assistant import config
 
 GOOD = """
 providers:
@@ -74,7 +74,7 @@ def test_bad_files_disable_the_assistant_with_a_reason(tmp_path, bad, why):
 
 
 def test_no_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("LBC_PROVIDERS", str(tmp_path / "absent.yaml"))
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(tmp_path / "absent.yaml"))
     c = config.load()
     assert c.providers == {} and "assistant désactivé" in c.problems[0]
     assert c.public_models() == []

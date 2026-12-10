@@ -9,7 +9,7 @@ aiohttp==3.14.5
 aiosignal==1.4.0
     # via aiohttp
 alembic==1.20.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 annotated-doc==0.0.7
     # via
     #   fastapi
@@ -18,7 +18,7 @@ annotated-types==0.8.0
     # via pydantic
 anyio==4.16.0
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   fastapi
     #   httpx
     #   mcp
@@ -26,7 +26,7 @@ anyio==4.16.0
     #   sse-starlette
     #   starlette
 argon2-cffi==25.1.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 argon2-cffi-bindings==26.2.0
     # via argon2-cffi
 asgi-csrf==0.11
@@ -41,13 +41,13 @@ attrs==26.1.0
     #   jsonschema
     #   referencing
 bandit==1.9.4
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 beautifulsoup4==4.15.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 boolean-py==5.0
     # via license-expression
 brotli==1.2.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 cachecontrol==0.15.0
     # via pip-audit
 certifi==2026.11.20
@@ -80,27 +80,27 @@ coverage==7.18.0
     # via pytest-cov
 cryptography==51.0.1
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   http-ece
     #   py-vapid
     #   pyjwt
     #   pywebpush
 curl-cffi==0.17.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 cyclonedx-python-lib==11.14.0
     # via pip-audit
 datasette==0.65.6
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 defusedxml==0.7.1
     # via py-serializable
 duckdb==2.0.0
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   duckdb-extension-sqlite-scanner
 duckdb-extension-sqlite-scanner==2.0.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 fastapi==0.165.2
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 filelock==4.3.3
     # via cachecontrol
 flexcache==0.3
@@ -120,7 +120,7 @@ h11==0.16.0
     #   httpcore
     #   uvicorn
 h3==4.5.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 harfile==0.7.1
     # via schemathesis
 http-ece==1.2.1
@@ -129,7 +129,7 @@ httpcore==1.0.9
     # via httpx
 httpx==0.29.0
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   datasette
     #   mcp
 httpx-sse==0.4.3
@@ -138,7 +138,7 @@ hupper==1.12.1
     # via datasette
 hypothesis==6.170.33
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   hypothesis-graphql
     #   schemathesis
 hypothesis-graphql==0.13.7
@@ -179,7 +179,7 @@ markupsafe==3.0.4
     #   mako
     #   werkzeug
 mcp==1.30.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 mdurl==0.1.2
     # via markdown-it-py
 mergedeep==1.3.4
@@ -191,15 +191,15 @@ multidict==7.2.1
     #   aiohttp
     #   yarl
 mypy==2.4.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 mypy-extensions==1.2.0
     # via
     #   librt
     #   mypy
 numpy==2.4.6 ; python_full_version < '3.12'
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 numpy==2.5.5 ; python_full_version >= '3.12'
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 opentelemetry-api==1.46.1
     # via fastapi
 packageurl-python==0.17.6
@@ -210,7 +210,7 @@ packaging==26.4
     #   pip-requirements-parser
     #   pytest
 patchright==1.64.4
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 pathspec==1.1.1
     # via mypy
 pip==26.3
@@ -220,7 +220,7 @@ pip==26.3
 pip-api==0.0.35
     # via pip-audit
 pip-audit==2.10.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 pip-requirements-parser==32.0.1
     # via pip-audit
 platformdirs==4.14.9
@@ -237,7 +237,7 @@ propcache==0.5.4
     #   aiohttp
     #   yarl
 psycopg==3.3.9
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
     # via psycopg
 py-cpuinfo2==10.1.1
@@ -250,7 +250,7 @@ pycparser==3.12 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.14.4
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   fastapi
     #   mcp
     #   pydantic-settings
@@ -259,7 +259,7 @@ pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   mcp
 pyee==13.0.1 ; python_full_version < '3.12'
     # via patchright
@@ -274,38 +274,38 @@ pyjwt==2.15.1
 pyparsing==3.3.3
     # via pip-requirements-parser
 pypdf==7.3.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 pyrate-limiter==4.6.0
     # via schemathesis
 pytest==9.2.0
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   pytest-asyncio
     #   pytest-benchmark
     #   pytest-cov
     #   schemathesis
 pytest-asyncio==1.5.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 pytest-benchmark==5.3.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 pytest-cov==7.1.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 python-dotenv==1.2.4
     # via
     #   mcp
     #   pydantic-settings
 python-multipart==0.0.34
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   asgi-csrf
     #   mcp
 pywebpush==2.5.0
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 pywin32==312 ; sys_platform == 'win32'
     # via mcp
 pyyaml==6.0.4
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   bandit
     #   datasette
     #   schemathesis
@@ -330,9 +330,9 @@ rpds-py==2026.9.1
     #   jsonschema
     #   referencing
 ruff==0.17.6
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 schemathesis==4.35.2
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 setuptools==84.2.1
     # via datasette
 shellingham==1.5.4
@@ -347,20 +347,20 @@ soupsieve==4.1.4 ; python_full_version >= '3.11.5'
     # via beautifulsoup4
 sqlalchemy==2.1.10
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   alembic
 sse-starlette==3.7.1
     # via mcp
 starlette==1.10.0
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   fastapi
     #   mcp
     #   sse-starlette
 stevedore==5.10.0
     # via bandit
 tenacity==9.2.1
-    # via lbc-mcp (pyproject.toml)
+    # via arpent (pyproject.toml)
 tomli==2.5.0
     # via
     #   pip-audit
@@ -407,7 +407,7 @@ urllib3==2.8.0
     # via requests
 uvicorn==0.56.0
     # via
-    #   lbc-mcp (pyproject.toml)
+    #   arpent (pyproject.toml)
     #   datasette
     #   mcp
 werkzeug==3.1.9

@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from mcp_scraper import store
-from mcp_scraper.schemas import Listing, Location, Money
+from arpent import store
+from arpent.schemas import Listing, Location, Money
 
 
 @pytest.fixture

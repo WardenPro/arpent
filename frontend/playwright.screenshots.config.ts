@@ -10,7 +10,7 @@ import { STATE } from './e2e/demo'
  * the script did, nothing left over by other specs.
  */
 const port = Number(process.env.SCREENSHOTS_PORT ?? 8011)
-const python = process.env.LBC_E2E_PYTHON ?? '../.venv/bin/python'
+const python = process.env.ARPENT_E2E_PYTHON ?? '../.venv/bin/python'
 
 export default defineConfig({
   ...base,

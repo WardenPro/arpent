@@ -9,7 +9,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from mcp_scraper import geo
+from arpent import geo
 
 
 @pytest.fixture(autouse=True)

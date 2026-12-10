@@ -73,7 +73,7 @@ jobs:
           pip install -e . --no-deps
       - name: Schemathesis, 20x the PR budget
         env:
-          LBC_FUZZ_EXAMPLES: "500"
+          ARPENT_FUZZ_EXAMPLES: "500"
         run: pytest tests/test_api_fuzz.py -q -p no:randomly
 
   benchmarks:
@@ -186,14 +186,14 @@ jobs:
     name: Compose stack, smoke, chaos
     runs-on: ubuntu-latest
     env:
-      LBC_IMAGE: lbc:nightly
-      LBC_DATA_DIR: ${{ github.workspace }}/smoke-data
-      LBC_CONFIG_DIR: ./smoke
+      ARPENT_IMAGE: arpent:nightly
+      ARPENT_DATA_DIR: ${{ github.workspace }}/smoke-data
+      ARPENT_CONFIG_DIR: ./smoke
       # Throwaway, per run: the stack refuses to start without one.
-      LBC_MCP_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      ARPENT_MCP_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
       # Not 80/443: the hosted runners sometimes have 443 taken already.
-      LBC_HTTP_PORT: "8080"
-      LBC_HTTPS_PORT: "8443"
+      ARPENT_HTTP_PORT: "8080"
+      ARPENT_HTTPS_PORT: "8443"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -202,13 +202,13 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - name: Build the image
-        run: docker build -f deploy/Dockerfile -t "$LBC_IMAGE" .
+        run: docker build -f deploy/Dockerfile -t "$ARPENT_IMAGE" .
       - name: Seed the data volume
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-          python -c "from pathlib import Path; from e2e import demo_world; demo_world.build(Path('$LBC_DATA_DIR'))"
-          sudo chown -R 10001 "$LBC_DATA_DIR"
+          python -c "from pathlib import Path; from e2e import demo_world; demo_world.build(Path('$ARPENT_DATA_DIR'))"
+          sudo chown -R 10001 "$ARPENT_DATA_DIR"
       - name: Start the stack
         run: docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
       - name: Smoke
@@ -219,15 +219,15 @@ jobs:
       # empty data folder, start the stack on it and smoke-test it again.
       - name: Backup, restore into a fresh volume, smoke
         run: |
-          docker compose -f deploy/compose.yml exec -T api python -m mcp_scraper.backup /data/backups
+          docker compose -f deploy/compose.yml exec -T api python -m arpent.backup /data/backups
           docker compose -f deploy/compose.yml down
           FRESH="$RUNNER_TEMP/restored"
           mkdir -p "$FRESH" && sudo chown 10001 "$FRESH"
-          docker run --rm -v "$LBC_DATA_DIR/backups:/backups:ro" -v "$FRESH:/data" "$LBC_IMAGE" \
-            python -m mcp_scraper.backup restore /backups
-          sudo cp "$LBC_DATA_DIR/dvf.duckdb" "$FRESH/"   # re-downloadable, not backed up
-          LBC_DATA_DIR="$FRESH" docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
-          LBC_DATA_DIR="$FRESH" deploy/smoke.sh https://localhost:8443
+          docker run --rm -v "$ARPENT_DATA_DIR/backups:/backups:ro" -v "$FRESH:/data" "$ARPENT_IMAGE" \
+            python -m arpent.backup restore /backups
+          sudo cp "$ARPENT_DATA_DIR/dvf.duckdb" "$FRESH/"   # re-downloadable, not backed up
+          ARPENT_DATA_DIR="$FRESH" docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
+          ARPENT_DATA_DIR="$FRESH" deploy/smoke.sh https://localhost:8443
       - name: Logs
         if: failure()
         run: docker compose -f deploy/compose.yml logs --no-color

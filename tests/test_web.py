@@ -19,8 +19,8 @@ import duckdb
 import pytest
 from starlette.testclient import TestClient
 
-from mcp_scraper import duck, market, opendata, store
-from mcp_scraper.web import app as web_app, data
+from arpent import duck, market, opendata, store
+from arpent.web import app as web_app, data
 
 from .conftest import require_h3
 
@@ -759,7 +759,7 @@ def test_a_dvf_cell_dossier_carries_the_rent_side(client):
 
 
 def test_commune_yield_ships_its_ingredients_and_its_caveats(client):
-    from mcp_scraper import yields
+    from arpent import yields
 
     y = yields.commune_yield(city="nancy")          # accents and case folded
     assert y["commune"] == "Nancy" and y["insee"] == "54395"
@@ -772,7 +772,7 @@ def test_commune_yield_ships_its_ingredients_and_its_caveats(client):
 
 
 def test_commune_yield_needs_a_commune(client):
-    from mcp_scraper import yields
+    from arpent import yields
 
     with pytest.raises(ValueError):
         yields.commune_yield()
@@ -780,7 +780,7 @@ def test_commune_yield_needs_a_commune(client):
 
 @pytest.mark.asyncio
 async def test_the_mcp_tool_answers_with_the_same_number(client):
-    from mcp_scraper import server, yields
+    from arpent import server, yields
 
     tool = await server.rental_yield(city="Nancy")
     assert tool["gross_yield_pct"] == yields.commune_yield(city="Nancy")["gross_yield_pct"]

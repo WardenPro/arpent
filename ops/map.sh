@@ -24,4 +24,4 @@ if [ ! -f "$DVF" ]; then
 fi
 
 cd "$ROOT"
-exec .venv/bin/python -m mcp_scraper.web --host "$HOST" --port "$PORT"
+exec .venv/bin/python -m arpent.web --host "$HOST" --port "$PORT"

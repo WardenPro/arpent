@@ -1,15 +1,15 @@
 # Le site web
 
-Le site (`lbc-api`) : explorateur d'annonces, carte, assistant IA branché sur
+Le site (`arpent-api`) : explorateur d'annonces, carte, assistant IA branché sur
 le serveur MCP, agents, documents, alertes et administration. Pour le
 déployer, voir [l'exploitation](EXPLOITATION.md#déployer-le-site--deploy).
 
 ---
 
-## Site web — `lbc-api` → http://127.0.0.1:8003
+## Site web — `arpent-api` → http://127.0.0.1:8003
 
 Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
-`lbc-api` (FastAPI) sert :
+`arpent-api` (FastAPI) sert :
 
 - la coque React (`frontend/`) avec, sur `/annonces`, **l'explorateur
   d'annonces** : barre de recherche en texte libre (« appartement vue mer à
@@ -28,8 +28,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   `GET /api/v1/listings/parse?text=` (texte libre → filtres et puces, par
   règles, sans LLM) ;
 - `GET /api/v1/img?u=` : un proxy de photos limité aux CDN des sites
-  d'annonces, avec cache disque (`LBC_IMAGE_CACHE`, hôtes en plus :
-  `LBC_IMAGE_HOSTS`) ;
+  d'annonces, avec cache disque (`ARPENT_IMAGE_CACHE`, hôtes en plus :
+  `ARPENT_IMAGE_HOSTS`) ;
 - **l'assistant** sur `/chat` (`/api/v1/chats`, réponses en flux SSE) :
   appels d'outils dépliables, carte « Annonces à … » et vue scindée
   « Ouvrir à droite ». Un modèle au
@@ -54,11 +54,11 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   offre de prêt, relevés…) est lu par l'assistant dans toutes vos
   conversations, rangé par catégorie (devinée à l'envoi, modifiable) avec
   votre note. Stockés hors du site, un dossier par personne
-  (`LBC_DOCUMENTS_DIR`) ;
+  (`ARPENT_DOCUMENTS_DIR`) ;
 - **les notifications** sur `/notifications` (`/api/v1/notifications`) :
   nouvelles annonces et baisses de prix des recherches sauvegardées qui ont
-  une alerte, avec un badge dans la barre latérale et, si `LBC_SMTP_HOST` est
-  défini, un récapitulatif par e-mail. Elles sont produites par `lbc-worker`.
+  une alerte, avec un badge dans la barre latérale et, si `ARPENT_SMTP_HOST` est
+  défini, un récapitulatif par e-mail. Elles sont produites par `arpent-worker`.
   Une alerte simple relit les annonces déjà indexées et ne scrape jamais. Une
   recherche avec la **veille IA** (case à l'enregistrement ou sur la page
   Notifications, avec nouveautés / baisses et une fréquence de 1 h à 24 h) est
@@ -67,7 +67,7 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   nouveautés et baisses sont classées (décote DVF, rendement brut de la
   commune, risques Géorisques) et le modèle n'en notifie que les 3 meilleures,
   avec une phrase sur le pourquoi (`worker/watch.py`). Avec
-  `LBC_VAPID_PRIVATE_KEY` (générée par `python -m mcp_scraper.worker.push
+  `ARPENT_VAPID_PRIVATE_KEY` (générée par `python -m arpent.worker.push
   --keys`, donnée à l'API et au worker), « Notifications sur cet appareil »
   les envoie aussi en **push** au navigateur, même site fermé ; sur iPhone, le
   site doit d'abord être ajouté à l'écran d'accueil (`worker/push.py`,
@@ -75,7 +75,7 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
   les conversations, nouveautés, recherches et agents sont à portée ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
-  (coût estimé et tokens, `LBC_QUOTA_USD` / `LBC_QUOTA_TOKENS`), montré par
+  (coût estimé et tokens, `ARPENT_QUOTA_USD` / `ARPENT_QUOTA_TOKENS`), montré par
   la jauge « Votre mois » ;
 - **l'administration** sur `/admin` (admins seulement) : comptes, quotas,
   invitations, état des fournisseurs, du MCP et des bases, et les
@@ -84,22 +84,22 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
 - la carte historique sur `/legacy`, avec ses routes `/api/*` inchangées.
 
 ```bash
-cd frontend && npm ci && npm run build && cd ..   # compile la SPA dans mcp_scraper/api/static
-.venv/bin/lbc-api create-admin --email moi@exemple.fr   # premier compte (mot de passe demandé)
-.venv/bin/lbc-api invite --email ami@exemple.fr  # lien d'invitation à usage unique
-.venv/bin/lbc-api reset-link --email moi@exemple.fr  # mot de passe perdu : lien valable 24 h
-.venv/bin/lbc-api
-.venv/bin/lbc-worker      # alertes, toutes les LBC_WORKER_INTERVAL s (--once : une passe)
+cd frontend && npm ci && npm run build && cd ..   # compile la SPA dans arpent/api/static
+.venv/bin/arpent-api create-admin --email moi@exemple.fr   # premier compte (mot de passe demandé)
+.venv/bin/arpent-api invite --email ami@exemple.fr  # lien d'invitation à usage unique
+.venv/bin/arpent-api reset-link --email moi@exemple.fr  # mot de passe perdu : lien valable 24 h
+.venv/bin/arpent-api
+.venv/bin/arpent-worker      # alertes, toutes les ARPENT_WORKER_INTERVAL s (--once : une passe)
 ```
 
-Pour l'assistant, lancez aussi le MCP en HTTP (`lbc-mcp --http`, écouté sur
-`LBC_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
-`~/.lbc-cache/providers.yaml` (ou `LBC_PROVIDERS`).
+Pour l'assistant, lancez aussi le MCP en HTTP (`arpent-mcp --http`, écouté sur
+`ARPENT_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
+`~/.arpent/providers.yaml` (ou `ARPENT_PROVIDERS`).
 
 Les comptes vivent dans une base séparée de `listings.db` :
-`LBC_APP_DB_URL` (SQLite `~/.lbc-cache/app.db` par défaut, Postgres avec
+`ARPENT_APP_DB_URL` (SQLite `~/.arpent/app.db` par défaut, Postgres avec
 l'extra `postgres`), migrée automatiquement au démarrage. Le cookie de session
-est `Secure` : en http local, `LBC_COOKIE_SECURE=0`. `LBC_PUBLIC_URL` fixe la
+est `Secure` : en http local, `ARPENT_COOKIE_SECURE=0`. `ARPENT_PUBLIC_URL` fixe la
 base des liens d'invitation et de réinitialisation.
 
 Sur « Mon compte » (`/compte`), chacun change son mot de passe (l'actuel est
@@ -107,7 +107,7 @@ demandé, les autres sessions sont fermées) et voit ou ferme ses sessions ; une
 session inutilisée 7 jours se ferme d'elle-même. Pour un mot de passe oublié,
 l'admin crée depuis `/admin` un lien à usage unique, valable 24 h, à transmettre
 à la main (pas de SMTP nécessaire) ; l'admin qui a perdu le sien utilise
-`lbc-api reset-link` sur le serveur. Le site tourne avec un seul worker
+`arpent-api reset-link` sur le serveur. Le site tourne avec un seul worker
 uvicorn : `WEB_CONCURRENCY` > 1 est refusé au démarrage (les limites de débit
 vivent dans la mémoire du processus).
 
@@ -118,9 +118,9 @@ zone, l'ID client et les zones résidentielle et datacenter avec leurs mots de
 passe, et le plafond de dépense journalier. Ils servent au serveur MCP, à
 l'indexation et à la recherche en direct de l'assistant, sans redémarrage.
 
-- Il faut une clé maître dans `.env` : `LBC_SECRET_KEY` (32 caractères au
+- Il faut une clé maître dans `.env` : `ARPENT_SECRET_KEY` (32 caractères au
   moins, `openssl rand -hex 32`). Les valeurs sont chiffrées avec elle dans
-  `LBC_SECRETS_FILE` (par défaut `brightdata.secret` à côté de
+  `ARPENT_SECRETS_FILE` (par défaut `brightdata.secret` à côté de
   `listings.db`). Changer la clé rend le fichier illisible : on les ressaisit.
 - Une valeur saisie n'est jamais réaffichée : le panneau dit « configuré ·
   …4f2a » (les 4 derniers caractères d'un secret ; une zone, l'ID client et
@@ -139,7 +139,7 @@ l'indexation et à la recherche en direct de l'assistant, sans redémarrage.
 
 Pour voir le site sans base locale, `.venv/bin/python e2e/server.py --port 8010`
 le sert sur un petit jeu de données de démonstration (celui des tests E2E),
-avec le compte `demo@lbc.test` / `demo password 2026`.
+avec le compte `demo@arpent.test` / `demo password 2026`.
 
 ### Environnement de développement (devcontainer, Coder)
 
@@ -155,12 +155,12 @@ Code (Dev Containers), Coder et GitHub Codespaces :
   - les extensions DuckDB de la carte ;
   - `npm ci` et la compilation du site ;
   - Chromium pour Playwright.
-- **Données** : `~/.lbc-cache` (bases, documents, `providers.yaml`, coffre
-  BrightData) et `~/lbc/.cache/dvf` sont des liens vers `.cache/` du dossier
+- **Données** : `~/.arpent` (bases, documents, `providers.yaml`, coffre
+  BrightData) et `~/arpent/.cache/dvf` sont des liens vers `.cache/` du dossier
   de travail, ignoré par git. Elles survivent donc à une reconstruction du
   conteneur, mais pas à la suppression de l'espace.
 - **Données persistantes** : si un dossier est monté sur `/data`
-  (`LBC_PERSIST_DIR`, fixé par `devcontainer.json`), `post-create.sh` y place
+  (`ARPENT_PERSIST_DIR`, fixé par `devcontainer.json`), `post-create.sh` y place
   `.env`, `.cache/lbc-cache` et `.cache/dvf`, et ne laisse que des liens dans
   l'espace. Ce que l'espace contenait est déplacé la première fois ; ce que le
   dossier contient déjà l'emporte (l'ancien contenu est mis de côté en
@@ -175,9 +175,9 @@ Code (Dev Containers), Coder et GitHub Codespaces :
   ```
 
   Dans `/data/.env`, faites pointer les chemins vers ce dossier :
-  `LBC_CACHE_DB=/data/lbc-cache/listings.db`, `DVF_DB_PATH=/data/dvf/dvf.duckdb`
-  et `LBC_PROVIDERS=/data/providers.yaml`.
-- **Ports** proposés : 8010 (démo), 8003 (`lbc-api`), 8000 (MCP en HTTP),
+  `ARPENT_CACHE_DB=/data/lbc-cache/listings.db`, `DVF_DB_PATH=/data/dvf/dvf.duckdb`
+  et `ARPENT_PROVIDERS=/data/providers.yaml`.
+- **Ports** proposés : 8010 (démo), 8003 (`arpent-api`), 8000 (MCP en HTTP),
   5173 (Vite), 8002 (carte historique).
 
 Sur **Coder** (par exemple sur un serveur Unraid), depuis un poste où la CLI
@@ -194,30 +194,30 @@ Sur **Coder** (par exemple sur un serveur Unraid), depuis un poste où la CLI
    lecture seule sur ce dépôt, puis repoussez le modèle. Le jeton ne va jamais
    dans le dépôt.
 3. **Espace** : `coder create lbc --template lbc`, avec comme dépôt
-   `https://github.com/WardenPro/lbc-mcp`. La première création prend
+   `https://github.com/WardenPro/arpent`. La première création prend
    quelques minutes (image, dépendances Python et npm, Chromium) ; le serveur
    a besoin d'un accès sortant vers les dépôts Debian, PyPI, npm et le CDN de
    Playwright. `coder list` montre où elle en est.
-4. **Héberger** : `coder ssh lbc -- lbc-serve demo`. La démo reste en ligne
+4. **Héberger** : `coder ssh lbc -- arpent-serve demo`. La démo reste en ligne
    après la déconnexion.
 5. **Y accéder** depuis le poste : `coder port-forward lbc --tcp 8010:8010`,
-   puis http://localhost:8010 (`demo@lbc.test` / `demo password 2026`).
+   puis http://localhost:8010 (`demo@arpent.test` / `demo password 2026`).
 6. **VS Code** (facultatif) : `coder config-ssh`, puis Remote-SSH vers
    `coder.lbc`.
 
-`lbc-serve` (`.devcontainer/serve.sh`, installé par `post-create.sh`) lance
+`arpent-serve` (`.devcontainer/serve.sh`, installé par `post-create.sh`) lance
 les serveurs dans une session à part, journaux dans `.cache/logs/` :
 
 | Commande | Effet |
 |---|---|
-| `lbc-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement |
-| `lbc-serve site` | le site réel : `lbc-mcp --http` sur 8000 et `lbc-api` sur 8003 |
-| `lbc-serve status` / `logs` / `stop` | ce qui tourne, les dernières lignes des journaux, tout arrêter |
+| `arpent-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement |
+| `arpent-serve site` | le site réel : `arpent-mcp --http` sur 8000 et `arpent-api` sur 8003 |
+| `arpent-serve status` / `logs` / `stop` | ce qui tourne, les dernières lignes des journaux, tout arrêter |
 
 Pour le site réel, mettez un `.env` à la racine du dossier de travail
-(modèle : `.env.example`) : `lbc-serve site` le lit (une variable déjà définie
+(modèle : `.env.example`) : `arpent-serve site` le lit (une variable déjà définie
 l'emporte), et le serveur MCP aussi. Créez le premier compte avec
-`.venv/bin/lbc-api create-admin --email …`, puis
+`.venv/bin/arpent-api create-admin --email …`, puis
 `coder port-forward lbc --tcp 8003:8003`. Les données restent dans `.cache/`
 du dossier de travail. Tout écoute sur 127.0.0.1 : le transfert de port de
 Coder passe par l'agent de l'espace.
@@ -233,7 +233,7 @@ elle demande Docker, qu'un espace Coder n'a pas par défaut.
 
 La CI construit ce devcontainer à chaque PR (job « Devcontainer ») avec la
 CLI officielle. Elle y lance quelques tests Python, front et un test
-Playwright, puis `lbc-serve demo` depuis le dossier personnel : un script
+Playwright, puis `arpent-serve demo` depuis le dossier personnel : un script
 cassé se voit là, avant d'arriver sur le serveur.
 
 Les tests et la CI sont décrits dans [docs/TESTING.md](TESTING.md), et le

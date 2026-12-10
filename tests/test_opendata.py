@@ -6,7 +6,7 @@ query". Verified against the live endpoint when written.
 """
 from __future__ import annotations
 
-from mcp_scraper.opendata import _ods_commune_where
+from arpent.opendata import _ods_commune_where
 
 
 def test_matching_is_case_insensitive_and_keeps_compound_names():

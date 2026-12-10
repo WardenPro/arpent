@@ -1,14 +1,14 @@
-# lbc
+# Arpent
 
 **Trouver les biens vendus sous le prix du marché, avec un assistant IA
 branché sur les données publiques.**
 
-[![CI](https://github.com/WardenPro/lbc-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/WardenPro/lbc-mcp/actions/workflows/ci.yml)
+[![CI](https://github.com/WardenPro/arpent/actions/workflows/ci.yml/badge.svg)](https://github.com/WardenPro/arpent/actions/workflows/ci.yml)
 ![Python 3.11 – 3.13](https://img.shields.io/badge/python-3.11%20%E2%80%93%203.13-3776ab)
 ![React + TypeScript](https://img.shields.io/badge/front-React%20%2B%20TypeScript-149eca)
 ![MCP](https://img.shields.io/badge/protocole-MCP-f0612d)
 
-lbc rassemble les annonces immobilières et automobiles, les compare aux
+Arpent rassemble les annonces immobilières et automobiles, les compare aux
 ventes réelles (DVF) et aux données publiques (DPE, Géorisques, loyers), et
 les met à portée d'une question en français. Un site complet pour quelques
 proches, et un serveur [MCP](https://modelcontextprotocol.io) utilisable
@@ -18,7 +18,7 @@ directement depuis Claude Desktop ou Claude Code.
 
 ---
 
-## Ce que fait lbc
+## Ce que fait Arpent
 
 ### Un assistant qui cherche pour vous
 Posez la question comme à un agent immobilier : « un T3 avec balcon à Nancy
@@ -85,10 +85,10 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python e2e/server.py --port 8010
 ```
 
-Puis http://127.0.0.1:8010, avec `demo@lbc.test` / `demo password 2026`.
+Puis http://127.0.0.1:8010, avec `demo@arpent.test` / `demo password 2026`.
 
 Ou dans un **devcontainer** (VS Code, Coder, Codespaces) : tout s'installe
-à la création, et `lbc-serve demo` garde la démo en ligne pour un transfert
+à la création, et `arpent-serve demo` garde la démo en ligne pour un transfert
 de port, voir [l'environnement de développement](docs/SITE.md#environnement-de-développement-devcontainer-coder).
 
 ### Déployer
@@ -113,13 +113,13 @@ décrite dans [le guide du serveur MCP](docs/MCP.md#configuration-mcp).
 navigateur (React)
    │  HTTPS, cookie de session, flux SSE pour le chat
    ▼
-Caddy ──► lbc-api (FastAPI) ──────────── app.db (comptes, chats, quotas)
+Caddy ──► arpent-api (FastAPI) ──────────── app.db (comptes, chats, quotas)
              │    │
              │    └── fournisseurs LLM (auto-hébergés ou par clé API)
              ▼
-          lbc-mcp (serveur MCP, HTTP + jeton) ── listings.db, DVF (DuckDB)
+          arpent-mcp (serveur MCP, HTTP + jeton) ── listings.db, DVF (DuckDB)
                                               └─ données publiques, BrightData
-lbc-worker (alertes, sauvegardes) ── listings.db → app.db
+arpent-worker (alertes, sauvegardes) ── listings.db → app.db
 ```
 
 - **Le site passe par le MCP**, exactement comme Claude Desktop : un seul
@@ -161,7 +161,7 @@ au test qui la vérifie ; la grille des tests est dans
 
 | Document | Contenu |
 |---|---|
-| [Le site web](docs/SITE.md) | pages, comptes, fournisseurs d'IA, commandes `lbc-api` |
+| [Le site web](docs/SITE.md) | pages, comptes, fournisseurs d'IA, commandes `arpent-api` |
 | [Le serveur MCP](docs/MCP.md) | outils, sources de données, installation, variables d'environnement, base DVF |
 | [Exploitation](docs/EXPLOITATION.md) | déploiement, sauvegardes, indexation, rafraîchissement des prix |
 | [Architecture](docs/ARCHITECTURE.md) | flux de données, frontières entre processus |
@@ -174,7 +174,7 @@ au test qui la vérifie ; la grille des tests est dans
 
 ## À savoir
 
-lbc est un outil personnel. Le scraping doit respecter les conditions
+Arpent est un outil personnel. Le scraping doit respecter les conditions
 d'utilisation des sites consultés, et les backends payants (BrightData) ont un
 coût : un plafond journalier les coupe une fois atteint. Les chiffres de marché
 sont des estimations tirées des ventes publiées et ne remplacent pas une

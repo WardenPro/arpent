@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.aggregate import stats, with_gap_from_median
-from mcp_scraper.schemas import Listing, Money
+from arpent.aggregate import stats, with_gap_from_median
+from arpent.schemas import Listing, Money
 
 
 def make(price: float, surface: float | None = None) -> Listing:

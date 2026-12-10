@@ -11,8 +11,8 @@ import asyncio
 
 import pytest
 
-from mcp_scraper.indexer import area as sw
-from mcp_scraper.schemas import Listing, Location, Money, SearchResult
+from arpent.indexer import area as sw
+from arpent.schemas import Listing, Location, Money, SearchResult
 
 
 def _listing(i: int) -> Listing:

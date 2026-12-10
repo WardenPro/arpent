@@ -74,11 +74,11 @@ test('README screenshots', async ({ page, browser }) => {
   await shoot(page, 'agents')
 
   // The light theme, on the explorer.
-  await page.evaluate(() => localStorage.setItem('lbc.theme', 'light'))
+  await page.evaluate(() => localStorage.setItem('arpent.theme', 'light'))
   await page.goto('/annonces?sort=discount')
   await expect(page.getByRole('article')).toHaveCount(20)
   await shoot(page, 'light')
-  await page.evaluate(() => localStorage.setItem('lbc.theme', 'dark'))
+  await page.evaluate(() => localStorage.setItem('arpent.theme', 'dark'))
 
   // The same conversation on a phone.
   const phone = await browser.newContext({

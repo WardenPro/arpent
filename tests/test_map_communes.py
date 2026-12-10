@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_scraper.api import main
-from mcp_scraper.tools import map_communes
-from mcp_scraper.web import data
+from arpent.api import main
+from arpent.tools import map_communes
+from arpent.web import data
 
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
 from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export

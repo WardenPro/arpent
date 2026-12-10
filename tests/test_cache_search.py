@@ -15,8 +15,8 @@ import pytest
 from hypothesis import given, settings, strategies as st
 from pydantic import ValidationError
 
-from mcp_scraper.tools import cache_search, keywords
-from mcp_scraper.tools.cache_search import CacheQuery
+from arpent.tools import cache_search, keywords
+from arpent.tools.cache_search import CacheQuery
 
 from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
 
@@ -83,7 +83,7 @@ def ids(result):
 def test_keyword_pattern_reads_like_a_person(text, hit):
     import re
 
-    from mcp_scraper.text import fold
+    from arpent.text import fold
     pat = keywords.pattern(keywords.terms("vue mer")[0])
     assert bool(re.search(pat, fold(text))) is hit
 
@@ -224,20 +224,20 @@ def test_parse_images_is_defensive(raw, expected):
 # --------------------------------------------------------------- MCP tool
 
 async def test_mcp_tool_wraps_the_same_search(explorer):
-    from mcp_scraper import server
+    from arpent import server
     out = await server.search_cache(q="vue mer", sort="relevance")
     assert out["total"] == 2
     assert out["listings"][0]["id"] == "pro-flat"
 
 
 async def test_mcp_tool_reports_bad_filters_instead_of_raising(explorer):
-    from mcp_scraper import server
+    from arpent import server
     assert "invalid filters" in (await server.search_cache(kind="boat"))["error"]
     assert "go together" in (await server.search_cache(near_lat=48.0))["error"]
 
 
 async def test_mcp_tool_near_circle(explorer):
-    from mcp_scraper import server
+    from arpent import server
     out = await server.search_cache(near_lat=LAT, near_lng=LNG, radius_km=5, page_size=100)
     assert "far-away" not in {l["id"] for l in out["listings"]}
 
@@ -251,6 +251,6 @@ def test_any_real_coordinate_is_accepted(lat, lng):
 
 
 def test_playbook_routes_to_the_free_search_first():
-    from mcp_scraper import playbook
+    from arpent import playbook
     text = playbook.INSTRUCTIONS
     assert text.index("search_cache") < text.index("`search` (payant)")

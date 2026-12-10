@@ -28,7 +28,7 @@ que ces chiffres **ne peuvent pas** trancher. **Coût : zéro** sauf
 Le routage vit dans `playbook.py` et est servi trois fois : dans
 `FastMCP(instructions=…)` — le seul texte qu'un client met devant le modèle
 *avant* qu'il choisisse un outil —, via l'outil `guide(intent)` et via la
-ressource `lbc://guide`. Une fiche par intention (`terrain`, `logement`,
+ressource `arpent://guide`. Une fiche par intention (`terrain`, `logement`,
 `location`, `voiture`, `zone`) : les outils à enchaîner, l'argument facile à
 rater, et les conclusions que la donnée ne permet pas.
 
@@ -43,7 +43,7 @@ rater, et les conclusions que la donnée ne permet pas.
   suivante sur la même zone, ou une zone qu'elle contient (le département
   contient ses codes postaux, un cercle les cercles intérieurs), avec des
   filtres au moins aussi étroits, est servie depuis la base tant que ce
-  balayage a moins de `LBC_SEARCH_MAX_AGE_DAYS` jours (5) : `source: "cache"`,
+  balayage a moins de `ARPENT_SEARCH_MAX_AGE_DAYS` jours (5) : `source: "cache"`,
   âge et zone dans `freshness`. Un balayage partiel (arrêté à `limit`) ne
   sert que les pages qu'il peut remplir. Les balayages de département de
   l'indexeur comptent aussi.
@@ -141,8 +141,8 @@ Le [guide d'architecture](ARCHITECTURE.md) décrit les flux de données,
 les frontières entre processus et le chemin conseillé vers des conteneurs.
 
 ```
-lbc/
-├── mcp_scraper/
+arpent/
+├── arpent/
 │   ├── server.py          # Outils MCP (FastMCP) — point d'entrée principal
 │   ├── playbook.py        # Routage pour l'IA: instructions serveur + fiches
 │   ├── dossier.py         # Fan-out parallèle: tout sur un lieu en un appel
@@ -259,8 +259,8 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 ### Setup
 
 ```bash
-git clone https://github.com/WardenPro/lbc-mcp.git
-cd lbc-mcp
+git clone https://github.com/WardenPro/arpent.git
+cd arpent
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/patchright install chromium
@@ -273,7 +273,7 @@ démarrage du serveur) ou exporter dans l'environnement.
 Un modèle sans identifiants se trouve dans [`.env.example`](../.env.example).
 Les identifiants BrightData (jeton, zones, mots de passe, ID client, plafond)
 peuvent aussi être saisis sur la page d'administration du site : ils sont
-chiffrés avec `LBC_SECRET_KEY` et relus par le serveur sans redémarrage. Une
+chiffrés avec `ARPENT_SECRET_KEY` et relus par le serveur sans redémarrage. Une
 valeur définie ici reste prioritaire (voir [SITE.md](SITE.md#brightdata-depuis-le-site)).
 
 ```bash
@@ -298,23 +298,23 @@ BRD_DATACENTER_PASSWORD=xxxxx
 # Dérogation explicite, déconseillée en production :
 # BRD_PROXY_INSECURE=1
 # Hôtes publics supplémentaires autorisés pour proxy_fetch, séparés par virgule.
-# LBC_PROXY_FETCH_ALLOWED_HOSTS=api.example.com
+# ARPENT_PROXY_FETCH_ALLOWED_HOSTS=api.example.com
 
 # Navigateur local — backend "browser"
 DISPLAY=:99
 HEADLESS=false
 
 # DVF local DuckDB — optionnel, fallback sur OpenDataSoft si absent
-DVF_DB_PATH=~/lbc/.cache/dvf/dvf.duckdb
+DVF_DB_PATH=~/arpent/.cache/dvf/dvf.duckdb
 
-# Cache annonces SQLite (défaut : ~/.lbc-cache/listings.db)
-LBC_CACHE_DB=~/.lbc-cache/listings.db
+# Cache annonces SQLite (défaut : ~/.arpent/listings.db)
+ARPENT_CACHE_DB=~/.arpent/listings.db
 
 # Optionnel — miroir local des extensions DuckDB (`h3`, `sqlite`). La carte et
 # le builder H3 tentent `LOAD` d'abord, puis ce dépôt, puis le dépôt amont.
 # Utile sur une machine sans accès à extensions.duckdb.org : disposition
 # attendue `<repo>/v<version>/<plateforme>/<nom>.duckdb_extension`.
-LBC_DUCKDB_EXTENSION_REPO=/opt/duckdb-extensions
+ARPENT_DUCKDB_EXTENSION_REPO=/opt/duckdb-extensions
 
 # Optionnel — épingler l'id du dataset DPE ADEME. Par défaut il est
 # auto-redécouvert par titre si ADEME le déplace (ce qui est déjà arrivé).
@@ -325,11 +325,11 @@ DPE_DATASET_ID=meg-83tjwtg8dyz4vv7h1dqe
 OVERPASS_URL=https://overpass-api.de/api/interpreter
 
 # Optionnel — serveur API Carto de l'IGN (cadastre et urbanisme, outil `parcel`).
-LBC_APICARTO_BASE=https://apicarto.ign.fr/api
+ARPENT_APICARTO_BASE=https://apicarto.ign.fr/api
 
 # Cache de réponses, 2 niveaux.
 #   mémoire : rapide, meurt avec le process
-#   disque  : table `kv_cache` dans LBC_CACHE_DB, survit aux redémarrages du
+#   disque  : table `kv_cache` dans ARPENT_CACHE_DB, survit aux redémarrages du
 #             serveur MCP — c'est ce qui évite de repayer BrightData pour une
 #             recherche déjà faite. Mettre CACHE_DISK_TTL_SECONDS=0 le désactive.
 CACHE_TTL_SECONDS=600
@@ -338,10 +338,10 @@ CACHE_DISK_TTL_SECONDS=3600
 # Fraîcheur d'une zone : `search` sert depuis la base une zone déjà lue il y a
 # moins de N jours (filtres au moins aussi étroits), sans requête payante.
 # 0 = toujours en direct. Par appel : `max_age_days`, ou `refresh=true`.
-LBC_SEARCH_MAX_AGE_DAYS=5
+ARPENT_SEARCH_MAX_AGE_DAYS=5
 # Attente maximale d'une recherche sur une zone qu'une autre recherche est en
 # train de lire (s), avant de chercher quand même.
-LBC_SEARCH_WAIT_SECONDS=150
+ARPENT_SEARCH_WAIT_SECONDS=150
 
 # Coupe-circuit de dépense BrightData, plafond par JOUR (UTC). Une fois
 # l'estimation atteinte, les backends payants refusent de partir et lèvent
@@ -371,7 +371,7 @@ docker compose run --rm dvf-builder
 Ou directement, sans Docker :
 
 ```bash
-DVF_DB_PATH=~/lbc/.cache/dvf/dvf.duckdb .venv/bin/python docker/dvf/build_dvf.py
+DVF_DB_PATH=~/arpent/.cache/dvf/dvf.duckdb .venv/bin/python docker/dvf/build_dvf.py
 ```
 
 Par défaut (`DVF_YEARS=auto`) le builder sonde data.gouv.fr et ingère **toutes
@@ -418,10 +418,10 @@ Créer ou compléter `.mcp.json` à la racine du projet :
 ```json
 {
   "mcpServers": {
-    "lbc-scraper": {
+    "arpent": {
       "type": "stdio",
-      "command": "/chemin/vers/lbc/.venv/bin/python",
-      "args": ["-m", "mcp_scraper.server"],
+      "command": "/chemin/vers/arpent/.venv/bin/python",
+      "args": ["-m", "arpent.server"],
       "env": {
         "DISPLAY": ":99"
       }
@@ -444,7 +444,7 @@ Même config dans :
 ```bash
 ./run_mcp.sh
 # ou
-.venv/bin/python -m mcp_scraper.server
+.venv/bin/python -m arpent.server
 ```
 
 ---
@@ -465,7 +465,7 @@ Même config dans :
 ## Ajouter un nouvel adaptateur de site
 
 ```python
-# mcp_scraper/adapters/monsite.py
+# arpent/adapters/monsite.py
 from .base import ScrapeAdapter, registry
 
 class MonSiteAdapter(ScrapeAdapter):
@@ -496,7 +496,7 @@ Suite entièrement offline (aucun réseau, aucun navigateur) :
 ```
 
 Les tests écrivent dans une base temporaire (`tests/conftest.py` force
-`LBC_CACHE_DB`) — le cache local n'est jamais touché.
+`ARPENT_CACHE_DB`) — le cache local n'est jamais touché.
 
 Une nuance : les tests de la carte construisent une vraie base DuckDB, donc ils
 ont besoin des extensions `h3` (community) et `sqlite`, téléchargées au premier
@@ -529,6 +529,6 @@ Vérifications manuelles (réseau requis) :
 
 ## Notes
 
-- Le profil browser est persistant (`~/.cache/mcp-scraper/profile`) — les cookies survivent aux redémarrages
+- Le profil browser est persistant (`~/.cache/arpent/profile`) — les cookies survivent aux redémarrages
 - Les parsers sont défensifs : champ manquant → `None`, jamais une exception
 - DataDome/Cloudflare peuvent nécessiter un solve manuel en mode headed lors de la première utilisation

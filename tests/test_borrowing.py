@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from mcp_scraper.tools.borrowing import (
+from arpent.tools.borrowing import (
     Borrower,
     LoanTerms,
     annuity_factor,
@@ -85,7 +85,7 @@ def test_bad_terms(kwargs):
 
 def test_rates_table_and_override(monkeypatch):
     assert default_rate(20) == 3.3 and default_rate(22) == 3.45 and default_rate(30) == 3.45
-    monkeypatch.setenv("LBC_RATES", "20:2.9, oops, 25:x")
+    monkeypatch.setenv("ARPENT_RATES", "20:2.9, oops, 25:x")
     assert default_rate(20) == 2.9 and default_rate(25) == 3.45
     assert annuity_factor(0, 120) == pytest.approx(1 / 120)
 
@@ -122,7 +122,7 @@ def test_down_payment_only_adds(income, apport):
 
 
 async def test_mcp_tools_wrap_the_calculation_and_refuse_bad_input():
-    from mcp_scraper import server
+    from arpent import server
 
     out = await server.borrowing_capacity(3800, income_basis="gross", rate_pct=3.4)
     assert out["price_max"] > 0 and out["rate_pct"] == 3.4
@@ -133,7 +133,7 @@ async def test_mcp_tools_wrap_the_calculation_and_refuse_bad_input():
 
 
 def test_the_budget_playbook_is_reachable():
-    from mcp_scraper import playbook
+    from arpent import playbook
 
     assert playbook.guide("quel budget pour emprunter ?")["intent"] == "budget"
     assert "borrowing_capacity" in playbook.guide("budget")["playbook"]
@@ -262,7 +262,7 @@ def test_terms_accept_their_bounds(kwargs):
 
 
 def test_a_typo_in_the_rates_skips_that_pair_only(monkeypatch):
-    monkeypatch.setenv("LBC_RATES", "oops, 25:2.8")
+    monkeypatch.setenv("ARPENT_RATES", "oops, 25:2.8")
     assert default_rate(25) == 2.8
 
 

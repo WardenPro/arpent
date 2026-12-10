@@ -32,7 +32,7 @@ export function InvitePage() {
     register.mutate({ token, email: reserved ?? email, name, password })
   }
   return (
-    <AuthLayout title="Créer votre compte" subtitle="Vous avez été invité à rejoindre lbc.">
+    <AuthLayout title="Créer votre compte" subtitle="Vous avez été invité à rejoindre Arpent.">
       <form onSubmit={submit} className="space-y-4">
         <Field label="E-mail">
           <input

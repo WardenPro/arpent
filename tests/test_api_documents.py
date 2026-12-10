@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import json
 
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import Document
-from mcp_scraper.assistant import attachments
-from mcp_scraper.documents import store
+from arpent.appdb import db
+from arpent.appdb.models import Document
+from arpent.assistant import attachments
+from arpent.documents import store
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login

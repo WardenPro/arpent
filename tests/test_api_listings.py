@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from mcp_scraper.api import images, main
+from arpent.api import images, main
 
 from .test_cache_search import PHOTOS, explorer  # noqa: F401 — fixture re-export
 from .test_web import world  # noqa: F401 — explorer depends on it
@@ -59,14 +59,14 @@ def test_cards_keep_the_requested_order_and_skip_unknown_ids(api):
 
 
 def test_existing_ids(explorer):  # noqa: F811
-    from mcp_scraper.tools import cache_search
+    from arpent.tools import cache_search
 
     assert cache_search.existing_ids(["seaview", "nope"]) == {"seaview"}
     assert cache_search.existing_ids([]) == set() and cache_search.cards([]) == []
 
 
 def test_missing_database_is_a_503_not_a_500(tmp_path, monkeypatch):
-    from mcp_scraper import duck
+    from arpent import duck
     monkeypatch.setattr(duck, "DVF_DB_PATH", str(tmp_path / "missing" / "dvf.duckdb"))
     monkeypatch.setattr(duck, "_con", None)
     with TestClient(main.create_app(require_auth=False), raise_server_exceptions=False) as c:
@@ -94,7 +94,7 @@ JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
 @pytest.fixture
 def upstream(monkeypatch, tmp_path):
     """Fake CDN: records every request; answers per path."""
-    monkeypatch.setenv("LBC_IMAGE_CACHE", str(tmp_path / "img"))
+    monkeypatch.setenv("ARPENT_IMAGE_CACHE", str(tmp_path / "img"))
     calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -156,13 +156,13 @@ def test_upstream_answers_we_will_not_relay(plain_api, upstream, name):
 
 
 def test_extra_hosts_from_the_environment(plain_api, upstream, monkeypatch):
-    monkeypatch.setenv("LBC_IMAGE_HOSTS", "cdn.example.org")
+    monkeypatch.setenv("ARPENT_IMAGE_HOSTS", "cdn.example.org")
     r = plain_api.get("/api/v1/img", params={"u": "https://cdn.example.org/a.jpg"})
     assert r.status_code == 200
 
 
 def test_cache_is_bounded(monkeypatch, tmp_path):
-    monkeypatch.setenv("LBC_IMAGE_CACHE", str(tmp_path))
+    monkeypatch.setenv("ARPENT_IMAGE_CACHE", str(tmp_path))
     monkeypatch.setattr(images, "MAX_ENTRIES", 10)
     for i in range(15):
         images._write_cache(f"https://img.leboncoin.fr/{i}.jpg", images.Image(b"x", "image/jpeg"))
