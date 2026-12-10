@@ -50,6 +50,38 @@ def test_models_and_migrations_agree(kind, tmp_path):
     assert diff == []
 
 
+def _migrate_in_another_process(url: str) -> None:
+    db.upgrade(url)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the lock is fcntl's")
+def test_concurrent_first_migrations_of_one_sqlite_file(tmp_path):
+    """On a fresh volume the worker, the API and `arpent-api create-admin`
+    migrated app.db at the same moment: « table … already exists », and the
+    admin of the compose smoke was never created."""
+    import multiprocessing
+
+    url = f"sqlite:///{tmp_path / 'fresh' / 'app.db'}"
+    ctx = multiprocessing.get_context("spawn")
+    procs = [ctx.Process(target=_migrate_in_another_process, args=(url,)) for _ in range(4)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(120)
+    assert [p.exitcode for p in procs] == [0, 0, 0, 0]
+    eng = create_engine(url)
+    assert TABLES <= set(inspect(eng).get_table_names())
+    eng.dispose()
+
+
+@pytest.mark.parametrize("url", ["postgresql://x/y", "sqlite://", "sqlite:///:memory:"])
+def test_no_lock_file_without_a_sqlite_file(url, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with db._migration_lock(url):
+        pass
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.fixture
 def s():
     with db.session() as session:
