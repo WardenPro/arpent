@@ -6,6 +6,12 @@ few dozen listings priced around (and some well under) that market, with
 photos. Everything is derived from a fixed seed and from `now`, so two runs
 draw the same page: the visual snapshots depend on it.
 
+Each town is cut into four cadastral sections (AB, AC, AD, AE, one per
+quadrant of its block of sales) with their outlines, so the section map, the
+zone comparison and the building sheet have something to show; the open
+sources those call (cadastre, PLU, RNB, BDNB, ADEME, OpenStreetMap) are
+answered by `patch_open_data`, never the network.
+
 Nothing here touches the network: photos are generated PNGs served by a
 patched image proxy (see server.py).
 """
@@ -19,6 +25,7 @@ import sys
 import time
 import zlib
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -34,14 +41,21 @@ TOWNS = [
     ("Nancy", "54395", "54000", "54", 48.6921, 6.1844, 2400.0, False),
 ]
 
+NANCY = "54395"
+
 DVF_DDL = """
 CREATE TABLE dvf (
     date_mutation DATE, year INTEGER, nature_mutation VARCHAR,
     valeur_fonciere DOUBLE, code_commune VARCHAR, nom_commune VARCHAR,
     adresse_nom_voie VARCHAR, adresse_numero VARCHAR,
     type_local VARCHAR, surface_reelle_bati DOUBLE, surface_terrain DOUBLE,
-    longitude DOUBLE, latitude DOUBLE, price_per_sqm DOUBLE
+    longitude DOUBLE, latitude DOUBLE, price_per_sqm DOUBLE, id_parcelle VARCHAR
 )"""
+
+# The sales sit on a 10 x 10 grid around each town's centre, row `i` north
+# and column `j` east by these steps; a quadrant of it is one section.
+STEP_LAT, STEP_LNG = 0.0009, 0.0012
+SECTIONS = {(False, False): "AB", (False, True): "AC", (True, False): "AD", (True, True): "AE"}
 
 PHRASES = [
     "Appartement traversant et lumineux, séjour ouvert sur balcon.",
@@ -53,6 +67,15 @@ PHRASES = [
 SEA = "Superbe vue mer depuis la terrasse, à deux pas des plages."
 
 
+def section_of(insee: str, i: int, j: int) -> str:
+    return f"{insee}000{SECTIONS[(i >= 5, j >= 5)]}"
+
+
+def parcel_of(insee: str, i: int, j: int) -> str:
+    """Up to four sales to a parcel (two rows by two columns)."""
+    return f"{section_of(insee, i, j)}{(i % 5) // 2 + 1:02d}{(j % 5) // 2 + 1:02d}"
+
+
 def _sales(rng: random.Random) -> list[tuple]:
     rows: list[tuple] = []
     for name, insee, _zip, _dep, lat, lng, ppsqm, _sea in TOWNS:
@@ -61,10 +84,14 @@ def _sales(rng: random.Random) -> list[tuple]:
             for j in range(10):
                 p = ppsqm * (1 + (i - 5) * 0.01) * rng.uniform(0.95, 1.05)
                 surface = 35.0 + (i * 10 + j) % 60
+                # Nancy's sales spread over four years, so its price curve has
+                # points; the other towns keep their single year.
+                year = 2021 + i % 4 if insee == NANCY else 2024
                 rows.append((
-                    "2024-06-01", 2024, "Vente", round(p * surface), insee, commune,
+                    f"{year}-06-01", year, "Vente", round(p * surface), insee, commune,
                     "RUE DEMO", str(len(rows) + 1), "Appartement", surface, None,
-                    lng + (j - 5) * 0.0012, lat + (i - 5) * 0.0009, p,
+                    lng + (j - 5) * STEP_LNG, lat + (i - 5) * STEP_LAT, p,
+                    parcel_of(insee, i, j),
                 ))
     return rows
 
@@ -93,25 +120,54 @@ def _history(start: int) -> list[tuple]:
                 rows.append((
                     f"{year}-{month:02d}-15", year, "Vente", round(p * surface), insee, name,
                     "COURS DEMO", str(start + len(rows)), "Appartement", surface, None,
-                    lng + (k - 3) * 0.002, lat + (q % 6 - 3) * 0.002, p,
+                    lng + (k - 3) * 0.002, lat + (q % 6 - 3) * 0.002, p, None,
                 ))
     return rows
+
+
+def section_features() -> list[dict]:
+    """The sections' outlines as Etalab's cadastre file has them: rectangles
+    around each quadrant of a town's sales, meeting halfway between rows."""
+    features = []
+    for _name, insee, _zip, _dep, lat, lng, *_ in TOWNS:
+        for (north, east), section in SECTIONS.items():
+            s = lat + ((0 if north else -5) - 0.5) * STEP_LAT
+            w = lng + ((0 if east else -5) - 0.5) * STEP_LNG
+            n, e = s + 5 * STEP_LAT, w + 5 * STEP_LNG
+            ring = [[w, s], [e, s], [e, n], [w, n], [w, s]]
+            features.append({
+                "type": "Feature",
+                "properties": {"id": f"{insee}000{section}", "commune": insee,
+                               "prefixe": "000", "code": section},
+                "geometry": {"type": "Polygon", "coordinates": [ring]},
+            })
+    return features
 
 
 def build_dvf(path: Path) -> None:
     con = duckdb.connect(str(path))
     con.execute(DVF_DDL)
     sales = _sales(random.Random(1))
-    con.executemany(f"INSERT INTO dvf VALUES ({','.join('?' * 14)})",
+    con.executemany(f"INSERT INTO dvf VALUES ({','.join('?' * 15)})",
                     sales + _history(len(sales) + 1))
+    sections = _load("build_sections", "build_sections.py")
+    sections.aggregate(con)
+    sections.write_sections(con, section_features(), keep=None)
     con.close()
-    spec = importlib.util.spec_from_file_location("build_h3", ROOT / "docker" / "dvf" / "build_h3.py")
-    assert spec and spec.loader
-    build_h3 = importlib.util.module_from_spec(spec)
-    sys.modules["build_h3"] = build_h3
-    spec.loader.exec_module(build_h3)
-    if build_h3.build(path) != 0:
+    if _load("build_h3", "build_h3.py").build(path) != 0:
         raise RuntimeError("H3 grid build failed")
+
+
+def _load(name: str, filename: str) -> Any:
+    """A build script of docker/dvf, which is not a package."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "docker" / "dvf" / filename)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _listing(rng: random.Random, n: int, town: tuple, kind: str, now: int) -> dict:
@@ -219,6 +275,90 @@ async def places(categories: dict[str, int], lat: float, lng: float, **_opts: ob
               for name, d in PLACES.get(cat, []) if d <= radius]
         for cat, radius in categories.items()
     }
+
+
+def _cell(lat: float, lng: float) -> tuple[tuple, int, int] | None:
+    """The demo town and grid cell nearest a point (a click anywhere in town
+    lands on a parcel of the grid), or None away from every town."""
+    for town in TOWNS:
+        if abs(lat - town[4]) < 0.05 and abs(lng - town[5]) < 0.05:
+            i = min(9, max(0, round((lat - town[4]) / STEP_LAT) + 5))
+            j = min(9, max(0, round((lng - town[5]) / STEP_LNG) + 5))
+            return town, i, j
+    return None
+
+
+def patch_open_data(patch: Any) -> None:
+    """Answers, made up but stable, for the open sources behind the map's
+    panels: the cadastre and the PLU (API Carto), RNB, BDNB, ADEME's DPE and
+    OpenStreetMap's doctors. Only the attributes the map tools look up are
+    replaced; the dossier and the MCP tools are left as they are."""
+    from arpent import buildings, geo, opendata, parcel
+
+    async def parcel_at(lat: float, lng: float) -> dict | None:
+        found = _cell(lat, lng)
+        if found is None:
+            return None
+        (name, insee, *_), i, j = found
+        idu = parcel_of(insee, i, j)
+        return {"idu": idu, "code_insee": insee, "commune": name, "section": idu[8:10],
+                "numero": idu[10:], "contenance_m2": 480.0}
+
+    async def zoning_at(lat: float, lng: float, insee: str | None = None) -> dict:
+        return {"document": "PLU", "zone": "UB", "zone_type": "U",
+                "label_long": "Zone urbaine mixte"}
+
+    async def rnb_closest(lat: float, lng: float, radius_m: int = 25) -> dict | None:
+        found = _cell(lat, lng)
+        if found is None:
+            return None
+        (name, insee, zipcode, *_), i, j = found
+        number = i * 10 + j + 1
+        return {"rnb_id": f"DEMO{insee}{number:03d}", "status": "constructed", "distance_m": 3.0,
+                "addresses": [{"ban_id": f"{insee}_demo_{number:05d}",
+                               "label": f"{number} Rue Démo, {zipcode} {name}",
+                               "insee": insee}],
+                "bdnb_ids": [f"bdnb-bc-demo-{insee}-{number}"]}
+
+    async def bdnb_building(*, rnb_id: str | None = None,
+                            bdnb_ids: list[str] | None = None) -> dict | None:
+        return {"batiment_groupe_id": "bdnb-bg-demo", "logements": 8, "niveaux": 4,
+                "annee_construction": 1965, "periode": buildings.construction_period(1965),
+                "usage": "Résidentiel collectif", "parcelles": []}
+
+    def dwelling(floor: int, label: str, surface: float, kwh: float, energy: str,
+                 date: str) -> dict:
+        return {"numero_dpe": f"demo-{floor}-{surface:.0f}", "etiquette_dpe": label,
+                "etiquette_ges": "B", "surface": surface, "conso_kwh_m2": kwh,
+                "energie": energy, "date": date, "etage": floor, "complement": None,
+                "type_batiment": "appartement", "adresse": None, "identifiant_ban": None}
+
+    async def dpe_at_address(*, ban_ids: list[str] | None = None, lat: float | None = None,
+                             lng: float | None = None, radius_m: int = 20,
+                             limit: int = 300) -> list[dict]:
+        return [dwelling(0, "D", 25, 277, "Électricité", "2025-08-12"),
+                dwelling(0, "C", 48, 160, "Gaz naturel", "2024-03-02"),
+                dwelling(2, "F", 62, 380, "Fioul domestique", "2023-11-20")]
+
+    async def dpe_distribution(*, code_insee: str | None = None,
+                               bbox: tuple | None = None) -> dict:
+        counts = ({"A": 1, "B": 3, "C": 10, "D": 12, "E": 8, "F": 4, "G": 2} if bbox
+                  else {"A": 2, "B": 5, "C": 18, "D": 30, "E": 25, "F": 12, "G": 8})
+        total = sum(counts.values())
+        return {"counts": counts, "total": total,
+                "passoires_pct": round(100 * (counts["F"] + counts["G"]) / total, 1)}
+
+    async def pois(category: str, lat: float, lng: float, radius_m: int,
+                   limit: int = 100) -> list[dict]:
+        return [{"name": f"Cabinet {k + 1}"} for k in range(radius_m // 150)][:limit]
+
+    patch.setattr(parcel, "parcel_at", parcel_at)
+    patch.setattr(parcel, "zoning_at", zoning_at)
+    patch.setattr(buildings, "rnb_closest", rnb_closest)
+    patch.setattr(buildings, "bdnb_building", bdnb_building)
+    patch.setattr(opendata, "dpe_at_address", dpe_at_address)
+    patch.setattr(opendata, "dpe_distribution", dpe_distribution)
+    patch.setattr(geo, "pois", pois)
 
 
 def png(seed: str, width: int = 320, height: int = 240) -> bytes:
