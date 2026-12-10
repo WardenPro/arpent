@@ -62,6 +62,33 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
 })
 
+/**
+ * Windows with its animation effects off tells the browser to reduce motion;
+ * the deck still slides, since that is how one sees which way it went.
+ */
+test('the deck still slides when the system asks for reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/chat')
+  await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
+  await page.getByRole('button', { name: 'Envoyer' }).click()
+  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const deck = card.getByRole('group', { name: 'Annonces choisies, la meilleure en premier' })
+  await expect(deck.getByRole('article')).toHaveCount(1)
+
+  // Which properties of the deck's own cards start a transition.
+  await deck.evaluate((el: HTMLElement) => {
+    const slid: string[] = []
+    Object.assign(window, { slid })
+    el.addEventListener('transitionrun', (e) => {
+      if ((e.target as Element).parentElement === el) slid.push(e.propertyName)
+    })
+  })
+  await card.getByRole('button', { name: 'Annonce suivante' }).click()
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { slid: string[] }).slid))
+    .toContain('transform')
+})
+
 test('a message being typed is kept when the page is left and found again', async ({ page }) => {
   await page.goto('/chat')
   await page.getByLabel('Votre message').fill('Maison à Metz, trois chambres, jardin')

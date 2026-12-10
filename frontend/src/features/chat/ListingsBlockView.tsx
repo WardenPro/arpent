@@ -213,7 +213,9 @@ export function ListingsBlockView({
  * whatever their own, and stick out by `PEEK` alone. Only the top card can be
  * reached or read; the next one shows its price and kind in the strip that
  * sticks out, so one sees what comes before going there, and the photos of
- * those behind are already loading.
+ * those behind are already loading. The slide runs even when the system asks
+ * for reduced motion (Windows does once its animation effects are off): it is
+ * how one sees which way the deck went.
  */
 function DeckCard({ card, offset }: { card: ListingCard; offset: number }) {
   const top = offset === 0
@@ -228,7 +230,7 @@ function DeckCard({ card, offset }: { card: ListingCard; offset: number }) {
       aria-hidden={!top}
       inert={!top}
       style={{ transform, zIndex: 10 - Math.abs(offset) }}
-      className={`[grid-area:1/1/2/2] origin-bottom transition-[transform,opacity] duration-500 ease-[cubic-bezier(.34,1.4,.64,1)] motion-reduce:transition-none ${
+      className={`[grid-area:1/1/2/2] origin-bottom transition-[transform,opacity] duration-500 ease-[cubic-bezier(.34,1.4,.64,1)] ${
         top ? 'relative' : 'absolute inset-0 overflow-hidden rounded-xl'
       } ${hidden ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
     >
