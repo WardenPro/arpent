@@ -107,6 +107,8 @@ services:
       LBC_PROVIDERS: /config/providers.yaml
       LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
       LBC_RUNS_CONCURRENCY: ${LBC_RUNS_CONCURRENCY:-2}
+      # Links in the alert e-mails, and the contact of the push messages.
+      LBC_PUBLIC_URL: https://${LBC_DOMAIN:-localhost}
     volumes:
       - ${LBC_DATA_DIR:-./data}:/data
       - ${LBC_CONFIG_DIR:-./config}:/config:ro

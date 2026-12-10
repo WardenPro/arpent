@@ -58,6 +58,9 @@ dependencies = [
     # (Fernet, key derived from LBC_SECRET_KEY). Already pulled in by mcp;
     # declared because brd_secrets imports it directly.
     "cryptography>=42",
+    # Push notifications (worker/push.py): VAPID-signed, encrypted Web Push to
+    # the browsers a person opted in on, and later the Android/iOS apps.
+    "pywebpush>=2.0",
 ]
 
 [project.optional-dependencies]

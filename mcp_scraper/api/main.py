@@ -32,6 +32,7 @@ from .routers import (
     me,
     meta,
     notifications,
+    push,
     runs,
     schedules,
 )
@@ -54,6 +55,7 @@ def create_app(*, require_auth: bool = True) -> FastAPI:
     application.include_router(img.router)
     application.include_router(auth.router)
     application.include_router(me.router)
+    application.include_router(push.router)
     application.include_router(admin.router)
     application.include_router(brightdata.router)
     application.include_router(chats.router)
