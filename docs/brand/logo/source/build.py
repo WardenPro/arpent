@@ -1,7 +1,10 @@
 """Arpent — final logo kit (Parcelle). Usage: build.py OUT_DIR"""
-import os, sys
+import os
+import sys
+
 sys.path.insert(0, os.path.dirname(__file__))
-from letters import f, rrect, a, r, p, e, n, t, LETTERS
+from letters import LETTERS, f
+
 OUT = sys.argv[1]; os.makedirs(OUT, exist_ok=True)
 ORANGE, INK, WHITE = "#F0612D", "#1F1F1F", "#FFFFFF"
 

@@ -1,6 +1,11 @@
 """Arpent logo concepts generator: writes SVGs (black) into OUT."""
-import math, sys, os
-f = lambda v: ("%.2f" % v).rstrip("0").rstrip(".")
+import math
+
+
+def f(v):
+    return ("%.2f" % v).rstrip("0").rstrip(".")
+
+
 B, X, D = 184, 72, 232     # baseline, x-height top, descender
 R, W = 56, 24              # bowl outer radius, stem width
 CY = 128
