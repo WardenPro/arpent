@@ -266,7 +266,10 @@ export function MapExplorer(p: MapExplorerProps) {
                 icon={<RotateCcw size={15} />}
               />
               {total != null && (
-                <span className="rounded-lg border-2 border-accent-strong bg-bg px-2 py-1 text-sm font-semibold text-accent-fg tabular-nums shadow">
+                <span
+                  title="Biens de la recherche"
+                  className="rounded-lg border-2 border-accent-strong bg-bg px-2 py-1 text-sm font-semibold text-accent-fg tabular-nums shadow"
+                >
                   {count.format(total)}
                   <span className="sr-only"> biens</span>
                 </span>

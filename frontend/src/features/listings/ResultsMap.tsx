@@ -113,7 +113,7 @@ const PIN =
   'data-[on=true]:scale-110 data-[on=true]:bg-accent-hover data-[on=true]:ring-2 data-[on=true]:ring-white'
 
 const GROUP =
-  'grid size-8 place-items-center rounded-md border-2 border-white bg-accent-strong text-xs font-bold text-white shadow-md transition-transform ' +
+  'grid size-7 place-items-center rounded-md border-2 border-white bg-accent-strong text-xs font-bold text-white shadow-md transition-transform ' +
   'hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ' +
   'data-[on=true]:scale-110 data-[on=true]:bg-accent-hover data-[on=true]:ring-2 data-[on=true]:ring-white'
 
@@ -137,7 +137,9 @@ export default function ResultsMap(props: ResultsMapProps) {
   const { pins, choropleth, layers, base, highlighted, selected, frame, tool } = props
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const markers = useRef<maplibregl.Marker[]>([])
+  // One marker per group on screen, keyed by its ads (ids, prices, places): a
+  // group unchanged by a pan keeps its element, and with it the keyboard focus.
+  const markers = useRef(new Map<string, maplibregl.Marker>())
   // Ad id → the marker that shows it (its own pin, or its group).
   const shown = useRef(new Map<string, HTMLElement>())
   const applied = useRef(base)
@@ -193,8 +195,6 @@ export default function ResultsMap(props: ResultsMapProps) {
   const layout = useCallback(() => {
     const map = mapRef.current
     if (!map) return
-    markers.current.forEach((m) => m.remove())
-    markers.current = []
     shown.current.clear()
     const { pins: all, layers: on } = latest.current
     const el = container.current
@@ -213,8 +213,17 @@ export default function ResultsMap(props: ResultsMapProps) {
             p.y > -MARGIN_PX &&
             p.y < height + MARGIN_PX),
       )
+    const kept = new Map<string, maplibregl.Marker>()
     for (const group of clusterPoints(points)) {
       const members = group.ids.map((id) => byId.get(id)!)
+      const key = members.map((m) => `${m.id}:${m.price}:${m.lng}:${m.lat}`).join('|')
+      const reused = markers.current.get(key)
+      if (reused) {
+        markers.current.delete(key)
+        kept.set(key, reused)
+        for (const id of group.ids) shown.current.set(id, reused.getElement())
+        continue
+      }
       const marker =
         members.length === 1
           ? pinMarker(members[0]!, () => {
@@ -228,16 +237,21 @@ export default function ResultsMap(props: ResultsMapProps) {
       for (const id of group.ids) shown.current.set(id, marker.el)
       const lng = members.reduce((s, m) => s + m.lng, 0) / members.length
       const lat = members.reduce((s, m) => s + m.lat, 0) / members.length
-      markers.current.push(
+      kept.set(
+        key,
         new maplibregl.Marker({ element: marker.el, anchor: marker.anchor })
           .setLngLat([lng, lat])
           .addTo(map),
       )
     }
+    // Groups that split, merged or left the screen.
+    markers.current.forEach((m) => m.remove())
+    markers.current = kept
     // For the end-to-end tests: how many ads the markers stand for, and how many markers.
     if (el) {
       el.dataset.pinned = String(points.length)
-      el.dataset.markers = String(markers.current.length)
+      el.dataset.markers = String(kept.size)
+      el.dataset.zoom = map.getZoom().toFixed(1)
     }
     mark()
   }, [mark, spread])
@@ -296,7 +310,7 @@ export default function ResultsMap(props: ResultsMapProps) {
     })
     return () => {
       markers.current.forEach((m) => m.remove())
-      markers.current = []
+      markers.current.clear()
       map.remove()
       mapRef.current = null
     }
@@ -337,8 +351,9 @@ export default function ResultsMap(props: ResultsMapProps) {
 
   return (
     // On a phone the top left belongs to the menu and the search bar: the
-    // zoom, compass and location buttons move to the right edge.
-    <div className="relative h-full w-full max-md:[&_.maplibregl-ctrl-top-left]:top-[40%] max-md:[&_.maplibregl-ctrl-top-left]:right-0 max-md:[&_.maplibregl-ctrl-top-left]:left-auto">
+    // zoom, compass and location buttons move to the right edge (`!`: over
+    // MapLibre's own stylesheet, which no layer holds).
+    <div className="relative h-full w-full max-md:[&_.maplibregl-ctrl-top-left]:top-[40%]! max-md:[&_.maplibregl-ctrl-top-left]:right-0! max-md:[&_.maplibregl-ctrl-top-left]:left-auto!">
       <div
         ref={container}
         data-testid="results-map"
@@ -420,5 +435,6 @@ function groupMarker(members: MapListing[], onClick: () => void) {
     e.stopPropagation()
     e.preventDefault()
   })
-  return { el, anchor: 'center' as const }
+  // Above its point, as a pill is: the overlap test measures both alike.
+  return { el, anchor: 'bottom' as const }
 }

@@ -85,6 +85,9 @@ vi.mock('maplibre-gl', () => {
       this.entry.lngLat = lngLat
       return this
     }
+    getElement() {
+      return this.entry.el
+    }
     // On the page, as MapLibre does: focusable, clickable.
     addTo() {
       calls.markers.push(this.entry)
@@ -228,7 +231,7 @@ describe('ResultsMap', () => {
     calls.scale = 100_000 // a few zoom levels closer: 10 px between a and b become 1 000
     calls.zoom = 16
     fire('moveend')
-    expect(texts()).toEqual(['698 000 €', '120 000 €', '300 000 €'])
+    expect(texts().sort()).toEqual(['120 000 €', '300 000 €', '698 000 €'])
     expect(props.onMove).toHaveBeenLastCalledWith([6, 48, 7, 49], 16)
     calls.scale = 10 // zoomed out to the country: one group of three
     calls.zoom = 6
@@ -261,6 +264,10 @@ describe('ResultsMap', () => {
     const { props } = setup()
     const c = byLabel(/300 000/)
     c.focus()
+    expect(c).toHaveFocus()
+    // A pan that leaves the pin alone keeps its element, and the focus with it.
+    fire('moveend')
+    expect(byLabel(/300 000/)).toBe(c)
     expect(c).toHaveFocus()
     await userEvent.keyboard('{Enter}')
     expect(props.onSelect).toHaveBeenCalledWith(['c'])
