@@ -105,8 +105,18 @@ class WatchPass:
 
 # ------------------------------------------------------------- live run
 
-def live_arguments(cq: CacheQuery) -> dict[str, Any]:
-    """The saved explorer filters as `search` arguments for leboncoin."""
+# Share of its rhythm a veille accepts as fresh. `search` answers from the store
+# an area read inside the freshness window (freshness.py), 5 days by default —
+# far too stale for a veille that runs every few hours, which would then never
+# see a new ad. Its window is its own rhythm instead, a little shorter so that
+# its own previous run, one rhythm ago, does not count: a search of the same
+# area by someone else in between still spares it a paid request.
+FRESH_SHARE = 0.9
+
+
+def live_arguments(cq: CacheQuery, every_h: Optional[float] = None) -> dict[str, Any]:
+    """The saved explorer filters as `search` arguments for leboncoin;
+    `every_h`, the veille's rhythm, bounds how old a reused search may be."""
     f: dict[str, Any] = {"kind": cq.kind}
     for key in ("property_type", "city", "zipcode", "department", "price_min", "price_max",
                 "surface_min", "surface_max", "rooms_min", "seller_kind", "brand", "model",
@@ -126,6 +136,8 @@ def live_arguments(cq: CacheQuery) -> dict[str, Any]:
     args: dict[str, Any] = {"site": "leboncoin", "filters": f, "limit": LIVE_LIMIT}
     if cq.q:
         args["query"] = " ".join(t.strip() for t in cq.q.split(",") if t.strip())
+    if every_h is not None:
+        args["max_age_days"] = round(every_h * FRESH_SHARE / 24, 4)
     return args
 
 
@@ -134,13 +146,16 @@ def may_search_live(user: Optional[User]) -> bool:
     return bool(user and user.is_admin and not user.disabled and brd_secrets.search_ready())
 
 
-async def run_live(assistant: Assistant, cq: CacheQuery) -> Optional[str]:
-    """Run the search on leboncoin; None when it went through, else why not."""
+async def run_live(assistant: Assistant, cq: CacheQuery,
+                   every_h: Optional[float] = None) -> Optional[str]:
+    """Run the search on leboncoin; None when it went through, else why not.
+    A search of the same area younger than the veille's rhythm stands in for
+    it (`live_arguments`): its ads are already in listings.db."""
     policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=frozenset({"search"}))
     async with assistant.tools(policy) as box:
         if box is None:
             return "serveur MCP injoignable"
-        text, is_error = await box.call("search", live_arguments(cq))
+        text, is_error = await box.call("search", live_arguments(cq, every_h))
     return text[:200] if is_error else None
 
 
@@ -353,7 +368,7 @@ async def watch_one(assistant: Assistant, db: Session, search: SavedSearch,
     cq = alerts.query_of(search)
     live = False
     if may_search_live(user):
-        why_not = await run_live(assistant, cq)
+        why_not = await run_live(assistant, cq, search.watch_every_h)
         live = why_not is None
         if why_not:
             log.warning("watch: live run of %s failed: %s", search.id, why_not)

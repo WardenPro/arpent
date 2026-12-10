@@ -123,7 +123,9 @@ def test_live_run_then_the_model_picks_and_only_its_picks_are_notified(listings,
     ((name, args),) = tools.calls
     assert name == "search" and args == {
         "site": "leboncoin", "limit": watch.LIVE_LIMIT,
-        "filters": {"kind": "for_sale", "city": "Nancy"}}
+        "filters": {"kind": "for_sale", "city": "Nancy"},
+        # The veille's rhythm (6 h here) bounds the age of a reused search.
+        "max_age_days": 0.225}
     assert _notes() == [("ai_pick", "cut", "20 % sous le marché et prix en baisse."),
                         ("ai_pick", "live", "Nouveau, 12 % sous le marché.")]
     # The model saw the shortlist with its figures, best first.
@@ -193,6 +195,14 @@ def test_live_arguments_carry_every_filter():
         "filters": {"kind": "for_sale", "department": "2A", "price_max": 300000.0,
                     "rooms_min": 3, "dpe": ["A", "B", "C"],
                     "near": {"lat": 43.17, "lng": 5.6, "radius_m": 2500}}}
+
+
+def test_a_veille_accepts_only_a_search_younger_than_its_rhythm():
+    """`search` would otherwise answer from a 5-day-old sweep, and a veille
+    that runs every few hours would never see a new ad."""
+    args = watch.live_arguments(CacheQuery(kind="for_sale", city="Metz"), every_h=6)
+    assert args["max_age_days"] == round(6 * watch.FRESH_SHARE / 24, 4) < 6 / 24
+    assert "max_age_days" not in watch.live_arguments(CacheQuery(kind="for_sale"))
 
 
 def test_parse_picks_keeps_only_shortlisted_ids():
