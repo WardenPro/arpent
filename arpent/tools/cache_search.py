@@ -52,8 +52,11 @@ Sort = Literal[
 _RANKED: frozenset[str] = frozenset({"relevance", "discount"})
 
 
-class CacheQuery(BaseModel):
-    """Every filter the explorer and the assistant can apply. All optional."""
+class CacheFilters(BaseModel):
+    """Every filter the explorer and the assistant can apply. All optional.
+
+    What is searched, not how it is shown: the map's pins (`map_communes.listings`)
+    take the same filters without a sort or a page."""
 
     kind: Kind = "for_sale"
     q: Optional[str] = Field(None, max_length=200, description="Mots-clés, termes séparés par des virgules (« vue mer, piscine »)")
@@ -81,9 +84,6 @@ class CacheQuery(BaseModel):
     near: Optional[str] = Field(None, pattern=NEAR_PATTERN, description="Centre du cercle, « lat,lng »")
     radius_km: float = Field(10.0, gt=0, le=100)
     seen_days: Optional[float] = Field(None, gt=0, le=3650)
-    sort: Sort = "recent"
-    page: int = Field(1, ge=1, le=500)
-    page_size: int = Field(20, ge=1, le=100)
 
     def near_point(self) -> Optional[tuple[float, float]]:
         if not self.near:
@@ -99,9 +99,17 @@ class CacheQuery(BaseModel):
         return {k: getattr(self, k) for k in keys if getattr(self, k) is not None}
 
 
+class CacheQuery(CacheFilters):
+    """The filters, plus the explorer's order and page."""
+
+    sort: Sort = "recent"
+    page: int = Field(1, ge=1, le=500)
+    page_size: int = Field(20, ge=1, le=100)
+
+
 # ------------------------------------------------------------------ SQL
 
-def where_clause(cq: CacheQuery) -> tuple[str, list]:
+def where_clause(cq: CacheFilters) -> tuple[str, list]:
     """WHERE body (without the keyword) and its params, for count and rows alike."""
     where = "removed_at IS NULL AND kind = ?"
     params: list[Any] = [cq.kind]

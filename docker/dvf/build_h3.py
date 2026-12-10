@@ -93,9 +93,14 @@ def _load_h3(con) -> None:
     container there is no such package — this directory is a Docker build
     context, not an installed one — so fall back to the plain upstream install.
     """
-    root = str(Path(__file__).resolve().parents[2])
-    if root not in sys.path:
-        sys.path.insert(0, root)
+    # The checkout root is two levels up (docker/dvf/). In the builder image
+    # the script sits at /app/build_h3.py, which has no such ancestor: indexing
+    # it raised IndexError and the grid was silently skipped on every build.
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 2:
+        root = str(parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
     try:
         from arpent.duckdb_ext import load_extension
     except ImportError:

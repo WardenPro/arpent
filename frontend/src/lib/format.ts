@@ -43,6 +43,35 @@ export function place(card: Pick<ListingCard, 'city' | 'zipcode'>): string {
   return city || zipcode || ''
 }
 
+/** « Maison à vendre », « Appartement à louer » (the map view's column). */
+export function headline(card: Pick<ListingCard, 'kind' | 'property_type'>): string {
+  const type = PROPERTY_LABELS[card.property_type ?? ''] ?? 'Bien'
+  if (card.kind === 'for_rent') return `${type} à louer`
+  if (card.kind === 'for_sale') return `${type} à vendre`
+  return type
+}
+
+/** A map pin, read aloud: « Appartement à vendre, Nancy — 2 p. · 50 m² — 100 000 € ». */
+export function pinLabel(
+  l: Pick<ListingCard, 'kind' | 'property_type' | 'city' | 'rooms' | 'surface' | 'price'>,
+): string {
+  const where = shortFacts({ ...l, zipcode: null })
+  return [headline(l) + (where ? `, ${where}` : ''), formatPrice(l.price, l.kind)].join(' — ')
+}
+
+/** « Bordeaux (33200) — 5 p. · 91 m² ». */
+export function shortFacts(
+  card: Pick<ListingCard, 'city' | 'zipcode' | 'rooms' | 'surface'>,
+): string {
+  const size = [
+    card.rooms ? `${card.rooms} p.` : null,
+    card.surface ? `${euros.format(card.surface)} m²` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return [place(card), size].filter(Boolean).join(' — ')
+}
+
 export function sellerLabel(kind: string | null | undefined): string | null {
   if (kind === 'private') return 'Particulier'
   if (kind === 'pro') return 'Professionnel'

@@ -1,0 +1,221 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { COMPARE, zone } from '../../../test/mapFixtures'
+import { holdReplies, renderPage, sent, stubApi } from '../../../test/utils'
+import { ZoneComparePanel } from './ZoneComparePanel'
+
+const CODES = ['33063000HT', '33281']
+
+function show(codes = CODES, props: Partial<Parameters<typeof ZoneComparePanel>[0]> = {}) {
+  const onCodesChange = vi.fn()
+  const onClose = vi.fn()
+  renderPage(
+    <ZoneComparePanel codes={codes} onCodesChange={onCodesChange} onClose={onClose} {...props} />,
+  )
+  return { onCodesChange, onClose }
+}
+
+describe('ZoneComparePanel', () => {
+  it('asks for the zones and shows the price bars', async () => {
+    const spy = stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show()
+    const panel = screen.getByRole('region', { name: 'Zones comparables' })
+    expect(within(panel).getByRole('heading', { name: 'Zones comparables' })).toBeInTheDocument()
+    expect(await within(panel).findByText('Prix ventes €/m² · P25 · médiane · P75')).toBeVisible()
+    expect(sent(spy)).toContain('GET /api/v1/map/zones/compare?codes=33063000HT%2C33281&kind=all')
+    expect(within(panel).getByText(/4\s975 €\/m²/)).toBeInTheDocument()
+    expect(within(panel).getByText(/3\s100 €\/m²/)).toBeInTheDocument()
+    // The two ranges share one scale: Mérignac's sits left of Bordeaux's.
+    const ranges = within(panel).getAllByTestId('price-range')
+    expect(ranges).toHaveLength(2)
+    expect(parseFloat(ranges[1]!.style.left)).toBeLessThan(parseFloat(ranges[0]!.style.left))
+    expect(within(panel).getAllByTestId('price-median')[0]!.style.left).toMatch(/%$/)
+    expect(within(panel).getByLabelText(/P25 4\s400 €\/m², médiane 4\s975/)).toBeInTheDocument()
+    // The chips: names from the API, the first marked as the reference.
+    const chips = within(panel).getByRole('list', { name: 'Zones comparées' })
+    expect(within(chips).getAllByRole('listitem')[0]).toHaveTextContent(
+      'Bordeaux · section HT (réf.)',
+    )
+  })
+
+  it('enables only the tabs a dataset backs', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show()
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      'Prix',
+      'Évolution',
+      'Loyers',
+      'Rendement',
+      'Négociation',
+      'Tension',
+      'DPE',
+      'Vacance',
+      'Revenus',
+      'Sécurité',
+      'Taxe foncière',
+      'Médecins',
+    ])
+    await screen.findByText('Prix ventes €/m² · P25 · médiane · P75')
+    for (const name of ['Négociation', 'Tension', 'Vacance', 'Revenus', 'Sécurité']) {
+      const tab = screen.getByRole('tab', { name: new RegExp(name) })
+      expect(tab).toBeDisabled()
+      expect(tab).toHaveAttribute('title', 'donnée non disponible')
+      expect(tab).toHaveAccessibleName(`${name} (donnée non disponible)`)
+    }
+    expect(screen.getByRole('tab', { name: /Taxe foncière/ })).toBeDisabled()
+    expect(screen.getByRole('tab', { name: 'Prix' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Barrés : donnée non disponible.')).toBeInTheDocument()
+  })
+
+  it('draws one curve per zone and the change', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show()
+    await userEvent.click(await screen.findByRole('tab', { name: 'Évolution' }))
+    expect(screen.getByText('Évolution du prix · médiane annuelle')).toBeInTheDocument()
+    const lines = screen.getAllByTestId('evolution-line')
+    expect(lines.map((l) => l.getAttribute('data-zone'))).toEqual(CODES)
+    expect(lines[0]!.querySelector('polyline')!.getAttribute('points')!.split(' ')).toHaveLength(3)
+    expect(screen.getByRole('img', { name: 'Médiane annuelle de 2021 à 2024' })).toBeInTheDocument()
+    expect(screen.getByText('−12 %')).toBeInTheDocument()
+    expect(screen.getByText('de 2021 à 2024')).toBeInTheDocument()
+    expect(screen.getByText('pas assez de ventes par année')).toBeInTheDocument()
+  })
+
+  it('stacks the DPE labels with the official colours and the share of F+G', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show()
+    await userEvent.click(await screen.findByRole('tab', { name: 'DPE' }))
+    expect(screen.getByText('DPE · répartition A → G · % passoires')).toBeInTheDocument()
+    const g = screen.getAllByTestId('dpe-G')
+    expect(g).toHaveLength(1) // Mérignac has no G: no empty segment
+    expect(g[0]!.style.width).toBe('8%')
+    expect(g[0]!.style.background).toBe('rgb(227, 6, 19)')
+    expect(screen.getByText('20 % F+G')).toBeInTheDocument()
+    expect(screen.getByText('0 % F+G')).toBeInTheDocument()
+    expect(screen.getByText(/emprise de la section/)).toBeInTheDocument()
+    expect(screen.getByText(/toute la commune/)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /^A 1 %, B 4 %, C 20 %/ })).toBeInTheDocument()
+  })
+
+  it('shows rents, yields and doctors, and says when there are none', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show()
+    await userEvent.click(await screen.findByRole('tab', { name: 'Loyers' }))
+    expect(screen.getByText('16,5 €/m²')).toBeInTheDocument()
+    expect(screen.getByText('aucune location en cache')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
+    expect(screen.getByText('4,2 %')).toBeInTheDocument()
+    expect(screen.getByText('pas assez de données (0 loyer, 3 ventes)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
+    expect(screen.getByText('médecins à moins de 650 m du centre')).toBeInTheDocument()
+    expect(screen.getByText('médecin à moins de 2 000 m du centre')).toBeInTheDocument()
+  })
+
+  it('moves between enabled tabs with the arrow keys, skipping the disabled ones', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show()
+    const rent = await screen.findByRole('tab', { name: 'Rendement' })
+    await userEvent.click(rent)
+    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'DPE' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'DPE' })).toHaveFocus()
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'Prix' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Médecins' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{Home}')
+    expect(screen.getByRole('tab', { name: 'Médecins' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('makes a zone the reference, removes one, and closes on the last', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    const { onCodesChange, onClose } = show()
+    await screen.findByText(/4\s975 €\/m²/)
+    expect(
+      screen.getByRole('button', { name: 'Prendre Bordeaux · section HT comme référence' }),
+    ).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Prendre Mérignac comme référence' }))
+    expect(onCodesChange).toHaveBeenLastCalledWith(['33281', '33063000HT'])
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer Bordeaux · section HT' }))
+    expect(onCodesChange).toHaveBeenLastCalledWith(['33281'])
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer la comparaison' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes when its only zone is removed', async () => {
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones: [] } }) })
+    const { onCodesChange, onClose } = show(['33063'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirer 33063' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(onCodesChange).not.toHaveBeenCalled()
+  })
+
+  it('names unknown zones and failed sources, zone by zone', async () => {
+    const body = {
+      ...COMPARE,
+      zones: [
+        zone('99999', { found: false, label: '99999', prices: null }),
+        zone('33063', { label: 'Bordeaux', errors: { dvf: 'source indisponible' } }),
+        zone('33281', { label: 'Mérignac', prices: { n: 0 } }),
+      ],
+    }
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body }) })
+    show(['99999', '33063', '33281'])
+    expect(await screen.findByText('zone inconnue')).toBeInTheDocument()
+    expect(screen.getByText('source indisponible')).toBeInTheDocument()
+    expect(screen.getByText('pas de vente retenue')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
+    expect(screen.getAllByText(/à moins de/)).toHaveLength(2)
+    await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
+    expect(screen.getAllByTestId('evolution-line')).toHaveLength(3)
+  })
+
+  it('says when a zone has no DPE, no centre or no evolution', async () => {
+    const body = {
+      ...COMPARE,
+      zones: [zone('33063', { dpe: null, doctors: null, evolution: null, yield: null })],
+    }
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body }) })
+    show(['33063'])
+    await userEvent.click(await screen.findByRole('tab', { name: 'DPE' }))
+    expect(screen.getByText('aucun DPE')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
+    expect(screen.getByText('centre de la zone inconnu')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
+    expect(screen.getByText('pas assez de données (0 loyer, 0 vente)')).toBeInTheDocument()
+  })
+
+  it('shows a skeleton while loading, then a discreet error with a retry', async () => {
+    const hold = holdReplies()
+    let fail = false
+    stubApi({
+      'GET /api/v1/map/zones/compare': () =>
+        fail ? { status: 503, body: { detail: 'x' } } : hold.reply(COMPARE)(),
+    })
+    const view = show()
+    expect(screen.getByRole('status', { name: 'Chargement de la comparaison…' })).toBeVisible()
+    // Before the API answers, the twelve tabs are listed and all off.
+    expect(screen.getAllByRole('tab').every((t) => (t as HTMLButtonElement).disabled)).toBe(true)
+    hold.release()
+    expect(await screen.findByText(/4\s975 €\/m²/)).toBeInTheDocument()
+    view.onClose.mockClear()
+    fail = true
+    renderPage(<ZoneComparePanel codes={CODES} onCodesChange={vi.fn()} onClose={vi.fn()} />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Comparaison indisponible pour le moment.')
+    fail = false
+    await userEvent.click(within(alert).getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findAllByText(/4\s975 €\/m²/)).toHaveLength(2)
+  })
+
+  it('passes the property type along', async () => {
+    const spy = stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show(CODES, { kind: 'house' })
+    await screen.findByText(/4\s975 €\/m²/)
+    expect(sent(spy)).toContain('GET /api/v1/map/zones/compare?codes=33063000HT%2C33281&kind=house')
+  })
+})

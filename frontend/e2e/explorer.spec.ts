@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 /** Acceptance scenarios of capture 3 (explorer) and the detail page, on the demo world. */
 
@@ -64,11 +64,13 @@ test('filters drawer narrows the results', async ({ page }) => {
 })
 
 test('list ↔ map', async ({ page }) => {
+  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await openExplorer(page, '?city=Nancy')
   await page.getByRole('button', { name: /Carte/ }).click()
   await expect(page.getByTestId('results-map')).toBeVisible()
-  // Markers are DOM nodes, drawn even when the basemap tiles are unreachable.
-  await expect(page.getByTestId('results-map').getByRole('button', { name: /€/ })).toHaveCount(12)
+  // Markers are DOM nodes, drawn even when the basemap tiles are unreachable;
+  // overlapping pins are grouped, `data-pinned` counts the ads they stand for.
+  await expect(page.getByTestId('results-map')).toHaveAttribute('data-pinned', '12')
   await page.getByRole('button', { name: /Liste/ }).click()
   await expect(page.getByRole('article')).toHaveCount(12)
 })
@@ -179,8 +181,7 @@ test('?vue=carte opens the map; list, back and reload round-trip', async ({ page
   await page.goto('/annonces?city=Nancy&vue=carte')
   const map = page.getByTestId('results-map')
   await expect(map).toBeVisible()
-  await expect(map.getByRole('button', { name: /€/ })).toHaveCount(12)
-  await expect(page.getByRole('list', { name: 'Annonces' })).toHaveCount(0)
+  await expect(map).toHaveAttribute('data-pinned', '12')
 
   await page.getByRole('button', { name: /Liste/ }).click()
   await expect(page).toHaveURL(/\/annonces\?city=Nancy$/)
@@ -195,7 +196,7 @@ test('?vue=carte opens the map; list, back and reload round-trip', async ({ page
   await page.getByRole('button', { name: 'Location' }).click()
   await expect(page).toHaveURL(/kind=for_rent/)
   await expect(page).toHaveURL(/vue=carte/)
-  await expect(page.getByTestId('results-map').getByRole('button', { name: /€/ })).toHaveCount(4)
+  await expect(page.getByTestId('results-map')).toHaveAttribute('data-pinned', '4')
 
   await page.reload()
   await expect(page.getByTestId('results-map')).toBeVisible()
@@ -210,4 +211,185 @@ test('no accessibility violations on the explorer and the detail page', async ({
   await expect(page.getByRole('heading', { name: 'Caractéristiques' })).toBeVisible()
   const detail = await new AxeBuilder({ page }).analyze()
   expect(detail.violations, JSON.stringify(detail.violations, null, 2)).toEqual([])
+})
+
+// ---- Vue carte de la maquette : colonne, épingles de la recherche, regroupements ----
+
+/** A single ad's pin: « Appartement à vendre, Nancy — 2 p. · 50 m² — 100 000 € ». */
+const PIN = / — [\d\s]+ €$/
+
+/** Zooms in (or out) by whole steps, each one left to settle (its `moveend` lays the pins out). */
+async function zoom(page: Page, map: Locator, steps: number) {
+  const button = page.getByRole('button', { name: steps > 0 ? 'Zoomer' : 'Dézoomer', exact: true })
+  for (let i = 0; i < Math.abs(steps); i++) {
+    const before = (await map.getAttribute('data-zoom'))!
+    await button.click()
+    await expect(map).not.toHaveAttribute('data-zoom', before)
+  }
+}
+
+async function onePin(map: Locator) {
+  const first = map.getByRole('button', { name: PIN }).first()
+  await expect(first).toBeVisible()
+  const name = (await first.getAttribute('aria-label'))!
+  return map.getByRole('button', { name, exact: true })
+}
+
+async function openMapView(page: Page, query: string, { drawer = true } = {}) {
+  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
+  await page.goto(`/annonces?${query}&vue=carte`)
+  // Framed on the search, its pins drawn.
+  await expect(page.getByTestId('results-map')).toHaveAttribute('data-pinned', /^[1-9]/, {
+    timeout: 15_000,
+  })
+  // On a phone the column is a drawer: pull it up to reach the rows.
+  if (drawer && isMobile(page))
+    await page.getByRole('button', { name: 'Afficher la liste' }).click()
+  const column = page.getByRole('complementary', { name: 'Liste des annonces' })
+  return { map: page.getByTestId('results-map'), column }
+}
+
+test('map view: the search in the column, every ad pinned, at every zoom', async ({ page }) => {
+  // The drawer stays down on a phone: the map's buttons are under it once pulled up.
+  const { map, column } = await openMapView(page, 'city=Nancy', { drawer: false })
+  await expect(column.getByRole('heading', { name: /12\sbiens/ })).toBeVisible()
+  await expect(column.getByRole('list', { name: 'Annonces' }).getByRole('article')).toHaveCount(12)
+  await expect(map).toHaveAttribute('data-pinned', '12')
+  // The price map is painted under them.
+  await expect(map).toHaveAttribute('data-drawn-cells', /^[1-9]\d*$/)
+  // Some pins overlap at the framing zoom: no more markers than ads, groups say how many.
+  const markers = Number(await map.getAttribute('data-markers'))
+  expect(markers).toBeGreaterThan(0)
+  expect(markers).toBeLessThanOrEqual(12)
+
+  // Zoomed out to the region: still there, now grouped.
+  await zoom(page, map, -6)
+  await expect(map).toHaveAttribute('data-pinned', '12')
+  await expect(map).toHaveAttribute('data-markers', '1')
+  const group = map.getByRole('button', { name: /^12 annonces regroupées/ })
+  await expect(group).toBeVisible()
+
+  // A group zooms in on its ads, splitting it up.
+  await group.click()
+  await expect(map).not.toHaveAttribute('data-markers', '1')
+  await expect(map).toHaveAttribute('data-pinned', '12')
+
+  // Zoomed in to the street: the single pins are there, and stay pins.
+  await zoom(page, map, 2)
+  await expect(map.getByRole('button', { name: PIN }).first()).toBeVisible()
+})
+
+test('map view: a pin puts its row forward, the second click opens the ad', async ({ page }) => {
+  test.skip(isMobile(page), 'the drawer covers the pins once pulled up: see the phone test')
+  const { map, column } = await openMapView(page, 'city=Nancy')
+  // Close enough for every ad to be its own pin.
+  await zoom(page, map, 2)
+  // Pinned down by its name: markers come and go while the zoom settles.
+  const pin = await onePin(map)
+  const price = (await pin.textContent())!.trim()
+  await pin.click()
+  await expect(pin).toHaveAttribute('aria-pressed', 'true')
+  const active = column.locator('article[data-active]')
+  await expect(active).toHaveCount(1)
+  await expect(active).toContainText(price)
+  await expect(active.getByRole('link')).toHaveAttribute('aria-current', 'true')
+
+  // The other way round: a row under the mouse lights its pin up.
+  await column.getByRole('article').nth(3).hover()
+  await expect(map.locator('[data-on="true"]').first()).toBeVisible()
+
+  await pin.click()
+  await expect(page).toHaveURL(/\/annonces\/demo\d{3}$/)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+})
+
+test('map view: pins answer the keyboard', async ({ page }) => {
+  test.skip(isMobile(page), 'no keyboard on the phone project')
+  const { map, column } = await openMapView(page, 'city=Nancy')
+  await zoom(page, map, 2)
+  const pin = await onePin(map)
+  await pin.focus()
+  await page.keyboard.press('Enter')
+  await expect(pin).toHaveAttribute('aria-pressed', 'true')
+  await expect(column.locator('article[data-active]')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/annonces\/demo\d{3}$/)
+})
+
+test('map view: numbered pages, the counter, and the URL keeping it all', async ({ page }) => {
+  const { column } = await openMapView(page, 'sort=price_asc')
+  await expect(column.getByRole('heading', { name: /48\sbiens/ })).toBeVisible()
+  await expect(page.getByTitle('Biens de la recherche')).toHaveText(/^48\s*biens$/)
+  const rows = column.getByRole('list', { name: 'Annonces' }).getByRole('article')
+  await expect(rows).toHaveCount(20)
+  const first = await rows.first().textContent()
+  const pages = column.getByRole('navigation', { name: 'Pages de résultats' })
+  await expect(pages.getByRole('button', { name: 'Page 1' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  await pages.getByRole('button', { name: 'Page 3' }).click()
+  await expect(page).toHaveURL(/page=3/)
+  await expect(page).toHaveURL(/sort=price_asc/)
+  await expect(rows).toHaveCount(8)
+  await expect(rows.first()).not.toHaveText(first ?? '')
+  await page.reload()
+  if (isMobile(page)) await page.getByRole('button', { name: 'Afficher la liste' }).click()
+  await expect(pages.getByRole('button', { name: 'Page 3' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  // A new filter starts again at page 1, on the map.
+  await page
+    .getByRole('group', { name: 'Type de transaction' })
+    .getByRole('button', { name: 'Location' })
+    .click()
+  await expect(page).toHaveURL(/kind=for_rent/)
+  await expect(page).not.toHaveURL(/page=/)
+  await expect(page).toHaveURL(/vue=carte/)
+})
+
+test('map view on a phone: the list is a drawer over the map', async ({ page }) => {
+  test.skip(!isMobile(page), 'phone layout')
+  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
+  await page.goto('/annonces?city=Nancy&vue=carte')
+  const column = page.getByRole('complementary', { name: 'Liste des annonces' })
+  await expect(page.getByRole('button', { name: 'Afficher la liste' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  )
+  await expect(column).toHaveAttribute('data-open', 'false')
+  // A pin pulls the drawer up on its row.
+  const map = page.getByTestId('results-map')
+  await expect(map).toHaveAttribute('data-pinned', '12', { timeout: 15_000 })
+  await zoom(page, map, 2)
+  await map.getByRole('button', { name: PIN }).first().click()
+  await expect(column).toHaveAttribute('data-open', 'true')
+  // The selected row (the mouse left over another row by the drawer may light that one too).
+  await expect(column.locator('a[aria-current="true"]')).toBeInViewport()
+  await page.getByRole('button', { name: 'Abaisser la liste' }).click()
+  await expect(column).toHaveAttribute('data-open', 'false')
+})
+
+test('map view: fold the column, switch base, no accessibility violations', async ({ page }) => {
+  const { map, column } = await openMapView(page, 'city=Nancy', { drawer: false })
+  await expect(map).toHaveAttribute('data-pinned', '12')
+  const axe = await new AxeBuilder({ page }).exclude('.maplibregl-canvas').analyze()
+  expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
+  const bases = page.getByRole('group', { name: 'Fond de carte' })
+  await bases.getByRole('button', { name: 'Satellite' }).click()
+  await expect(bases.getByRole('button', { name: 'Satellite' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  if (isMobile(page)) return
+  await expect(bases.getByRole('button', { name: 'Ensoleillement' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  )
+  await column.getByRole('button', { name: 'Replier la liste' }).click()
+  await expect(column).toBeHidden()
+  await page.getByRole('button', { name: /Déplier la liste/ }).click()
+  await expect(column).toBeVisible()
+  await expect(map).toHaveAttribute('data-pinned', '12')
 })

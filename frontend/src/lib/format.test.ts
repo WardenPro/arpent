@@ -9,9 +9,12 @@ import {
   formatMessageTime,
   formatPpsqm,
   formatPrice,
+  headline,
   opportunity,
+  pinLabel,
   place,
   sellerLabel,
+  shortFacts,
 } from './format'
 
 const nbsp = (s: string) => s.replace(/[\u202f\u00a0]/g, ' ')
@@ -168,5 +171,41 @@ group('formatDistance', () => {
     expect(nbsp(formatDistance(999))).toBe('999 m')
     expect(nbsp(formatDistance(1000))).toBe('1 km')
     expect(nbsp(formatDistance(2440))).toBe('2,4 km')
+  })
+})
+
+group('the map view’s short forms', () => {
+  it('says what is sold or let', () => {
+    expect(headline({ kind: 'for_sale', property_type: 'house' })).toBe('Maison à vendre')
+    expect(headline({ kind: 'for_rent', property_type: 'apartment' })).toBe('Appartement à louer')
+    expect(headline({ kind: 'for_sale', property_type: null })).toBe('Bien à vendre')
+    expect(headline({ kind: 'car', property_type: null })).toBe('Bien')
+  })
+
+  it('gives where and how big in one line', () => {
+    expect(nbsp(shortFacts({ city: 'Bordeaux', zipcode: '33200', rooms: 5, surface: 91 }))).toBe(
+      'Bordeaux (33200) — 5 p. · 91 m²',
+    )
+    expect(shortFacts({ city: 'Nancy', zipcode: null, rooms: null, surface: 1250 })).toMatch(
+      /^Nancy — 1\s250 m²$/,
+    )
+    expect(shortFacts({ city: null, zipcode: null, rooms: 2, surface: null })).toBe('2 p.')
+    expect(shortFacts({ city: null, zipcode: null, rooms: null, surface: null })).toBe('')
+  })
+
+  it('reads a pin aloud', () => {
+    const pin = {
+      kind: 'for_sale',
+      property_type: 'apartment',
+      city: 'Nancy',
+      rooms: 2,
+      surface: 50,
+    }
+    expect(nbsp(pinLabel({ ...pin, price: 100_000 }))).toBe(
+      'Appartement à vendre, Nancy — 2 p. · 50 m² — 100 000 €',
+    )
+    expect(pinLabel({ ...pin, city: null, rooms: null, surface: null, price: null })).toBe(
+      'Appartement à vendre — Prix non communiqué',
+    )
   })
 })

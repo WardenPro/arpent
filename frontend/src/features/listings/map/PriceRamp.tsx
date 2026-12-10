@@ -1,0 +1,77 @@
+import { formatPpsqm } from '../../../lib/format'
+import { legendClasses } from '../../map/palette'
+import type { Choropleth } from './choropleth'
+
+const count = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
+const plural = (n: number, [one, many]: [string, string]) =>
+  `${count.format(n)} ${n > 1 ? many : one}`
+
+function range(from: number | null, to: number | null): string {
+  if (from == null && to == null) return 'Un seul prix dans la zone'
+  if (from == null) return `moins de ${count.format(to!)} €/m²`
+  if (to == null) return `${count.format(from)} €/m² et plus`
+  return `${count.format(from)} à ${count.format(to)} €/m²`
+}
+
+type Props = { data?: Choropleth; loading: boolean; error: boolean }
+
+/**
+ * « PRIX DE VENTE (€/M², VENTES) · PAR COMMUNE » (or « PAR SECTION », zoomed
+ * in): the colour ramp of the choropleth with its cut points under the
+ * joins, and the figures of the zone shown. The ranges are a list for screen
+ * readers; the bar is decoration.
+ */
+export function PriceRamp({ data, loading, error }: Props) {
+  const zone = data?.zone
+  const classes = data && zone ? legendClasses(data.breaks, zone.medianPpsqm != null) : []
+  return (
+    <section
+      aria-label="Légende des prix"
+      aria-busy={loading}
+      className="w-72 max-w-full rounded-xl border border-line bg-bg/95 p-3 text-xs shadow-lg backdrop-blur"
+    >
+      <h2 className="font-semibold tracking-wide text-muted uppercase">
+        Prix de vente (€/m², ventes) · {data ? `par ${data.unit[0]}` : 'zone affichée'}
+      </h2>
+      {error ? (
+        <p className="mt-2">Données de prix indisponibles.</p>
+      ) : data?.tooWide ? (
+        <p className="mt-2">Zoomez sur une région pour afficher les prix.</p>
+      ) : classes.length > 0 && zone ? (
+        <>
+          <div aria-hidden="true" className="mt-2 flex h-2.5 overflow-hidden rounded-full">
+            {classes.map((c) => (
+              <span key={c.color} className="flex-1" style={{ background: c.color }} />
+            ))}
+          </div>
+          <div aria-hidden="true" className="relative mt-1 h-4 text-[11px] text-muted">
+            {data.breaks.map((b, i) => (
+              <span
+                key={b}
+                className="absolute -translate-x-1/2 tabular-nums"
+                style={{ left: `${((i + 1) / classes.length) * 100}%` }}
+              >
+                {count.format(b)}
+              </span>
+            ))}
+          </div>
+          <ul className="sr-only">
+            {classes.map((c) => (
+              <li key={c.color}>{range(c.from, c.to)}</li>
+            ))}
+          </ul>
+          <p className="mt-1">
+            <strong className="text-sm">{formatPpsqm(zone.medianPpsqm) ?? '—'}</strong>{' '}
+            <span className="text-muted">
+              · {plural(zone.sales, ['vente', 'ventes'])} · {plural(zone.units, data.unit)}
+            </span>
+          </p>
+        </>
+      ) : loading ? (
+        <p className="mt-2 text-muted">Chargement des prix…</p>
+      ) : (
+        <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
+      )}
+    </section>
+  )
+}
