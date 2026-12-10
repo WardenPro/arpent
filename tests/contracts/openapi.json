@@ -1840,6 +1840,137 @@
         "title": "LoginIn",
         "type": "object"
       },
+      "MapListing": {
+        "description": "One pin of the map at street level: enough to label it and open the ad.",
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "for_sale",
+              "for_rent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lng": {
+            "title": "Lng",
+            "type": "number"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Type"
+          },
+          "rooms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rooms"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "lat",
+          "lng"
+        ],
+        "title": "MapListing",
+        "type": "object"
+      },
+      "MapListings": {
+        "description": "The active ads of a small box, newest first, capped. `too_wide`: the box\nis a town or more, where the page keeps its commune bubbles.",
+        "properties": {
+          "listings": {
+            "items": {
+              "$ref": "#/components/schemas/MapListing"
+            },
+            "title": "Listings",
+            "type": "array"
+          },
+          "too_wide": {
+            "title": "Too Wide",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "listings",
+          "total",
+          "truncated",
+          "too_wide"
+        ],
+        "title": "MapListings",
+        "type": "object"
+      },
       "MapZone": {
         "properties": {
           "ads": {
@@ -7090,6 +7221,77 @@
           }
         },
         "summary": "Communes",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/v1/map/listings": {
+      "get": {
+        "description": "Les annonces actives d'une petite zone, une épingle chacune (carte zoomée).",
+        "operationId": "listings_api_v1_map_listings_get",
+        "parameters": [
+          {
+            "description": "ouest,sud,est,nord",
+            "in": "query",
+            "name": "bbox",
+            "required": true,
+            "schema": {
+              "description": "ouest,sud,est,nord",
+              "maxLength": 100,
+              "pattern": "^-?\\d+(\\.\\d+)?(,-?\\d+(\\.\\d+)?){3}$",
+              "title": "Bbox",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "for_sale",
+              "enum": [
+                "for_sale",
+                "for_rent"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapListings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Listings",
         "tags": [
           "map"
         ]

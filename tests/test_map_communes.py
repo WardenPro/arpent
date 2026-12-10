@@ -195,3 +195,77 @@ def test_an_empty_zoomed_box_has_no_bubble(explorer):  # noqa: F811
 def test_no_listings_cache_while_zoomed(explorer, monkeypatch):  # noqa: F811
     monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
     assert map_communes.communes(ZOOMED)["communes"] == []
+
+
+# ------------------------------------------- street level: one pin per ad
+
+STREET = (LNG - 0.01, LAT - 0.01, LNG + 0.01, LAT + 0.01)
+
+
+def test_street_level_lists_the_ads_themselves(explorer):  # noqa: F811
+    _add_ads(explorer, [
+        _map_ad("pin-rent", LAT + 0.004, LNG + 0.004, kind="for_rent", price=800),
+        _map_ad("pin-gone", LAT + 0.004, LNG + 0.004, removed=int(time.time())),
+        _map_ad("pin-paris", LAT + 0.004, LNG + 0.004, insee="75056", city="Paris"),
+        _map_ad("pin-noinsee", LAT + 0.005, LNG + 0.005, insee=None, city=None),
+        _map_ad("pin-far", *LONELY),
+    ])
+    out = map_communes.listings(STREET)
+    got = {l["id"] for l in out["listings"]}
+    # Every active sale in the box, whatever its INSEE code (or lack of one).
+    assert {"pin-paris", "pin-noinsee", "seaview", "commerce", "pro-flat", "bargain"} <= got
+    assert not got & {"pin-rent", "pin-gone", "pin-far", "far-away"}
+    assert all(l["kind"] == "for_sale" for l in out["listings"])
+    assert out["total"] == len(out["listings"]) and not out["truncated"] and not out["too_wide"]
+    w, s, e, n = STREET
+    assert all(w <= l["lng"] <= e and s <= l["lat"] <= n for l in out["listings"])
+    pin = next(l for l in out["listings"] if l["id"] == "pin-paris")
+    assert pin == {"id": "pin-paris", "title": "Annonce pin-paris", "price": 100_000.0,
+                   "kind": "for_sale", "property_type": "apartment", "surface": 50.0,
+                   "rooms": 2, "city": "Paris", "lat": LAT + 0.004, "lng": LNG + 0.004}
+    rents = map_communes.listings(STREET, "for_rent")["listings"]
+    assert "pin-rent" in {l["id"] for l in rents}
+    assert all(l["kind"] == "for_rent" for l in rents)
+
+
+def test_street_level_is_capped_newest_first(explorer, monkeypatch):  # noqa: F811
+    now = int(time.time())
+    _add_ads(explorer, [_map_ad(f"cap-{i}", LAT + 0.004, LNG + 0.004, first_seen=now - i)
+                        for i in range(5)]
+             # Same first sighting: the id breaks the tie, the same way every time.
+             + [_map_ad(f"tie-{c}", LAT + 0.004, LNG + 0.004, first_seen=now + 10) for c in "ba"])
+    monkeypatch.setattr(map_communes, "LISTING_LIMIT", 4)
+    out = map_communes.listings(STREET)
+    assert [l["id"] for l in out["listings"]] == ["tie-a", "tie-b", "cap-0", "cap-1"]
+    assert out["truncated"] and out["total"] > 4
+    assert map_communes.listings(STREET) == out
+
+
+def test_street_level_refuses_wide_boxes_and_empty_ones(explorer):  # noqa: F811
+    wide = map_communes.listings(BOX)
+    assert wide == {"listings": [], "total": 0, "truncated": False, "too_wide": True}
+    empty = map_communes.listings((1.0, 45.0, 1.01, 45.01))
+    assert empty == {"listings": [], "total": 0, "truncated": False, "too_wide": False}
+    # An inverted box contains nothing, rather than everything.
+    assert map_communes.listings((LNG + 0.01, LAT, LNG - 0.01, LAT + 0.01))["listings"] == []
+
+
+def test_street_level_without_a_listings_cache(explorer, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
+    assert map_communes.listings(STREET) == {
+        "listings": [], "total": 0, "truncated": False, "too_wide": False}
+
+
+def test_listings_route(api):
+    bbox = ",".join(str(v) for v in STREET)
+    r = api.get("/api/v1/map/listings", params={"bbox": bbox})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["listings"] and body["total"] == len(body["listings"]) and not body["too_wide"]
+    rents = api.get("/api/v1/map/listings", params={"bbox": bbox, "kind": "for_rent"}).json()
+    assert all(l["kind"] == "for_rent" for l in rents["listings"])
+    wide = ",".join(str(v) for v in BOX)
+    assert api.get("/api/v1/map/listings", params={"bbox": wide}).json()["too_wide"]
+    for bad in ("1,2,3", "a,b,c,d", "1,2,3,4,5"):
+        assert api.get("/api/v1/map/listings", params={"bbox": bad}).status_code == 422, bad
+    assert api.get("/api/v1/map/listings", params={"bbox": bbox, "kind": "car"}).status_code == 422

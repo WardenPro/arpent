@@ -179,6 +179,29 @@ class CommunesMap(BaseModel):
     zone: Optional[MapZone] = None
 
 
+class MapListing(BaseModel):
+    """One pin of the map at street level: enough to label it and open the ad."""
+    id: str
+    title: Optional[str] = None
+    price: Optional[float] = None
+    kind: Literal["for_sale", "for_rent"]
+    property_type: Optional[str] = None
+    surface: Optional[float] = None
+    rooms: Optional[int] = None
+    city: Optional[str] = None
+    lat: float
+    lng: float
+
+
+class MapListings(BaseModel):
+    """The active ads of a small box, newest first, capped. `too_wide`: the box
+    is a town or more, where the page keeps its commune bubbles."""
+    listings: list[MapListing]
+    total: int
+    truncated: bool
+    too_wide: bool
+
+
 class Place(BaseModel):
     name: str
     bbox: list[float] = Field(min_length=4, max_length=4)

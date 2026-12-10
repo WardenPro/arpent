@@ -668,6 +668,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/map/listings': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Listings
+     * @description Les annonces actives d'une petite zone, une épingle chacune (carte zoomée).
+     */
+    get: operations['listings_api_v1_map_listings_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/place': {
     parameters: {
       query?: never
@@ -1699,6 +1719,50 @@ export interface components {
       email: string
       /** Password */
       password: string
+    }
+    /**
+     * MapListing
+     * @description One pin of the map at street level: enough to label it and open the ad.
+     */
+    MapListing: {
+      /** City */
+      city?: string | null
+      /** Id */
+      id: string
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'for_sale' | 'for_rent'
+      /** Lat */
+      lat: number
+      /** Lng */
+      lng: number
+      /** Price */
+      price?: number | null
+      /** Property Type */
+      property_type?: string | null
+      /** Rooms */
+      rooms?: number | null
+      /** Surface */
+      surface?: number | null
+      /** Title */
+      title?: string | null
+    }
+    /**
+     * MapListings
+     * @description The active ads of a small box, newest first, capped. `too_wide`: the box
+     *     is a town or more, where the page keeps its commune bubbles.
+     */
+    MapListings: {
+      /** Listings */
+      listings: components['schemas']['MapListing'][]
+      /** Too Wide */
+      too_wide: boolean
+      /** Total */
+      total: number
+      /** Truncated */
+      truncated: boolean
     }
     /** MapZone */
     MapZone: {
@@ -4716,6 +4780,48 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['CommunesMap']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  listings_api_v1_map_listings_get: {
+    parameters: {
+      query: {
+        /** @description ouest,sud,est,nord */
+        bbox: string
+        kind?: 'for_sale' | 'for_rent'
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MapListings']
         }
       }
       /** @description Validation Error */

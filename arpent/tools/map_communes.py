@@ -56,6 +56,23 @@ GROUP BY insee_code
 """
 
 
+# Street level: the ads themselves, one pin each, once the page is zoomed in
+# far enough that a commune bubble would hide them. Every active ad with a
+# position counts, INSEE code or not. Newest first, the id breaking ties, so
+# a capped box always shows the same ads.
+LISTING_LIMIT = 300
+LISTING_MAX_SPAN_DEG = 0.3  # ~ a 20 km box: the page asks from zoom 14, a few km wide
+
+_LISTINGS_SQL = """
+SELECT id, title, price, kind, property_type, surface, rooms, city, lat, lng,
+       count(*) OVER () AS total
+FROM lbc.listings
+WHERE removed_at IS NULL AND kind = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+ORDER BY first_seen_at DESC, id
+LIMIT ?
+"""
+
+
 def _box(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
     w, s, e, n = bbox
     return s, n, w, e
@@ -103,6 +120,22 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
         "too_wide": False, "truncated": len(features) >= CELL_LIMIT,
         "value_kind": "weighted_cell_medians", "zone": _zone(found),
     }
+
+
+def listings(bbox: tuple[float, float, float, float], kind: str = "for_sale") -> dict[str, Any]:
+    """The active ads in a small box, for the pins the map draws at street
+    level. Wider boxes stay with the commune bubbles of `communes`."""
+    w, s, e, n = bbox
+    out: dict[str, Any] = {"listings": [], "total": 0, "truncated": False, "too_wide": False}
+    if e - w > LISTING_MAX_SPAN_DEG or n - s > LISTING_MAX_SPAN_DEG:
+        return {**out, "too_wide": True}
+    try:
+        rows = query(_LISTINGS_SQL, (kind, *_box(bbox), LISTING_LIMIT))
+    except Exception:  # noqa: BLE001 — no listings cache: an empty street, as for the bubbles
+        return out
+    total = int(rows[0]["total"]) if rows else 0
+    return {"listings": [{k: v for k, v in r.items() if k != "total"} for r in rows],
+            "total": total, "truncated": total > len(rows), "too_wide": False}
 
 
 _PLACE_SQL = """
