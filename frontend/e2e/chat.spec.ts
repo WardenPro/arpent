@@ -26,6 +26,17 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
     'href',
     /city=La\+Ciotat/,
   )
+  // On a wide screen the picks open on the right as they arrive, the rail folded to icons.
+  if (!test.info().project.name.includes('mobile')) {
+    const split = page.getByRole('complementary', { name: 'Annonces choisies' })
+    await expect(split.getByText('3 annonces choisies par l’assistant')).toBeVisible()
+    await expect(card.getByRole('button', { name: 'Ouvert à droite' })).toBeVisible()
+    await expect(page.getByRole('complementary', { name: 'Raccourcis' })).toBeVisible()
+    await split.getByRole('button', { name: 'Voir toutes les annonces' }).click()
+    await expect(split.getByText('6 biens')).toBeVisible()
+    await expect(split.getByRole('article')).toHaveCount(6)
+    await page.getByRole('button', { name: 'Déplier la barre latérale' }).click()
+  }
   // The conversation is listed in the rail and survives a reload.
   const rail = page.getByRole('complementary', { name: 'Navigation principale' })
   if (await rail.isVisible()) {
@@ -59,4 +70,25 @@ test('a message being typed is kept when the page is left and found again', asyn
   await expect(page.getByLabel('Votre message')).toHaveValue(
     'Maison à Metz, trois chambres, jardin',
   )
+})
+
+test('the zone analyst answers with the DVF price chart', async ({ page }) => {
+  await page.goto('/agents')
+  await page.getByRole('link', { name: "Discuter avec L'Analyste de zone" }).click()
+  await page.getByLabel('Votre message').fill('Les prix à Bordeaux ?')
+  await page.getByRole('button', { name: 'Envoyer' }).click()
+  const chart = page.getByRole('figure', { name: 'Prix médian au m² des appartements, Bordeaux' })
+  await expect(chart).toBeVisible()
+  await expect(chart.getByText(/T1 2022 à T2 2026/)).toBeVisible()
+  const legend = chart.getByRole('list', { name: 'Légende' })
+  await expect(legend.getByRole('listitem').first()).toHaveText(
+    /Bordeaux\s*4\s025 €\/m²\s*−11 % depuis T1 2022/,
+  )
+  await chart.getByRole('button', { name: 'Communes voisines' }).click()
+  await expect(legend).toContainText('Mérignac')
+  await chart.getByText('Voir les données').click()
+  await expect(chart.getByRole('table')).toContainText('T2 2026')
+
+  const axe = await new AxeBuilder({ page }).analyze()
+  expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
 })

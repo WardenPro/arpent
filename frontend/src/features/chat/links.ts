@@ -10,3 +10,8 @@ export function explorerLink(block: ListingsBlock): string {
   const query = params.toString()
   return `/annonces${query ? `?${query}` : ''}`
 }
+
+/** Which card a panel shows: the same picks, live or stored, are one card. */
+export function blockKey(block: ListingsBlock): string {
+  return `${block.title}\u0000${block.listing_ids.join(',')}`
+}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { useMe } from './api/account'
 import type { Me } from './api/client'
@@ -22,6 +22,7 @@ import { MapPage } from './features/map/MapPage'
 import { PricingPage } from './features/pricing/PricingPage'
 import { NotFound } from './pages/Placeholder'
 import { narrowScreen } from './lib/screen'
+import { ShellContext } from './lib/shell'
 
 /** Signed out: only the login and the invite pages exist. */
 export function App() {
@@ -95,31 +96,34 @@ function Shell({ me }: { me: Me }) {
     setSeen(location.key)
     if (narrowScreen()) setCollapsed(true)
   }
+  const controls = useMemo(() => ({ foldRail: () => setCollapsed(true) }), [])
   return (
     <div className="flex h-full">
       <Sidebar me={me} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
       <main className="min-w-0 flex-1 overflow-y-auto">
-        <Routes>
-          <Route path="/" element={<HomePage me={me} />} />
-          <Route path="/annonces" element={<ExplorerPage />} />
-          <Route path="/annonces/:id" element={<ListingPage />} />
-          <Route path="/carte" element={<MapPage />} />
-          <Route path="/agents" element={<AgentsPage />} />
-          <Route path="/documents" element={<DocumentsPage />} />
-          <Route path="/notifications" element={<NotificationsPage />} />
-          <Route path="/tarifs" element={<PricingPage />} />
-          <Route path="/compte" element={<AccountPage me={me} />} />
-          {/* A member who types /admin gets « introuvable », as the API answers 403. */}
-          {me.is_admin && <Route path="/admin" element={<AdminPage me={me} />} />}
-          <Route path="/chat" element={<ChatPage />} />
-          <Route path="/chat/:id" element={<ChatPage />} />
-          {/* Where a fresh account lands: the invite page unmounts as soon as the
+        <ShellContext.Provider value={controls}>
+          <Routes>
+            <Route path="/" element={<HomePage me={me} />} />
+            <Route path="/annonces" element={<ExplorerPage />} />
+            <Route path="/annonces/:id" element={<ListingPage />} />
+            <Route path="/carte" element={<MapPage />} />
+            <Route path="/agents" element={<AgentsPage />} />
+            <Route path="/documents" element={<DocumentsPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
+            <Route path="/tarifs" element={<PricingPage />} />
+            <Route path="/compte" element={<AccountPage me={me} />} />
+            {/* A member who types /admin gets « introuvable », as the API answers 403. */}
+            {me.is_admin && <Route path="/admin" element={<AdminPage me={me} />} />}
+            <Route path="/chat" element={<ChatPage />} />
+            <Route path="/chat/:id" element={<ChatPage />} />
+            {/* Where a fresh account lands: the invite page unmounts as soon as the
               session exists, so it cannot navigate there itself. */}
-          <Route path="/invitation/:token" element={<Navigate to="/annonces" replace />} />
-          {/* Same after a reset: the new session replaces the reset page. */}
-          <Route path="/reinitialiser/:token" element={<Navigate to="/compte" replace />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+            <Route path="/invitation/:token" element={<Navigate to="/annonces" replace />} />
+            {/* Same after a reset: the new session replaces the reset page. */}
+            <Route path="/reinitialiser/:token" element={<Navigate to="/compte" replace />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </ShellContext.Provider>
       </main>
       <InstallBanner />
     </div>

@@ -78,7 +78,7 @@ export type StreamEvent =
       event: 'tool_end'
       data: { id: string; name: string; ok: boolean; duration_ms: number; preview: string }
     }
-  | { event: 'ui_block'; data: ListingsBlock }
+  | { event: 'ui_block'; data: UiBlock }
   | { event: 'usage'; data: { input_tokens: number; output_tokens: number } }
   | { event: 'done'; data: { text: string } }
   | { event: 'error'; data: { message: string } }
@@ -92,6 +92,33 @@ export interface ListingsBlock {
   filters?: Record<string, unknown>
   total?: number
 }
+
+/** One line of a chart: a value per label of `x`, `null` where there is none. */
+export interface ChartSeries {
+  name: string
+  values: (number | null)[]
+  /** Sales behind each value, for the DVF price chart. */
+  n?: number[]
+}
+
+/** A chart in the answer: the site's DVF price chart (`present_price_chart`)
+ * or the model's own figures (`present_chart`). Several views share one axis:
+ * « Ville » and « Communes voisines » are two of them. */
+export interface ChartBlock {
+  type: 'chart'
+  kind: 'line' | 'bar'
+  title: string
+  subtitle?: string
+  unit?: string
+  /** What the values are, above the plot (« Prix médian au m², par trimestre »). */
+  measure?: string
+  x: string[]
+  views: { label: string; series: ChartSeries[] }[]
+  source?: string
+  caveat?: string
+}
+
+export type UiBlock = ListingsBlock | ChartBlock
 
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(

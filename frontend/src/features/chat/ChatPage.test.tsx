@@ -6,10 +6,12 @@ import {
   makeAgent,
   makeCard,
   makeDocument,
+  makePage,
   renderPage,
   sent,
   stubApi,
 } from '../../test/utils'
+import { ShellContext } from '../../lib/shell'
 import { ChatPage } from './ChatPage'
 
 const MODELS = {
@@ -120,6 +122,92 @@ describe('ChatPage', () => {
     expect(divider).toHaveAttribute('aria-valuenow', '45')
     await userEvent.click(within(right).getByRole('button', { name: 'Fermer le panneau' }))
     expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
+  })
+
+  describe('on a wide screen', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('opens the picks on the right as they arrive, folds the rail, and explores', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(min-width: 1024px)',
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+      const foldRail = vi.fn()
+      let stored: unknown[] = []
+      const spy = stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
+        'GET /api/v1/listings/cards': () => ({
+          body: [
+            makeCard('a1', { city: 'Nancy', price: 200_000 }),
+            makeCard('a2', { city: 'Nancy', price: 90_000 }),
+          ],
+        }),
+        'GET /api/v1/listings': () => ({
+          body: makePage([makeCard('s1'), makeCard('s2'), makeCard('s3')], { total: 12 }),
+        }),
+        [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
+          stored = [
+            { id: 1, role: 'user', content: 'À Nancy ?', tools: [], blocks: [], created_at: 1 },
+            {
+              id: 2,
+              role: 'assistant',
+              content: 'Voici.',
+              tools: [],
+              blocks: [BLOCK],
+              created_at: 2,
+            },
+          ]
+          return {
+            sse: [
+              ['ui_block', BLOCK],
+              ['done', { text: 'Voici.' }],
+            ],
+          }
+        },
+      })
+      renderPage(
+        <ShellContext.Provider value={{ foldRail }}>
+          <ChatPage />
+        </ShellContext.Provider>,
+        { path: `/chat/${CHAT.id}`, route: '/chat/:id' },
+      )
+      await userEvent.type(await screen.findByLabelText('Votre message'), 'À Nancy ?{Enter}')
+      const right = await screen.findByRole('complementary', { name: 'Annonces choisies' })
+      expect(foldRail).toHaveBeenCalledOnce()
+      expect(within(right).getByRole('heading', { name: 'Nancy' })).toBeInTheDocument()
+      expect(within(right).getByText('2 annonces choisies par l’assistant')).toBeInTheDocument()
+      // The picks, in the assistant's order, then by price on demand.
+      const prices = () =>
+        within(right)
+          .getAllByRole('article')
+          .map((a) => a.textContent)
+      await waitFor(() => expect(within(right).getAllByRole('article')).toHaveLength(2))
+      expect(prices()[0]).toMatch(/200\s000/)
+      await userEvent.selectOptions(within(right).getByLabelText('Trier par'), 'price_asc')
+      expect(prices()[0]).toMatch(/90\s000/)
+      // The whole search they came from, with its chips, without leaving the chat.
+      await userEvent.click(within(right).getByRole('button', { name: 'Voir toutes les annonces' }))
+      expect(within(right).getByText('Toutes les annonces de sa recherche')).toBeInTheDocument()
+      await waitFor(() => expect(within(right).getAllByRole('article')).toHaveLength(3))
+      expect(within(right).getByRole('button', { name: /Retirer Nancy/ })).toBeInTheDocument()
+      expect(sent(spy).some((r) => r.startsWith('GET /api/v1/listings?city=Nancy'))).toBe(true)
+      expect(within(right).getByRole('link', { name: 'Ouvrir en plein écran' })).toHaveAttribute(
+        'href',
+        '/annonces?city=Nancy&property_type=apartment',
+      )
+      // The card says where its picks are, and closes them.
+      const opened = screen.getByRole('button', { name: /Ouvert à droite/ })
+      expect(opened).toHaveAttribute('aria-pressed', 'true')
+      await userEvent.click(opened)
+      expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
+      expect(screen.getByRole('button', { name: /Comparer/ })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      )
+    })
   })
 
   it('a first message creates the conversation, then sends it there', async () => {

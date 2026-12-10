@@ -18,18 +18,35 @@ import { PhotoMosaic } from './PhotoMosaic'
  * stays a separate button above it — nesting a button in a link is invalid
  * and unreachable by keyboard.
  */
-export function ListingCardView({ card }: { card: ListingCard }) {
+export function ListingCardView({
+  card,
+  layout = 'card',
+}: {
+  card: ListingCard
+  /** `row`: the split view's list — photos left, text right — once its
+   * container is wide enough (`@container`), a card again below that. */
+  layout?: 'card' | 'row'
+}) {
   const ppsqm = card.kind === 'for_rent' ? null : formatPpsqm(card.price_per_sqm)
   const deal = card.kind === 'for_sale' ? opportunity(card.market?.decote_pct) : null
   const seller = sellerLabel(card.seller_kind)
+  const row = layout === 'row'
   return (
-    <article className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-panel transition-colors hover:border-muted/50">
-      <div className="relative h-52">
+    <article
+      className={`group relative flex flex-col overflow-hidden transition-colors ${
+        row
+          ? 'rounded-xl @xl:flex-row @xl:gap-5 @xl:rounded-none @xl:border-b @xl:border-line @xl:pb-6'
+          : 'rounded-xl border border-line bg-panel hover:border-muted/50'
+      }`}
+    >
+      <div
+        className={`relative h-52 ${row ? 'shrink-0 overflow-hidden rounded-xl @xl:h-64 @xl:w-[58%] @3xl:h-80' : ''}`}
+      >
         <PhotoMosaic images={card.images} title={card.title} seed={card.id} />
         <DpeBadge value={card.dpe} className="absolute top-2 left-2 shadow" />
         <FavoriteButton card={card} className="absolute top-2 right-2 z-10" />
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-3">
+      <div className={`flex flex-1 flex-col gap-1 ${row ? 'min-w-0 py-3 @xl:py-1' : 'p-3'}`}>
         <div className="flex items-baseline gap-2">
           <span className="text-lg font-semibold">{formatPrice(card.price, card.kind)}</span>
           {ppsqm && <span className="text-sm text-muted">{ppsqm}</span>}
@@ -49,7 +66,13 @@ export function ListingCardView({ card }: { card: ListingCard }) {
             {card.is_new && <Badge>Nouvelle annonce</Badge>}
           </div>
         )}
-        {card.excerpt && <p className="mt-1 line-clamp-3 text-sm text-fg/75">{card.excerpt}</p>}
+        {card.excerpt && (
+          <p
+            className={`mt-1 text-sm text-fg/75 ${row ? 'line-clamp-4 @xl:mt-3' : 'line-clamp-3'}`}
+          >
+            {card.excerpt}
+          </p>
+        )}
         {seller && <p className="mt-auto pt-2 text-xs text-muted">{seller}</p>}
       </div>
     </article>

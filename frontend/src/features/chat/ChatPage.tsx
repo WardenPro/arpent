@@ -12,9 +12,12 @@ import {
 import type { Agent, DocumentRef } from '../../api/client'
 import { useDocuments } from '../../api/documents'
 import { Skeleton } from '../../components/Skeleton'
+import { wideScreen } from '../../lib/screen'
+import { useShell } from '../../lib/shell'
 import { AgentAvatar } from '../agents/AgentAvatar'
 import { Composer } from './Composer'
 import { Messages, MessagesSkeleton } from './Messages'
+import { blockKey } from './links'
 import { SplitPanel } from './SplitPanel'
 import { useChatStream } from './useChatStream'
 
@@ -62,10 +65,25 @@ export function ChatPage() {
   // '' is the default: the file's council_model, else the conversation's own model.
   const storedCouncil = offered(stored?.council_model) ? (stored?.council_model ?? '') : ''
   const councilChosen = pick.council ?? storedCouncil
-  const { live, send, busy } = useChatStream(id)
+  const [right, setRightState] = useState<ListingsBlock | null>(null)
+  const { foldRail } = useShell()
+  // Opening the split folds the rail on a wide screen: the explorer needs the room.
+  const setRight = (block: ListingsBlock | null) => {
+    if (block && !right && wideScreen()) foldRail()
+    setRightState(block)
+  }
+  // The assistant's picks open on the right as they arrive, where there is room for both.
+  const { live, send, busy } = useChatStream(id, (block) => {
+    if (block.type === 'listings' && wideScreen()) setRight(block)
+  })
   const create = useCreateChat()
   const stop = useStopAnswer(id)
-  const [right, setRight] = useState<ListingsBlock | null>(null)
+  // Another conversation starts without the previous one's panel.
+  const [shownFor, setShownFor] = useState(id)
+  if (shownFor !== id) {
+    setShownFor(id)
+    setRightState(null)
+  }
   // `/chat?agent=…` starts a conversation with that agent; an existing chat
   // keeps the agent it was started with.
   const [params] = useSearchParams()
@@ -142,6 +160,7 @@ export function ChatPage() {
             live={live}
             pending={chat.data?.pending}
             onOpenRight={setRight}
+            opened={right ? blockKey(right) : null}
           />
         )
       )}
@@ -165,7 +184,7 @@ export function ChatPage() {
   return right ? (
     <Split
       left={conversation}
-      right={<SplitPanel block={right} onClose={() => setRight(null)} />}
+      right={<SplitPanel key={blockKey(right)} block={right} onClose={() => setRight(null)} />}
     />
   ) : (
     conversation
@@ -271,9 +290,13 @@ function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode 
     if (!rect || e.buttons !== 1) return
     setShare(clamp(((e.clientX - rect.left) / rect.width) * 100))
   }
+  // On a phone the panel covers the conversation; its « × » brings it back.
   return (
     <div ref={box} className="flex h-full" onPointerMove={drag}>
-      <div style={{ width: `${share}%` }} className="min-w-0">
+      <div
+        style={{ '--share': `${share}%` } as React.CSSProperties}
+        className="w-full min-w-0 md:w-(--share)"
+      >
         {left}
       </div>
       <div
@@ -288,9 +311,9 @@ function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode 
           if (e.key === 'ArrowLeft') setShare((s) => clamp(s - 5))
           if (e.key === 'ArrowRight') setShare((s) => clamp(s + 5))
         }}
-        className="w-1 cursor-col-resize bg-line hover:bg-accent focus:bg-accent focus:outline-none"
+        className="hidden w-1 shrink-0 cursor-col-resize bg-line hover:bg-accent focus:bg-accent focus:outline-none md:block"
       />
-      <div className="min-w-0 flex-1">{right}</div>
+      <div className="fixed inset-0 z-40 min-w-0 md:static md:z-auto md:flex-1">{right}</div>
     </div>
   )
 }
