@@ -126,6 +126,16 @@ SPECIALIST_SCRIPTS = {
 }
 
 
+# « L'Analyste de zone » asked about Bordeaux: the site draws the DVF chart
+# (demo_world.HISTORY), the model quotes the figures the tool sent back.
+ZONE_SCRIPT = [
+    {"tool_calls": [{"name": "present_price_chart", "arguments": {
+        "commune": "Bordeaux", "property_type": "apartment", "since_year": 2022}}]},
+    {"text": "À Bordeaux, le prix médian des appartements est de **4 025 €/m²** au "
+             "2e trimestre 2026, contre 4 520 €/m² début 2022 : un marché qui a reculé."},
+]
+
+
 def _assistant(workdir: Path) -> object:
     """The scripted model, with the real MCP server in memory instead of HTTP."""
     from contextlib import asynccontextmanager
@@ -143,7 +153,8 @@ def _assistant(workdir: Path) -> object:
         "      approfondi: {label: Approfondi, cost_in: 15, cost_out: 75}\n")
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,
-        "roles": {"L'Agent général": GENERAL_SCRIPT, **SPECIALIST_SCRIPTS}}))
+        "roles": {"L'Agent général": GENERAL_SCRIPT, "L'Analyste de zone": ZONE_SCRIPT,
+                  **SPECIALIST_SCRIPTS}}))
     os.environ["ARPENT_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
 
     @asynccontextmanager
