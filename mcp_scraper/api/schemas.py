@@ -666,3 +666,24 @@ class ScheduleOut(BaseModel):
     last_fired_at: Optional[int] = None
     skipped: Optional[str] = None  # why the last occurrence made no run
     last_run: Optional[RunOut] = None  # the run the last occurrence made
+
+
+class PushKeyOut(BaseModel):
+    # The VAPID applicationServerKey, base64url; None while push is not configured.
+    public_key: Optional[str] = None
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=200, pattern=r"^[A-Za-z0-9_=-]+$")
+    auth: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_=-]+$")
+
+
+class PushSubscriptionIn(BaseModel):
+    """What `PushSubscription.toJSON()` gives in the browser."""
+
+    endpoint: str = Field(max_length=1000)
+    keys: PushKeys
+
+
+class PushUnsubscribeIn(BaseModel):
+    endpoint: str = Field(max_length=1000)

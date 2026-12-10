@@ -6,6 +6,8 @@
 On the same tick, the saved searches with a veille IA that is due are run
 live and their best new ads notified (`watch.py`): that needs the assistant's
 settings too, for the model that picks and the MCP server that searches.
+Then what both found is pushed to the devices people opted in on, when
+LBC_VAPID_PRIVATE_KEY is set (`push.py`).
 
 Agent runs (`assistant/runs.py`) are looked for every LBC_RUNS_POLL seconds
 (default 5) and answered LBC_RUNS_CONCURRENCY at a time (default 2, 0 turns
@@ -36,7 +38,7 @@ from pathlib import Path
 from .. import backup, logs
 from ..appdb import db as appdb
 from ..assistant import runs, schedules, service
-from . import alerts, mail, watch
+from . import alerts, mail, push, watch
 
 log = logging.getLogger("lbc.worker")
 
@@ -48,6 +50,15 @@ def tick() -> alerts.Pass:
     log.info("alerts: %d searches, %d notifications, %d failed, %d mails",
              result.searches, result.created, len(result.failed), mailed)
     return result
+
+
+def push_tick() -> int:
+    """What the alerts and the veille just found, to the devices opted in."""
+    with appdb.session() as db:
+        reached = push.send_pending(db, int(time.time()))
+    if reached:
+        log.info("push: %d device(s) reached", reached)
+    return reached
 
 
 async def watch_tick(assistant: service.Assistant) -> watch.WatchPass:
@@ -136,6 +147,10 @@ async def serve(args: argparse.Namespace) -> int:
                 log.warning("watch: pass failed: %s", type(e).__name__)
                 if args.once:
                     return 1
+            try:
+                await asyncio.to_thread(push_tick)
+            except Exception as e:  # noqa: BLE001 — database away: next tick
+                log.warning("push: pass failed: %s", type(e).__name__)
             await asyncio.to_thread(maybe_backup)
         try:
             if args.once:
