@@ -133,6 +133,12 @@ async def _risks(insee: Optional[str], lat: float, lng: float,
         _, data = payload
         items = (data or {}).get("data") or (data or {}).get("results") or []
         items = items if isinstance(items, list) else []
+        if (not items and isinstance(data, dict) and data
+                and "data" not in data and "results" not in data):
+            # /rga ne pagine pas : un seul objet pour le point, {codeExposition,
+            # exposition}. Lu comme une liste, il donnait n=0 et le bloc
+            # argiles, le premier de la liste, restait muet.
+            items = [data]
         out[name] = {
             "n": len(items),
             # The first record verbatim: the field names differ per family and

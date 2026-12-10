@@ -602,6 +602,12 @@ async def test_a_hanging_risk_family_never_costs_the_other_blocks(stubs, monkeyp
     ({"data": "pas une liste"}, 0, None),
     ({}, 0, None),
     (None, 0, None),
+    # /rga ne pagine pas : un objet plat pour le point (réponse réelle, cf.
+    # test_environs). Il donnait n=0 et le bloc argiles restait muet.
+    ({"codeExposition": "3", "exposition": "Exposition forte"}, 1,
+     {"codeExposition": "3", "exposition": "Exposition forte"}),
+    ({"codeExposition": "0", "exposition": "Pas d'exposition"}, 1,
+     {"codeExposition": "0", "exposition": "Pas d'exposition"}),
 ])
 async def test_risk_payload_shapes(stubs, monkeypatch, payload, n, first):
     async def georisques(kind, **kw):
