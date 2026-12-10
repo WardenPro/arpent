@@ -280,22 +280,65 @@ function Conversation({
   )
 }
 
-/** Two panes and a draggable, keyboard-operable divider between them. */
+const SPLIT_KEY = 'arpent.split'
+const SPLIT_MIN = 25
+const SPLIT_MAX = 75
+
+function clampShare(v: number): number {
+  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v))
+}
+
+/** The share the person last chose for the conversation, 50 % by default. */
+function savedShare(): number {
+  try {
+    const v = Number(localStorage.getItem(SPLIT_KEY))
+    return v ? clampShare(v) : 50
+  } catch {
+    return 50
+  }
+}
+
+/**
+ * Two panes and a divider between them. Only the handle drags (pointer
+ * captured, so a fast move or one over the map does not lose it, and a text
+ * selection in the chat never resizes); the arrows, Home and End move it from
+ * the keyboard, a double click puts it back in the middle. The share is kept
+ * for the next split.
+ */
 function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode }) {
-  const [share, setShare] = useState(50)
+  const [share, setShareState] = useState(savedShare)
+  const [dragging, setDragging] = useState(false)
   const box = useRef<HTMLDivElement>(null)
-  const clamp = (v: number) => Math.min(75, Math.max(25, v))
-  const drag = (e: React.PointerEvent) => {
+  const setShare = (next: number | ((s: number) => number)) =>
+    setShareState((s) => {
+      const v = clampShare(typeof next === 'function' ? next(s) : next)
+      try {
+        localStorage.setItem(SPLIT_KEY, String(Math.round(v)))
+      } catch {
+        // Private mode: the share simply is not kept.
+      }
+      return v
+    })
+  const follow = (e: React.PointerEvent) => {
     const rect = box.current?.getBoundingClientRect()
-    if (!rect || e.buttons !== 1) return
-    setShare(clamp(((e.clientX - rect.left) / rect.width) * 100))
+    if (!dragging || !rect || rect.width === 0) return
+    setShare(((e.clientX - rect.left) / rect.width) * 100)
+  }
+  const onKey = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 1 : 5
+    if (e.key === 'ArrowLeft') setShare((s) => s - step)
+    else if (e.key === 'ArrowRight') setShare((s) => s + step)
+    else if (e.key === 'Home') setShare(SPLIT_MIN)
+    else if (e.key === 'End') setShare(SPLIT_MAX)
+    else return
+    e.preventDefault()
   }
   // On a phone the panel covers the conversation; its « × » brings it back.
   return (
-    <div ref={box} className="flex h-full" onPointerMove={drag}>
+    <div ref={box} className={`flex h-full ${dragging ? 'cursor-col-resize select-none' : ''}`}>
       <div
         style={{ '--share': `${share}%` } as React.CSSProperties}
-        className="w-full min-w-0 md:w-(--share)"
+        className={`w-full min-w-0 md:w-(--share) ${dragging ? 'pointer-events-none' : ''}`}
       >
         {left}
       </div>
@@ -304,16 +347,45 @@ function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode 
         aria-orientation="vertical"
         aria-label="Redimensionner"
         aria-valuenow={Math.round(share)}
-        aria-valuemin={25}
-        aria-valuemax={75}
+        aria-valuemin={SPLIT_MIN}
+        aria-valuemax={SPLIT_MAX}
+        aria-valuetext={`Conversation ${Math.round(share)} %`}
+        title="Glisser pour redimensionner, double-clic pour revenir au milieu"
         tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') setShare((s) => clamp(s - 5))
-          if (e.key === 'ArrowRight') setShare((s) => clamp(s + 5))
+        onKeyDown={onKey}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          setDragging(true)
         }}
-        className="hidden w-1 shrink-0 cursor-col-resize bg-line hover:bg-accent focus:bg-accent focus:outline-none md:block"
-      />
-      <div className="fixed inset-0 z-40 min-w-0 md:static md:z-auto md:flex-1">{right}</div>
+        onPointerMove={follow}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
+        onDoubleClick={() => setShare(50)}
+        // A 12 px target around a 1 px rule, with a grip in its middle.
+        className="group relative z-10 -mx-1.5 hidden w-3 shrink-0 cursor-col-resize touch-none justify-center focus:outline-none md:flex"
+      >
+        <span
+          aria-hidden
+          className={`h-full w-px transition-colors group-hover:bg-accent group-focus-visible:bg-accent ${
+            dragging ? 'bg-accent' : 'bg-line'
+          }`}
+        />
+        <span
+          aria-hidden
+          className={`absolute top-1/2 h-8 w-1.5 -translate-y-1/2 rounded-full border transition-colors group-hover:border-accent group-hover:bg-accent ${
+            dragging ? 'border-accent bg-accent' : 'border-line bg-panel'
+          }`}
+        />
+      </div>
+      <div
+        className={`fixed inset-0 z-40 min-w-0 md:static md:z-auto md:flex-1 ${
+          dragging ? 'pointer-events-none' : ''
+        }`}
+      >
+        {right}
+      </div>
     </div>
   )
 }

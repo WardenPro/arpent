@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -120,6 +120,27 @@ describe('ChatPage', () => {
     divider.focus()
     await userEvent.keyboard('{ArrowLeft}')
     expect(divider).toHaveAttribute('aria-valuenow', '45')
+    await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}')
+    expect(divider).toHaveAttribute('aria-valuenow', '44')
+    await userEvent.keyboard('{End}')
+    expect(divider).toHaveAttribute('aria-valuenow', '75')
+    // Only the handle drags: a pressed move elsewhere (a text selection) does not.
+    const split = divider.parentElement!
+    split.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect
+    fireEvent.pointerMove(split, { buttons: 1, clientX: 400 })
+    expect(divider).toHaveAttribute('aria-valuenow', '75')
+    fireEvent.pointerDown(divider, { button: 0, pointerId: 1 })
+    fireEvent.pointerMove(divider, { buttons: 1, clientX: 400, pointerId: 1 })
+    expect(divider).toHaveAttribute('aria-valuenow', '40')
+    fireEvent.pointerMove(divider, { buttons: 1, clientX: 50, pointerId: 1 })
+    expect(divider).toHaveAttribute('aria-valuenow', '25') // never narrower than a quarter
+    fireEvent.pointerUp(divider, { pointerId: 1 })
+    fireEvent.pointerMove(divider, { buttons: 1, clientX: 600, pointerId: 1 })
+    expect(divider).toHaveAttribute('aria-valuenow', '25')
+    // The share is kept for the next split; a double click centres it again.
+    expect(localStorage.getItem('arpent.split')).toBe('25')
+    await userEvent.dblClick(divider)
+    expect(divider).toHaveAttribute('aria-valuenow', '50')
     await userEvent.click(within(right).getByRole('button', { name: 'Fermer le panneau' }))
     expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
   })
