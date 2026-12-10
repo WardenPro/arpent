@@ -5,7 +5,8 @@ import { keyBytes } from '../../api/push'
 import { renderPage, sent, stubApi } from '../../test/utils'
 import { DevicePush } from './DevicePush'
 
-const KEY = 'BOrZ-3Hc1Yq8a0QwJ3Kp2Q'
+// A dummy VAPID public key: 65 bytes in base64url, low entropy on purpose.
+const KEY = 'B'.repeat(87)
 const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/abc'
 
 /** A browser with the Push API: one registration, one subscription at most. */
