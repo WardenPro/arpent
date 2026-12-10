@@ -179,3 +179,232 @@ async def test_pois_raises_when_every_mirror_fails(monkeypatch):
     stub_overpass(monkeypatch, handler)
     with pytest.raises(RuntimeError, match="all Overpass mirrors failed"):
         await geo.pois("school", 48.69, 6.18, 500)
+
+
+# ====================================================================
+# Régression : réponses Overpass et Nominatim enregistrées, zéro réseau.
+# ====================================================================
+
+# Une réponse Overpass telle que l'API la renvoie (`out center tags`) : en-tête,
+# un nœud, un chemin et une relation avec leur `center`, des tags partiels.
+OVERPASS_REPLY = {
+    "version": 0.6,
+    "generator": "Overpass API 0.7.62.1 084b4234",
+    "osm3s": {"timestamp_osm_base": "2026-12-01T10:00:00Z",
+              "copyright": "The data included in this document is from www.openstreetmap.org."},
+    "elements": [
+        {"type": "way", "id": 2, "center": {"lat": 48.6990, "lon": 6.1800},
+         "tags": {"amenity": "school", "name": "École élémentaire Jean Jaurès",
+                  "school:FR": "élémentaire"}},
+        {"type": "node", "id": 1, "lat": 48.6909, "lon": 6.1800,
+         "tags": {"amenity": "school", "name": "Groupe scolaire Saint-Pierre"}},
+        {"type": "relation", "id": 3, "center": {"lat": 48.7100, "lon": 6.1800},
+         "tags": {"amenity": "school"}},
+        {"type": "node", "id": 4, "lat": 48.6950, "lon": 6.1800, "tags": None},
+        {"type": "way", "id": 5, "tags": {"name": "sans géométrie"}},
+    ],
+}
+
+
+def record(seen: list, handler):
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+    return wrapped
+
+
+async def test_a_recorded_overpass_reply_is_read_sorted_and_named(monkeypatch):
+    stub_overpass(monkeypatch, lambda r: httpx.Response(200, json=OVERPASS_REPLY))
+    out = await geo.pois("primary_school", 48.69, 6.18, 3000)
+
+    assert [p.name for p in out] == [
+        "Groupe scolaire Saint-Pierre", None, "École élémentaire Jean Jaurès", None]
+    assert [p.lat for p in out] == [48.6909, 48.6950, 48.6990, 48.7100]
+    # Une distance réelle : 0,0009° de latitude font ~100 m.
+    assert out[0].distance_m == pytest.approx(100, abs=1)
+    assert out[2].distance_m == pytest.approx(1001, abs=2)
+    assert out[2].tags["school:FR"] == "élémentaire"
+    # Des tags `null` deviennent un dict vide, pas une erreur.
+    assert out[1].tags == {}
+    distances = [p.distance_m for p in out]
+    assert distances == sorted(distances)
+
+
+async def test_the_limit_reaches_overpass_and_trims_the_answer(monkeypatch):
+    seen: list[httpx.Request] = []
+    stub_overpass(monkeypatch, record(seen, lambda r: httpx.Response(200, json=OVERPASS_REPLY)))
+    out = await geo.pois("school", 48.69, 6.18, 3000, limit=2)
+    assert len(out) == 2 and out[0].name == "Groupe scolaire Saint-Pierre"
+    query = httpx.QueryParams(seen[0].content.decode())["data"]
+    assert query.endswith("out center tags 2;")
+    assert "[timeout:25]" in query
+
+
+async def test_the_request_is_a_post_with_a_user_agent(monkeypatch):
+    seen: list[httpx.Request] = []
+    stub_overpass(monkeypatch, record(seen, lambda r: httpx.Response(200, json={"elements": []})))
+    await geo.pois("bakery", 48.69, 6.18, 500)
+    assert len(seen) == 1
+    assert seen[0].method == "POST"
+    assert str(seen[0].url) == geo.OVERPASS_MIRRORS[0]
+    assert seen[0].headers["User-Agent"] == geo.DEFAULT_UA
+
+
+@pytest.mark.parametrize("body", [{}, {"elements": []}])
+async def test_an_empty_answer_is_an_empty_list(monkeypatch, body):
+    stub_overpass(monkeypatch, lambda r: httpx.Response(200, json=body))
+    assert await geo.pois("pharmacy", 48.69, 6.18, 500) == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "bug : geo.py:231-233 — Overpass signale un dépassement de délai par un 200 "
+    "portant `remark: runtime error` et une liste vide ; pois() le lit comme « aucun "
+    "POI » au lieu d'essayer le miroir suivant (le dossier affiche alors 0 école)"))
+async def test_a_runtime_error_remark_tries_the_next_mirror(monkeypatch):
+    seen: list[httpx.Request] = []
+    timed_out = {"remark": "runtime error: Query timed out in \"query\" at line 1 "
+                           "after 26 seconds.", "elements": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if len(seen) == 1:
+            return httpx.Response(200, json=timed_out)
+        return httpx.Response(200, json=OVERPASS_REPLY)
+
+    stub_overpass(monkeypatch, record(seen, handler))
+    assert len(await geo.pois("school", 48.69, 6.18, 3000)) == 4
+
+
+async def test_a_non_json_200_falls_through_to_the_next_mirror(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if len(seen) == 1:
+            return httpx.Response(200, text="<html>rate limited</html>")
+        return httpx.Response(200, json=OVERPASS_REPLY)
+
+    stub_overpass(monkeypatch, record(seen, handler))
+    out = await geo.pois("school", 48.69, 6.18, 3000)
+    assert len(seen) == 2 and len(out) == 4
+
+
+@pytest.mark.parametrize("failure", [
+    lambda r: httpx.Response(429, text="Too Many Requests"),
+    lambda r: httpx.Response(500, text="boom"),
+    lambda r: (_ for _ in ()).throw(httpx.ConnectTimeout("timeout", request=r)),
+    lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=r)),
+])
+async def test_every_kind_of_failure_tries_every_mirror_once(monkeypatch, failure):
+    seen: list[httpx.Request] = []
+    stub_overpass(monkeypatch, record(seen, failure))
+    with pytest.raises(RuntimeError, match=r"all Overpass mirrors failed \(3 tried\)"):
+        await geo.pois("school", 48.69, 6.18, 500)
+    assert [str(r.url) for r in seen] == geo.OVERPASS_MIRRORS
+
+
+async def test_the_last_mirror_can_still_answer(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if len(seen) < len(geo.OVERPASS_MIRRORS):
+            return httpx.Response(504)
+        return httpx.Response(200, json={"elements": [OVERPASS_REPLY["elements"][1]]})
+
+    stub_overpass(monkeypatch, record(seen, handler))
+    out = await geo.pois("school", 48.69, 6.18, 500)
+    assert [p.name for p in out] == ["Groupe scolaire Saint-Pierre"]
+    assert len(seen) == len(geo.OVERPASS_MIRRORS)
+
+
+async def test_an_unknown_category_sends_nothing(monkeypatch):
+    seen: list[httpx.Request] = []
+    stub_overpass(monkeypatch, record(seen, lambda r: httpx.Response(200, json={})))
+    with pytest.raises(ValueError, match="unknown POI category 'piscine'"):
+        await geo.pois("piscine", 48.69, 6.18, 500)
+    assert seen == []
+
+
+async def test_key_value_with_an_equal_sign_in_the_value(monkeypatch):
+    q = await build_query(monkeypatch, "name=A=B")
+    assert '["name"="A=B"]' in q
+
+
+def test_every_dossier_poi_kind_is_a_preset():
+    from arpent import dossier
+    assert set(dossier.POI_KINDS) <= set(geo.POI_PRESETS)
+
+
+# ---------- Nominatim ----------
+
+NOMINATIM_REPLY = [{
+    "place_id": 123, "lat": "48.6937223", "lon": "6.1834097",
+    "display_name": "Nancy, Meurthe-et-Moselle, Grand Est, France métropolitaine, France",
+    "boundingbox": ["48.6739", "48.7085", "6.1342", "6.2072"],
+    "type": "city", "importance": 0.7,
+}]
+
+
+def stub_nominatim(monkeypatch, handler) -> None:
+    stub_overpass(monkeypatch, handler)       # même client httpx, même module
+
+
+async def test_geocode_reads_a_recorded_nominatim_reply(monkeypatch):
+    seen: list[httpx.Request] = []
+    stub_nominatim(monkeypatch, record(seen, lambda r: httpx.Response(200, json=NOMINATIM_REPLY)))
+    point = await geo.geocode("Nancy")
+    assert (point.lat, point.lng) == (48.6937223, 6.1834097)
+    assert point.bbox == [48.6739, 48.7085, 6.1342, 6.2072]
+    assert point.type == "city" and point.display_name.startswith("Nancy")
+    params = seen[0].url.params
+    assert params["q"] == "Nancy" and params["countrycodes"] == "fr" and params["limit"] == "1"
+
+
+async def test_geocode_without_a_match_is_none(monkeypatch):
+    stub_nominatim(monkeypatch, lambda r: httpx.Response(200, json=[]))
+    assert await geo.geocode("Zzzz") is None
+
+
+@pytest.mark.parametrize("place", ["", "   "])
+async def test_geocode_of_nothing_sends_nothing(monkeypatch, place):
+    seen: list[httpx.Request] = []
+    stub_nominatim(monkeypatch, record(seen, lambda r: httpx.Response(200, json=[])))
+    assert await geo.geocode(place) is None
+    assert seen == []
+
+
+@pytest.mark.parametrize("bbox", [None, ["1", "2"], "48,49,6,7"])
+async def test_geocode_drops_a_malformed_bounding_box(monkeypatch, bbox):
+    reply = [{**NOMINATIM_REPLY[0], "boundingbox": bbox}]
+    stub_nominatim(monkeypatch, lambda r: httpx.Response(200, json=reply))
+    assert (await geo.geocode("Nancy")).bbox is None
+
+
+async def test_geocode_raises_on_an_http_error(monkeypatch):
+    stub_nominatim(monkeypatch, lambda r: httpx.Response(503, text="down"))
+    with pytest.raises(httpx.HTTPStatusError):
+        await geo.geocode("Nancy")
+
+
+@pytest.mark.parametrize("address,city", [
+    ({"city": "Nancy", "town": "x", "postcode": "54000", "country_code": "fr"}, "Nancy"),
+    ({"town": "Pont-à-Mousson"}, "Pont-à-Mousson"),
+    ({"village": "Fessy"}, "Fessy"),
+    ({"municipality": "Annecy"}, "Annecy"),
+    ({"county": "Haute-Savoie"}, "Haute-Savoie"),
+])
+async def test_reverse_geocode_falls_back_from_city_to_county(monkeypatch, address, city):
+    stub_nominatim(monkeypatch, lambda r: httpx.Response(200, json={"address": address}))
+    out = await geo.reverse_geocode(48.69, 6.18)
+    assert out["city"] == city
+    assert out["postcode"] == address.get("postcode")
+
+
+@pytest.mark.parametrize("reply", [
+    httpx.Response(200, json={"address": {"road": "Rue X"}}),
+    httpx.Response(200, json={}),
+    httpx.Response(200, json={"error": "Unable to geocode"}),
+    httpx.Response(500, text="boom"),
+    httpx.Response(200, text="not json"),
+])
+async def test_reverse_geocode_never_raises(monkeypatch, reply):
+    stub_nominatim(monkeypatch, lambda r: reply)
+    assert await geo.reverse_geocode(48.69, 6.18) is None
