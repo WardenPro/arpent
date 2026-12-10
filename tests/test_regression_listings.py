@@ -1,0 +1,626 @@
+"""Tests de régression du parcours annonces : `search_cache`, la fiche, les cartes.
+
+Ils verrouillent le comportement *actuel* de `tools/cache_search.py` filtre par
+filtre, tri par tri, sur le même monde DuckDB + SQLite que `test_cache_search`
+(ventes DVF à ~2 000 €/m² autour de Nancy, voitures, terrains, garage) auquel
+s'ajoutent quelques annonces écrites pour ces cas : une maison, des locations,
+une annonce sans prix, sans surface, sans coordonnées, une retirée, une vue il y
+a longtemps. Rien ne sort sur le réseau.
+
+Chaque test dit ce qu'il garde : si l'un d'eux rougit, c'est qu'un filtre, un
+tri ou un champ de carte a changé de sens pour l'explorateur ou l'assistant.
+"""
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from arpent.tools import cache_search
+from arpent.tools.cache_search import CacheQuery
+
+from .test_cache_search import NOW, explorer, ids  # noqa: F401 — fixture re-export
+from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
+
+DAY = 86_400
+
+
+def _row(lid: str, **over) -> dict:
+    """Une annonce de vente à Nancy, près du bloc DVF ; `over` remplace un champ."""
+    base = {
+        "id": lid, "site": "leboncoin", "kind": "for_sale", "property_type": "apartment",
+        "surface": 55.0, "rooms": 3, "dpe": "D", "price": 100_000.0, "seller_kind": "private",
+        "title": f"Annonce {lid}", "url": f"https://www.leboncoin.fr/ad/{lid}",
+        "lat": LAT + 0.004, "lng": LNG + 0.004, "zipcode": "54000", "city": "Nancy",
+        "department": "54", "insee_code": "54395",
+        "first_seen_at": NOW - 20 * DAY, "last_seen_at": NOW - DAY, "description": "",
+    }
+    base.update(over)
+    return base
+
+
+EXTRA = [
+    _row("house-big", property_type="house", surface=140.0, rooms=6, price=260_000.0,
+         dpe="E", title="Maison familiale avec jardin"),
+    _row("no-price", price=None, title="Prix sur demande"),
+    _row("no-surface", surface=None, price=70_000.0, title="Surface inconnue"),
+    _row("no-coords", lat=None, lng=None, price=80_000.0, title="Sans position"),
+    _row("old-seen", last_seen_at=NOW - 40 * DAY, price=101_000.0, title="Vue il y a longtemps"),
+    _row("gone", removed_at=NOW - DAY, price=102_000.0, title="Annonce retirée vue mer"),
+    _row("vandoeuvre", city="Vandœuvre-lès-Nancy", zipcode="54500", price=103_000.0,
+         title="Appartement à Vandœuvre"),
+    _row("rent-small", kind="for_rent", price=650.0, surface=45.0, rooms=2,
+         title="Location T2", description="Proche gare, piscine dans la résidence."),
+    _row("rent-big", kind="for_rent", price=900.0, surface=70.0, rooms=3, title="Location T3"),
+    _row("car-nocoords", kind="car", property_type=None, surface=None, rooms=None, dpe=None,
+         price=7_000.0, lat=None, lng=None, title="Citroën C3 sans position"),
+]
+
+
+def _insert(path, rows: list[dict]) -> None:
+    conn = sqlite3.connect(path)
+    for r in rows:
+        cols = list(r)
+        conn.execute(
+            f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+            [r[c] for c in cols],
+        )
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def reg(explorer):  # noqa: F811 — pytest fixture injection
+    _insert(explorer / "listings.db", EXTRA)
+    return explorer
+
+
+def search(**kw) -> dict:
+    return cache_search.search(CacheQuery(page_size=100, **kw))
+
+
+def found(**kw) -> set[str]:
+    return set(ids(search(**kw)))
+
+
+# ------------------------------------------------------------ filtres prix/surface
+
+def test_price_bounds_are_inclusive(reg):
+    # 90 000 et 95 000 sont des prix exacts du jeu : une borne égale les garde.
+    inside = found(price_min=90_000, price_max=95_000)
+    assert inside == {"seaview", "commerce"}
+
+
+def test_price_min_alone_and_price_max_alone(reg):
+    assert all(l["price"] >= 200_000 for l in search(price_min=200_000)["listings"])
+    assert found(price_min=200_000) == {"far-away", "house-big"}
+    cheap = found(price_max=66_000)
+    assert {"bargain", "viager", "plot-bargain", "plot-agricole", "parking-bargain"} <= cheap
+    assert all(l["price"] <= 66_000 for l in search(price_max=66_000)["listings"])
+
+
+def test_a_price_filter_drops_the_ads_without_a_price(reg):
+    assert "no-price" in found()
+    assert "no-price" not in found(price_max=10_000_000)
+    assert "no-price" not in found(price_min=0)
+
+
+def test_surface_bounds_are_inclusive_and_drop_unknown_surfaces(reg):
+    assert found(surface_min=140, surface_max=140) == {"house-big"}
+    assert "no-surface" not in found(surface_min=0)
+    big = search(surface_min=600)["listings"]
+    assert {l["id"] for l in big} == {"plot-bargain", "plot-agricole"}
+
+
+def test_rooms_min_is_a_floor(reg):
+    assert found(rooms_min=6) == {"house-big"}
+    assert all((l["rooms"] or 0) >= 3 for l in search(rooms_min=3)["listings"])
+
+
+# ------------------------------------------------------------- filtres de lieu
+
+@pytest.mark.parametrize("city", ["Nancy", "nancy", "NANCY", "nan"])
+def test_city_is_a_case_insensitive_substring(reg, city):
+    got = found(city=city)
+    assert {"seaview", "bargain", "vandoeuvre"} <= got
+    assert "far-away" not in got
+
+
+def test_city_folds_accents_both_ways(reg):
+    assert "vandoeuvre" in found(city="vandœuvre-lès")
+    assert "vandoeuvre" in found(city="Vandœuvre-LÈS-Nancy")
+    assert found(city="Strasbourg") == {"far-away"}
+
+
+def test_zipcode_is_exact(reg):
+    assert found(zipcode="54500") == {"vandoeuvre"}
+    assert found(zipcode="67000") == {"far-away"}
+    assert found(zipcode="13600") == set()
+
+
+def test_department_filter(reg):
+    assert found(department="67") == {"far-away"}
+    assert "far-away" not in found(department="54")
+
+
+def test_department_2a_is_matched_case_insensitively(reg):
+    _insert(reg / "listings.db", [_row("ajaccio", department="2A", city="Ajaccio",
+                                       zipcode="20000", lat=41.92, lng=8.74)])
+    assert found(department="2a") == {"ajaccio"}
+    assert found(department="2A") == {"ajaccio"}
+
+
+def test_near_circle_keeps_the_inside_and_drops_ads_without_coordinates(reg):
+    near = found(near=f"{LAT},{LNG}", radius_km=2)
+    assert {"seaview", "bargain", "house-big"} <= near
+    assert "far-away" not in near
+    assert "no-coords" not in near
+    # Sans cercle, l'annonce sans coordonnées reste listée.
+    assert "no-coords" in found()
+
+
+def test_a_tiny_radius_excludes_ads_just_outside(reg):
+    # `seaview` est à ~0,4 km du centre : un cercle de 100 m le laisse dehors.
+    assert "seaview" not in found(near=f"{LAT},{LNG}", radius_km=0.1)
+    assert "seaview" in found(near=f"{LAT},{LNG}", radius_km=1)
+
+
+# ------------------------------------------------------------- autres filtres
+
+def test_property_type_is_exact(reg):
+    assert found(property_type="house") == {"house-big"}
+    assert found(property_type="land") == {"plot-bargain", "plot-agricole"}
+    assert found(property_type="parking") == {"parking-bargain"}
+    assert "house-big" not in found(property_type="apartment")
+
+
+@pytest.mark.parametrize("ceiling,allowed", [
+    ("A", {"A"}), ("B", {"A", "B"}), ("C", {"A", "B", "C"}), ("G", set("ABCDEFG")),
+])
+def test_dpe_ceiling_keeps_only_the_better_letters(reg, ceiling, allowed):
+    listings = search(dpe_max=ceiling)["listings"]
+    assert listings
+    assert {l["dpe"] for l in listings} <= allowed
+
+
+def test_a_dpe_ceiling_drops_ads_whose_dpe_is_unknown(reg):
+    # Verrouille le comportement actuel : sans DPE, l'annonce sort de la sélection
+    # dès qu'un plafond est posé (les terrains n'ont pas de DPE).
+    assert "plot-bargain" in found()
+    assert "plot-bargain" not in found(dpe_max="G")
+
+
+def test_seller_kind(reg):
+    pro = search(seller_kind="pro")["listings"]
+    assert [l["id"] for l in pro] == ["pro-flat"]
+    assert all(l["seller_kind"] == "private" for l in search(seller_kind="private")["listings"])
+
+
+def test_seen_days_drops_ads_not_seen_recently(reg):
+    assert "old-seen" in found()
+    assert "old-seen" not in found(seen_days=30)
+    assert "old-seen" in found(seen_days=60)
+
+
+def test_filters_combine_with_and(reg):
+    got = found(city="Nancy", property_type="apartment", price_max=95_000, dpe_max="C")
+    assert got == {"seaview"}
+
+
+# ------------------------------------------------------------- mots-clés
+
+def test_keywords_match_title_or_body_and_fold_accents(reg):
+    assert "house-big" in found(q="JARDIN")                 # titre
+    assert "seaview" in found(q="balcon")                   # description
+    assert "commerce" in found(q="idéal")
+    assert "commerce" in found(q="ideal")
+
+
+def test_every_comma_term_must_match(reg):
+    assert found(q="vue mer, balcon") == {"seaview"}
+    assert found(q="vue mer, piscine") == set()
+
+
+def test_a_keyword_is_a_whole_word_not_a_substring(reg):
+    # « merce » est dans « commerce » et « commerces » : un mot entier seulement.
+    assert found(q="merce") == set()
+    assert "commerce" in found(q="commerce")
+
+
+def test_blank_or_punctuation_only_keywords_filter_nothing(reg):
+    total = search()["total"]
+    assert search(q="   ")["total"] == total
+    assert search(q=" , ; ! ")["total"] == total
+
+
+def test_regex_metacharacters_in_keywords_are_inert(reg):
+    # Une parenthèse ou un point ne passent jamais tels quels dans RE2.
+    assert search(q="(.*)")["total"] == search()["total"]
+    assert search(q="vue.mer")["total"] == 2   # lu comme « vue mer »
+
+
+# ------------------------------------------------------------- annonces retirées
+
+def test_removed_ads_are_hidden_from_the_list_and_the_count(reg):
+    assert "gone" not in found()
+    assert "gone" not in found(q="vue mer")
+    total_without = search()["total"]
+    conn = sqlite3.connect(reg / "listings.db")
+    conn.execute("UPDATE listings SET removed_at = NULL WHERE id = 'gone'")
+    conn.commit()
+    conn.close()
+    assert search()["total"] == total_without + 1
+
+
+def test_a_removed_ad_keeps_its_detail_page_and_its_card(reg):
+    # Verrouille le comportement actuel : un favori ou un message du chat qui
+    # pointe vers une annonce retirée l'affiche encore.
+    assert cache_search.detail("gone")["listing"]["id"] == "gone"
+    assert [c["id"] for c in cache_search.cards(["gone"])] == ["gone"]
+    assert cache_search.existing_ids(["gone"]) == {"gone"}
+
+
+# ------------------------------------------------------------- vente / location / voiture
+
+def test_kind_separates_sales_rentals_and_cars(reg):
+    sales = search()["listings"]
+    assert {l["kind"] for l in sales} == {"for_sale"}
+    assert found(kind="for_rent") == {"rent-small", "rent-big"}
+    cars = search(kind="car")["listings"]
+    assert cars and {l["kind"] for l in cars} == {"car"}
+
+
+def test_rentals_are_never_scored_against_dvf(reg):
+    for card in search(kind="for_rent")["listings"]:
+        assert card["market"] is None
+        assert card["price_per_sqm"] is not None   # le loyer au m² reste affiché
+
+
+def test_rental_keyword_and_price_filters(reg):
+    assert found(kind="for_rent", q="piscine") == {"rent-small"}
+    assert found(kind="for_rent", price_max=700) == {"rent-small"}
+
+
+def test_car_filters_fold_accents_and_bound_years_and_mileage(reg):
+    c3 = search(kind="car", brand="citroen", model="c3")["listings"]
+    assert c3 and all(l["brand"] == "Citroën" and "C3" in l["model"] for l in c3)
+    assert "other-model" not in {l["id"] for l in c3}
+    peugeot = search(kind="car", brand="PEUGEOT", year_min=2020, year_max=2021)["listings"]
+    assert peugeot and all(2020 <= l["year"] <= 2021 for l in peugeot)
+    low_km = search(kind="car", mileage_max=60_000)["listings"]
+    assert low_km and all(l["mileage_km"] <= 60_000 for l in low_km)
+    assert found(kind="car", fuel="diesel") == {"other-model"}
+    assert found(kind="car", gearbox="automatique") == set()
+
+
+def test_cars_are_scored_against_comparable_ads(reg):
+    by_id = {l["id"]: l for l in search(kind="car")["listings"]}
+    assert by_id["bargain-car"]["market"]["decote_pct"] > 0
+    # Une voiture n'a pas de prix au m², et sans marque elle n'a pas de cohorte.
+    assert by_id["car-nocoords"]["price_per_sqm"] is None
+    assert by_id["car-nocoords"]["market"] is None
+    # Le filtre marque écarte une voiture dont la marque est inconnue.
+    assert "car-nocoords" not in found(kind="car", brand="citroen")
+
+
+# ------------------------------------------------------------- tris
+
+def _prices(**kw) -> list:
+    return [l["price"] for l in search(**kw)["listings"]]
+
+
+def test_price_sorts_put_unknown_prices_last(reg):
+    asc = _prices(sort="price_asc")
+    desc = _prices(sort="price_desc")
+    assert asc[-1] is None and desc[-1] is None
+    assert asc[:-1] == sorted(asc[:-1])
+    assert desc[:-1] == sorted(desc[:-1], reverse=True)
+
+
+def test_ppsqm_sorts_order_on_price_per_m2_with_unknowns_last(reg):
+    for sort, reverse in (("ppsqm_asc", False), ("ppsqm_desc", True)):
+        listings = search(sort=sort, property_type="apartment")["listings"]
+        values = [l["price_per_sqm"] for l in listings]
+        known = [v for v in values if v is not None]
+        assert known == sorted(known, reverse=reverse)
+        assert values[len(known):] == [None] * (len(values) - len(known))
+
+
+def test_surface_sort_is_biggest_first(reg):
+    surfaces = [l["surface"] for l in search(sort="surface_desc")["listings"]]
+    known = [s for s in surfaces if s is not None]
+    assert known == sorted(known, reverse=True)
+    assert surfaces[len(known):] == [None] * (len(surfaces) - len(known))
+
+
+def test_recent_sort_is_last_seen_first(reg):
+    listings = search(sort="recent")["listings"]
+    seen = [l["last_seen_at"] for l in listings]
+    assert seen == sorted(seen, reverse=True)
+    assert listings[-1]["id"] == "old-seen"
+
+
+def test_ties_are_broken_by_id_so_pages_are_stable(reg):
+    # bargain et viager ont le même prix : l'ordre suit l'identifiant.
+    order = ids(search(sort="price_asc", price_min=65_000, price_max=65_000,
+                       property_type="apartment"))
+    assert order == ["bargain", "viager"]
+
+
+def test_default_sort_is_recent():
+    assert CacheQuery().sort == "recent"
+    assert CacheQuery().kind == "for_sale"
+    assert CacheQuery().page_size == 20
+
+
+def test_discount_sort_ranks_within_a_bounded_pool(reg, monkeypatch):
+    monkeypatch.setattr(cache_search, "RANK_POOL", 3)
+    out = search(sort="discount")
+    assert out["ranked_within"] == 3
+    assert len(out["listings"]) == 3
+    assert out["total"] > 3
+    # Sous le plafond, aucune mention.
+    monkeypatch.setattr(cache_search, "RANK_POOL", 1000)
+    assert search(sort="discount")["ranked_within"] is None
+
+
+def test_sql_sorts_never_report_a_ranking_pool(reg):
+    for sort in ("recent", "price_asc", "price_desc", "ppsqm_asc", "ppsqm_desc", "surface_desc"):
+        assert search(sort=sort)["ranked_within"] is None
+
+
+def test_relevance_falls_back_to_the_deal_score_without_keywords(reg):
+    listings = search(sort="relevance", property_type="apartment", city="Nancy")["listings"]
+    scores = [(l["market"] or {}).get("score") for l in listings]
+    known = [s for s in scores if s is not None]
+    assert known == sorted(known, reverse=True)
+
+
+def test_discount_pagination_has_no_overlap(reg):
+    total = search(sort="discount")["total"]
+    seen: list[str] = []
+    page = 1
+    while len(seen) < total:
+        got = ids(cache_search.search(CacheQuery(sort="discount", page=page, page_size=4)))
+        assert got, f"page {page} vide alors que {total - len(seen)} annonces restent"
+        seen += got
+        page += 1
+    assert len(seen) == len(set(seen)) == total
+
+
+# ------------------------------------------------------------- pagination
+
+def test_a_page_past_the_end_is_empty_but_keeps_the_total(reg):
+    total = search()["total"]
+    out = cache_search.search(CacheQuery(page=50, page_size=20))
+    assert out["listings"] == []
+    assert out["total"] == total
+    assert out["page"] == 50 and out["page_size"] == 20
+
+
+def test_the_last_page_holds_the_remainder(reg):
+    total = search()["total"]
+    size = 4
+    last = -(-total // size)
+    out = cache_search.search(CacheQuery(page=last, page_size=size))
+    assert len(out["listings"]) == total - (last - 1) * size
+
+
+def test_the_summary_describes_the_whole_selection(reg):
+    out = cache_search.search(CacheQuery(city="Strasbourg", page_size=1))
+    assert (out["total"], out["median_price"], out["median_ppsqm"]) == (1, 200_000.0, 4000.0)
+    empty = cache_search.search(CacheQuery(city="Nulle-Part"))
+    assert empty["total"] == 0 and empty["listings"] == []
+    assert empty["median_price"] is None and empty["median_ppsqm"] is None
+
+
+# ------------------------------------------------------------- la fiche
+
+def test_detail_of_a_flat_has_sales_cells_and_market(reg):
+    d = cache_search.detail("bargain")
+    assert d["listing"]["market"]["decote_pct"] > 0
+    assert d["sales"] and all("ppsqm" in s and "dist_m" in s for s in d["sales"])
+    dists = [s["dist_m"] for s in d["sales"]]
+    assert dists == sorted(dists)
+    assert d["cells"] and [c["res"] for c in d["cells"]] == sorted(c["res"] for c in d["cells"])
+    assert "comparables" not in d
+
+
+def test_detail_of_a_car_lists_comparables_not_sales(reg):
+    d = cache_search.detail("bargain-car")
+    assert d["comparables"]
+    assert "sales" not in d and "cells" not in d
+    assert d["listing"]["kind"] == "car"
+
+
+def test_detail_without_coordinates_has_no_market_blocks(reg):
+    d = cache_search.detail("no-coords")
+    assert d["listing"]["id"] == "no-coords"
+    assert "sales" not in d and "cells" not in d
+    assert d["listing"]["market"] is None
+
+
+def test_detail_of_a_rental_keeps_the_dvf_context_without_a_score(reg):
+    d = cache_search.detail("rent-small")
+    assert d["listing"]["market"] is None
+    assert "sales" in d and "cells" in d
+
+
+def test_detail_carries_the_whole_body_while_the_excerpt_is_cut(reg):
+    long = "mot " * 200
+    _insert(reg / "listings.db", [_row("long-body", description=long)])
+    d = cache_search.detail("long-body")["listing"]
+    assert d["description"] == long
+    assert d["excerpt"].endswith("…") and len(d["excerpt"]) <= cache_search.EXCERPT_CHARS + 1
+
+
+@pytest.mark.parametrize("missing", ["nope", "", "seaview' OR '1'='1"])
+def test_unknown_detail_is_none(reg, missing):
+    assert cache_search.detail(missing) is None
+
+
+# ------------------------------------------------------------- les cartes du chat
+
+def test_cards_keep_the_order_asked_and_skip_unknown_ids(reg):
+    got = [c["id"] for c in cache_search.cards(["pro-flat", "nope", "seaview", "bargain"])]
+    assert got == ["pro-flat", "seaview", "bargain"]
+
+
+def test_cards_collapse_duplicates_keeping_the_first_position(reg):
+    got = [c["id"] for c in cache_search.cards(["seaview", "bargain", "seaview"])]
+    assert got == ["seaview", "bargain"]
+
+
+def test_cards_are_capped(reg):
+    asked = [f"x{i}" for i in range(30)] + ["seaview"]
+    assert cache_search.cards(asked) == []      # « seaview » est au-delà du plafond
+    assert cache_search.cards([]) == []
+
+
+def test_cards_are_scored_like_the_explorer(reg):
+    card = cache_search.cards(["seaview"])[0]
+    listed = next(l for l in search()["listings"] if l["id"] == "seaview")
+    assert card == listed
+
+
+def test_existing_ids_keeps_only_known_ones(reg):
+    assert cache_search.existing_ids(["seaview", "nope", "bargain-car"]) == {"seaview", "bargain-car"}
+    assert cache_search.existing_ids([]) == set()
+
+
+# ------------------------------------------------------------- la carte elle-même
+
+def _card(row: dict, scored=None, now: float = 1_000_000.0, monkeypatch=None) -> dict:
+    monkeypatch.setattr(cache_search, "time", SimpleNamespace(time=lambda: now))
+    return cache_search.card(row, scored)
+
+
+@pytest.mark.parametrize("age_days,new", [(0, True), (2.99, True), (3.0, False), (10, False)])
+def test_new_badge_lasts_three_days(monkeypatch, age_days, new):
+    now = 10_000_000.0
+    card = _card({"id": "x", "first_seen_at": now - age_days * DAY}, now=now,
+                 monkeypatch=monkeypatch)
+    assert card["is_new"] is new
+
+
+def test_no_first_seen_means_not_new(monkeypatch):
+    assert _card({"id": "x"}, monkeypatch=monkeypatch)["is_new"] is False
+
+
+@pytest.mark.parametrize("price,surface,ppsqm", [
+    (100_000, 50, 2000.0), (100_000, 3, 33333.33), (None, 50, None),
+    (100_000, None, None), (100_000, 0, None), (0, 50, None),
+])
+def test_price_per_m2_is_rounded_and_never_divides_by_nothing(monkeypatch, price, surface, ppsqm):
+    card = _card({"id": "x", "price": price, "surface": surface}, monkeypatch=monkeypatch)
+    assert card["price_per_sqm"] == ppsqm
+
+
+def test_excerpt_flattens_whitespace_and_cuts_on_a_word(monkeypatch):
+    short = _card({"id": "x", "description": "  Belle\n\nmaison\t lumineuse  "},
+                  monkeypatch=monkeypatch)
+    assert short["excerpt"] == "Belle maison lumineuse"
+    body = ("abcdefghij " * 40).strip()
+    cut = _card({"id": "x", "description": body}, monkeypatch=monkeypatch)["excerpt"]
+    assert cut.endswith("…")
+    assert not cut[:-1].endswith(" ")
+    assert set(cut[:-1].split(" ")) == {"abcdefghij"}
+    assert len(cut) <= cache_search.EXCERPT_CHARS + 1
+    exact = "a" * cache_search.EXCERPT_CHARS
+    assert _card({"id": "x", "description": exact}, monkeypatch=monkeypatch)["excerpt"] == exact
+    assert _card({"id": "x", "description": None}, monkeypatch=monkeypatch)["excerpt"] == ""
+
+
+def test_market_keeps_only_the_published_fields(monkeypatch):
+    scored = {"score": 0.8, "decote_pct": 22.0, "robust_z": -1.5, "confidence": "high",
+              "penalties": [], "market": {"n": 40}, "reference_model": "median",
+              "expected_price": 120_000, "internal_debug": "secret", "cohort_rows": [1, 2]}
+    market = _card({"id": "x"}, scored, monkeypatch=monkeypatch)["market"]
+    assert set(market) == {"score", "decote_pct", "robust_z", "confidence", "penalties",
+                           "market", "reference_model", "expected_price"}
+    assert _card({"id": "x"}, {}, monkeypatch=monkeypatch)["market"] is None
+    assert _card({"id": "x"}, None, monkeypatch=monkeypatch)["market"] is None
+    partial = _card({"id": "x"}, {"decote_pct": 5.0}, monkeypatch=monkeypatch)["market"]
+    assert partial == {"decote_pct": 5.0}
+
+
+def test_card_payload_has_a_fixed_set_of_keys(monkeypatch):
+    card = _card({"id": "x", "secret_column": 1}, monkeypatch=monkeypatch)
+    assert "secret_column" not in card
+    assert {"id", "kind", "price", "surface", "images", "excerpt", "price_per_sqm",
+            "is_new", "market", "lat", "lng", "first_seen_at", "last_seen_at"} <= set(card)
+    assert "description" not in card
+
+
+@pytest.mark.parametrize("value,expected", [
+    (None, None), (float("nan"), None), (float("inf"), None), (1.005, 1.0), (2.346, 2.35),
+    (7, 7.0),
+])
+def test_round_helper(value, expected):
+    assert cache_search._round(value) == expected
+
+
+def test_images_keep_only_https_strings_in_order():
+    raw = '["https://a/1.jpg", 42, "ftp://x", "https://a/2.jpg", {"u": 1}]'
+    assert cache_search.parse_images(raw) == ["https://a/1.jpg", "https://a/2.jpg"]
+    assert cache_search.parse_images(["https://a/3.jpg"]) == ["https://a/3.jpg"]
+    assert cache_search.parse_images('{"a": "https://x"}') == []
+
+
+# ------------------------------------------------------------- validation
+
+@pytest.mark.parametrize("good", [
+    {"department": "2A"}, {"department": "2b"}, {"department": "971"}, {"near": "-90,180"},
+    {"near": "0,0"}, {"radius_km": 100}, {"page": 500}, {"page_size": 100},
+    {"seen_days": 3650}, {"year_min": 1900, "year_max": 2100},
+])
+def test_accepts_the_edges_of_the_contract(good):
+    CacheQuery(**good)
+
+
+@pytest.mark.parametrize("bad", [
+    {"radius_km": 100.5}, {"page": 501}, {"seen_days": 0}, {"seen_days": 3651},
+    {"price_min": -1}, {"surface_max": -1}, {"rooms_min": 51}, {"year_min": 1899},
+    {"property_type": "castle"}, {"seller_kind": "agency"}, {"sort": "random"},
+    {"city": "x" * 81}, {"zipcode": "5400A"}, {"department": "2C"},
+])
+def test_rejects_just_outside_the_contract(bad):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        CacheQuery(**bad)
+
+
+def test_legacy_filters_forward_only_what_is_set():
+    cq = CacheQuery(city="Nancy", price_max=1, q="vue", department="54", dpe_max="C")
+    # q, department et dpe_max ont leur propre SQL ; le reste passe par data.filter_sql.
+    assert cq.legacy_filters() == {"city": "Nancy", "price_max": 1}
+
+
+# ------------------------------------------------------------- location : la valeur de `kind`
+
+def test_the_indexer_files_a_rental_under_for_rent():
+    """Ce que le cache contient réellement pour une location : `for_rent`, la
+    valeur que `search_cache`, l'explorateur et le champ de recherche utilisent."""
+    from arpent import search_index
+    from arpent.schemas import Listing
+
+    ad = Listing(site="leboncoin", id="1", title="T2",
+                 url="https://www.leboncoin.fr/ad/locations/1")
+    assert search_index.typed_fields(ad, {})["kind"] == "for_rent"
+    assert search_index.typed_fields(ad, {"kind": "for_rent"})["kind"] == "for_rent"
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "bug : yields.py (l. 55 et 141) et web/data.py::cell_rent (l. 651) lisent "
+    "kind = 'rental', alors que l'indexeur écrit 'for_rent' : le rendement "
+    "locatif ne voit jamais une location réellement indexée"))
+def test_the_rental_yield_counts_the_rentals_the_indexer_wrote(reg):
+    from arpent import yields
+
+    # Le monde de test écrit ses locations en 'rental' ; le vrai cache, en 'for_rent'.
+    conn = sqlite3.connect(reg / "listings.db")
+    conn.execute("UPDATE listings SET kind = 'for_rent' WHERE kind = 'rental'")
+    conn.commit()
+    conn.close()
+    assert yields.commune_yield(insee="54395")["rents"]["n"] >= 6
