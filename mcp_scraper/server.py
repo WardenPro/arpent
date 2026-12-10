@@ -27,7 +27,7 @@ import asyncio
 
 from mcp.server.fastmcp import FastMCP
 
-from . import budget, detect, playbook, settings, store
+from . import budget, detect, freshness, playbook, settings, store
 from .adapters import registry
 from .aggregate import stats, with_gap_from_median
 from .browser import get_pool
@@ -449,8 +449,17 @@ async def search(
     page: int = 1,
     limit: int = 20,
     backend: str = "auto",
+    refresh: bool = False,
+    max_age_days: Optional[float] = None,
 ) -> dict:
     """Search a marketplace for listings.
+
+    Paid, except when the area was read recently: a search whose area (city,
+    postcode, department or circle) was already searched with filters at
+    least as wide less than `max_age_days` ago is answered from the stored
+    listings, free — `source: "cache"` and a `freshness` block saying how old
+    that sweep is. Quote that age. Concurrent searches of one area are run
+    once: the second waits for the first and reuses its results.
 
     Args:
         site: adapter id from `list_sites`.
@@ -481,6 +490,11 @@ async def search(
             "browser"  force the local patchright browser. No external
                        cost but at risk of DataDome challenges from a
                        single IP.
+        refresh: true ONLY when the user explicitly asks for live / today's
+            listings. Skips the freshness rule and scrapes (still once per
+            area when several such requests arrive together).
+        max_age_days: freshness window for this call (default
+            LBC_SEARCH_MAX_AGE_DAYS, 5). 0 behaves like refresh.
 
     Filter schema (all optional):
         kind: "for_sale" | "for_rent" | "car"
@@ -526,9 +540,11 @@ async def search(
         seller_kind: "private" | "pro"
     """
     adapter = registry.get(site)
+    started = time.time()
+    sf = SearchFilters(**(filters or {}))
     # Stable cache key from filter dict (include backend so a forced
     # retry via different transport doesn't return the cached payload).
-    fk = SearchFilters(**(filters or {})).model_dump(exclude_none=True)
+    fk = sf.model_dump(exclude_none=True)
     key = f"search:{site}:{query}:{sorted(fk.items())}:{page}:{limit}:{backend}"
 
     async def _do() -> SearchResult:
@@ -536,11 +552,36 @@ async def search(
             query=query, filters=filters or {}, page=page, limit=limit, backend=backend,
         )
 
-    result = await _cache.get_or_set(key, _do)
+    age = freshness.max_age_days() if max_age_days is None else max(0.0, max_age_days)
+    refresh = refresh or age == 0
+    req = freshness.request_of(site, query, sf, page, limit)
+    if req is None:
+        result = await (_do() if refresh else _cache.get_or_set(key, _do))
+        await _index(result, filters or {})
+        return {**result.model_dump(), "source": "live"}
 
-    # Auto-index every search result in the DB
+    since = started if refresh else started - age * freshness.DAY
+    if not refresh:
+        hit = await asyncio.to_thread(freshness.lookup, req, since)
+        if hit is not None:
+            return hit
+    async with freshness.area_lease(req):
+        # Another request may have searched this area while we waited for it.
+        hit = await asyncio.to_thread(freshness.lookup, req, since, refresh=refresh)
+        if hit is not None:
+            return hit
+        # The response cache may hold this exact request for up to an hour:
+        # fine inside a 5-day window, not inside a window shorter than that.
+        reuse = not refresh and age * freshness.DAY >= max(_cache.ttl, _cache.disk_ttl)
+        result = await (_cache.get_or_set(key, _do) if reuse else _do())
+        await _index(result, filters or {})
+        await asyncio.to_thread(freshness.record, req, result)
+    return {**result.model_dump(), "source": "live"}
+
+
+async def _index(result: SearchResult, f: dict[str, Any]) -> None:
+    """Auto-index every search result in the DB."""
     if result.listings:
-        f = filters or {}
         filter_kind = f.get("kind")
         upsert_items: list[tuple] = []
         for lst in result.listings:
@@ -581,8 +622,6 @@ async def search(
                 extra["department"] = f["department"]
             upsert_items.append((lst, extra))
         await asyncio.to_thread(store.upsert_listings, upsert_items)
-
-    return result.model_dump()
 
 
 @mcp.tool()

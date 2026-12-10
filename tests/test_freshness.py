@@ -1,0 +1,280 @@
+"""Freshness of an area: `search` answers from the store when the area is recent.
+
+The end-to-end tests go through the real `search` tool with a counting fake
+adapter: the number of upstream calls is the thing being tested — each one is
+a paid BrightData request in production.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+
+import pytest
+
+from mcp_scraper import freshness, store
+from mcp_scraper.adapters.base import ScrapeAdapter, registry
+from mcp_scraper.filters import NearFilter, SearchFilters
+from mcp_scraper.schemas import Listing, Location, Money, SearchResult
+
+DAY = 86400
+
+
+# ------------------------------------------------------------------ fake site
+
+class CountingAdapter(ScrapeAdapter):
+    """Announces `available` ads in the asked city and returns up to `limit`."""
+
+    id = "fresh"
+    description = "counting test adapter"
+    domains = ("fresh.test",)
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.available = 6
+        self.delay = 0.0
+
+    async def search(self, query=None, filters=None, page=1, limit=20, backend="auto"):
+        self.calls += 1
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        f = filters or {}
+        city, zipcode = f.get("city") or "Metz", f.get("zipcode") or "57000"
+        ads = [
+            Listing(site=self.id, id=f"{city}-{i}", url=f"https://fresh.test/ad/{city}-{i}",
+                    title=f"Maison {i} à {city}", price=Money(amount=100_000.0 * i),
+                    location=Location(city=city, zipcode=zipcode, lat=49.1, lng=6.17))
+            for i in range(1, self.available + 1)
+        ]
+        ads = [a for a in ads if f.get("price_max") is None
+               or a.price.amount <= f["price_max"]]
+        kept = ads[:limit]
+        return SearchResult(
+            site=self.id, query={"filters": f}, total=len(ads), page=page,
+            # Read up to the ad that filled the page, as leboncoin does.
+            scanned=len(kept) if len(kept) == limit else len(ads),
+            listings=kept,
+        )
+
+    async def get_detail(self, url, backend="auto"):  # pragma: no cover - unused
+        raise NotImplementedError
+
+
+@pytest.fixture
+def site():
+    adapter = CountingAdapter()
+    registry.register(adapter)
+    yield adapter
+    registry._by_id.pop(adapter.id, None)
+
+
+@pytest.fixture
+def city():
+    """A city no other test has searched: the listings DB is per session."""
+    return f"Ville{uuid.uuid4().hex[:8]}"
+
+
+async def _search(city, *, limit=20, page=1, **kw):
+    from mcp_scraper.server import search
+
+    filters = {"kind": "for_sale", "property_type": "house", "city": city,
+               **kw.pop("filters", {})}
+    return await search(site="fresh", filters=filters, limit=limit, page=page, **kw)
+
+
+# ------------------------------------------------------------------ areas
+
+def test_area_follows_leboncoin_precedence():
+    near = NearFilter(lat=49.1, lng=6.17, radius_m=5000)
+    assert freshness.area_of(SearchFilters(near=near, city="Metz")).kind == "near"
+    a = freshness.area_of(SearchFilters(city="Metz", zipcode="57000"))
+    assert (a.kind, a.value, a.departments) == ("zipcode", "57000", frozenset({"57"}))
+    assert freshness.area_of(SearchFilters(city="Écrouves")).value == "ecrouves"
+    assert freshness.area_of(SearchFilters(department="2a")).value == "2A"
+    assert freshness.area_of(SearchFilters(kind="for_sale")) is None
+
+
+def test_a_department_contains_its_postcodes_but_not_a_bare_city():
+    dept = freshness.Area("department", "57")
+    assert dept.contains(freshness.area_of(SearchFilters(zipcode="57000")))
+    assert dept.contains(freshness.area_of(SearchFilters(city="Metz", department="57")))
+    assert not dept.contains(freshness.area_of(SearchFilters(zipcode="54000")))
+    # Without a postcode or a department, nothing says Metz is in the 57.
+    assert not dept.contains(freshness.area_of(SearchFilters(city="Metz")))
+
+
+def test_a_circle_contains_the_circles_inside_it():
+    big = freshness.Area("near", "49.10000,6.17000,10000")
+    assert big.contains(freshness.Area("near", "49.11000,6.17000,5000"))
+    assert not big.contains(freshness.Area("near", "49.10000,6.17000,20000"))
+    assert not big.contains(freshness.Area("near", "49.20000,6.17000,5000"))
+
+
+@pytest.mark.parametrize("sweep,request_,ok", [
+    ({}, {"price_max": 300_000}, True),
+    ({"price_max": 300_000}, {"price_max": 200_000}, True),
+    ({"price_max": 300_000}, {"price_max": 400_000}, False),
+    ({"price_max": 300_000}, {}, False),
+    ({"price_min": 100_000}, {"price_min": 150_000}, True),
+    ({"property_type": "house"}, {"property_type": "apartment"}, False),
+    ({"dpe": ["A", "B", "C"]}, {"dpe": ["A", "B"]}, True),
+    ({"dpe": ["A"]}, {"dpe": ["A", "B"]}, False),
+    ({"features": ["garden"]}, {"features": ["garden", "pool"]}, True),
+    ({"features": ["garden", "pool"]}, {"features": ["garden"]}, False),
+    ({"model": "clio"}, {"model": "clio v"}, True),
+])
+def test_a_sweep_covers_only_requests_at_least_as_narrow(sweep, request_, ok):
+    assert freshness.covers(sweep, request_) is ok
+
+
+def test_scope_folds_spellings_and_drops_location():
+    sf = SearchFilters(kind="car", brand="Citroën", city="Metz", dpe=["b", "a"])
+    assert freshness.scope_of(sf) == {"brand": "citroen", "dpe": ["A", "B"]}
+
+
+def test_searches_the_cache_cannot_answer_are_left_alone():
+    assert freshness.request_of("x", None, SearchFilters(city="Metz"), 1, 20) is None
+    assert freshness.request_of("x", None, SearchFilters(kind="for_sale"), 1, 20) is None
+    odd = SearchFilters(kind="for_sale", city="Metz", u_unknown="1")
+    assert freshness.request_of("x", None, odd, 1, 20) is None
+
+
+# ------------------------------------------------------------------ leases
+
+def test_a_lease_has_one_holder_until_released_or_expired(tmp_path):
+    db = tmp_path / "l.db"
+    assert store.lease_acquire("k", "a", 60, path=db)
+    assert not store.lease_acquire("k", "b", 60, path=db)
+    assert store.lease_acquire("k", "a", 60, path=db)          # re-entrant for its owner
+    store.lease_release("k", "b", path=db)                     # not b's to release
+    assert not store.lease_acquire("k", "b", 60, path=db)
+    store.lease_release("k", "a", path=db)
+    assert store.lease_acquire("k", "b", 60, path=db)
+    assert store.lease_acquire("dead", "x", -1, path=db)       # already expired
+    assert store.lease_acquire("dead", "y", 60, path=db)
+
+
+def test_sweeps_are_listed_newest_first_inside_the_window(tmp_path):
+    db = tmp_path / "s.db"
+    now = int(time.time())
+    for value, age in (("57", 1), ("54", 2), ("67", 10)):
+        store.sweep_record(site="s", kind="for_sale", area_kind="department",
+                           area_value=value, scope="{}", swept_at=now - age * DAY, path=db)
+    rows = store.sweeps_since("s", "for_sale", now - 5 * DAY, path=db)
+    assert [r["area_value"] for r in rows] == ["57", "54"]
+
+
+# ------------------------------------------------------------------ search tool
+
+async def test_a_second_search_of_the_same_area_costs_nothing(site, city):
+    first = await _search(city)
+    second = await _search(city)
+    assert site.calls == 1
+    assert first["source"] == "live" and second["source"] == "cache"
+    assert second["freshness"]["complete"] is True
+    assert {l["id"] for l in second["listings"]} == {l["id"] for l in first["listings"]}
+    assert second["total"] == 6
+
+
+async def test_a_narrower_search_is_answered_by_a_wider_one(site, city):
+    await _search(city)
+    narrow = await _search(city, filters={"price_max": 300_000})
+    assert site.calls == 1
+    assert narrow["source"] == "cache"
+    assert sorted(l["price"]["amount"] for l in narrow["listings"]) == [100_000, 200_000, 300_000]
+    assert narrow["total"] == 3
+
+
+async def test_a_wider_or_different_search_goes_live(site, city):
+    await _search(city, filters={"price_max": 300_000})
+    wider = await _search(city)
+    assert wider["source"] == "live" and site.calls == 2
+    flats = await _search(city, filters={"property_type": "apartment"})
+    assert flats["source"] == "live" and site.calls == 3
+
+
+async def test_refresh_always_scrapes(site, city):
+    await _search(city)
+    again = await _search(city, refresh=True)
+    assert again["source"] == "live" and site.calls == 2
+    zero_window = await _search(city, max_age_days=0)
+    assert zero_window["source"] == "live" and site.calls == 3
+
+
+async def test_an_old_sweep_is_not_fresh(site, city):
+    await _search(city)
+    later = await _search(city, max_age_days=1e-9)
+    assert later["source"] == "live" and site.calls == 2
+
+
+async def test_a_partial_sweep_answers_only_what_it_can_fill(site, city):
+    site.available = 50
+    await _search(city, limit=10)            # read 10 of 50: partial
+    same = await _search(city, limit=10)
+    assert same["source"] == "cache" and site.calls == 1
+    bigger = await _search(city, limit=30)   # the store holds 10, not 30
+    assert bigger["source"] == "live" and site.calls == 2
+
+
+async def test_two_users_searching_together_pay_for_one_search(site, city):
+    site.delay = 0.3
+    a, b = await asyncio.gather(_search(city), _search(city))
+    assert site.calls == 1
+    assert sorted([a["source"], b["source"]]) == ["cache", "live"]
+
+
+async def test_two_refreshes_together_still_scrape_once(site, city):
+    await _search(city)
+    site.delay = 0.3
+    a, b = await asyncio.gather(_search(city, refresh=True), _search(city, refresh=True))
+    assert site.calls == 2       # the first search, then one refresh for both
+    served = sorted([a["source"], b["source"]])
+    assert served == ["cache", "live"]
+    cached = a if a["source"] == "cache" else b
+    assert cached["freshness"]["max_age_days"] is None
+
+
+async def test_a_department_sweep_answers_a_postcode_search(site, city):
+    dept = f"9{uuid.uuid4().int % 6}"              # 90-95: no Corsica, no DOM
+    zipcode = f"{dept}{uuid.uuid4().int % 1000:03d}"
+    freshness.record_department_sweep(site="fresh", kind="for_sale", department=dept,
+                                      announced=1, seen=1, complete=True)
+    store.upsert_listings([(
+        Listing(site="fresh", id=f"{city}-swept", url="https://fresh.test/ad/s", title="Maison",
+                price=Money(amount=150_000.0),
+                location=Location(city=city, zipcode=zipcode)),
+        {"kind": "for_sale", "property_type": "house"},
+    )])
+    out = await _search(city, filters={"zipcode": zipcode})
+    assert site.calls == 0
+    assert out["source"] == "cache" and out["freshness"]["swept_by"] == "indexer"
+    assert [l["id"] for l in out["listings"]] == [f"{city}-swept"]
+
+
+async def test_a_failed_search_is_not_recorded_as_coverage(site, city):
+    async def broken(*a, **k):
+        site.calls += 1
+        return SearchResult(site="fresh", query={}, total=None, listings=[])
+
+    site.search = broken
+    out = await _search(city)
+    assert out["source"] == "live" and site.calls == 1
+    req = freshness.request_of("fresh", None, SearchFilters(
+        kind="for_sale", property_type="house", city=city), 1, 20)
+    assert freshness.covering_sweeps(req, 0) == []
+
+
+async def test_a_search_without_kind_or_place_is_never_served_from_the_cache(site):
+    from mcp_scraper.server import search
+
+    a = await search(site="fresh", query="maison", limit=3)
+    assert a["source"] == "live"
+    assert freshness.request_of("fresh", "maison", SearchFilters(), 1, 3) is None
+
+
+async def test_a_held_lease_is_waited_for_then_ignored(site, city):
+    req = freshness.request_of("fresh", None, SearchFilters(kind="for_sale", city=city), 1, 20)
+    assert store.lease_acquire(req.lease_key, "someone-else", 60)
+    async with freshness.area_lease(req, wait_s=0.05) as held:
+        assert held is False
+    store.lease_release(req.lease_key, "someone-else")

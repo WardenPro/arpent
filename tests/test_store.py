@@ -391,5 +391,5 @@ def test_migration_adds_the_images_column_to_a_v4_file(db):
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(listings)")}
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     assert "images" in cols
-    assert version == 5
+    assert version == store.SCHEMA_VERSION
     assert _images(db) is None

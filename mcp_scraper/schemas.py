@@ -49,5 +49,10 @@ class SearchResult(BaseModel):
     site: str
     query: dict
     total: Optional[int] = None
+    # Distinct ads read upstream, before post-fetch filtering. With `total`, it
+    # says whether a search saw its whole area (scanned >= total) or stopped at
+    # `limit` / `max_pages`: only the former may stand in for a later search
+    # with other filters (see freshness.py). None when the adapter can't tell.
+    scanned: Optional[int] = None
     page: int = 1
     listings: list[Listing] = Field(default_factory=list)

@@ -38,9 +38,9 @@ jobs:
       - name: Ruff
         run: ruff check .
       - name: Mypy (strict on the web packages)
-        run: mypy mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py
+        run: mypy mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py mcp_scraper/freshness.py
       - name: Bandit (web packages)
-        run: bandit -q -c pyproject.toml -r mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py
+        run: bandit -q -c pyproject.toml -r mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py mcp_scraper/freshness.py
 
   test-py:
     name: Tests (Python ${{ matrix.python-version }})
