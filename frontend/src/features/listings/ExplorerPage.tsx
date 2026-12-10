@@ -230,12 +230,23 @@ function Results({ state: search, more, listings, view, rows, onClear }: Results
     )
   }
   if (view === 'map') {
+    // The picks are all loaded at once: only the search has more to load.
+    const total = more?.data?.pages[0]?.total ?? listings.length
     return (
-      <Suspense fallback={<MapSkeleton className="h-[480px] rounded-xl" />}>
-        <div className="h-[70vh]">
-          <ResultsMap listings={listings} />
-        </div>
-      </Suspense>
+      <>
+        <Suspense fallback={<MapSkeleton className="h-[480px] rounded-xl" />}>
+          <div className="h-[70vh]">
+            <ResultsMap listings={listings} />
+          </div>
+        </Suspense>
+        {/* The map pins every page loaded; the next one is the reader's call. */}
+        {total > listings.length && (
+          <p className="text-center text-sm text-muted">
+            {count.format(listings.length)} annonces chargées sur {count.format(total)}.
+          </p>
+        )}
+        {more && <LoadMore search={more} auto={false} />}
+      </>
     )
   }
   return (
@@ -257,18 +268,24 @@ function Results({ state: search, more, listings, view, rows, onClear }: Results
   )
 }
 
+const count = new Intl.NumberFormat('fr-FR')
+
 const GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 [&>li>article]:w-full'
 /** The split view: one ad per row, laid out by the panel's width, not the screen's. */
 const ROWS = '@container flex flex-col gap-6 [&>li>article]:w-full'
 
-/** Infinite scroll, with a real button as the fallback and for keyboards. */
-function LoadMore({ search }: { search: Search }) {
+/**
+ * Infinite scroll, with a real button as the fallback and for keyboards.
+ * `auto={false}` under the map: its sentinel would always be in view there,
+ * and would page through every result on its own.
+ */
+function LoadMore({ search, auto = true }: { search: Search; auto?: boolean }) {
   const sentinel = useRef<HTMLDivElement>(null)
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = search
 
   useEffect(() => {
     const el = sentinel.current
-    if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
+    if (!auto || !el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage()
@@ -277,7 +294,7 @@ function LoadMore({ search }: { search: Search }) {
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [auto, hasNextPage, isFetchingNextPage, fetchNextPage])
 
   if (!hasNextPage) return null
   return (

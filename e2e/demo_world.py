@@ -172,6 +172,55 @@ def build(directory: Path, now: int | None = None) -> tuple[Path, Path]:
     return dvf, listings
 
 
+# What Géorisques answers for every demo town, in the shape of its real
+# endpoints (see tests/test_environs.py): enough for each line of the
+# « Risques » block to show a different state.
+RISKS: dict[str, dict] = {
+    "sismicite": {"results": 1, "data": [{"code_zone": "2", "zone_sismicite": "2 - FAIBLE"}]},
+    "radon": {"results": 1, "data": [{"classe_potentiel": "1"}]},
+    "rga": {"codeExposition": "2", "exposition": "Exposition moyenne"},
+    "azi": {"results": 0, "data": []},
+    "catnat": {"results": 2, "data": [
+        {"date_debut_evt": "23/10/2019", "libelle_risque_jo": "Inondations et/ou Coulées de Boue"},
+        {"date_debut_evt": "14/09/2006", "libelle_risque_jo": "Mouvements de terrain"},
+    ]},
+    "icpe": {"results": 1, "data": [
+        {"raisonSociale": "Garage de démonstration", "regime": "Enregistrement",
+         "statutSeveso": "Non Seveso"},
+    ]},
+}
+
+# category → [(name, metres from the listing)], the same around every ad.
+PLACES: dict[str, list[tuple[str, float]]] = {
+    "rail_station": [("Gare centrale", 1450.0)],
+    "bus_stop": [("Mairie", 180.0), ("Les Platanes", 320.0)],
+    "nursery_school": [("École maternelle des Pins", 520.0)],
+    "primary_school": [("École Jean Jaurès", 450.0)],
+    "middle_school": [("Collège Marcel Pagnol", 1300.0)],
+    "high_school": [("Lycée Victor Hugo", 2100.0)],
+    "doctor": [("Cabinet médical du Port", 400.0)],
+    "pharmacy": [("Pharmacie du Port", 260.0)],
+    "supermarket": [("Supermarché du centre", 640.0)],
+    "bakery": [("Boulangerie Martin", 150.0)],
+}
+
+
+async def georisques(kind: str, **_where: object) -> dict:
+    """`opendata.georisques` without the network: the same answer everywhere."""
+    return RISKS.get(kind, {"results": 0, "data": []})
+
+
+async def places(categories: dict[str, int], lat: float, lng: float, **_opts: object) -> dict:
+    """`geo.pois_many` without Overpass: each place due north of the point."""
+    from arpent.geo import POI
+
+    return {
+        cat: [POI(name=name, lat=lat + d / 111_320, lng=lng, distance_m=d)
+              for name, d in PLACES.get(cat, []) if d <= radius]
+        for cat, radius in categories.items()
+    }
+
+
 def png(seed: str, width: int = 320, height: int = 240) -> bytes:
     """A two-tone gradient PNG, coloured by `seed` — a stand-in photo."""
     h = zlib.crc32(seed.encode())

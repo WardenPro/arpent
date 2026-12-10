@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { CommunesMap } from '../../api/client'
+import type { CommunesMap, MapListings } from '../../api/client'
 import { renderPage, sent, stubApi } from '../../test/utils'
 import { MapPage } from './MapPage'
 
@@ -12,16 +12,29 @@ vi.mock('./CommuneMap', () => ({
   default: (props: {
     onMove: (b: number[], z: number) => void
     onSelect: (code: string) => void
+    onOpen: (id: string) => void
   }) => {
     seen.props = props
     return (
       <div>
         <button onClick={() => props.onMove([6.1, 48.6, 6.3, 48.8], 11)}>bouger</button>
+        <button onClick={() => props.onMove([6.18, 48.69, 6.19, 48.7], 15)}>zoomer</button>
         <button onClick={() => props.onSelect('54395')}>choisir Nancy</button>
+        <button onClick={() => props.onOpen('ad/1')}>ouvrir</button>
       </div>
     )
   },
 }))
+
+const PINS: MapListings = {
+  listings: [
+    { id: 'ad/1', title: 'T3', price: 185000, kind: 'for_sale', lat: 48.695, lng: 6.185 },
+    { id: 'ad2', title: 'T2', price: 120000, kind: 'for_sale', lat: 48.696, lng: 6.186 },
+  ],
+  total: 2,
+  truncated: false,
+  too_wide: false,
+}
 
 const NANCY = {
   code_commune: '54395',
@@ -127,6 +140,83 @@ describe('MapPage', () => {
     renderPage(<MapPage />)
     await userEvent.click(await screen.findByRole('button', { name: 'bouger' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Données de prix indisponibles.')
+  })
+
+  it('pins the ads themselves once zoomed in, and opens the one clicked', async () => {
+    const spy = stubApi({
+      'GET /api/v1/map/communes': () => ({ body: MAP }),
+      'GET /api/v1/map/listings': () => ({ body: PINS }),
+    })
+    const view = renderPage(<MapPage />)
+    // A town's view: the commune bubbles, and no ad list asked for.
+    await userEvent.click(await screen.findByRole('button', { name: 'bouger' }))
+    await screen.findByText(/2\s350 €\/m²/)
+    expect(sent(spy).some((r) => r.includes('/map/listings'))).toBe(false)
+    expect(seen.props.listings).toBeUndefined()
+
+    await userEvent.click(screen.getByRole('button', { name: 'zoomer' }))
+    await vi.waitFor(() => expect(seen.props.listings).toEqual(PINS))
+    expect(sent(spy)).toContain(
+      'GET /api/v1/map/listings?bbox=6.180%2C48.690%2C6.190%2C48.700&kind=for_sale',
+    )
+    // The prices stay painted under the pins.
+    expect(sent(spy)).toContain(
+      'GET /api/v1/map/communes?bbox=6.180%2C48.690%2C6.190%2C48.700&kind=for_sale',
+    )
+    expect(screen.getByRole('region', { name: 'Légende' })).toHaveTextContent(
+      '2 annonces sur la carte, une épingle chacune.',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'ouvrir' }))
+    expect(view.location.current).toBe('/annonces/ad%2F1')
+  })
+
+  it('goes back to the bubbles when zoomed out, and follows the market', async () => {
+    const spy = stubApi({
+      'GET /api/v1/map/communes': () => ({ body: MAP }),
+      'GET /api/v1/map/listings': (url) => ({
+        body: {
+          ...PINS,
+          listings: url.searchParams.get('kind') === 'for_rent' ? [] : PINS.listings,
+        },
+      }),
+    })
+    renderPage(<MapPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'zoomer' }))
+    await vi.waitFor(() => expect(seen.props.listings).toEqual(PINS))
+    await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+    await vi.waitFor(() =>
+      expect(sent(spy)).toContain(
+        'GET /api/v1/map/listings?bbox=6.180%2C48.690%2C6.190%2C48.700&kind=for_rent',
+      ),
+    )
+    await vi.waitFor(() => expect(seen.props.listings).toMatchObject({ listings: [] }))
+    await userEvent.click(screen.getByRole('button', { name: 'bouger' }))
+    await vi.waitFor(() => expect(seen.props.listings).toBeUndefined())
+  })
+
+  it('keeps the bubbles when the box is too wide to list, and says when pins are capped', async () => {
+    let wide = true
+    stubApi({
+      'GET /api/v1/map/communes': () => ({ body: MAP }),
+      'GET /api/v1/map/listings': () => ({
+        body: wide
+          ? { listings: [], total: 0, truncated: false, too_wide: true }
+          : { ...PINS, total: 412, truncated: true },
+      }),
+    })
+    const first = renderPage(<MapPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'zoomer' }))
+    await screen.findByText(/2\s350 €\/m²/)
+    expect(seen.props.listings).toBeUndefined()
+    first.unmount()
+    wide = false
+    renderPage(<MapPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'zoomer' }))
+    expect(
+      await screen.findByText(
+        'Les 2 annonces les plus récentes sur 412 sont épinglées : zoomez pour voir les autres.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('says when the map stops updating for want of a connection', () => {

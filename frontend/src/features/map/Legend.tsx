@@ -1,4 +1,4 @@
-import type { CommunesMap } from '../../api/client'
+import type { CommunesMap, MapListings } from '../../api/client'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { formatPpsqm } from '../../lib/format'
 import { legendClasses } from './palette'
@@ -15,8 +15,10 @@ function range(from: number | null, to: number | null): string {
 
 const plural = (n: number, word: string) => `${count.format(n)} ${word}${n > 1 ? 's' : ''}`
 
+type Props = { data?: CommunesMap; pins?: MapListings; loading: boolean }
+
 /** « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE », the zone's totals and the six classes. */
-export function Legend({ data, loading }: { data?: CommunesMap; loading: boolean }) {
+export function Legend({ data, pins, loading }: Props) {
   const zone = data?.zone
   return (
     <section
@@ -55,6 +57,13 @@ export function Legend({ data, loading }: { data?: CommunesMap; loading: boolean
         <LegendSkeleton />
       ) : (
         <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
+      )}
+      {pins && (
+        <p className="mt-2 text-muted">
+          {pins.truncated
+            ? `Les ${count.format(pins.listings.length)} annonces les plus récentes sur ${count.format(pins.total)} sont épinglées : zoomez pour voir les autres.`
+            : `${plural(pins.total, 'annonce')} sur la carte, une épingle chacune.`}
+        </p>
       )}
       {data?.truncated && (
         <p className="mt-2 text-muted">

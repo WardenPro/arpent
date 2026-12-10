@@ -25,6 +25,27 @@ export function useCommunes(bbox: Bbox | null, kind: MapKind) {
   })
 }
 
+/**
+ * From this zoom on, the map pins the ads themselves rather than one bubble
+ * per commune: a few kilometres across, the server's cap is rarely reached.
+ * The search bar centres a town at zoom 13, where the bubbles still lead to
+ * the commune's panel.
+ */
+export const LISTINGS_ZOOM = 14
+
+/** The ads of a box at street level; asked only once the map is zoomed in that far. */
+export function useMapListings(bbox: Bbox | null, kind: MapKind, enabled: boolean) {
+  const key = bbox ? bboxParam(bbox) : ''
+  return useQuery({
+    queryKey: ['map', 'listings', key, kind],
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/map/listings', { params: { query: { bbox: key, kind } } })),
+    enabled: enabled && bbox !== null,
+    // The pins of the previous box stay put while the next one loads.
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function fetchPlace(name: string) {
   return unwrap(api.GET('/api/v1/map/place', { params: { query: { name } } }))
 }

@@ -12,6 +12,9 @@ vi.mock('react-router', async (orig) => ({
 
 const calls = vi.hoisted(() => ({
   markers: [] as HTMLElement[],
+  // Pins still on the map, and how many maps were built.
+  live: new Set<HTMLElement>(),
+  built: 0,
   fit: vi.fn(),
   removed: vi.fn(),
   setStyle: vi.fn(),
@@ -23,6 +26,7 @@ vi.mock('maplibre-gl', () => {
   class Map {
     constructor(opts: { style: string }) {
       calls.style = opts.style
+      calls.built++
     }
     addControl() {}
     on(event: string, fn: () => void) {
@@ -36,8 +40,11 @@ vi.mock('maplibre-gl', () => {
     remove = calls.removed
   }
   class Marker {
+    el: HTMLElement
     constructor(opts: { element: HTMLElement }) {
+      this.el = opts.element
       calls.markers.push(opts.element)
+      calls.live.add(opts.element)
     }
     setLngLat() {
       return this
@@ -45,7 +52,9 @@ vi.mock('maplibre-gl', () => {
     addTo() {
       return this
     }
-    remove() {}
+    remove() {
+      calls.live.delete(this.el)
+    }
   }
   class LngLatBounds {
     extend() {}
@@ -71,6 +80,8 @@ describe('ResultsMap', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     calls.markers.length = 0
+    calls.live.clear()
+    calls.built = 0
     calls.handlers = {}
     calls.styleLoaded = false
   })
@@ -102,6 +113,53 @@ describe('ResultsMap', () => {
     expect(calls.removed).toHaveBeenCalled()
   })
 
+  it('adds the next pages to the same map, without moving the reader’s view', () => {
+    const { rerender } = renderMap([makeCard('a'), makeCard('b')])
+    fire('style.load')
+    expect(calls.fit).toHaveBeenCalledOnce()
+    // « Afficher plus »: page 2 lands under the first one.
+    rerender(
+      <MemoryRouter>
+        <ResultsMap listings={[makeCard('a'), makeCard('b'), makeCard('c'), makeCard('d')]} />
+      </MemoryRouter>,
+    )
+    expect(calls.built).toBe(1)
+    expect(calls.fit).toHaveBeenCalledOnce()
+    expect([...calls.live].map((el) => el.getAttribute('aria-label'))).toEqual(
+      ['a', 'b', 'c', 'd'].map((id) => expect.stringContaining(`Appartement ${id}`)),
+    )
+    // The map stays up: no skeleton over it while the pins are added.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps the view when a refetch brings the same results back', () => {
+    const { rerender } = renderMap([makeCard('a')])
+    fire('style.load')
+    rerender(
+      <MemoryRouter>
+        <ResultsMap listings={[makeCard('a')]} />
+      </MemoryRouter>,
+    )
+    expect(calls.built).toBe(1)
+    expect(calls.fit).toHaveBeenCalledOnce()
+    expect(calls.live.size).toBe(1)
+  })
+
+  it('frames a new search on its own results', () => {
+    const { rerender } = renderMap([makeCard('a'), makeCard('b')])
+    fire('style.load')
+    rerender(
+      <MemoryRouter>
+        <ResultsMap listings={[makeCard('x')]} />
+      </MemoryRouter>,
+    )
+    expect(calls.built).toBe(1)
+    expect(calls.fit).toHaveBeenCalledTimes(2)
+    expect([...calls.live].map((el) => el.getAttribute('aria-label'))).toEqual([
+      expect.stringContaining('Appartement x'),
+    ])
+  })
+
   it('keeps a skeleton over the map until its style has loaded', () => {
     renderMap()
     expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
@@ -109,17 +167,8 @@ describe('ResultsMap', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
-  it('shows the skeleton again when new listings rebuild the map', () => {
-    const { rerender } = renderMap([makeCard('a')])
-    fire('style.load')
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-
-    rerender(
-      <MemoryRouter>
-        <ResultsMap listings={[makeCard('b')]} />
-      </MemoryRouter>,
-    )
-    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
+  it('lifts the skeleton on the load event as well', () => {
+    renderMap()
     fire('load')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
@@ -135,8 +184,10 @@ describe('ResultsMap', () => {
   })
 
   it('leaves a later error alone once a style is up', () => {
-    calls.styleLoaded = true
     renderMap()
+    fire('style.load')
+    // A tile failing mid-zoom: isStyleLoaded() is false, the basemap stays.
+    calls.styleLoaded = false
     fire('error')
     expect(calls.setStyle).not.toHaveBeenCalled()
   })
