@@ -51,7 +51,7 @@ jobs:
       TARGET: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
       DIR: ${{ vars.DEPLOY_DIR }}
       URL: ${{ vars.PUBLIC_URL }}
-      IMAGE: ghcr.io/wardenpro/lbc-mcp:${{ inputs.tag }}
+      IMAGE: ghcr.io/wardenpro/arpent:${{ inputs.tag }}
     steps:
       - name: Configured?
         id: configured
@@ -90,23 +90,23 @@ jobs:
           printf '%s' "$TOKEN" | ssh "$TARGET" "set -e; cd '$DIR'; export DOCKER_CONFIG=\$(mktemp -d); \
             trap 'rm -rf \$DOCKER_CONFIG' EXIT; \
             docker login ghcr.io -u '$ACTOR' --password-stdin >/dev/null; \
-            LBC_IMAGE='$IMAGE' docker compose -f compose.yml pull api mcp worker"
+            ARPENT_IMAGE='$IMAGE' docker compose -f compose.yml pull api mcp worker"
           # A snapshot before the new version migrates anything: a rollback
           # needs the data as the previous version left it. Skipped on the
           # first deploy, when nothing runs yet.
           # shellcheck disable=SC2029
           ssh "$TARGET" "cd '$DIR' && if [ -n \"\$(docker compose -f compose.yml ps -q api)\" ]; then \
-            docker compose -f compose.yml exec -T api python -m mcp_scraper.backup /data/backups/pre-deploy; fi"
+            docker compose -f compose.yml exec -T api python -m arpent.backup /data/backups/pre-deploy; fi"
           # shellcheck disable=SC2029
-          ssh "$TARGET" "cd '$DIR' && LBC_IMAGE='$IMAGE' docker compose -f compose.yml up -d --wait --wait-timeout 300"
+          ssh "$TARGET" "cd '$DIR' && ARPENT_IMAGE='$IMAGE' docker compose -f compose.yml up -d --wait --wait-timeout 300"
       # The password travels on stdin, never on a command line the host's
       # process list would show.
       - name: Smoke
         if: steps.configured.outputs.ok == 'true'
         env:
           SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
-          SMOKE_EMAIL: ${{ vars.SMOKE_EMAIL || 'smoke@lbc.test' }}
+          SMOKE_EMAIL: ${{ vars.SMOKE_EMAIL || 'smoke@arpent.test' }}
         run: |
           # shellcheck disable=SC2029
           printf '%s\n' "$SMOKE_PASSWORD" | ssh "$TARGET" "cd '$DIR' && IFS= read -r SMOKE_PASSWORD && \
-            export SMOKE_PASSWORD SMOKE_EMAIL='$SMOKE_EMAIL' LBC_IMAGE='$IMAGE' && ./smoke.sh '$URL'"
+            export SMOKE_PASSWORD SMOKE_EMAIL='$SMOKE_EMAIL' ARPENT_IMAGE='$IMAGE' && ./smoke.sh '$URL'"

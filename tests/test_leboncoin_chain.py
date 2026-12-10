@@ -13,10 +13,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from mcp_scraper import brd, budget, proxy_client
-from mcp_scraper.adapters import leboncoin as lbc
-from mcp_scraper.adapters.leboncoin import FetchError, LeboncoinAdapter
-from mcp_scraper.filters import SearchFilters
+from arpent import brd, budget, proxy_client
+from arpent.adapters import leboncoin as lbc
+from arpent.adapters.leboncoin import FetchError, LeboncoinAdapter
+from arpent.filters import SearchFilters
 
 URL = "https://www.leboncoin.fr/recherche"
 ADS = [{"list_id": 1}]

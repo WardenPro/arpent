@@ -22,7 +22,7 @@ from pathlib import Path
 
 import duckdb
 
-from mcp_scraper import store
+from arpent import store
 
 ROOT = Path(__file__).resolve().parent.parent
 

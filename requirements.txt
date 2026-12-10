@@ -29,10 +29,10 @@ pytest-asyncio>=0.24
 ruff>=0.6
 datasette>=0.64
 
-# Web site API (mcp_scraper/api) — OpenAPI schema for the TS client and contract tests.
+# Web site API (arpent/api) — OpenAPI schema for the TS client and contract tests.
 fastapi>=0.115
 
-# Accounts and personal data (mcp_scraper/appdb).
+# Accounts and personal data (arpent/appdb).
 sqlalchemy>=2.0
 alembic>=1.13
 argon2-cffi>=23.1

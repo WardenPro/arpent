@@ -17,7 +17,7 @@ Resolutions kept, with the average edge length H3 reports:
     9   201 m     street block
     10   76 m     building cluster
 
-Rows are filtered exactly like `mcp_scraper.market`: same multi-lot mutation
+Rows are filtered exactly like `arpent.market`: same multi-lot mutation
 exclusion, same €/m² sanity band. A cell median shown on the map and a cohort
 median used to score a listing must come from the same population, otherwise
 the map contradicts the ranking.
@@ -37,7 +37,7 @@ import duckdb
 
 RESOLUTIONS = (5, 6, 7, 8, 9, 10)
 
-# Kept in sync with mcp_scraper.market — see the module docstring there for
+# Kept in sync with arpent.market — see the module docstring there for
 # why each bound exists.
 PPSQM_MIN, PPSQM_MAX = 200.0, 30_000.0
 MUTATION_KEY = (
@@ -88,7 +88,7 @@ GROUP BY 1, 2, 3, 4
 def _load_h3(con) -> None:
     """Make the h3 extension available, preferring the already-installed copy.
 
-    Delegates to `mcp_scraper.duckdb_ext` when this runs from a checkout, which
+    Delegates to `arpent.duckdb_ext` when this runs from a checkout, which
     is where the LOAD-first / local-mirror handling lives. Inside the DVF
     container there is no such package — this directory is a Docker build
     context, not an installed one — so fall back to the plain upstream install.
@@ -97,7 +97,7 @@ def _load_h3(con) -> None:
     if root not in sys.path:
         sys.path.insert(0, root)
     try:
-        from mcp_scraper.duckdb_ext import load_extension
+        from arpent.duckdb_ext import load_extension
     except ImportError:
         con.execute("INSTALL h3 FROM community")
         con.execute("LOAD h3")

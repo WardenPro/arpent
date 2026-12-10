@@ -10,8 +10,8 @@ marqué ✅ que s'il tourne vraiment en CI ; les autres indiquent leur lot.
 ```bash
 # Python : lint, types, sécurité, tests + couverture
 .venv/bin/python -m ruff check .
-.venv/bin/mypy mcp_scraper/api
-.venv/bin/bandit -q -c pyproject.toml -r mcp_scraper/api
+.venv/bin/mypy arpent/api
+.venv/bin/bandit -q -c pyproject.toml -r arpent/api
 .venv/bin/python -m pytest -q --cov
 
 # Front
@@ -19,9 +19,9 @@ cd frontend
 npm ci
 npm run format:check && npm run lint && npm run typecheck
 npm run coverage
-npm run build          # écrit dans mcp_scraper/api/static, servi par lbc-api
+npm run build          # écrit dans arpent/api/static, servi par arpent-api
 
-# E2E : Playwright contre lbc-api sur le monde de démo (e2e/server.py), hors ligne
+# E2E : Playwright contre arpent-api sur le monde de démo (e2e/server.py), hors ligne
 npx playwright install chromium     # ou PW_CHROMIUM_PATH=/chemin/vers/chromium
 npm run e2e                          # build + scénarios + axe + captures visuelles
 npm run gen:api                      # régénère le client TS depuis l'OpenAPI figée
@@ -41,11 +41,11 @@ Pratique aussi pour regarder le site sans données :
 
 ```bash
 # Le site complet (API + SPA + carte historique sur /legacy)
-.venv/bin/lbc-api      # http://127.0.0.1:8003
+.venv/bin/arpent-api      # http://127.0.0.1:8003
 ```
 
 En développement, `cd frontend && npm run dev` sert la SPA avec rechargement à
-chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
+chaud et relaie `/api`, `/legacy` et `/static` vers `arpent-api`.
 
 ## Grille
 
@@ -56,12 +56,12 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
 | Unit tests | pytest (`tests/`), Vitest (`frontend/src/**/*.test.ts`) | ✅ |
 | Functional tests | `TestClient` FastAPI sur les routes (`tests/test_api.py`, `tests/test_web.py`), outils MCP (`tests/test_mcp_tools.py`) ; boucle de l'assistant avec le vrai serveur MCP par le transport mémoire du SDK et un modèle scripté (`tests/test_assistant_loop.py`, `tests/test_api_chats.py`) ; agents fournis et personnels, liste d'outils appliquée par le serveur, isolation (`tests/test_api_agents.py`) ; documents envoyés, extraits, joints à un chat et lus par `read_document` (`tests/test_api_documents.py`, `tests/test_documents_store.py`, PDF faits main dans `tests/pdfs.py`) ; alertes du worker à horloge figée (`run_once(now=…)`) : nouvelles annonces et baisses de prix une seule fois, fenêtre de décantation, une notification par personne et par annonce, filigrane qui n'avance que jusqu'au dernier événement lu, récapitulatif e-mail (`tests/test_worker_alerts.py`) ; notifications lues / non lues et isolation (`tests/test_api_notifications.py`) ; quota du mois (mois civil UTC, mesure la plus remplie, blocage à 100 %, réglage et retour au défaut par l'admin), comptes désactivés et supprimés avec leurs fichiers, invitations révoquées, état du service et test d'un fournisseur (`tests/test_api_admin.py`) ; changement de mot de passe (l'actuel exigé, au rythme du login, les autres sessions fermées), sessions listées et fermées par leur seul propriétaire, expiration après 7 jours d'inactivité, lien de réinitialisation à usage unique, refus de plusieurs workers (`tests/test_api_password.py`) | ✅ |
 | Component tests | Vitest + Testing Library : barre latérale, explorateur (puces, tri, tiroir de filtres, pagination, états vide/erreur), fiche, carte des résultats et carte des communes (MapLibre simulé : couches, bulles, bascule Plan/Satellite/3D, repli sans fond), page Carte (légende, panneau de commune, recherche → centrage), page Agents (création, édition, erreurs, suppression), chat avec un agent, page Documents (envoi, refus, suppression), « + » du composeur (joindre, retirer, envoyer un PDF), dictée | ✅ |
-| Static analysis | ruff, mypy strict sur `mcp_scraper/api`, bandit, tsc strict, ESLint, CodeQL (`codeql.yml`) | ✅ |
-| Coverage | pytest-cov + Vitest v8, résumé dans l'onglet *Summary* du run ; seuils : 60 % global Python, **90 %** sur `mcp_scraper/api` et `mcp_scraper/tools`, 80 % front | ✅ |
+| Static analysis | ruff, mypy strict sur `arpent/api`, bandit, tsc strict, ESLint, CodeQL (`codeql.yml`) | ✅ |
+| Coverage | pytest-cov + Vitest v8, résumé dans l'onglet *Summary* du run ; seuils : 60 % global Python, **90 %** sur `arpent/api` et `arpent/tools`, 80 % front | ✅ |
 | Lint tests | ruff, ESLint, Prettier, actionlint, hadolint (`deploy/Dockerfile`, `.devcontainer/Dockerfile`) | ✅ |
-| Smoke tests | le wheel installé démarre ; `/healthz`, SPA, `/legacy`, OpenAPI, 404 JSON ; job `docker` (non requis) : image construite, pile compose (api, mcp, worker, Caddy) sur le monde de démo, `deploy/smoke.sh` : sondes, HSTS et Permissions-Policy, accès fermé (401, `/metrics` en 404), connexion admin, recherche, `list_tools` du MCP avec le jeton et 401 sans, adresse du visiteur (et non celle de Caddy) dans le journal d'audit, un message de chat (fournisseur factice), métriques ; job `devcontainer` (non requis) : `.devcontainer/` construit par la CLI officielle, script de création exécuté, puis pytest, Vitest et un test Playwright dans le conteneur, et `lbc-serve demo` lancé depuis le dossier personnel, qui répond sur `/healthz` après la fin de la commande | ✅ |
+| Smoke tests | le wheel installé démarre ; `/healthz`, SPA, `/legacy`, OpenAPI, 404 JSON ; job `docker` (non requis) : image construite, pile compose (api, mcp, worker, Caddy) sur le monde de démo, `deploy/smoke.sh` : sondes, HSTS et Permissions-Policy, accès fermé (401, `/metrics` en 404), connexion admin, recherche, `list_tools` du MCP avec le jeton et 401 sans, adresse du visiteur (et non celle de Caddy) dans le journal d'audit, un message de chat (fournisseur factice), métriques ; job `devcontainer` (non requis) : `.devcontainer/` construit par la CLI officielle, script de création exécuté, puis pytest, Vitest et un test Playwright dans le conteneur, et `arpent-serve demo` lancé depuis le dossier personnel, qui répond sur `/healthz` après la fin de la commande | ✅ |
 | Penetration (audits) | pip-audit sur `requirements-dev.lock` et `deploy/requirements.lock` (l'image), `npm audit`, gitleaks sur l'historique | ✅ |
-| Fuzz tests | schemathesis génère des requêtes pour chaque route de l'OpenAPI (`tests/test_api_fuzz.py`, 25 exemples par route en PR, `LBC_FUZZ_EXAMPLES` en nightly) ; hypothesis sur le parseur de mots-clés ; octets arbitraires derrière un en-tête `%PDF-` envoyés à l'extraction (toujours une réponse, jamais un plantage) | ✅ |
+| Fuzz tests | schemathesis génère des requêtes pour chaque route de l'OpenAPI (`tests/test_api_fuzz.py`, 25 exemples par route en PR, `ARPENT_FUZZ_EXAMPLES` en nightly) ; hypothesis sur le parseur de mots-clés ; octets arbitraires derrière un en-tête `%PDF-` envoyés à l'extraction (toujours une réponse, jamais un plantage) | ✅ |
 | Property based | hypothesis : motifs de mots-clés sans métacaractère, toute coordonnée valide acceptée (`tests/test_cache_search.py`) ; `borrowing_capacity` jamais négatif, croissant avec le revenu et l'apport, décroissant avec le taux (`tests/test_borrowing.py`) | ✅ |
 | Benchmark | pytest-benchmark sur 20 000 annonces (`tests/test_benchmarks.py`, dont la requête bbox de la carte), job `benchmark` avec tableau dans le résumé du run | ✅ |
 | Contract tests | instantanés de `list_tools` du MCP et de l'OpenAPI (`tests/contracts/`, `tests/test_contracts.py`), et des agents fournis (rôle, outils : `agents.json`) ; client TS `frontend/src/api/schema.d.ts` régénéré depuis l'OpenAPI figée, tout diff casse la CI ; adaptateurs LLM (compatible OpenAI, Anthropic) contre des flux SSE enregistrés via `httpx.MockTransport` (`tests/test_assistant_providers.py`) | ✅ |
@@ -70,7 +70,7 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
 | Usability / UI-UX | axe-core (`@axe-core/playwright`) sans aucune violation sur l'explorateur et la fiche, en desktop et en Pixel 7 ; contrastes AA (orange foncé `accent-strong` pour le texte blanc) | ✅ |
 | Threat modeling | [THREAT_MODEL.md](THREAT_MODEL.md), un test par mesure | ✅ v1, revu à chaque lot |
 | Config tests | Alembic `check` (aucun changement de modèle sans migration) sur Postgres en CI, et modèles comparés aux migrations sur SQLite (`tests/test_appdb.py`) ; `providers.yaml` validé au chargement (`tests/test_assistant_config.py`) ; toute variable lue par le code figure dans `.env.example`, toute action GitHub est épinglée par SHA et toute image (Dockerfiles de `deploy/` et `.devcontainer/`, compose, workflows) par digest (`tests/test_config_files.py`) ; `docker compose config` (job `docker`) | ✅ |
-| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`LBC_TEST_POSTGRES_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
+| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
 | Tap compare | `/api/v1/map/communes` contre `web.data.cells` de `/legacy` sur le même jeu de données : mêmes mailles, mêmes ventes, mêmes médianes (`tests/test_map_communes.py`) | ✅ |
 | Formal verification | hors périmètre : remplacée par des invariants hypothesis documentés | — |
 
@@ -79,14 +79,14 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
 | Catégorie | Outil | État |
 |---|---|---|
 | Mutation tests | mutmut sur `tools/borrowing.py` (`[tool.mutmut]` du `pyproject.toml`) ; score affiché dans le résumé, échec sous 95 % ; 368 mutants tués sur 375, les 7 restants équivalents (même sortie pour toute entrée) ; survivants en artefact | ✅ |
-| Fuzz tests (long) | schemathesis à 500 exemples par route (`LBC_FUZZ_EXAMPLES`) | ✅ |
+| Fuzz tests (long) | schemathesis à 500 exemples par route (`ARPENT_FUZZ_EXAMPLES`) | ✅ |
 | Benchmark (tendance) | pytest-benchmark comparé à la nuit précédente (cache) : échec si une médiane prend plus de 20 % | ✅ |
 | Performance / Load | k6 (`perf/load.js`) : recherche, carte, parseur, montée à 30 utilisateurs ; p95 < 800 ms, < 1 % d'erreurs | ✅ |
 | Soak tests | k6 (`perf/soak.js`) : 5 requêtes/s pendant 30 min ; p95 < 500 ms, p99 < 1,5 s | ✅ |
 | Penetration | OWASP ZAP baseline (règles passives) sur `e2e/server.py` ; rapport en artefact | ✅ |
 | Usability | Lighthouse CI (`perf/lighthouserc.json`) : accessibilité et bonnes pratiques ≥ 0,9 bloquants, performance ≥ 0,8 signalée | ✅ |
-| Restauration | sauvegarde de la pile → restauration dans un volume vide (`python -m mcp_scraper.backup restore`) → la pile redémarre dessus et `smoke.sh` passe (job `chaos`) | ✅ |
-| Chaos testing | `deploy/chaos.sh` sur la pile compose : MCP arrêté → sondes vertes, l'admin le voit en panne, le chat répond quand même ; MCP relancé → retour à la normale. DuckDB absent → 503 propre (`SMOKE_NO_DATA=1`). LLM muet : un conteneur `lbc-silent` accepte la connexion sans répondre ; le tour finit au délai du fournisseur `silent` (3 s) par un événement `error`, sans token compté. Même scénario en pytest (`tests/test_chaos_slow_llm.py`) | ✅ |
+| Restauration | sauvegarde de la pile → restauration dans un volume vide (`python -m arpent.backup restore`) → la pile redémarre dessus et `smoke.sh` passe (job `chaos`) | ✅ |
+| Chaos testing | `deploy/chaos.sh` sur la pile compose : MCP arrêté → sondes vertes, l'admin le voit en panne, le chat répond quand même ; MCP relancé → retour à la normale. DuckDB absent → 503 propre (`SMOKE_NO_DATA=1`). LLM muet : un conteneur `arpent-silent` accepte la connexion sans répondre ; le tour finit au délai du fournisseur `silent` (3 s) par un événement `error`, sans token compté. Même scénario en pytest (`tests/test_chaos_slow_llm.py`) | ✅ |
 | Shadowing / teeing, évals LLM | conversations de référence contre un vrai modèle | ⏳ attend une clé de fournisseur en secret (décision du propriétaire) |
 | Stryker (front) | mutation des utilitaires front | ⏳ plus tard |
 
@@ -97,8 +97,8 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `lbc-api`.
 | Image | à chaque CI verte sur `main` (patch suivant tagué d'office) ou sur un tag `v*` : image construite, scannée par trivy (HIGH/CRITICAL corrigeables bloquants) **avant** publication sur GHCR, SBOM SPDX joint à la release, attestation de provenance | ✅ |
 | Canarying | staging puis production (relecteurs requis sur l'environnement `production`), smoke après chaque déploiement ; retour arrière = `deploy.yml` lancé à la main avec le tag précédent | ✅ (inactif tant que les environnements ne sont pas configurés) |
 | Feature flags | `FEATURE_*` : à créer avec la première fonctionnalité qui en a besoin | ⏳ |
-| Monitoring | `/healthz`, `/readyz`, healthchecks Docker, `/metrics` Prometheus (`LBC_METRICS=1`, privé) ; Sentry/GlitchTip en option | ✅ (Sentry ⏳) |
-| Logs / Tracing | logs JSON (`LBC_LOG_FORMAT=json`, défaut de l'image) ; OpenTelemetry, py-spy à la demande | ✅ (OTel ⏳) |
+| Monitoring | `/healthz`, `/readyz`, healthchecks Docker, `/metrics` Prometheus (`ARPENT_METRICS=1`, privé) ; Sentry/GlitchTip en option | ✅ (Sentry ⏳) |
+| Logs / Tracing | logs JSON (`ARPENT_LOG_FORMAT=json`, défaut de l'image) ; OpenTelemetry, py-spy à la demande | ✅ (OTel ⏳) |
 | Real user monitoring | web-vitals envoyées à `/api/v1/rum` | ⏳ |
 | Auditing | table `audit_log` : connexions, échecs, invitations, inscriptions, actions de l'admin (`tests/test_api_accounts.py`, `tests/test_api_admin.py`) ; appels d'outils dans `tool_calls` | ✅ |
 | A/B tests | variantes de prompt d'agent derrière un flag, évaluées hors ligne | ⏳ |

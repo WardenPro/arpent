@@ -4,12 +4,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-PYTHON="${LBC_PYTHON:-$ROOT/.venv/bin/python}"
+PYTHON="${ARPENT_PYTHON:-$ROOT/.venv/bin/python}"
 
 cd "$ROOT"
 export PYTHONUNBUFFERED=1
 
-if [ -n "${LBC_MCP_LOG:-}" ]; then
-  exec "$PYTHON" -u -m mcp_scraper.server 2>>"$LBC_MCP_LOG"
+if [ -n "${ARPENT_MCP_LOG:-}" ]; then
+  exec "$PYTHON" -u -m arpent.server 2>>"$ARPENT_MCP_LOG"
 fi
-exec "$PYTHON" -u -m mcp_scraper.server
+exec "$PYTHON" -u -m arpent.server

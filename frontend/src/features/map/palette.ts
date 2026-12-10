@@ -1,6 +1,6 @@
 import type { ExpressionSpecification } from '@maplibre/maplibre-gl-style-spec'
 
-/** The legacy map's six classes, cool to hot (mcp_scraper/web/static/map.js). */
+/** The legacy map's six classes, cool to hot (arpent/web/static/map.js). */
 export const PALETTE = ['#0f5c66', '#2a9d8f', '#95cf5f', '#f4d150', '#f0913f', '#df3f2b']
 export const MISSING = '#9ca3af'
 

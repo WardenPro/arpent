@@ -28,7 +28,7 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_scraper.web import data  # noqa: E402
+from arpent.web import data  # noqa: E402
 
 # The whole planet: the cache holds mainland France plus the DOM (Réunion sits
 # at lng 55), so a France-shaped box would silently drop rows.
@@ -108,7 +108,7 @@ def rows(kind: Optional[str], limit: int) -> list[dict]:
             "url": r.get("url"),
             "lat": r.get("lat"),
             "lng": r.get("lng"),
-            # Ranking model — see mcp_scraper/scoring.py.
+            # Ranking model — see arpent/scoring.py.
             "sous_cotation": r.get("score"),
             "vs_marche_pct": r.get("decote_pct"),
             "robust_z": r.get("robust_z"),

@@ -4,12 +4,12 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// The build lands inside the Python package so `lbc-api` serves it and the
-// wheel ships it (pyproject: package-data "mcp_scraper.api").
-const outDir = fileURLToPath(new URL('../mcp_scraper/api/static', import.meta.url))
+// The build lands inside the Python package so `arpent-api` serves it and the
+// wheel ships it (pyproject: package-data "arpent.api").
+const outDir = fileURLToPath(new URL('../arpent/api/static', import.meta.url))
 
-// In dev, Vite serves the SPA and forwards everything else to `lbc-api`.
-const api = process.env.LBC_API_URL ?? 'http://127.0.0.1:8003'
+// In dev, Vite serves the SPA and forwards everything else to `arpent-api`.
+const api = process.env.ARPENT_API_URL ?? 'http://127.0.0.1:8003'
 const proxied = ['/api', '/healthz', '/readyz', '/legacy', '/static']
 
 export default defineConfig({

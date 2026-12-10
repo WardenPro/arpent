@@ -8,9 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from mcp_scraper.appdb import db, quota
-from mcp_scraper.appdb.models import AuditLog, Document, Usage, User, UserSession, now
-from mcp_scraper.documents import store
+from arpent.appdb import db, quota
+from arpent.appdb.models import AuditLog, Document, Usage, User, UserSession, now
+from arpent.documents import store
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login
@@ -43,8 +43,8 @@ def test_month_is_the_utc_calendar_month():
 
 
 def test_my_month_counts_this_month_only(monkeypatch):
-    monkeypatch.setenv("LBC_QUOTA_USD", "2")
-    monkeypatch.setenv("LBC_QUOTA_TOKENS", "0")
+    monkeypatch.setenv("ARPENT_QUOTA_USD", "2")
+    monkeypatch.setenv("ARPENT_QUOTA_TOKENS", "0")
     app, _ = app_with([{"text": "ok"}])
     c = login(app, "a@x.fr")
     uid = _user("a@x.fr").id
@@ -56,7 +56,7 @@ def test_my_month_counts_this_month_only(monkeypatch):
 
 
 def test_a_used_up_month_refuses_new_messages(monkeypatch):
-    monkeypatch.setenv("LBC_QUOTA_USD", "1")
+    monkeypatch.setenv("ARPENT_QUOTA_USD", "1")
     app, fake = app_with([{"text": "ok"}])
     c = login(app, "a@x.fr")
     chat = c.post("/api/v1/chats", json={}).json()
@@ -67,7 +67,7 @@ def test_a_used_up_month_refuses_new_messages(monkeypatch):
 
 
 def test_the_admin_sets_a_quota_and_resets_it(monkeypatch):
-    monkeypatch.setenv("LBC_QUOTA_USD", "1")
+    monkeypatch.setenv("ARPENT_QUOTA_USD", "1")
     app, _ = app_with([{"text": "ok"}])
     admin, member = login(app, "boss@x.fr", admin=True), login(app, "a@x.fr")
     uid = _user("a@x.fr").id

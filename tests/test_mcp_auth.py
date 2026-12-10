@@ -1,11 +1,11 @@
-"""The MCP server over HTTP answers only a client holding LBC_MCP_TOKEN
+"""The MCP server over HTTP answers only a client holding ARPENT_MCP_TOKEN
 (THREAT_MODEL T20): the paid and fetching tools are reachable through it."""
 from __future__ import annotations
 
 import pytest
 from starlette.testclient import TestClient
 
-from mcp_scraper import mcp_auth, server
+from arpent import mcp_auth, server
 
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -45,14 +45,14 @@ def test_a_non_loopback_server_needs_a_token(host, token, refused):
 
 
 def test_the_bridge_sends_the_token_only_when_configured(monkeypatch):
-    monkeypatch.delenv("LBC_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("ARPENT_MCP_TOKEN", raising=False)
     assert mcp_auth.headers() == {}
-    monkeypatch.setenv("LBC_MCP_TOKEN", " abc ")
+    monkeypatch.setenv("ARPENT_MCP_TOKEN", " abc ")
     assert mcp_auth.headers() == {"Authorization": "Bearer abc"}
 
 
 def test_serving_on_all_interfaces_without_a_token_exits(monkeypatch):
     monkeypatch.setenv("MCP_HTTP_HOST", "0.0.0.0")
-    monkeypatch.delenv("LBC_MCP_TOKEN", raising=False)
-    with pytest.raises(SystemExit, match="LBC_MCP_TOKEN"):
+    monkeypatch.delenv("ARPENT_MCP_TOKEN", raising=False)
+    with pytest.raises(SystemExit, match="ARPENT_MCP_TOKEN"):
         server._serve_http()

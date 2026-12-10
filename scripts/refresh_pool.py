@@ -23,12 +23,12 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-# Make `mcp_scraper` importable when run as a top-level script.
+# Make `arpent` importable when run as a top-level script.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_scraper import store  # noqa: E402
-from mcp_scraper.adapters import registry  # noqa: E402
-from mcp_scraper.filters import (  # noqa: E402
+from arpent import store  # noqa: E402
+from arpent.adapters import registry  # noqa: E402
+from arpent.filters import (  # noqa: E402
     listing_brand,
     listing_dpe,
     listing_fuel,
@@ -218,7 +218,7 @@ async def main_async(args) -> int:
     # Close the warm browser pool cleanly so the asyncio loop exit doesn't
     # complain about the orphan Chromium subprocess transport.
     try:
-        from mcp_scraper.browser import get_pool
+        from arpent.browser import get_pool
         await get_pool().stop()
     except Exception:
         pass
@@ -238,7 +238,7 @@ def main() -> int:
     # would have marked ~11 340 of them removed. `store.mark_missing` now
     # refuses a mass-marking on its own, but a scheduled job should not be
     # asking for one in the first place. Turn it on for a sweep that really did
-    # enumerate its scope (see `python -m mcp_scraper.indexer`).
+    # enumerate its scope (see `python -m arpent.indexer`).
     ap.add_argument("--mark-missing", action="store_true", default=False,
                     help="flag listings absent from the sweep as removed — only "
                          "sound if this sweep enumerated its whole scope")

@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper import brd_secrets
-from mcp_scraper.api.routers import brightdata
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import AuditLog
-from mcp_scraper.assistant import agents, loop, mcp_bridge
+from arpent import brd_secrets
+from arpent.api.routers import brightdata
+from arpent.appdb import db
+from arpent.appdb.models import AuditLog
+from arpent.assistant import agents, loop, mcp_bridge
 
 from .test_api_chats import app_with, events, login
 
@@ -21,7 +21,7 @@ URL = "/api/v1/admin/brightdata"
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    monkeypatch.setenv("LBC_SECRET_KEY", KEY)
+    monkeypatch.setenv("ARPENT_SECRET_KEY", KEY)
     for name in brd_secrets.MANAGED:
         monkeypatch.delenv(name, raising=False)
 
@@ -80,12 +80,12 @@ def test_a_value_from_env_is_reported_as_such(monkeypatch):
 
 
 def test_without_a_master_key_saving_is_refused(monkeypatch):
-    monkeypatch.delenv("LBC_SECRET_KEY")
+    monkeypatch.delenv("ARPENT_SECRET_KEY")
     app, _ = app_with([])
     admin = login(app, "boss@x.fr", admin=True)
     assert admin.get(URL).json()["encryption_ready"] is False
     r = admin.put(URL, json={"token": TOKEN})
-    assert r.status_code == 400 and "LBC_SECRET_KEY" in r.json()["detail"]
+    assert r.status_code == 400 and "ARPENT_SECRET_KEY" in r.json()["detail"]
 
 
 @pytest.mark.parametrize("body", [
@@ -107,7 +107,7 @@ def test_the_connection_test_never_echoes_a_secret(monkeypatch):
     async def leaky(cfg, session=None):
         return {"ok": False, "error": f"ProxyError: http://user:{cfg.password}@host refused"}
 
-    monkeypatch.setattr("mcp_scraper.proxy_client.probe", leaky)
+    monkeypatch.setattr("arpent.proxy_client.probe", leaky)
     out = admin.post(f"{URL}/test", json={"kind": "datacenter"}).json()
     assert out["ok"] is False and PASSWORD not in out["detail"] and "***" in out["detail"]
     missing = admin.post(f"{URL}/test", json={"kind": "unlocker"}).json()

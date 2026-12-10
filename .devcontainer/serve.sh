@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Keeps lbc running in the dev workspace after the terminal or `coder ssh`
+# Keeps Arpent running in the dev workspace after the terminal or `coder ssh`
 # session that started it has gone, so it can be reached through a port
-# forward for testing. Installed as `lbc-serve` by post-create.sh.
+# forward for testing. Installed as `arpent-serve` by post-create.sh.
 #
-#   lbc-serve demo     the demo site on 8010 (throwaway world, demo account)
-#   lbc-serve site     the real site: lbc-mcp --http on 8000, lbc-api on 8003
-#   lbc-serve status   what is running
-#   lbc-serve logs     the last lines of each log
-#   lbc-serve stop     stop everything
+#   arpent-serve demo     the demo site on 8010 (throwaway world, demo account)
+#   arpent-serve site     the real site: arpent-mcp --http on 8000, arpent-api on 8003
+#   arpent-serve status   what is running
+#   arpent-serve logs     the last lines of each log
+#   arpent-serve stop     stop everything
 #
 # Everything listens on 127.0.0.1: Coder's port forward goes through the
-# workspace agent, and lbc-mcp refuses any other address without a token.
+# workspace agent, and arpent-mcp refuses any other address without a token.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 RUN=.cache/run
@@ -19,7 +19,7 @@ SERVICES="demo mcp api"
 mkdir -p "$RUN" "$LOGS"
 
 # Plain http behind the port forward: a Secure cookie would never come back.
-export LBC_COOKIE_SECURE="${LBC_COOKIE_SECURE:-0}"
+export ARPENT_COOKIE_SECURE="${ARPENT_COOKIE_SECURE:-0}"
 
 port_of() {
   case "$1" in
@@ -69,7 +69,7 @@ wait_http() {
 }
 
 need_spa() {
-  if [ ! -f mcp_scraper/api/static/index.html ]; then
+  if [ ! -f arpent/api/static/index.html ]; then
     echo "Le site n'est pas compilé : (cd frontend && npm run build)" >&2
     exit 1
   fi
@@ -93,17 +93,17 @@ serve_demo() {
   need_spa
   launch demo .venv/bin/python e2e/server.py --port 8010
   wait_http demo http://127.0.0.1:8010/healthz
-  echo "compte de démo : demo@lbc.test / demo password 2026"
+  echo "compte de démo : demo@arpent.test / demo password 2026"
 }
 
 serve_site() {
   need_spa
   load_env
-  launch mcp env MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000 .venv/bin/lbc-mcp --http
+  launch mcp env MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000 .venv/bin/arpent-mcp --http
   wait_http mcp http://127.0.0.1:8000/mcp
-  launch api .venv/bin/lbc-api --host 127.0.0.1 --port 8003
+  launch api .venv/bin/arpent-api --host 127.0.0.1 --port 8003
   wait_http api http://127.0.0.1:8003/healthz
-  echo "premier compte : .venv/bin/lbc-api create-admin --email vous@exemple.fr"
+  echo "premier compte : .venv/bin/arpent-api create-admin --email vous@exemple.fr"
 }
 
 status() {

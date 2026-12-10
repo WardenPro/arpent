@@ -80,7 +80,7 @@ describe('ResultsMap', () => {
   })
 
   it('pins each located result as a price pill that opens the ad', () => {
-    localStorage.setItem('lbc.theme', 'light')
+    localStorage.setItem('arpent.theme', 'light')
     const { unmount } = render(
       <MemoryRouter>
         <ResultsMap

@@ -1,6 +1,6 @@
 /*
- * Service worker: shows the push notifications lbc-worker sends
- * (mcp_scraper/worker/push.py) and opens the page they point to.
+ * Service worker: shows the push notifications arpent-worker sends
+ * (arpent/worker/push.py) and opens the page they point to.
  * A tap only ever opens a page of this site.
  */
 self.addEventListener('push', (event) => {
@@ -13,7 +13,7 @@ self.addEventListener('push', (event) => {
   }
   const data = read()
   event.waitUntil(
-    self.registration.showNotification(data.title || 'lbc', {
+    self.registration.showNotification(data.title || 'Arpent', {
       body: data.body || '',
       tag: data.tag,
       icon: '/favicon.svg',

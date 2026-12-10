@@ -1,0 +1,269 @@
+"""How to use this server, written for the model that has to choose.
+
+A tool list is not a method. An LLM handed twenty tools and a question like
+"un terrain constructible à Fessy, c'est une bonne affaire ?" will call two of
+them, answer from those, and never learn that the flood zone, the clay
+shrink-swell map and the plot-vs-field distinction were one call away.
+
+So the routing lives here, in one place, served three ways:
+
+* `INSTRUCTIONS` goes into `FastMCP(instructions=...)`, which clients put in
+  front of the model before it picks anything;
+* the `guide` tool returns a playbook for one intent, for clients that only
+  speak tools;
+* `arpent://guide` serves the same as a resource, which costs no tool-description
+  context on every call.
+
+Rules, not prose: each playbook says which tools, in what order, with the
+argument that is easy to get wrong and what the answer cannot mean. Keep it
+that way — this file is read by a model on a token budget, and every sentence
+that does not change a decision is a sentence that pushes out one that would.
+"""
+from __future__ import annotations
+
+# Kept short on purpose: this text is prepended to a client's context on every
+# session. The details live in the playbooks, one fetch away.
+INSTRUCTIONS = """\
+Scraper + analyse immobilier/auto en France (leboncoin, SeLoger, DVF, ADEME,
+Géorisques, INSEE). Deux familles d'outils : ceux qui **lisent** des données
+locales ou ouvertes (gratuits, illimités) et ceux qui **scrapent** leboncoin
+(payants, ~0,0015 $/page — voir `scrape_backends` pour la dépense du jour).
+
+Pour **trouver des annonces**, appelle **`search_cache`** d'abord : il cherche
+dans les annonces déjà indexées, gratuitement, avec filtres, mots-clés
+(« vue mer ») et la décote de chacune. `search` (payant) seulement si le cache
+ne couvre pas la zone et que l'utilisateur veut du direct. Une zone déjà
+cherchée il y a moins de 5 jours est servie sans frais par `search` lui-même
+(`source: "cache"`, âge dans `freshness`) : `refresh=true` seulement si
+l'utilisateur demande explicitement les annonces du jour.
+
+Pour toute question du type « ce bien / cette zone, ça vaut quoi ? », appelle
+**`dossier`** en premier : un seul appel lance en parallèle les prix DVF sur la
+bonne base, les risques Géorisques, le DPE de la commune, le rendement locatif,
+les POI et les annonces déjà en cache. Il ne scrape rien sauf si on le lui
+demande (`scrape=true`). Enchaîne ensuite avec les outils ciblés sur ce que le
+dossier a signalé.
+
+Trois pièges qui font répondre à côté :
+1. **Une voiture se cherche avec `kind="car"`** dans les filtres de `search`.
+   Sans ça la requête part sur l'immobilier et ne renvoie rien d'exploitable.
+2. **`property_type` décide de la base de prix** : un logement se compare au m²
+   habitable, un `land` au m² de *terrain*, un `parking` au prix entier. Passer
+   `land` en `house` compare une parcelle à des maisons et ne renvoie rien.
+3. **Un `null` est une réponse.** Score absent = pas assez de comparables, pas
+   « pas d'affaire ». Les outils disent toujours sur quelle population ils ont
+   mesuré (`basis`, `cohort_scope`, `reference_model`, `caveats`) : cite-le.
+
+Pour **« combien je peux acheter / louer ? »**, appelle `borrowing_capacity`
+(ou `rent_capacity`) : le budget est calculé, jamais estimé de tête. Cite ses
+hypothèses, notamment brut ou net.
+
+`guide(intent)` donne la marche à suivre par intention : `terrain`, `logement`,
+`location`, `voiture`, `zone`, `budget`. `guide()` les liste toutes.
+"""
+
+_TERRAIN = """\
+# Chercher / évaluer un TERRAIN
+
+1. `dossier(place="<commune ou code postal>", property_type="land",
+   surface=<m² visés>)` — un appel, tout en parallèle :
+   prix DVF des terrains autour (et le tri **terrain à bâtir vs terrain nu**,
+   40x d'écart), risques, DPE de la commune, rendement, POI, annonces en cache.
+2. Lis d'abord `read_this_first` puis `risks` : sur du foncier, ce sont les
+   risques qui font le prix.
+   - `rga` = retrait-gonflement des argiles → fissures de fondation, surcoût
+     de construction réel (étude de sol G2 obligatoire en zone forte) ;
+   - `azi` / `tri` = zone inondable → constructibilité et assurance ;
+   - `icpe` = site industriel classé à proximité ;
+   - `radon` = ventilation renforcée en zone 3.
+3. `prices.scope` dit contre quoi le €/m² a été mesuré. « terrain nu, tous
+   usages » veut dire que DVF n'avait pas assez de ventes de terrain à bâtir
+   autour : le chiffre mélange des champs et des parcelles viabilisées, donc
+   il ne vaut que comme ordre de grandeur.
+4. Pour classer des annonces réelles : `search(filters={"kind":"for_sale",
+   "property_type":"land", "city":…})` puis `detect_underpriced(city=…,
+   property_type="land")`. Le second note au m² de terrain et refuse de noter
+   plutôt que de comparer à des logements.
+
+5. **Constructibilité et cadastre : seulement au point exact.** Si tu connais le
+   point exact de la parcelle (un repère posé dans le terrain, ou une référence
+   déjà fiable), appelle `parcel(lat=…, lng=…, surface=<m² de l'annonce>)` :
+   parcelle (`idu`, contenance), zonage PLU / carte communale / RNU, contrôle de
+   surface. `dossier(lat=…, lng=…, property_type="land")` fait la même lecture
+   dans son bloc `parcel`.
+   - **Jamais avec le point d'une annonce** : leboncoin le floute (centre de
+     commune, ou décalage de plusieurs centaines de mètres), et le cadastre
+     renverrait la parcelle d'un voisin. Sans point exact, `dossier` renvoie
+     `parcel: {skipped: …}` au lieu de lire le cadastre.
+   - `zoning.constructibility` dit ce que le document dit *à ce point* ;
+     `zoning.zone` et `zoning.approved` permettent de le citer.
+   - `surface_check.verdict` est un signal à vérifier (surface plancher affichée
+     à la place du terrain, lot détaché, plusieurs parcelles vendues ensemble),
+     jamais une preuve que l'annonce est fausse.
+
+À NE PAS conclure :
+- **La constructibilité n'est vérifiée que si `parcel` a répondu.** Sinon, la
+  pénalité `non_constructible` lit seulement le *texte de l'annonce* : un terrain
+  sans mention peut être inconstructible. Dans tous les cas, le certificat
+  d'urbanisme (CU) de la mairie est la seule réponse qui engage la commune.
+- **Une zone U n'est pas une garantie** : ni de viabilisation, ni d'absence de
+  servitudes ; le PLU peut aussi être en révision.
+- **La surface vient de l'annonce**, jamais du cadastre : si le vendeur affiche
+  la surface plancher constructible au lieu de la parcelle, le €/m² est faux.
+  `surface_check` la compare à la contenance cadastrale quand le point exact est connu.
+- Viabilisation, servitudes et bornage ne sont dans aucune donnée ouverte ici.
+"""
+
+_LOGEMENT = """\
+# Chercher / évaluer un LOGEMENT (maison, appartement)
+
+1. `dossier(place=…, property_type="house"|"apartment", surface=<m²>)`.
+2. `detect_underpriced(city=…, property_type=…)` pour classer les annonces :
+   le score est un z robuste contre les **k ventes DVF les plus proches**
+   (~200-700 m en ville), pas contre la médiane communale — celle-ci masque un
+   facteur 2 entre deux quartiers de la même ville.
+3. Lis `penalties` avant `decote_pct`. Une décote de 60 % est presque toujours
+   un viager, une nue-propriété, une vente à terme (le prix affiché est le
+   bouquet) ou un lot mal étiqueté ; chaque pénalité cite le texte qui l'a
+   déclenchée.
+4. `seller_discount` dit si le vendeur a déjà baissé, de combien et depuis
+   quand : « baisse ancienne, prix figé depuis » est le meilleur signal de
+   négociation disponible.
+5. Compléments utiles : `dpe(address=…)` pour l'étiquette réelle,
+   `georisques`, `pois(category="primary_school"|"supermarket"|…)`,
+   `electricity_tariff` pour chiffrer le chauffage.
+
+À NE PAS conclure : un `score: null` n'est pas « au prix du marché », c'est
+« pas assez de ventes comparables » (typique d'un bien atypique ou rural).
+"""
+
+_LOCATION = """\
+# LOCATION et RENDEMENT
+
+1. `rental_yield(city=…)` — loyer médian €/m² × 12 / prix de vente médian €/m².
+   Les deux côtés viennent avec leur taille d'échantillon ; lis `caveats`.
+2. `dossier(place=…)` porte le même rendement, avec les risques et le DPE.
+3. Le rendement est **brut** et c'est un **plafond** : loyers *demandés* contre
+   prix *signés*, charges parfois comprises dans le loyer affiché, et ni taxe
+   foncière ni vacance ni gestion dans ces données. Ne le présente jamais comme
+   un rendement net.
+4. Les locations ne sont en cache que pour les départements déjà indexés. Un
+   `rents.n = 0` veut dire « pas de données ici », pas « pas de marché » :
+   `./ops/index.sh <dept> for_rent` les collecte.
+"""
+
+_VOITURE = """\
+# Chercher / évaluer une VOITURE
+
+1. `search(filters={"kind":"car", "brand":…, "model":…, …})` — **`kind="car"`
+   est obligatoire**, c'est lui qui sélectionne la catégorie Voitures.
+2. `detect_underpriced_cars(brand=…, model=…)` pour le classement. La référence
+   est un **modèle de prix ajusté** (`log(prix) ~ année + km + carburant +
+   boîte`) quand la cohorte le permet, sinon la médiane des k plus proches —
+   `reference_model` dit lequel, et les deux z ne sont pas la même mesure.
+   Cite `expected_price` et `expected_range`, pas seulement la décote.
+3. `enrich=true` ajoute la cote externe (lacentrale, repli argus) et
+   `anchor.bias_pct` : c'est la seule chose qui voie le *niveau* du marché
+   local. Un biais positif veut dire que toute la cohorte demande trop, donc
+   que les décotes mesurées contre elle sont moins fiables — le facteur baisse
+   la confiance, jamais le prix attendu. Coût : un fetch par résultat.
+4. Les accents sont facultatifs : `Citroen` = `Citroën`, `electrique` =
+   `Électrique`, des deux côtés.
+
+À NE PAS conclure : les options et la finition ne sont pas dans le modèle (une
+GTI et une Active de même année/km sont la même voiture pour lui, l'écart part
+dans σ). Une décote de 60 % sur une auto est une épave, un véhicule gagé ou un
+export : lis `penalties`.
+"""
+
+_ZONE = """\
+# Comparer des ZONES / des quartiers
+
+1. `dossier(place=…)` par zone, puis compare les blocs `prices`, `risks`,
+   `yield`, `pois`.
+2. `dvf_stats` / `opendata_market` pour la commune entière, `dvf` pour les
+   transactions ligne à ligne.
+3. La carte (`./ops/map.sh`) fait ça visuellement : mailles H3, comparateur de
+   trois zones, rendement brut par maille. Elle lit les mêmes données que ces
+   outils et ne scrape jamais.
+4. Une médiane communale n'est pas un prix de quartier : à Nancy, 1 614 €/m² à
+   Haussonville contre 3 371 € autour de Stanislas pour une médiane communale
+   de 2 521. Préfère toujours le rayon le plus fin qui garde assez de ventes.
+"""
+
+_BUDGET = """\
+# Partir d'un BUDGET (« 22 ans, 3 800 brut, je travaille à Boulogne »)
+
+1. `borrowing_capacity` (achat) ou `rent_capacity` (location) avec le revenu
+   tel que donné : **précise `income_basis`** — « brut » et « net » diffèrent
+   d'environ 20 %. Statut inconnu → `non_cadre` et dis-le. Aucun apport cité →
+   0, et signale que l'apport couvre d'habitude les frais.
+2. Annonce le chiffre avec son `summary`, puis les `assumptions` en une phrase
+   et chaque `warnings`. Ne recalcule rien toi-même.
+3. Zone : le lieu de travail donne le centre ; `geocode` puis un rayon (10 km
+   en ville, 25 km ailleurs). Plusieurs communes possibles → compare-les avec
+   `dossier` ou la carte avant de chercher.
+4. `search_cache(price_max=price_max, near_lat, near_lng, radius_km,
+   sort="discount")` ; en location `kind="for_rent"` et `price_max=rent_max`.
+5. Présente quelques annonces et dis combien il y en a en tout ; cache vide =
+   « pas encore indexé ici », jamais « rien sur le marché ».
+"""
+
+PLAYBOOKS: dict[str, str] = {
+    "budget": _BUDGET,
+    "terrain": _TERRAIN,
+    "logement": _LOGEMENT,
+    "location": _LOCATION,
+    "voiture": _VOITURE,
+    "zone": _ZONE,
+}
+
+# What a caller is likely to type → the playbook it means. Folded and matched
+# on substrings, so "terrains constructibles" and "land" both land on `terrain`.
+ALIASES: dict[str, str] = {
+    "terrain": "terrain", "terrains": "terrain", "land": "terrain",
+    "parcelle": "terrain", "constructible": "terrain", "foncier": "terrain",
+    "logement": "logement", "maison": "logement", "appartement": "logement",
+    "appart": "logement", "house": "logement", "apartment": "logement",
+    "immo": "logement", "achat": "logement", "vente": "logement",
+    "location": "location", "louer": "location", "loyer": "location",
+    "rendement": "location", "rental": "location", "yield": "location",
+    "voiture": "voiture", "auto": "voiture", "car": "voiture",
+    "vehicule": "voiture", "occasion": "voiture",
+    "zone": "zone", "quartier": "zone", "commune": "zone", "ville": "zone",
+    "comparer": "zone", "carte": "zone",
+    "budget": "budget", "emprunt": "budget", "emprunter": "budget",
+    "pret": "budget", "salaire": "budget", "capacite": "budget",
+    "financement": "budget", "mortgage": "budget",
+}
+
+
+def resolve(intent: str) -> str | None:
+    """Playbook key for whatever the caller typed, or None."""
+    from .text import fold
+
+    words = fold(intent).replace("-", " ").split()
+    for w in words:
+        if w in ALIASES:
+            return ALIASES[w]
+    # Substring pass: "terrains" is in ALIASES but "terrain?" or "des terrains
+    # constructibles à Fessy" needs the looser match.
+    folded = fold(intent)
+    for key, target in ALIASES.items():
+        if key in folded:
+            return target
+    return None
+
+
+def guide(intent: str | None = None) -> dict:
+    """The playbook for `intent`, or the index when nothing recognisable."""
+    key = resolve(intent) if intent else None
+    if key:
+        return {"intent": key, "playbook": PLAYBOOKS[key],
+                "other_intents": sorted(set(PLAYBOOKS) - {key})}
+    return {
+        "intents": sorted(PLAYBOOKS),
+        "how_to_use": INSTRUCTIONS,
+        "hint": "guide('terrain') pour la marche à suivre d'une intention",
+        **({"unrecognised": intent} if intent else {}),
+    }

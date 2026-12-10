@@ -2,8 +2,8 @@
 
 import pytest
 
-from mcp_scraper.adapters import registry
-from mcp_scraper.url_safety import public_http_url
+from arpent.adapters import registry
+from arpent.url_safety import public_http_url
 
 
 @pytest.mark.parametrize("url", [

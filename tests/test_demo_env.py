@@ -25,21 +25,21 @@ SECRETS = {
     "PROXY_SERVER": "http://proxy.real:22225",
     "OPENROUTER_API_KEY": "or-real",
     "ANTHROPIC_API_KEY": "ant-real",
-    "LBC_SECRET_KEY": "master-real",
-    "LBC_MCP_TOKEN": "mcp-real",
-    "LBC_MCP_URL": "http://127.0.0.1:8000/mcp",
-    "LBC_PROVIDERS": "/data/providers.yaml",
-    "LBC_SMTP_HOST": "smtp.real",
-    "LBC_SMTP_PASSWORD": "smtp-real",
+    "ARPENT_SECRET_KEY": "master-real",
+    "ARPENT_MCP_TOKEN": "mcp-real",
+    "ARPENT_MCP_URL": "http://127.0.0.1:8000/mcp",
+    "ARPENT_PROVIDERS": "/data/providers.yaml",
+    "ARPENT_SMTP_HOST": "smtp.real",
+    "ARPENT_SMTP_PASSWORD": "smtp-real",
     "POSTGRES_PASSWORD": "pg-real",
 }
 # Settings that are not credentials and must survive.
 KEPT = {
     "PATH": "/usr/bin",
     "HOME": "/home/dev",
-    "LBC_QUOTA_TOKENS": "100000",
-    "LBC_COOKIE_SECURE": "0",
-    "LBC_DUCKDB_EXTENSION_REPO": "http://mirror",
+    "ARPENT_QUOTA_TOKENS": "100000",
+    "ARPENT_COOKIE_SECURE": "0",
+    "ARPENT_DUCKDB_EXTENSION_REPO": "http://mirror",
 }
 
 
@@ -47,7 +47,7 @@ def test_isolate_drops_credentials_and_keeps_the_rest() -> None:
     env = {**SECRETS, **KEPT}
     dropped = demo_env.isolate(env)
     assert sorted(dropped) == sorted(SECRETS)
-    assert env == {**KEPT, "LBC_DOTENV": "0"}
+    assert env == {**KEPT, "ARPENT_DOTENV": "0"}
 
 
 @pytest.mark.parametrize("name", ["MISTRAL_KEY", "GROQ_API_KEY", "MY_APIKEY", "DB_PASS", "X_SECRET"])
@@ -55,7 +55,7 @@ def test_any_credential_name_is_dropped(name: str) -> None:
     assert demo_env.is_real(name)
 
 
-@pytest.mark.parametrize("name", ["LBC_QUOTA_TOKENS", "KEEP", "LBC_API_PORT", "BYPASS", "MONKEY"])
+@pytest.mark.parametrize("name", ["ARPENT_QUOTA_TOKENS", "KEEP", "ARPENT_API_PORT", "BYPASS", "MONKEY"])
 def test_ordinary_names_are_kept(name: str) -> None:
     assert not demo_env.is_real(name)
 
@@ -65,13 +65,13 @@ def test_demo_server_never_sees_the_workspace_secrets(tmp_path: Path) -> None:
     and in the environment, the demo module loaded, then the MCP server
     imported (it reads `.env` at import, as the demo's assistant does)."""
     (tmp_path / ".env").write_text("".join(f"{k}={v}\n" for k, v in SECRETS.items()))
-    env = {k: v for k, v in os.environ.items() if k != "LBC_DOTENV"}
+    env = {k: v for k, v in os.environ.items() if k != "ARPENT_DOTENV"}
     env.update({"BRD_TOKEN": "brd-from-shell", "OPENROUTER_API_KEY": "or-from-shell"})
     probe = (
         "import importlib.util, json, os, sys\n"
         f"spec = importlib.util.spec_from_file_location('demo_server', {str(ROOT / 'e2e' / 'server.py')!r})\n"
         "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
-        "from mcp_scraper import server  # noqa: F401 — loads .env unless turned off\n"
+        "from arpent import server  # noqa: F401 — loads .env unless turned off\n"
         f"print(json.dumps({{k: os.environ.get(k) for k in {sorted(SECRETS)!r}}}))\n"
     )
     out = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env,  # noqa: S603

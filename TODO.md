@@ -136,7 +136,7 @@ Deux réponses, et la seconde est celle qui compte :
    payante et jamais prise par défaut.
 2. `playbook.py` — le routage, servi trois fois : `FastMCP(instructions=…)`
    (le seul texte qu'un client met devant le modèle *avant* qu'il choisisse),
-   l'outil `guide(intent)`, et la ressource `lbc://guide` (qui ne coûte pas de
+   l'outil `guide(intent)`, et la ressource `arpent://guide` (qui ne coûte pas de
    contexte à chaque appel). Cinq fiches — terrain, logement, location,
    voiture, zone — chacune : les outils à enchaîner, l'argument facile à rater,
    et les conclusions que la donnée ne permet pas.
@@ -326,7 +326,7 @@ que le reste de l'outil ne peut pas voir aujourd'hui.
       écrits à la main ont été retirés des adaptateurs (le profil qui produit
       la poignée de main fournit aussi les en-têtes, et un UA qui la contredit
       est pire que pas d'UA).
-- [x] **Indexeur de département** (`mcp_scraper/indexer/`, `ops/index.sh`) —
+- [x] **Indexeur de département** (`arpent/indexer/`, `ops/index.sh`) —
       découpage adaptatif en tranches de prix, checkpoint reprenable, rapport
       qui nomme les trous.
 - [x] Reprises côté proxy avant d'escalader vers l'unlocker (3 IP de sortie
@@ -351,7 +351,7 @@ que le reste de l'outil ne peut pas voir aujourd'hui.
 
 ## À faire quand l'occasion se présente
 
-- [x] **Sauvegarder `~/.lbc-cache/listings.db`** — `./ops/backup.sh`.
+- [x] **Sauvegarder `~/.arpent/listings.db`** — `./ops/backup.sh`.
       `price_history` est la seule donnée non reproductible du projet : un prix
       non enregistré hier est perdu définitivement, tout le reste se re-scrape.
       Snapshot via l'API `backup()` de SQLite (pas `cp` : la base est en WAL),
@@ -359,10 +359,10 @@ que le reste de l'outil ne peut pas voir aujourd'hui.
       `listings-latest.db`, avec rotation des 14 derniers.
 - [ ] **Planifier `ops/backup.sh`** — pris à la main il périme aussitôt, et le
       timer de refresh écrit deux fois par jour.
-- [ ] **Copie hors machine.** `~/lbc-backups/` est sur le même disque
+- [ ] **Copie hors machine.** `~/arpent-backups/` est sur le même disque
       (`/dev/sda1`) que la base : ça protège d'une migration ratée, d'un bug ou
       d'une suppression, pas d'une panne de disque.
-- [ ] **Activer le timer de refresh** (`ops/lbc-refresh.timer`) — c'est
+- [ ] **Activer le timer de refresh** (`ops/arpent-refresh.timer`) — c'est
       désormais le maillon qui bloque tout le reste. `price_history` porte
       14 359 lignes pour 14 336 annonces, soit **une observation chacune** :
       la vue `price_cuts` ne trouve que 23 mouvements de prix sur toute la
@@ -370,8 +370,8 @@ que le reste de l'outil ne peut pas voir aujourd'hui.
       Le schéma est prêt (v4 : `last_observed_at` encadre chaque palier de
       prix), il ne manque que des passages réguliers pour le remplir.
       ```bash
-      sudo cp ops/lbc-refresh.{service,timer} /etc/systemd/system/
-      sudo systemctl enable --now lbc-refresh.timer
+      sudo cp ops/arpent-refresh.{service,timer} /etc/systemd/system/
+      sudo systemctl enable --now arpent-refresh.timer
       ```
 - [ ] **Disque à 95 %.** La fenêtre DVF complète (5 ans) demande ~1,5 Go ;
       la base n'en couvre que 2 (2024-2025, 7,2 M lignes).

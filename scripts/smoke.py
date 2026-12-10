@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_scraper.adapters import registry  # noqa: E402
-from mcp_scraper.browser import get_pool  # noqa: E402
+from arpent.adapters import registry  # noqa: E402
+from arpent.browser import get_pool  # noqa: E402
 
 
 async def main():

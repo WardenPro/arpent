@@ -14,8 +14,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from mcp_scraper.api import upload_limit
-from mcp_scraper.documents import store
+from arpent.api import upload_limit
+from arpent.documents import store
 
 from .pdfs import flate_bomb, make_pdf
 
@@ -34,7 +34,7 @@ def test_a_decompression_bomb_is_contained():
 def test_the_child_cannot_take_more_memory_than_its_cap():
     if sys.platform == "win32":
         pytest.skip("no RLIMIT_AS on Windows: the wall-clock timeout is the limit there")
-    code = ("from mcp_scraper.documents.extract import _limit_self\n_limit_self()\n"
+    code = ("from arpent.documents.extract import _limit_self\n_limit_self()\n"
             "x = bytearray(2 * 1024 ** 3)")
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, check=False)
     assert done.returncode != 0 and b"MemoryError" in done.stderr
@@ -73,7 +73,7 @@ def test_displayed_names_are_flat_and_printable(name):
 
 
 def test_paths_only_from_server_ids(tmp_path, monkeypatch):
-    monkeypatch.setenv("LBC_DOCUMENTS_DIR", str(tmp_path))
+    monkeypatch.setenv("ARPENT_DOCUMENTS_DIR", str(tmp_path))
     good = "a" * 32
     assert store.path_for(good, good) == tmp_path / good / f"{good}.pdf"
     for bad in ("../" + "a" * 29, "A" * 32, ""):
@@ -106,7 +106,7 @@ def test_the_child_in_process(monkeypatch, capsys):
     import io
     import json
 
-    from mcp_scraper.documents import extract
+    from arpent.documents import extract
 
     assert extract.extract(make_pdf(["a\x00b"]))["text"] == "ab"
     # An empty page keeps its place in the numbering; a scan with no text stays empty.

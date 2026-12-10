@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper import budget, proxy_client
-from mcp_scraper.proxy_client import ProxyClient, ProxyConfig, proxy_url
+from arpent import budget, proxy_client
+from arpent.proxy_client import ProxyClient, ProxyConfig, proxy_url
 
 
 @pytest.fixture(autouse=True)

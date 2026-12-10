@@ -7,10 +7,10 @@ import json
 
 from sqlalchemy import select
 
-from mcp_scraper import playbook
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import Agent, Chat, ToolCallLog
-from mcp_scraper.assistant import agents, mcp_bridge
+from arpent import playbook
+from arpent.appdb import db
+from arpent.appdb.models import Agent, Chat, ToolCallLog
+from arpent.assistant import agents, mcp_bridge
 
 from .test_api_chats import app_with, events, login
 
@@ -188,7 +188,7 @@ def _general_chat(c, script=GENERAL_SCRIPT):
 
 
 def test_the_general_agent_consults_specialists_and_synthesises(monkeypatch):
-    from mcp_scraper.assistant import service
+    from arpent.assistant import service
     monkeypatch.setattr(service, "paid_allowed", lambda db, chat: True)  # even for an admin
     app, fake = app_with(GENERAL_SCRIPT)
     c = login(app, "a@x.fr", admin=True)
@@ -215,15 +215,15 @@ def test_the_general_agent_consults_specialists_and_synthesises(monkeypatch):
     assert "non autorisé" in zone_tool.content
     # The sub-agents' tokens are counted on the chat (1 + 2×2 model calls).
     with db.session() as s:
-        from mcp_scraper.appdb.models import Usage
+        from arpent.appdb.models import Usage
         assert len(s.scalars(select(Usage).where(Usage.chat_id == chat["id"])).all()) == 6
 
 
 def test_the_general_agent_is_capped():
     import asyncio
 
-    from mcp_scraper.assistant import council
-    from mcp_scraper.assistant.providers.fake import FakeProvider
+    from arpent.assistant import council
+    from arpent.assistant.providers.fake import FakeProvider
 
     box = council.Council(FakeProvider([]), tools=None, exists=lambda ids: set())  # type: ignore[arg-type]
     too_many = {"consultations": [{"agent": s.slug, "question": "?"} for s in agents.SEED[:4]]}
@@ -240,7 +240,7 @@ def test_the_general_agent_is_capped():
 def test_the_general_agent_delegates_every_sum():
     """It holds no calculator: its prompt sends a loan to the budget adviser instead of
     describing `borrowing_capacity`, which it could not call and would do by hand."""
-    from mcp_scraper.assistant import council, service
+    from arpent.assistant import council, service
 
     general = next(a for a in agents.PROVIDED if a.slug == "agent-general")
     budget = agents.specialist("conseiller-budget")

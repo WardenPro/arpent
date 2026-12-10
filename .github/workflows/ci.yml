@@ -38,9 +38,9 @@ jobs:
       - name: Ruff
         run: ruff check .
       - name: Mypy (strict on the web packages)
-        run: mypy mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py mcp_scraper/freshness.py
+        run: mypy arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py
       - name: Bandit (web packages)
-        run: bandit -q -c pyproject.toml -r mcp_scraper/api mcp_scraper/tools mcp_scraper/appdb mcp_scraper/assistant mcp_scraper/documents mcp_scraper/worker mcp_scraper/backup.py mcp_scraper/mcp_auth.py mcp_scraper/logs.py mcp_scraper/brd_secrets.py mcp_scraper/freshness.py
+        run: bandit -q -c pyproject.toml -r arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py
 
   test-py:
     name: Tests (Python ${{ matrix.python-version }})
@@ -70,7 +70,7 @@ jobs:
       - name: Coverage floors
         run: |
           coverage report --fail-under=60 > /dev/null
-          coverage report --include='mcp_scraper/api/*,mcp_scraper/tools/*,mcp_scraper/appdb/*,mcp_scraper/assistant/*,mcp_scraper/documents/*,mcp_scraper/worker/*' --fail-under=90
+          coverage report --include='arpent/api/*,arpent/tools/*,arpent/appdb/*,arpent/assistant/*,arpent/documents/*,arpent/worker/*' --fail-under=90
       - name: Coverage summary
         if: matrix.python-version == '3.12'
         run: |
@@ -155,7 +155,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-dist
-          path: mcp_scraper/api/static
+          path: arpent/api/static
           if-no-files-found: error
 
   build:
@@ -170,7 +170,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: frontend-dist
-          path: mcp_scraper/api/static
+          path: arpent/api/static
       - name: Build wheel
         run: python -m pip wheel --no-deps -w dist .
       - name: Wheel ships both UIs
@@ -178,12 +178,12 @@ jobs:
           python - <<'EOF'
           import glob, zipfile
           names = set(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist())
-          required = {f"mcp_scraper/web/static/{f}" for f in (
+          required = {f"arpent/web/static/{f}" for f in (
               "index.html", "app.css", "map.js", "panels.js", "dossier.js", "interactions.js")}
-          required.add("mcp_scraper/api/static/index.html")
+          required.add("arpent/api/static/index.html")
           missing = sorted(required - names)
           assert not missing, missing
-          assert any(n.startswith("mcp_scraper/api/static/assets/") and n.endswith(".js")
+          assert any(n.startswith("arpent/api/static/assets/") and n.endswith(".js")
                      for n in names), "no JS bundle in the wheel"
           EOF
       # Smoke test: the installed wheel — not the source tree — boots and serves
@@ -193,7 +193,7 @@ jobs:
         run: |
           python -m venv /tmp/smoke
           /tmp/smoke/bin/pip install -q dist/*.whl
-          cd /tmp && LBC_API_PORT=8003 /tmp/smoke/bin/lbc-api &
+          cd /tmp && ARPENT_API_PORT=8003 /tmp/smoke/bin/arpent-api &
           for _ in $(seq 1 30); do curl -sf localhost:8003/healthz && break; sleep 1; done
           curl -sf localhost:8003/healthz | grep -q '"ok"'
           curl -sf localhost:8003/annonces | grep -q 'id="root"'
@@ -212,12 +212,12 @@ jobs:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
-          POSTGRES_USER: lbc
-          POSTGRES_PASSWORD: lbc
-          POSTGRES_DB: lbc_test
+          POSTGRES_USER: arpent
+          POSTGRES_PASSWORD: arpent
+          POSTGRES_DB: arpent_test
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U lbc" --health-interval 5s
+          --health-cmd "pg_isready -U arpent" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,16 +232,16 @@ jobs:
           pip install -e . --no-deps
       - name: Pytest (Postgres)
         env:
-          LBC_TEST_POSTGRES_URL: postgresql+psycopg://lbc:lbc@127.0.0.1:5432/lbc_test
+          ARPENT_TEST_POSTGRES_URL: postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test
         run: pytest -q tests/test_appdb.py -k postgres -rs
       - name: Alembic check (no model change without a migration)
         env:
-          LBC_APP_DB_URL: postgresql+psycopg://lbc:lbc@127.0.0.1:5432/lbc_test
+          ARPENT_APP_DB_URL: postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test
         run: |
-          python -c "from mcp_scraper.appdb import db; db.upgrade(db.database_url())"
+          python -c "from arpent.appdb import db; db.upgrade(db.database_url())"
           python - <<'EOF'
           from alembic import command
-          from mcp_scraper.appdb import db
+          from arpent.appdb import db
           command.check(db.alembic_config(db.database_url()))
           EOF
 
@@ -270,7 +270,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: frontend-dist
-          path: mcp_scraper/api/static
+          path: arpent/api/static
       - name: Browser
         working-directory: frontend
         run: npx playwright install --with-deps chromium
@@ -284,7 +284,7 @@ jobs:
       - name: Playwright
         working-directory: frontend
         env:
-          LBC_E2E_PYTHON: python
+          ARPENT_E2E_PYTHON: python
         run: npx playwright test --update-snapshots=none
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -322,7 +322,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: frontend-dist
-          path: mcp_scraper/api/static
+          path: arpent/api/static
       # Pinned release binary, checked against the digest GitHub publishes.
       - name: Install Bombadil
         run: |
@@ -336,12 +336,12 @@ jobs:
           nohup python e2e/server.py --port 8010 > server.log 2>&1 &
           for _ in $(seq 90); do curl -fs http://127.0.0.1:8010/healthz && break; sleep 1; done
           curl -fsS -c jar -H 'Content-Type: application/json' \
-            -d '{"email":"demo@lbc.test","password":"demo password 2026"}' \
+            -d '{"email":"demo@arpent.test","password":"demo password 2026"}' \
             http://127.0.0.1:8010/api/v1/auth/login -o /dev/null
-          token=$(awk '$6 == "lbc_session" {print $7}' jar)
+          token=$(awk '$6 == "arpent_session" {print $7}' jar)
           test -n "$token"
           echo "::add-mask::$token"
-          echo "LBC_SESSION=$token" >> "$GITHUB_ENV"
+          echo "ARPENT_SESSION=$token" >> "$GITHUB_ENV"
       # The runner's Chrome; --no-sandbox because the runner forbids the
       # user namespaces Chrome's sandbox needs.
       - name: Explore
@@ -349,7 +349,7 @@ jobs:
           mkdir -p bombadil-out
           ./bombadil browser test --headless --no-sandbox \
             --time-limit 4m --exit-on-violation \
-            --cookie "lbc_session=$LBC_SESSION" \
+            --cookie "arpent_session=$ARPENT_SESSION" \
             --output-path bombadil-out/trace.json \
             http://127.0.0.1:8010/ 2>&1 | grep -v 'instrument' | tail -n 200
           exit "${PIPESTATUS[0]}"
@@ -368,33 +368,33 @@ jobs:
     name: Docker image + compose smoke
     runs-on: ubuntu-latest
     env:
-      LBC_IMAGE: lbc:ci
-      LBC_DATA_DIR: ${{ github.workspace }}/smoke-data
-      LBC_CONFIG_DIR: ./smoke
+      ARPENT_IMAGE: arpent:ci
+      ARPENT_DATA_DIR: ${{ github.workspace }}/smoke-data
+      ARPENT_CONFIG_DIR: ./smoke
       # Throwaway, per run: the stack refuses to start without one.
-      LBC_MCP_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      ARPENT_MCP_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
       # Not 80/443: the hosted runners sometimes have 443 taken already
       # ("address already in use" when Caddy starts).
-      LBC_HTTP_PORT: "8080"
-      LBC_HTTPS_PORT: "8443"
+      ARPENT_HTTP_PORT: "8080"
+      ARPENT_HTTPS_PORT: "8443"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compose file is valid
         run: docker compose -f deploy/compose.yml config --quiet
       - name: Build the image
-        run: docker build -f deploy/Dockerfile -t "$LBC_IMAGE" .
+        run: docker build -f deploy/Dockerfile -t "$ARPENT_IMAGE" .
       # The worker's backup of a Postgres app database shells out to pg_dump.
       - name: Backup tools in the image
         run: |
-          docker run --rm --entrypoint pg_dump "$LBC_IMAGE" --version
-          docker run --rm --entrypoint pg_restore "$LBC_IMAGE" --version
+          docker run --rm --entrypoint pg_dump "$ARPENT_IMAGE" --version
+          docker run --rm --entrypoint pg_restore "$ARPENT_IMAGE" --version
       # The release's gate, run on every PR so a fixable CVE is seen here
       # rather than on the tag.
       - name: Trivy (HIGH, CRITICAL, fixable)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$LBC_IMAGE"
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$ARPENT_IMAGE"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -406,8 +406,8 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-          python -c "from pathlib import Path; from e2e import demo_world; demo_world.build(Path('$LBC_DATA_DIR'))"
-          sudo chown -R 10001 "$LBC_DATA_DIR"
+          python -c "from pathlib import Path; from e2e import demo_world; demo_world.build(Path('$ARPENT_DATA_DIR'))"
+          sudo chown -R 10001 "$ARPENT_DATA_DIR"
       - name: Start the stack
         run: docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
       - name: Smoke
@@ -437,20 +437,20 @@ jobs:
           npx --yes @devcontainers/cli@0.92.0 exec --workspace-folder . bash -lc '
             set -e
             .venv/bin/python -m pytest -q tests/test_config_files.py tests/test_brd_secrets.py
-            test -f mcp_scraper/api/static/index.html
-            test -L ~/.lbc-cache
+            test -f arpent/api/static/index.html
+            test -L ~/.arpent
             cd frontend
             npx vitest run src/features/admin
             npx playwright test e2e/home.spec.ts --project=desktop -g Tarifs --trace off
           '
       # What the owner runs over `coder ssh`: from the home directory, with no
       # login shell, the site must come up and outlive the command.
-      - name: lbc-serve hosts the demo
+      - name: arpent-serve hosts the demo
         run: |
           cli="npx --yes @devcontainers/cli@0.92.0 exec --workspace-folder ."
-          $cli sh -c 'cd ~ && lbc-serve demo'
-          $cli sh -c 'curl -sf http://127.0.0.1:8010/healthz && lbc-serve status | grep -q "demo : en marche"'
-          $cli lbc-serve stop
+          $cli sh -c 'cd ~ && arpent-serve demo'
+          $cli sh -c 'curl -sf http://127.0.0.1:8010/healthz && arpent-serve status | grep -q "demo : en marche"'
+          $cli arpent-serve stop
 
   security:
     name: Security audits

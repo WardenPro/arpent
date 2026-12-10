@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.filters import (
+from arpent.filters import (
     FEATURE_HINTS,
     NearFilter,
     SearchFilters,
@@ -18,7 +18,7 @@ from mcp_scraper.filters import (
     listing_year,
     matches,
 )
-from mcp_scraper.schemas import Listing, Location, Money
+from arpent.schemas import Listing, Location, Money
 
 
 def make(
@@ -30,7 +30,7 @@ def make(
     desc: str | None = None,
     seller_kind: str | None = None,
 ) -> Listing:
-    from mcp_scraper.schemas import Seller
+    from arpent.schemas import Seller
 
     return Listing(
         site="test",
@@ -231,8 +231,8 @@ def test_feature_hints_cover_all_documented_features():
     ("Appartement 3 pièces 68 m²", "apartment"),
 ])
 def test_immeuble_is_read_from_the_title_by_word_order(title, expected):
-    from mcp_scraper.filters import listing_property_type
-    from mcp_scraper.schemas import Listing
+    from arpent.filters import listing_property_type
+    from arpent.schemas import Listing
 
     kind = {"house": "Maison", "apartment": "Appartement"}.get(expected)
     l = Listing(site="test", id="1", url="https://x/1", title=title,

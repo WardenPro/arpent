@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper import brd
-from mcp_scraper.adapters import lacentrale
+from arpent import brd
+from arpent.adapters import lacentrale
 
 # Five listing cards with JSON-LD offers: median 10 000.
 LISTINGS_HTML = "".join(

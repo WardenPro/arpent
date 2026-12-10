@@ -108,7 +108,7 @@ describe('AdminPage', () => {
     const spy = stubAdmin({
       'POST /api/v1/admin/users/bob/reset-link': () => ({
         status: 201,
-        body: { url: 'https://lbc.example/reinitialiser/xyz', expires_at: 1 },
+        body: { url: 'https://arpent.example/reinitialiser/xyz', expires_at: 1 },
       }),
     })
     renderPage(<AdminPage me={ADMIN} />)
@@ -122,7 +122,7 @@ describe('AdminPage', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Réinitialiser le mot de passe' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le lien' }))
     expect(await within(dialog).findByLabelText('Lien de réinitialisation')).toHaveValue(
-      'https://lbc.example/reinitialiser/xyz',
+      'https://arpent.example/reinitialiser/xyz',
     )
     expect(sent(spy)).toContain('POST /api/v1/admin/users/bob/reset-link')
   })

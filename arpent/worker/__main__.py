@@ -1,0 +1,178 @@
+"""`arpent-worker`: the saved searches' alerts, and the agents' background runs.
+
+    arpent-worker              # alerts and veille every ARPENT_WORKER_INTERVAL seconds (default 900)
+    arpent-worker --once       # one pass of each, then exit (cron, tests, debugging)
+
+On the same tick, the saved searches with a veille IA that is due are run
+live and their best new ads notified (`watch.py`): that needs the assistant's
+settings too, for the model that picks and the MCP server that searches.
+Then what both found is pushed to the devices people opted in on, when
+ARPENT_VAPID_PRIVATE_KEY is set (`push.py`).
+
+Agent runs (`assistant/runs.py`) are looked for every ARPENT_RUNS_POLL seconds
+(default 5) and answered ARPENT_RUNS_CONCURRENCY at a time (default 2, 0 turns
+them off): the worker then needs the assistant's settings, like the API —
+ARPENT_PROVIDERS, ARPENT_MCP_URL and ARPENT_MCP_TOKEN. On the same poll, the agent
+schedules due by then are turned into queued runs (`assistant/schedules.py`),
+before the queue is claimed.
+
+With ARPENT_BACKUP_DIR set, it also takes the daily backup (arpent/backup.py)
+once the last one is ARPENT_BACKUP_HOURS old (24 by default): a container stack
+then needs no cron of its own.
+
+A plain loop rather than a scheduler library: two jobs with fixed periods,
+and an alerts pass that overruns simply delays the next one (it runs in a
+thread, so the agent runs go on meanwhile). A pass that
+fails (database away, DuckDB locked) is logged and retried at the next tick;
+the watermarks make the retry pick up exactly where it stopped.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+import time
+from pathlib import Path
+
+from .. import backup, logs
+from ..appdb import db as appdb
+from ..assistant import runs, schedules, service
+from . import alerts, mail, push, watch
+
+log = logging.getLogger("arpent.worker")
+
+
+def tick() -> alerts.Pass:
+    result = alerts.run_once()
+    with appdb.session() as db:
+        mailed = mail.send_digests(db, int(time.time()))
+    log.info("alerts: %d searches, %d notifications, %d failed, %d mails",
+             result.searches, result.created, len(result.failed), mailed)
+    return result
+
+
+def push_tick() -> int:
+    """What the alerts and the veille just found, to the devices opted in."""
+    with appdb.session() as db:
+        reached = push.send_pending(db, int(time.time()))
+    if reached:
+        log.info("push: %d device(s) reached", reached)
+    return reached
+
+
+async def watch_tick(assistant: service.Assistant) -> watch.WatchPass:
+    result = await watch.run_once(assistant)
+    if result.searches:
+        log.info("watch: %d searches, %d live, %d picks, %d failed",
+                 result.searches, result.live, result.picked, len(result.failed))
+    return result
+
+
+def maybe_backup(now: float | None = None) -> bool:
+    """The daily backup, when one is configured and due. Never raises: a
+    failed backup is logged loudly, and the alerts keep running."""
+    target = os.getenv("ARPENT_BACKUP_DIR")
+    if not target or not backup.due(Path(target), float(os.getenv("ARPENT_BACKUP_HOURS", "24")), now):
+        return False
+    try:
+        made = backup.backup_all(Path(target))
+    except Exception as e:  # noqa: BLE001 — BackupError or anything unexpected
+        log.error("backup FAILED: %s", e)
+        return False
+    log.info("backup: %d snapshots verified in %s", len(made), target)
+    return True
+
+
+class Runs:
+    """The agent runs being answered, at most `limit` at a time."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.tasks: set[asyncio.Task[str]] = set()
+        self._assistant: service.Assistant | None = None
+
+    @property
+    def assistant(self) -> service.Assistant:
+        if self._assistant is None:  # read providers.yaml once, when first needed
+            self._assistant = service.Assistant()
+        return self._assistant
+
+    def start_due(self) -> int:
+        """Claim queued runs while there is room; returns how many started."""
+        if self.limit <= 0:
+            return 0
+        started = 0
+        with appdb.session() as db:
+            if swept := runs.sweep(db):
+                log.warning("runs: %d interrupted run(s) ended", swept)
+            planned = schedules.fire_due(
+                db, offered_models=lambda: self.assistant.config.model_ids())
+            if planned:
+                log.info("schedules: %d occurrence(s) turned into runs", len(planned))
+            while len(self.tasks) < self.limit and (run_id := runs.claim(db)):
+                task = asyncio.create_task(runs.execute(self.assistant, run_id))
+                self.tasks.add(task)
+                task.add_done_callback(self._done)
+                started += 1
+        return started
+
+    def _done(self, task: asyncio.Task[str]) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and task.exception() is None:
+            log.info("runs: one run %s", task.result())
+
+    async def drain(self) -> None:
+        """--once: every queued run, then return."""
+        while self.start_due() or self.tasks:
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+
+
+async def serve(args: argparse.Namespace) -> int:
+    pool = Runs(int(os.getenv("ARPENT_RUNS_CONCURRENCY", "2")))
+    poll = max(1.0, float(os.getenv("ARPENT_RUNS_POLL", "5")))
+    alerts_at = 0.0
+    while True:
+        if time.monotonic() >= alerts_at:
+            alerts_at = time.monotonic() + max(30.0, args.interval)
+            try:
+                await asyncio.to_thread(tick)
+            except Exception as e:  # noqa: BLE001 — the loop outlives any one pass
+                log.warning("alerts: pass failed: %s", type(e).__name__)
+                if args.once:
+                    return 1
+            try:
+                await watch_tick(pool.assistant)
+            except Exception as e:  # noqa: BLE001 — no providers file, database away…
+                log.warning("watch: pass failed: %s", type(e).__name__)
+                if args.once:
+                    return 1
+            try:
+                await asyncio.to_thread(push_tick)
+            except Exception as e:  # noqa: BLE001 — database away: next tick
+                log.warning("push: pass failed: %s", type(e).__name__)
+            await asyncio.to_thread(maybe_backup)
+        try:
+            if args.once:
+                await pool.drain()
+                return 0
+            pool.start_due()
+        except Exception as e:  # noqa: BLE001 — database away: retried at the next poll
+            log.warning("runs: pass failed: %s", type(e).__name__)
+            if args.once:
+                return 1
+        await asyncio.sleep(poll)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="arpent-worker", description=__doc__.splitlines()[0])
+    parser.add_argument("--once", action="store_true", help="une passe, puis quitter")
+    parser.add_argument("--interval", type=float,
+                        default=float(os.getenv("ARPENT_WORKER_INTERVAL", "900")))
+    args = parser.parse_args(argv)
+    logs.setup()
+    return asyncio.run(serve(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

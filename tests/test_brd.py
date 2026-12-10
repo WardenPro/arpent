@@ -10,7 +10,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from mcp_scraper import brd, budget
+from arpent import brd, budget
 
 GOOD_HTML = "<html>" + "x" * 6000 + "</html>"
 

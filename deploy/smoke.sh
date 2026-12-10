@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test of a running stack (deploy/compose.yml), end to end:
-#   deploy/smoke.sh [https://lbc.example.org]
+#   deploy/smoke.sh [https://arpent.example.org]
 # Probes, fail-closed access, an admin login, a search, the MCP server's tool
 # list, one chat message and the metrics. Needs SMOKE_EMAIL / SMOKE_PASSWORD
 # for an admin it may create; never run it against data you care about with
@@ -12,7 +12,7 @@ set -euo pipefail
 BASE=${1:-https://localhost}
 HERE=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=(docker compose -f "$HERE/compose.yml")
-EMAIL=${SMOKE_EMAIL:-smoke@lbc.test}
+EMAIL=${SMOKE_EMAIL:-smoke@arpent.test}
 PASSWORD=${SMOKE_PASSWORD:-smoke password 2026}
 # The smoke admin stays on the site: a known password is for local stacks only.
 case "$BASE" in
@@ -46,8 +46,8 @@ expect 404 "$BASE/metrics"
 
 step "admin account and login"
 # -e NAME without a value: passed from the environment, not the command line.
-LBC_ADMIN_PASSWORD=$PASSWORD "${COMPOSE[@]}" exec -T -e LBC_ADMIN_PASSWORD api \
-  lbc-api create-admin --email "$EMAIL" >/dev/null 2>&1 || true  # already there is fine
+ARPENT_ADMIN_PASSWORD=$PASSWORD "${COMPOSE[@]}" exec -T -e ARPENT_ADMIN_PASSWORD api \
+  arpent-api create-admin --email "$EMAIL" >/dev/null 2>&1 || true  # already there is fine
 CSRF=$("${CURL[@]}" -c "$JAR" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" "$BASE/api/v1/auth/login" |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
@@ -62,7 +62,7 @@ fi
 step "the MCP server lists its tools, to the token holder only"
 "${COMPOSE[@]}" exec -T api python - <<'PY'
 import asyncio, os, urllib.error, urllib.request
-from mcp_scraper.assistant import agents, mcp_bridge
+from arpent.assistant import agents, mcp_bridge
 
 async def main() -> None:
     async with mcp_bridge.connect(agents.policy(None)) as box:
@@ -71,7 +71,7 @@ async def main() -> None:
 
 asyncio.run(main())
 try:  # the same server, without the token
-    urllib.request.urlopen(urllib.request.Request(os.environ["LBC_MCP_URL"], data=b"{}"))
+    urllib.request.urlopen(urllib.request.Request(os.environ["ARPENT_MCP_URL"], data=b"{}"))
     raise SystemExit("le serveur MCP répond sans jeton")
 except urllib.error.HTTPError as e:
     assert e.code == 401, e.code
@@ -81,8 +81,8 @@ step "the API sees the visitor's address, not Caddy's"
 "${COMPOSE[@]}" exec -T api python - <<'PY'
 import socket
 from sqlalchemy import select
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import AuditLog
+from arpent.appdb import db
+from arpent.appdb.models import AuditLog
 
 with db.session() as s:
     query = select(AuditLog.ip).where(AuditLog.action == "login").order_by(AuditLog.id.desc())
@@ -101,6 +101,6 @@ CHAT=$("${CURL[@]}" -b "$JAR" --fail -H "X-CSRF-Token: $CSRF" -H 'Content-Type: 
 
 step "metrics on the private network"
 "${COMPOSE[@]}" exec -T api python -c \
-  "import urllib.request; assert b'lbc_http_requests_total' in urllib.request.urlopen('http://127.0.0.1:8003/metrics').read()"
+  "import urllib.request; assert b'arpent_http_requests_total' in urllib.request.urlopen('http://127.0.0.1:8003/metrics').read()"
 
 echo "smoke OK : $BASE"

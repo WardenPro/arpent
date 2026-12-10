@@ -12,10 +12,10 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import Agent, AgentRun, AgentSchedule, Usage, User
-from mcp_scraper.assistant import agents, runs, schedules
-from mcp_scraper.worker import __main__ as worker_main
+from arpent.appdb import db
+from arpent.appdb.models import Agent, AgentRun, AgentSchedule, Usage, User
+from arpent.assistant import agents, runs, schedules
+from arpent.worker import __main__ as worker_main
 
 from .test_api_chats import app_with, login
 

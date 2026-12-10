@@ -1,0 +1,100 @@
+"""FastAPI application factory for the web site.
+
+FastAPI rather than the bare Starlette of the map (`web/app.py`): the site
+needs an OpenAPI schema — it generates the TypeScript client and drives the
+contract and fuzz tests. FastAPI *is* Starlette, so the map's routes are
+reused as they are, at the absolute paths its JS already fetches.
+"""
+from __future__ import annotations
+
+import os
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+from ..documents import store as documents_store
+from ..web import app as legacy
+from . import metrics, spa
+from .auth import session_middleware
+from .routers import (
+    admin,
+    agents,
+    auth,
+    brightdata,
+    chats,
+    documents,
+    health,
+    img,
+    listings,
+    map,
+    me,
+    meta,
+    notifications,
+    push,
+    runs,
+    schedules,
+)
+from .upload_limit import UploadLimit
+
+
+def create_app(*, require_auth: bool = True) -> FastAPI:
+    """`require_auth=False` is for tests of features other than access
+    control; every deployed entry point uses the default."""
+    application = FastAPI(
+        title="Arpent",
+        summary="Annonces immobilières et auto, marché DVF, assistant MCP",
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    application.include_router(health.router)
+    application.include_router(meta.router)
+    application.include_router(listings.router)
+    application.include_router(img.router)
+    application.include_router(auth.router)
+    application.include_router(me.router)
+    application.include_router(push.router)
+    application.include_router(admin.router)
+    application.include_router(brightdata.router)
+    application.include_router(chats.router)
+    application.include_router(agents.router)
+    application.include_router(runs.router)
+    application.include_router(schedules.router)
+    application.include_router(map.router)
+    application.include_router(documents.router)
+    application.include_router(notifications.router)
+    application.state.require_auth = require_auth
+
+    @application.get("/legacy", include_in_schema=False)
+    def legacy_map() -> FileResponse:
+        return FileResponse(legacy.STATIC / "index.html")
+
+    # Legacy routes go before the SPA catch-all, which must stay last.
+    application.router.routes.extend(legacy.api_routes())
+    spa.mount(application)
+    # Inside the session check: an anonymous upload is refused before it is read.
+    application.add_middleware(UploadLimit, path="/api/v1/documents",
+                               max_bytes=documents_store.MAX_BYTES)
+    # Added last = outermost: the headers land on the 401s too.
+    application.add_middleware(BaseHTTPMiddleware, dispatch=session_middleware)
+    application.add_middleware(BaseHTTPMiddleware, dispatch=legacy.security_headers)
+    if metrics.enabled():
+        # Outermost: it times the refusals of the inner layers too.
+        application.add_middleware(metrics.Metrics)
+    # Outermost of all: every layer, the login rate limit and the audit log
+    # included, must see the visitor's address, not the reverse proxy's.
+    application.add_middleware(ProxyHeadersMiddleware, trusted_hosts=trusted_proxies())
+    return application
+
+
+def trusted_proxies() -> list[str]:
+    """Peers whose X-Forwarded-For is believed (ARPENT_TRUSTED_PROXIES, comma
+    separated addresses or networks). Behind Caddy every request comes from
+    Caddy: without this, one stranger's failed logins lock everyone out."""
+    raw = os.getenv("ARPENT_TRUSTED_PROXIES", "127.0.0.1")
+    return [h.strip() for h in raw.split(",") if h.strip()]
+
+
+app = create_app()

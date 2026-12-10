@@ -1,4 +1,4 @@
-"""App database: migrations and the account service (mcp_scraper/appdb)."""
+"""App database: migrations and the account service (arpent/appdb)."""
 from __future__ import annotations
 
 import os
@@ -9,15 +9,15 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, select
 
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import AuditLog, Base, Favorite, Invite, User, UserSession
+from arpent.appdb import accounts, db
+from arpent.appdb.models import AuditLog, Base, Favorite, Invite, User, UserSession
 
 TABLES = {"users", "sessions", "invites", "favorites", "recent_views", "saved_searches", "audit_log"}
 
 # The `integration` CI job points this at a Postgres service; locally the
 # Postgres half is skipped rather than faked.
-POSTGRES = os.getenv("LBC_TEST_POSTGRES_URL")
-URLS = ["sqlite", pytest.param("postgres", marks=pytest.mark.skipif(not POSTGRES, reason="no LBC_TEST_POSTGRES_URL"))]
+POSTGRES = os.getenv("ARPENT_TEST_POSTGRES_URL")
+URLS = ["sqlite", pytest.param("postgres", marks=pytest.mark.skipif(not POSTGRES, reason="no ARPENT_TEST_POSTGRES_URL"))]
 
 
 def _url(kind: str, tmp_path) -> str:
@@ -96,10 +96,10 @@ def test_sessions_are_stored_hashed_expire_and_close(s, monkeypatch):
     assert accounts.resolve_session(s, "x" * 101) is None
     # Touched at most every TOUCH_EVERY_S, then expired and purged.
     t0 = row.last_seen_at
-    monkeypatch.setattr("mcp_scraper.appdb.accounts.now", lambda: t0 + accounts.TOUCH_EVERY_S + 1)
+    monkeypatch.setattr("arpent.appdb.accounts.now", lambda: t0 + accounts.TOUCH_EVERY_S + 1)
     accounts.resolve_session(s, new.token)
     assert s.get(UserSession, row.id).last_seen_at == t0 + accounts.TOUCH_EVERY_S + 1
-    monkeypatch.setattr("mcp_scraper.appdb.accounts.now", lambda: row.expires_at + 1)
+    monkeypatch.setattr("arpent.appdb.accounts.now", lambda: row.expires_at + 1)
     assert accounts.resolve_session(s, new.token) is None
     assert s.scalar(select(UserSession)) is None
 
@@ -127,7 +127,7 @@ def test_invites_are_single_use_bound_and_expiring(s, monkeypatch):
     s.commit()
     assert accounts.pending_invite(s, open_token) is not None
     assert accounts.pending_invite(s, "") is None
-    monkeypatch.setattr("mcp_scraper.appdb.accounts.now", lambda: 10**12)
+    monkeypatch.setattr("arpent.appdb.accounts.now", lambda: 10**12)
     assert accounts.pending_invite(s, open_token) is None
 
 

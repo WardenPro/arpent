@@ -7,7 +7,7 @@ crashes on an odd query string, or returns a field the contract does not
 announce, fails here before a browser ever sees it.
 
 PR runs keep the example count low; the nightly run raises it with
-`LBC_FUZZ_EXAMPLES`.
+`ARPENT_FUZZ_EXAMPLES`.
 """
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ import pytest
 import schemathesis
 from hypothesis import HealthCheck, settings
 
-from mcp_scraper.api import main
+from arpent.api import main
 
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
 from .test_web import world  # noqa: F401 — explorer depends on it
 
-EXAMPLES = int(os.getenv("LBC_FUZZ_EXAMPLES", "25"))
+EXAMPLES = int(os.getenv("ARPENT_FUZZ_EXAMPLES", "25"))
 
 
 @pytest.fixture

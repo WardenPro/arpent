@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import random
 
-from mcp_scraper import hedonic
+from arpent import hedonic
 
 # The market the fixtures are drawn from: a 2016 car at 100 000 km worth
 # 9 000 €, losing 9 % a year and 22 % per 100 000 km, diesel worth 6 % more.

@@ -8,10 +8,10 @@ import asyncio
 
 from sqlalchemy import select
 
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import AgentRun, Notification, User
-from mcp_scraper.assistant import agents, config, runs, schedules, service
-from mcp_scraper.assistant.providers.fake import FakeProvider
+from arpent.appdb import db
+from arpent.appdb.models import AgentRun, Notification, User
+from arpent.assistant import agents, config, runs, schedules, service
+from arpent.assistant.providers.fake import FakeProvider
 
 from .test_api_chats import PROVIDERS, app_with, login, memory_tools
 from .test_web import world  # noqa: F401 — fixture re-export

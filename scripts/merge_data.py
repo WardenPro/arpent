@@ -48,7 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_scraper import store  # noqa: E402
+from arpent import store  # noqa: E402
 
 # An empty field is NULL or '' (older builds stored a missing description as
 # an empty string): either way it gives way to the other file's value.

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper import scoring as S
+from arpent import scoring as S
 
 # A plausible Nancy apartment cohort in €/m², median ~2500.
 NANCY = [1900, 2050, 2200, 2300, 2400, 2450, 2500, 2550, 2600, 2700,
@@ -459,8 +459,8 @@ def test_the_map_and_the_detector_grade_the_same_listing_identically():
     `web.data.score_one` and `detect.immo` both go through `grade_property`, so
     a plot cannot score 0.99 on the map and 0.20 in the tool again.
     """
-    from mcp_scraper import market
-    from mcp_scraper.web import data
+    from arpent import market
+    from arpent.web import data
 
     lm = market.LocalMarket(
         n=8, median_ppsqm=S.median(_cohort()),

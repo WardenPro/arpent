@@ -5,10 +5,10 @@ import argparse
 
 from sqlalchemy import select
 
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import AgentRun, ChatMessage
-from mcp_scraper.assistant import runs
-from mcp_scraper.worker import __main__ as worker_main
+from arpent.appdb import db
+from arpent.appdb.models import AgentRun, ChatMessage
+from arpent.assistant import runs
+from arpent.worker import __main__ as worker_main
 
 from .test_api_chats import app_with, login
 
@@ -100,7 +100,7 @@ def test_the_worker_drains_the_queue(monkeypatch):
 
 
 def test_runs_can_be_turned_off(monkeypatch):
-    monkeypatch.setenv("LBC_RUNS_CONCURRENCY", "0")
+    monkeypatch.setenv("ARPENT_RUNS_CONCURRENCY", "0")
     assert worker_main.Runs(0).start_due() == 0
 
 

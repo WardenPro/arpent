@@ -13,12 +13,12 @@ import uuid
 
 import pytest
 
-from mcp_scraper import brd, store
-from mcp_scraper.adapters import leboncoin as lbc
-from mcp_scraper.adapters.base import ScrapeAdapter, registry
-from mcp_scraper.adapters.leboncoin import LeboncoinAdapter, _build_api_body
-from mcp_scraper.filters import SearchFilters
-from mcp_scraper.schemas import Listing, Location, Money, SearchResult
+from arpent import brd, store
+from arpent.adapters import leboncoin as lbc
+from arpent.adapters.base import ScrapeAdapter, registry
+from arpent.adapters.leboncoin import LeboncoinAdapter, _build_api_body
+from arpent.filters import SearchFilters
+from arpent.schemas import Listing, Location, Money, SearchResult
 
 
 def _row(listing_id: str):
@@ -128,7 +128,7 @@ def paged():
 
 
 def test_search_stores_the_ads_its_filters_rejected(paged):
-    from mcp_scraper.server import search
+    from arpent.server import search
 
     out = asyncio.run(search(site="paged", filters={
         "kind": "for_sale", "property_type": "house", "city": f"Ville{paged.tag}"}))
@@ -142,7 +142,7 @@ def test_search_stores_the_ads_its_filters_rejected(paged):
 
 
 def test_get_listing_stores_the_ad_it_fetched(paged):
-    from mcp_scraper.server import get_listing
+    from arpent.server import get_listing
 
     out = asyncio.run(get_listing(f"https://paged.test/ad/{paged.tag}"))
     assert out["id"] == f"{paged.tag}-detail"
@@ -151,7 +151,7 @@ def test_get_listing_stores_the_ad_it_fetched(paged):
 
 
 def test_a_dossier_scrape_stores_the_whole_page(paged, monkeypatch):
-    from mcp_scraper import dossier
+    from arpent import dossier
 
     monkeypatch.setattr(registry, "get", lambda site_id: paged)
     out = asyncio.run(dossier._live_search(

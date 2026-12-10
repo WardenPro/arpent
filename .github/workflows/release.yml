@@ -78,7 +78,7 @@ jobs:
     env:
       # Written lowercase: a registry refuses "WardenPro", and
       # github.repository_owner keeps its case (v0.1.0 failed on it).
-      IMAGE: ghcr.io/wardenpro/lbc-mcp
+      IMAGE: ghcr.io/wardenpro/arpent
       # This job can write packages and releases: no third-party action runs
       # in it. Its tools are images pinned by digest: a tag, an action's
       # included, can be re-pointed under us; a digest cannot.
@@ -112,7 +112,7 @@ jobs:
           docker buildx build -f deploy/Dockerfile --load \
             --build-arg "APT_REFRESH=$(date -u +%Y-%m-%d)" \
             --cache-from "type=registry,ref=$IMAGE:buildcache" \
-            -t lbc:release .
+            -t arpent:release .
       # Trivy's vulnerability database (~30 s to download) is kept between
       # runs; trivy still refreshes it when it is more than a few hours old.
       # actions/cache is GitHub's own, pinned by commit; on a workflow_run
@@ -127,7 +127,7 @@ jobs:
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY" \
-            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress lbc:release
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress arpent:release
       # Same builder, same inputs: every layer comes from the cache of the
       # build just scanned.
       - name: Push
@@ -141,13 +141,13 @@ jobs:
       - name: SBOM (SPDX)
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$SYFT" \
-            docker:lbc:release -q -o "spdx-json=/out/lbc-$TAG.spdx.json"
+            docker:arpent:release -q -o "spdx-json=/out/arpent-$TAG.spdx.json"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$TAG" --verify-tag --generate-notes "lbc-$TAG.spdx.json" ||
-            gh release upload "$TAG" "lbc-$TAG.spdx.json" --clobber
+          gh release create "$TAG" --verify-tag --generate-notes "arpent-$TAG.spdx.json" ||
+            gh release upload "$TAG" "arpent-$TAG.spdx.json" --clobber
 
   staging:
     needs: [version, image]

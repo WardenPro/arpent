@@ -10,7 +10,7 @@ import { fillColor } from './palette'
 
 export type Base = 'plan' | 'satellite' | '3d'
 
-// Keyless basemaps, as on the legacy map (mcp_scraper/web/static/map.js).
+// Keyless basemaps, as on the legacy map (arpent/web/static/map.js).
 const PLAN = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
   light: 'https://tiles.openfreemap.org/styles/liberty',

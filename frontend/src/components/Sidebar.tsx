@@ -73,7 +73,7 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
         className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] touch-pan-y animate-drawer-in flex-col overflow-y-auto overscroll-contain border-r border-line bg-panel pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl transition-transform motion-reduce:animate-none md:static md:z-auto md:w-60 md:max-w-none md:shrink-0 md:animate-none md:overflow-hidden md:py-3 md:shadow-none"
       >
         <div className="flex shrink-0 items-center justify-between px-4">
-          <span className="text-sm font-semibold tracking-tight">lbc</span>
+          <span className="text-sm font-semibold tracking-tight">Arpent</span>
           <div className="flex items-center gap-0.5">
             <Link
               to="/annonces"

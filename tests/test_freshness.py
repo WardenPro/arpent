@@ -12,10 +12,10 @@ import uuid
 
 import pytest
 
-from mcp_scraper import freshness, store
-from mcp_scraper.adapters.base import ScrapeAdapter, registry
-from mcp_scraper.filters import NearFilter, SearchFilters
-from mcp_scraper.schemas import Listing, Location, Money, SearchResult
+from arpent import freshness, store
+from arpent.adapters.base import ScrapeAdapter, registry
+from arpent.filters import NearFilter, SearchFilters
+from arpent.schemas import Listing, Location, Money, SearchResult
 
 DAY = 86400
 
@@ -75,7 +75,7 @@ def city():
 
 
 async def _search(city, *, limit=20, page=1, **kw):
-    from mcp_scraper.server import search
+    from arpent.server import search
 
     filters = {"kind": "for_sale", "property_type": "house", "city": city,
                **kw.pop("filters", {})}
@@ -265,7 +265,7 @@ async def test_a_failed_search_is_not_recorded_as_coverage(site, city):
 
 
 async def test_a_search_without_kind_or_place_is_never_served_from_the_cache(site):
-    from mcp_scraper.server import search
+    from arpent.server import search
 
     a = await search(site="fresh", query="maison", limit=3)
     assert a["source"] == "live"

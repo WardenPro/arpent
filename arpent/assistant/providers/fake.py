@@ -1,0 +1,72 @@
+"""A scripted LLM for tests and the E2E demo: same events as a real provider,
+no network, fully deterministic.
+
+A script is a list of turns; each `stream()` call plays the next one. A turn is
+`{"text": "..."}`, `{"tool_calls": [{"name": ..., "arguments": {...}}]}`, or
+both; `{"error": "..."}` makes the provider fail. The last turn repeats once
+the script runs out, so a short script can drive a long conversation.
+
+A script may also be `{"default": [...], "roles": {"<agent name>": [...]}}`:
+a call whose system prompt says « # Ton rôle : <agent name> » plays that
+role's own turns. That is how the demo scripts the general agent and the
+specialists it consults in parallel, each on its own counter.
+"""
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from .base import Done, Event, Message, ProviderError, TextDelta, ToolCall, ToolSpec, Usage
+
+DEFAULT_SCRIPT: list[dict[str, Any]] = [{"text": "Bonjour ! (réponse du modèle factice)"}]
+
+
+class FakeProvider:
+    def __init__(self, script: list[dict[str, Any]] | dict[str, Any]) -> None:
+        roles: dict[str, list[dict[str, Any]]] = {}
+        if isinstance(script, dict):
+            roles = dict(script.get("roles") or {})
+            script = list(script.get("default") or [])
+        self.script = script or DEFAULT_SCRIPT
+        self.roles = roles
+        self.turn = 0
+        self.role_turns: dict[str, int] = {}
+        self.seen: list[list[Message]] = []  # what each call received, for assertions
+        self.offered: list[list[str]] = []  # the tool names each call was offered
+
+    def _step(self, messages: list[Message]) -> dict[str, Any]:
+        system = messages[0].content if messages and messages[0].role == "system" else ""
+        role = next((r for r in self.roles if f"# Ton rôle : {r}\n" in system), None)
+        if role is None:
+            script, n = self.script, self.turn
+            self.turn += 1
+        else:
+            script, n = self.roles[role], self.role_turns.get(role, 0)
+            self.role_turns[role] = n + 1
+        return script[min(n, len(script) - 1)]
+
+    @classmethod
+    def from_env(cls) -> FakeProvider:
+        path = os.environ.get("ARPENT_FAKE_LLM_SCRIPT")
+        return cls(json.loads(Path(path).read_text()) if path else DEFAULT_SCRIPT)
+
+    async def stream(self, messages: list[Message], tools: list[ToolSpec],
+                     max_tokens: int = 4096) -> AsyncIterator[Event]:
+        self.seen.append(list(messages))
+        self.offered.append([t.name for t in tools])
+        step = self._step(messages)
+        if "error" in step:
+            raise ProviderError(step["error"])
+        text = step.get("text", "")
+        # Word by word, like a real stream, so the UI's incremental rendering is exercised.
+        words = text.split(" ") if text else []
+        for i, word in enumerate(words):
+            yield TextDelta(word if i == len(words) - 1 else word + " ")
+        calls: list[dict[str, Any]] = list(step.get("tool_calls") or [])
+        for i, c in enumerate(calls):
+            yield ToolCall(c.get("id", f"fake_{self.turn}_{i}"), c["name"], c.get("arguments", {}))
+        yield Usage(sum(len(m.content) for m in messages) // 4, len(text) // 4)
+        yield Done("tool_use" if calls else "end")

@@ -10,12 +10,12 @@ from fastapi.testclient import TestClient
 from mcp.shared.memory import create_connected_server_and_client_session
 from sqlalchemy import select
 
-from mcp_scraper import server
-from mcp_scraper.api import main, ratelimit
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import ChatMessage, ToolCallLog, Usage
-from mcp_scraper.assistant import config, mcp_bridge, service
-from mcp_scraper.assistant.providers.fake import FakeProvider
+from arpent import server
+from arpent.api import main, ratelimit
+from arpent.appdb import accounts, db
+from arpent.appdb.models import ChatMessage, ToolCallLog, Usage
+from arpent.assistant import config, mcp_bridge, service
+from arpent.assistant.providers.fake import FakeProvider
 
 PASSWORD = "correct horse battery"
 PROVIDERS = """
@@ -164,7 +164,7 @@ def test_validation_throttle_and_unknown_model(monkeypatch):
 
 
 def test_problems_are_for_admins_and_no_config_means_no_model(monkeypatch, tmp_path):
-    monkeypatch.setenv("LBC_PROVIDERS", str(tmp_path / "none.yaml"))
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(tmp_path / "none.yaml"))
     app = main.create_app()
     admin = login(app, "boss@x.fr", admin=True)
     member = login(app, "m@x.fr")

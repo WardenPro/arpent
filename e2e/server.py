@@ -1,4 +1,4 @@
-"""`lbc-api` over the demo world, for Playwright and for a quick look.
+"""`arpent-api` over the demo world, for Playwright and for a quick look.
 
     .venv/bin/python e2e/server.py --port 8010
 
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "e2e"))
 
-# First, before any of mcp_scraper is imported: no `.env`, no real credential
+# First, before any of arpent is imported: no `.env`, no real credential
 # (the demo's admin password is public — see demo_env).
 import demo_env  # noqa: E402
 
@@ -33,12 +33,12 @@ import demo_world  # noqa: E402
 import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
 
-from mcp_scraper import duck, opendata  # noqa: E402
-from mcp_scraper.api import images, main  # noqa: E402
-from mcp_scraper.appdb import accounts, db  # noqa: E402
+from arpent import duck, opendata  # noqa: E402
+from arpent.api import images, main  # noqa: E402
+from arpent.appdb import accounts, db  # noqa: E402
 from tests import h3_shim  # noqa: E402
 
-DEMO_EMAIL = "demo@lbc.test"
+DEMO_EMAIL = "demo@arpent.test"
 DEMO_PASSWORD = "demo password 2026"
 
 
@@ -49,8 +49,8 @@ def _alerts() -> None:
 
     from sqlalchemy import select
 
-    from mcp_scraper.appdb.models import SavedSearch, User
-    from mcp_scraper.worker import alerts
+    from arpent.appdb.models import SavedSearch, User
+    from arpent.worker import alerts
 
     now = int(time.time())
     with db.session() as s:
@@ -62,14 +62,14 @@ def _alerts() -> None:
 
 
 def _accounts(workdir: Path) -> None:
-    os.environ["LBC_APP_DB_URL"] = f"sqlite:///{workdir / 'app.db'}"
-    os.environ["LBC_DOCUMENTS_DIR"] = str(workdir / "documents")
+    os.environ["ARPENT_APP_DB_URL"] = f"sqlite:///{workdir / 'app.db'}"
+    os.environ["ARPENT_DOCUMENTS_DIR"] = str(workdir / "documents")
     # Plain http on 127.0.0.1: a Secure cookie would never come back.
-    os.environ["LBC_COOKIE_SECURE"] = "0"
+    os.environ["ARPENT_COOKIE_SECURE"] = "0"
     # BrightData credentials typed on /admin (lot 14): a demo master key and
     # a vault of this run's own, never the developer's.
-    os.environ["LBC_SECRET_KEY"] = "demo-master-key-" + "0" * 32
-    os.environ["LBC_SECRETS_FILE"] = str(workdir / "brightdata.secret")
+    os.environ["ARPENT_SECRET_KEY"] = "demo-master-key-" + "0" * 32
+    os.environ["ARPENT_SECRETS_FILE"] = str(workdir / "brightdata.secret")
     with db.session() as s:
         accounts.create_user(s, DEMO_EMAIL, "Camille", DEMO_PASSWORD, is_admin=True)
         s.commit()
@@ -132,8 +132,8 @@ def _assistant(workdir: Path) -> object:
 
     from mcp.shared.memory import create_connected_server_and_client_session
 
-    from mcp_scraper import server
-    from mcp_scraper.assistant import config, mcp_bridge, service
+    from arpent import server
+    from arpent.assistant import config, mcp_bridge, service
 
     # Two models of one fake provider: the picker shows both, priced relatively (« $ », « $$$ »),
     # and the general agent's specialists may run on the other one.
@@ -144,7 +144,7 @@ def _assistant(workdir: Path) -> object:
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,
         "roles": {"L'Agent général": GENERAL_SCRIPT, **SPECIALIST_SCRIPTS}}))
-    os.environ["LBC_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
+    os.environ["ARPENT_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
 
     @asynccontextmanager
     async def memory_tools(policy):  # type: ignore[no-untyped-def]
@@ -157,7 +157,7 @@ def _assistant(workdir: Path) -> object:
 def serve(port: int) -> None:
     patch = pytest.MonkeyPatch()
     h3_shim.install(patch)
-    workdir = Path(tempfile.mkdtemp(prefix="lbc-e2e-"))
+    workdir = Path(tempfile.mkdtemp(prefix="arpent-e2e-"))
     dvf, listings = demo_world.build(workdir)
     _accounts(workdir)
     patch.setattr(duck, "DVF_DB_PATH", str(dvf))

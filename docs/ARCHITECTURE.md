@@ -23,7 +23,7 @@ est la frontière à préserver pour deux futurs services indépendants.
 
 | Besoin | Emplacement | Responsabilité |
 | --- | --- | --- |
-| Ajouter un site | `mcp_scraper/adapters/` et `schemas.py` | Convertir une page en modèle d'annonce commun. |
+| Ajouter un site | `arpent/adapters/` et `schemas.py` | Convertir une page en modèle d'annonce commun. |
 | Changer un transport | `browser.py`, `brd.py`, `proxy_client.py` | Réseau, navigateur, TLS et coût ; ne pas y calculer les scores. |
 | Changer un outil MCP | `server.py` | Validation et orchestration des fonctions métier. |
 | Changer le classement | `scoring.py`, `hedonic.py`, `market.py` | Modèles réutilisés par MCP et carte. |
@@ -43,19 +43,19 @@ directement. La logique de notation reste dans `scoring.py` et `hedonic.py`.
 
 ## Entrées et données
 
-- **MCP** : `python -m mcp_scraper.server`, l'exécutable `lbc-mcp` ou
+- **MCP** : `python -m arpent.server`, l'exécutable `arpent-mcp` ou
   `run_mcp.sh`. Transport `stdio` par défaut.
-- **Site web** : `python -m mcp_scraper.api` ou `lbc-api`. Écoute
+- **Site web** : `python -m arpent.api` ou `arpent-api`. Écoute
   `127.0.0.1:8003` par défaut ; sert aussi la carte sur `/legacy`. Plan :
   [PLAN-WEB.md](PLAN-WEB.md).
-- **Carte** : `python -m mcp_scraper.web`, `lbc-web` ou `ops/map.sh`. Écoute
+- **Carte** : `python -m arpent.web`, `arpent-web` ou `ops/map.sh`. Écoute
   `127.0.0.1:8002` par défaut.
-- **Indexeur** : `python -m mcp_scraper.indexer` ou `ops/index.sh`. Écrit dans
+- **Indexeur** : `python -m arpent.indexer` ou `ops/index.sh`. Écrit dans
   SQLite et peut consommer des crédits BrightData.
 - **Construction DVF** : `docker/dvf/` est un travail ponctuel produisant
   `dvf.duckdb`. Ce travail n'a besoin ni du serveur MCP ni de la page.
 
-Les chemins `LBC_CACHE_DB` et `DVF_DB_PATH` sont configurables ; utiliser un
+Les chemins `ARPENT_CACHE_DB` et `DVF_DB_PATH` sont configurables ; utiliser un
 volume SQLite accessible en écriture au MCP/indexeur et en lecture à la carte,
 et un volume DVF en lecture pour les deux. Chaque processus lit ses variables
 d'environnement au démarrage. Voir `.env.example` pour un jeu minimal sans
@@ -80,7 +80,7 @@ réelles nécessitent des accès et peuvent être facturées.
 
 ### Le paquet
 
-Une seule image, `ghcr.io/wardenpro/lbc-mcp`, construite par
+Une seule image, `ghcr.io/wardenpro/arpent`, construite par
 `deploy/Dockerfile` (SPA compilée dans la roue, pas de Node en production) et
 publiée par `release.yml` à chaque fusion dont la CI de `main` passe (version
 patch suivante, taguée sur le commit testé) ou à chaque tag `v*` poussé à la
@@ -98,9 +98,9 @@ La même image fait tourner trois processus, choisis par la commande :
 
 | Service  | Commande         | Rôle                                         | Réplicable |
 |----------|------------------|----------------------------------------------|------------|
-| `api`    | `lbc-api`        | site, API, boucle des agents (SSE)           | oui, sans état hors base |
-| `mcp`    | `lbc-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
-| `worker` | `lbc-worker`     | alertes, sauvegardes, runs d'agents          | un seul pour les alertes ; les runs se partagent |
+| `api`    | `arpent-api`        | site, API, boucle des agents (SSE)           | oui, sans état hors base |
+| `mcp`    | `arpent-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
+| `worker` | `arpent-worker`     | alertes, sauvegardes, runs d'agents          | un seul pour les alertes ; les runs se partagent |
 
 ### Où tournent les agents aujourd'hui
 
@@ -143,7 +143,7 @@ l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
 
 1. **Tâches longues** (dossier complet sur 20 annonces, agent général) :
    `POST /api/v1/agents/{id}/runs` met la question en file (table
-   `agent_runs`), et `lbc-worker` y répond dans une nouvelle conversation
+   `agent_runs`), et `arpent-worker` y répond dans une nouvelle conversation
    (`assistant/runs.py`). La file est la base elle-même : un `UPDATE …
    WHERE status = 'queued'` attribue un run à un seul worker, sous SQLite
    comme sous Postgres. Un run interrompu finit en erreur, sans être rejoué :
@@ -206,7 +206,7 @@ reste seulement sur mesure de charge.
 
 1. Construire une image **MCP/indexeur** avec le navigateur seulement si le
    transport local est utilisé. Monter le volume SQLite en écriture.
-2. Construire une image **web** avec `lbc-web`, les fichiers statiques inclus
+2. Construire une image **web** avec `arpent-web`, les fichiers statiques inclus
    dans la roue, SQLite en lecture et DVF en lecture. Garder l'écoute interne
    derrière un proxy authentifiant si elle sort de la machine.
 3. Conserver le constructeur **DVF** comme tâche batch distincte et publier

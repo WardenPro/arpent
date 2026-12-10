@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from mcp_scraper import store
+from arpent import store
 
 _SPEC = importlib.util.spec_from_file_location(
     "merge_data", Path(__file__).resolve().parent.parent / "scripts" / "merge_data.py")

@@ -10,7 +10,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from mcp_scraper import market as M
+from arpent import market as M
 
 DVF_DDL = """
 CREATE TABLE dvf (
@@ -50,7 +50,7 @@ def dvf(monkeypatch):
     con.execute(DVF_DDL)
     proxy = _KeepOpen(con)
 
-    import mcp_scraper.opendata as od
+    import arpent.opendata as od
     monkeypatch.setattr(od, "_open_duckdb", lambda: proxy)
 
     seq = {"n": 0}
@@ -277,7 +277,7 @@ async def test_a_broken_dvf_file_is_not_fatal(monkeypatch):
     def boom():
         raise RuntimeError("DVF DuckDB file not found")
 
-    monkeypatch.setattr("mcp_scraper.opendata._open_duckdb", boom)
+    monkeypatch.setattr("arpent.opendata._open_duckdb", boom)
     assert await M.local_markets([cand()], property_type="apartment") == {}
 
 

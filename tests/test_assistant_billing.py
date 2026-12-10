@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Chat, Usage
-from mcp_scraper.assistant import config, loop, service
-from mcp_scraper.assistant.providers.base import Done, Message, ToolSpec, Usage as ProviderUsage
+from arpent.appdb import accounts, db
+from arpent.appdb.models import Chat, Usage
+from arpent.assistant import config, loop, service
+from arpent.assistant.providers.base import Done, Message, ToolSpec, Usage as ProviderUsage
 
 PRICED = config.ModelSpec(cost_in=2.0, cost_out=10.0)  # 2 $ le million de tokens d'entrée
 
