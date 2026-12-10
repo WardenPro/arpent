@@ -111,7 +111,10 @@ def test_constants_match_the_grid_and_the_scorer():
     assert (build_sections.PPSQM_MIN, build_sections.PPSQM_MAX) == (h3.PPSQM_MIN, h3.PPSQM_MAX)
     assert (build_sections.PPSQM_MIN, build_sections.PPSQM_MAX) == (
         market.PPSQM_MIN, market.PPSQM_MAX)
-    assert build_sections.MUTATION_KEY == h3.MUTATION_KEY == market._MUTATION_KEY
+    # Trois clés de mutation identiques (comparées par paires : gitleaks lisait
+    # la chaîne `a == b == c` comme une clé d'API).
+    keys = {build_sections.MUTATION_KEY, h3.MUTATION_KEY, market._MUTATION_KEY}
+    assert len(keys) == 1
 
 
 def test_section_medians_by_type_and_year(tmp_path):

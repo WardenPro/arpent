@@ -1,0 +1,3 @@
+# Faux positif : une comparaison de constantes dans un test (generic-api-key),
+# dans l'historique de la branche de la refonte de la carte. La ligne a été réécrite.
+479c6a225e503ac35f4042df2cf1f959ea1a4ce0:tests/test_sections_builder.py:generic-api-key:114
