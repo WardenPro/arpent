@@ -1229,6 +1229,7 @@ class SelogerAdapter(ScrapeAdapter):
         location_id: Optional[str] = None,
     ) -> SearchResult:
         kept: list[Listing] = []
+        others: list[Listing] = []   # read and paid for, not returned: for the store
         seen_ids: set[str] = set()
         total: Optional[int] = None
         page = start_page
@@ -1253,11 +1254,10 @@ class SelogerAdapter(ScrapeAdapter):
                 if listing.id in seen_ids:
                     continue
                 seen_ids.add(listing.id)
-                if not matches(listing, filters):
-                    continue
-                kept.append(listing)
-                if len(kept) >= limit:
-                    break
+                if len(kept) < limit and matches(listing, filters):
+                    kept.append(listing)
+                else:
+                    others.append(listing)
 
             page += 1
 
@@ -1266,7 +1266,8 @@ class SelogerAdapter(ScrapeAdapter):
             query={"text": query, "filters": filters.model_dump(exclude_none=True), "page": start_page},
             total=total,
             page=start_page,
-            listings=kept[:limit],
+            listings=kept,
+            also_read=others,
         )
 
     @staticmethod

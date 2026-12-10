@@ -446,9 +446,15 @@ def _api_location(filters: SearchFilters) -> Optional[dict]:
 
 
 def _build_api_body(
-    query: Optional[str], filters: SearchFilters, offset: int, limit: int,
+    query: Optional[str], filters: SearchFilters, offset: int,
 ) -> Optional[str]:
-    """Serialize a finder-API request body, or None if filters can't map."""
+    """Serialize a finder-API request body, or None if filters can't map.
+
+    Always a full page of `_API_PAGE_SIZE` ads, whatever the caller's `limit`:
+    the unlocker bills the request, not the ad, so a 20-ad page costs what a
+    35-ad page costs. And `offset` advances by `_API_PAGE_SIZE` per page, so a
+    shorter page would leave the ads between its end and the next offset
+    unread — never fetched, never stored."""
     location = _api_location(filters)
     if location is None:
         return None
@@ -507,7 +513,7 @@ def _build_api_body(
 
     body = {
         "filters": filt,
-        "limit": min(limit, _API_PAGE_SIZE),
+        "limit": _API_PAGE_SIZE,
         "limit_alu": 3,
         "offset": offset,
         "sort_by": "time",
@@ -677,12 +683,17 @@ class LeboncoinAdapter(ScrapeAdapter):
     ) -> SearchResult:
         """Loop pages until `limit` matching listings, or `max_pages` exhausted.
 
+        Every ad of every page fetched is parsed, even past `limit` and even
+        when the filters reject it: the page is paid for whole. The ones not
+        returned go to `SearchResult.also_read`, for the store.
+
         `served`, when given, gets one entry per page: the tier that answered
         (`unlocker`, `proxy`, `browser`) or `miss`. The JSON route is asked once
         per search: once it has failed or missed, the rest of the search goes to
         the HTML page of the unlocker without asking it again.
         """
         kept: list[Listing] = []
+        others: list[Listing] = []
         seen_ids: set[str] = set()
         total: Optional[int] = None
         page = start_page
@@ -707,7 +718,7 @@ class LeboncoinAdapter(ScrapeAdapter):
         use_api = (
             norm in ("unlocker", "auto")
             and brd.is_enabled()
-            and _build_api_body(query, filters, 0, limit) is not None
+            and _build_api_body(query, filters, 0) is not None
         )
 
         # `u_car_model` has to spell the model exactly as leboncoin does (see
@@ -725,7 +736,7 @@ class LeboncoinAdapter(ScrapeAdapter):
             json_call = None
             if json_ok[0]:
                 json_call = partial(self._fetch_api, query, url_filters,
-                                    (page - 1) * _API_PAGE_SIZE, limit)
+                                    (page - 1) * _API_PAGE_SIZE)
             ads, page_total = await self._fetch_page(
                 url, backend=norm, page=page, json_call=json_call,
                 json_ok=json_ok, served=served,
@@ -750,11 +761,10 @@ class LeboncoinAdapter(ScrapeAdapter):
                 if l is None or l.id in seen_ids:
                     continue
                 seen_ids.add(l.id)
-                if not matches(l, match_filters):
-                    continue
-                kept.append(l)
-                if len(kept) >= limit:
-                    break
+                if len(kept) < limit and matches(l, match_filters):
+                    kept.append(l)
+                else:
+                    others.append(l)
 
             page += 1
 
@@ -764,14 +774,15 @@ class LeboncoinAdapter(ScrapeAdapter):
             total=total,
             scanned=len(seen_ids),
             page=start_page,
-            listings=kept[:limit],
+            listings=kept,
+            also_read=others,
         )
 
     async def _fetch_api(
-        self, query: Optional[str], filters: SearchFilters, offset: int, limit: int,
+        self, query: Optional[str], filters: SearchFilters, offset: int,
     ) -> tuple[list[dict], Optional[int]]:
         """Fetch one page from leboncoin's JSON finder API via Web Unlocker."""
-        body = _build_api_body(query, filters, offset, limit)
+        body = _build_api_body(query, filters, offset)
         if body is None:
             return [], None
         # brd's default timeout, on purpose: brd retries a timed-out POST up to

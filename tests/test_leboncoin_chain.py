@@ -290,7 +290,7 @@ def test_once_the_json_route_has_failed_a_search_skips_it_on_the_next_page(chain
     # straight to the HTML page instead of waiting for the failed route again.
     asked: list[int] = []
 
-    async def failing_json(self, query, filters, offset, limit):
+    async def failing_json(self, query, filters, offset):
         asked.append(offset)
         raise TimeoutError("150 s")
 

@@ -27,25 +27,12 @@ import asyncio
 
 from mcp.server.fastmcp import FastMCP
 
-from . import budget, detect, freshness, playbook, settings, store
+from . import budget, detect, freshness, playbook, search_index, settings, store
 from .adapters import registry
 from .aggregate import stats, with_gap_from_median
 from .browser import get_pool
 from .cache import TTLCache
-from .filters import (
-    SearchFilters,
-    listing_brand as _listing_brand,
-    listing_dpe as _listing_dpe,
-    listing_fuel as _listing_fuel,
-    listing_gearbox as _listing_gearbox,
-    listing_mileage as _listing_mileage,
-    listing_model as _listing_model,
-    listing_property_type as _listing_property_type,
-    listing_rooms as _listing_rooms,
-    listing_surface as _listing_surface,
-    listing_vehicle_type as _listing_vehicle_type,
-    listing_year as _listing_year,
-)
+from .filters import SearchFilters
 from .geo import POI_PRESETS, geocode as geo_geocode, pois as geo_pois
 from .opendata import (
     dpe_aggregate as od_dpe_aggregate,
@@ -557,7 +544,7 @@ async def search(
     req = freshness.request_of(site, query, sf, page, limit)
     if req is None:
         result = await (_do() if refresh else _cache.get_or_set(key, _do))
-        await _index(result, filters or {})
+        await search_index.index(result, filters or {})
         return {**result.model_dump(), "source": "live"}
 
     since = started if refresh else started - age * freshness.DAY
@@ -574,54 +561,9 @@ async def search(
         # fine inside a 5-day window, not inside a window shorter than that.
         reuse = not refresh and age * freshness.DAY >= max(_cache.ttl, _cache.disk_ttl)
         result = await (_cache.get_or_set(key, _do) if reuse else _do())
-        await _index(result, filters or {})
+        await search_index.index(result, filters or {})
         await asyncio.to_thread(freshness.record, req, result)
     return {**result.model_dump(), "source": "live"}
-
-
-async def _index(result: SearchResult, f: dict[str, Any]) -> None:
-    """Auto-index every search result in the DB."""
-    if result.listings:
-        filter_kind = f.get("kind")
-        upsert_items: list[tuple] = []
-        for lst in result.listings:
-            extra: dict[str, Any] = {}
-            # Infer kind: filter > URL pattern > car heuristic
-            url = (lst.url or "").lower()
-            if filter_kind:
-                kind = filter_kind
-            elif "ventes_immobilieres" in url or "locations" in url:
-                kind = "for_sale" if "ventes_immobilieres" in url else "for_rent"
-            elif "voitures" in url or any(
-                f.get(k) for k in ("brand", "model", "fuel", "gearbox", "vehicle_type")
-            ):
-                kind = "car"
-            else:
-                kind = None
-            if kind:
-                extra["kind"] = kind
-            if kind in ("for_sale", "for_rent"):
-                extra["property_type"] = f.get("property_type") or _listing_property_type(lst)
-                extra["surface"] = _listing_surface(lst)
-                extra["rooms"] = _listing_rooms(lst)
-                extra["dpe"] = _listing_dpe(lst)
-            elif kind == "car":
-                # Extract the same field set as `detect_underpriced_cars`.
-                # `query_cohort_cars` requires year AND mileage_km, so a car
-                # indexed without them never joins a cohort.
-                brand = _listing_brand(lst) or f.get("brand")
-                model = _listing_model(lst) or f.get("model")
-                extra["brand"] = brand.upper() if brand else None
-                extra["model"] = model.upper() if model else None
-                extra["year"] = _listing_year(lst)
-                extra["mileage_km"] = _listing_mileage(lst)
-                extra["fuel"] = _listing_fuel(lst)
-                extra["gearbox"] = _listing_gearbox(lst)
-                extra["vehicle_type"] = _listing_vehicle_type(lst)
-            if f.get("department"):
-                extra["department"] = f["department"]
-            upsert_items.append((lst, extra))
-        await asyncio.to_thread(store.upsert_listings, upsert_items)
 
 
 @mcp.tool()
@@ -639,7 +581,10 @@ async def get_listing(url: str, backend: str = "auto") -> dict:
     key = f"detail:{adapter.id}:{url}:{backend}"
 
     async def _do() -> Listing:
-        return await adapter.get_detail(url, backend=backend)
+        # Paid like a search page: stored on the way in, whoever asked.
+        listing = await adapter.get_detail(url, backend=backend)
+        await search_index.index_detail(listing)
+        return listing
 
     result = await _cache.get_or_set(key, _do)
     return result.model_dump()

@@ -312,6 +312,7 @@ async def build(
 async def _live_search(where: dict, property_type: str, kind: Optional[str],
                        limit: int) -> dict:
     """One paid page of leboncoin for this zone, indexed on the way in."""
+    from . import search_index
     from .adapters import registry
 
     filters: dict[str, Any] = {"kind": kind or "for_sale",
@@ -321,6 +322,7 @@ async def _live_search(where: dict, property_type: str, kind: Optional[str],
     elif where.get("commune"):
         filters["city"] = where["commune"]
     sr = await registry.get("leboncoin").search(filters=filters, limit=limit)
+    await search_index.index(sr, filters)
     return {
         "n": len(sr.listings),
         "items": [

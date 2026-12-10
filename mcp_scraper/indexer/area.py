@@ -304,10 +304,13 @@ class Sweeper:
                 return [], None, "miss"
             await asyncio.sleep(random.uniform(self.pause, self.pause * 2))
             tier = served[-1] if served else "miss"
-            if res.listings:
+            # The whole page, even the ads the band's price bounds rejected
+            # (no price, a price edited since): it was paid for whole.
+            listings = res.everything_read()
+            if listings:
                 log.info("band %s page %d served by %s (%d ads)",
-                         band.key, page, tier, len(res.listings))
-            return res.listings, res.total, tier
+                         band.key, page, tier, len(listings))
+            return listings, res.total, tier
 
     def _tally(self, tier: str) -> None:
         """Count one fetched page under the backend that served it, or as failed."""
