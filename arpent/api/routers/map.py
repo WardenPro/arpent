@@ -4,8 +4,10 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import Field
 
 from ...tools import map_communes
+from ...tools.cache_search import CacheFilters
 from ..schemas import ApiError, CommunesMap, MapListings, Place
 from .listings import _UNAVAILABLE, _run
 
@@ -31,14 +33,19 @@ async def communes(
     return await _run(map_communes.communes, box, kind)
 
 
+class MapListingsQuery(CacheFilters):
+    """The explorer's filters, minus its order and page, plus the box shown.
+    Immobilier only: a car has no place on the price map."""
+
+    bbox: str = Field(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")
+    kind: Literal["for_sale", "for_rent"] = "for_sale"
+
+
 @router.get("/listings", response_model=MapListings, responses=_UNAVAILABLE)
-async def listings(
-    bbox: Annotated[str, Query(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")],
-    kind: Literal["for_sale", "for_rent"] = "for_sale",
-) -> Any:
-    """Les annonces actives d'une petite zone, une épingle chacune (carte zoomée)."""
-    box = parse_bbox(bbox)
-    return await _run(map_communes.listings, box, kind)
+async def listings(q: Annotated[MapListingsQuery, Query()]) -> Any:
+    """Les annonces actives de la zone affichée qui répondent aux filtres, une épingle chacune."""
+    box = parse_bbox(q.bbox)
+    return await _run(map_communes.listings, box, q)
 
 
 @router.get("/place", response_model=Place, responses={**_UNAVAILABLE, 404: {"model": ApiError, "description": "commune inconnue"}})

@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from ..duck import query
 from ..web import data
+from . import cache_search
 
 CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
@@ -56,21 +57,16 @@ GROUP BY insee_code
 """
 
 
-# Street level: the ads themselves, one pin each, once the page is zoomed in
-# far enough that a commune bubble would hide them. Every active ad with a
-# position counts, INSEE code or not. Newest first, the id breaking ties, so
-# a capped box always shows the same ads.
-LISTING_LIMIT = 300
-LISTING_MAX_SPAN_DEG = 0.3  # ~ a 20 km box: the page asks from zoom 14, a few km wide
+# The ads themselves, one pin each. The explorer's map pins every ad of its
+# current search inside the box, at every zoom, and groups on screen the pins
+# that overlap; the Carte page asks once zoomed in to the street. Every active
+# ad with a position counts, INSEE code or not. The box may be as wide as
+# metropolitan France on a wide screen: what is capped is the count. Newest
+# first, the id breaking ties, so a capped box always shows the same ads.
+LISTING_LIMIT = 1000
+LISTING_MAX_SPAN_DEG = 20.0
 
-_LISTINGS_SQL = """
-SELECT id, title, price, kind, property_type, surface, rooms, city, lat, lng,
-       count(*) OVER () AS total
-FROM lbc.listings
-WHERE removed_at IS NULL AND kind = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-ORDER BY first_seen_at DESC, id
-LIMIT ?
-"""
+_PIN_COLUMNS = "id, title, price, kind, property_type, surface, rooms, city, lat, lng"
 
 
 def _box(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
@@ -122,15 +118,22 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
     }
 
 
-def listings(bbox: tuple[float, float, float, float], kind: str = "for_sale") -> dict[str, Any]:
-    """The active ads in a small box, for the pins the map draws at street
-    level. Wider boxes stay with the commune bubbles of `communes`."""
+def listings(bbox: tuple[float, float, float, float],
+             filters: Optional[cache_search.CacheFilters] = None) -> dict[str, Any]:
+    """The active ads of the box that match `filters` (the explorer's search;
+    every sale when absent), for the map's pins. `total` counts them all,
+    `truncated` says the pins stop at `LISTING_LIMIT`."""
     w, s, e, n = bbox
     out: dict[str, Any] = {"listings": [], "total": 0, "truncated": False, "too_wide": False}
     if e - w > LISTING_MAX_SPAN_DEG or n - s > LISTING_MAX_SPAN_DEG:
         return {**out, "too_wide": True}
+    where, params = cache_search.where_clause(filters or cache_search.CacheFilters.model_validate({}))
+    # B608: `where` is cache_search's fixed fragments, every value goes through a binding.
+    sql = (f"SELECT {_PIN_COLUMNS}, count(*) OVER () AS total FROM lbc.listings "  # nosec B608
+           f"WHERE {where} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? "
+           "ORDER BY first_seen_at DESC, id LIMIT ?")
     try:
-        rows = query(_LISTINGS_SQL, (kind, *_box(bbox), LISTING_LIMIT))
+        rows = query(sql, (*params, *_box(bbox), LISTING_LIMIT))
     except Exception:  # noqa: BLE001 — no listings cache: an empty street, as for the bubbles
         return out
     total = int(rows[0]["total"]) if rows else 0

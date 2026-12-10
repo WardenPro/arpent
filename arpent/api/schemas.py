@@ -247,7 +247,7 @@ class CommunesMap(BaseModel):
 
 
 class MapListing(BaseModel):
-    """One pin of the map at street level: enough to label it and open the ad."""
+    """One pin of the map: enough to label it and open the ad."""
     id: str
     title: Optional[str] = None
     price: Optional[float] = None
@@ -261,8 +261,9 @@ class MapListing(BaseModel):
 
 
 class MapListings(BaseModel):
-    """The active ads of a small box, newest first, capped. `too_wide`: the box
-    is a town or more, where the page keeps its commune bubbles."""
+    """The active ads of the box that match the filters, newest first, capped
+    (`truncated`, `total` counting them all). `too_wide`: wider than a country,
+    nothing is pinned."""
     listings: list[MapListing]
     total: int
     truncated: bool

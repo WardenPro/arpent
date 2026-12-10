@@ -700,7 +700,7 @@ export interface paths {
     }
     /**
      * Listings
-     * @description Les annonces actives d'une petite zone, une épingle chacune (carte zoomée).
+     * @description Les annonces actives de la zone affichée qui répondent aux filtres, une épingle chacune.
      */
     get: operations['listings_api_v1_map_listings_get']
     put?: never
@@ -1814,7 +1814,7 @@ export interface components {
     }
     /**
      * MapListing
-     * @description One pin of the map at street level: enough to label it and open the ad.
+     * @description One pin of the map: enough to label it and open the ad.
      */
     MapListing: {
       /** City */
@@ -1843,8 +1843,9 @@ export interface components {
     }
     /**
      * MapListings
-     * @description The active ads of a small box, newest first, capped. `too_wide`: the box
-     *     is a town or more, where the page keeps its commune bubbles.
+     * @description The active ads of the box that match the filters, newest first, capped
+     *     (`truncated`, `total` counting them all). `too_wide`: wider than a country,
+     *     nothing is pinned.
      */
     MapListings: {
       /** Listings */
@@ -5017,9 +5018,33 @@ export interface operations {
   listings_api_v1_map_listings_get: {
     parameters: {
       query: {
+        kind?: 'for_sale' | 'for_rent'
+        /** @description Mots-clés, termes séparés par des virgules (« vue mer, piscine ») */
+        q?: string | null
+        property_type?: ('apartment' | 'house' | 'land' | 'parking' | 'other') | null
+        city?: string | null
+        zipcode?: string | null
+        department?: string | null
+        price_min?: number | null
+        price_max?: number | null
+        surface_min?: number | null
+        surface_max?: number | null
+        rooms_min?: number | null
+        dpe_max?: ('A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G') | null
+        seller_kind?: ('private' | 'pro') | null
+        brand?: string | null
+        model?: string | null
+        year_min?: number | null
+        year_max?: number | null
+        mileage_max?: number | null
+        fuel?: string | null
+        gearbox?: string | null
+        /** @description Centre du cercle, « lat,lng » */
+        near?: string | null
+        radius_km?: number
+        seen_days?: number | null
         /** @description ouest,sud,est,nord */
         bbox: string
-        kind?: 'for_sale' | 'for_rent'
       }
       header?: never
       path?: never
