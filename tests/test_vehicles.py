@@ -122,7 +122,7 @@ def test_hybrid_maps_to_leboncoin_hybride_not_autre():
         assert _params(_build_url(None, SearchFilters(
             kind="car", fuel=fuel), 1))["fuel"] == "6"
         body = json.loads(_build_api_body(None, SearchFilters(
-            kind="car", fuel=fuel, city="Metz", zipcode="57000"), 0, 35))
+            kind="car", fuel=fuel, city="Metz", zipcode="57000"), 0))
         assert body["filters"]["enums"]["fuel"] == ["6"]
     assert _params(_build_url(None, SearchFilters(
         kind="car", fuel="hybride rechargeable"), 1))["fuel"] == "8"
@@ -148,7 +148,7 @@ def test_api_body_for_cars_uses_category_2_and_car_enums():
         None,
         SearchFilters(kind="car", brand="Toyota", model="Auris", price_max=11000,
                       city="Metz", zipcode="57000"),
-        0, 35,
+        0,
     )
     assert raw is not None
     body = json.loads(raw)
@@ -161,7 +161,7 @@ def test_api_body_for_cars_uses_category_2_and_car_enums():
 def test_api_body_is_none_without_a_mappable_location():
     """No geo the API accepts → caller must fall back to the HTML path."""
     assert _build_api_body(
-        None, SearchFilters(kind="car", brand="Toyota"), 0, 35) is None
+        None, SearchFilters(kind="car", brand="Toyota"), 0) is None
 
 
 # ------------------------------------------------------------- post-fetch match

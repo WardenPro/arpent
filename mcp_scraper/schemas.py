@@ -56,3 +56,12 @@ class SearchResult(BaseModel):
     scanned: Optional[int] = None
     page: int = 1
     listings: list[Listing] = Field(default_factory=list)
+    # Ads read on the pages this search paid for but not returned: the ones
+    # the post-fetch filters rejected and the ones past `limit`. They are kept
+    # for the store — another user's search may want exactly them — and left
+    # out of every response (`exclude`), so a caller sees only what it asked.
+    also_read: list[Listing] = Field(default_factory=list, exclude=True)
+
+    def everything_read(self) -> list[Listing]:
+        """Every ad this search read: the ones returned, then the rest."""
+        return [*self.listings, *self.also_read]

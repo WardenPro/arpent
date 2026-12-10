@@ -11,7 +11,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from .. import market, scoring, store
+from .. import market, scoring, search_index, store
 from ..adapters import registry
 from ..filters import (
     listing_dpe as _listing_dpe,
@@ -177,6 +177,8 @@ async def _live_listings(
         filters=filters, page=1, limit=LIVE_PAGE_SIZE,
     )
     listings = result.listings
+    # The rest of the paid page (filtered out, or past the limit) is stored too.
+    await search_index.index(result, filters, returned=False)
     if listings:
         await asyncio.to_thread(store.upsert_listings, [
             (lst, {

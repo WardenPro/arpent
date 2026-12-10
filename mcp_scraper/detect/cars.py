@@ -12,7 +12,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from .. import hedonic, scoring, store
+from .. import hedonic, scoring, search_index, store
 from ..adapters import registry
 from ..filters import (
     listing_brand as _listing_brand,
@@ -443,6 +443,8 @@ async def run(
     live, upserts = _live_candidates(sr.listings, brand=brand, model=model)
     if upserts:
         await asyncio.to_thread(store.upsert_listings, upserts)
+    # The rest of the paid page (filtered out, or past the pool) is stored too.
+    await search_index.index(sr, lbc_filters, returned=False)
 
     if len(live) < MIN_LIVE:
         return {
