@@ -20,6 +20,7 @@ import { Messages, MessagesSkeleton } from './Messages'
 import { blockKey } from './links'
 import { SplitPanel } from './SplitPanel'
 import { useChatStream } from './useChatStream'
+import { useStickToBottom } from './useStickToBottom'
 
 interface Pending {
   send?: string
@@ -150,6 +151,8 @@ export function ChatPage() {
       empty={empty}
       // Said only once the models are known: while they load, none is not yet a fact.
       noModel={!modelQuery.isPending && models.length === 0}
+      // Each message sent, and each conversation opened, follows the answer from the end.
+      followKey={`${id ?? ''}:${live?.started ?? ''}`}
     >
       {loading ? (
         <MessagesSkeleton />
@@ -197,6 +200,7 @@ function Conversation({
   agent,
   empty,
   noModel,
+  followKey,
   children,
 }: {
   title: string
@@ -204,19 +208,11 @@ function Conversation({
   agent?: Agent
   empty: boolean
   noModel: boolean
+  followKey: string
   children: [React.ReactNode, React.ReactNode]
 }) {
   const [list, composer] = children
-  const end = useRef<HTMLDivElement>(null)
-  const scroller = useRef<HTMLDivElement>(null)
-  const [atBottom, setAtBottom] = useState(true)
-  useEffect(() => {
-    if (atBottom) end.current?.scrollIntoView?.({ block: 'end' })
-  })
-  const onScroll = () => {
-    const el = scroller.current
-    if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
-  }
+  const { scroller, content, onScroll, atBottom, toBottom } = useStickToBottom(followKey)
   return (
     <div className="flex h-full min-w-0 flex-col">
       {/* pl-12: room for the rail's floating button on a phone. */}
@@ -243,7 +239,7 @@ function Conversation({
         onScroll={onScroll}
         className="relative flex-1 overflow-x-hidden overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-3xl px-4 py-6">
+        <div ref={content} className="mx-auto w-full max-w-3xl px-4 py-6">
           {empty ? (
             <div className="pt-[18vh] text-center">
               <p className="text-2xl font-semibold tracking-tight">
@@ -262,12 +258,11 @@ function Conversation({
           ) : (
             list
           )}
-          <div ref={end} />
         </div>
         {!atBottom && (
           <button
             type="button"
-            onClick={() => end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })}
+            onClick={toBottom}
             aria-label="Aller en bas"
             className="sticky bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-panel p-2 shadow"
           >
