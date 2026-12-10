@@ -96,14 +96,36 @@ describe('FiltersDrawer', () => {
     expect(d.getByLabelText('Pièces (minimum)')).toBeInvalid()
   })
 
-  // Bug : FiltersDrawer.tsx — les champs number n'ont pas de `step`, donc le pas
-  // par défaut (1) fait refuser « 80,5 m² » ou « 1,5 jour » par le navigateur,
-  // alors que `fromDraft` sait lire une décimale.
-  it.fails('accepts a decimal surface', async () => {
+  // Sans `step`, le pas par défaut (1) faisait refuser « 80,5 m² » ou
+  // « 1,5 jour » par le navigateur, alors que `fromDraft` sait lire une décimale.
+  it('accepts a decimal surface', async () => {
     const { d, onApply } = open()
     await userEvent.type(d.getByLabelText('Surface (m²) maximum'), '80.5')
     await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
     expect(onApply).toHaveBeenCalledWith({ surface_max: 80.5 })
+  })
+
+  it('accepts decimals for the surface floor, the prices and the days', async () => {
+    const { d, onApply } = open()
+    await userEvent.type(d.getByLabelText('Surface (m²) minimum'), '45.25')
+    await userEvent.type(d.getByLabelText('Prix (€) minimum'), '99999.5')
+    await userEvent.type(d.getByLabelText('Prix (€) maximum'), '150000.5')
+    await userEvent.type(d.getByLabelText('Vue depuis (jours)'), '1.5')
+    await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
+    expect(onApply).toHaveBeenCalledWith({
+      surface_min: 45.25,
+      price_min: 99999.5,
+      price_max: 150000.5,
+      seen_days: 1.5,
+    })
+  })
+
+  it('a room count stays a whole number', async () => {
+    const { d, onApply } = open()
+    await userEvent.type(d.getByLabelText('Pièces (minimum)'), '2.5')
+    await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
+    expect(onApply).not.toHaveBeenCalled()
+    expect(d.getByLabelText('Pièces (minimum)')).toBeInvalid()
   })
 
   it('« Réinitialiser » empties the drawer only, until « Appliquer »', async () => {
