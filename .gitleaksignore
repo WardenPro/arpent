@@ -1,0 +1,7 @@
+# Faux positifs de Gitleaks, un par empreinte (commit:fichier:règle:ligne).
+# Chaque entrée dit pourquoi ce n'est pas un secret ; un vrai secret se
+# révoque, il ne s'ajoute jamais ici.
+
+# Comparaison de constantes de code (MUTATION_KEY == … _MUTATION_KEY), branche
+# claude/carte-refonte-integree : le mot « KEY » déclenche generic-api-key.
+479c6a225e503ac35f4042df2cf1f959ea1a4ce0:tests/test_sections_builder.py:generic-api-key:114
