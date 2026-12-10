@@ -16,9 +16,10 @@ function range(from: number | null, to: number | null): string {
 type Props = { data?: Choropleth; loading: boolean; error: boolean }
 
 /**
- * « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE »: the colour ramp of the
- * choropleth with its cut points under the joins, and the zone's figures.
- * The ranges are a list for screen readers; the bar is decoration.
+ * « PRIX DE VENTE (€/M², VENTES) · PAR COMMUNE » (or « PAR SECTION », zoomed
+ * in): the colour ramp of the choropleth with its cut points under the
+ * joins, and the figures of the zone shown. The ranges are a list for screen
+ * readers; the bar is decoration.
  */
 export function PriceRamp({ data, loading, error }: Props) {
   const zone = data?.zone
@@ -30,7 +31,7 @@ export function PriceRamp({ data, loading, error }: Props) {
       className="w-72 max-w-full rounded-xl border border-line bg-bg/95 p-3 text-xs shadow-lg backdrop-blur"
     >
       <h2 className="font-semibold tracking-wide text-muted uppercase">
-        Prix de vente (€/m², ventes) · zone affichée
+        Prix de vente (€/m², ventes) · {data ? `par ${data.unit[0]}` : 'zone affichée'}
       </h2>
       {error ? (
         <p className="mt-2">Données de prix indisponibles.</p>

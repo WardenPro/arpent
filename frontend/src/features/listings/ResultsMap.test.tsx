@@ -16,6 +16,9 @@ const calls = vi.hoisted(() => ({
   easeTo: vi.fn(),
   paint: vi.fn(),
   layout: vi.fn(),
+  filter: vi.fn(),
+  // What `queryRenderedFeatures` finds under a point (a click); the idle count asks for none.
+  under: [] as { properties?: Record<string, unknown> }[],
   handlers: {} as Record<string, (e?: unknown) => void>,
   sources: {} as Record<string, { setData: ReturnType<typeof vi.fn> }>,
   layers: new Set<string>(),
@@ -63,14 +66,15 @@ vi.mock('maplibre-gl', () => {
     getLayer(id: string) {
       return calls.layers.has(id) ? {} : undefined
     }
-    queryRenderedFeatures() {
-      return [{}, {}, {}]
+    queryRenderedFeatures(_where?: unknown, options?: unknown) {
+      return options ? calls.under : [{}, {}, {}]
     }
     getCanvas() {
       return this.canvas
     }
     setPaintProperty = calls.paint
     setLayoutProperty = calls.layout
+    setFilter = calls.filter
     setStyle = calls.setStyle
     easeTo = calls.easeTo
     fitBounds = calls.fit
@@ -165,6 +169,7 @@ function setup(extra: Partial<ResultsMapProps> = {}) {
     onSelect: vi.fn(),
     onOpen: vi.fn(),
     onMapClick: vi.fn(),
+    onMapInspect: vi.fn(),
     ...extra,
   }
   const utils = render(<ResultsMap {...props} />)
@@ -194,6 +199,7 @@ describe('ResultsMap', () => {
     calls.zoom = 10
     calls.scale = 1000
     calls.camera = undefined
+    calls.under = []
   })
 
   afterEach(() => {
@@ -326,7 +332,7 @@ describe('ResultsMap', () => {
     expect(calls.sources.prices?.setData).toHaveBeenLastCalledWith(PRICES.geojson)
     expect(calls.paint).toHaveBeenCalledWith('prices-fill', 'fill-color', expect.any(Array))
     rerender({ layers: { prices: false, pins: true } })
-    expect(calls.layout).toHaveBeenLastCalledWith('prices-fill', 'visibility', 'none')
+    expect(calls.layout).toHaveBeenCalledWith('prices-fill', 'visibility', 'none')
     rerender({ choropleth: { ...PRICES, tooWide: true }, layers: { prices: true, pins: true } })
     expect(calls.sources.prices?.setData).toHaveBeenLastCalledWith({
       type: 'FeatureCollection',
@@ -334,6 +340,104 @@ describe('ResultsMap', () => {
     })
     fire('idle')
     expect(screen.getByTestId('results-map').dataset.drawnCells).toBe('3')
+  })
+
+  it('paints sections with their own medians and outlines, the compared ones in bold', () => {
+    const sections: Choropleth = { ...PRICES, source: 'section', unit: ['section', 'sections'] }
+    const { rerender } = setup({ choropleth: PRICES, compared: ['54395000AB'] })
+    fire('style.load')
+    expect(calls.layers).toEqual(
+      new Set(['prices-fill', 'prices-line', 'prices-compared', 'ruler-line', 'ruler-points']),
+    )
+    expect(calls.layout).toHaveBeenCalledWith('prices-line', 'visibility', 'none')
+    // A commune switches to its cells from street level: the step on zoom.
+    const fill = () => calls.paint.mock.calls.filter(([id]) => id === 'prices-fill').at(-1)?.[2]
+    expect(fill()).toEqual(expect.arrayContaining([['zoom']]))
+    expect(calls.filter).toHaveBeenLastCalledWith('prices-compared', [
+      'in',
+      ['get', 'code'],
+      ['literal', ['54395000AB']],
+    ])
+    rerender({ choropleth: sections })
+    expect(fill()?.[0]).toBe('case')
+    expect(JSON.stringify(fill())).not.toContain('cell_value')
+    expect(calls.layout).toHaveBeenCalledWith('prices-line', 'visibility', 'visible')
+    expect(calls.layout).toHaveBeenLastCalledWith('prices-compared', 'visibility', 'visible')
+    rerender({ compared: ['54395000AB', '54395000AC'] })
+    expect(calls.filter).toHaveBeenLastCalledWith('prices-compared', [
+      'in',
+      ['get', 'code'],
+      ['literal', ['54395000AB', '54395000AC']],
+    ])
+  })
+
+  it('names the commune or the section under a click', () => {
+    const at = { lngLat: { lng: 6.18, lat: 48.69 }, point: { x: 180, y: 310 } }
+    const { props, rerender } = setup({ choropleth: PRICES })
+    fire('style.load')
+    calls.under = [{ properties: { code_commune: '54395', commune: 'Nancy', value: 2400 } }]
+    fire('click', at)
+    expect(props.onMapClick).toHaveBeenLastCalledWith({
+      lng: 6.18,
+      lat: 48.69,
+      zoom: 10,
+      zone: { source: 'commune', code: '54395', label: 'Nancy', value: 2400 },
+    })
+    rerender({ choropleth: { ...PRICES, source: 'section', unit: ['section', 'sections'] } })
+    calls.under = [{ properties: { code: '54395000AB', label: 'Nancy · section AB', value: null } }]
+    fire('click', at)
+    expect(props.onMapClick).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        zone: { source: 'section', code: '54395000AB', label: 'Nancy · section AB', value: null },
+      }),
+    )
+    // Nothing painted there, or the prices hidden: no zone.
+    calls.under = []
+    fire('click', at)
+    expect(props.onMapClick).toHaveBeenLastCalledWith({ lng: 6.18, lat: 48.69, zoom: 10 })
+    calls.under = [{ properties: { code: '54395000AB', label: 'Nancy · section AB', value: 2300 } }]
+    rerender({ layers: { prices: false, pins: true } })
+    fire('click', at)
+    expect(props.onMapClick).toHaveBeenLastCalledWith({ lng: 6.18, lat: 48.69, zoom: 10 })
+  })
+
+  it('opens the inspector on a right click or a long press, whatever the tool', () => {
+    vi.useFakeTimers()
+    try {
+      const { props } = setup({ tool: 'measure' })
+      const preventDefault = vi.fn()
+      fire('contextmenu', { lngLat: { lng: 6.1, lat: 48.6 }, originalEvent: { preventDefault } })
+      expect(preventDefault).toHaveBeenCalled()
+      expect(props.onMapInspect).toHaveBeenLastCalledWith({ lng: 6.1, lat: 48.6, zoom: 10 })
+
+      const touch = (fingers: number, x = 100, y = 100) => ({
+        lngLat: { lng: 6.2, lat: 48.7 },
+        point: { x, y },
+        originalEvent: { touches: { length: fingers } },
+      })
+      // Held still: opened once, and the contextmenu Android sends after it is not counted.
+      fire('touchstart', touch(1))
+      act(() => vi.advanceTimersByTime(600))
+      expect(props.onMapInspect).toHaveBeenCalledTimes(2)
+      expect(props.onMapInspect).toHaveBeenLastCalledWith({ lng: 6.2, lat: 48.7, zoom: 10 })
+      fire('contextmenu', { lngLat: { lng: 6.2, lat: 48.7 }, originalEvent: { preventDefault } })
+      expect(props.onMapInspect).toHaveBeenCalledTimes(2)
+      // Lifted, dragged or pinched before the time: nothing.
+      fire('touchstart', touch(1))
+      fire('touchend')
+      fire('touchstart', touch(1))
+      fire('touchmove', touch(1, 130, 100))
+      fire('touchstart', touch(2))
+      act(() => vi.advanceTimersByTime(2000))
+      expect(props.onMapInspect).toHaveBeenCalledTimes(2)
+      // A small tremor is still a press.
+      fire('touchstart', touch(1))
+      fire('touchmove', touch(1, 104, 103))
+      act(() => vi.advanceTimersByTime(600))
+      expect(props.onMapInspect).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('frames a new box, and only then', () => {
@@ -372,7 +476,7 @@ describe('ResultsMap', () => {
   it('reports a click on the map, and drops the selection', () => {
     const { props, rerender } = setup()
     fire('click', { lngLat: { lng: 6.1, lat: 48.6 } })
-    expect(props.onMapClick).toHaveBeenCalledWith({ lng: 6.1, lat: 48.6 })
+    expect(props.onMapClick).toHaveBeenCalledWith({ lng: 6.1, lat: 48.6, zoom: 10 })
     expect(props.onSelect).not.toHaveBeenCalled()
     rerender({ selected: ['c'] })
     fire('click', { lngLat: { lng: 6.1, lat: 48.6 } })

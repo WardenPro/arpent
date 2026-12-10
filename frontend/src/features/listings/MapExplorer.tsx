@@ -31,7 +31,7 @@ import {
 import type { Base } from '../map/basemap'
 import type { View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
-import { useChoropleth, type ChoroplethSource } from './map/choropleth'
+import { useAutoSource, useChoropleth, type ChoroplethSource } from './map/choropleth'
 import { boundsOf } from './map/geo'
 import { PriceRamp } from './map/PriceRamp'
 import type { MapClick, MapContext, MapSlots, MapTool } from './map/slots'
@@ -55,6 +55,10 @@ const BASES: [Base, string][] = [
 
 const count = new Intl.NumberFormat('fr-FR')
 
+/** A panel on a phone: a sheet over the bottom of the map, above the list's drawer. */
+const SHEET =
+  'max-md:fixed max-md:inset-x-2 max-md:top-auto max-md:bottom-[5.5rem] max-md:left-2 max-md:z-30 max-md:w-auto max-md:max-h-[55dvh]'
+
 export interface MapExplorerProps {
   filters: SearchFilters
   page: number
@@ -68,7 +72,10 @@ export interface MapExplorerProps {
   onOpenFilters: () => void
   /** The places kept for the panels written alongside (see map/slots.ts). */
   slots?: MapSlots
-  /** Which polygons paint the €/m² (see map/choropleth.ts). */
+  /**
+   * Which polygons paint the €/m² (see map/choropleth.ts). Unset, the zoom
+   * decides: communes, then sections once zoomed in where the data has them.
+   */
   choroplethSource?: ChoroplethSource
 }
 
@@ -99,7 +106,8 @@ export function MapExplorer(p: MapExplorerProps) {
 
   const search = useListingsPage(filters, page)
   const pins = useSearchPins(filters, bbox)
-  const choropleth = useChoropleth(bbox, kind, p.choroplethSource)
+  const autoSource = useAutoSource(p.choroplethSource ? null : bbox, zoom)
+  const choropleth = useChoropleth(bbox, kind, p.choroplethSource ?? autoSource)
   const listings = search.data?.listings ?? []
   const total = search.data?.total ?? null
   const pages = total == null ? 0 : Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGE)
@@ -141,6 +149,7 @@ export function MapExplorer(p: MapExplorerProps) {
     },
     [slots],
   )
+  const onMapInspect = useCallback((at: MapClick) => slots?.onMapInspect?.(at), [slots])
 
   const chips = chipsFromFilters(filters)
   const placeChips = chips.filter((c) => PLACE_FIELDS.has(c.field))
@@ -194,6 +203,8 @@ export function MapExplorer(p: MapExplorerProps) {
             onSelect={onSelect}
             onOpen={onOpen}
             onMapClick={onMapClick}
+            onMapInspect={onMapInspect}
+            compared={slots?.compared}
           />
         </Suspense>
 
@@ -209,9 +220,13 @@ export function MapExplorer(p: MapExplorerProps) {
           </button>
         )}
 
-        {/* Top left, under MapLibre's zoom, compass and location buttons. */}
+        {/* Top left, under MapLibre's zoom, compass and location buttons, and
+            over the floating bars a narrow map wraps down to it (the tools
+            stay clear on the right); on a phone, a sheet over the bottom. */}
         {slots?.comparables && (
-          <div className="pointer-events-auto absolute top-[9.5rem] left-3 z-10 max-w-[calc(100%-1.5rem)] max-md:hidden">
+          <div
+            className={`pointer-events-auto absolute top-[9.5rem] left-3 z-20 max-h-[calc(100%-13rem)] max-w-[calc(100%-1.5rem)] overflow-y-auto ${SHEET}`}
+          >
             {slots.comparables(context)}
           </div>
         )}
@@ -329,9 +344,14 @@ export function MapExplorer(p: MapExplorerProps) {
                   <button
                     type="button"
                     onClick={slots.onCompare}
-                    aria-label={`${slots.comparedCount} zones comparées`}
-                    title="Zones comparées"
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm text-muted hover:text-fg"
+                    disabled={slots.comparedCount === 0}
+                    aria-label={`${slots.comparedCount} ${slots.comparedCount > 1 ? 'zones comparées' : 'zone comparée'}`}
+                    title={
+                      slots.comparedCount === 0
+                        ? 'Cliquez sur une zone de la carte, puis « Comparer »'
+                        : 'Zones comparées : afficher ou replier'
+                    }
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm text-muted hover:text-fg disabled:cursor-default disabled:opacity-60 disabled:hover:text-muted"
                   >
                     <Scale size={15} aria-hidden="true" />
                     <span className="font-semibold tabular-nums">{slots.comparedCount}</span>
@@ -341,7 +361,7 @@ export function MapExplorer(p: MapExplorerProps) {
               <LayersMenu layers={layers} onChange={setLayers} />
             </div>
             {slots?.building && (
-              <div className="max-h-[calc(100vh-14rem)] w-80 max-w-full overflow-y-auto max-md:hidden">
+              <div className={`max-h-[calc(100vh-14rem)] w-80 max-w-full overflow-y-auto ${SHEET}`}>
                 {slots.building(context)}
               </div>
             )}

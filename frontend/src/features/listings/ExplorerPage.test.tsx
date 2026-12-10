@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { makeCard, makePage, renderPage, stubApi } from '../../test/utils'
-import { ExplorerPage } from './ExplorerPage'
+import { Explorer, ExplorerPage } from './ExplorerPage'
 
 // The map view has its own tests (MapExplorer.test.tsx): here only that it opens.
 vi.mock('./ResultsMap', () => ({
@@ -425,5 +426,51 @@ describe('ExplorerPage — URL, API et vue', () => {
       within(a).getByRole('link').getAttribute('href'),
     )
     expect(links).toEqual(['/annonces/a', '/annonces/b'])
+  })
+})
+
+describe('Explorer in the split view', () => {
+  /** The chat's right panel: its own state, the assistant's picks first. */
+  function Split({ onPicked }: { onPicked: (picked: boolean) => void }) {
+    const [params, setParams] = useState(() => new URLSearchParams('city=Nancy'))
+    const [picked, setPicked] = useState(true)
+    return (
+      <Explorer
+        params={params}
+        onParams={setParams}
+        selection={{
+          ids: ['a', 'b'],
+          picked,
+          onPicked: (next) => {
+            onPicked(next)
+            setPicked(next)
+          },
+        }}
+      />
+    )
+  }
+
+  it('the map pins the whole search, in a frame; « Revenir à sa sélection » goes back', async () => {
+    stubApi({
+      '/api/v1/listings': () => ({ body: makePage([makeCard('a'), makeCard('z')]) }),
+      '/api/v1/listings/cards': (url) => ({
+        body: url.searchParams.getAll('ids').map((id) => makeCard(id)),
+      }),
+    })
+    const onPicked = vi.fn()
+    const { location } = renderPage(<Split onPicked={onPicked} />, { path: '/chat/1' })
+    expect(await screen.findByText('2 annonces choisies par l’assistant')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Carte' }))
+    // The map is the search's, not the picks': off them, and the page stays on the chat.
+    expect(onPicked).toHaveBeenLastCalledWith(false)
+    expect(await screen.findByTestId('results-map')).toBeInTheDocument()
+    expect(screen.getByText('Toutes les annonces de sa recherche')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Explorer les annonces' }).tagName).toBe('H2')
+    expect(location.current).toBe('/chat/1')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Revenir à sa sélection' }))
+    expect(onPicked).toHaveBeenLastCalledWith(true)
+    expect(screen.queryByTestId('results-map')).not.toBeInTheDocument()
+    expect(await screen.findByText('2 annonces choisies par l’assistant')).toBeInTheDocument()
   })
 })

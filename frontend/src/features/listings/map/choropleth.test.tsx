@@ -1,8 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { CommunesMap } from '../../../api/client'
-import { padBbox } from '../../../api/map'
-import { fromCommunes, type Choropleth } from './choropleth'
+import { padBbox, type SectionsMap } from '../../../api/map'
+import { fromCommunes, fromSections, type Choropleth } from './choropleth'
 import { boundsOf } from './geo'
 import { PriceRamp } from './PriceRamp'
 
@@ -33,6 +33,59 @@ describe('choropleth source', () => {
     expect(
       fromCommunes({ ...COMMUNES, zone: { ...COMMUNES.zone!, median_ppsqm: null } }).zone,
     ).toMatchObject({ medianPpsqm: null })
+  })
+})
+
+describe('section source', () => {
+  const feature = (code: string, value: number | null, sales: number) => ({
+    type: 'Feature',
+    id: code,
+    geometry: null,
+    properties: { code, label: `Nancy · section ${code.slice(-2)}`, value, sales },
+  })
+  const SECTIONS: SectionsMap = {
+    type: 'FeatureCollection',
+    features: [
+      feature('54395000AB', 2600, 10),
+      feature('54395000AC', 2200, 25),
+      feature('54395000AD', 3000, 5),
+      feature('54395000AE', null, 0),
+    ],
+    breaks: [2400, 2800],
+    kind: 'all',
+    too_wide: false,
+    truncated: false,
+    available: true,
+    value_kind: 'section_median',
+  }
+
+  it('sums up the zone itself: the median of the sales, over the sections on screen', () => {
+    expect(fromSections(SECTIONS)).toEqual({
+      source: 'section',
+      unit: ['section', 'sections'],
+      geojson: { type: 'FeatureCollection', features: SECTIONS.features },
+      breaks: [2400, 2800],
+      // 25 of the 40 sales sit at 2 200 €/m²: more than half.
+      zone: { medianPpsqm: 2200, sales: 40, units: 4 },
+      tooWide: false,
+      truncated: false,
+    })
+  })
+
+  it('has no zone without sections, and no median without sales', () => {
+    expect(fromSections({ ...SECTIONS, features: [], too_wide: true })).toMatchObject({
+      zone: null,
+      tooWide: true,
+    })
+    const unpriced = fromSections({ ...SECTIONS, features: [feature('54395000AE', null, 0)] })
+    expect(unpriced.zone).toEqual({ medianPpsqm: null, sales: 0, units: 1 })
+  })
+
+  it('names its unit in the legend', () => {
+    render(<PriceRamp data={fromSections(SECTIONS)} loading={false} error={false} />)
+    const legend = screen.getByRole('region', { name: 'Légende des prix' })
+    expect(legend).toHaveTextContent(/prix de vente \(€\/m², ventes\) · par section/i)
+    expect(legend).toHaveTextContent(/2\s200\s€\/m²\s·\s40 ventes · 4 sections/)
   })
 })
 

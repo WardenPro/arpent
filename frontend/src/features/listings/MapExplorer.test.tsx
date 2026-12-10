@@ -1,10 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MapListing } from '../../api/client'
-import { makeCard, makePage, renderPage, stubApi } from '../../test/utils'
+import type { SectionsMap } from '../../api/map'
+import { SHEET, TABS, zone } from '../../test/mapFixtures'
+import { makeCard, makePage, renderPage, sent, stubApi } from '../../test/utils'
 import { ExplorerPage } from './ExplorerPage'
 import { MapExplorer, type MapExplorerProps } from './MapExplorer'
+import type { MapZone } from './map/slots'
 import type { ResultsMapProps } from './ResultsMap'
 
 /**
@@ -12,14 +15,19 @@ import type { ResultsMapProps } from './ResultsMap'
  * reports a box on mount, lists the pins it is given as buttons, and shows
  * the props the page passes it.
  */
-const seen = vi.hoisted(() => ({ props: null as null | ResultsMapProps, frames: [] as unknown[] }))
+const seen = vi.hoisted(() => ({
+  props: null as null | ResultsMapProps,
+  frames: [] as unknown[],
+  // The zoom the stand-in reports with its box.
+  zoom: 12,
+}))
 vi.mock('./ResultsMap', async () => {
   const { useEffect } = await import('react')
   return {
     default: function FakeMap(props: ResultsMapProps) {
       seen.props = props
       const { onMove, frame } = props
-      useEffect(() => onMove([5.5, 43, 5.7, 43.3], 12), [onMove])
+      useEffect(() => onMove([5.5, 43, 5.7, 43.3], seen.zoom), [onMove])
       useEffect(() => {
         seen.frames.push(frame)
       }, [frame])
@@ -32,6 +40,8 @@ vi.mock('./ResultsMap', async () => {
           data-tool={props.tool}
           data-prices={String(props.layers.prices)}
           data-pins={String(props.layers.pins)}
+          data-source={props.choropleth?.source ?? ''}
+          data-compared={(props.compared ?? []).join(',')}
         >
           {props.pins.map((p) => (
             <button key={p.id} type="button" onClick={() => props.onSelect([p.id])}>
@@ -41,17 +51,57 @@ vi.mock('./ResultsMap', async () => {
           <button type="button" onClick={() => props.onSelect(['a', 'far'])}>
             groupe serré
           </button>
+          <button type="button" onClick={() => onMove([5.55, 43.1, 5.65, 43.2], 13)}>
+            zoomer au quartier
+          </button>
           <button type="button" onClick={() => props.onOpen('c')}>
             ouvrir c
           </button>
-          <button type="button" onClick={() => props.onMapClick?.({ lng: 5.6, lat: 43.2 })}>
+          <button
+            type="button"
+            onClick={() => props.onMapClick?.({ lng: 5.6, lat: 43.2, zoom: seen.zoom })}
+          >
             clic sur la carte
+          </button>
+          {ZONES.map((zone) => (
+            <button
+              key={zone.code}
+              type="button"
+              onClick={() => props.onMapClick?.({ lng: 5.6, lat: 43.2, zoom: seen.zoom, zone })}
+            >
+              clic sur {zone.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => props.onMapClick?.({ lng: 5.61, lat: 43.21, zoom: 17 })}
+          >
+            clic dans la rue
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              props.onMapInspect?.({ lng: 5.62, lat: 43.22, zoom: seen.zoom, zone: ZONES[0] })
+            }
+          >
+            clic droit
           </button>
         </div>
       )
     },
   }
 })
+
+/** The zones the stand-in's buttons click on: four sections and a commune. */
+const ZONES: MapZone[] = [
+  ...['AB', 'AC', 'AD', 'AE'].map((s, i) => ({
+    source: 'section' as const,
+    code: `13028000${s}`,
+    label: `La Ciotat · section ${s}`,
+    value: 5000 + 100 * i,
+  })),
+  { source: 'commune', code: '13028', label: 'La Ciotat', value: 5200 },
+]
 
 const pin = (id: string): MapListing => ({
   id,
@@ -407,15 +457,15 @@ describe('Explorer — map view', () => {
     expect(map).toHaveAttribute('data-tool', 'measure')
     await userEvent.click(within(tools).getByRole('button', { name: 'Règle' }))
     expect(map).toHaveAttribute('data-tool', 'select')
-    // No comparison panel plugged in: no count either.
-    expect(within(tools).queryByText(/zones comparées/)).not.toBeInTheDocument()
+    // Nothing compared yet: the count says so, and has nothing to show.
+    expect(within(tools).getByRole('button', { name: '0 zone comparée' })).toBeDisabled()
   })
 
   it('draws the legend from the choropleth source: the ramp, its cut points, the zone', async () => {
     await openMap()
     const legend = await screen.findByRole('region', { name: 'Légende des prix' })
     await waitFor(() => expect(legend).toHaveTextContent(/4\s100\s€\/m²/))
-    expect(legend).toHaveTextContent(/prix de vente \(€\/m², ventes\) · zone affichée/i)
+    expect(legend).toHaveTextContent(/prix de vente \(€\/m², ventes\) · par commune/i)
     expect(legend).toHaveTextContent('120 ventes · 4 communes')
     for (const cut of ['3 000', '3 500', '4 000', '4 500', '5 000'])
       expect(legend.textContent?.replace(/\s/g, ' ')).toContain(cut)
@@ -502,7 +552,7 @@ describe('MapExplorer — the panels’ places', () => {
     expect(screen.queryByRole('region', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: 'épingle b' }))
     await userEvent.click(screen.getByRole('button', { name: 'clic sur la carte' }))
-    expect(onMapClick).toHaveBeenCalledWith({ lng: 5.6, lat: 43.2 })
+    expect(onMapClick).toHaveBeenCalledWith({ lng: 5.6, lat: 43.2, zoom: 12 })
     expect(screen.getByRole('region', { name: 'Fiche bâtiment' })).toHaveTextContent('5.6,43.2 · b')
     const compared = screen.getByRole('button', { name: /3 zones comparées/ })
     await userEvent.click(compared)
@@ -516,5 +566,178 @@ describe('MapExplorer — the panels’ places', () => {
     expect(screen.queryByRole('region', { name: 'Zones comparables' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'clic sur la carte' }))
     expect(screen.queryByRole('region', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
+  })
+})
+
+const section = (code: string, value: number | null, sales: number) => ({
+  type: 'Feature',
+  id: code,
+  geometry: null,
+  properties: { code, label: `La Ciotat · section ${code.slice(-2)}`, value, sales },
+})
+
+const SECTIONS: SectionsMap = {
+  type: 'FeatureCollection',
+  features: [section('13028000AB', 5000, 30), section('13028000AC', 5400, 10)],
+  breaks: [5100, 5300],
+  kind: 'all',
+  too_wide: false,
+  truncated: false,
+  available: true,
+  value_kind: 'section_median',
+}
+
+/** The comparison of whatever codes are asked, labelled as the map names them. */
+const COMPARE_ROUTES: Routes = {
+  '/api/v1/map/sections': () => ({ body: SECTIONS }),
+  '/api/v1/map/zones/compare': (url) => ({
+    body: {
+      kind: 'all',
+      tabs: TABS,
+      zones: (url.searchParams.get('codes') ?? '')
+        .split(',')
+        .map((code) => zone(code, { label: ZONES.find((z) => z.code === code)?.label ?? code })),
+    },
+  }),
+  '/api/v1/map/building': () => ({ body: SHEET }),
+}
+
+describe('Explorer — map view: sections, comparison, building sheet', () => {
+  afterEach(() => {
+    seen.zoom = 12
+  })
+
+  const map = () => screen.getByTestId('results-map')
+  const legend = () => screen.getByRole('region', { name: 'Légende des prix' })
+  const tools = () => screen.getByRole('group', { name: 'Outils de la carte' })
+
+  it('paints the communes zoomed out, then the sections once zoomed in to 12', async () => {
+    seen.zoom = 11
+    const { spy } = await openMap('city=Bordeaux&vue=carte', COMPARE_ROUTES)
+    await waitFor(() => expect(legend()).toHaveTextContent('120 ventes · 4 communes'))
+    expect(map()).toHaveAttribute('data-source', 'commune')
+    expect(legend()).toHaveTextContent(/par commune/i)
+    // Zoomed out, the sections are not even asked for.
+    expect(requests(spy, '/api/v1/map/sections')).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'zoomer au quartier' }))
+    await waitFor(() => expect(map()).toHaveAttribute('data-source', 'section'))
+    const asked = requests(spy, '/api/v1/map/sections')
+    expect(asked.at(-1)?.searchParams.get('bbox')).toBe('5.550,43.100,5.650,43.200')
+    expect(asked.at(-1)?.searchParams.get('kind')).toBe('all')
+    // The legend follows: its unit, its cut points, the zone summed up over the sections.
+    await waitFor(() => expect(legend()).toHaveTextContent(/par section/i))
+    expect(legend()).toHaveTextContent(/5\s000\s€\/m²\s·\s40 ventes · 2 sections/)
+    const cuts = within(legend()).getAllByRole('listitem', { hidden: true })
+    expect(cuts.map((li) => li.textContent?.replace(/\s/g, ' '))).toEqual([
+      'moins de 5 100 €/m²',
+      '5 100 à 5 300 €/m²',
+      '5 300 €/m² et plus',
+    ])
+  })
+
+  it.each([
+    ['the DVF file predates the sections', { available: false, features: [] }],
+    ['the box is too wide for them', { too_wide: true, features: [] }],
+    ['the box holds none', { features: [] }],
+  ])('keeps the communes when %s', async (_why, answer) => {
+    const { spy } = await openMap('city=Bordeaux&vue=carte', {
+      '/api/v1/map/sections': () => ({ body: { ...SECTIONS, ...answer } }),
+    })
+    await waitFor(() => expect(requests(spy, '/api/v1/map/sections')).toHaveLength(1))
+    await waitFor(() => expect(legend()).toHaveTextContent('120 ventes · 4 communes'))
+    expect(map()).toHaveAttribute('data-source', 'commune')
+  })
+
+  it('compares the zones clicked on: the first is the reference, four at most', async () => {
+    const { spy } = await openMap('city=Bordeaux&vue=carte', COMPARE_ROUTES)
+    const click = (label: string) =>
+      userEvent.click(screen.getByRole('button', { name: `clic sur ${label}` }))
+    const card = (label: string) => screen.getByRole('region', { name: `Zone : ${label}` })
+    const compareIn = (label: string) =>
+      userEvent.click(within(card(label)).getByRole('button', { name: 'Comparer' }))
+    const compared = () => screen.getByRole('list', { name: 'Zones comparées' })
+
+    await click('La Ciotat · section AB')
+    expect(card('La Ciotat · section AB')).toHaveTextContent(/Section.*Médiane 5\s000 €\/m²/)
+    expect(card('La Ciotat · section AB')).toHaveTextContent(
+      'La première zone comparée sert de référence.',
+    )
+    await compareIn('La Ciotat · section AB')
+    expect(screen.queryByRole('region', { name: /^Zone :/ })).not.toBeInTheDocument()
+    expect(await within(compared()).findByText('La Ciotat · section AB')).toBeInTheDocument()
+    expect(compared()).toHaveTextContent('La Ciotat · section AB (réf.)')
+    expect(within(tools()).getByRole('button', { name: '1 zone comparée' })).toBeEnabled()
+    expect(map()).toHaveAttribute('data-compared', '13028000AB')
+
+    // A commune joins a section; the zone already compared says so.
+    await click('La Ciotat')
+    expect(card('La Ciotat')).toHaveTextContent(/Commune.*Médiane 5\s200 €\/m²/)
+    await compareIn('La Ciotat')
+    expect(within(tools()).getByRole('button', { name: '2 zones comparées' })).toBeInTheDocument()
+    await click('La Ciotat · section AB')
+    const again = within(card('La Ciotat · section AB'))
+    expect(again.getByRole('button', { name: 'Déjà comparée' })).toBeDisabled()
+    await userEvent.click(again.getByRole('button', { name: 'Fermer' }))
+
+    // Another reference: it moves first, and is asked first.
+    await userEvent.click(screen.getByRole('button', { name: 'Prendre La Ciotat comme référence' }))
+    await waitFor(() =>
+      expect(within(compared()).getAllByRole('listitem')[0]).toHaveTextContent('La Ciotat (réf.)'),
+    )
+    expect(sent(spy)).toContain('GET /api/v1/map/zones/compare?codes=13028%2C13028000AB&kind=all')
+
+    // Four at most: the fifth waits for a place.
+    for (const s of ['AC', 'AD']) {
+      await click(`La Ciotat · section ${s}`)
+      await compareIn(`La Ciotat · section ${s}`)
+    }
+    expect(within(tools()).getByRole('button', { name: '4 zones comparées' })).toBeInTheDocument()
+    await click('La Ciotat · section AE')
+    const fifth = within(card('La Ciotat · section AE'))
+    expect(fifth.getByRole('button', { name: 'Comparer' })).toBeDisabled()
+    expect(card('La Ciotat · section AE')).toHaveTextContent('4 zones au plus')
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer La Ciotat · section AD' }))
+    expect(within(tools()).getByRole('button', { name: '3 zones comparées' })).toBeInTheDocument()
+    await compareIn('La Ciotat · section AE')
+    await waitFor(() => expect(within(compared()).getAllByRole('listitem')).toHaveLength(4))
+    expect(map()).toHaveAttribute('data-compared', '13028,13028000AB,13028000AC,13028000AE')
+
+    // The count folds the panel away and back; closing it ends the comparison.
+    await userEvent.click(within(tools()).getByRole('button', { name: '4 zones comparées' }))
+    expect(screen.queryByRole('region', { name: 'Zones comparables' })).not.toBeInTheDocument()
+    await userEvent.click(within(tools()).getByRole('button', { name: '4 zones comparées' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer la comparaison' }))
+    expect(screen.queryByRole('region', { name: 'Zones comparables' })).not.toBeInTheDocument()
+    expect(within(tools()).getByRole('button', { name: '0 zone comparée' })).toBeDisabled()
+  })
+
+  it('opens the building sheet on a right click, or a click at street level', async () => {
+    const { spy } = await openMap('city=Bordeaux&vue=carte', COMPARE_ROUTES)
+    const sheet = () => screen.queryByRole('complementary', { name: 'Fiche bâtiment' })
+    const building = () => sent(spy).filter((r) => r.includes('/api/v1/map/building'))
+
+    // A plain click further out only names the zone under it.
+    await userEvent.click(screen.getByRole('button', { name: 'clic sur la carte' }))
+    expect(sheet()).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'clic droit' }))
+    expect(await within(sheet()!).findByText('HVGQ9N7XQHN5')).toBeInTheDocument()
+    expect(building()).toEqual(['GET /api/v1/map/building?lat=43.22&lng=5.62'])
+
+    // Pinned, it stays where it is through the next clicks.
+    await userEvent.click(within(sheet()!).getByRole('button', { name: 'Épingler la fiche' }))
+    await userEvent.click(screen.getByRole('button', { name: 'clic dans la rue' }))
+    expect(building()).toHaveLength(1)
+    await userEvent.click(within(sheet()!).getByRole('button', { name: 'Détacher la fiche' }))
+    await userEvent.click(screen.getByRole('button', { name: 'clic dans la rue' }))
+    await waitFor(() => expect(building()).toContain('GET /api/v1/map/building?lat=43.21&lng=5.61'))
+
+    // Its section joins the comparison; unpinned, the sheet gives way to it.
+    await within(sheet()!).findByText('HVGQ9N7XQHN5')
+    await userEvent.click(within(sheet()!).getByRole('button', { name: 'Comparer la section' }))
+    expect(sheet()).not.toBeInTheDocument()
+    const compared = await screen.findByRole('list', { name: 'Zones comparées' })
+    expect(compared).toHaveTextContent('33063000HT (réf.)')
   })
 })

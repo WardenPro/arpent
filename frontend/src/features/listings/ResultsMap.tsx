@@ -8,10 +8,11 @@ import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
 import { fillColor } from '../map/palette'
+import { sectionFill } from '../map/sections'
 import type { Choropleth } from './map/choropleth'
 import { clusterPoints } from './map/cluster'
 import { pathLength, type LngLat } from './map/measure'
-import type { MapClick, MapTool } from './map/slots'
+import type { MapClick, MapTool, MapZone } from './map/slots'
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
 /** How far in a group may zoom: past it, a group is ads at one address. */
@@ -19,6 +20,9 @@ const MAX_ZOOM = 18
 /** Pins this far off screen are still laid out, so a pan does not pop them in. */
 const MARGIN_PX = 80
 const RULER = '#c94a18'
+/** A finger held this long without moving opens what a right click opens. */
+const LONG_PRESS_MS = 550
+const LONG_PRESS_SLOP_PX = 10
 
 // The controls speak French, as the rest of the page.
 const LOCALE = {
@@ -46,6 +50,10 @@ export interface ResultsMapProps {
   onSelect: (ids: string[]) => void
   onOpen: (id: string) => void
   onMapClick?: (click: MapClick) => void
+  /** A right click, or a long press on a touch screen, whatever the tool. */
+  onMapInspect?: (click: MapClick) => void
+  /** Zones being compared (section codes): outlined on the map. */
+  compared?: string[]
 }
 
 function addLayers(map: maplibregl.Map, base: Base) {
@@ -56,6 +64,21 @@ function addLayers(map: maplibregl.Map, base: Base) {
     type: 'fill',
     source: 'prices',
     paint: { 'fill-color': fillColor([]), 'fill-opacity': 0.5 },
+  })
+  // The sections' own outlines: a commune is a patch of cells, a section a parcel of land.
+  map.addLayer({
+    id: 'prices-line',
+    type: 'line',
+    source: 'prices',
+    layout: { visibility: 'none' },
+    paint: { 'line-color': '#ffffff', 'line-opacity': 0.6, 'line-width': 0.8 },
+  })
+  map.addLayer({
+    id: 'prices-compared',
+    type: 'line',
+    source: 'prices',
+    filter: ['in', ['get', 'code'], ['literal', []]],
+    paint: { 'line-color': '#ffffff', 'line-width': 2.5 },
   })
   map.addSource('ruler', { type: 'geojson', data: EMPTY })
   map.addLayer({
@@ -85,8 +108,50 @@ function paintPrices(map: maplibregl.Map, data: Choropleth | undefined, visible:
   const source = map.getSource('prices') as maplibregl.GeoJSONSource | undefined
   if (!source) return
   source.setData(data && !data.tooWide ? data.geojson : EMPTY)
-  map.setPaintProperty('prices-fill', 'fill-color', fillColor(data?.breaks ?? []))
+  const sections = data?.source === 'section'
+  // A commune switches to its cells' own medians at street level; a section has only its own.
+  const breaks = data?.breaks ?? []
+  map.setPaintProperty(
+    'prices-fill',
+    'fill-color',
+    sections ? sectionFill(breaks) : fillColor(breaks),
+  )
   map.setLayoutProperty('prices-fill', 'visibility', visible ? 'visible' : 'none')
+  map.setLayoutProperty('prices-line', 'visibility', visible && sections ? 'visible' : 'none')
+  map.setLayoutProperty('prices-compared', 'visibility', visible && sections ? 'visible' : 'none')
+}
+
+/** Outlines the sections being compared. */
+function outline(map: maplibregl.Map, compared: string[] = []) {
+  if (!map.getLayer('prices-compared')) return
+  map.setFilter('prices-compared', ['in', ['get', 'code'], ['literal', compared]])
+}
+
+const num = (v: unknown) =>
+  v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)
+
+/** The commune or section painted under a point of the screen, if any. */
+function zoneAt(
+  map: maplibregl.Map,
+  point: maplibregl.PointLike | undefined,
+  data: Choropleth | undefined,
+  visible: boolean,
+): MapZone | undefined {
+  if (!point || !data || data.tooWide || !visible || !map.getLayer('prices-fill')) return
+  const p = map.queryRenderedFeatures(point, { layers: ['prices-fill'] })[0]?.properties
+  if (!p) return
+  if (data.source === 'section')
+    return typeof p.code === 'string'
+      ? { source: 'section', code: p.code, label: String(p.label ?? p.code), value: num(p.value) }
+      : undefined
+  return typeof p.code_commune === 'string'
+    ? {
+        source: 'commune',
+        code: p.code_commune,
+        label: String(p.commune ?? p.code_commune),
+        value: num(p.value),
+      }
+    : undefined
 }
 
 function paintRuler(map: maplibregl.Map, points: LngLat[]) {
@@ -134,7 +199,7 @@ function bounds(map: maplibregl.Map): Bbox {
  * downloads MapLibre.
  */
 export default function ResultsMap(props: ResultsMapProps) {
-  const { pins, choropleth, layers, base, highlighted, selected, frame, tool } = props
+  const { pins, choropleth, layers, base, highlighted, selected, frame, tool, compared } = props
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   // One marker per group on screen, keyed by its ads (ids, prices, places): a
@@ -271,7 +336,10 @@ export default function ResultsMap(props: ResultsMapProps) {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left')
     map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), 'top-left')
     const moved = () => {
-      latest.current.onMove(bounds(map), map.getZoom())
+      const box = bounds(map)
+      // For the end-to-end tests: where a place of the map is on the screen.
+      if (container.current) container.current.dataset.bbox = box.join(',')
+      latest.current.onMove(box, map.getZoom())
       layout()
     }
     let styled = false
@@ -279,7 +347,9 @@ export default function ResultsMap(props: ResultsMapProps) {
       styled = true
       setReady(true)
       addLayers(map, latest.current.base)
-      paintPrices(map, latest.current.choropleth, latest.current.layers.prices)
+      const now = latest.current
+      paintPrices(map, now.choropleth, now.layers.prices)
+      outline(map, now.compared)
       moved()
     })
     map.on('load', () => setReady(true))
@@ -293,22 +363,63 @@ export default function ResultsMap(props: ResultsMapProps) {
     })
     map.on('moveend', moved)
     map.on('resize', layout)
+    /** Where the reader pointed: the place, the zoom, and the zone painted there. */
+    const clickAt = (lngLat: maplibregl.LngLat, point?: maplibregl.Point): MapClick => {
+      const { choropleth: prices, layers: on } = latest.current
+      const zone = zoneAt(map, point, prices, on.prices)
+      const at: MapClick = { lng: lngLat.lng, lat: lngLat.lat, zoom: map.getZoom() }
+      return zone ? { ...at, zone } : at
+    }
     map.on('click', (e: maplibregl.MapMouseEvent) => {
       const now = latest.current
-      const at = { lng: e.lngLat.lng, lat: e.lngLat.lat }
       if (now.tool === 'measure') {
-        setRuler((points) => [...points, [at.lng, at.lat]])
+        setRuler((points) => [...points, [e.lngLat.lng, e.lngLat.lat]])
         return
       }
       if (now.selected.length) now.onSelect([])
-      now.onMapClick?.(at)
+      now.onMapClick?.(clickAt(e.lngLat, e.point))
     })
+    // A right click; on a touch screen, a long press (iOS sends no contextmenu,
+    // Android sends one after the press: it is not counted twice).
+    let pressed = 0
+    let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null
+    const release = () => {
+      if (press) clearTimeout(press.timer)
+      press = null
+    }
+    map.on('contextmenu', (e: maplibregl.MapMouseEvent) => {
+      e.originalEvent?.preventDefault()
+      if (Date.now() - pressed < 1000) return
+      latest.current.onMapInspect?.(clickAt(e.lngLat, e.point))
+    })
+    map.on('touchstart', (e: maplibregl.MapTouchEvent) => {
+      release()
+      // A second finger is a pinch, not a press.
+      if ((e.originalEvent?.touches.length ?? 1) !== 1) return
+      const { lngLat, point } = e
+      press = {
+        x: point.x,
+        y: point.y,
+        timer: setTimeout(() => {
+          press = null
+          pressed = Date.now()
+          latest.current.onMapInspect?.(clickAt(lngLat, point))
+        }, LONG_PRESS_MS),
+      }
+    })
+    map.on('touchmove', (e: maplibregl.MapTouchEvent) => {
+      if (press && Math.hypot(e.point.x - press.x, e.point.y - press.y) > LONG_PRESS_SLOP_PX)
+        release()
+    })
+    map.on('touchend', release)
+    map.on('touchcancel', release)
     map.on('idle', () => {
       if (!container.current || !map.getLayer('prices-fill')) return
       const drawn = map.queryRenderedFeatures({ layers: ['prices-fill'] }).length
       container.current.dataset.drawnCells = String(drawn)
     })
     return () => {
+      release()
       markers.current.forEach((m) => m.remove())
       markers.current.clear()
       map.remove()
@@ -328,6 +439,11 @@ export default function ResultsMap(props: ResultsMapProps) {
     const map = mapRef.current
     if (map) paintPrices(map, choropleth, layers.prices)
   }, [choropleth, layers.prices])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (map) outline(map, compared)
+  }, [compared])
 
   useEffect(() => layout(), [pins, layers.pins, layout])
   useEffect(() => mark(), [highlighted, selected, mark])
@@ -357,6 +473,7 @@ export default function ResultsMap(props: ResultsMapProps) {
       <div
         ref={container}
         data-testid="results-map"
+        data-prices={choropleth?.source}
         role="region"
         aria-label="Carte des annonces"
         className="h-full w-full"

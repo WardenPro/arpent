@@ -1,13 +1,29 @@
 import type { ReactNode } from 'react'
 import type { Bbox, MapKind } from '../../../api/map'
+import type { ChoroplethSource } from './choropleth'
 
 /** The tools bar: « sélection » (pins, clicks) or the ruler. */
 export type MapTool = 'select' | 'measure'
 
-/** Where the reader clicked on the map, outside any pin, with the « sélection » tool. */
+/** A priced polygon of the choropleth: a commune, or a cadastral section. */
+export interface MapZone {
+  source: ChoroplethSource
+  /** INSEE code (« 54395 ») or section code (« 54395000AB »). */
+  code: string
+  /** « Nancy », « Nancy · section AB ». */
+  label: string
+  /** The €/m² it is painted with; null when it has no median. */
+  value: number | null
+}
+
+/** Where the reader clicked on the map, outside any pin. */
 export interface MapClick {
   lng: number
   lat: number
+  /** The map's zoom at the click. */
+  zoom: number
+  /** The priced polygon under the click, when the prices are shown and one is there. */
+  zone?: MapZone
 }
 
 /** What the panels may need to know about the map they float over. */
@@ -39,6 +55,10 @@ export interface MapSlots {
    */
   comparedCount?: number
   onCompare?: () => void
+  /** The section codes being compared, outlined on the map. Keep the array stable. */
+  compared?: string[]
   /** A click on the map outside any pin while the « sélection » tool is on. */
   onMapClick?: (click: MapClick) => void
+  /** A right click, or a long press on a touch screen, whatever the tool. */
+  onMapInspect?: (click: MapClick) => void
 }

@@ -20,6 +20,7 @@ import { ExplorerToolbar, type View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
 import { FiltersDrawer } from './FiltersDrawer'
 import { ListingCardSkeleton, ListingCardView } from './ListingCardView'
+import { useMapPanels } from './map/panels'
 import { MapExplorer } from './MapExplorer'
 import { SaveSearchDialog } from './SaveSearchDialog'
 import { SearchBox } from './SearchBox'
@@ -70,6 +71,8 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   // The list view's infinite query; the map view runs its own, page by page.
   const search = useListingsSearch(filters, view === 'list')
   const cards = useListingCards(selection?.ids ?? [])
+  // « Zones comparables » and « Fiche bâtiment », over the map view.
+  const panels = useMapPanels()
 
   // A new search starts at page 1, whatever the view.
   const go = (next: SearchFilters, nextView: View = view, nextPage = 1) => {
@@ -136,6 +139,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         onReset={() => go({})}
         onSave={() => setSaving(true)}
         onOpenFilters={() => setDrawer(true)}
+        slots={panels}
       />
     )
     if (!selection) {

@@ -1,20 +1,21 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import type { CommunesMap } from '../../../api/client'
-import { useCommunes, type Bbox, type MapKind } from '../../../api/map'
+import { useCommunes, type Bbox, type MapKind, type SectionsMap } from '../../../api/map'
+import { SECTIONS_MIN_ZOOM, useSections } from '../../map/sections'
 
 /**
  * The €/m² choropleth under the explorer's pins, whatever cuts the land into
  * polygons. The map and its legend only read a `Choropleth`; where it comes
  * from is this file's business.
  *
- * Today the one source is the commune (`/api/v1/map/communes`: each commune
- * drawn as the H3 cells where it recorded sales). To plug in another — the
- * cadastral sections — add its name to `ChoroplethSource`, an adapter from
- * its API payload to `Choropleth` like `fromCommunes`, and one line in
- * `useChoropleth` calling its query hook with `enabled` set when it is the
- * source asked for. Nothing in the map or the page changes.
+ * Two sources: the commune (`/api/v1/map/communes`: each commune drawn as
+ * the H3 cells where it recorded sales) and, zoomed in, the cadastral section
+ * (`/api/v1/map/sections`: its real outline, coloured by its own median).
+ * `useAutoSource` picks one from the zoom. Another source is a name here, an
+ * adapter from its API payload to `Choropleth` like `fromCommunes`, and one
+ * line in `useChoropleth`: nothing in the map or the page changes.
  */
-export type ChoroplethSource = 'commune'
+export type ChoroplethSource = 'commune' | 'section'
 
 export const DEFAULT_SOURCE: ChoroplethSource = 'commune'
 
@@ -73,6 +74,61 @@ export function fromCommunes(map: CommunesMap): Choropleth {
   }
 }
 
+/**
+ * The median €/m² over the sections on screen, each section counting for its
+ * sales: the median of the sales, read off their sections' medians.
+ */
+function weightedMedian(units: { value: number; sales: number }[]): number | null {
+  const sorted = units.filter((u) => u.sales > 0).sort((a, b) => a.value - b.value)
+  const total = sorted.reduce((s, u) => s + u.sales, 0)
+  let seen = 0
+  for (const u of sorted) {
+    seen += u.sales
+    if (seen * 2 >= total) return u.value
+  }
+  return null
+}
+
+export function fromSections(map: SectionsMap): Choropleth {
+  const features = map.features as unknown as Feature[]
+  const priced = features.flatMap((f) => {
+    const value = Number(f.properties?.value)
+    const sales = Number(f.properties?.sales) || 0
+    return f.properties?.value != null && Number.isFinite(value) ? [{ value, sales }] : []
+  })
+  return {
+    source: 'section',
+    unit: ['section', 'sections'],
+    geojson: { type: 'FeatureCollection', features },
+    breaks: map.breaks,
+    // The API sends no summary for sections: the legend's is summed up here.
+    zone:
+      features.length > 0
+        ? {
+            medianPpsqm: weightedMedian(priced),
+            sales: priced.reduce((s, u) => s + u.sales, 0),
+            units: features.length,
+          }
+        : null,
+    tooWide: map.too_wide,
+    truncated: map.truncated,
+  }
+}
+
+/**
+ * Which source paints the box: the sections from `SECTIONS_MIN_ZOOM` on,
+ * wherever the DVF file has them (`available`) and the box holds some; the
+ * communes otherwise — zoomed out, on a file built before the sections, in
+ * a box too wide or empty of sections. The communes stay painted while the
+ * first sections load, so the map never goes blank on the switch.
+ */
+export function useAutoSource(bbox: Bbox | null, zoom: number): ChoroplethSource {
+  const close = zoom >= SECTIONS_MIN_ZOOM
+  const sections = useSections(close ? bbox : null)
+  const data = close ? sections.data : undefined
+  return data?.available && !data.too_wide && data.features.length > 0 ? 'section' : 'commune'
+}
+
 /** The choropleth of the box shown, from `source`; nothing is asked while `bbox` is null. */
 export function useChoropleth(
   bbox: Bbox | null,
@@ -80,9 +136,15 @@ export function useChoropleth(
   source: ChoroplethSource = DEFAULT_SOURCE,
 ): ChoroplethState {
   const communes = useCommunes(source === 'commune' ? bbox : null, kind)
+  // Sale prices only, whatever the market shown: `kind` does not apply.
+  const sections = useSections(source === 'section' ? bbox : null)
+  const query = source === 'section' ? sections : communes
   return {
-    data: communes.data ? fromCommunes(communes.data) : undefined,
-    loading: communes.isFetching || (bbox !== null && communes.isPending),
-    error: communes.isError,
+    data:
+      source === 'section'
+        ? sections.data && fromSections(sections.data)
+        : communes.data && fromCommunes(communes.data),
+    loading: query.isFetching || (bbox !== null && query.isPending),
+    error: query.isError,
   }
 }
