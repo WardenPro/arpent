@@ -142,6 +142,25 @@ describe('ExplorerPage', () => {
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
+  it('draws every loaded page on the map, and loads the next one from there', async () => {
+    const spy = stubApi({
+      '/api/v1/listings': (url) => {
+        const page = Number(url.searchParams.get('page'))
+        return { body: makePage([makeCard(`p${page}`)], { total: 25, page, page_size: 20 }) }
+      },
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?vue=carte' })
+    expect(await screen.findByTestId('results-map')).toHaveTextContent('1 sur la carte')
+    // Under the map, no scroll sentinel to fire it: only the reader asks.
+    expect(queries(spy)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Afficher plus' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('results-map')).toHaveTextContent('2 sur la carte'),
+    )
+    expect(screen.getByText('2 annonces chargées sur 25.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
+  })
+
   it('has empty and error states', async () => {
     stubApi({ '/api/v1/listings': () => ({ body: makePage([]) }) })
     const empty = renderPage(<ExplorerPage />, { path: '/annonces?city=Nulle+Part' })
