@@ -5,8 +5,10 @@ RUN pip install --no-cache-dir duckdb==1.1.3
 
 WORKDIR /app
 COPY build_dvf.py /app/build_dvf.py
+# Cadastral sections: medians per section + Etalab outlines (~10 MB per department).
+COPY build_sections.py /app/build_sections.py
 
-# /data is the DB volume; /tmp/dvf is scratch for csv.gz downloads.
+# /data is the DB volume; /tmp/dvf and /tmp/cadastre are scratch for downloads.
 VOLUME ["/data"]
 
 # Defaults — overridable at `docker run` / compose time.
