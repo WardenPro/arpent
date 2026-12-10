@@ -36,6 +36,10 @@ from . import service
 log = logging.getLogger(__name__)
 
 RUN_TIMEOUT_S = 900
+# Kept out of a turn's tool budget for the model to write its answer: past the
+# budget the tools are refused (`loop.Turn.deadline`), past the timeout the
+# turn is cut, answer or not.
+ANSWER_MARGIN_S = 120
 STOP_POLL_S = 1.0
 MAX_PENDING_PER_USER = 5  # queued + running
 INTERRUPTED = "interrompu : le worker s'est arrêté pendant la réponse, renvoyez la question"
@@ -203,7 +207,8 @@ async def execute(assistant: service.Assistant, run_id: str,
         try:
             async with asyncio.timeout(timeout):
                 async for ev in service.answer(assistant, db, chat, run.question, run.model,
-                                               routine=routine):
+                                               routine=routine,
+                                               budget=max(timeout - ANSWER_MARGIN_S, 0)):
                     if ev.type == "error":
                         error = str(ev.data.get("message") or "échec")
                     elif ev.type == "ui_block" and ev.data.get("type") == "listings":
