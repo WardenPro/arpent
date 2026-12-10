@@ -139,7 +139,7 @@ async def test_every_source_down_still_answers(bordeaux, stubs):  # noqa: F811
     boom = RuntimeError("down")
     stubs["install"](parcel=boom, zoning=boom, rnb=boom, dpe=boom)
     out = await map_building.building(LAT, LNG)
-    assert out["errors"] == {k: "source indisponible" for k in ("parcelle", "plu", "rnb", "dpe")}
+    assert out["errors"] == dict.fromkeys(("parcelle", "plu", "rnb", "dpe"), "source indisponible")
     assert out["parcel"] is None and out["dpe"]["total"] == 0
 
 
