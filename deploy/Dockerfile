@@ -88,6 +88,11 @@ RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
       && chmod -R a+rX /home/arpent/.duckdb && chmod 755 /home/arpent; \
     fi
 ENV ARPENT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions
+# Which of the values above are the image's defaults rather than an operator's
+# choice: an env file from before the rename (LBC_*) replaces these and only
+# these (arpent/paths.py). Keep it listing every ARPENT_* this file sets;
+# tests/test_paths.py checks it.
+ENV ARPENT_IMAGE_DEFAULTS="ARPENT_CACHE_DB=${ARPENT_CACHE_DB} ARPENT_APP_DB_URL=${ARPENT_APP_DB_URL} ARPENT_DOCUMENTS_DIR=${ARPENT_DOCUMENTS_DIR} ARPENT_IMAGE_CACHE=${ARPENT_IMAGE_CACHE} ARPENT_API_HOST=${ARPENT_API_HOST} ARPENT_LOG_FORMAT=${ARPENT_LOG_FORMAT} ARPENT_DUCKDB_EXTENSION_DIR=${ARPENT_DUCKDB_EXTENSION_DIR}"
 VOLUME ["/data"]
 EXPOSE 8003 8000
 # The site's probe; compose replaces it for the MCP server and the worker.
