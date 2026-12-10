@@ -136,7 +136,7 @@ export function SpendPanel() {
             role="region"
             aria-label="Coût par agent"
             tabIndex={0}
-            className="mt-3 overflow-x-auto"
+            className="relative mt-3 overflow-x-auto"
           >
             <table className="w-full text-sm">
               <caption className="sr-only">Coût par agent, le plus cher d’abord</caption>
@@ -173,7 +173,7 @@ export function SpendPanel() {
               role="region"
               aria-label="Coût par run"
               tabIndex={0}
-              className="mt-4 overflow-x-auto"
+              className="relative mt-4 overflow-x-auto"
             >
               <Runs runs={data.runs} />
             </div>

@@ -27,7 +27,8 @@ function Card({ title, more, children }: { title: string; more?: ReactNode; chil
   )
 }
 
-const MORE = 'text-xs text-muted hover:text-fg'
+// Padded beyond its text, margins giving it back: a finger-sized target, same layout.
+const MORE = '-my-2 py-2 text-xs text-muted hover:text-fg'
 const ROW = 'flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover'
 
 /** Three rows of a card's list while it loads, drawn as the list draws them. */
@@ -245,7 +246,7 @@ function Agents() {
 export function HomePage({ me }: { me: Me }) {
   const first = me.name.split(' ')[0]
   return (
-    <div className="mx-auto max-w-4xl px-6 py-10">
+    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
       <h1 className="text-2xl font-semibold tracking-tight">Bonjour {first}</h1>
       <p className="mt-1 text-sm text-muted">
         Posez une question à l’assistant, ou reprenez là où vous en étiez.

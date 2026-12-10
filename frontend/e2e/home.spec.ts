@@ -36,7 +36,7 @@ test('admin: accounts, an invitation made and revoked, the service status', asyn
 }, info) => {
   await page.goto('/admin')
   await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible()
-  await expect(page.getByText('demo@lbc.test')).toBeVisible()
+  await expect(page.getByRole('table').getByText('demo@lbc.test')).toBeVisible()
   await expect(page.getByLabel('Désactivé : demo@lbc.test')).toBeDisabled()
   await expect(page.getByText(/Serveur MCP \(\d+ outils\)/)).toBeVisible()
   // Never wider than the screen: on a phone that zooms the page out and puts

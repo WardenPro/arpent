@@ -58,7 +58,7 @@ function ModelTest({ model }: { model: string }) {
         type="button"
         onClick={() => test.mutate(model)}
         disabled={test.isPending}
-        className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-panel-hover disabled:opacity-50"
+        className="rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover disabled:opacity-50"
       >
         {test.isPending ? 'Test…' : 'Tester la connexion'}
       </button>
