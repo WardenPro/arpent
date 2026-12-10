@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { api, unwrap } from './client'
+import { api, unwrap, type SearchFilters } from './client'
 
 /** West, south, east, north — the order of the API's `bbox` parameter. */
 export type Bbox = [number, number, number, number]
@@ -41,6 +41,39 @@ export function useMapListings(bbox: Bbox | null, kind: MapKind, enabled: boolea
     queryFn: () =>
       unwrap(api.GET('/api/v1/map/listings', { params: { query: { bbox: key, kind } } })),
     enabled: enabled && bbox !== null,
+    // The pins of the previous box stay put while the next one loads.
+    placeholderData: keepPreviousData,
+  })
+}
+
+/**
+ * The box asked for pins, a margin wider than the one shown: a small pan
+ * keeps its pins (and its cache key) instead of dropping those at the edge.
+ */
+export function padBbox([w, s, e, n]: Bbox, ratio = 0.15): Bbox {
+  const dx = (e - w) * ratio
+  const dy = (n - s) * ratio
+  return [w - dx, s - dy, e + dx, n + dy]
+}
+
+/**
+ * Every ad of the explorer's search inside the box shown, one pin each and
+ * at every zoom (the page groups the pins that overlap). Its sort and page
+ * are the list's business, not the map's.
+ */
+export function useSearchPins(filters: SearchFilters, bbox: Bbox | null) {
+  const rest: SearchFilters = { ...filters }
+  delete rest.sort
+  delete rest.page
+  delete rest.page_size
+  const kind: MapKind = rest.kind === 'for_rent' ? 'for_rent' : 'for_sale'
+  const key = bbox ? bboxParam(padBbox(bbox)) : ''
+  return useQuery({
+    queryKey: ['map', 'pins', key, { ...rest, kind }],
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/map/listings', { params: { query: { ...rest, kind, bbox: key } } })),
+    // A car has no place on the price map: the route refuses that kind.
+    enabled: bbox !== null && rest.kind !== 'car',
     // The pins of the previous box stay put while the next one loads.
     placeholderData: keepPreviousData,
   })

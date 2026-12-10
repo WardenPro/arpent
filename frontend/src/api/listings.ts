@@ -3,9 +3,10 @@ import { api, unwrap, type SearchFilters } from './client'
 
 const PAGE_SIZE = 20
 
-export function useListingsSearch(filters: SearchFilters) {
+export function useListingsSearch(filters: SearchFilters, enabled = true) {
   return useInfiniteQuery({
     queryKey: ['listings', filters],
+    enabled,
     queryFn: ({ pageParam }) =>
       unwrap(
         api.GET('/api/v1/listings', {
@@ -17,6 +18,23 @@ export function useListingsSearch(filters: SearchFilters) {
       last.page * last.page_size < last.total && last.page < 500 ? last.page + 1 : undefined,
     // Keeps the old results on screen while a new filter loads, instead of
     // flashing skeletons on every chip removal.
+    placeholderData: keepPreviousData,
+  })
+}
+
+/**
+ * One numbered page of the search: the column of the explorer's map view,
+ * where « ‹ 1 2 … 7 › » goes straight to a page instead of appending it.
+ */
+export function useListingsPage(filters: SearchFilters, page: number) {
+  return useQuery({
+    queryKey: ['listings', 'page', filters, page],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/listings', {
+          params: { query: { ...filters, page, page_size: PAGE_SIZE } },
+        }),
+      ),
     placeholderData: keepPreviousData,
   })
 }
