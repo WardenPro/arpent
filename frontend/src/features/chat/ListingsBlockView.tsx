@@ -1,5 +1,12 @@
-import { ChevronLeft, ChevronRight, PanelRight } from 'lucide-react'
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react'
+import { ChevronLeft, ChevronRight, Layers, List, PanelRight } from 'lucide-react'
+import {
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type WheelEvent,
+} from 'react'
 import { Link } from 'react-router'
 import { useListingCards, type ListingsBlock } from '../../api/chats'
 import type { ListingCard } from '../../api/client'
@@ -25,8 +32,10 @@ const WHEEL_PAUSE_MS = 450
  * model orders them, `ui_tools.PRESENT_LISTINGS`), the next ones peeking
  * behind it. Arrows, ← →, a swipe or a horizontal scroll bring the next one
  * forward; the ones already seen slide out to the left and come back with ←.
- * Then the two ways out: the full search in the explorer, or the selection
- * on the right.
+ * « Tout afficher » lays the deck out as a plain list, every ad readable and
+ * reachable at once (keyboard and screen readers included), « Empiler »
+ * stacks it back where it was. Then the two ways out: the full search in the
+ * explorer, or the selection on the right.
  */
 export function ListingsBlockView({
   block,
@@ -38,11 +47,15 @@ export function ListingsBlockView({
   const query = useListingCards(block.listing_ids)
   const cards = query.data ?? []
   const [index, setIndex] = useState(0)
+  const [spread, setSpread] = useState(false)
+  const deck = cards.length > 1 && !spread
   const at = Math.min(index, Math.max(cards.length - 1, 0))
   const total = Math.max(block.total ?? 0, block.listing_ids.length)
   // Room below the top card for the lowest card still behind it, none after the last.
   const below = PEEK[Math.min(cards.length - 1 - at, BEHIND)] ?? 0
   const go = (step: number) => setIndex(Math.max(0, Math.min(cards.length - 1, at + step)))
+
+  const listId = useId()
 
   const wheelAt = useRef(0)
   const onWheel = (e: WheelEvent) => {
@@ -76,11 +89,11 @@ export function ListingsBlockView({
           <p className="text-xs text-muted">
             {block.subtitle || 'La plus proche de votre demande en premier'}
           </p>
-          {cards.length > 1 && at === 0 && (
+          {deck && at === 0 && (
             <p className="mt-1 text-xs font-medium text-accent">Le meilleur choix</p>
           )}
         </div>
-        {cards.length > 1 && (
+        {deck && (
           <p aria-live="polite" className="shrink-0 text-xs text-muted tabular-nums">
             <span className="sr-only">{`Annonce ${at + 1} sur ${cards.length}`}</span>
             <span aria-hidden>{`${at + 1} / ${cards.length}`}</span>
@@ -92,8 +105,21 @@ export function ListingsBlockView({
         <div className="mt-3">
           <ListingCardSkeleton />
         </div>
+      ) : spread ? (
+        <ol
+          id={listId}
+          aria-label="Annonces choisies, la meilleure en premier"
+          className="mt-3 grid gap-3"
+        >
+          {cards.map((card) => (
+            <li key={card.id}>
+              <ListingCardView card={card} />
+            </li>
+          ))}
+        </ol>
       ) : (
         <div
+          id={listId}
           role="group"
           aria-roledescription="carrousel"
           aria-label="Annonces choisies, la meilleure en premier"
@@ -112,8 +138,8 @@ export function ListingsBlockView({
         </div>
       )}
 
-      <div className="mt-1 flex flex-wrap items-center gap-2">
-        {cards.length > 1 && (
+      <div className={`${spread ? 'mt-3' : 'mt-1'} flex flex-wrap items-center gap-2`}>
+        {deck && (
           <div className="mr-auto flex gap-1">
             <button
               type="button"
@@ -134,6 +160,25 @@ export function ListingsBlockView({
               <ChevronRight size={16} aria-hidden />
             </button>
           </div>
+        )}
+        {cards.length > 1 && (
+          <button
+            type="button"
+            onClick={() => setSpread(!spread)}
+            aria-expanded={spread}
+            aria-controls={listId}
+            className={`inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover ${spread ? 'mr-auto' : ''}`}
+          >
+            {spread ? (
+              <>
+                <Layers size={14} aria-hidden /> Empiler
+              </>
+            ) : (
+              <>
+                <List size={14} aria-hidden /> Tout afficher
+              </>
+            )}
+          </button>
         )}
         <Link
           to={explorerLink(block)}
