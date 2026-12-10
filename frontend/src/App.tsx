@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { useMe } from './api/account'
 import type { Me } from './api/client'
+import { useKeepPushKey } from './api/push'
 import { InstallBanner } from './components/InstallBanner'
 import { Skeleton, SkeletonGroup } from './components/Skeleton'
 import { Sidebar } from './components/Sidebar'
@@ -84,6 +85,7 @@ function ShellSkeleton() {
 }
 
 function Shell({ me }: { me: Me }) {
+  useKeepPushKey()
   // On a phone the rail would take two thirds of the screen: start folded.
   const [collapsed, setCollapsed] = useState(() => narrowScreen())
   // There the open rail covers the page: following one of its links folds it.

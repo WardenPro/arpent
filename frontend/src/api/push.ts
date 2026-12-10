@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { api, done, unwrap } from './client'
 
@@ -43,6 +43,78 @@ async function existing(): Promise<PushSubscription | null> {
   return reg ? reg.pushManager.getSubscription() : null
 }
 
+/**
+ * Whether `sub` was made with this VAPID key. After the server's key changes,
+ * the push service refuses what the worker signs for an old subscription, so
+ * it must be made again. A browser that does not say is taken at its word.
+ */
+export function sameKey(sub: PushSubscription, publicKey: string): boolean {
+  const had = (sub.options as PushSubscriptionOptions | undefined)?.applicationServerKey
+  if (!had) return true
+  const a = new Uint8Array(had)
+  const b = keyBytes(publicKey)
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
+/** This device's subscription for `publicKey`: its own when made with that
+ *  key, else a new one, the old one dropped here and on the server. */
+async function subscription(
+  reg: ServiceWorkerRegistration,
+  publicKey: string,
+): Promise<PushSubscription> {
+  const current = await reg.pushManager.getSubscription()
+  if (current && sameKey(current, publicKey)) return current
+  if (current) {
+    await done(
+      api.POST('/api/v1/push/unsubscribe', { body: { endpoint: current.endpoint } }),
+    ).catch(() => undefined) // already gone on the server: nothing to undo
+    await current.unsubscribe()
+  }
+  return reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: keyBytes(publicKey),
+  })
+}
+
+async function save(sub: PushSubscription): Promise<void> {
+  const { endpoint, keys } = sub.toJSON()
+  await done(
+    api.POST('/api/v1/push/subscriptions', {
+      body: {
+        endpoint: endpoint ?? '',
+        keys: { p256dh: keys?.p256dh ?? '', auth: keys?.auth ?? '' },
+      },
+    }),
+  )
+}
+
+/**
+ * A device that turned notifications on keeps getting them after the server's
+ * key changed, without a visit to the notifications page. Mounted once for a
+ * signed-in person; on a device with no subscription it sends no request.
+ */
+export function useKeepPushKey(): void {
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!supported() || Notification.permission !== 'granted') return
+    let live = true
+    void (async () => {
+      const reg = await navigator.serviceWorker.getRegistration(SW)
+      const current = reg ? await reg.pushManager.getSubscription() : null
+      if (!reg || !current || !live) return
+      const { public_key } = await client.fetchQuery({
+        queryKey: ['push'],
+        queryFn: () => unwrap(api.GET('/api/v1/push')),
+      })
+      if (!public_key || sameKey(current, public_key) || !live) return
+      await save(await subscription(reg, public_key))
+    })().catch(() => undefined) // the notifications page says what went wrong
+    return () => {
+      live = false
+    }
+  }, [client])
+}
+
 export function useDevicePush() {
   const key = useQuery({
     queryKey: ['push'],
@@ -84,21 +156,7 @@ export function useDevicePush() {
       }
       const reg = await navigator.serviceWorker.register(SW)
       await navigator.serviceWorker.ready
-      const sub =
-        (await reg.pushManager.getSubscription()) ??
-        (await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: keyBytes(publicKey),
-        }))
-      const { endpoint, keys } = sub.toJSON()
-      await done(
-        api.POST('/api/v1/push/subscriptions', {
-          body: {
-            endpoint: endpoint ?? '',
-            keys: { p256dh: keys?.p256dh ?? '', auth: keys?.auth ?? '' },
-          },
-        }),
-      )
+      await save(await subscription(reg, publicKey))
       setSubscribed(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Activation impossible.')
