@@ -4,6 +4,7 @@ import {
   describe,
   formatCount,
   formatDate,
+  formatDistance,
   formatFullDate,
   formatMessageTime,
   formatPpsqm,
@@ -76,5 +77,14 @@ group('formatMessageTime', () => {
 
   it('spells the full date for a tooltip', () => {
     expect(formatFullDate(at(2026, 12, 9, 23, 14))).toBe('mercredi 9 décembre 2026 à 23:14:00')
+  })
+})
+
+group('formatDistance', () => {
+  it('says metres under a kilometre, kilometres with one decimal above', () => {
+    expect(nbsp(formatDistance(152))).toBe('152 m')
+    expect(nbsp(formatDistance(999))).toBe('999 m')
+    expect(nbsp(formatDistance(1000))).toBe('1 km')
+    expect(nbsp(formatDistance(2440))).toBe('2,4 km')
   })
 })

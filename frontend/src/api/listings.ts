@@ -29,6 +29,24 @@ export function useListing(id: string) {
   })
 }
 
+/**
+ * Around the ad: Géorisques, transport, schools, health and shops. Its own
+ * query, so a slow Overpass holds this block and nothing else; the answer
+ * moves over months, hence the long stale time.
+ */
+export function useEnvirons(id: string) {
+  return useQuery({
+    queryKey: ['listing', id, 'environs'],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/listings/{listing_id}/environs', {
+          params: { path: { listing_id: id } },
+        }),
+      ),
+    staleTime: 60 * 60_000,
+  })
+}
+
 export function parseQuery(text: string) {
   return unwrap(api.GET('/api/v1/listings/parse', { params: { query: { text } } }))
 }
