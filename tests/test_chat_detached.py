@@ -219,3 +219,62 @@ def test_a_queued_run_stopped_is_never_claimed():
     assert c.post(f"/api/v1/chats/{queued['chat_id']}/stop").status_code == 204
     with db.session() as s:
         assert runs.claim(s) is None
+
+
+class CallsASlowTool:
+    """Says what it is about to do, then calls a tool that never answers."""
+
+    async def stream(self, messages, tools, max_tokens=4096):
+        yield TextDelta("Je cherche les annonces.")
+        yield ToolCall("t1", "search_cache", {"city": "Nancy"})
+        yield Done("tool_use")
+
+
+class Stuck:
+    policy = None
+
+    async def tools(self):
+        return []
+
+    async def call(self, name, args):
+        await asyncio.sleep(30)
+        return "{}", False
+
+
+def test_the_words_before_a_long_tool_call_are_stored_at_once():
+    """A process killed during a long tool call (an API redeployed) never stores
+    what comes after: the words said before the call are kept all the same,
+    and the next turn reads a history the provider accepts."""
+    import contextlib
+
+    @contextlib.asynccontextmanager
+    async def stuck_tools(policy):
+        box = Stuck()
+        box.policy = policy
+        yield box
+
+    app = main.create_app()
+    app.state.assistant = service.Assistant(
+        config=config.parse(PROVIDERS), provider_for=lambda spec, model: CallsASlowTool(),
+        tools=stuck_tools, exists=lambda ids: set())
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+
+    async def until_the_tool_starts():
+        pool = turns.Turns()
+        _, reading = _start(app, chat_id, pool, "Annonces à Nancy ?")
+        async for ev in reading:
+            if ev.type == "tool_start":
+                break
+        stored = c.get(f"/api/v1/chats/{chat_id}").json()["messages"]
+        for task in pool.tasks:
+            task.cancel()
+        await asyncio.gather(*pool.tasks, return_exceptions=True)
+        return stored
+
+    stored = asyncio.run(until_the_tool_starts())
+    assert [(m["role"], m["content"]) for m in stored] == [
+        ("user", "Annonces à Nancy ?"), ("assistant", "Je cherche les annonces.")]
+    with db.session() as s:
+        history = service.history(s, s.get(Chat, chat_id))
+    assert [m.role for m in history[1:]] == ["user", "assistant", "tool", "assistant"]

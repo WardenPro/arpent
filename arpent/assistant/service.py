@@ -355,7 +355,9 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                     draft += str(ev.data.get("text") or "")
                 elif ev.type in ("tool_start", "done", "error"):
                     draft = ""  # the reply ended: it is in `msgs` (or failed)
-                if ev.type in ("tool_end", "done", "error"):
+                # Stored as soon as each reply is whole: the words said before
+                # a long tool call survive a process killed during it.
+                if ev.type in ("tool_start", "tool_end", "done", "error"):
                     rec.save_new(msgs[saved:])
                     saved = len(msgs)
                 yield ev

@@ -63,3 +63,14 @@ def test_a_raw_upstream_error_that_is_not_json_is_kept_as_it_is():
     assert error_text(400, body.encode()).endswith("Provider returned error (upstream timeout)")
     plain = json.dumps({"error": {"message": "invalid model"}})
     assert error_text(400, plain.encode()) == "le fournisseur a répondu 400 : invalid model"
+
+
+def test_the_provider_s_whole_answer_goes_to_the_log(caplog):
+    """The page shows a cut-down message; the log keeps all of it for the admin."""
+    long = "x" * 900
+    body = json.dumps({"error": {"message": "Provider returned error",
+                                 "metadata": {"raw": long, "provider_name": "Anthropic"}}})
+    with caplog.at_level("WARNING", logger="arpent.assistant.providers.base"):
+        shown = error_text(400, body.encode())
+    assert long not in shown
+    assert long in caplog.text and "400" in caplog.text

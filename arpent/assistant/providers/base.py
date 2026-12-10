@@ -7,11 +7,14 @@ the adapter is what lets one loop drive Ollama, Anthropic and OpenAI alike.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional, Protocol, Union
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 Role = Literal["system", "user", "assistant", "tool"]
 
@@ -104,7 +107,11 @@ async def sse_data(lines: AsyncIterator[str]) -> AsyncIterator[str]:
 
 
 def error_text(status: int, body: bytes) -> str:
-    """A short, key-free description of an HTTP error from a provider."""
+    """A short, key-free description of an HTTP error from a provider. The
+    whole answer goes to the log: what the page shows is cut short, and a 400
+    is only understood from what the upstream said in full."""
+    log.warning("le fournisseur a répondu %s : %s", status,
+                body[:4000].decode("utf-8", "replace"))
     try:
         data = json.loads(body)
         detail = data.get("error", data)

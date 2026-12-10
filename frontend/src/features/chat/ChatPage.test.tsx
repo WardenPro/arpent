@@ -430,6 +430,54 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('401')
   })
 
+  it('a dropped connection hands over to the answer the server goes on writing', async () => {
+    const question = {
+      id: 1,
+      role: 'user',
+      content: 'Annonces à Nancy ?',
+      tools: [],
+      blocks: [],
+      documents: [],
+      stopped: false,
+      created_at: 1,
+    }
+    const piece = (id: number, content: string) => ({ ...question, id, role: 'assistant', content })
+    let stored: unknown = { chat: CHAT, messages: [] }
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: stored }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
+        // The server goes on with the answer once the connection drops.
+        stored = {
+          chat: { ...CHAT, pending: true },
+          pending: { status: 'running', created_at: 1, started_at: 1 },
+          messages: [question, piece(2, 'Je cherche.')],
+        }
+        return { sse: [['token', { text: 'Je cherche.' }]], cut: true }
+      },
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Annonces à Nancy ?{Enter}')
+    // No frozen copy with « network error » above the stored one being written.
+    expect(await screen.findByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Je cherche.')).toHaveLength(1)
+  })
+
+  it('a dropped connection with nothing stored stays visible', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+        sse: [['token', { text: 'Je ' }]],
+        cut: true,
+      }),
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('network error')
+  })
+
   it('draws the conversation as placeholders while it loads, then shows it', async () => {
     const hold = holdReplies()
     stubApi({
