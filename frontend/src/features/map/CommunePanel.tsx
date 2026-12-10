@@ -12,12 +12,10 @@ type Props = {
   kind: MapKind
   filters: Record<string, string>
   onClose: () => void
-  /** Adds the commune to « Zones comparables »; no button without it. */
-  onCompare?: () => void
 }
 
 /** A clicked commune: its market and a way into its ads. */
-export function CommunePanel({ commune, kind, filters, onClose, onCompare }: Props) {
+export function CommunePanel({ commune, kind, filters, onClose }: Props) {
   const name = commune.commune ?? commune.code_commune
   return (
     <aside
@@ -43,23 +41,12 @@ export function CommunePanel({ commune, kind, filters, onClose, onCompare }: Pro
         <dt className="text-muted">{kind === 'for_rent' ? 'Locations' : 'Ventes'} en ligne</dt>
         <dd>{count.format(commune.ads)}</dd>
       </dl>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Link
-          to={explorerHref(commune, kind, filters)}
-          className="inline-block rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
-        >
-          Voir les {count.format(commune.ads)} annonces
-        </Link>
-        {onCompare && (
-          <button
-            type="button"
-            onClick={onCompare}
-            className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
-          >
-            Comparer
-          </button>
-        )}
-      </div>
+      <Link
+        to={explorerHref(commune, kind, filters)}
+        className="mt-4 inline-block rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
+      >
+        Voir les {count.format(commune.ads)} annonces
+      </Link>
     </aside>
   )
 }

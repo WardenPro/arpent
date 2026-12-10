@@ -1,8 +1,7 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { CommunesMap, MapListings } from '../../api/client'
-import { COMPARE, SHEET } from '../../test/mapFixtures'
 import { renderPage, sent, stubApi } from '../../test/utils'
 import { MapPage } from './MapPage'
 
@@ -231,60 +230,5 @@ describe('MapPage', () => {
     } finally {
       vi.restoreAllMocks()
     }
-  })
-
-  it('« Comparer » fills the comparison, a right click opens the building sheet', async () => {
-    const spy = stubApi({
-      'GET /api/v1/map/communes': () => ({ body: MAP }),
-      'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }),
-      'GET /api/v1/map/building': () => ({ body: SHEET }),
-    })
-    renderPage(<MapPage />)
-    const moveButton = await screen.findByRole('button', { name: 'bouger' })
-    // Before the map has a box, a right click has nothing to point at.
-    const map = moveButton.closest('.h-full') as HTMLElement
-    map.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 200 }) as DOMRect
-    fireEvent.contextMenu(map, { clientX: 100, clientY: 100 })
-    expect(screen.queryByRole('complementary', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
-
-    await userEvent.click(moveButton)
-    await userEvent.click(screen.getByRole('button', { name: 'choisir Nancy' }))
-    const commune = screen.getByRole('complementary', { name: 'Commune : Nancy' })
-    await userEvent.click(within(commune).getByRole('button', { name: 'Comparer' }))
-    await userEvent.click(within(commune).getByRole('button', { name: 'Comparer' }))
-    expect(screen.getByRole('region', { name: 'Zones comparables' })).toBeInTheDocument()
-    await vi.waitFor(() =>
-      expect(sent(spy)).toContain('GET /api/v1/map/zones/compare?codes=54395&kind=all'),
-    )
-
-    fireEvent.contextMenu(map, { clientX: 100, clientY: 100 })
-    const sheet = await screen.findByRole('complementary', { name: 'Fiche bâtiment' })
-    const asked = sent(spy).find((r) => r.startsWith('GET /api/v1/map/building'))!
-    expect(asked).toMatch(/lat=48\.70\d*&lng=6\.2$/)
-    // Pinned, the sheet stays put, even when it sends its section to the comparison.
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Épingler la fiche' }))
-    fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
-    const buildings = () => sent(spy).filter((r) => r.startsWith('GET /api/v1/map/building'))
-    expect(buildings()).toHaveLength(1)
-    await userEvent.click(await within(sheet).findByRole('button', { name: 'Comparer la section' }))
-    await vi.waitFor(() =>
-      expect(sent(spy)).toContain(
-        'GET /api/v1/map/zones/compare?codes=54395%2C33063000HT&kind=all',
-      ),
-    )
-    expect(sheet).toBeInTheDocument()
-
-    // Unpinned, the next right click replaces it, and comparing its section closes it.
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Détacher la fiche' }))
-    fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
-    await vi.waitFor(() => expect(buildings()).toHaveLength(2))
-    await userEvent.click(await within(sheet).findByRole('button', { name: 'Comparer la section' }))
-    expect(screen.queryByRole('complementary', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
-
-    fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
-    await userEvent.click(await screen.findByRole('button', { name: 'Fermer la fiche' }))
-    expect(screen.queryByRole('complementary', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Fermer la comparaison' }))
-    expect(screen.queryByRole('region', { name: 'Zones comparables' })).not.toBeInTheDocument()
   })
 })
