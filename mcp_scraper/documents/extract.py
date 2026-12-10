@@ -16,6 +16,7 @@ from typing import Any
 
 MAX_PAGES = 500
 MAX_TEXT = 400_000  # characters kept; past that the document is « tronqué »
+PAGE_BREAK = "\n\f\n"
 MEMORY_BYTES = 768 * 1024 * 1024
 CPU_SECONDS = 20
 
@@ -50,7 +51,10 @@ def extract(data: bytes) -> dict[str, Any]:
         text = _clean(page.extract_text() or "").strip()
         parts.append(text)
         size += len(text) + 2
-    text = "\n\n".join(p for p in parts if p)
+    # One line holding a form feed between two pages, empty pages kept: the
+    # assistant's grep counts them to say « page 3 » (`assistant.attachments`).
+    # A scan without any text stays empty, so it is still told apart.
+    text = PAGE_BREAK.join(parts) if any(parts) else ""
     truncated = len(parts) < pages or len(text) > MAX_TEXT
     return {"pages": pages, "text": text[:MAX_TEXT], "truncated": truncated}
 

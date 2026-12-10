@@ -22,7 +22,8 @@ from .pdfs import flate_bomb, make_pdf
 
 def test_text_comes_out_page_by_page():
     got = store.extract(make_pdf(["Page un", "Page (deux)"], compress=True))
-    assert got == store.Extracted(pages=2, text="Page un\n\nPage (deux)")
+    # A line with a form feed between pages: the assistant's grep counts them.
+    assert got == store.Extracted(pages=2, text="Page un\n\f\nPage (deux)")
 
 
 def test_a_decompression_bomb_is_contained():
@@ -108,6 +109,9 @@ def test_the_child_in_process(monkeypatch, capsys):
     from mcp_scraper.documents import extract
 
     assert extract.extract(make_pdf(["a\x00b"]))["text"] == "ab"
+    # An empty page keeps its place in the numbering; a scan with no text stays empty.
+    assert extract.extract(make_pdf(["un", "", "trois"]))["text"] == "un\n\f\n\n\f\ntrois"
+    assert extract.extract(make_pdf(["", ""]))["text"] == ""
     many = make_pdf(["page"] * 3)
     monkeypatch.setattr(extract, "MAX_PAGES", 2)
     assert extract.extract(many)["truncated"] is True

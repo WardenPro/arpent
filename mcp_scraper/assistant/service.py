@@ -259,7 +259,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     rec.save_user(text, list(documents))
     docs = joined_documents(db, chat)
     remembered = memory.load(db, chat.user_id)
-    # What read_document and search_documents may reach: this conversation's
+    # What read_document and grep_documents may reach: this conversation's
     # documents and the person's memory, nothing else of theirs.
     library = {**docs, **{d.id: d for d in remembered}}
     # Paid live search for admins only (lot 14), when BrightData is set up;
