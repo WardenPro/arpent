@@ -2,7 +2,13 @@ import { ArrowDown, SquarePen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAgent } from '../../api/agents'
-import { useChat, useCreateChat, useModels, type ListingsBlock } from '../../api/chats'
+import {
+  useChat,
+  useCreateChat,
+  useModels,
+  useStopAnswer,
+  type ListingsBlock,
+} from '../../api/chats'
 import type { Agent, DocumentRef } from '../../api/client'
 import { useDocuments } from '../../api/documents'
 import { Skeleton } from '../../components/Skeleton'
@@ -58,6 +64,7 @@ export function ChatPage() {
   const councilChosen = pick.council ?? storedCouncil
   const { live, send, busy } = useChatStream(id)
   const create = useCreateChat()
+  const stop = useStopAnswer(id)
   const [right, setRight] = useState<ListingsBlock | null>(null)
   // `/chat?agent=…` starts a conversation with that agent; an existing chat
   // keeps the agent it was started with.
@@ -143,8 +150,11 @@ export function ChatPage() {
         attached={attached}
         onAttached={setPicked}
         // One answer at a time: the composer waits, also for one written
-        // while the page was closed.
+        // while the page was closed — and offers to stop it.
         busy={busy || create.isPending || !!chat.data?.pending}
+        onStop={id && (busy || chat.data?.pending) ? () => stop.mutate() : undefined}
+        // A new conversation's draft is per agent: « /chat?agent=… » keeps its own.
+        draftKey={id ?? `new:${agentId ?? ''}`}
         models={models}
         model={chosen}
         onModel={(value) => update({ model: value })}

@@ -18,6 +18,7 @@ const STATUS: Record<string, string> = {
   running: 'en cours',
   done: 'terminé',
   error: 'échec',
+  stopped: 'arrêté',
 }
 const HEAD = 'py-1 pr-3 text-left text-xs font-medium text-muted'
 

@@ -32,7 +32,9 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   `ARPENT_IMAGE_HOSTS`) ;
 - **l'assistant** sur `/chat` (`/api/v1/chats`, réponses en flux SSE) :
   appels d'outils dépliables, carte « Annonces à … » et vue scindée
-  « Ouvrir à droite ». Un modèle au
+  « Comparer ». Une réponse en cours s'arrête au bouton ■ (`POST
+  /chats/{id}/stop`, ce qui était écrit reste), et le message en cours de
+  saisie est gardé par conversation quand on change de page. Un modèle au
   choix — auto-hébergé (Ollama, vLLM, LM Studio…) ou par clé API (Anthropic,
   OpenAI, OpenRouter…) — qui interroge ce MCP. Les fournisseurs se déclarent
   dans `providers.yaml`, à la façon d'opencode (voir
