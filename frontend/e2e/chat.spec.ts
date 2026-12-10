@@ -42,7 +42,7 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await expect(stored.getByRole('listitem').getByRole('article')).toHaveCount(3)
   await expect(stored.getByRole('button', { name: 'Empiler' })).toBeVisible()
 
-  await page.getByRole('button', { name: /Ouvrir à droite/ }).click()
+  await page.getByRole('button', { name: 'Comparer' }).click()
   const right = page.getByRole('complementary', { name: 'Annonces choisies' })
   await expect(right.getByText(/3 annonces choisies par l’assistant/)).toBeVisible()
   await expect(right.getByRole('article')).toHaveCount(3)

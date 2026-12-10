@@ -28,7 +28,7 @@ test('README screenshots', async ({ page, browser }) => {
     .fill('Trouve-moi des appartements avec vue mer à La Ciotat')
   await page.getByRole('button', { name: 'Envoyer' }).click()
   await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
-  await page.getByRole('button', { name: /Ouvrir à droite/ }).click()
+  await page.getByRole('button', { name: 'Comparer' }).click()
   const right = page.getByRole('complementary', { name: 'Annonces choisies' })
   await expect(right.getByRole('article')).toHaveCount(3)
   const chatUrl = page.url()
