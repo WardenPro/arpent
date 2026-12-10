@@ -191,7 +191,7 @@ export function ListingsBlockView({
           onClick={() => onOpenRight(block)}
           className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
         >
-          <PanelRight size={14} aria-hidden /> Ouvrir à droite
+          <PanelRight size={14} aria-hidden /> Comparer
         </button>
       </div>
     </section>

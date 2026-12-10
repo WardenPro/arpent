@@ -110,8 +110,8 @@ describe('ChatPage', () => {
       '/annonces?city=Nancy&property_type=apartment',
     )
     expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=a1&ids=a2')
-    // Ouvrir à droite: the selection beside the chat, closable.
-    await userEvent.click(within(card).getByRole('button', { name: /Ouvrir à droite/ }))
+    // Comparer: the selection beside the chat, closable.
+    await userEvent.click(within(card).getByRole('button', { name: /Comparer/ }))
     const right = screen.getByRole('complementary', { name: 'Annonces choisies' })
     expect(within(right).getByText(/2 annonces choisies/)).toBeInTheDocument()
     const divider = screen.getByRole('separator', { name: 'Redimensionner' })
@@ -387,14 +387,123 @@ describe('ChatPage', () => {
       })
       page()
       expect(await screen.findByText(/L’agent réfléchit depuis 1 min 1\d s/)).toBeInTheDocument()
-      // The next question can be typed, not sent: one answer at a time.
+      // The next question can be typed, not sent: one answer at a time, which can be stopped.
       await userEvent.type(screen.getByLabelText('Votre message'), 'Et Metz ?')
-      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Arrêter la réponse' })).toBeInTheDocument()
       done = true
       await vi.advanceTimersByTimeAsync(3_100)
       expect(await screen.findByText('Voici.')).toBeInTheDocument()
       expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('stopping the agent', () => {
+  const question = {
+    id: 1,
+    role: 'user',
+    content: 'Dossier complet ?',
+    tools: [],
+    blocks: [],
+    documents: [],
+    stopped: false,
+    created_at: 1,
+  }
+  const cut = { ...question, id: 2, role: 'assistant', content: 'Je regarde', stopped: true }
+
+  it('stops the answer being streamed and keeps what it said', async () => {
+    const hold = holdReplies()
+    let stored: unknown[] = []
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async () => {
+        await hold.reply(null)()
+        stored = [question, cut]
+        return {
+          sse: [
+            ['token', { text: 'Je regarde' }],
+            ['stopped', {}],
+          ],
+        }
+      },
+      [`POST /api/v1/chats/${CHAT.id}/stop`]: () => {
+        hold.release()
+        return { status: 204 }
+      },
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Dossier complet ?{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter la réponse' }))
+    expect(await screen.findByText('Réponse interrompue.')).toBeInTheDocument()
+    expect(screen.getByText('Je regarde')).toBeInTheDocument()
+    expect(sent(spy)).toContain(`POST /api/v1/chats/${CHAT.id}/stop`)
+    // Free again: the next question can be sent.
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Et Metz ?')
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+  })
+
+  it('stops an answer being written while the page was closed', async () => {
+    let stopped = false
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: stopped
+          ? { chat: CHAT, pending: null, messages: [question, cut] }
+          : {
+              chat: { ...CHAT, pending: true },
+              pending: { status: 'running', created_at: 1, started_at: 1 },
+              messages: [question],
+            },
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/stop`]: () => {
+        stopped = true
+        return { status: 204 }
+      },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter la réponse' }))
+    expect(await screen.findByText('Réponse interrompue.')).toBeInTheDocument()
+    expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
+  })
+})
+
+describe('the draft', () => {
+  it('is kept when the page is left and found again on coming back', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+    })
+    const first = page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Maison à Metz, 3 ch')
+    first.unmount()
+    page()
+    expect(await screen.findByLabelText('Votre message')).toHaveValue('Maison à Metz, 3 ch')
+  })
+
+  it('belongs to its conversation and is cleared once sent', async () => {
+    const other = 'd'.repeat(32)
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`GET /api/v1/chats/${other}`]: () => ({
+        body: { chat: { ...CHAT, id: other }, messages: [] },
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({ sse: [['done', { text: 'Oui.' }]] }),
+    })
+    const first = page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Brouillon')
+    first.unmount()
+    const second = page(`/chat/${other}`)
+    expect(await screen.findByLabelText('Votre message')).toHaveValue('')
+    second.unmount()
+    page()
+    const box = await screen.findByLabelText('Votre message')
+    expect(box).toHaveValue('Brouillon')
+    await userEvent.type(box, '{Enter}')
+    await waitFor(() => expect(box).toHaveValue(''))
+    expect(sessionStorage.getItem(`arpent.draft.${CHAT.id}`)).toBeNull()
   })
 })
 

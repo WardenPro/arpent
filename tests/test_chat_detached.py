@@ -11,8 +11,8 @@ from sqlalchemy import update
 from arpent.api import main
 from arpent.appdb import db
 from arpent.appdb.models import AgentRun, Chat
-from arpent.assistant import config, service, turns
-from arpent.assistant.providers.base import Done, TextDelta, Usage
+from arpent.assistant import config, runs, service, turns
+from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
 from .test_api_chats import PROVIDERS, login, memory_tools
 
@@ -109,3 +109,113 @@ def test_a_turn_past_its_timeout_ends_in_error_and_frees_the_chat():
         _wait(c, chat["id"])
         runs = c.get("/api/v1/runs").json()
         assert runs[0]["status"] == "error" and "délai" in runs[0]["error"]
+
+
+def _start(app, chat_id: str, pool: turns.Turns, text: str = "Dossier complet ?"):
+    with db.session() as s:
+        run = turns.begin(s, s.get(Chat, chat_id), text, None)
+    follower = pool.start(app.state.assistant, run.id, run.user_id, chat_id, text, None, [])
+    return run.id, follower.events()
+
+
+def test_stopping_mid_answer_keeps_what_was_written():
+    app = app_with(delay=30)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+
+    async def stop_after_the_first_word():
+        pool = turns.Turns()
+        _, reading = _start(app, chat_id, pool)
+        assert (await reading.__anext__()).data["text"] == "Je regarde"
+        with db.session() as s:
+            assert turns.stop(s, pool, chat_id) is True
+            assert turns.stop(s, pool, chat_id) is False  # already stopped
+        assert [ev.type async for ev in reading] == ["stopped"]
+        await asyncio.wait_for(asyncio.gather(*pool.tasks), 2)
+
+    asyncio.run(stop_after_the_first_word())
+    done = c.get(f"/api/v1/chats/{chat_id}").json()
+    assert done["pending"] is None
+    last = done["messages"][-1]
+    assert last["role"] == "assistant" and last["content"] == "Je regarde" and last["stopped"]
+    assert c.get("/api/v1/runs").json()[0]["status"] == "stopped"
+    # The next turn reads a history the provider accepts, told the answer was cut.
+    with db.session() as s:
+        history = service.history(s, s.get(Chat, chat_id))
+    assert history[-1].role == "assistant" and history[-1].content.endswith(service.STOPPED_NOTE)
+
+
+def test_a_stop_asked_of_another_process_is_seen_by_the_turn():
+    """The run is marked stopped in the database only (another API process, or the
+    page asking while a worker answers): the turn's watcher cancels it."""
+    app = app_with(delay=30)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+
+    async def stop_from_elsewhere():
+        pool = turns.Turns(poll=0.02)
+        run_id, reading = _start(app, chat_id, pool)
+        await reading.__anext__()
+        with db.session() as s:
+            assert runs.stop(s, run_id)
+        assert [ev.type async for ev in reading] == ["stopped"]
+
+    asyncio.run(asyncio.wait_for(stop_from_elsewhere(), 3))
+    assert c.get(f"/api/v1/chats/{chat_id}").json()["messages"][-1]["stopped"] is True
+
+
+def test_the_stop_endpoint():
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    nothing = c.post(f"/api/v1/chats/{chat_id}/stop")
+    assert nothing.status_code == 409 and "aucune" in nothing.json()["detail"]
+    with db.session() as s:
+        turns.begin(s, s.get(Chat, chat_id), "Dossier ?", None)
+    other = login(app, "b@x.fr")
+    assert other.post(f"/api/v1/chats/{chat_id}/stop").status_code == 404  # not theirs
+    assert c.post(f"/api/v1/chats/{chat_id}/stop").status_code == 204
+    back = c.get(f"/api/v1/chats/{chat_id}").json()
+    assert back["pending"] is None and back["chat"]["pending"] is False
+    # The conversation is free again.
+    assert c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": "Et Metz ?"}).status_code == 200
+
+
+def test_a_tool_call_cut_short_is_answered_in_the_history():
+    asked = [Message("assistant", "Je cherche.", [ToolCall("t1", "search_cache", {}),
+                                                  ToolCall("t2", "dvf", {})]),
+             Message("tool", "{}", tool_call_id="t1")]
+    closed = service.interrupted([Message("user", "Nancy ?"), *asked], 1, "")
+    assert [(m.role, m.tool_call_id) for m in closed[3:]] == [("tool", "t2"), ("assistant", None)]
+    assert closed[3].content == service.STOPPED_TOOL and closed[-1].content == ""
+
+
+def test_a_background_run_can_be_stopped(monkeypatch):
+    monkeypatch.setattr(runs, "STOP_POLL_S", 0.02)
+    app = app_with(delay=30)
+    c = login(app, "a@x.fr")
+    agent = c.get("/api/v1/agents").json()[0]["id"]
+    queued = c.post(f"/api/v1/agents/{agent}/runs", json={"question": "Dossier ?"}).json()
+
+    async def answer_then_stop():
+        with db.session() as s:
+            run_id = runs.claim(s)
+        task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
+        await asyncio.sleep(0.1)
+        assert c.post(f"/api/v1/chats/{queued['chat_id']}/stop").status_code == 204
+        return await asyncio.wait_for(task, 2)
+
+    assert asyncio.run(answer_then_stop()) == "stopped"
+    assert c.get(f"/api/v1/runs/{queued['id']}").json()["status"] == "stopped"
+    msgs = c.get(f"/api/v1/chats/{queued['chat_id']}").json()["messages"]
+    assert msgs[-1]["content"] == "Je regarde" and msgs[-1]["stopped"]
+
+
+def test_a_queued_run_stopped_is_never_claimed():
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    agent = c.get("/api/v1/agents").json()[0]["id"]
+    queued = c.post(f"/api/v1/agents/{agent}/runs", json={"question": "Dossier ?"}).json()
+    assert c.post(f"/api/v1/chats/{queued['chat_id']}/stop").status_code == 204
+    with db.session() as s:
+        assert runs.claim(s) is None

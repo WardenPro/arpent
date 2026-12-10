@@ -6,6 +6,7 @@ swap the provider and the tool box without patching modules.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -71,6 +72,9 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
         refs = json.loads(row.meta).get("documents", [])
         content = attachments.with_documents(
             content, [attachments.frame((docs or {}).get(r["id"]), r, brief) for r in refs])
+    if row.role == "assistant" and row.meta and json.loads(row.meta).get("stopped"):
+        # Never empty (providers refuse it), and the model knows it was cut short.
+        content = f"{content}\n\n{STOPPED_NOTE}" if content else STOPPED_NOTE
     return Message(row.role, content, calls, row.tool_call_id)  # type: ignore[arg-type]
 
 
@@ -327,20 +331,48 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
         prompt[0] = Message("system", prompt[0].content + routine_rule(
             routine, live, agents.is_general(agent)))
     msgs, shelf = compact.compact(prompt)
-    saved = len(msgs)
+    saved = start = len(msgs)
     pending: dict[str, Any] = {}
-    async with assistant.tools(policy) as box:
-        turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
-                         model=model_name,
-                         documents=attachments.Library(library) if library else None,
-                         consult=_council(assistant, agent, s_name, s_provider, s_spec),
-                         shelf=shelf)
-        async for ev in loop.run(turn, msgs):
-            rec.event(ev, pending)
-            if ev.type in ("tool_end", "done", "error"):
-                rec.save_new(msgs[saved:])
-                saved = len(msgs)
-            yield ev
-            if disconnected and await disconnected():
-                break
+    draft = ""  # the reply being streamed, not yet in `msgs`
+    try:
+        async with assistant.tools(policy) as box:
+            turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
+                             model=model_name,
+                             documents=attachments.Library(library) if library else None,
+                             consult=_council(assistant, agent, s_name, s_provider, s_spec),
+                             shelf=shelf)
+            async for ev in loop.run(turn, msgs):
+                rec.event(ev, pending)
+                if ev.type == "token":
+                    draft += str(ev.data.get("text") or "")
+                elif ev.type in ("tool_start", "done", "error"):
+                    draft = ""  # the reply ended: it is in `msgs` (or failed)
+                if ev.type in ("tool_end", "done", "error"):
+                    rec.save_new(msgs[saved:])
+                    saved = len(msgs)
+                yield ev
+                if disconnected and await disconnected():
+                    break
+    except asyncio.CancelledError:
+        # Stopped (or timed out) mid-turn: keep what was said, and leave a
+        # history the provider accepts on the next turn. No rollback: the usage
+        # already recorded is billed all the same.
+        rec.meta["stopped"] = True
+        rec.save_new(interrupted(msgs, start, draft)[saved:])
+        raise
     rec.save_new(msgs[saved:])
+
+
+STOPPED_TOOL = '{"error": "interrompu : la réponse a été arrêtée"}'
+STOPPED_NOTE = "[Réponse interrompue avant la fin.]"
+
+
+def interrupted(msgs: list[Message], start: int, draft: str) -> list[Message]:
+    """`msgs` closed after a turn cut short at `start`: every tool call the model
+    asked for gets an answer (providers reject one left without), and the turn ends
+    on an answer — what was being written, maybe nothing — marked as stopped."""
+    asked = [c.id for m in msgs[start:] if m.role == "assistant" for c in m.tool_calls]
+    answered = {m.tool_call_id for m in msgs[start:] if m.role == "tool"}
+    msgs.extend(Message("tool", STOPPED_TOOL, tool_call_id=i) for i in asked if i not in answered)
+    msgs.append(Message("assistant", draft))
+    return msgs

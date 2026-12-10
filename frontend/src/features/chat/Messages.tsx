@@ -46,6 +46,7 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
             onOpenRight={onOpenRight}
             at={m.created_at}
             took={timing.get(m.id)}
+            stopped={m.stopped}
           />
         ),
       )}
@@ -144,6 +145,8 @@ interface AnswerProps {
   at?: number
   /** Seconds from the question to this, the answer's last message. */
   took?: number
+  /** Cut short: stopped by the person, or past its time. */
+  stopped?: boolean
 }
 
 const MARKDOWN = { img: ChatImage }
@@ -158,6 +161,7 @@ function Answer({
   error,
   at,
   took,
+  stopped,
 }: AnswerProps) {
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
@@ -178,6 +182,7 @@ function Answer({
         .map((b, i) => (
           <ListingsBlockView key={i} block={b} onOpenRight={onOpenRight} />
         ))}
+      {stopped && <p className="text-sm text-muted italic">Réponse interrompue.</p>}
       {error && (
         <p role="alert" className="text-sm text-red-500">
           {error}

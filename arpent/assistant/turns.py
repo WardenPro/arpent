@@ -12,7 +12,10 @@ the answer. Now:
   where the turn writes every step as it goes;
 - one turn at a time per conversation; a turn is bounded by
   `runs.RUN_TIMEOUT_S`, and one left `running` by a stopped API is ended by
-  `runs.sweep`, never replayed (it may have spent paid searches).
+  `runs.sweep`, never replayed (it may have spent paid searches);
+- the person can stop it (`stop`): the run is marked `stopped`, the task is
+  cancelled — at once when it runs here, else by `runs.watch` — and what was
+  already written stays, closed as an interrupted answer (`service.answer`).
 """
 from __future__ import annotations
 
@@ -46,6 +49,15 @@ def pending_chats(db: Session, chat_ids: list[str]) -> set[str]:
         return set()
     return set(db.scalars(select(AgentRun.chat_id).where(
         AgentRun.chat_id.in_(chat_ids), AgentRun.status.in_(PENDING))))
+
+
+def stop(db: Session, pool: Turns, chat_id: str) -> bool:
+    """Stop the answer being written in this conversation; False when none was."""
+    run = pending(db, chat_id)
+    if run is None or not runs.stop(db, run.id):
+        return False
+    pool.cancel(run.id)
+    return True
 
 
 class Busy(Exception):
@@ -94,6 +106,14 @@ class Turns:
 
     timeout: float = runs.RUN_TIMEOUT_S
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    by_run: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    poll: Optional[float] = None  # `runs.STOP_POLL_S`
+
+    def cancel(self, run_id: str) -> None:
+        """Cancel the turn answering `run_id`, if this process runs it."""
+        task = self.by_run.get(run_id)
+        if task is not None:
+            task.cancel()
 
     def start(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,
               text: str, model: Optional[str], document_ids: list[str]) -> Follower:
@@ -101,13 +121,17 @@ class Turns:
         task = asyncio.create_task(self._run(helper, run_id, user_id, chat_id, text, model,
                                              document_ids, follower))
         self.tasks.add(task)  # a task nobody references can be collected mid-run
+        self.by_run[run_id] = task
         task.add_done_callback(self.tasks.discard)
+        task.add_done_callback(lambda _: self.by_run.pop(run_id, None))
         return follower
 
     async def _run(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,
                    text: str, model: Optional[str], document_ids: list[str],
                    follower: Follower) -> None:
         error: Optional[str] = None
+        current = asyncio.current_task()
+        watcher = asyncio.create_task(runs.watch(run_id, current, self.poll)) if current else None
         with appdb.session() as db:
             try:
                 chat = db.scalar(select(Chat).where(Chat.id == chat_id, Chat.user_id == user_id))
@@ -125,12 +149,20 @@ class Turns:
             except TimeoutError:
                 error = f"délai dépassé ({self.timeout:.0f} s)"
                 follower.put(loop.LoopEvent("error", {"message": error}))
+            except asyncio.CancelledError:
+                if not runs.stopped(run_id):
+                    raise  # the API is shutting down
+                current.uncancel()  # type: ignore[union-attr]
+                follower.put(loop.LoopEvent("stopped", {}))
             except Exception as e:  # noqa: BLE001 — the run must end, whatever broke
                 log.warning("turn %s failed: %s", run_id, type(e).__name__)
                 error = f"échec : {type(e).__name__}"
                 follower.put(loop.LoopEvent("error", {"message": error}))
             finally:
+                if watcher is not None:
+                    watcher.cancel()
                 db.rollback()
+                db.expire_all()  # read the run afresh: it may have been stopped meanwhile
                 run = db.get(AgentRun, run_id)
                 if run is not None and run.status == "running":
                     runs.finish(db, run, error)

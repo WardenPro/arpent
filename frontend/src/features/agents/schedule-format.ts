@@ -19,6 +19,7 @@ export const RUN_STATUS: Record<string, string> = {
   running: 'en cours',
   done: 'réponse prête',
   error: 'échec',
+  stopped: 'arrêté',
 }
 
 const USD = new Intl.NumberFormat('fr-FR', {

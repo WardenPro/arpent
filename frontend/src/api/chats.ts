@@ -30,6 +30,20 @@ export function useChat(id: string | undefined) {
   })
 }
 
+/** Stops the answer being written; what it already said stays in the conversation. */
+export function useStopAnswer(chatId: string | undefined) {
+  const client = useQueryClient()
+  return useMutation({
+    // A 409 means it had already ended: the refetch below shows how.
+    mutationFn: () =>
+      api.POST('/api/v1/chats/{chat_id}/stop', { params: { path: { chat_id: chatId ?? '' } } }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ['chat', chatId] })
+      void client.invalidateQueries({ queryKey: ['chats'] })
+    },
+  })
+}
+
 export function useCreateChat() {
   const client = useQueryClient()
   return useMutation({
@@ -68,6 +82,7 @@ export type StreamEvent =
   | { event: 'usage'; data: { input_tokens: number; output_tokens: number } }
   | { event: 'done'; data: { text: string } }
   | { event: 'error'; data: { message: string } }
+  | { event: 'stopped'; data: Record<string, never> }
 
 export interface ListingsBlock {
   type: 'listings'

@@ -362,7 +362,7 @@ class AgentRun(Base):
         ForeignKey("chats.id", ondelete="SET NULL", name="fk_agent_runs_chat"), nullable=True)
     question: Mapped[str] = mapped_column(Text)
     model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
-    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|done|error
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|done|error|stopped
     error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
     started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

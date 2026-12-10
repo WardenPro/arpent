@@ -18,7 +18,16 @@ const LIVE: LiveAnswer = {
   error: null,
 }
 const STORED: ChatMessage[] = [
-  { id: 1, role: 'user', content: 'Budget ?', tools: [], blocks: [], documents: [], created_at: 1 },
+  {
+    id: 1,
+    role: 'user',
+    content: 'Budget ?',
+    tools: [],
+    blocks: [],
+    documents: [],
+    stopped: false,
+    created_at: 1,
+  },
   {
     id: 2,
     role: 'assistant',
@@ -26,6 +35,7 @@ const STORED: ChatMessage[] = [
     tools: [],
     blocks: [],
     documents: [],
+    stopped: false,
     created_at: 2,
   },
 ]
@@ -169,6 +179,7 @@ describe('answerTimes', () => {
     tools: [],
     blocks: [],
     documents: [],
+    stopped: false,
     created_at,
   })
 

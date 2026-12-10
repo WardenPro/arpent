@@ -42,11 +42,21 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await expect(stored.getByRole('listitem').getByRole('article')).toHaveCount(3)
   await expect(stored.getByRole('button', { name: 'Empiler' })).toBeVisible()
 
-  await page.getByRole('button', { name: /Ouvrir à droite/ }).click()
+  await page.getByRole('button', { name: 'Comparer' }).click()
   const right = page.getByRole('complementary', { name: 'Annonces choisies' })
   await expect(right.getByText(/3 annonces choisies par l’assistant/)).toBeVisible()
   await expect(right.getByRole('article')).toHaveCount(3)
 
   const axe = await new AxeBuilder({ page }).analyze()
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
+})
+
+test('a message being typed is kept when the page is left and found again', async ({ page }) => {
+  await page.goto('/chat')
+  await page.getByLabel('Votre message').fill('Maison à Metz, trois chambres, jardin')
+  await page.goto('/documents')
+  await page.goto('/chat')
+  await expect(page.getByLabel('Votre message')).toHaveValue(
+    'Maison à Metz, trois chambres, jardin',
+  )
 })

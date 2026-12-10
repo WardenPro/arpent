@@ -1,6 +1,7 @@
 import { ArrowUp, FileText, Mic, Square, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { DocumentRef, ModelOut } from '../../api/client'
+import { readDraft, writeDraft } from '../../lib/drafts'
 import { listen, speechSupported } from '../../lib/speech'
 import { DocumentPicker } from './DocumentPicker'
 import { optionLabel } from './prices'
@@ -20,6 +21,10 @@ interface Props {
   attached: DocumentRef[]
   onAttached: (docs: DocumentRef[]) => void
   busy: boolean
+  /** Given while an answer is being written: the send button becomes « Arrêter ». */
+  onStop?: () => void
+  /** Where the draft is kept (`lib/drafts`): one per conversation. */
+  draftKey: string
   models: ModelOut[]
   model: string | null
   onModel: (id: string) => void
@@ -30,8 +35,18 @@ interface Props {
 /** « Répondre à Assistant… » with the model picker (« Rapide ») and the mic. */
 export function Composer(props: Props) {
   const { onSend, busy, models, model, onModel, placeholder, attached, onAttached } = props
-  const { specialists } = props
-  const [text, setText] = useState('')
+  const { specialists, onStop, draftKey } = props
+  const [text, setShown] = useState(() => readDraft(draftKey))
+  // Another conversation: its own draft, read while rendering rather than after.
+  const [shownKey, setShownKey] = useState(draftKey)
+  if (shownKey !== draftKey) {
+    setShownKey(draftKey)
+    setShown(readDraft(draftKey))
+  }
+  const setText = (value: string) => {
+    setShown(value)
+    writeDraft(draftKey, value)
+  }
   const [listening, setListening] = useState(false)
   const stop = useRef<(() => void) | null>(null)
   useEffect(() => () => stop.current?.(), [])
@@ -142,14 +157,26 @@ export function Composer(props: Props) {
             {listening ? <Square size={16} /> : <Mic size={16} />}
           </button>
         )}
-        <button
-          type="submit"
-          disabled={busy || !text.trim()}
-          aria-label="Envoyer"
-          className="rounded-full bg-accent-strong p-2 text-white hover:bg-accent-hover disabled:opacity-40"
-        >
-          <ArrowUp size={16} />
-        </button>
+        {onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Arrêter la réponse"
+            title="Arrêter la réponse"
+            className="rounded-full bg-fg p-2 text-bg hover:opacity-80"
+          >
+            <Square size={16} fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={busy || !text.trim()}
+            aria-label="Envoyer"
+            className="rounded-full bg-accent-strong p-2 text-white hover:bg-accent-hover disabled:opacity-40"
+          >
+            <ArrowUp size={16} />
+          </button>
+        )}
       </div>
     </form>
   )
