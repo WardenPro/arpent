@@ -119,3 +119,24 @@ test('the zone analyst answers with the DVF price chart', async ({ page }) => {
   const axe = await new AxeBuilder({ page }).analyze()
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
 })
+
+/** How far the conversation's own scroller is from its end, in pixels. */
+function gapBelow(page: import('@playwright/test').Page) {
+  return page.locator('ol[aria-live]').evaluate((ol) => {
+    let box = ol.parentElement
+    while (box && getComputedStyle(box).overflowY !== 'auto') box = box.parentElement
+    return box ? box.scrollHeight - box.scrollTop - box.clientHeight : -1
+  })
+}
+
+test('the conversation follows the answer down as it is written', async ({ page }) => {
+  // A short window: the answer and its card overflow it.
+  await page.setViewportSize({ width: 900, height: 480 })
+  await page.goto('/chat')
+  await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
+  await page.getByRole('button', { name: 'Envoyer' }).click()
+  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  await expect(card).toBeVisible()
+  await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2)
+  await expect(page.getByRole('button', { name: 'Aller en bas' })).toBeHidden()
+})
