@@ -68,6 +68,9 @@ describe('ListingsBlockView', () => {
     await userEvent.click(next())
     expect(within(await topCard(region)).getByText(/Ville b2/)).toBeInTheDocument()
     expect(within(region).queryByText('Le meilleur choix')).toBeNull()
+    // Its line stays, blank, so that the frame does not move up.
+    const subtitle = within(region).getByText('La plus proche de votre demande en premier')
+    expect(subtitle.nextElementSibling?.textContent).toBe(' ')
     expect(within(region).getByText('Annonce 2 / 3')).toBeInTheDocument()
     expect(await within(region).findByText('Annonce 2 sur 3')).toBeInTheDocument()
 

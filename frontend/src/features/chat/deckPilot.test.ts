@@ -344,6 +344,12 @@ describe('DeckPilot', () => {
     pilot.keyUp()
     await vi.runAllTimersAsync()
     expect(pilot.at).toBe(3)
+
+    pilot.key(1, false)
+    pilot.key(1, false)
+    pilot.keyUp() // pressed again one at a time: all played again
+    await vi.runAllTimersAsync()
+    expect(pilot.at).toBe(5)
   })
 
   it('takes one step per 40 px of scrolling, and forgets a pause of 150 ms', async () => {
