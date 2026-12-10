@@ -9,6 +9,7 @@ import {
   useCommunes,
   useMapListings,
   type Bbox,
+  type LatLng,
   type MapKind,
 } from '../../api/map'
 import { MapSkeleton } from '../../components/MapSkeleton'
@@ -16,6 +17,9 @@ import { useOnline } from '../../lib/useOnline'
 import type { Base } from './CommuneMap'
 import { CommunePanel } from './CommunePanel'
 import { Legend } from './Legend'
+import { BuildingPanel } from './panels/BuildingPanel'
+import { pointAt, useLongPress } from './panels/pointer'
+import { ZoneComparePanel } from './panels/ZoneComparePanel'
 
 const CommuneMap = lazy(() => import('./CommuneMap'))
 
@@ -92,6 +96,29 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
 }
 
 /**
+ * The two panels the future map will host, wired here for now: « Comparer »
+ * on a commune fills « Zones comparables », a right click (a long press on a
+ * phone) opens the building sheet. A pinned sheet stays until unpinned.
+ */
+function usePanels(bbox: Bbox | null) {
+  const [zones, setZones] = useState<string[]>([])
+  const [point, setPoint] = useState<LatLng | null>(null)
+  const [pinned, setPinned] = useState(false)
+  const addZone = (code: string) =>
+    setZones((z) => (z.includes(code) || z.length >= 4 ? z : [...z, code]))
+  const openAt = (x: number, y: number, rect: DOMRect) => {
+    const at = bbox ? pointAt(bbox, rect, x, y) : null
+    if (at && !(pinned && point)) setPoint(at)
+  }
+  const longPress = useLongPress(openAt)
+  const closeSheet = () => {
+    setPoint(null)
+    setPinned(false)
+  }
+  return { zones, setZones, addZone, point, pinned, setPinned, openAt, longPress, closeSheet }
+}
+
+/**
  * « Carte » (capture 4): sale prices by commune, ads as orange bubbles; zoomed
  * in to the street, one pin per ad instead.
  */
@@ -123,6 +150,8 @@ export function MapPage() {
     [navigate],
   )
   const commune = communes.data?.communes.find((c) => c.code_commune === selected)
+  const { zones, setZones, addZone, point, pinned, setPinned, openAt, longPress, closeSheet } =
+    usePanels(bbox)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -132,18 +161,27 @@ export function MapPage() {
   return (
     <div className="relative h-full min-h-[480px]">
       <h1 className="sr-only">Carte</h1>
-      <Suspense fallback={<MapSkeleton />}>
-        <CommuneMap
-          data={communes.data}
-          listings={pins}
-          base={base}
-          focus={focus}
-          selected={selected}
-          onMove={onMove}
-          onSelect={setSelected}
-          onOpen={onOpen}
-        />
-      </Suspense>
+      <div
+        className="h-full"
+        onContextMenu={(e) => {
+          e.preventDefault()
+          openAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())
+        }}
+        {...longPress}
+      >
+        <Suspense fallback={<MapSkeleton />}>
+          <CommuneMap
+            data={communes.data}
+            listings={pins}
+            base={base}
+            focus={focus}
+            selected={selected}
+            onMove={onMove}
+            onSelect={setSelected}
+            onOpen={onOpen}
+          />
+        </Suspense>
+      </div>
       <div className="pointer-events-none absolute top-3 right-3 left-12 z-10 md:left-3 flex flex-wrap items-start gap-2">
         <form
           role="search"
@@ -185,14 +223,30 @@ export function MapPage() {
           <Legend data={communes.data} pins={pins} loading={loading} />
         )}
       </div>
-      {commune && (
-        <div className="absolute top-28 right-3 z-10 max-w-[calc(100%-1.5rem)]">
+      <div className="pointer-events-none absolute top-28 right-3 bottom-8 z-10 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-2 *:pointer-events-auto">
+        {commune && (
           <CommunePanel
             commune={commune}
             kind={kind}
             filters={search.filters}
             onClose={() => setSelected(null)}
+            onCompare={() => addZone(commune.code_commune)}
           />
+        )}
+        {point && (
+          <BuildingPanel
+            point={point}
+            pinned={pinned}
+            onPinnedChange={setPinned}
+            onClose={closeSheet}
+            onCompareSection={addZone}
+            className="min-h-0 flex-1"
+          />
+        )}
+      </div>
+      {zones.length > 0 && (
+        <div className="absolute top-28 left-3 z-20 max-h-[calc(100%-9rem)] max-w-[calc(100%-1.5rem)] overflow-y-auto">
+          <ZoneComparePanel codes={zones} onCodesChange={setZones} onClose={() => setZones([])} />
         </div>
       )}
     </div>

@@ -82,3 +82,47 @@ export function useSearchPins(filters: SearchFilters, bbox: Bbox | null) {
 export function fetchPlace(name: string) {
   return unwrap(api.GET('/api/v1/map/place', { params: { query: { name } } }))
 }
+
+// ------------------------------------------------- panneaux de la carte
+
+type Schemas = import('./schema').components['schemas']
+/** Population of the section medians and of the comparison's prices. */
+export type SectionKind = 'all' | 'apartment' | 'house'
+export type SectionsMap = Schemas['SectionsMap']
+export type ZoneCompare = Schemas['ZoneCompare']
+export type Zone = Schemas['ZoneOut']
+export type CompareTab = Schemas['CompareTab']
+export type BuildingSheet = Schemas['BuildingSheet']
+export type BuildingFloor = Schemas['BuildingFloor']
+export type BuildingSaleYear = Schemas['BuildingSaleYear']
+export type LatLng = { lat: number; lng: number }
+
+/**
+ * « Zones comparables »: one to four zones (INSEE codes and/or cadastral
+ * sections), the first being the reference. Adding a zone keeps the previous
+ * answer on screen while the next one loads.
+ */
+export function useZoneCompare(codes: string[], kind: SectionKind = 'all') {
+  const key = codes.join(',')
+  return useQuery({
+    queryKey: ['map', 'zones', key, kind],
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/map/zones/compare', { params: { query: { codes: key, kind } } })),
+    enabled: codes.length > 0,
+    placeholderData: keepPreviousData,
+    // Open data, rebuilt monthly at best: no need to ask again within the session.
+    staleTime: 10 * 60_000,
+  })
+}
+
+/** « Fiche bâtiment » of the point, rounded to ~1 m so a jittery tap is one request. */
+export function useBuilding(point: LatLng | null) {
+  const lat = point ? Number(point.lat.toFixed(5)) : 0
+  const lng = point ? Number(point.lng.toFixed(5)) : 0
+  return useQuery({
+    queryKey: ['map', 'building', lat, lng],
+    queryFn: () => unwrap(api.GET('/api/v1/map/building', { params: { query: { lat, lng } } })),
+    enabled: point !== null,
+    staleTime: 10 * 60_000,
+  })
+}
