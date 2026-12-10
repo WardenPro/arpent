@@ -551,6 +551,8 @@ class ChatMessageOut(BaseModel):
     tools: list[ToolUse] = []
     blocks: list[dict[str, Any]] = []
     documents: list[DocumentRef] = []
+    # The answer was cut short (stopped by the person, or past its time).
+    stopped: bool = False
     created_at: int
 
 
@@ -624,7 +626,7 @@ class RunOut(BaseModel):
     agent_id: Optional[str] = None
     chat_id: Optional[str] = None  # the conversation the answer is written in
     question: str
-    status: str  # queued | running | done | error
+    status: str  # queued | running | done | error | stopped
     error: Optional[str] = None
     created_at: int
     started_at: Optional[int] = None

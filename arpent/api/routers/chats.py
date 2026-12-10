@@ -1,7 +1,8 @@
 """`/api/v1/chats` — conversations with the assistant, streamed over SSE.
 
 A message is answered as a `text/event-stream`: `token`, `tool_start`,
-`tool_end`, `ui_block`, `usage`, then `done` or `error`. Everything is
+`tool_end`, `ui_block`, `usage`, then `done`, `error` or `stopped` (the person
+asked `POST /chats/{id}/stop`). Everything is
 written to the app database as it happens, so reloading the page mid-answer
 shows what was already said.
 
@@ -113,7 +114,8 @@ def _display(row: ChatMessage) -> ChatMessageOut | None:
         meta = json.loads(row.meta or "{}")
         return ChatMessageOut(id=row.id, role=row.role, content=row.content,
                               tools=meta.get("tools", []), blocks=meta.get("blocks", []),
-                              documents=meta.get("documents", []), created_at=row.created_at)
+                              documents=meta.get("documents", []),
+                              stopped=bool(meta.get("stopped")), created_at=row.created_at)
     return None
 
 
@@ -145,6 +147,15 @@ def delete_chat(chat_id: ChatId, db: DB, user: CurrentUser) -> Response:
     db.execute(delete(ChatMessage).where(ChatMessage.chat_id == chat.id))
     db.delete(chat)
     db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/chats/{chat_id}/stop", status_code=204, responses={**_404, 409: {"model": ApiError}})
+def stop_answer(chat_id: ChatId, request: Request, db: DB, user: CurrentUser) -> Response:
+    """Arrête la réponse en cours ; ce qui est déjà écrit reste dans la conversation."""
+    chat = _own_chat(db, user, chat_id)
+    if not turns.stop(db, running(request), chat.id):
+        raise HTTPException(status_code=409, detail="aucune réponse en cours")
     return Response(status_code=204)
 
 

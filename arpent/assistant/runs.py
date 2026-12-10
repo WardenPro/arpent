@@ -14,6 +14,9 @@ agent consulting its specialists — and for answers nobody waits on.
 - **Tried once.** A run cut short (worker stopped, `RUN_TIMEOUT_S` passed)
   ends `error`: it may already have spent paid searches, so it is never
   replayed behind anyone's back. The person can send it again.
+- **Stopped on demand.** `stop` marks a run `stopped` in the database; whoever
+  answers it — this API process or a worker — sees it within `STOP_POLL_S`
+  (`watch`) and cancels the turn, which keeps what was already written.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
@@ -33,6 +36,7 @@ from . import service
 log = logging.getLogger(__name__)
 
 RUN_TIMEOUT_S = 900
+STOP_POLL_S = 1.0
 MAX_PENDING_PER_USER = 5  # queued + running
 INTERRUPTED = "interrompu : le worker s'est arrêté pendant la réponse, renvoyez la question"
 
@@ -141,6 +145,31 @@ def sweep(db: Session, at: Optional[int] = None) -> int:
     return int(done.rowcount or 0)  # type: ignore[attr-defined]
 
 
+def stop(db: Session, run_id: str, at: Optional[int] = None) -> bool:
+    """Stop a queued or running run, at its owner's request. A queued one is never
+    claimed; a running one is cancelled by `watch` in whichever process answers it.
+    False when it had already ended."""
+    done = db.execute(update(AgentRun).where(AgentRun.id == run_id,
+                                             AgentRun.status.in_(("queued", "running")))
+                      .values(status="stopped", finished_at=now() if at is None else at))
+    db.commit()
+    return int(done.rowcount or 0) == 1  # type: ignore[attr-defined]
+
+
+def stopped(run_id: str) -> bool:
+    """Was this run stopped by its owner? Read afresh, from any process."""
+    with appdb.session() as db:
+        return db.scalar(select(AgentRun.status).where(AgentRun.id == run_id)) == "stopped"
+
+
+async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = None) -> None:
+    """Cancel `task` once its run is stopped: the stop may be asked of another
+    process than the one answering (the worker answers background runs)."""
+    while not stopped(run_id):
+        await asyncio.sleep(STOP_POLL_S if every is None else every)
+    task.cancel()
+
+
 def finish(db: Session, run: AgentRun, error: Optional[str]) -> None:
     run.status = "error" if error else "done"
     run.error = error[:300] if error else None
@@ -169,6 +198,8 @@ async def execute(assistant: service.Assistant, run_id: str,
         error: Optional[str] = None
         routine = service.Routine(routine_since(db, run)) if run.schedule_id else None
         shown: list[str] = []
+        current = asyncio.current_task()
+        watcher = asyncio.create_task(watch(run_id, current)) if current else None
         try:
             async with asyncio.timeout(timeout):
                 async for ev in service.answer(assistant, db, chat, run.question, run.model,
@@ -181,11 +212,21 @@ async def execute(assistant: service.Assistant, run_id: str,
             error = f"délai dépassé ({timeout:.0f} s)"
         except (KeyError, StopIteration):
             error = "modèle inconnu ou assistant non configuré"
+        except asyncio.CancelledError:
+            if not stopped(run_id):
+                raise  # the worker itself is stopping
+            current.uncancel()  # type: ignore[union-attr]
         except Exception as e:  # noqa: BLE001 — one failed run never stops the worker
             log.warning("run %s failed: %s", run_id, type(e).__name__)
             error = f"échec : {type(e).__name__}"
+        finally:
+            if watcher is not None:
+                watcher.cancel()
         db.rollback()  # whatever the turn left half-written; its saved rows are committed
+        db.expire_all()  # read the run afresh: it may have been stopped meanwhile
         run = db.get(AgentRun, run_id) or run
+        if run.status == "stopped":
+            return run.status  # its owner stopped it: no pick is news, no status to write
         if routine is not None and error is None and shown:
             try:
                 notify_picks(db, run, chat.title, shown, routine.since)
