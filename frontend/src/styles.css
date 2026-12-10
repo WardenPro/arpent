@@ -14,6 +14,19 @@
   --color-accent-strong: #c94a18;
   --color-accent-hover: #b23f12;
   --color-success: #22c55e;
+  /* The phone drawer slides in from the left, over a backdrop that fades in. */
+  --animate-drawer-in: drawer-in 200ms ease-out;
+  --animate-fade-in: fade-in 200ms ease-out;
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 :root {

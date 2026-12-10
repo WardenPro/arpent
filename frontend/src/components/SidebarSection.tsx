@@ -18,7 +18,7 @@ interface Props {
 export function SidebarSection({ title, action, loading = false, rows = 'line', children }: Props) {
   const [open, setOpen] = useState(true)
   return (
-    <section className="mt-5">
+    <section className="mt-4 md:mt-5">
       <div className="flex items-center justify-between px-2 text-xs text-muted">
         <button
           type="button"

@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test'
 
 /**
  * The phone layout: the folded rail is a single floating button, not a
- * full-height strip, and a conversation never slides sideways — a long link,
+ * full-height strip, the open one is a drawer that scrolls as one page and
+ * folds on a swipe to the left, and a conversation never slides sideways — a long link,
  * a wide table or a code block stays inside the column.
  */
 test.beforeEach(({ isMobile }) => {
@@ -28,6 +29,49 @@ test('the folded rail is only its button; the open one is a drawer', async ({ pa
 
   await open.click()
   await page.getByRole('button', { name: 'Fermer le menu' }).click({ position: { x: 380, y: 400 } })
+  await expect(rail).toBeHidden()
+})
+
+test('on a small phone the drawer scrolls as one page and a swipe to the left folds it', async ({
+  page,
+}) => {
+  // An iPhone SE's screen: the lists and the account band do not both fit.
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Déplier la barre latérale' }).click()
+  const rail = page.getByRole('complementary', { name: 'Navigation principale' })
+  await expect(rail).toBeVisible()
+  // The drawer itself scrolls, from the header down to the account: no band
+  // pinned to the bottom leaving the lists a sliver to scroll in.
+  const { scrolls, inner } = await rail.evaluate((el) => ({
+    scrolls: el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto',
+    inner: [...el.querySelectorAll('*')].filter((c) => getComputedStyle(c).overflowY === 'auto')
+      .length,
+  }))
+  expect(scrolls).toBe(true)
+  expect(inner).toBe(0)
+  const logout = rail.getByRole('button', { name: 'Se déconnecter' })
+  await logout.scrollIntoViewIfNeeded()
+  await expect(logout).toBeInViewport()
+
+  // A finger dragged to the left, as a phone sends it.
+  const cdp = await page.context().newCDPSession(page)
+  const swipe = async (from: number, to: number) => {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: from, y: 300 }],
+    })
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: from + ((to - from) * i) / 8, y: 302 }],
+      })
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await swipe(200, 170) // too short: the drawer springs back
+  await expect(rail).toBeVisible()
+  await swipe(220, 40)
   await expect(rail).toBeHidden()
 })
 
