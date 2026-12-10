@@ -22,11 +22,14 @@ NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 # overpass-api.de is the busiest instance and regularly answers 504/429 under
 # load. Fall through to the community mirrors instead of failing the tool.
+# Full-planet instances only: overpass.osm.ch, once in this list, holds
+# Switzerland alone and answered every French query with a well-formed empty
+# result, which read as "no school, no station here".
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 OVERPASS_MIRRORS = [
     OVERPASS_URL,
     "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.osm.ch/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
 DEFAULT_UA = "arpent/0.1 (contact: local-dev)"
 
@@ -63,6 +66,22 @@ POI_PRESETS: dict[str, str | list[str]] = {
         '["amenity"="school"]["name"~"primaire|élémentaire|elementaire|groupe scolaire",i]',
     ],
     "school":           '["amenity"="school"]',
+    # The three other French school levels, matched the same two ways: the
+    # `school:FR` tag where a mapper set it, the name everywhere else.
+    # `kindergarten` below is mostly crèches and day-care in France; an école
+    # maternelle is an `amenity=school`.
+    "nursery_school": [
+        '["amenity"="school"]["school:FR"~"maternelle",i]',
+        '["amenity"="school"]["name"~"maternelle",i]',
+    ],
+    "middle_school": [
+        '["amenity"="school"]["school:FR"~"coll[eè]ge",i]',
+        '["amenity"="school"]["name"~"coll[eè]ge",i]',
+    ],
+    "high_school": [
+        '["amenity"="school"]["school:FR"~"lyc[eé]e",i]',
+        '["amenity"="school"]["name"~"lyc[eé]e",i]',
+    ],
     "kindergarten":     '["amenity"="kindergarten"]',
     "university":       '["amenity"="university"]',
     "hospital":         '["amenity"="hospital"]',
@@ -71,6 +90,9 @@ POI_PRESETS: dict[str, str | list[str]] = {
     "supermarket":      '["shop"="supermarket"]',
     "bakery":           '["shop"="bakery"]',
     "train_station":    '["railway"="station"]',
+    # A train station that is not a metro one: in Paris every metro station is
+    # a `railway=station` too, and "gare à 300 m" would then mean "Pasteur".
+    "rail_station":     '["railway"="station"]["station"!="subway"]',
     "metro_station":    '["station"="subway"]',
     "tram_stop":        '["railway"="tram_stop"]',
     "bus_stop":         '["highway"="bus_stop"]',
@@ -178,6 +200,82 @@ async def reverse_geocode(lat: float, lng: float) -> Optional[dict]:
     }
 
 
+def _filters(category: str) -> list[str]:
+    """Overpass tag filters for a preset key, a raw `[...]` filter or `k=v`."""
+    preset = POI_PRESETS.get(category)
+    if preset is not None:
+        return [preset] if isinstance(preset, str) else list(preset)
+    if category.startswith("["):
+        return [category]
+    # heuristic: accept "amenity=school" form
+    if "=" in category:
+        k, v = category.split("=", 1)
+        return [f'["{k}"="{v}"]']
+    raise ValueError(
+        f"unknown POI category '{category}'. "
+        f"Known: {sorted(POI_PRESETS)} or raw '[key=value]'."
+    )
+
+
+def _union(filters: list[str], lat: float, lng: float, radius_m: int) -> str:
+    """Union of every (element type × filter) pair. Overpass de-duplicates
+    elements matched by more than one branch, so overlapping filters are safe."""
+    around = f"(around:{int(radius_m)},{lat},{lng})"
+    return "".join(
+        f"{el}{filt}{around};"
+        for filt in filters
+        for el in ("node", "way", "relation")
+    )
+
+
+async def _overpass(query: str, timeout_s: float = 45.0) -> dict:
+    """POST one query, falling through the mirrors on 504/429/timeouts.
+
+    A mirror that runs out of time or memory still answers 200, with a
+    `remark` saying so and whatever it had gathered: that partial answer is a
+    failure too, or a busy server would read as an empty neighbourhood.
+    """
+    last_err: Optional[Exception] = None
+    async with httpx.AsyncClient(timeout=timeout_s) as cx:
+        for endpoint in OVERPASS_MIRRORS:
+            await _throttle("overpass", 1.5)
+            try:
+                r = await cx.post(
+                    endpoint,
+                    data={"data": query},
+                    headers={"User-Agent": DEFAULT_UA},
+                )
+                r.raise_for_status()
+                data = r.json()
+                remark = str(data.get("remark") or "")
+                if "error" in remark.lower():
+                    raise RuntimeError(f"Overpass remark: {remark[:200]}")
+                return data
+            except Exception as e:  # 504/429/timeout — try the next mirror
+                last_err = e
+    raise RuntimeError(
+        f"all Overpass mirrors failed ({len(OVERPASS_MIRRORS)} tried); "
+        f"last error: {type(last_err).__name__}: {last_err}"
+    )
+
+
+def _poi(el: dict, lat: float, lng: float) -> Optional[POI]:
+    if "lat" in el and "lon" in el:
+        ll = (el["lat"], el["lon"])
+    elif "center" in el:
+        ll = (el["center"]["lat"], el["center"]["lon"])
+    else:
+        return None
+    tags = el.get("tags", {}) or {}
+    return POI(
+        name=tags.get("name"),
+        lat=ll[0],
+        lng=ll[1],
+        distance_m=haversine_m(lat, lng, ll[0], ll[1]),
+        tags=tags,
+    )
+
+
 async def pois(
     category: str,
     lat: float,
@@ -191,69 +289,52 @@ async def pois(
     starting with `[`. Distance is computed haversine and used to sort
     + truncate to `limit` items.
     """
-    preset = POI_PRESETS.get(category)
-    if preset is not None:
-        filters = [preset] if isinstance(preset, str) else list(preset)
-    elif category.startswith("["):
-        filters = [category]
-    else:
-        # heuristic: accept "amenity=school" form
-        if "=" in category:
-            k, v = category.split("=", 1)
-            filters = [f'["{k}"="{v}"]']
-        else:
-            raise ValueError(
-                f"unknown POI category '{category}'. "
-                f"Known: {sorted(POI_PRESETS)} or raw '[key=value]'."
-            )
-
-    # Union of every (element type × filter) pair. Overpass de-duplicates
-    # elements matched by more than one branch, so overlapping filters are safe.
-    around = f"(around:{int(radius_m)},{lat},{lng})"
-    body = "".join(
-        f"{el}{filt}{around};"
-        for filt in filters
-        for el in ("node", "way", "relation")
-    )
+    body = _union(_filters(category), lat, lng, radius_m)
     query = f"[out:json][timeout:25];({body});out center tags {int(limit)};"
-
-    data = None
-    last_err: Optional[Exception] = None
-    async with httpx.AsyncClient(timeout=45.0) as cx:
-        for endpoint in OVERPASS_MIRRORS:
-            await _throttle("overpass", 1.5)
-            try:
-                r = await cx.post(
-                    endpoint,
-                    data={"data": query},
-                    headers={"User-Agent": DEFAULT_UA},
-                )
-                r.raise_for_status()
-                data = r.json()
-                break
-            except Exception as e:  # 504/429/timeout — try the next mirror
-                last_err = e
-    if data is None:
-        raise RuntimeError(
-            f"all Overpass mirrors failed ({len(OVERPASS_MIRRORS)} tried); "
-            f"last error: {type(last_err).__name__}: {last_err}"
-        )
-
-    out: list[POI] = []
-    for el in data.get("elements", []):
-        if "lat" in el and "lon" in el:
-            ll = (el["lat"], el["lon"])
-        elif "center" in el:
-            ll = (el["center"]["lat"], el["center"]["lon"])
-        else:
-            continue
-        tags = el.get("tags", {}) or {}
-        out.append(POI(
-            name=tags.get("name"),
-            lat=ll[0],
-            lng=ll[1],
-            distance_m=haversine_m(lat, lng, ll[0], ll[1]),
-            tags=tags,
-        ))
+    data = await _overpass(query)
+    out = [p for el in data.get("elements", []) if (p := _poi(el, lat, lng))]
     out.sort(key=lambda p: p.distance_m)
     return out[:limit]
+
+
+# The separator `pois_many` asks Overpass to print after each category: a
+# derived element (`make`), so the answer can be split back without matching
+# tags in Python against filters Overpass already applied.
+_SEPARATOR = "arpent_sep"
+
+
+async def pois_many(
+    categories: dict[str, int],
+    lat: float,
+    lng: float,
+    limit: int = 200,
+    timeout_s: float = 45.0,
+) -> dict[str, list[POI]]:
+    """Several categories in ONE Overpass round-trip: {category: radius_m} →
+    {category: POIs sorted by distance}.
+
+    A dozen `pois` calls queue behind the 1.5 s courtesy delay — fifteen
+    seconds before the last one even leaves. Here each category is its own
+    statement, followed by a marker element naming it; the elements between
+    two markers are that category's. `timeout_s` bounds each mirror, so a
+    caller with a deadline of its own still reaches the next one.
+    """
+    body = "".join(
+        f"({_union(_filters(cat), lat, lng, radius)});"
+        f"out center tags {int(limit)};"
+        f'make {_SEPARATOR} cat="{i}";out;'
+        for i, (cat, radius) in enumerate(categories.items())
+    )
+    data = await _overpass(f"[out:json][timeout:25];{body}", timeout_s)
+    names = list(categories)
+    out: dict[str, list[POI]] = {cat: [] for cat in names}
+    pending: list[POI] = []
+    for el in data.get("elements", []):
+        if el.get("type") == _SEPARATOR:
+            idx = int((el.get("tags") or {}).get("cat", -1))
+            if 0 <= idx < len(names):
+                out[names[idx]] = sorted(pending, key=lambda p: p.distance_m)[:limit]
+            pending = []
+        elif (p := _poi(el, lat, lng)) is not None:
+            pending.append(p)
+    return out

@@ -69,9 +69,11 @@ def _ingest(con: duckdb.DuckDBPyConnection, year: int, csv_gz: Path) -> int:
     # Drop existing rows for this year (idempotent refresh)
     con.execute("DELETE FROM dvf WHERE year = ?", [year])
     # geo-dvf full.csv has a stable header; let DuckDB infer types.
+    # BY NAME: a DB built before a column was added keeps its column order,
+    # and the new one is appended by `_init_schema` at the end of the table.
     con.execute(
         f"""
-        INSERT INTO dvf
+        INSERT INTO dvf BY NAME
         SELECT
             CAST(date_mutation AS DATE)             AS date_mutation,
             CAST(strftime(CAST(date_mutation AS DATE), '%Y') AS INTEGER) AS year,
@@ -91,6 +93,7 @@ def _ingest(con: duckdb.DuckDBPyConnection, year: int, csv_gz: Path) -> int:
             CAST(surface_terrain AS DOUBLE)         AS surface_terrain,
             CAST(longitude AS DOUBLE)               AS longitude,
             CAST(latitude  AS DOUBLE)               AS latitude,
+            CAST(id_parcelle AS VARCHAR)            AS id_parcelle,
             CASE
                 WHEN surface_reelle_bati IS NULL OR surface_reelle_bati < 5 THEN NULL
                 ELSE CAST(valeur_fonciere AS DOUBLE) / CAST(surface_reelle_bati AS DOUBLE)
@@ -99,7 +102,8 @@ def _ingest(con: duckdb.DuckDBPyConnection, year: int, csv_gz: Path) -> int:
                            header=True, sample_size=-1,
                            types={{'code_postal': 'VARCHAR',
                                    'code_commune': 'VARCHAR',
-                                   'code_departement': 'VARCHAR'}})
+                                   'code_departement': 'VARCHAR',
+                                   'id_parcelle': 'VARCHAR'}})
         """
     )
     return con.execute("SELECT count(*) FROM dvf WHERE year = ?", [year]).fetchone()[0]
@@ -127,10 +131,16 @@ def _init_schema(con: duckdb.DuckDBPyConnection) -> None:
             surface_terrain             DOUBLE,
             longitude                   DOUBLE,
             latitude                    DOUBLE,
-            price_per_sqm               DOUBLE
+            price_per_sqm               DOUBLE,
+            id_parcelle                 VARCHAR
         );
         """
     )
+    # The parcel id (« 33063000HT0123 ») carries the cadastral section in its
+    # first ten characters: the section choropleth and the building sheet read
+    # it. A DB built before it existed gains the column here; its rows stay
+    # NULL until their year is ingested again.
+    con.execute("ALTER TABLE dvf ADD COLUMN IF NOT EXISTS id_parcelle VARCHAR")
     for col in ("code_postal", "code_commune", "year", "type_local"):
         con.execute(f"CREATE INDEX IF NOT EXISTS idx_dvf_{col} ON dvf({col});")
 
@@ -197,6 +207,11 @@ def main() -> int:
     # the build rather than a step to remember.
     if os.getenv("DVF_SKIP_H3", "0") != "1":
         _build_h3(db_path)
+    # Same reasoning for the cadastral sections: their medians come from the
+    # sales just ingested. Downloads the Etalab section outlines (~10 MB per
+    # department); DVF_SKIP_SECTIONS=1 leaves the previous ones in place.
+    if os.getenv("DVF_SKIP_SECTIONS", "0") != "1":
+        _build_sections(db_path)
 
     print(
         f"[dvf] DONE — DB total: {db_total:,} rows over {len(covered)} year(s), "
@@ -228,6 +243,29 @@ def _build_h3(db_path: Path) -> None:
         module.build(db_path)
     except Exception as e:
         print(f"[dvf] H3 grid failed ({type(e).__name__}: {e}) — run "
+              f"`python {script} {db_path}` once the cause is fixed", flush=True)
+
+
+def _build_sections(db_path: Path) -> None:
+    """Section medians and outlines (build_sections.py, same directory).
+
+    Same contract as `_build_h3`: loaded by path, and a failure is reported
+    without failing the sales build.
+    """
+    import importlib.util
+
+    script = Path(__file__).resolve().parent / "build_sections.py"
+    if not script.exists():
+        print(f"[dvf] {script.name} missing — skipping the cadastral sections", flush=True)
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("build_sections", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        print("[dvf] building the cadastral sections", flush=True)
+        module.build(db_path, departments=module.departments_from_env())
+    except Exception as e:
+        print(f"[dvf] sections failed ({type(e).__name__}: {e}) — run "
               f"`python {script} {db_path}` once the cause is fixed", flush=True)
 
 

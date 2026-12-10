@@ -12,11 +12,15 @@ import {
 import type { Agent, DocumentRef } from '../../api/client'
 import { useDocuments } from '../../api/documents'
 import { Skeleton } from '../../components/Skeleton'
+import { wideScreen } from '../../lib/screen'
+import { useShell } from '../../lib/shell'
 import { AgentAvatar } from '../agents/AgentAvatar'
 import { Composer } from './Composer'
 import { Messages, MessagesSkeleton } from './Messages'
+import { blockKey } from './links'
 import { SplitPanel } from './SplitPanel'
 import { useChatStream } from './useChatStream'
+import { useStickToBottom } from './useStickToBottom'
 
 interface Pending {
   send?: string
@@ -62,10 +66,25 @@ export function ChatPage() {
   // '' is the default: the file's council_model, else the conversation's own model.
   const storedCouncil = offered(stored?.council_model) ? (stored?.council_model ?? '') : ''
   const councilChosen = pick.council ?? storedCouncil
-  const { live, send, busy } = useChatStream(id)
+  const [right, setRightState] = useState<ListingsBlock | null>(null)
+  const { foldRail } = useShell()
+  // Opening the split folds the rail on a wide screen: the explorer needs the room.
+  const setRight = (block: ListingsBlock | null) => {
+    if (block && !right && wideScreen()) foldRail()
+    setRightState(block)
+  }
+  // The assistant's picks open on the right as they arrive, where there is room for both.
+  const { live, send, busy } = useChatStream(id, (block) => {
+    if (block.type === 'listings' && wideScreen()) setRight(block)
+  })
   const create = useCreateChat()
   const stop = useStopAnswer(id)
-  const [right, setRight] = useState<ListingsBlock | null>(null)
+  // Another conversation starts without the previous one's panel.
+  const [shownFor, setShownFor] = useState(id)
+  if (shownFor !== id) {
+    setShownFor(id)
+    setRightState(null)
+  }
   // `/chat?agent=…` starts a conversation with that agent; an existing chat
   // keeps the agent it was started with.
   const [params] = useSearchParams()
@@ -132,6 +151,8 @@ export function ChatPage() {
       empty={empty}
       // Said only once the models are known: while they load, none is not yet a fact.
       noModel={!modelQuery.isPending && models.length === 0}
+      // Each message sent, and each conversation opened, follows the answer from the end.
+      followKey={`${id ?? ''}:${live?.started ?? ''}`}
     >
       {loading ? (
         <MessagesSkeleton />
@@ -142,6 +163,7 @@ export function ChatPage() {
             live={live}
             pending={chat.data?.pending}
             onOpenRight={setRight}
+            opened={right ? blockKey(right) : null}
           />
         )
       )}
@@ -165,7 +187,7 @@ export function ChatPage() {
   return right ? (
     <Split
       left={conversation}
-      right={<SplitPanel block={right} onClose={() => setRight(null)} />}
+      right={<SplitPanel key={blockKey(right)} block={right} onClose={() => setRight(null)} />}
     />
   ) : (
     conversation
@@ -178,6 +200,7 @@ function Conversation({
   agent,
   empty,
   noModel,
+  followKey,
   children,
 }: {
   title: string
@@ -185,19 +208,11 @@ function Conversation({
   agent?: Agent
   empty: boolean
   noModel: boolean
+  followKey: string
   children: [React.ReactNode, React.ReactNode]
 }) {
   const [list, composer] = children
-  const end = useRef<HTMLDivElement>(null)
-  const scroller = useRef<HTMLDivElement>(null)
-  const [atBottom, setAtBottom] = useState(true)
-  useEffect(() => {
-    if (atBottom) end.current?.scrollIntoView?.({ block: 'end' })
-  })
-  const onScroll = () => {
-    const el = scroller.current
-    if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
-  }
+  const { scroller, content, onScroll, atBottom, toBottom } = useStickToBottom(followKey)
   return (
     <div className="flex h-full min-w-0 flex-col">
       {/* pl-12: room for the rail's floating button on a phone. */}
@@ -224,7 +239,7 @@ function Conversation({
         onScroll={onScroll}
         className="relative flex-1 overflow-x-hidden overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-3xl px-4 py-6">
+        <div ref={content} className="mx-auto w-full max-w-3xl px-4 py-6">
           {empty ? (
             <div className="pt-[18vh] text-center">
               <p className="text-2xl font-semibold tracking-tight">
@@ -243,12 +258,11 @@ function Conversation({
           ) : (
             list
           )}
-          <div ref={end} />
         </div>
         {!atBottom && (
           <button
             type="button"
-            onClick={() => end.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })}
+            onClick={toBottom}
             aria-label="Aller en bas"
             className="sticky bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-panel p-2 shadow"
           >
@@ -261,19 +275,66 @@ function Conversation({
   )
 }
 
-/** Two panes and a draggable, keyboard-operable divider between them. */
-function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode }) {
-  const [share, setShare] = useState(50)
-  const box = useRef<HTMLDivElement>(null)
-  const clamp = (v: number) => Math.min(75, Math.max(25, v))
-  const drag = (e: React.PointerEvent) => {
-    const rect = box.current?.getBoundingClientRect()
-    if (!rect || e.buttons !== 1) return
-    setShare(clamp(((e.clientX - rect.left) / rect.width) * 100))
+const SPLIT_KEY = 'arpent.split'
+const SPLIT_MIN = 25
+const SPLIT_MAX = 75
+
+function clampShare(v: number): number {
+  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v))
+}
+
+/** The share the person last chose for the conversation, 50 % by default. */
+function savedShare(): number {
+  try {
+    const v = Number(localStorage.getItem(SPLIT_KEY))
+    return v ? clampShare(v) : 50
+  } catch {
+    return 50
   }
+}
+
+/**
+ * Two panes and a divider between them. Only the handle drags (pointer
+ * captured, so a fast move or one over the map does not lose it, and a text
+ * selection in the chat never resizes); the arrows, Home and End move it from
+ * the keyboard, a double click puts it back in the middle. The share is kept
+ * for the next split.
+ */
+function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode }) {
+  const [share, setShareState] = useState(savedShare)
+  const [dragging, setDragging] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const setShare = (next: number | ((s: number) => number)) =>
+    setShareState((s) => {
+      const v = clampShare(typeof next === 'function' ? next(s) : next)
+      try {
+        localStorage.setItem(SPLIT_KEY, String(Math.round(v)))
+      } catch {
+        // Private mode: the share simply is not kept.
+      }
+      return v
+    })
+  const follow = (e: React.PointerEvent) => {
+    const rect = box.current?.getBoundingClientRect()
+    if (!dragging || !rect || rect.width === 0) return
+    setShare(((e.clientX - rect.left) / rect.width) * 100)
+  }
+  const onKey = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 1 : 5
+    if (e.key === 'ArrowLeft') setShare((s) => s - step)
+    else if (e.key === 'ArrowRight') setShare((s) => s + step)
+    else if (e.key === 'Home') setShare(SPLIT_MIN)
+    else if (e.key === 'End') setShare(SPLIT_MAX)
+    else return
+    e.preventDefault()
+  }
+  // On a phone the panel covers the conversation; its « × » brings it back.
   return (
-    <div ref={box} className="flex h-full" onPointerMove={drag}>
-      <div style={{ width: `${share}%` }} className="min-w-0">
+    <div ref={box} className={`flex h-full ${dragging ? 'cursor-col-resize select-none' : ''}`}>
+      <div
+        style={{ '--share': `${share}%` } as React.CSSProperties}
+        className={`w-full min-w-0 md:w-(--share) ${dragging ? 'pointer-events-none' : ''}`}
+      >
         {left}
       </div>
       <div
@@ -281,16 +342,45 @@ function Split({ left, right }: { left: React.ReactNode; right: React.ReactNode 
         aria-orientation="vertical"
         aria-label="Redimensionner"
         aria-valuenow={Math.round(share)}
-        aria-valuemin={25}
-        aria-valuemax={75}
+        aria-valuemin={SPLIT_MIN}
+        aria-valuemax={SPLIT_MAX}
+        aria-valuetext={`Conversation ${Math.round(share)} %`}
+        title="Glisser pour redimensionner, double-clic pour revenir au milieu"
         tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') setShare((s) => clamp(s - 5))
-          if (e.key === 'ArrowRight') setShare((s) => clamp(s + 5))
+        onKeyDown={onKey}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          setDragging(true)
         }}
-        className="w-1 cursor-col-resize bg-line hover:bg-accent focus:bg-accent focus:outline-none"
-      />
-      <div className="min-w-0 flex-1">{right}</div>
+        onPointerMove={follow}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
+        onDoubleClick={() => setShare(50)}
+        // A 12 px target around a 1 px rule, with a grip in its middle.
+        className="group relative z-10 -mx-1.5 hidden w-3 shrink-0 cursor-col-resize touch-none justify-center focus:outline-none md:flex"
+      >
+        <span
+          aria-hidden
+          className={`h-full w-px transition-colors group-hover:bg-accent group-focus-visible:bg-accent ${
+            dragging ? 'bg-accent' : 'bg-line'
+          }`}
+        />
+        <span
+          aria-hidden
+          className={`absolute top-1/2 h-8 w-1.5 -translate-y-1/2 rounded-full border transition-colors group-hover:border-accent group-hover:bg-accent ${
+            dragging ? 'border-accent bg-accent' : 'border-line bg-panel'
+          }`}
+        />
+      </div>
+      <div
+        className={`fixed inset-0 z-40 min-w-0 md:static md:z-auto md:flex-1 ${
+          dragging ? 'pointer-events-none' : ''
+        }`}
+      >
+        {right}
+      </div>
     </div>
   )
 }

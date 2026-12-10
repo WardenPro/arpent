@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from ..duck import query
 from ..web import data
+from . import cache_search
 
 CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
@@ -43,14 +44,29 @@ WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 ORDER BY n DESC LIMIT ?
 """
 
-# Active ads per commune: the bubbles. Same box, same kind as the page.
+# Active ads per commune: the bubbles. Same box, same kind as the page. The
+# town and the ads' barycentre place the bubble of a commune that has no sales
+# cell in the box (see `communes`).
 _ADS_SQL = """
-SELECT insee_code AS code_commune, count(*)::BIGINT AS ads
+SELECT insee_code AS code_commune, count(*)::BIGINT AS ads, any_value(city) AS city,
+       avg(lat) AS lat, avg(lng) AS lng
 FROM lbc.listings
 WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
   AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 GROUP BY insee_code
 """
+
+
+# The ads themselves, one pin each. The explorer's map pins every ad of its
+# current search inside the box, at every zoom, and groups on screen the pins
+# that overlap; the Carte page asks once zoomed in to the street. Every active
+# ad with a position counts, INSEE code or not. The box may be as wide as
+# metropolitan France on a wide screen: what is capped is the count. Newest
+# first, the id breaking ties, so a capped box always shows the same ads.
+LISTING_LIMIT = 1000
+LISTING_MAX_SPAN_DEG = 20.0
+
+_PIN_COLUMNS = "id, title, price, kind, property_type, surface, rooms, city, lat, lng"
 
 
 def _box(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
@@ -66,8 +82,9 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
         return {"type": "FeatureCollection", "features": [], "communes": [], "breaks": [],
                 "too_wide": True, "value_kind": "weighted_cell_medians"}
     rows = query(_COMMUNES_SQL, _box(bbox))
-    ads = {r["code_commune"]: r["ads"] for r in _ads(kind, bbox)}
-    by_code = {r["code_commune"]: {**r, "ads": int(ads.get(r["code_commune"], 0)),
+    ads = {r["code_commune"]: r for r in _ads(kind, bbox)}
+    by_code = {r["code_commune"]: {**r, "ads": int(ads[r["code_commune"]]["ads"])
+                                   if r["code_commune"] in ads else 0,
                                    "median_ppsqm": _round(r["median_ppsqm"])} for r in rows}
     features = []
     for cell in query(_CELLS_SQL, (*_box(bbox), CELL_LIMIT)):
@@ -83,13 +100,45 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
                            "value": c["median_ppsqm"], "cell_value": _round(cell["median_ppsqm"]),
                            "cell_sales": int(cell["n"])},
         })
-    found = sorted(by_code.values(), key=lambda c: -c["sales"])
+    # Ads the sales cells do not account for still get their bubble, at their
+    # own barycentre: zoomed in, a box can hold ads but no cell centre, and an
+    # ad's INSEE code is not always the one DVF files the sales under (Paris
+    # 75056 against its arrondissements 751xx). Dropping them emptied the map
+    # exactly when the user zoomed in to look at them.
+    ads_only = [{"code_commune": code, "commune": a["city"], "sales": 0, "median_ppsqm": None,
+                 "lat": a["lat"], "lng": a["lng"], "ads": int(a["ads"])}
+                for code, a in ads.items() if code not in by_code]
+    found = sorted(by_code.values(), key=lambda c: -c["sales"]) + sorted(
+        ads_only, key=lambda c: (-c["ads"], c["code_commune"]))
     return {
         "type": "FeatureCollection", "features": features, "communes": found,
         "breaks": data.quantile_breaks([c["median_ppsqm"] for c in found]),
         "too_wide": False, "truncated": len(features) >= CELL_LIMIT,
         "value_kind": "weighted_cell_medians", "zone": _zone(found),
     }
+
+
+def listings(bbox: tuple[float, float, float, float],
+             filters: Optional[cache_search.CacheFilters] = None) -> dict[str, Any]:
+    """The active ads of the box that match `filters` (the explorer's search;
+    every sale when absent), for the map's pins. `total` counts them all,
+    `truncated` says the pins stop at `LISTING_LIMIT`."""
+    w, s, e, n = bbox
+    out: dict[str, Any] = {"listings": [], "total": 0, "truncated": False, "too_wide": False}
+    if e - w > LISTING_MAX_SPAN_DEG or n - s > LISTING_MAX_SPAN_DEG:
+        return {**out, "too_wide": True}
+    where, params = cache_search.where_clause(filters or cache_search.CacheFilters.model_validate({}))
+    # B608: `where` is cache_search's fixed fragments, every value goes through a binding.
+    sql = (f"SELECT {_PIN_COLUMNS}, count(*) OVER () AS total FROM lbc.listings "  # nosec B608
+           f"WHERE {where} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? "
+           "ORDER BY first_seen_at DESC, id LIMIT ?")
+    try:
+        rows = query(sql, (*params, *_box(bbox), LISTING_LIMIT))
+    except Exception:  # noqa: BLE001 — no listings cache: an empty street, as for the bubbles
+        return out
+    total = int(rows[0]["total"]) if rows else 0
+    return {"listings": [{k: v for k, v in r.items() if k != "total"} for r in rows],
+            "total": total, "truncated": total > len(rows), "too_wide": False}
 
 
 _PLACE_SQL = """
@@ -125,7 +174,9 @@ def _zone(found: list[dict]) -> dict[str, Any]:
     priced = [c for c in found if c["median_ppsqm"] is not None]
     weight = sum(c["sales"] for c in priced)
     ppsqm = sum(c["sales"] * c["median_ppsqm"] for c in priced) / weight if weight else None
-    return {"communes": len(found), "sales": sales, "ads": sum(c["ads"] for c in found),
+    # `communes` counts the communes with sales (the legend's « N communes »);
+    # `ads` counts every bubble, those of communes without sales included.
+    return {"communes": sum(1 for c in found if c["sales"]), "sales": sales, "ads": sum(c["ads"] for c in found),
             "median_ppsqm": _round(ppsqm)}
 
 

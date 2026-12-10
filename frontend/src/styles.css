@@ -39,6 +39,16 @@
   /* Orange and green as text: the bright tones fail AA on a white page. */
   --accent-text: #c2410c;
   --success-text: #15803d;
+  /* Chart lines, in this order (ChartBlockView): orange, blue, aqua, violet,
+     pink. Checked with the dataviz validator against the panel colour, light
+     and dark: CVD and normal-vision separation pass for neighbours. Aqua and
+     pink sit under 3:1 on light, so the chart always prints a legend with
+     values and a data table. */
+  --series-1: #e0541f;
+  --series-2: #257de0;
+  --series-3: #00b894;
+  --series-4: #6a4ce2;
+  --series-5: #ee7fac;
 }
 
 :root.dark {
@@ -50,6 +60,11 @@
   --muted: #9a9a9a;
   --accent-text: #f0612d;
   --success-text: #22c55e;
+  --series-1: #f0612d;
+  --series-2: #338ced;
+  --series-3: #00a888;
+  --series-4: #9887ef;
+  --series-5: #e24d8b;
 }
 
 @theme inline {

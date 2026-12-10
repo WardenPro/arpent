@@ -10,7 +10,7 @@ from sqlalchemy import select
 from arpent import playbook
 from arpent.appdb import db
 from arpent.appdb.models import Agent, Chat, ToolCallLog
-from arpent.assistant import agents, mcp_bridge
+from arpent.assistant import agents, mcp_bridge, ui_tools
 
 from .test_api_chats import app_with, events, login
 
@@ -124,7 +124,7 @@ def test_a_chat_with_an_agent_gets_its_role_tools_and_model():
     assert system.role == "system" and "Tu ne fais que des calculs de budget." in system.content
     assert system.content.index("Règles") < system.content.index("Budget seul")
     # Offered: its one MCP tool plus the page's UI tools — nothing else.
-    assert [n for n in fake.offered[0] if n != "present_listings"] == ["borrowing_capacity"]
+    assert [n for n in fake.offered[0] if n not in ui_tools.UI_NAMES] == ["borrowing_capacity"]
     end = next(d for e, d in evs if e == "tool_end")
     assert end["name"] == "dossier" and not end["ok"]
     with db.session() as s:
@@ -196,7 +196,7 @@ def test_the_general_agent_consults_specialists_and_synthesises(monkeypatch):
     evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Où acheter ?"}))
     assert evs[-1] == ("done", {"text": "Synthèse : Le Conseiller budget et L'Analyste de zone."})
     # The general agent itself is offered no MCP tool, only the consultation.
-    assert [n for n in fake.offered[0] if n != "present_listings"] == ["consult_agents"]
+    assert [n for n in fake.offered[0] if n not in ui_tools.UI_NAMES] == ["consult_agents"]
     end = next(d for e, d in evs if e == "tool_end")
     assert end["name"] == "consult_agents" and end["ok"]
     result = next(m for m in fake.seen[-1] if m.role == "tool").content

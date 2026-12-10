@@ -7,11 +7,14 @@ the adapter is what lets one loop drive Ollama, Anthropic and OpenAI alike.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional, Protocol, Union
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 Role = Literal["system", "user", "assistant", "tool"]
 
@@ -104,14 +107,38 @@ async def sse_data(lines: AsyncIterator[str]) -> AsyncIterator[str]:
 
 
 def error_text(status: int, body: bytes) -> str:
-    """A short, key-free description of an HTTP error from a provider."""
+    """A short, key-free description of an HTTP error from a provider. The
+    whole answer goes to the log: what the page shows is cut short, and a 400
+    is only understood from what the upstream said in full."""
+    log.warning("le fournisseur a répondu %s : %s", status,
+                body[:4000].decode("utf-8", "replace"))
     try:
         data = json.loads(body)
         detail = data.get("error", data)
-        msg = detail.get("message") if isinstance(detail, dict) else str(detail)
+        msg = _detail(detail) if isinstance(detail, dict) else str(detail)
     except (ValueError, AttributeError):
         msg = body[:200].decode("utf-8", "replace")
-    return f"le fournisseur a répondu {status} : {str(msg)[:300]}"
+    return f"le fournisseur a répondu {status} : {str(msg)[:500]}"
+
+
+def _detail(error: dict[str, Any]) -> str:
+    """The error's message, and what a router says its upstream answered:
+    OpenRouter's own message is only « Provider returned error », the cause
+    is in `metadata.raw`, with the model's host in `metadata.provider_name`."""
+    msg = str(error.get("message") or "")
+    meta = error.get("metadata")
+    if not isinstance(meta, dict) or not meta.get("raw"):
+        return msg
+    raw = meta["raw"] if isinstance(meta["raw"], str) else json.dumps(meta["raw"], ensure_ascii=False)
+    try:  # the upstream's own JSON error: its message is enough
+        inner = json.loads(raw)
+        inner = inner.get("error", inner) if isinstance(inner, dict) else inner
+        if isinstance(inner, dict) and inner.get("message"):
+            raw = str(inner["message"])
+    except ValueError:
+        pass
+    host = f"{meta['provider_name']} : " if meta.get("provider_name") else ""
+    return f"{msg} ({host}{raw[:300]})"
 
 
 def transport_error(e: httpx.HTTPError, timeout: float) -> ProviderError:

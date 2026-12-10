@@ -2,7 +2,7 @@
 
 The one number a landlord actually decides on, and the only one of the
 reference tool's missing columns we can compute from data we already hold —
-DVF gives the sale price, our own `rental` ads give the rent. No external
+DVF gives the sale price, our own `for_rent` ads give the rent. No external
 dataset, no convention to sign.
 
     yield = median rent €/m² × 12 / median sale €/m²
@@ -44,6 +44,10 @@ MIN_SALES = 5
 RENT_PPSQM_MIN = 4.0
 RENT_PPSQM_MAX = 60.0
 
+# The scrapers store a rental ad under the search's kind, `for_rent`; `rental`
+# is the name this module was first written against and is still accepted.
+RENTAL_KINDS = "('for_rent', 'rental')"
+
 _RENTS_CTE = f"""
     SELECT h3_latlng_to_cell(lat, lng, {{res}}) AS cell,
            count(*)                              AS n_rent,
@@ -52,7 +56,7 @@ _RENTS_CTE = f"""
            median(surface)                       AS rent_surface,
            mode(property_type)                   AS rent_type
     FROM lbc.listings
-    WHERE kind = 'rental' AND removed_at IS NULL
+    WHERE kind IN {RENTAL_KINDS} AND removed_at IS NULL
       AND price > 0 AND surface > 0
       AND price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}
       AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
@@ -128,8 +132,12 @@ def commune_yield(
     city: Optional[str] = None,
     property_type: Optional[str] = None,
     res: int = 8,
+    with_cells: bool = True,
 ) -> dict:
     """Gross yield for one commune, both sides shown, plus its cells.
+
+    `with_cells=False` skips the per-cell breakdown (and the H3 grid it reads):
+    the map's comparison panel only needs the commune's own figure.
 
     Deliberately returns the ingredients and not just the ratio: a yield of
     7,4 % computed on four rentals is a different statement from the same
@@ -138,10 +146,19 @@ def commune_yield(
     if not insee and not city:
         raise ValueError("insee or city is required")
 
-    where = ["kind = 'rental'", "removed_at IS NULL", "price > 0", "surface > 0",
+    where = [f"kind IN {RENTAL_KINDS}", "removed_at IS NULL", "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
-    if insee:
+    name = _commune_name(insee) if insee else None
+    if insee and name:
+        # L'indexeur n'écrit pas `insee_code` : une location indexée ne porte
+        # que sa ville et son département. Sans ce repli, le rendement d'une
+        # commune demandé par son code (le dossier) ne voyait aucune location.
+        where.append(
+            "(insee_code = ? OR (insee_code IS NULL AND department = ?"
+            f" AND {_FOLDED_CITY} = replace(lower(strip_accents(?)), '-', ' ')))")
+        params += [insee, _department_of(insee), name]
+    elif insee:
         where.append("insee_code = ?")
         params.append(insee)
     else:
@@ -194,9 +211,24 @@ def commune_yield(
             "dominant_type": rent.get("rent_type"),
         },
         "sales": sale,
-        "cells": _commune_cells(code, res) if code else [],
+        "cells": _commune_cells(code, res) if code and with_cells else [],
         "caveats": caveats,
     }
+
+
+_FOLDED_CITY = "replace(lower(strip_accents(city)), '-', ' ')"
+
+
+def _department_of(insee: str) -> str:
+    """Le département d'un code INSEE : « 974 » outre-mer, « 2A » en Corse."""
+    return insee[:3] if insee.startswith("97") else insee[:2]
+
+
+def _commune_name(insee: str) -> Optional[str]:
+    """Le nom DVF de la commune `insee`, ou None si DVF ne la connaît pas."""
+    rows = query("SELECT any_value(nom_commune) AS name FROM dvf WHERE code_commune = ?",
+                 (insee,))
+    return rows[0]["name"] if rows else None
 
 
 def _commune_sales(

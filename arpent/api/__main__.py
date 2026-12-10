@@ -35,8 +35,13 @@ def _serve(args: argparse.Namespace) -> None:
     if problem := single_worker_problem():
         sys.exit(problem)
     from .. import logs
+    from ..appdb import db
 
     logs.setup()
+    # Migrated before the port opens, so a passing healthcheck means an app
+    # database at head: compose starts the worker, and the smoke test runs
+    # `create-admin`, only then (deploy/compose.yml).
+    db.engine()
     # log_config=None: uvicorn's own loggers then go through the handler
     # above, so its access lines are JSON too in a container.
     # proxy_headers=False: the app reads X-Forwarded-For itself, from the

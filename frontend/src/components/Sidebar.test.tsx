@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../test/utils'
@@ -78,12 +78,34 @@ describe('Sidebar', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('draws a folded rail', async () => {
-    stubApi()
+  it('draws a folded rail of icons', async () => {
+    stubApi({ 'GET /api/v1/notifications': () => ({ body: { items: [], unread: 3 } }) })
     const { onToggle } = renderSidebar({ collapsed: true })
-    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: 'Navigation principale' }),
+    ).not.toBeInTheDocument()
+    const rail = screen.getByRole('navigation', { name: 'Navigation' })
+    const links = within(rail).getAllByRole('link')
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      '/',
+      '/chat',
+      '/documents',
+      '/annonces',
+      '/carte',
+      '/agents',
+      '/notifications',
+    ])
+    // Each icon is named, for a screen reader and as a tooltip.
+    expect(within(rail).getByRole('link', { name: 'Carte' })).toHaveAttribute('title', 'Carte')
+    expect(
+      await within(rail).findByRole('link', { name: 'Notifications, 3 non lues' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Tarifs' })).toHaveAttribute('href', '/tarifs')
+    expect(screen.getByRole('link', { name: /Mon compte/ })).toHaveAttribute('href', '/compte')
+    // The lists have no page of their own: their icons unfold the rail.
+    await userEvent.click(within(rail).getByRole('button', { name: 'Favoris' }))
     await userEvent.click(screen.getByRole('button', { name: 'Déplier la barre latérale' }))
-    expect(onToggle).toHaveBeenCalledOnce()
+    expect(onToggle).toHaveBeenCalledTimes(2)
   })
 
   it('lists the user’s favourites, searches and recent views, and clears the views', async () => {

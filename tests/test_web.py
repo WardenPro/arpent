@@ -214,7 +214,7 @@ def _rent(
 ) -> tuple:
     now = int(time.time())
     return (
-        lid, "leboncoin", "rental", ptype, surface, 3, price, "particulier",
+        lid, "leboncoin", "for_rent", ptype, surface, 3, price, "particulier",
         f"Location {surface:.0f} m²", f"https://example.test/{lid}",
         LAT + offset, LNG + offset, "54000", "Nancy", "54", "54395",
         now - 86400 * 3, now,
@@ -790,7 +790,7 @@ async def test_the_mcp_tool_answers_with_the_same_number(client):
 def test_rentals_are_not_priced_against_sales(client):
     """DVF holds sale prices. Scoring a rent against them does not produce a
     rough answer, it produces a 100 % discount on every rental."""
-    body = client.get(f"/api/listings?bbox={BBOX}&kind=rental").json()["listings"]
+    body = client.get(f"/api/listings?bbox={BBOX}&kind=for_rent").json()["listings"]
     assert len(body) == len(_rentals())
     assert all("score" not in x and "decote_pct" not in x for x in body)
     # The rent per m² is the client's job here — the server declines to price

@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CommunesMap } from '../../api/client'
+import type { CommunesMap, MapListings } from '../../api/client'
 import CommuneMap from './CommuneMap'
 
 type Handler = (e?: unknown) => void
@@ -113,7 +113,41 @@ const DATA: CommunesMap = {
   value_kind: 'weighted_cell_medians',
 }
 
+const PINS: MapListings = {
+  listings: [
+    {
+      id: 'ad/1',
+      title: 'T3 lumineux',
+      price: 185000,
+      kind: 'for_sale',
+      property_type: 'apartment',
+      surface: 62,
+      rooms: 3,
+      city: 'Nancy',
+      lat: 48.69,
+      lng: 6.18,
+    },
+    { id: 'ad2', title: null, price: 750, kind: 'for_rent', lat: 48.691, lng: 6.181 },
+  ],
+  total: 2,
+  truncated: false,
+  too_wide: false,
+}
+
 const called = (name: string) => fake.state.calls.filter((c) => c[0] === name)
+
+/** What the markers still on the map read, French number spacing made plain. */
+const liveLabels = () =>
+  fake.state.markers.filter((m) => !m.removed).map((m) => m.el.textContent?.replace(/\s/g, ' '))
+
+/** A fresh fake map: no style yet, no layer, no marker. */
+function reset() {
+  fake.state.calls = []
+  fake.state.layers.clear()
+  fake.state.sources = new Set(['openmaptiles'])
+  fake.state.markers = []
+  fake.state.styleLoaded = false
+}
 
 /** Fires one of the fake map's listeners, as MapLibre would, inside React's act(). */
 const fire = (event: string) =>
@@ -200,6 +234,86 @@ describe('CommuneMap', () => {
     fake.state.styleLoaded = true
     fake.state.handlers['error']?.()
     expect(called('setStyle')).toHaveLength(1)
+  })
+
+  it('paints the communes that arrive while a zoom is still loading tiles', () => {
+    reset()
+    const props = { base: 'plan' as const, focus: null, onMove: vi.fn(), onSelect: vi.fn() }
+    const view = render(<CommuneMap {...props} selected={null} />)
+    fire('style.load')
+    // Mid-zoom, MapLibre's isStyleLoaded() is false until every tile of every
+    // source is in: the new box's data must be drawn all the same.
+    fake.state.styleLoaded = false
+    view.rerender(<CommuneMap {...props} data={DATA} selected="c" />)
+    expect(called('setData').at(-1)?.[1]).toBe(DATA)
+    expect(called('paint').at(-1)?.[1]).toBe('communes-fill')
+    expect(called('filter').at(-1)?.[2]).toEqual(['==', ['get', 'code_commune'], 'c'])
+  })
+
+  it('waits for the next style when a basemap swap has dropped the layers', () => {
+    reset()
+    const props = { focus: null, selected: null, onMove: vi.fn(), onSelect: vi.fn() }
+    const view = render(<CommuneMap {...props} base="plan" />)
+    fire('style.load')
+    view.rerender(<CommuneMap {...props} base="satellite" />)
+    // The swap is under way: no source to write to, and nothing thrown.
+    const before = called('setData').length
+    view.rerender(<CommuneMap {...props} base="satellite" data={DATA} />)
+    expect(called('setData')).toHaveLength(before)
+    // The new style lands with the latest data.
+    fire('style.load')
+    expect(called('setData').at(-1)?.[1]).toBe(DATA)
+  })
+
+  it('keeps a basemap that has loaded when a tile fails during a zoom', () => {
+    reset()
+    renderMap()
+    fire('style.load')
+    // Tiles still loading: isStyleLoaded() is false, but the style is up.
+    fake.state.styleLoaded = false
+    fire('error')
+    expect(called('setStyle')).toHaveLength(0)
+  })
+
+  it('keeps the bubbles of the communes when the map is zoomed', () => {
+    reset()
+    const props = { base: 'plan' as const, focus: null, selected: null, onSelect: vi.fn() }
+    const view = render(<CommuneMap {...props} onMove={vi.fn()} data={DATA} />)
+    fire('style.load')
+    fire('moveend')
+    // The page keeps the previous box's data while the next one loads.
+    view.rerender(<CommuneMap {...props} onMove={vi.fn()} data={DATA} />)
+    expect(liveLabels()).toEqual(['40', '3'])
+  })
+
+  it('pins each ad once zoomed in to the street, and opens it', () => {
+    reset()
+    const onOpen = vi.fn()
+    const props = { base: 'plan' as const, focus: null, selected: null, onSelect: vi.fn() }
+    const view = render(<CommuneMap {...props} onMove={vi.fn()} onOpen={onOpen} data={DATA} />)
+    fire('style.load')
+    expect(liveLabels()).toEqual(['40', '3'])
+
+    view.rerender(
+      <CommuneMap {...props} onMove={vi.fn()} onOpen={onOpen} data={DATA} listings={PINS} />,
+    )
+    // The pins replace the commune bubbles, which would sit on top of them.
+    const pins = fake.state.markers.filter((m) => !m.removed)
+    expect(liveLabels()).toEqual(['185 000 €', '750 € /mois'])
+    const first = pins[0]!.el
+    expect(first.tagName).toBe('A')
+    expect(first.getAttribute('href')).toBe('/annonces/ad%2F1')
+    expect(first.getAttribute('aria-label')).toMatch(/^T3 lumineux — 185\s000 €$/)
+    expect(pins[1]!.el.getAttribute('aria-label')).toBe('Annonce — 750 € /mois')
+    first.click()
+    expect(onOpen).toHaveBeenCalledWith('ad/1')
+    // A modified click is the browser's: a new tab, not an in-app navigation.
+    first.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+
+    // Back out to the town: the bubbles return.
+    view.rerender(<CommuneMap {...props} onMove={vi.fn()} onOpen={onOpen} data={DATA} />)
+    expect(liveLabels()).toEqual(['40', '3'])
   })
 
   it('covers the map with a skeleton until its style or its load event', () => {

@@ -57,7 +57,7 @@ function listingHTML(d) {
     l.dpe ? 'DPE ' + l.dpe : null, l.ges ? 'GES ' + l.ges : null];
 
   const POP = { land: 'de terrains', parking: 'de dépendances (garages, parkings)' };
-  let score = `<div class="sec empty">${l.kind === 'rental'
+  let score = `<div class="sec empty">${l.kind === 'for_rent'
     ? 'Une location n\'est pas notée : DVF enregistre des ventes, pas des loyers.'
     : `Pas assez de ventes DVF ${POP[l.property_type] || 'comparables'} autour de ce bien pour le noter.`}</div>`;
   if (s) {

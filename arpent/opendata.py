@@ -661,6 +661,129 @@ def dpe_aggregate(records: list[DPERecord]) -> dict:
     }
 
 
+# The map's panels read the same dataset two more ways: the exact A→G count
+# of a whole commune (or a box) through data-fair's `values_agg` — every DPE,
+# not a sample of the latest hundred — and the certificates of one address.
+
+DPE_LABELS = "ABCDEFG"
+
+_DPE_ADDRESS_FIELDS = ",".join([
+    "numero_dpe",
+    "date_etablissement_dpe",
+    "etiquette_dpe",
+    "etiquette_ges",
+    "conso_5_usages_par_m2_ep",
+    "surface_habitable_logement",
+    "type_energie_principale_chauffage",
+    "numero_etage_appartement",
+    "complement_adresse_logement",
+    "type_batiment",
+    "adresse_ban",
+    "identifiant_ban",
+    "_geopoint",
+])
+
+
+async def _dpe_get(endpoint: str, params: dict[str, Any]) -> dict:
+    """One call on the DPE dataset, following ADEME if it moved the dataset."""
+    global _DPE_DATASET
+
+    async with httpx.AsyncClient(timeout=_TIMEOUT, headers={"User-Agent": _UA}) as c:
+        r = await c.get(f"{_DPE_BASE}/{_DPE_DATASET}/{endpoint}", params=params)
+        if r.status_code == 404:
+            new_id = await _resolve_dpe_dataset(c)
+            if not new_id:
+                r.raise_for_status()
+            _DPE_DATASET = new_id
+            r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)
+        r.raise_for_status()
+        return dict(r.json() or {})
+
+
+@with_retry
+async def dpe_distribution(
+    *,
+    code_insee: Optional[str] = None,
+    bbox: Optional[tuple[float, float, float, float]] = None,
+) -> dict:
+    """Every DPE label of a commune (INSEE code) or of a box (west, south, east,
+    north), counted by ADEME: `{counts: {A..G}, total, passoires_pct}`.
+
+    `passoires_pct` is the share of F and G — the « passoires thermiques » the
+    rental ban targets — over the labelled DPE, None when there is none.
+    """
+    if not code_insee and bbox is None:
+        raise ValueError("dpe_distribution: code_insee or bbox is required")
+    params: dict[str, Any] = {"field": "etiquette_dpe", "agg_size": 20, "size": 0}
+    if code_insee:
+        params["qs"] = f'code_insee_ban:"{code_insee}"'
+    if bbox is not None:
+        params["bbox"] = ",".join(f"{v:.6f}" for v in bbox)
+    data = await _dpe_get("values_agg", params)
+    counts = dict.fromkeys(DPE_LABELS, 0)
+    for agg in data.get("aggs") or []:
+        label = str(agg.get("value") or "").strip().upper()
+        if label in counts:
+            counts[label] += int(agg.get("total") or 0)
+    total = sum(counts.values())
+    passoires = counts["F"] + counts["G"]
+    return {
+        "counts": counts,
+        "total": total,
+        "passoires_pct": round(100.0 * passoires / total, 1) if total else None,
+    }
+
+
+def _parse_dpe_address_row(item: dict) -> dict:
+    floor = _to_int(item.get("numero_etage_appartement"))
+    return {
+        "numero_dpe": item.get("numero_dpe"),
+        "etiquette_dpe": (item.get("etiquette_dpe") or "").strip().upper() or None,
+        "etiquette_ges": (item.get("etiquette_ges") or "").strip().upper() or None,
+        "surface": _to_float(item.get("surface_habitable_logement")),
+        "conso_kwh_m2": _to_float(item.get("conso_5_usages_par_m2_ep")),
+        "energie": item.get("type_energie_principale_chauffage") or None,
+        "date": item.get("date_etablissement_dpe") or None,
+        "etage": floor,
+        "complement": (item.get("complement_adresse_logement") or "").strip() or None,
+        "type_batiment": item.get("type_batiment") or None,
+        "adresse": item.get("adresse_ban") or None,
+        "identifiant_ban": item.get("identifiant_ban") or None,
+    }
+
+
+@with_retry
+async def dpe_at_address(
+    *,
+    ban_ids: Optional[list[str]] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius_m: int = 20,
+    limit: int = 300,
+) -> list[dict]:
+    """The DPE certificates of a building, most recent first.
+
+    By BAN address id when the caller knows the building's addresses (the RNB
+    gives them: exact), else around a point (`radius_m` metres: the DPE are
+    geolocated on their BAN address, so a small radius catches the door).
+    """
+    params: dict[str, Any] = {
+        "size": min(limit, 1000),
+        "select": _DPE_ADDRESS_FIELDS,
+        "sort": "-date_etablissement_dpe",
+    }
+    ids = [i for i in (ban_ids or []) if i]
+    if ids:
+        quoted = " OR ".join(f'"{i}"' for i in ids[:20])
+        params["qs"] = f"identifiant_ban:({quoted})"
+    elif lat is not None and lng is not None:
+        params["geo_distance"] = f"{lng:.6f},{lat:.6f},{int(radius_m)}m"
+    else:
+        raise ValueError("dpe_at_address: ban_ids or lat/lng is required")
+    data = await _dpe_get("lines", params)
+    return [_parse_dpe_address_row(item) for item in data.get("results") or []]
+
+
 # ---------- Marché immobilier (OpenDataSoft DVF) ----------
 #
 # Uses the free OpenDataSoft API (public.opendatasoft.com) to fetch

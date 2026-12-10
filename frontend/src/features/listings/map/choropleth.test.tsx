@@ -1,0 +1,154 @@
+import { render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import type { CommunesMap } from '../../../api/client'
+import { padBbox, type SectionsMap } from '../../../api/map'
+import { fromCommunes, fromSections, type Choropleth } from './choropleth'
+import { boundsOf } from './geo'
+import { PriceRamp } from './PriceRamp'
+
+const COMMUNES: CommunesMap = {
+  type: 'FeatureCollection',
+  features: [{ type: 'Feature', id: 'c1', properties: { value: 3200 }, geometry: null }],
+  communes: [],
+  breaks: [2000, 2500, 3000, 3500, 4000],
+  too_wide: false,
+  truncated: true,
+  value_kind: 'weighted_cell_medians',
+  zone: { communes: 7, sales: 1, ads: 3, median_ppsqm: 2950 },
+}
+
+describe('choropleth source', () => {
+  it('turns the commune map into what the explorer map and legend read', () => {
+    const c = fromCommunes(COMMUNES)
+    expect(c).toEqual({
+      source: 'commune',
+      unit: ['commune', 'communes'],
+      geojson: { type: 'FeatureCollection', features: COMMUNES.features },
+      breaks: COMMUNES.breaks,
+      zone: { medianPpsqm: 2950, sales: 1, units: 7 },
+      tooWide: false,
+      truncated: true,
+    })
+    expect(fromCommunes({ ...COMMUNES, zone: null, too_wide: true }).zone).toBeNull()
+    expect(
+      fromCommunes({ ...COMMUNES, zone: { ...COMMUNES.zone!, median_ppsqm: null } }).zone,
+    ).toMatchObject({ medianPpsqm: null })
+  })
+})
+
+describe('section source', () => {
+  const feature = (code: string, value: number | null, sales: number) => ({
+    type: 'Feature',
+    id: code,
+    geometry: null,
+    properties: { code, label: `Nancy · section ${code.slice(-2)}`, value, sales },
+  })
+  const SECTIONS: SectionsMap = {
+    type: 'FeatureCollection',
+    features: [
+      feature('54395000AB', 2600, 10),
+      feature('54395000AC', 2200, 25),
+      feature('54395000AD', 3000, 5),
+      feature('54395000AE', null, 0),
+    ],
+    breaks: [2400, 2800],
+    kind: 'all',
+    too_wide: false,
+    truncated: false,
+    available: true,
+    value_kind: 'section_median',
+  }
+
+  it('sums up the zone itself: the median of the sales, over the sections on screen', () => {
+    expect(fromSections(SECTIONS)).toEqual({
+      source: 'section',
+      unit: ['section', 'sections'],
+      geojson: { type: 'FeatureCollection', features: SECTIONS.features },
+      breaks: [2400, 2800],
+      // 25 of the 40 sales sit at 2 200 €/m²: more than half.
+      zone: { medianPpsqm: 2200, sales: 40, units: 4 },
+      tooWide: false,
+      truncated: false,
+    })
+  })
+
+  it('has no zone without sections, and no median without sales', () => {
+    expect(fromSections({ ...SECTIONS, features: [], too_wide: true })).toMatchObject({
+      zone: null,
+      tooWide: true,
+    })
+    const unpriced = fromSections({ ...SECTIONS, features: [feature('54395000AE', null, 0)] })
+    expect(unpriced.zone).toEqual({ medianPpsqm: null, sales: 0, units: 1 })
+  })
+
+  it('names its unit in the legend', () => {
+    render(<PriceRamp data={fromSections(SECTIONS)} loading={false} error={false} />)
+    const legend = screen.getByRole('region', { name: 'Légende des prix' })
+    expect(legend).toHaveTextContent(/prix de vente \(€\/m², ventes\) · par section/i)
+    expect(legend).toHaveTextContent(/2\s200\s€\/m²\s·\s40 ventes · 4 sections/)
+  })
+})
+
+describe('PriceRamp', () => {
+  const data = fromCommunes(COMMUNES)
+  const legend = () => screen.getByRole('region', { name: 'Légende des prix' })
+
+  it('shows the ramp, its five cut points and the zone, ranges spelled out for readers', () => {
+    render(<PriceRamp data={data} loading={false} error={false} />)
+    expect(legend()).toHaveTextContent(/2\s950\s€\/m²\s·\s1 vente · 7 communes/)
+    const items = within(legend()).getAllByRole('listitem', { hidden: true })
+    expect(items.map((li) => li.textContent?.replace(/\s/g, ' '))).toEqual([
+      'moins de 2 000 €/m²',
+      '2 000 à 2 500 €/m²',
+      '2 500 à 3 000 €/m²',
+      '3 000 à 3 500 €/m²',
+      '3 500 à 4 000 €/m²',
+      '4 000 €/m² et plus',
+    ])
+  })
+
+  it('has a single colour for a single priced unit', () => {
+    const one: Choropleth = {
+      ...data,
+      breaks: [],
+      zone: { medianPpsqm: 2400, sales: 12, units: 1 },
+    }
+    render(<PriceRamp data={one} loading={false} error={false} />)
+    expect(within(legend()).getAllByRole('listitem', { hidden: true })).toHaveLength(1)
+    expect(legend()).toHaveTextContent('Un seul prix dans la zone')
+    expect(legend()).toHaveTextContent('12 ventes · 1 commune')
+  })
+
+  it('says why nothing is painted', () => {
+    const { rerender } = render(<PriceRamp data={undefined} loading error={false} />)
+    expect(legend()).toHaveTextContent('Chargement des prix…')
+    expect(legend()).toHaveAttribute('aria-busy', 'true')
+    rerender(<PriceRamp data={{ ...data, tooWide: true }} loading={false} error={false} />)
+    expect(legend()).toHaveTextContent('Zoomez sur une région pour afficher les prix.')
+    rerender(<PriceRamp data={{ ...data, zone: null }} loading={false} error={false} />)
+    expect(legend()).toHaveTextContent('Aucune vente dans la zone.')
+    rerender(<PriceRamp data={data} loading={false} error />)
+    expect(legend()).toHaveTextContent('Données de prix indisponibles.')
+  })
+})
+
+describe('boxes', () => {
+  it('frames the located ads, and nothing without one', () => {
+    expect(boundsOf([])).toBeNull()
+    expect(boundsOf([{ lat: null, lng: 2 }, { lat: 48 }])).toBeNull()
+    expect(
+      boundsOf([
+        { lat: 48.5, lng: 6.1 },
+        { lat: null, lng: null },
+        { lat: 43.2, lng: 5.6 },
+        { lat: 48.9, lng: 2.3 },
+      ]),
+    ).toEqual([2.3, 43.2, 6.1, 48.9])
+    expect(boundsOf([{ lat: 1, lng: 2 }])).toEqual([2, 1, 2, 1])
+  })
+
+  it('asks for pins a margin wider than the screen', () => {
+    expect(padBbox([0, 40, 10, 50])).toEqual([-1.5, 38.5, 11.5, 51.5])
+    expect(padBbox([0, 0, 2, 2], 0)).toEqual([0, 0, 2, 2])
+  })
+})

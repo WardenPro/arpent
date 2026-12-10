@@ -40,9 +40,12 @@ const WHEEL_PAUSE_MS = 450
 export function ListingsBlockView({
   block,
   onOpenRight,
+  opened = false,
 }: {
   block: ListingsBlock
-  onOpenRight: (block: ListingsBlock) => void
+  onOpenRight: (block: ListingsBlock | null) => void
+  /** Shown on the right right now: the button says so, and closes it. */
+  opened?: boolean
 }) {
   const query = useListingCards(block.listing_ids)
   const cards = query.data ?? []
@@ -188,10 +191,13 @@ export function ListingsBlockView({
         </Link>
         <button
           type="button"
-          onClick={() => onOpenRight(block)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
+          onClick={() => onOpenRight(opened ? null : block)}
+          aria-pressed={opened}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-panel-hover ${
+            opened ? 'border-accent/60 text-accent-fg' : 'border-line'
+          }`}
         >
-          <PanelRight size={14} aria-hidden /> Comparer
+          <PanelRight size={14} aria-hidden /> {opened ? 'Ouvert à droite' : 'Comparer'}
         </button>
       </div>
     </section>
@@ -207,7 +213,9 @@ export function ListingsBlockView({
  * whatever their own, and stick out by `PEEK` alone. Only the top card can be
  * reached or read; the next one shows its price and kind in the strip that
  * sticks out, so one sees what comes before going there, and the photos of
- * those behind are already loading.
+ * those behind are already loading. The slide runs even when the system asks
+ * for reduced motion (Windows does once its animation effects are off): it is
+ * how one sees which way the deck went.
  */
 function DeckCard({ card, offset }: { card: ListingCard; offset: number }) {
   const top = offset === 0
@@ -222,7 +230,7 @@ function DeckCard({ card, offset }: { card: ListingCard; offset: number }) {
       aria-hidden={!top}
       inert={!top}
       style={{ transform, zIndex: 10 - Math.abs(offset) }}
-      className={`[grid-area:1/1/2/2] origin-bottom transition-[transform,opacity] duration-500 ease-[cubic-bezier(.34,1.4,.64,1)] motion-reduce:transition-none ${
+      className={`[grid-area:1/1/2/2] origin-bottom transition-[transform,opacity] duration-500 ease-[cubic-bezier(.34,1.4,.64,1)] ${
         top ? 'relative' : 'absolute inset-0 overflow-hidden rounded-xl'
       } ${hidden ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
     >

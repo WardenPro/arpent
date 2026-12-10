@@ -3,7 +3,7 @@ import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { vi } from 'vitest'
-import type { Agent, DocumentOut, ListingCard, SearchPage } from '../api/client'
+import type { Agent, DocumentOut, Environs, ListingCard, SearchPage } from '../api/client'
 
 /** Renders `ui` at `path` with a fresh query cache (no retries, no sharing between tests). */
 export function renderPage(ui: ReactElement, { path = '/', route = '*' } = {}) {
@@ -54,6 +54,84 @@ export function makeCard(id: string, extra: Partial<ListingCard> = {}): ListingC
   }
 }
 
+/** The « Environs » of an ad: one line per risk family, a few places. */
+export function makeEnvirons(id: string, extra: Partial<Environs> = {}): Environs {
+  const place = (key: string, label: string, radius_m: number, nearest: [string, number][]) => ({
+    key,
+    label,
+    radius_m,
+    count: nearest.length,
+    nearest: nearest.map(([name, distance_m]) => ({ name, distance_m })),
+  })
+  return {
+    listing_id: id,
+    location: { lat: 43.17, lng: 5.6, insee_code: '13028', city: 'La Ciotat', blurred: true },
+    risks: [
+      {
+        kind: 'rga',
+        label: 'Retrait-gonflement des argiles',
+        scope: 'point',
+        status: 'high',
+        level: 'Exposition forte',
+        count: null,
+        details: [],
+        error: null,
+      },
+      {
+        kind: 'azi',
+        label: 'Atlas des zones inondables',
+        scope: 'commune',
+        status: 'none',
+        level: null,
+        count: 0,
+        details: [],
+        error: null,
+      },
+      {
+        kind: 'catnat',
+        label: 'Arrêtés de catastrophe naturelle',
+        scope: 'commune',
+        status: 'high',
+        level: '13 arrêtés, le dernier pour un événement de 2019',
+        count: 13,
+        details: ['Inondations et/ou Coulées de Boue (23/10/2019)'],
+        error: null,
+      },
+      {
+        kind: 'radon',
+        label: 'Potentiel radon',
+        scope: 'commune',
+        status: 'error',
+        level: null,
+        count: null,
+        details: [],
+        error: 'timeout after 12s',
+      },
+    ],
+    transports: [
+      place('rail_station', 'Gare', 3000, [['Gare de La Ciotat', 2400]]),
+      place('bus_stop', 'Arrêt de bus', 500, [
+        ['Guérin Mairie', 152],
+        ['Kennedy', 410],
+      ]),
+      place('metro_station', 'Métro', 1000, []),
+    ],
+    schools: [
+      place('primary_school', 'École primaire ou élémentaire', 1500, [['École Jean Jaurès', 380]]),
+      place('high_school', 'Lycée', 3000, [['Lycée Lumière', 1250]]),
+    ],
+    health: [place('pharmacy', 'Pharmacie', 1000, [['Pharmacie Jouve', 300]])],
+    shops: [place('bakery', 'Boulangerie', 1000, [])],
+    sources: [
+      { name: 'rga', ok: true, error: null },
+      { name: 'radon', ok: false, error: 'timeout after 12s' },
+      { name: 'overpass', ok: true, error: null },
+    ],
+    notes: ['La position d’une annonce est floutée par le site.'],
+    ...extra,
+  }
+}
+
 export function makePage(listings: ListingCard[], extra: Partial<SearchPage> = {}): SearchPage {
   return {
     total: listings.length,
@@ -66,7 +144,13 @@ export function makePage(listings: ListingCard[], extra: Partial<SearchPage> = {
   }
 }
 
-type Reply = { status?: number; body?: unknown; sse?: [string, unknown][] }
+type Reply = {
+  status?: number
+  body?: unknown
+  sse?: [string, unknown][]
+  /** The connection drops after the `sse` events, as through a proxy that gives up. */
+  cut?: boolean
+}
 type Handler = (url: URL, request: Request) => Reply | Promise<Reply>
 
 export function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
@@ -158,11 +242,20 @@ export function stubApi(routes: Record<string, Handler> = {}) {
       status = 200,
       body,
       sse,
+      cut,
     } = handler ? await handler(url, request) : { status: 404, body: { detail: 'not found' } }
     if (sse) {
       // A server-sent-event stream: `[event, data]` pairs, sent as one body.
       const text = sse.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
-      return new Response(text, { status, headers: { 'Content-Type': 'text/event-stream' } })
+      const headers = { 'Content-Type': 'text/event-stream' }
+      if (!cut) return new Response(text, { status, headers })
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(text))
+          c.error(new TypeError('network error'))
+        },
+      })
+      return new Response(stream, { status, headers })
     }
     const payload = status === 204 ? null : JSON.stringify(body ?? null)
     return new Response(payload, { status, headers: { 'Content-Type': 'application/json' } })

@@ -1,13 +1,16 @@
 import { FileText } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ListingsBlock } from '../../api/chats'
+import type { ListingsBlock, UiBlock } from '../../api/chats'
 import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { elapsed } from '../../lib/elapsed'
 import { formatFullDate, formatMessageTime } from '../../lib/format'
 import { answerTimes } from './answerTimes'
+import { ChartBlockView } from './ChartBlockView'
 import { ChatImage } from './ChatImage'
+import { joinAnswers } from './joinAnswers'
+import { blockKey } from './links'
 import { ListingsBlockView } from './ListingsBlockView'
 import { Thinking } from './Thinking'
 import { ToolsDisclosure } from './ToolsDisclosure'
@@ -18,11 +21,13 @@ interface Props {
   live: LiveAnswer | null
   /** An answer written while nobody followed its stream (the page was left). */
   pending?: PendingAnswer | null
-  onOpenRight: (block: ListingsBlock) => void
+  onOpenRight: (block: ListingsBlock | null) => void
+  /** `blockKey` of the card shown on the right, if any. */
+  opened?: string | null
 }
 
 /** The conversation: stored messages, then the answer being streamed. */
-export function Messages({ messages, live, pending, onOpenRight }: Props) {
+export function Messages({ messages, live, pending, onOpenRight, opened = null }: Props) {
   // The question is stored first, the answer only as the stream ends. A fetch
   // mid-stream may bring the question alone: the live answer stays until the
   // stream has finished and the refetch holds more than the question. Only a
@@ -31,10 +36,12 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
   const answered = !!live && live.finished && messages.length > live.baseline + 1
   // The last answer is still being written: no « répondu en » on it yet.
   const writing = (!!live && !answered) || (!live && !!pending)
-  const timing = answerTimes(messages, writing)
+  // Counted above on the stored messages, drawn below one bubble per answer.
+  const shown = joinAnswers(messages)
+  const timing = answerTimes(shown, writing)
   return (
     <ol className="flex flex-col gap-6" aria-live="polite">
-      {messages.map((m) =>
+      {shown.map((m) =>
         m.role === 'user' ? (
           <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} at={m.created_at} />
         ) : (
@@ -42,8 +49,9 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
             key={m.id}
             text={m.content}
             tools={m.tools}
-            blocks={m.blocks as unknown as ListingsBlock[]}
+            blocks={m.blocks as unknown as UiBlock[]}
             onOpenRight={onOpenRight}
+            opened={opened}
             at={m.created_at}
             took={timing.get(m.id)}
             stopped={m.stopped}
@@ -60,6 +68,7 @@ export function Messages({ messages, live, pending, onOpenRight }: Props) {
             tools={live.tools}
             blocks={live.blocks}
             onOpenRight={onOpenRight}
+            opened={opened}
             pending={!live.error}
             since={live.started}
             error={live.error}
@@ -136,8 +145,9 @@ function UserBubble({
 interface AnswerProps {
   text: string
   tools: { name: string; ok?: boolean; duration_ms?: number }[]
-  blocks: ListingsBlock[]
-  onOpenRight: (block: ListingsBlock) => void
+  blocks: UiBlock[]
+  onOpenRight: (block: ListingsBlock | null) => void
+  opened: string | null
   pending?: boolean
   since?: number
   error?: string | null
@@ -156,6 +166,7 @@ function Answer({
   tools,
   blocks,
   onOpenRight,
+  opened,
   pending,
   since,
   error,
@@ -177,11 +188,18 @@ function Answer({
         </div>
       )}
       {pending && !text && <Thinking since={since} />}
-      {blocks
-        .filter((b) => b.type === 'listings')
-        .map((b, i) => (
-          <ListingsBlockView key={i} block={b} onOpenRight={onOpenRight} />
-        ))}
+      {blocks.map((b, i) =>
+        b.type === 'listings' ? (
+          <ListingsBlockView
+            key={i}
+            block={b}
+            opened={opened === blockKey(b)}
+            onOpenRight={onOpenRight}
+          />
+        ) : b.type === 'chart' ? (
+          <ChartBlockView key={i} block={b} />
+        ) : null,
+      )}
       {stopped && <p className="text-sm text-muted italic">Réponse interrompue.</p>}
       {error && (
         <p role="alert" className="text-sm text-red-500">

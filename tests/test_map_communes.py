@@ -2,15 +2,19 @@
 world plus the explorer's ads (Nancy, INSEE 54395)."""
 from __future__ import annotations
 
+import sqlite3
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
 from arpent.api import main
-from arpent.tools import map_communes
+from arpent.tools import cache_search, map_communes
+from arpent.tools.cache_search import CacheFilters
 from arpent.web import data
 
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
-from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
+from .test_web import LAT, LNG, _rentals, world  # noqa: F401 — fixture re-export
 
 BOX = (LNG - 0.2, LAT - 0.2, LNG + 0.2, LAT + 0.2)
 
@@ -39,7 +43,11 @@ def test_tap_compare_with_the_legacy_grid(explorer):  # noqa: F811
 
 
 def test_rent_bubbles_and_wide_boxes(explorer):  # noqa: F811
-    assert all(c["ads"] == 0 for c in map_communes.communes(BOX, "for_rent")["communes"])
+    # Les locations du monde de test sont écrites en `for_rent`, comme par
+    # l'indexeur (elles l'étaient en « rental », que rien ne lisait) : toutes à Nancy.
+    rents = map_communes.communes(BOX, "for_rent")["communes"]
+    assert next(c for c in rents if c["code_commune"] == "54395")["ads"] == len(_rentals())
+    assert all(c["ads"] == 0 for c in rents if c["code_commune"] != "54395")
     wide = map_communes.communes((0, 40, 8, 50))
     assert wide["too_wide"] and wide["features"] == []
 
@@ -93,3 +101,256 @@ def test_place_centres_the_map_on_a_commune(api):
     assert abs(body["lat"] - LAT) < 0.2 and abs(body["lng"] - LNG) < 0.2
     assert api.get("/api/v1/map/place", params={"name": "Atlantide"}).status_code == 404
     assert api.get("/api/v1/map/place", params={"name": ""}).status_code == 422
+
+
+# ------------------------------------------------- zoomed in: ads stay on the map
+#
+# Signalé : « quand je zoome, la carte n'affiche plus les biens en base ». Les
+# bulles n'étaient gardées que pour les communes dont une maille DVF res-8 a
+# son centre dans la boîte : zoomé entre deux mailles, ou pour une annonce dont
+# le code INSEE n'est pas celui des ventes (Paris 75056 contre 751xx), les
+# annonces bien présentes dans la boîte disparaissaient.
+
+_AD_COLUMNS = """id, site, kind, property_type, surface, rooms, price, title, url,
+                 lat, lng, zipcode, city, department, insee_code, first_seen_at,
+                 last_seen_at, removed_at"""
+
+# North-east of the Nancy sales block (48.690–48.700, 6.180–6.193): no res-8
+# cell centre anywhere near.
+LONELY = (48.75, 6.25)
+ZOOMED = (6.245, 48.745, 6.255, 48.755)
+
+
+def _map_ad(lid, lat, lng, *, kind="for_sale", insee="54395", city="Nancy", price=100_000,
+            removed=None, first_seen=None):
+    now = int(time.time())
+    return (lid, "leboncoin", kind, "apartment", 50.0, 2, price, f"Annonce {lid}",
+            f"https://www.leboncoin.fr/ad/{lid}", lat, lng, "54000", city, "54", insee,
+            first_seen or now - 86400, now, removed)
+
+
+def _add_ads(world_dir, ads):
+    conn = sqlite3.connect(world_dir / "listings.db")
+    conn.executemany(f"INSERT INTO listings ({_AD_COLUMNS}) VALUES ({','.join('?' * 18)})", ads)
+    conn.commit()
+    conn.close()
+
+
+def _active_in_box(world_dir, box, kind):
+    w, s, e, n = box
+    conn = sqlite3.connect(world_dir / "listings.db")
+    (count,) = conn.execute(
+        "SELECT count(*) FROM listings WHERE removed_at IS NULL AND kind = ? "
+        "AND insee_code IS NOT NULL AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?",
+        (kind, s, n, w, e)).fetchone()
+    conn.close()
+    return count
+
+
+def test_zoomed_on_ads_without_a_visible_sales_cell(explorer):  # noqa: F811
+    _add_ads(explorer, [_map_ad("lonely-1", *LONELY), _map_ad("lonely-2", LONELY[0] + 0.001,
+                                                             LONELY[1] + 0.002)])
+    out = map_communes.communes(ZOOMED)
+    assert out["features"] == []  # no sales cell in so small a box
+    [nancy] = out["communes"]
+    assert nancy["code_commune"] == "54395" and nancy["ads"] == 2
+    assert nancy["commune"] == "Nancy" and nancy["sales"] == 0 and nancy["median_ppsqm"] is None
+    # Placed at the ads' own barycentre, inside the box.
+    assert nancy["lat"] == pytest.approx(LONELY[0] + 0.0005)
+    assert nancy["lng"] == pytest.approx(LONELY[1] + 0.001)
+    assert out["zone"]["ads"] == 2 and out["zone"]["sales"] == 0
+
+
+def test_ads_whose_code_is_not_the_sales_one_still_count(explorer):  # noqa: F811
+    """Paris: leboncoin says 75056, DVF records the arrondissement (751xx). The
+    ad keeps its own bubble, next to the communes that have sales."""
+    _add_ads(explorer, [_map_ad("paris-1", LAT + 0.004, LNG + 0.004, insee="75056", city="Paris"),
+                        _map_ad("paris-2", LAT + 0.006, LNG + 0.006, insee="75056", city="Paris")])
+    out = map_communes.communes(BOX)
+    paris = next(c for c in out["communes"] if c["code_commune"] == "75056")
+    assert paris["commune"] == "Paris" and paris["ads"] == 2 and paris["sales"] == 0
+    assert paris["lat"] == pytest.approx(LAT + 0.005) and paris["lng"] == pytest.approx(LNG + 0.005)
+    # Communes with sales come first; the legend's classes ignore the price-less one.
+    assert out["communes"][0]["sales"] > 0
+    assert out["breaks"] == data.quantile_breaks(
+        [c["median_ppsqm"] for c in out["communes"] if c["sales"]])
+    assert out["zone"]["communes"] == sum(1 for c in out["communes"] if c["sales"])
+
+
+@pytest.mark.parametrize("kind", ["for_sale", "for_rent"])
+def test_every_active_ad_in_the_box_is_counted(explorer, kind):  # noqa: F811
+    _add_ads(explorer, [
+        _map_ad("z-sale", *LONELY), _map_ad("z-rent", *LONELY, kind="for_rent"),
+        _map_ad("z-paris", LAT + 0.004, LNG + 0.004, insee="75056", city="Paris", kind=kind),
+        # Sold or withdrawn: off the map.
+        _map_ad("z-gone", LAT + 0.004, LNG + 0.004, kind=kind, removed=int(time.time())),
+    ])
+    for box in (BOX, ZOOMED, (LNG - 0.01, LAT - 0.01, LNG + 0.01, LAT + 0.01)):
+        out = map_communes.communes(box, kind)
+        assert out["zone"]["ads"] == sum(c["ads"] for c in out["communes"])
+        assert out["zone"]["ads"] == _active_in_box(explorer, box, kind), box
+    assert map_communes.communes(ZOOMED, kind)["zone"]["ads"] == 1
+
+
+def test_an_empty_zoomed_box_has_no_bubble(explorer):  # noqa: F811
+    out = map_communes.communes((1.0, 45.0, 1.01, 45.01))
+    assert out["communes"] == [] and out["features"] == [] and out["zone"]["ads"] == 0
+
+
+def test_no_listings_cache_while_zoomed(explorer, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
+    assert map_communes.communes(ZOOMED)["communes"] == []
+
+
+# ------------------------------------------- street level: one pin per ad
+
+STREET = (LNG - 0.01, LAT - 0.01, LNG + 0.01, LAT + 0.01)
+
+
+def test_street_level_lists_the_ads_themselves(explorer):  # noqa: F811
+    _add_ads(explorer, [
+        _map_ad("pin-rent", LAT + 0.004, LNG + 0.004, kind="for_rent", price=800),
+        _map_ad("pin-gone", LAT + 0.004, LNG + 0.004, removed=int(time.time())),
+        _map_ad("pin-paris", LAT + 0.004, LNG + 0.004, insee="75056", city="Paris"),
+        _map_ad("pin-noinsee", LAT + 0.005, LNG + 0.005, insee=None, city=None),
+        _map_ad("pin-far", *LONELY),
+    ])
+    out = map_communes.listings(STREET)
+    got = {l["id"] for l in out["listings"]}
+    # Every active sale in the box, whatever its INSEE code (or lack of one).
+    assert {"pin-paris", "pin-noinsee", "seaview", "commerce", "pro-flat", "bargain"} <= got
+    assert not got & {"pin-rent", "pin-gone", "pin-far", "far-away"}
+    assert all(l["kind"] == "for_sale" for l in out["listings"])
+    assert out["total"] == len(out["listings"]) and not out["truncated"] and not out["too_wide"]
+    w, s, e, n = STREET
+    assert all(w <= l["lng"] <= e and s <= l["lat"] <= n for l in out["listings"])
+    pin = next(l for l in out["listings"] if l["id"] == "pin-paris")
+    assert pin == {"id": "pin-paris", "title": "Annonce pin-paris", "price": 100_000.0,
+                   "kind": "for_sale", "property_type": "apartment", "surface": 50.0,
+                   "rooms": 2, "city": "Paris", "lat": LAT + 0.004, "lng": LNG + 0.004}
+    rents = map_communes.listings(STREET, CacheFilters(kind="for_rent"))["listings"]
+    assert "pin-rent" in {l["id"] for l in rents}
+    assert all(l["kind"] == "for_rent" for l in rents)
+
+
+def test_street_level_is_capped_newest_first(explorer, monkeypatch):  # noqa: F811
+    now = int(time.time())
+    _add_ads(explorer, [_map_ad(f"cap-{i}", LAT + 0.004, LNG + 0.004, first_seen=now - i)
+                        for i in range(5)]
+             # Same first sighting: the id breaks the tie, the same way every time.
+             + [_map_ad(f"tie-{c}", LAT + 0.004, LNG + 0.004, first_seen=now + 10) for c in "ba"])
+    monkeypatch.setattr(map_communes, "LISTING_LIMIT", 4)
+    out = map_communes.listings(STREET)
+    assert [l["id"] for l in out["listings"]] == ["tie-a", "tie-b", "cap-0", "cap-1"]
+    assert out["truncated"] and out["total"] > 4
+    assert map_communes.listings(STREET) == out
+
+
+def test_pins_refuse_only_boxes_wider_than_a_country(explorer):  # noqa: F811
+    wide = map_communes.listings((-30.0, 30.0, 30.0, 60.0))
+    assert wide == {"listings": [], "total": 0, "truncated": False, "too_wide": True}
+    empty = map_communes.listings((1.0, 45.0, 1.01, 45.01))
+    assert empty == {"listings": [], "total": 0, "truncated": False, "too_wide": False}
+    # An inverted box contains nothing, rather than everything.
+    assert map_communes.listings((LNG + 0.01, LAT, LNG - 0.01, LAT + 0.01))["listings"] == []
+
+
+def test_street_level_without_a_listings_cache(explorer, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
+    assert map_communes.listings(STREET) == {
+        "listings": [], "total": 0, "truncated": False, "too_wide": False}
+
+
+def test_listings_route(api):
+    bbox = ",".join(str(v) for v in STREET)
+    r = api.get("/api/v1/map/listings", params={"bbox": bbox})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["listings"] and body["total"] == len(body["listings"]) and not body["too_wide"]
+    rents = api.get("/api/v1/map/listings", params={"bbox": bbox, "kind": "for_rent"}).json()
+    assert all(l["kind"] == "for_rent" for l in rents["listings"])
+    planisphere = "-30,30,30,60"
+    assert api.get("/api/v1/map/listings", params={"bbox": planisphere}).json()["too_wide"]
+    for bad in ("1,2,3", "a,b,c,d", "1,2,3,4,5"):
+        assert api.get("/api/v1/map/listings", params={"bbox": bad}).status_code == 422, bad
+    assert api.get("/api/v1/map/listings", params={"bbox": bbox, "kind": "car"}).status_code == 422
+    assert api.get("/api/v1/map/listings").status_code == 422  # no box, no pins
+
+
+# ------------------------------------- the explorer's map: its search, any zoom
+#
+# La vue « Carte » de l'explorateur épingle les annonces de la recherche en
+# cours dans la zone affichée, à tous les zooms : mêmes filtres que la liste,
+# des boîtes aussi larges qu'une région ou la France, un plafond sur le nombre.
+
+def _pins(box=STREET, **filters):
+    return {l["id"] for l in map_communes.listings(box, CacheFilters(**filters))["listings"]}
+
+
+def test_pins_follow_the_explorers_filters(explorer):  # noqa: F811
+    _add_ads(explorer, [_map_ad("cheap-far", *LONELY, price=50_000),
+                        _map_ad("dear", LAT + 0.004, LNG + 0.004, price=400_000)])
+    every = _pins()
+    assert {"seaview", "commerce", "pro-flat", "bargain", "dear"} <= every
+    assert "cheap-far" not in every  # outside the box, whatever its price
+    assert "dear" not in _pins(price_max=150_000)
+    assert {"seaview", "commerce"} <= _pins(price_max=150_000)
+    # Keywords, seller, DPE: the explorer's own SQL, not a copy of it.
+    assert _pins(q="vue mer") == {"seaview", "pro-flat"}
+    assert _pins(seller_kind="pro") == {"pro-flat"}
+    assert {"seaview", "pro-flat"} <= _pins(dpe_max="B")
+    assert "commerce" not in _pins(dpe_max="B")
+    assert _pins(property_type="house") == set()
+    assert "seaview" in _pins(city="nancy") and _pins(city="Strasbourg") == set()
+
+
+def test_pins_match_the_explorers_count_inside_the_box(explorer):  # noqa: F811
+    """The pins of a box holding the whole search are the search itself."""
+    whole = (LNG - 2, LAT - 2, LNG + 2, LAT + 2)  # Nancy and Strasbourg, ~ a region
+    for filters in ({}, {"q": "vue mer"}, {"price_max": 100_000}, {"department": "67"}):
+        pins = map_communes.listings(whole, CacheFilters(**filters))
+        listed = cache_search.search(cache_search.CacheQuery(**filters, page_size=100))
+        located = {l["id"] for l in listed["listings"] if l["lat"] is not None}
+        assert listed["total"] <= 100
+        assert {l["id"] for l in pins["listings"]} == located, filters
+        assert pins["total"] == len(located) and not pins["too_wide"]
+
+
+def test_a_region_wide_box_is_pinned(explorer):  # noqa: F811
+    """Zoomed out to a town (0.4°), a region (4°), France: the pins are still there."""
+    near = _pins(BOX)
+    assert {"seaview", "pro-flat"} <= near and "far-away" not in near
+    region = _pins((LNG - 2, LAT - 2, LNG + 2, LAT + 2))
+    assert "far-away" in region and near <= region
+    france = map_communes.listings((-5.2, 41.3, 9.6, 51.1))
+    assert not france["too_wide"]
+    assert {"far-away", "seaview"} <= {l["id"] for l in france["listings"]}
+
+
+def test_a_capped_search_keeps_the_newest_in_a_fixed_order(explorer, monkeypatch):  # noqa: F811
+    now = int(time.time())
+    _add_ads(explorer, [_map_ad(f"cap-{i}", LAT + 0.004, LNG + 0.004, first_seen=now - i,
+                                price=60_000 + i) for i in range(6)]
+             + [_map_ad(f"tie-{c}", LAT + 0.004, LNG + 0.004, first_seen=now + 10, price=61_000)
+                for c in "cab"])
+    monkeypatch.setattr(map_communes, "LISTING_LIMIT", 5)
+    out = map_communes.listings(BOX, CacheFilters(price_min=60_000, price_max=61_000))
+    assert [l["id"] for l in out["listings"]] == ["tie-a", "tie-b", "tie-c", "cap-0", "cap-1"]
+    # `total` counts the filtered search, not the whole box.
+    assert out["total"] == 9 and out["truncated"]
+    assert map_communes.listings(BOX, CacheFilters(price_min=60_000, price_max=61_000)) == out
+
+
+def test_route_takes_the_explorers_filters(api):
+    base = {"bbox": ",".join(str(v) for v in BOX)}
+    every = api.get("/api/v1/map/listings", params=base).json()
+    keyed = api.get("/api/v1/map/listings", params={**base, "q": "vue mer"}).json()
+    assert {l["id"] for l in keyed["listings"]} == {"seaview", "pro-flat"}
+    assert keyed["total"] == 2 < every["total"]
+    cheap = api.get("/api/v1/map/listings",
+                    params={**base, "price_max": 92_000, "property_type": "apartment"}).json()
+    assert cheap["listings"] and all(l["price"] <= 92_000 for l in cheap["listings"])
+    # The explorer's validation, word for word.
+    for bad in ({"zipcode": "75"}, {"dpe_max": "Z"}, {"near": "91,2"}, {"price_min": -1},
+                {"property_type": "castle"}):
+        assert api.get("/api/v1/map/listings", params={**base, **bad}).status_code == 422, bad

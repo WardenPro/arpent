@@ -648,7 +648,7 @@ def cell_rent(res: int, cell_id: str, stats: dict) -> Optional[dict]:
                    median(price) AS rent_median, median(surface) AS rent_surface,
                    mode(property_type) AS rent_type
             FROM lbc.listings
-            WHERE kind = 'rental' AND removed_at IS NULL
+            WHERE kind IN {yields.RENTAL_KINDS} AND removed_at IS NULL
               AND price > 0 AND surface > 0
               AND price / surface BETWEEN {yields.RENT_PPSQM_MIN}
                                      AND {yields.RENT_PPSQM_MAX}

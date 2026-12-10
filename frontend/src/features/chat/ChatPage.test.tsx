@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -6,10 +6,12 @@ import {
   makeAgent,
   makeCard,
   makeDocument,
+  makePage,
   renderPage,
   sent,
   stubApi,
 } from '../../test/utils'
+import { ShellContext } from '../../lib/shell'
 import { ChatPage } from './ChatPage'
 
 const MODELS = {
@@ -118,8 +120,115 @@ describe('ChatPage', () => {
     divider.focus()
     await userEvent.keyboard('{ArrowLeft}')
     expect(divider).toHaveAttribute('aria-valuenow', '45')
+    await userEvent.keyboard('{Shift>}{ArrowLeft}{/Shift}')
+    expect(divider).toHaveAttribute('aria-valuenow', '44')
+    await userEvent.keyboard('{End}')
+    expect(divider).toHaveAttribute('aria-valuenow', '75')
+    // Only the handle drags: a pressed move elsewhere (a text selection) does not.
+    const split = divider.parentElement!
+    split.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect
+    fireEvent.pointerMove(split, { buttons: 1, clientX: 400 })
+    expect(divider).toHaveAttribute('aria-valuenow', '75')
+    fireEvent.pointerDown(divider, { button: 0, pointerId: 1 })
+    fireEvent.pointerMove(divider, { buttons: 1, clientX: 400, pointerId: 1 })
+    expect(divider).toHaveAttribute('aria-valuenow', '40')
+    fireEvent.pointerMove(divider, { buttons: 1, clientX: 50, pointerId: 1 })
+    expect(divider).toHaveAttribute('aria-valuenow', '25') // never narrower than a quarter
+    fireEvent.pointerUp(divider, { pointerId: 1 })
+    fireEvent.pointerMove(divider, { buttons: 1, clientX: 600, pointerId: 1 })
+    expect(divider).toHaveAttribute('aria-valuenow', '25')
+    // The share is kept for the next split; a double click centres it again.
+    expect(localStorage.getItem('arpent.split')).toBe('25')
+    await userEvent.dblClick(divider)
+    expect(divider).toHaveAttribute('aria-valuenow', '50')
     await userEvent.click(within(right).getByRole('button', { name: 'Fermer le panneau' }))
     expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
+  })
+
+  describe('on a wide screen', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('opens the picks on the right as they arrive, folds the rail, and explores', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(min-width: 1024px)',
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+      const foldRail = vi.fn()
+      let stored: unknown[] = []
+      const spy = stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
+        'GET /api/v1/listings/cards': () => ({
+          body: [
+            makeCard('a1', { city: 'Nancy', price: 200_000 }),
+            makeCard('a2', { city: 'Nancy', price: 90_000 }),
+          ],
+        }),
+        'GET /api/v1/listings': () => ({
+          body: makePage([makeCard('s1'), makeCard('s2'), makeCard('s3')], { total: 12 }),
+        }),
+        [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
+          stored = [
+            { id: 1, role: 'user', content: 'À Nancy ?', tools: [], blocks: [], created_at: 1 },
+            {
+              id: 2,
+              role: 'assistant',
+              content: 'Voici.',
+              tools: [],
+              blocks: [BLOCK],
+              created_at: 2,
+            },
+          ]
+          return {
+            sse: [
+              ['ui_block', BLOCK],
+              ['done', { text: 'Voici.' }],
+            ],
+          }
+        },
+      })
+      renderPage(
+        <ShellContext.Provider value={{ foldRail }}>
+          <ChatPage />
+        </ShellContext.Provider>,
+        { path: `/chat/${CHAT.id}`, route: '/chat/:id' },
+      )
+      await userEvent.type(await screen.findByLabelText('Votre message'), 'À Nancy ?{Enter}')
+      const right = await screen.findByRole('complementary', { name: 'Annonces choisies' })
+      expect(foldRail).toHaveBeenCalledOnce()
+      expect(within(right).getByRole('heading', { name: 'Nancy' })).toBeInTheDocument()
+      expect(within(right).getByText('2 annonces choisies par l’assistant')).toBeInTheDocument()
+      // The picks, in the assistant's order, then by price on demand.
+      const prices = () =>
+        within(right)
+          .getAllByRole('article')
+          .map((a) => a.textContent)
+      await waitFor(() => expect(within(right).getAllByRole('article')).toHaveLength(2))
+      expect(prices()[0]).toMatch(/200\s000/)
+      await userEvent.selectOptions(within(right).getByLabelText('Trier par'), 'price_asc')
+      expect(prices()[0]).toMatch(/90\s000/)
+      // The whole search they came from, with its chips, without leaving the chat.
+      await userEvent.click(within(right).getByRole('button', { name: 'Voir toutes les annonces' }))
+      expect(within(right).getByText('Toutes les annonces de sa recherche')).toBeInTheDocument()
+      await waitFor(() => expect(within(right).getAllByRole('article')).toHaveLength(3))
+      expect(within(right).getByRole('button', { name: /Retirer Nancy/ })).toBeInTheDocument()
+      expect(sent(spy).some((r) => r.startsWith('GET /api/v1/listings?city=Nancy'))).toBe(true)
+      expect(within(right).getByRole('link', { name: 'Ouvrir en plein écran' })).toHaveAttribute(
+        'href',
+        '/annonces?city=Nancy&property_type=apartment',
+      )
+      // The card says where its picks are, and closes them.
+      const opened = screen.getByRole('button', { name: /Ouvert à droite/ })
+      expect(opened).toHaveAttribute('aria-pressed', 'true')
+      await userEvent.click(opened)
+      expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
+      expect(screen.getByRole('button', { name: /Comparer/ })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      )
+    })
   })
 
   it('a first message creates the conversation, then sends it there', async () => {
@@ -319,6 +428,54 @@ describe('ChatPage', () => {
     page()
     await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('401')
+  })
+
+  it('a dropped connection hands over to the answer the server goes on writing', async () => {
+    const question = {
+      id: 1,
+      role: 'user',
+      content: 'Annonces à Nancy ?',
+      tools: [],
+      blocks: [],
+      documents: [],
+      stopped: false,
+      created_at: 1,
+    }
+    const piece = (id: number, content: string) => ({ ...question, id, role: 'assistant', content })
+    let stored: unknown = { chat: CHAT, messages: [] }
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: stored }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
+        // The server goes on with the answer once the connection drops.
+        stored = {
+          chat: { ...CHAT, pending: true },
+          pending: { status: 'running', created_at: 1, started_at: 1 },
+          messages: [question, piece(2, 'Je cherche.')],
+        }
+        return { sse: [['token', { text: 'Je cherche.' }]], cut: true }
+      },
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Annonces à Nancy ?{Enter}')
+    // No frozen copy with « network error » above the stored one being written.
+    expect(await screen.findByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Je cherche.')).toHaveLength(1)
+  })
+
+  it('a dropped connection with nothing stored stays visible', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+        sse: [['token', { text: 'Je ' }]],
+        cut: true,
+      }),
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('network error')
   })
 
   it('draws the conversation as placeholders while it loads, then shows it', async () => {

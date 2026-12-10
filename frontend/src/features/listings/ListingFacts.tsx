@@ -6,8 +6,11 @@ const n = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 function rows(l: ListingFull): [string, string | number | null | undefined][] {
   const common: [string, string | null | undefined][] = [
     ['Vendeur', sellerLabel(l.seller_kind)],
+    ['Département', l.department],
+    ['Région', l.region],
     ['Publiée ou vue pour la première fois', formatDate(l.first_seen_at)],
     ['Vue pour la dernière fois', formatDate(l.last_seen_at)],
+    ['Retirée du site le', formatDate(l.removed_at)],
   ]
   if (l.kind === 'car') {
     return [
@@ -17,6 +20,7 @@ function rows(l: ListingFull): [string, string | number | null | undefined][] {
       ['Kilométrage', l.mileage_km != null ? `${n.format(l.mileage_km)} km` : null],
       ['Carburant', l.fuel],
       ['Boîte', l.gearbox],
+      ['Type de véhicule', l.vehicle_type],
       ...common,
     ]
   }
@@ -27,6 +31,7 @@ function rows(l: ListingFull): [string, string | number | null | undefined][] {
     ['Chambres', l.bedrooms],
     ['DPE', l.dpe],
     ['GES', l.ges],
+    ['Code INSEE de la commune', l.insee_code],
     ...common,
   ]
 }

@@ -57,6 +57,14 @@ POI_KINDS = ("primary_school", "supermarket", "train_station", "doctor")
 # dossier: the block comes back as an error and the rest still ships.
 TIMEOUT_S = 12.0
 
+# Blocks that fan out into one call per family (risks, POI) already bound each
+# family by TIMEOUT_S. Their own deadline must come strictly later, or a single
+# hanging family expires the whole block first and loses the families that did
+# answer. Read at call time, as a multiple, so a test that shortens TIMEOUT_S
+# shortens both.
+FANOUT_BLOCKS = frozenset({"risks", "pois"})
+FANOUT_TIMEOUT_FACTOR = 2.0
+
 # How far out to look for comparable sales, and for POIs. 1.5 km is a walkable
 # neighbourhood in town and a hamlet's whole surroundings in the country.
 DEFAULT_RADIUS_M = 1_500
@@ -74,24 +82,45 @@ PARCEL_SKIPPED_NO_EXACT_POINT = (
 )
 
 
-async def _guard(name: str, coro) -> tuple[str, Any, Optional[str]]:
-    """Run one source, never let it take the others down."""
+async def _guard(name: str, coro,
+                 timeout_s: Optional[float] = None) -> tuple[str, Any, Optional[str]]:
+    """Run one source, never let it take the others down.
+
+    `timeout_s` defaults to TIMEOUT_S as it is *now*, not at import time.
+    """
+    if timeout_s is None:
+        timeout_s = TIMEOUT_S
     try:
-        return name, await asyncio.wait_for(coro, timeout=TIMEOUT_S), None
+        return name, await asyncio.wait_for(coro, timeout=timeout_s), None
     except asyncio.TimeoutError:
-        return name, None, f"timeout after {TIMEOUT_S:.0f}s"
+        return name, None, f"timeout after {timeout_s:.0f}s"
     except Exception as e:  # noqa: BLE001 — a missing dataset is a normal state
         log.info("dossier: %s unavailable (%s: %s)", name, type(e).__name__, e)
         return name, None, f"{type(e).__name__}: {e}"
+
+
+# Families Géorisques locates by a point and a radius. Every other one is a
+# commune-level table read by INSEE code: sent both, `zonage_sismique`, `radon`,
+# `gaspar/catnat`, `gaspar/azi` and `installations_classees` answer 400 — so
+# the dossier used to show four of its six families as failed.
+RISK_BY_POINT = frozenset({"rga", "icpe"})
+
+
+async def risk_query(kind: str, insee: Optional[str], lat: float, lng: float,
+                     radius_m: int, limit: int = 20) -> dict:
+    """One Géorisques family, asked with the one locator it accepts."""
+    if kind in RISK_BY_POINT:
+        return await od_georisques(kind, lat=lat, lng=lng, rayon_m=radius_m, limit=limit)
+    if not insee:
+        raise ValueError(f"{kind} : code INSEE inconnu, Géorisques ne répond que par commune")
+    return await od_georisques(kind, code_insee=insee, limit=limit)
 
 
 async def _risks(insee: Optional[str], lat: float, lng: float,
                  radius_m: int) -> dict:
     """One entry per risk family, summarised to what a decision needs."""
     async def one(kind: str):
-        return kind, await od_georisques(
-            kind, code_insee=insee, lat=lat, lng=lng, rayon_m=radius_m, limit=20,
-        )
+        return kind, await risk_query(kind, insee, lat, lng, radius_m)
 
     results = await asyncio.gather(
         *(_guard(k, one(k)) for k in RISK_KINDS), return_exceptions=False,
@@ -104,6 +133,12 @@ async def _risks(insee: Optional[str], lat: float, lng: float,
         _, data = payload
         items = (data or {}).get("data") or (data or {}).get("results") or []
         items = items if isinstance(items, list) else []
+        if (not items and isinstance(data, dict) and data
+                and "data" not in data and "results" not in data):
+            # /rga ne pagine pas : un seul objet pour le point, {codeExposition,
+            # exposition}. Lu comme une liste, il donnait n=0 et le bloc
+            # argiles, le premier de la liste, restait muet.
+            items = [data]
         out[name] = {
             "n": len(items),
             # The first record verbatim: the field names differ per family and
@@ -271,7 +306,9 @@ async def build(
         else:
             parcel_skipped = PARCEL_SKIPPED_NO_EXACT_POINT
 
-    settled = await asyncio.gather(*(_guard(k, c) for k, c in jobs.items()))
+    settled = await asyncio.gather(*(
+        _guard(k, c, TIMEOUT_S * FANOUT_TIMEOUT_FACTOR if k in FANOUT_BLOCKS else None)
+        for k, c in jobs.items()))
 
     prices = next((p for name, p, err in settled
                    if name == "prices" and err is None), None) or {}

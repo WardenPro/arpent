@@ -799,7 +799,7 @@ async def rental_yield(
 ) -> dict:
     """Gross rental yield of a commune: asked rents against signed sale prices.
 
-    Joins two datasets this project already holds — the `rental` ads in the
+    Joins two datasets this project already holds — the `for_rent` ads in the
     local cache (numerator) and DVF notarial sales (denominator) — with no
     network call and no scrape:
 
@@ -816,7 +816,7 @@ async def rental_yield(
     makes or breaks a purchase.
 
     Rentals are only cached for the departments actually swept (see
-    `scripts/refresh_pool.py`), so a commune with no `rental` rows returns
+    `scripts/refresh_pool.py`), so a commune with no `for_rent` rows returns
     n=0 rather than an estimate.
 
     Args:
@@ -844,7 +844,7 @@ async def rental_yield(
         return {
             "error": f"{type(e).__name__}: {e}",
             "hint": "needs the local DVF DuckDB (docker/dvf) and cached "
-                    "`rental` listings — see the map's Location layer",
+                    "`for_rent` listings — see the map's Location layer",
         }
 
 

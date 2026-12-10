@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../api/client'
 import { answerTimes } from './answerTimes'
+import { joinAnswers } from './joinAnswers'
 import { Messages, MessagesSkeleton } from './Messages'
 import type { LiveAnswer } from './useChatStream'
 
@@ -162,6 +163,27 @@ describe('Messages', () => {
     expect(screen.getByText(/répondu en moins d’une seconde/)).toBeInTheDocument()
   })
 
+  it('draws an answer stored in pieces as one bubble, timed once', () => {
+    const at = new Date(2026, 11, 9, 23, 14).getTime() / 1000
+    const turn: ChatMessage[] = [
+      { ...STORED[0]!, created_at: at },
+      { ...STORED[1]!, id: 2, content: 'Je cherche.', created_at: at + 5 },
+      { ...STORED[1]!, id: 3, content: '', created_at: at + 40 },
+      { ...STORED[1]!, id: 4, content: 'Trois annonces.', created_at: at + 90 },
+    ]
+    render(
+      <MemoryRouter>
+        <Messages messages={turn} live={null} onOpenRight={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Je cherche.')).toBeInTheDocument()
+    expect(screen.getByText('Trois annonces.')).toBeInTheDocument()
+    // One time for the question, one for the whole answer.
+    expect(document.querySelectorAll('time')).toHaveLength(2)
+    expect(screen.getAllByText(/répondu en/)).toHaveLength(1)
+    expect(screen.getByText(/répondu en 1 min 30 s/)).toBeInTheDocument()
+  })
+
   it('draws a few bubbles while a stored conversation loads', () => {
     render(<MessagesSkeleton />)
     expect(screen.getByRole('status', { name: 'Chargement de la conversation…' })).toHaveAttribute(
@@ -205,5 +227,39 @@ describe('answerTimes', () => {
 
   it('needs a question to time an answer', () => {
     expect(answerTimes([msg(1, 'assistant', 5)]).size).toBe(0)
+  })
+})
+
+describe('joinAnswers', () => {
+  const msg = (id: number, role: string, content: string, extra: Partial<ChatMessage> = {}) =>
+    ({
+      id,
+      role,
+      content,
+      tools: [],
+      blocks: [],
+      documents: [],
+      stopped: false,
+      created_at: id,
+      ...extra,
+    }) as ChatMessage
+
+  it('joins the pieces of each answer, never across a question', () => {
+    const tool = { id: 't1', name: 'search', ok: true, duration_ms: 3 }
+    const out = joinAnswers([
+      msg(1, 'user', 'Q1'),
+      msg(2, 'assistant', 'A', { tools: [tool] as never }),
+      msg(3, 'assistant', '  '),
+      msg(4, 'assistant', 'B', { stopped: true }),
+      msg(5, 'user', 'Q2'),
+      msg(6, 'assistant', 'C'),
+    ])
+    expect(out.map((m) => [m.id, m.content, m.created_at, m.stopped])).toEqual([
+      [1, 'Q1', 1, false],
+      [2, 'A\n\nB', 4, true],
+      [5, 'Q2', 5, false],
+      [6, 'C', 6, false],
+    ])
+    expect(out[1]?.tools).toEqual([tool])
   })
 })
