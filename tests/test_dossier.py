@@ -67,12 +67,14 @@ def stubs(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_one_call_asks_every_free_source(stubs):
-    out = await dossier.build(place="Fessy")
+async def test_one_call_asks_every_free_source(stubs, monkeypatch):
+    # With its INSEE code the commune also gets its rental yield.
+    monkeypatch.setattr(dossier.yields, "commune_yield", lambda insee: {"gross_yield_pct": 5.1})
+    out = await dossier.build(place="Fessy", insee="74128")
 
     assert out["location"]["commune"] == "Fessy"
     assert set(out["sources"]) == {
-        "prices", "risks", "pois", "dpe", "market_stats", "cached_listings",
+        "prices", "risks", "pois", "dpe", "market_stats", "cached_listings", "yield",
     }
     assert all(s["ok"] for s in out["sources"].values())
     # One HTTP round-trip per risk family and per POI preset, no more.
@@ -83,6 +85,44 @@ async def test_one_call_asks_every_free_source(stubs):
                                                     "alea": "fort"}}
     assert out["pois"]["supermarket"] == {"n": 3, "nearest_m": 120}
     assert out["dpe"] == {"n": 1}
+
+
+@pytest.mark.asyncio
+async def test_each_risk_family_gets_the_one_locator_it_accepts(monkeypatch):
+    """Géorisques answers 400 when a commune table is also sent a point (and
+    the reverse): the dossier showed four families out of six as failed."""
+    sent: dict[str, dict] = {}
+
+    async def georisques(kind, **kw):
+        sent[kind] = kw
+        return {"data": []}
+
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    await dossier._risks("74128", 46.31, 6.44, 1500)
+
+    for kind in dossier.RISK_BY_POINT:
+        assert "code_insee" not in sent[kind]
+        assert (sent[kind]["lat"], sent[kind]["lng"], sent[kind]["rayon_m"]) == (46.31, 6.44, 1500)
+    for kind in set(dossier.RISK_KINDS) - dossier.RISK_BY_POINT:
+        assert sent[kind]["code_insee"] == "74128"
+        assert "lat" not in sent[kind] and "rayon_m" not in sent[kind]
+
+
+@pytest.mark.asyncio
+async def test_a_commune_family_without_insee_says_so(stubs):
+    out = await dossier.build(place="Fessy")
+
+    assert stubs["risks"] == len(dossier.RISK_BY_POINT)
+    assert "code INSEE" in out["risks"]["radon"]["error"]
+    assert out["risks"]["rga"]["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_guard_takes_its_own_deadline():
+    async def slow():
+        await asyncio.sleep(1)
+
+    assert await dossier._guard("x", slow(), timeout_s=0.01) == ("x", None, "timeout after 0s")
 
 
 @pytest.mark.asyncio
@@ -442,3 +482,374 @@ async def test_a_failing_cadastre_costs_only_the_parcel_block(stubs, monkeypatch
     assert out["sources"]["prices"]["ok"]
     # Without an answer the note keeps the unverified wording.
     assert "constructibilité NON vérifiée" in " ".join(out["read_this_first"])
+
+
+# ====================================================================
+# Régression : isolement des sources, `sources`, base de prix.
+# ====================================================================
+
+@pytest.fixture
+def fessy_insee(monkeypatch):
+    """Fessy par son code postal : les familles communales de Géorisques
+    (sismicité, radon, CatNat, AZI) ne répondent qu'avec un code INSEE."""
+    async def from_postal(cp):
+        return [{"code_insee": "74119", "nom_commune": "Fessy"}]
+
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    monkeypatch.setattr(dossier.yields, "commune_yield", lambda **kw: {})
+    return "74890"
+
+
+@pytest.mark.asyncio
+async def test_one_risk_family_failing_costs_only_that_family(stubs, monkeypatch, fessy_insee):
+    async def georisques(kind, **kw):
+        if kind == "azi":
+            raise RuntimeError("Géorisques 502")
+        return {"data": [{"kind": kind}]}
+
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    out = await dossier.build(place=fessy_insee)
+    assert out["sources"]["risks"] == {"ok": True}
+    assert out["risks"]["azi"] == {"error": "RuntimeError: Géorisques 502"}
+    for kind in set(dossier.RISK_KINDS) - {"azi"}:
+        assert out["risks"][kind] == {"n": 1, "first": {"kind": kind}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=KeyError, reason=(
+    "bug : dossier.py:80, 97 et 274 — chaque famille de risques et le bloc « risks » "
+    "entier ont le même délai TIMEOUT_S ; une seule famille qui pend fait expirer le "
+    "bloc avant elle, et les cinq familles qui ont répondu sont perdues (idem POI)"))
+async def test_one_risk_family_hanging_times_out_alone(stubs, monkeypatch, fessy_insee):
+    async def georisques(kind, **kw):
+        if kind == "radon":
+            await asyncio.sleep(30)
+        return {"data": []}
+
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    out = await dossier.build(place=fessy_insee)
+    assert out["risks"]["radon"] == {"error": "timeout after 0s"}
+    assert out["risks"]["rga"] == {"n": 0, "first": None}
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_risk_family_never_costs_the_other_blocks(stubs, monkeypatch):
+    """Quoi qu'il advienne du bloc « risks » (voir le xfail ci-dessus), les autres
+    blocs du dossier sortent."""
+    async def georisques(kind, **kw):
+        if kind == "radon":
+            await asyncio.sleep(30)
+        return {"data": []}
+
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    out = await dossier.build(place="Fessy")
+    for block in ("pois", "prices", "dpe", "market_stats", "cached_listings"):
+        assert out["sources"][block] == {"ok": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload,n,first", [
+    ({"data": [{"a": 1}, {"a": 2}]}, 2, {"a": 1}),
+    ({"results": [{"b": 1}]}, 1, {"b": 1}),
+    ({"data": [], "results": 0}, 0, None),         # pagination Géorisques sans ligne
+    ({"data": "pas une liste"}, 0, None),
+    ({}, 0, None),
+    (None, 0, None),
+])
+async def test_risk_payload_shapes(stubs, monkeypatch, payload, n, first):
+    async def georisques(kind, **kw):
+        return payload
+
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    out = await dossier.build(place="Fessy")
+    assert out["risks"]["rga"] == {"n": n, "first": first}
+
+
+@pytest.mark.asyncio
+async def test_risk_calls_carry_the_point_or_the_insee(stubs, monkeypatch, fessy_insee):
+    seen = []
+
+    async def georisques(kind, **kw):
+        seen.append((kind, kw))
+        return {"data": []}
+
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    await dossier.build(place=fessy_insee, radius_m=900)
+    assert [k for k, _ in seen] == list(dossier.RISK_KINDS)
+    # Un seul localisant par famille : Géorisques répond 400 quand il reçoit les deux.
+    for kind, kw in seen:
+        if kind in dossier.RISK_BY_POINT:
+            assert kw == {"lat": 46.31, "lng": 6.44, "rayon_m": 900, "limit": 20}
+        else:
+            assert kw == {"code_insee": "74119", "limit": 20}
+
+
+@pytest.mark.asyncio
+async def test_one_poi_kind_failing_costs_only_that_kind(stubs, monkeypatch):
+    async def pois(kind, lat, lng, radius_m, limit=30):
+        if kind == "train_station":
+            raise RuntimeError("all Overpass mirrors failed")
+        return [_Poi(300.4)]
+
+    monkeypatch.setattr(dossier, "geo_pois", pois)
+    out = await dossier.build(place="Fessy")
+    assert out["pois"]["train_station"] == {"error": "RuntimeError: all Overpass mirrors failed"}
+    assert out["pois"]["doctor"] == {"n": 1, "nearest_m": 300}
+    assert out["sources"]["pois"] == {"ok": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found,expected", [
+    ([], {"n": 0, "nearest_m": None}),
+    ([_Poi(None), _Poi(0.0)], {"n": 2, "nearest_m": None}),
+    ([_Poi(999.6), _Poi(1500.0)], {"n": 2, "nearest_m": 1000}),
+])
+async def test_poi_summary_shapes(stubs, monkeypatch, found, expected):
+    async def pois(kind, lat, lng, radius_m, limit=30):
+        return found
+
+    monkeypatch.setattr(dossier, "geo_pois", pois)
+    out = await dossier.build(place="Fessy")
+    assert out["pois"]["supermarket"] == expected
+
+
+@pytest.mark.asyncio
+async def test_every_source_failing_still_returns_a_dossier(stubs, monkeypatch):
+    async def broken(*a, **kw):
+        raise RuntimeError("down")
+
+    def broken_sync(*a, **kw):
+        raise OSError("no file")
+
+    for name in ("od_georisques", "geo_pois", "dpe_search", "ods_market_stats"):
+        monkeypatch.setattr(dossier, name, broken)
+    monkeypatch.setattr(market, "zone_prices", broken_sync)
+    monkeypatch.setattr(dossier, "_cached_listings", broken_sync)
+    out = await dossier.build(lat=46.31, lng=6.44)
+
+    assert out["sources"]["prices"] == {"ok": False, "error": "OSError: no file"}
+    assert out["sources"]["cached_listings"]["ok"] is False
+    assert out["sources"]["dpe"] == {"ok": False, "error": "RuntimeError: down"}
+    assert out["sources"]["market_stats"]["ok"] is False
+    # Risques et POI tombent famille par famille, le bloc lui-même répond. Sans
+    # code INSEE, les familles communales n'appellent même pas Géorisques.
+    for kind, v in out["risks"].items():
+        if kind in dossier.RISK_BY_POINT:
+            assert v == {"error": "RuntimeError: down"}
+        else:
+            assert v["error"].startswith("ValueError: ") and "INSEE" in v["error"]
+    assert all(v == {"error": "RuntimeError: down"} for v in out["pois"].values())
+    assert out["prices_bounded_on_m2"] is None
+    assert out["cost"].startswith("0")
+    assert any("ventes signées" in n for n in out["read_this_first"])
+
+
+@pytest.mark.asyncio
+async def test_sources_lists_every_block_and_only_those(stubs, monkeypatch):
+    async def from_postal(cp):
+        return [{"code_insee": "74119", "nom_commune": "Fessy"}]
+
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    monkeypatch.setattr(dossier.yields, "commune_yield", lambda **kw: {"gross_yield_pct": 4})
+    out = await dossier.build(place="74890")
+    blocks = {"prices", "risks", "pois", "dpe", "market_stats", "cached_listings", "yield"}
+    assert set(out["sources"]) == blocks
+    assert blocks <= set(out)
+
+
+@pytest.mark.asyncio
+async def test_a_failing_yield_costs_only_its_block(stubs, monkeypatch):
+    def broken(**kw):
+        raise ValueError("insee or city is required")
+
+    monkeypatch.setattr(dossier.yields, "commune_yield", broken)
+    out = await dossier.build(lat=46.31, lng=6.44, insee="74119")
+    assert out["sources"]["yield"] == {"ok": False, "error": "ValueError: insee or city is required"}
+    assert "yield" not in out
+    assert out["sources"]["prices"]["ok"]
+
+
+@pytest.mark.asyncio
+async def test_without_an_insee_there_is_no_yield_block(stubs, monkeypatch):
+    def never(**kw):
+        raise AssertionError("no INSEE, no yield call")
+
+    monkeypatch.setattr(dossier.yields, "commune_yield", never)
+    out = await dossier.build(place="Fessy")
+    assert "yield" not in out["sources"] and "yield" not in out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ptype,basis,unit,surface", [
+    ("house", market.BUILT, "€/m²", 90.0),
+    ("apartment", market.BUILT, "€/m²", 90.0),
+    ("land", market.LAND, "€/m² de terrain", 700.0),
+    ("parking", market.UNIT, "€", None),
+    ("other", market.BUILT, "€/m²", 90.0),
+    ("castle", market.BUILT, "€/m²", 90.0),     # inconnu : base bâtie par défaut
+])
+async def test_property_type_decides_the_basis_unit_and_default_surface(
+        stubs, monkeypatch, ptype, basis, unit, surface):
+    seen = _capture_prices(monkeypatch, {"basis": basis})
+    out = await dossier.build(place="Fessy", property_type=ptype)
+    assert (out["basis"], out["unit"], out["surface_assumed"]) == (basis, unit, surface)
+    assert out["property_type"] == ptype
+    assert seen["property_type"] == ptype
+    assert seen["surface"] is None and seen["radius_m"] == float(dossier.DEFAULT_RADIUS_M)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ptype,cache_type", [
+    ("house", None), ("apartment", None), ("land", "land"), ("parking", "parking"),
+])
+async def test_the_cache_is_filtered_on_type_only_off_the_built_basis(
+        stubs, monkeypatch, ptype, cache_type):
+    seen = {}
+
+    def cached(lat, lng, radius_m, property_type, kind, limit):
+        seen.update(property_type=property_type, kind=kind, limit=limit, radius_m=radius_m)
+        return {"n": 0, "items": []}
+
+    monkeypatch.setattr(dossier, "_cached_listings", cached)
+    await dossier.build(place="Fessy", property_type=ptype, kind="for_rent", limit=7)
+    assert seen == {"property_type": cache_type, "kind": "for_rent", "limit": 7,
+                    "radius_m": dossier.DEFAULT_RADIUS_M}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", [0, -5, None])
+async def test_a_null_or_negative_surface_is_not_an_asked_surface(stubs, monkeypatch, surface):
+    seen = _capture_prices(monkeypatch, {"basis": market.BUILT})
+    out = await dossier.build(place="Fessy", surface=surface)
+    assert seen["surface"] is None
+    assert out["prices_bounded_on_m2"] is None
+
+
+@pytest.mark.asyncio
+async def test_dpe_and_market_stats_get_the_commune(stubs, monkeypatch):
+    seen = {}
+
+    async def dpe(**kw):
+        seen["dpe"] = kw
+        return []
+
+    async def stats(**kw):
+        seen["stats"] = kw
+        return None
+
+    async def from_postal(cp):
+        return [{"code_insee": "74119", "nom_commune": "Fessy"}]
+
+    monkeypatch.setattr(dossier, "dpe_search", dpe)
+    monkeypatch.setattr(dossier, "ods_market_stats", stats)
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    monkeypatch.setattr(dossier.yields, "commune_yield", lambda **kw: {})
+    out = await dossier.build(place="74890", property_type="apartment")
+    assert seen["dpe"] == {"commune": "Fessy", "code_postal": "74890", "limit": 200}
+    assert seen["stats"] == {"commune": "Fessy", "property_type": "apartment"}
+    # Une source qui répond None est une réponse : bloc présent, valeur nulle.
+    assert out["sources"]["market_stats"] == {"ok": True} and out["market_stats"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_pydantic_payload_is_dumped(stubs, monkeypatch):
+    from pydantic import BaseModel
+
+    class Stats(BaseModel):
+        commune: str
+        median: float
+
+    async def stats(**kw):
+        return Stats(commune="Fessy", median=3100.0)
+
+    monkeypatch.setattr(dossier, "ods_market_stats", stats)
+    out = await dossier.build(place="Fessy")
+    assert out["market_stats"] == {"commune": "Fessy", "median": 3100.0}
+
+
+# ---------- _resolve_place ----------
+
+@pytest.mark.asyncio
+async def test_a_postal_code_without_commune_falls_back_to_the_geocoder(monkeypatch):
+    asked = []
+
+    async def from_postal(cp):
+        return []
+
+    async def geocode(place, country="fr"):
+        asked.append(place)
+        return SimpleNamespace(lat=1.0, lng=2.0, display_name="Quelque part")
+
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    monkeypatch.setattr(dossier, "geo_geocode", geocode)
+    where = await dossier._resolve_place("99999", None, None, None)
+    assert asked == ["99999"]
+    assert where["postal_code"] == "99999" and where["insee"] is None
+    assert (where["lat"], where["lng"], where["source"]) == (1.0, 2.0, "geocode")
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_insee_wins_over_the_postal_lookup(monkeypatch):
+    async def from_postal(cp):
+        return [{"code_insee": "74119", "nom_commune": "Fessy"}]
+
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    where = await dossier._resolve_place("74890", 46.3, 6.4, "74999")
+    assert where["insee"] == "74999"
+    assert where["commune"] == "Fessy" and where["also_matching"] == []
+    assert (where["lat"], where["lng"]) == (46.3, 6.4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("place", ["7489", "748901", "74 890", "Fessy 74890"])
+async def test_only_a_bare_five_digit_place_is_a_postal_code(monkeypatch, place):
+    async def from_postal(cp):
+        raise AssertionError("not a postal code")
+
+    async def geocode(p, country="fr"):
+        return SimpleNamespace(lat=1.0, lng=2.0, display_name=p)
+
+    monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
+    monkeypatch.setattr(dossier, "geo_geocode", geocode)
+    where = await dossier._resolve_place(place, None, None, None)
+    assert where["postal_code"] is None and where["source"] == "geocode"
+
+
+# ---------- _live_search ----------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where,kind,expected", [
+    ({"postal_code": "74890", "commune": "Fessy"}, None,
+     {"kind": "for_sale", "property_type": "land", "zipcode": "74890"}),
+    ({"commune": "Fessy"}, "for_rent",
+     {"kind": "for_rent", "property_type": "land", "city": "Fessy"}),
+    ({}, "for_sale", {"kind": "for_sale", "property_type": "land"}),
+])
+async def test_live_search_scopes_the_paid_page(monkeypatch, where, kind, expected):
+    from arpent import search_index
+    from arpent.adapters import registry
+
+    asked = {}
+    listing = SimpleNamespace(title="Terrain", url="https://x/1",
+                              price=SimpleNamespace(amount=55_000))
+    no_price = SimpleNamespace(title="Terrain 2", url="https://x/2", price=None)
+
+    class Adapter:
+        async def search(self, filters, limit):
+            asked.update(filters=filters, limit=limit)
+            return SimpleNamespace(listings=[listing, no_price])
+
+    async def index(sr, filters):
+        asked["indexed"] = filters
+
+    monkeypatch.setattr(registry, "get", lambda name: Adapter())
+    monkeypatch.setattr(search_index, "index", index)
+    out = await dossier._live_search(where, "land", kind, 5)
+    assert asked["filters"] == expected and asked["indexed"] == expected
+    assert asked["limit"] == 5
+    assert out == {"n": 2, "items": [
+        {"title": "Terrain", "url": "https://x/1", "price": 55_000},
+        {"title": "Terrain 2", "url": "https://x/2", "price": None},
+    ]}

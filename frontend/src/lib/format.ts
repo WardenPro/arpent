@@ -65,6 +65,13 @@ export function formatDate(epochSeconds: number | null | undefined): string {
   })
 }
 
+const km = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
+
+/** « 820 m », « 1,2 km ». */
+export function formatDistance(metres: number): string {
+  return metres < 1000 ? `${euros.format(metres)} m` : `${km.format(metres / 1000)} km`
+}
+
 export function formatCount(n: number, one: string, many: string): string {
   return `${euros.format(n)} ${n > 1 ? many : one}`
 }

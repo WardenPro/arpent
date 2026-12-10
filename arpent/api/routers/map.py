@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 
 from ...tools import map_communes
-from ..schemas import ApiError, CommunesMap, Place
+from ..schemas import ApiError, CommunesMap, MapListings, Place
 from .listings import _UNAVAILABLE, _run
 
 router = APIRouter(prefix="/api/v1/map", tags=["map"])
@@ -29,6 +29,16 @@ async def communes(
     """Prix de vente au m² par commune dans la zone affichée, et annonces actives par commune."""
     box = parse_bbox(bbox)
     return await _run(map_communes.communes, box, kind)
+
+
+@router.get("/listings", response_model=MapListings, responses=_UNAVAILABLE)
+async def listings(
+    bbox: Annotated[str, Query(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")],
+    kind: Literal["for_sale", "for_rent"] = "for_sale",
+) -> Any:
+    """Les annonces actives d'une petite zone, une épingle chacune (carte zoomée)."""
+    box = parse_bbox(bbox)
+    return await _run(map_communes.listings, box, kind)
 
 
 @router.get("/place", response_model=Place, responses={**_UNAVAILABLE, 404: {"model": ApiError, "description": "commune inconnue"}})

@@ -33,7 +33,7 @@ import demo_world  # noqa: E402
 import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
 
-from arpent import duck, opendata  # noqa: E402
+from arpent import dossier, duck, geo, opendata  # noqa: E402
 from arpent.api import images, main  # noqa: E402
 from arpent.appdb import accounts, db  # noqa: E402
 from tests import h3_shim  # noqa: E402
@@ -154,6 +154,20 @@ def _assistant(workdir: Path) -> object:
     return service.Assistant(config=config.load(workdir / "providers.yaml"), tools=memory_tools)
 
 
+def _offline_surroundings(patch: pytest.MonkeyPatch) -> None:
+    """The « Environs » blocks of a listing, answered by the demo world: fixed
+    Géorisques payloads and places instead of the two public APIs."""
+
+    async def no_overpass(query: str, timeout_s: float = 45.0) -> dict:
+        raise RuntimeError("démo hors ligne : Overpass n'est jamais appelé")
+
+    patch.setattr(opendata, "georisques", demo_world.georisques)
+    patch.setattr(dossier, "od_georisques", demo_world.georisques)
+    patch.setattr(geo, "pois_many", demo_world.places)
+    # Anything else reaching Overpass fails loudly instead of going out.
+    patch.setattr(geo, "_overpass", no_overpass)
+
+
 def serve(port: int) -> None:
     patch = pytest.MonkeyPatch()
     h3_shim.install(patch)
@@ -171,6 +185,7 @@ def serve(port: int) -> None:
         return images.Image(demo_world.png(url), "image/png")
 
     patch.setattr(images, "fetch", fake_fetch)
+    _offline_surroundings(patch)
     import logging
 
     # The in-memory MCP server logs every request at INFO: noise in test output.

@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
-import { makeCard, renderPage, sent, stubApi } from '../../test/utils'
+import { makeCard, makeEnvirons, renderPage, sent, stubApi } from '../../test/utils'
 import { ListingPage } from './ListingPage'
 
 const flat = {
@@ -14,8 +14,12 @@ const flat = {
     },
     bedrooms: 2,
     first_seen_at: 1_700_000_000,
+    insee_code: '13028',
   }),
   description: 'Lumineux.\nProche plage.',
+  department: '13',
+  region: 'Provence-Alpes-Côte d’Azur',
+  removed_at: 1_700_600_000,
 }
 
 function page(path = '/annonces/a1') {
@@ -44,6 +48,7 @@ describe('ListingPage', () => {
           ],
         },
       }),
+      '/api/v1/listings/a1/environs': () => ({ body: makeEnvirons('a1') }),
     })
     page()
     expect(
@@ -58,6 +63,16 @@ describe('ListingPage', () => {
       screen.getByRole('table', { name: 'Ventes comparables à proximité' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Chambres').nextSibling).toHaveTextContent('2')
+    // Stored with the ad, shown on its page only.
+    expect(screen.getByText('Département').nextSibling).toHaveTextContent('13')
+    expect(screen.getByText('Région').nextSibling).toHaveTextContent('Provence-Alpes-Côte d’Azur')
+    expect(screen.getByText('Code INSEE de la commune').nextSibling).toHaveTextContent('13028')
+    expect(screen.getByText('Retirée du site le').nextSibling).toHaveTextContent('2023')
+    // What is around it, loaded on its own.
+    expect(await screen.findByRole('region', { name: 'Risques (Géorisques)' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Transports à proximité' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Écoles à proximité' })).toBeInTheDocument()
+    expect(screen.getByText('Lycée Lumière')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Voir l’annonce sur leboncoin/ })).toHaveAttribute(
       'rel',
       'noopener noreferrer',
@@ -87,7 +102,7 @@ describe('ListingPage', () => {
   })
 
   it('shows a car with its comparables and no unsafe link', async () => {
-    stubApi({
+    const spy = stubApi({
       '/api/v1/listings/c1': () => ({
         body: {
           listing: {
@@ -100,6 +115,7 @@ describe('ListingPage', () => {
               url: 'javascript:alert(1)',
               dpe: null,
             }),
+            vehicle_type: 'Citadine',
             market: { decote_pct: -8, market: { expected_price: 12000, n: 14 } },
           },
           comparables: [
@@ -119,6 +135,24 @@ describe('ListingPage', () => {
     expect(within(table).getByText('208 Allure')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Voir l’annonce/ })).not.toBeInTheDocument()
     expect(screen.getByText('Marque')).toBeInTheDocument()
+    expect(screen.getByText('Type de véhicule').nextSibling).toHaveTextContent('Citadine')
+    // Schools and flood zones say nothing about a car: not even asked.
+    expect(screen.queryByRole('region', { name: 'Risques (Géorisques)' })).not.toBeInTheDocument()
+    expect(sent(spy).some((r) => r.includes('/environs'))).toBe(false)
+  })
+
+  it('keeps the whole ad on screen when its surroundings fail to load', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({ body: { listing: flat } }),
+      '/api/v1/listings/a1/environs': () => ({ status: 503, body: { detail: 'x' } }),
+    })
+    page()
+    expect(
+      await screen.findByText('Risques et lieux à proximité indisponibles pour le moment.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
+    expect(screen.getByText('Caractéristiques')).toBeInTheDocument()
+    expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
   })
 
   it('says when the ad is gone or the data is down', async () => {

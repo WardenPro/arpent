@@ -29,15 +29,20 @@ const FRANCE: [number, number, number, number] = [-5.2, 41.3, 9.6, 51.1]
  * Only what the list has loaded is drawn — the full choropleth map, with
  * every commune, is the Carte page (Lot 6). Loaded lazily, so the list view
  * never downloads MapLibre.
+ *
+ * One map for the life of the view: the pins follow the listings, the camera
+ * follows the reader. It frames the results only when they are a new search —
+ * « Afficher plus » appends a page, a refetch brings the same ads back, and
+ * neither may throw away the zoom the reader chose.
  */
 export default function ResultsMap({ listings }: { listings: ListingCard[] }) {
   const container = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<maplibregl.Map | null>(null)
+  // The first ad framed: a different one means a different search.
+  const framed = useRef<string | null>(null)
   const navigate = useNavigate()
   const online = useOnline()
-  // The map is rebuilt whenever the listings change, so it counts as ready only
-  // once the map built for these very listings has loaded.
-  const [loadedFor, setLoadedFor] = useState<ListingCard[]>()
-  const ready = loadedFor === listings
+  const [ready, setReady] = useState(false)
 
   useEffect(() => {
     if (!container.current) return
@@ -47,17 +52,33 @@ export default function ResultsMap({ listings }: { listings: ListingCard[] }) {
       bounds: FRANCE,
       attributionControl: { compact: true },
     })
+    mapRef.current = map
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
-    const loaded = () => setLoadedFor(listings)
-    map.on('style.load', loaded)
-    map.on('load', loaded)
-    // The style of an unreachable basemap never loads: swap in the plain background.
+    let styled = false
+    map.on('style.load', () => {
+      styled = true
+      setReady(true)
+    })
+    map.on('load', () => setReady(true))
+    // The style of an unreachable basemap never loads: swap in the plain
+    // background. Not on a tile failing mid-zoom, which also leaves
+    // isStyleLoaded() false under a basemap that is on screen.
     let fellBack = false
     map.on('error', () => {
-      if (fellBack || map.isStyleLoaded()) return
+      if (fellBack || styled) return
       fellBack = true
       map.setStyle(BLANK, { diff: false })
     })
+    return () => {
+      map.remove()
+      mapRef.current = null
+      framed.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
     const placed = listings.filter((l) => l.lat != null && l.lng != null)
     const markers = placed.map((l) => {
       const el = document.createElement('button')
@@ -69,15 +90,14 @@ export default function ResultsMap({ listings }: { listings: ListingCard[] }) {
       el.addEventListener('click', () => navigate(`/annonces/${encodeURIComponent(l.id)}`))
       return new maplibregl.Marker({ element: el }).setLngLat([l.lng!, l.lat!]).addTo(map)
     })
-    if (placed.length) {
+    const first = placed[0]?.id ?? null
+    if (first !== null && first !== framed.current) {
       const bounds = new maplibregl.LngLatBounds()
       for (const l of placed) bounds.extend([l.lng!, l.lat!])
       map.fitBounds(bounds, { padding: 60, maxZoom: 14, duration: 0 })
     }
-    return () => {
-      markers.forEach((m) => m.remove())
-      map.remove()
-    }
+    framed.current = first
+    return () => markers.forEach((m) => m.remove())
   }, [listings, navigate])
 
   return (

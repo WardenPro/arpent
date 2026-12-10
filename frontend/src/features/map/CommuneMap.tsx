@@ -1,8 +1,9 @@
 import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 import { useEffect, useRef, useState } from 'react'
-import type { Commune, CommunesMap } from '../../api/client'
+import type { Commune, CommunesMap, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { MapSkeleton } from '../../components/MapSkeleton'
+import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { readTheme } from '../../lib/theme'
 import { useOnline } from '../../lib/useOnline'
@@ -48,11 +49,14 @@ const MAX_BUBBLES = 150
 
 type Props = {
   data?: CommunesMap
+  /** Zoomed in to the street: the ads themselves, drawn instead of the bubbles. */
+  listings?: MapListings
   base: Base
   focus: Bbox | null
   selected: string | null
   onMove: (bbox: Bbox, zoom: number) => void
   onSelect: (code: string) => void
+  onOpen?: (id: string) => void
 }
 
 function styleFor(base: Base) {
@@ -105,6 +109,13 @@ function toggleBuildings(map: maplibregl.Map, on: boolean) {
   }
 }
 
+/**
+ * Writes the data into our source, if our layers are there. Not gated on
+ * `map.isStyleLoaded()`: that stays false while any tile of any source is
+ * loading — through every zoom — and the box's new communes were then never
+ * drawn. A style swap is the one moment our source is missing; `style.load`
+ * repaints with the latest data once the new style is up.
+ */
 function paint(map: maplibregl.Map, data: CommunesMap | undefined, selected: string | null) {
   const source = map.getSource('communes') as maplibregl.GeoJSONSource | undefined
   if (!source) return
@@ -130,6 +141,24 @@ function bubble(c: Commune, onSelect: (code: string) => void): HTMLButtonElement
   return el
 }
 
+/** One ad at street level: its price, a real link to its page. */
+function pin(l: MapListing, onOpen: (id: string) => void): HTMLAnchorElement {
+  const el = document.createElement('a')
+  el.href = `/annonces/${encodeURIComponent(l.id)}`
+  el.className =
+    'rounded-full border border-white bg-accent-strong px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white shadow hover:bg-accent-hover'
+  el.textContent = formatPrice(l.price, l.kind)
+  el.setAttribute('aria-label', `${l.title ?? 'Annonce'} — ${el.textContent}`)
+  el.addEventListener('click', (e) => {
+    e.stopPropagation()
+    // A modified click (new tab, new window) is left to the browser.
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return
+    e.preventDefault()
+    onOpen(l.id)
+  })
+  return el
+}
+
 function bubbleCommunes(data?: CommunesMap): Commune[] {
   return (data?.communes ?? [])
     .filter((c) => c.ads > 0)
@@ -147,17 +176,18 @@ function bounds(map: maplibregl.Map): Bbox {
  * they own, coloured by the commune's €/m²; orange bubbles count the active
  * ads. Loaded lazily: MapLibre is the biggest dependency of the app.
  */
-export default function CommuneMap({ data, base, focus, selected, onMove, onSelect }: Props) {
+export default function CommuneMap(props: Props) {
+  const { data, listings, base, focus, selected, onMove, onSelect, onOpen } = props
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const applied = useRef(base)
   const [ready, setReady] = useState(false)
   const online = useOnline()
   // Read by the map's own listeners, which are attached once.
-  const latest = useRef({ data, selected, onMove, onSelect, base })
+  const latest = useRef({ data, selected, onMove, onSelect, onOpen, base })
   // Declared first, so it runs before the effects below that read it.
   useEffect(() => {
-    latest.current = { data, selected, onMove, onSelect, base }
+    latest.current = { data, selected, onMove, onSelect, onOpen, base }
   })
 
   useEffect(() => {
@@ -174,7 +204,9 @@ export default function CommuneMap({ data, base, focus, selected, onMove, onSele
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }))
     // A style (re)load drops our layers: put them back and repaint.
     const moved = () => latest.current.onMove(bounds(map), map.getZoom())
+    let styled = false
     map.on('style.load', () => {
+      styled = true
       setReady(true)
       const now = latest.current
       addLayers(map, now.base)
@@ -183,9 +215,11 @@ export default function CommuneMap({ data, base, focus, selected, onMove, onSele
     })
     // The skeleton comes down once a basemap, or the blank fallback below, is up.
     map.on('load', () => setReady(true))
+    // Only a style that never came up: a tile failing mid-zoom also leaves
+    // isStyleLoaded() false, and must not wipe a basemap that is on screen.
     let fellBack = false
     map.on('error', () => {
-      if (fellBack || map.isStyleLoaded()) return
+      if (fellBack || styled) return
       fellBack = true
       map.setStyle(BLANK, { diff: false })
     })
@@ -222,19 +256,26 @@ export default function CommuneMap({ data, base, focus, selected, onMove, onSele
 
   useEffect(() => {
     const map = mapRef.current
-    if (map?.isStyleLoaded()) paint(map, data, selected)
+    if (map) paint(map, data, selected)
   }, [data, selected])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    const markers = bubbleCommunes(data).map((c) =>
-      new maplibregl.Marker({ element: bubble(c, (code) => latest.current.onSelect(code)) })
-        .setLngLat([c.lng, c.lat])
-        .addTo(map),
-    )
+    // At street level the ads replace their commune's bubble, which would cover them.
+    const markers = listings
+      ? listings.listings.map((l) =>
+          new maplibregl.Marker({ element: pin(l, (id) => latest.current.onOpen?.(id)) })
+            .setLngLat([l.lng, l.lat])
+            .addTo(map),
+        )
+      : bubbleCommunes(data).map((c) =>
+          new maplibregl.Marker({ element: bubble(c, (code) => latest.current.onSelect(code)) })
+            .setLngLat([c.lng, c.lat])
+            .addTo(map),
+        )
     return () => markers.forEach((m) => m.remove())
-  }, [data])
+  }, [data, listings])
 
   useEffect(() => {
     if (focus) mapRef.current?.fitBounds(focus, { padding: 40, maxZoom: 13 })

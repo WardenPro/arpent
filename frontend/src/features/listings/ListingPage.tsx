@@ -8,6 +8,7 @@ import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { describe, formatPpsqm, formatPrice, opportunity, place } from '../../lib/format'
 import { DpeBadge } from './DpeBadge'
+import { EnvironsBlocks } from './EnvironsBlocks'
 import { FavoriteButton } from './FavoriteButton'
 import { Facts } from './ListingFacts'
 import { MarketBlock } from './MarketBlock'
@@ -67,6 +68,8 @@ export function ListingPage() {
       <SourceLink listing={listing} />
       <Facts listing={listing} />
       <MarketBlock detail={query.data} />
+      {/* Schools and flood zones say nothing about a used car. */}
+      {listing.kind !== 'car' && <EnvironsBlocks listingId={listing.id} />}
       {listing.description && (
         <section>
           <h2 className="mb-2 text-lg font-semibold">Description</h2>

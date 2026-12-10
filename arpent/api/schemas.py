@@ -70,6 +70,11 @@ class SearchPage(BaseModel):
 
 class ListingFull(ListingCard):
     description: Optional[str] = None
+    # Stored with every ad, shown on the detail page only.
+    department: Optional[str] = None
+    region: Optional[str] = None
+    vehicle_type: Optional[str] = None
+    removed_at: Optional[int] = None
 
 
 class ListingDetail(BaseModel):
@@ -81,6 +86,68 @@ class ListingDetail(BaseModel):
     sales: list[dict[str, Any]] = []
     cells: list[dict[str, Any]] = []
     comparables: Optional[Any] = None
+
+
+RiskStatus = Literal["high", "low", "none", "unknown", "error"]
+
+
+class RiskLine(BaseModel):
+    """One Géorisques family, as the page states it."""
+
+    kind: str
+    label: str
+    scope: Literal["commune", "point"] = Field(
+        description="`commune` : donnée communale ; `point` : mesurée autour de la position (floutée)")
+    status: RiskStatus = Field(
+        description="high : à regarder ; low : faible ; none : rien de recensé ; "
+                    "unknown : réponse sans le champ attendu ; error : source en panne")
+    level: Optional[str] = Field(None, description="Le niveau tel que Géorisques le nomme")
+    count: Optional[int] = None
+    details: list[str] = []
+    error: Optional[str] = None
+
+
+class NearbyPlace(BaseModel):
+    name: Optional[str] = None
+    distance_m: int
+
+
+class NearbyCategory(BaseModel):
+    """One kind of place (gare, collège…): how many in the radius, the nearest few."""
+
+    key: str
+    label: str
+    radius_m: int
+    count: int
+    nearest: list[NearbyPlace] = []
+
+
+class EnvironsLocation(BaseModel):
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    insee_code: Optional[str] = None
+    city: Optional[str] = None
+    blurred: bool = Field(True, description="La position d'une annonce est floutée par le site")
+
+
+class SourceStatus(BaseModel):
+    name: str
+    ok: bool
+    error: Optional[str] = None
+
+
+class Environs(BaseModel):
+    """What is around a listing: risks, transport, schools, health, shops."""
+
+    listing_id: str
+    location: EnvironsLocation
+    risks: list[RiskLine] = []
+    transports: list[NearbyCategory] = []
+    schools: list[NearbyCategory] = []
+    health: list[NearbyCategory] = []
+    shops: list[NearbyCategory] = []
+    sources: list[SourceStatus] = []
+    notes: list[str] = []
 
 
 class ApiError(BaseModel):
@@ -177,6 +244,29 @@ class CommunesMap(BaseModel):
     truncated: bool = False
     value_kind: str
     zone: Optional[MapZone] = None
+
+
+class MapListing(BaseModel):
+    """One pin of the map at street level: enough to label it and open the ad."""
+    id: str
+    title: Optional[str] = None
+    price: Optional[float] = None
+    kind: Literal["for_sale", "for_rent"]
+    property_type: Optional[str] = None
+    surface: Optional[float] = None
+    rooms: Optional[int] = None
+    city: Optional[str] = None
+    lat: float
+    lng: float
+
+
+class MapListings(BaseModel):
+    """The active ads of a small box, newest first, capped. `too_wide`: the box
+    is a town or more, where the page keeps its commune bubbles."""
+    listings: list[MapListing]
+    total: int
+    truncated: bool
+    too_wide: bool
 
 
 class Place(BaseModel):

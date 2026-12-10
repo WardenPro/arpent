@@ -142,6 +142,25 @@ describe('ExplorerPage', () => {
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
+  it('draws every loaded page on the map, and loads the next one from there', async () => {
+    const spy = stubApi({
+      '/api/v1/listings': (url) => {
+        const page = Number(url.searchParams.get('page'))
+        return { body: makePage([makeCard(`p${page}`)], { total: 25, page, page_size: 20 }) }
+      },
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?vue=carte' })
+    expect(await screen.findByTestId('results-map')).toHaveTextContent('1 sur la carte')
+    // Under the map, no scroll sentinel to fire it: only the reader asks.
+    expect(queries(spy)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Afficher plus' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('results-map')).toHaveTextContent('2 sur la carte'),
+    )
+    expect(screen.getByText('2 annonces chargées sur 25.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
+  })
+
   it('has empty and error states', async () => {
     stubApi({ '/api/v1/listings': () => ({ body: makePage([]) }) })
     const empty = renderPage(<ExplorerPage />, { path: '/annonces?city=Nulle+Part' })
@@ -247,5 +266,181 @@ describe('ExplorerPage — saved searches and favourites', () => {
       'aria-pressed',
       'false',
     )
+  })
+})
+
+// Régression : l'URL est l'état, l'API reçoit exactement les filtres, la vue
+// (liste | carte) survit à chaque changement de filtre.
+describe('ExplorerPage — URL, API et vue', () => {
+  const page = () => ({ body: makePage([makeCard('a'), makeCard('b')]) })
+
+  it('sends the URL filters to the API, page 1 of 20, without the view', async () => {
+    const spy = stubApi({ '/api/v1/listings': page })
+    renderPage(<ExplorerPage />, {
+      path: '/annonces?city=Nancy&price_max=300000&kind=for_rent&sort=discount&q=balcon&vue=carte&junk=1',
+    })
+    await screen.findByTestId('results-map')
+    const params = Object.fromEntries(queries(spy).at(-1)!.searchParams)
+    expect(params).toEqual({
+      city: 'Nancy',
+      price_max: '300000',
+      kind: 'for_rent',
+      sort: 'discount',
+      q: 'balcon',
+      page: '1',
+      page_size: '20',
+    })
+  })
+
+  it('opens straight on the map, and « Liste » keeps the filters', async () => {
+    stubApi({ '/api/v1/listings': page })
+    const { location } = renderPage(<ExplorerPage />, { path: '/annonces?city=Nancy&vue=carte' })
+    expect(await screen.findByTestId('results-map')).toHaveTextContent('2 sur la carte')
+    expect(screen.queryByRole('list', { name: 'Annonces' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Carte/ })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /Liste/ }))
+    await waitFor(() => expect(location.current).toBe('/annonces?city=Nancy'))
+    expect(await screen.findAllByRole('article')).toHaveLength(2)
+  })
+
+  it('removing a chip or changing the sort on the map stays on the map', async () => {
+    stubApi({ '/api/v1/listings': page })
+    const { location } = renderPage(<ExplorerPage />, {
+      path: '/annonces?city=Nancy&q=vue+mer&vue=carte',
+    })
+    await screen.findByTestId('results-map')
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer Vue mer' }))
+    await waitFor(() => expect(location.current).toBe('/annonces?city=Nancy&vue=carte'))
+    await userEvent.selectOptions(screen.getByLabelText('Trier par'), 'price_desc')
+    await waitFor(() =>
+      expect(location.current).toBe('/annonces?city=Nancy&sort=price_desc&vue=carte'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Tout effacer' }))
+    await waitFor(() => expect(location.current).toBe('/annonces?sort=price_desc&vue=carte'))
+    expect(screen.getByTestId('results-map')).toBeInTheDocument()
+  })
+
+  it('a search from the box on the map stays on the map and replaces the old search', async () => {
+    stubApi({
+      '/api/v1/listings': page,
+      '/api/v1/listings/parse': () => ({
+        body: { filters: { city: 'Rennes', property_type: 'house' }, chips: [] },
+      }),
+    })
+    const { location } = renderPage(<ExplorerPage />, {
+      path: '/annonces?city=Nancy&price_max=1&vue=carte',
+    })
+    await screen.findByTestId('results-map')
+    await userEvent.type(screen.getByRole('searchbox'), 'maison à Rennes{Enter}')
+    await waitFor(() =>
+      expect(location.current).toBe('/annonces?city=Rennes&property_type=house&vue=carte'),
+    )
+  })
+
+  it('the parser can switch to rentals, and keeps the sort', async () => {
+    stubApi({
+      '/api/v1/listings': page,
+      '/api/v1/listings/parse': () => ({
+        body: {
+          filters: { kind: 'for_rent', property_type: 'apartment', rooms_min: 2 },
+          chips: [],
+        },
+      }),
+    })
+    const { location } = renderPage(<ExplorerPage />, { path: '/annonces?sort=price_asc' })
+    await screen.findAllByRole('article')
+    await userEvent.type(screen.getByRole('searchbox'), 'T2 à louer{Enter}')
+    await waitFor(() =>
+      expect(location.current).toBe(
+        '/annonces?kind=for_rent&property_type=apartment&rooms_min=2&sort=price_asc',
+      ),
+    )
+    expect(screen.getByRole('button', { name: 'Location' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('without the parser, the words are searched as is, mode and sort kept', async () => {
+    stubApi({
+      '/api/v1/listings': page,
+      '/api/v1/listings/parse': () => ({ status: 500, body: { detail: 'boom' } }),
+    })
+    const { location } = renderPage(<ExplorerPage />, {
+      path: '/annonces?kind=for_rent&sort=discount&city=Nancy',
+    })
+    await userEvent.type(screen.getByRole('searchbox'), 'piscine{Enter}')
+    await waitFor(() =>
+      expect(location.current).toBe('/annonces?kind=for_rent&q=piscine&sort=discount'),
+    )
+  })
+
+  it('the Filtres button counts the drawer filters of the URL', async () => {
+    stubApi({ '/api/v1/listings': page })
+    renderPage(<ExplorerPage />, {
+      path: '/annonces?property_type=house&price_min=0&seen_days=7&city=Nancy&q=x',
+    })
+    expect(screen.getByRole('button', { name: /^Filtres/ })).toHaveTextContent('Filtres3')
+  })
+
+  it('the drawer opens on the URL filters', async () => {
+    stubApi({ '/api/v1/listings': page })
+    renderPage(<ExplorerPage />, { path: '/annonces?price_max=250000&dpe_max=B' })
+    await userEvent.click(screen.getByRole('button', { name: /^Filtres/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Filtres' })
+    expect(within(dialog).getByLabelText('Prix (€) maximum')).toHaveValue(250000)
+    expect(within(dialog).getByLabelText('DPE au plus')).toHaveValue('B')
+  })
+
+  it('says when a ranked sort only looked at the most recent ads', async () => {
+    stubApi({
+      '/api/v1/listings': () => ({
+        body: makePage([makeCard('a')], { total: 1500, ranked_within: 1000 }),
+      }),
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?sort=discount' })
+    expect(
+      await screen.findByText(
+        'Tri calculé sur les 1000 annonces les plus récentes de la sélection.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('no ranking note and no median when the API gives none', async () => {
+    stubApi({
+      '/api/v1/listings': () => ({
+        body: makePage([makeCard('a')], { total: 1, ranked_within: null, median_ppsqm: null }),
+      }),
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?sort=discount' })
+    await screen.findByRole('article')
+    expect(screen.queryByText(/Tri calculé/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Médiane de la sélection/)).not.toBeInTheDocument()
+    expect(screen.getByText('1 bien')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
+  })
+
+  it('a generic failure is « La recherche a échoué »', async () => {
+    stubApi({ '/api/v1/listings': () => ({ status: 500, body: { detail: 'boom' } }) })
+    renderPage(<ExplorerPage />, { path: '/annonces' })
+    expect(await screen.findByText('La recherche a échoué')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument()
+  })
+
+  it('an empty selection on the map shows the empty state, not an empty map', async () => {
+    stubApi({ '/api/v1/listings': () => ({ body: makePage([]) }) })
+    const { location } = renderPage(<ExplorerPage />, {
+      path: '/annonces?city=Nulle+Part&sort=price_asc&vue=carte',
+    })
+    expect(await screen.findByText('Aucune annonce ne correspond')).toBeInTheDocument()
+    expect(screen.queryByTestId('results-map')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer les filtres' }))
+    await waitFor(() => expect(location.current).toBe('/annonces?sort=price_asc&vue=carte'))
+  })
+
+  it('cards link to their detail page', async () => {
+    stubApi({ '/api/v1/listings': page })
+    renderPage(<ExplorerPage />, { path: '/annonces' })
+    const links = (await screen.findAllByRole('article')).map((a) =>
+      within(a).getByRole('link').getAttribute('href'),
+    )
+    expect(links).toEqual(['/annonces/a', '/annonces/b'])
   })
 })
