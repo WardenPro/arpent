@@ -57,6 +57,14 @@ POI_KINDS = ("primary_school", "supermarket", "train_station", "doctor")
 # dossier: the block comes back as an error and the rest still ships.
 TIMEOUT_S = 12.0
 
+# Blocks that fan out into one call per family (risks, POI) already bound each
+# family by TIMEOUT_S. Their own deadline must come strictly later, or a single
+# hanging family expires the whole block first and loses the families that did
+# answer. Read at call time, as a multiple, so a test that shortens TIMEOUT_S
+# shortens both.
+FANOUT_BLOCKS = frozenset({"risks", "pois"})
+FANOUT_TIMEOUT_FACTOR = 2.0
+
 # How far out to look for comparable sales, and for POIs. 1.5 km is a walkable
 # neighbourhood in town and a hamlet's whole surroundings in the country.
 DEFAULT_RADIUS_M = 1_500
@@ -75,8 +83,13 @@ PARCEL_SKIPPED_NO_EXACT_POINT = (
 
 
 async def _guard(name: str, coro,
-                 timeout_s: float = TIMEOUT_S) -> tuple[str, Any, Optional[str]]:
-    """Run one source, never let it take the others down."""
+                 timeout_s: Optional[float] = None) -> tuple[str, Any, Optional[str]]:
+    """Run one source, never let it take the others down.
+
+    `timeout_s` defaults to TIMEOUT_S as it is *now*, not at import time.
+    """
+    if timeout_s is None:
+        timeout_s = TIMEOUT_S
     try:
         return name, await asyncio.wait_for(coro, timeout=timeout_s), None
     except asyncio.TimeoutError:
@@ -287,7 +300,9 @@ async def build(
         else:
             parcel_skipped = PARCEL_SKIPPED_NO_EXACT_POINT
 
-    settled = await asyncio.gather(*(_guard(k, c) for k, c in jobs.items()))
+    settled = await asyncio.gather(*(
+        _guard(k, c, TIMEOUT_S * FANOUT_TIMEOUT_FACTOR if k in FANOUT_BLOCKS else None)
+        for k, c in jobs.items()))
 
     prices = next((p for name, p, err in settled
                    if name == "prices" and err is None), None) or {}
