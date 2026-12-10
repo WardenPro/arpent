@@ -16,7 +16,7 @@ EMAIL=${SMOKE_EMAIL:-smoke@lbc.test}
 PASSWORD=${SMOKE_PASSWORD:-smoke password 2026}
 # The smoke admin stays on the site: a known password is for local stacks only.
 case "$BASE" in
-  https://localhost|https://localhost/*|http://127.0.0.1*) ;;
+  https://localhost|https://localhost/*|https://localhost:*|http://127.0.0.1*) ;;
   *) [ -n "${SMOKE_PASSWORD:-}" ] || { echo "SMOKE_PASSWORD requis hors de localhost"; exit 2; } ;;
 esac
 # -k: "localhost" is served by Caddy's own local CA.

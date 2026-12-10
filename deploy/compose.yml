@@ -131,9 +131,11 @@ services:
         limits:
           memory: 256m
           pids: 256
+    # Host ports: 80/443 for a real site (Let's Encrypt needs them); another
+    # pair where those are taken, as on the CI runners.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${LBC_HTTP_PORT:-80}:80"
+      - "${LBC_HTTPS_PORT:-443}:443"
     environment:
       LBC_DOMAIN: ${LBC_DOMAIN:-localhost}
     volumes:
