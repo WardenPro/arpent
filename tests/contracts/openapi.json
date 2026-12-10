@@ -1041,6 +1041,136 @@
         "title": "DocumentRef",
         "type": "object"
       },
+      "Environs": {
+        "description": "What is around a listing: risks, transport, schools, health, shops.",
+        "properties": {
+          "health": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NearbyCategory"
+            },
+            "title": "Health",
+            "type": "array"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/EnvironsLocation"
+          },
+          "notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "risks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RiskLine"
+            },
+            "title": "Risks",
+            "type": "array"
+          },
+          "schools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NearbyCategory"
+            },
+            "title": "Schools",
+            "type": "array"
+          },
+          "shops": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NearbyCategory"
+            },
+            "title": "Shops",
+            "type": "array"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SourceStatus"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "transports": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NearbyCategory"
+            },
+            "title": "Transports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "listing_id",
+          "location"
+        ],
+        "title": "Environs",
+        "type": "object"
+      },
+      "EnvironsLocation": {
+        "properties": {
+          "blurred": {
+            "default": true,
+            "description": "La position d'une annonce est floutée par le site",
+            "title": "Blurred",
+            "type": "boolean"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "insee_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insee Code"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lng": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lng"
+          }
+        },
+        "title": "EnvironsLocation",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1523,6 +1653,17 @@
             ],
             "title": "City"
           },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
           "description": {
             "anyOf": [
               {
@@ -1728,6 +1869,28 @@
             ],
             "title": "Property Type"
           },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          },
           "rooms": {
             "anyOf": [
               {
@@ -1786,6 +1949,17 @@
               }
             ],
             "title": "Url"
+          },
+          "vehicle_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vehicle Type"
           },
           "year": {
             "anyOf": [
@@ -2290,6 +2464,67 @@
         "title": "MonthOut",
         "type": "object"
       },
+      "NearbyCategory": {
+        "description": "One kind of place (gare, collège…): how many in the radius, the nearest few.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "nearest": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NearbyPlace"
+            },
+            "title": "Nearest",
+            "type": "array"
+          },
+          "radius_m": {
+            "title": "Radius M",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "radius_m",
+          "count"
+        ],
+        "title": "NearbyCategory",
+        "type": "object"
+      },
+      "NearbyPlace": {
+        "properties": {
+          "distance_m": {
+            "title": "Distance M",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "distance_m"
+        ],
+        "title": "NearbyPlace",
+        "type": "object"
+      },
       "NotificationOut": {
         "properties": {
           "created_at": {
@@ -2772,6 +3007,90 @@
           "expires_at"
         ],
         "title": "ResetInfo",
+        "type": "object"
+      },
+      "RiskLine": {
+        "description": "One Géorisques family, as the page states it.",
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "details": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Le niveau tel que Géorisques le nomme",
+            "title": "Level"
+          },
+          "scope": {
+            "description": "`commune` : donnée communale ; `point` : mesurée autour de la position (floutée)",
+            "enum": [
+              "commune",
+              "point"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "status": {
+            "description": "high : à regarder ; low : faible ; none : rien de recensé ; unknown : réponse sans le champ attendu ; error : source en panne",
+            "enum": [
+              "high",
+              "low",
+              "none",
+              "unknown",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "scope",
+          "status"
+        ],
+        "title": "RiskLine",
         "type": "object"
       },
       "RunIn": {
@@ -3594,6 +3913,35 @@
           "current"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "SourceStatus": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "ok"
+        ],
+        "title": "SourceStatus",
         "type": "object"
       },
       "SpendLine": {
@@ -7150,6 +7498,71 @@
           }
         },
         "summary": "Get Listing",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
+    "/api/v1/listings/{listing_id}/environs": {
+      "get": {
+        "description": "Autour de l'annonce : risques Géorisques, transports, écoles, santé, commerces.\n\nChargé à part de la fiche : une source lente ou en panne ne retient ni ne\ncasse rien, `sources` dit laquelle a répondu.",
+        "operationId": "get_environs_api_v1_listings__listing_id__environs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Listing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Get Environs",
         "tags": [
           "listings"
         ]

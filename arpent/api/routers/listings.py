@@ -14,9 +14,9 @@ import duckdb
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import StringConstraints
 
-from ...tools import cache_search, query_parse
+from ...tools import cache_search, environs, query_parse
 from ...tools.cache_search import CacheQuery
-from ..schemas import ApiError, ListingCard, ListingDetail, ParsedQuery, SearchPage
+from ..schemas import ApiError, Environs, ListingCard, ListingDetail, ParsedQuery, SearchPage
 
 log = logging.getLogger(__name__)
 
@@ -56,16 +56,34 @@ async def listing_cards(
     return await _run(cache_search.cards, ids)
 
 
+ListingId = Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")]
+
+
 @router.get(
     "/{listing_id}",
     response_model=ListingDetail,
     responses={404: {"model": ApiError}, **_UNAVAILABLE},
 )
-async def get_listing(
-    listing_id: Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")],
-) -> Any:
+async def get_listing(listing_id: ListingId) -> Any:
     """Une annonce, sa description complète et les ventes DVF qui fondent sa note."""
     found = await _run(cache_search.detail, listing_id)
     if found is None:
         raise HTTPException(status_code=404, detail="annonce introuvable")
     return found
+
+
+@router.get(
+    "/{listing_id}/environs",
+    response_model=Environs,
+    responses={404: {"model": ApiError}, **_UNAVAILABLE},
+)
+async def get_environs(listing_id: ListingId) -> Any:
+    """Autour de l'annonce : risques Géorisques, transports, écoles, santé, commerces.
+
+    Chargé à part de la fiche : une source lente ou en panne ne retient ni ne
+    casse rien, `sources` dit laquelle a répondu.
+    """
+    row = await _run(environs.locate, listing_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="annonce introuvable")
+    return await environs.build(row)

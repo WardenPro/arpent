@@ -74,24 +74,40 @@ PARCEL_SKIPPED_NO_EXACT_POINT = (
 )
 
 
-async def _guard(name: str, coro) -> tuple[str, Any, Optional[str]]:
+async def _guard(name: str, coro,
+                 timeout_s: float = TIMEOUT_S) -> tuple[str, Any, Optional[str]]:
     """Run one source, never let it take the others down."""
     try:
-        return name, await asyncio.wait_for(coro, timeout=TIMEOUT_S), None
+        return name, await asyncio.wait_for(coro, timeout=timeout_s), None
     except asyncio.TimeoutError:
-        return name, None, f"timeout after {TIMEOUT_S:.0f}s"
+        return name, None, f"timeout after {timeout_s:.0f}s"
     except Exception as e:  # noqa: BLE001 — a missing dataset is a normal state
         log.info("dossier: %s unavailable (%s: %s)", name, type(e).__name__, e)
         return name, None, f"{type(e).__name__}: {e}"
+
+
+# Families Géorisques locates by a point and a radius. Every other one is a
+# commune-level table read by INSEE code: sent both, `zonage_sismique`, `radon`,
+# `gaspar/catnat`, `gaspar/azi` and `installations_classees` answer 400 — so
+# the dossier used to show four of its six families as failed.
+RISK_BY_POINT = frozenset({"rga", "icpe"})
+
+
+async def risk_query(kind: str, insee: Optional[str], lat: float, lng: float,
+                     radius_m: int, limit: int = 20) -> dict:
+    """One Géorisques family, asked with the one locator it accepts."""
+    if kind in RISK_BY_POINT:
+        return await od_georisques(kind, lat=lat, lng=lng, rayon_m=radius_m, limit=limit)
+    if not insee:
+        raise ValueError(f"{kind} : code INSEE inconnu, Géorisques ne répond que par commune")
+    return await od_georisques(kind, code_insee=insee, limit=limit)
 
 
 async def _risks(insee: Optional[str], lat: float, lng: float,
                  radius_m: int) -> dict:
     """One entry per risk family, summarised to what a decision needs."""
     async def one(kind: str):
-        return kind, await od_georisques(
-            kind, code_insee=insee, lat=lat, lng=lng, rayon_m=radius_m, limit=20,
-        )
+        return kind, await risk_query(kind, insee, lat, lng, radius_m)
 
     results = await asyncio.gather(
         *(_guard(k, one(k)) for k in RISK_KINDS), return_exceptions=False,

@@ -4,6 +4,7 @@ import {
   describe,
   formatCount,
   formatDate,
+  formatDistance,
   formatFullDate,
   formatMessageTime,
   formatPpsqm,
@@ -151,5 +152,14 @@ group('format — bornes', () => {
     expect(formatCount(2, 'bien', 'biens')).toBe('2 biens')
     expect(sellerLabel('agency')).toBeNull()
     expect(sellerLabel(undefined)).toBeNull()
+  })
+})
+
+group('formatDistance', () => {
+  it('says metres under a kilometre, kilometres with one decimal above', () => {
+    expect(nbsp(formatDistance(152))).toBe('152 m')
+    expect(nbsp(formatDistance(999))).toBe('999 m')
+    expect(nbsp(formatDistance(1000))).toBe('1 km')
+    expect(nbsp(formatDistance(2440))).toBe('2,4 km')
   })
 })

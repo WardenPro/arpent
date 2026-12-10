@@ -256,10 +256,7 @@ async def test_an_empty_answer_is_an_empty_list(monkeypatch, body):
     assert await geo.pois("pharmacy", 48.69, 6.18, 500) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : geo.py:231-233 — Overpass signale un dépassement de délai par un 200 "
-    "portant `remark: runtime error` et une liste vide ; pois() le lit comme « aucun "
-    "POI » au lieu d'essayer le miroir suivant (le dossier affiche alors 0 école)"))
+# Régression : un 200 qui porte `remark: runtime error` est un échec du miroir.
 async def test_a_runtime_error_remark_tries_the_next_mirror(monkeypatch):
     seen: list[httpx.Request] = []
     timed_out = {"remark": "runtime error: Query timed out in \"query\" at line 1 "
@@ -408,3 +405,119 @@ async def test_reverse_geocode_falls_back_from_city_to_county(monkeypatch, addre
 async def test_reverse_geocode_never_raises(monkeypatch, reply):
     stub_nominatim(monkeypatch, lambda r: reply)
     assert await geo.reverse_geocode(48.69, 6.18) is None
+
+
+# ---------- French school levels and transport presets ----------
+
+@pytest.mark.parametrize("preset,word", [
+    ("nursery_school", "maternelle"),
+    ("middle_school", "coll[eè]ge"),
+    ("high_school", "lyc[eé]e"),
+])
+async def test_school_levels_match_the_tag_or_the_name(monkeypatch, preset, word):
+    """Like primary_school: `school:FR` is set on a minority of French schools."""
+    q = await build_query(monkeypatch, preset)
+    assert f'["amenity"="school"]["school:FR"~"{word}",i]' in q
+    assert f'["amenity"="school"]["name"~"{word}",i]' in q
+
+
+async def test_rail_station_leaves_the_metro_out(monkeypatch):
+    q = await build_query(monkeypatch, "rail_station")
+    assert '["railway"="station"]["station"!="subway"]' in q
+
+
+def test_mirrors_are_full_planet_instances():
+    """overpass.osm.ch holds Switzerland only: an empty answer for France."""
+    assert not any("osm.ch" in m for m in geo.OVERPASS_MIRRORS)
+    assert len(set(geo.OVERPASS_MIRRORS)) == len(geo.OVERPASS_MIRRORS) >= 2
+
+
+async def test_a_200_with_an_error_remark_falls_through(monkeypatch):
+    """A mirror out of time answers 200 with a remark and partial elements."""
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if len(seen) == 1:
+            return httpx.Response(200, json={
+                "elements": [], "remark": "runtime error: Query timed out in \"query\""})
+        return httpx.Response(200, json={"elements": [
+            {"type": "node", "lat": 48.69, "lon": 6.18, "tags": {"name": "ok"}}]})
+
+    stub_overpass(monkeypatch, handler)
+    out = await geo.pois("school", 48.69, 6.18, 500)
+    assert [p.name for p in out] == ["ok"] and len(seen) == 2
+
+
+async def test_a_harmless_remark_is_not_a_failure(monkeypatch):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"elements": [], "remark": "note: nothing special"})
+
+    stub_overpass(monkeypatch, handler)
+    assert await geo.pois("school", 48.69, 6.18, 500) == []
+
+
+# ---------- several categories in one round-trip ----------
+
+async def test_pois_many_sends_one_query_with_a_marker_per_category(monkeypatch):
+    sent: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(httpx.QueryParams(request.content.decode())["data"])
+        return httpx.Response(200, json={"elements": []})
+
+    stub_overpass(monkeypatch, handler)
+    out = await geo.pois_many({"bus_stop": 500, "high_school": 3000}, 48.69, 6.18)
+    assert out == {"bus_stop": [], "high_school": []}
+    assert len(sent) == 1
+    q = sent[0]
+    assert q.startswith("[out:json]") and q.endswith(";")
+    assert '["highway"="bus_stop"](around:500,48.69,6.18)' in q
+    assert '["name"~"lyc[eé]e",i](around:3000,48.69,6.18)' in q
+    # Each category's statement comes before its own marker, after the previous one.
+    assert q.index("bus_stop") < q.index('cat="0"') < q.index("lyc") < q.index('cat="1"')
+
+
+async def test_pois_many_splits_the_answer_at_each_marker(monkeypatch):
+    elements = [
+        {"type": "node", "lat": 48.70, "lon": 6.18, "tags": {"name": "far stop"}},
+        {"type": "node", "lat": 48.6901, "lon": 6.18, "tags": {"name": "near stop"}},
+        {"type": "arpent_sep", "id": 1, "tags": {"cat": "0"}},
+        {"type": "way", "center": {"lat": 48.691, "lon": 6.18}, "tags": {"name": "Lycée Poincaré"}},
+        {"type": "relation", "tags": {"name": "no coords"}},
+        {"type": "arpent_sep", "id": 2, "tags": {"cat": "1"}},
+        # A marker naming no asked category is ignored, and so is what precedes it.
+        {"type": "node", "lat": 48.69, "lon": 6.18, "tags": {"name": "stray"}},
+        {"type": "arpent_sep", "id": 3, "tags": {"cat": "9"}},
+    ]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"elements": elements})
+
+    stub_overpass(monkeypatch, handler)
+    out = await geo.pois_many({"bus_stop": 500, "high_school": 3000}, 48.69, 6.18, limit=5)
+    assert [p.name for p in out["bus_stop"]] == ["near stop", "far stop"]
+    assert [p.name for p in out["high_school"]] == ["Lycée Poincaré"]
+    assert out["high_school"][0].distance_m == pytest.approx(111, abs=2)
+
+
+async def test_pois_many_refuses_an_unknown_category_before_any_request(monkeypatch):
+    async def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no request expected")
+
+    stub_overpass(monkeypatch, handler)
+    with pytest.raises(ValueError, match="unknown POI category"):
+        await geo.pois_many({"boulangerie": 500}, 48.69, 6.18)
+
+
+async def test_pois_many_passes_its_timeout_to_each_mirror(monkeypatch):
+    seen: list[float] = []
+
+    def build(*a, **kw):
+        seen.append(kw["timeout"])
+        kw["transport"] = httpx.MockTransport(lambda r: httpx.Response(200, json={"elements": []}))
+        return _REAL_ASYNC_CLIENT(*a, **kw)
+
+    monkeypatch.setattr(geo.httpx, "AsyncClient", build)
+    await geo.pois_many({"pharmacy": 800}, 48.69, 6.18, timeout_s=7.0)
+    assert seen == [7.0]
