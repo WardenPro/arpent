@@ -52,23 +52,32 @@ l'exploration de code.
 `main` est protégée : pas de push direct, pas de force-push, pas de suppression,
 et une PR ne se fusionne que lorsque les contrôles CI requis sont verts.
 
-Claude conduit chaque PR de bout en bout, sans attendre qu'on le lui demande :
+Claude conduit chaque changement jusqu'à la fusion, mais n'ouvre la PR qu'après
+avoir montré le résultat au propriétaire et obtenu son accord :
 
 1. **Branche** : travailler sur une branche `claude/<sujet>` (jamais sur `main`),
    en commits petits et lisibles ; un lot du [plan web](docs/PLAN-WEB.md) = une PR.
-2. **Avant d'ouvrir** : ruff, mypy, bandit, pytest + couverture, et côté front
+   Rien n'est poussé avant l'accord de l'étape 3.
+2. **Vérifier** : ruff, mypy, bandit, pytest + couverture, et côté front
    format/lint/typecheck/coverage/build + Playwright, tous verts en local.
-3. **Ouvrir** la PR vers `main` (`gh api repos/WardenPro/arpent/pulls`) : titre
-   court, description qui dit le quoi, le pourquoi et ce qui a été vérifié.
-4. **Suivre** : s'abonner à l'activité de la PR (`subscribe_pr_activity`), lire
+3. **Montrer, puis demander** : le message de fin de tâche montre le changement
+   (l'URL où le voir quand le site change, voir « Fin de tâche » ; sinon ce que
+   fait le diff) et pose une seule question : ouvrir la PR ? Dans l'app de
+   bureau, c'est la question du bilan de fin de tour, avec un bouton « Ouvre la
+   PR ». Tant que la réponse n'est pas oui, la branche reste locale : les
+   corrections demandées s'y ajoutent, puis on montre de nouveau et on redemande.
+4. **Ouvrir** la PR vers `main` après ce oui (`gh api repos/WardenPro/arpent/pulls`) :
+   titre court, description qui dit le quoi, le pourquoi et ce qui a été vérifié.
+   Ce oui vaut accord pour la suite : pousser les corrections, fusionner.
+5. **Suivre** : s'abonner à l'activité de la PR (`subscribe_pr_activity`), lire
    chaque échec de CI et chaque commentaire, corriger par de nouveaux commits sur
    la branche. Jamais de test désactivé ou sauté pour obtenir du vert, jamais de
    commit vide pour relancer la CI.
-5. **Fusionner** soi-même dès que tous les contrôles requis passent : *squash*
+6. **Fusionner** soi-même dès que tous les contrôles requis passent : *squash*
    via `gh api -X PUT repos/WardenPro/arpent/pulls/<n>/merge -f merge_method=squash`
    (ou l'auto-merge `.../pulls/<n>/ccr/auto_merge`), puis repartir de `main` à jour
    pour la PR suivante.
-6. **Signaler** au propriétaire ce qui a été fusionné, et s'arrêter pour lui
+7. **Signaler** au propriétaire ce qui a été fusionné, et s'arrêter pour lui
    demander quand une décision lui revient (changement de périmètre, coût,
    secret manquant, CI rouge sans correctif évident).
 
