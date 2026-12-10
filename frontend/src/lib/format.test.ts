@@ -78,3 +78,78 @@ group('formatMessageTime', () => {
     expect(formatFullDate(at(2026, 12, 9, 23, 14))).toBe('mercredi 9 décembre 2026 à 23:14:00')
   })
 })
+
+// Régression : les bornes de chaque format de carte.
+group('format — bornes', () => {
+  it('prices: zero, rounding, rent and car', () => {
+    expect(nbsp(formatPrice(0))).toBe('0 €')
+    expect(formatPrice(undefined)).toBe('Prix non communiqué')
+    expect(nbsp(formatPrice(99999.5))).toBe('100 000 €')
+    expect(nbsp(formatPrice(1234567))).toBe('1 234 567 €')
+    // Seule une location est « /mois » : une vente, une voiture, un mode inconnu non.
+    expect(nbsp(formatPrice(900, 'for_rent'))).toBe('900 € /mois')
+    expect(nbsp(formatPrice(9000, 'car'))).toBe('9 000 €')
+    expect(nbsp(formatPrice(9000, null))).toBe('9 000 €')
+    expect(formatPrice(null, 'for_rent')).toBe('Prix non communiqué')
+  })
+
+  it('price per m²: zero is a value, undefined is not', () => {
+    expect(nbsp(formatPpsqm(0) ?? '')).toBe('0 €/m²')
+    expect(formatPpsqm(undefined)).toBeNull()
+    expect(nbsp(formatPpsqm(12.49) ?? '')).toBe('12 €/m²')
+    expect(nbsp(formatPpsqm(10500) ?? '')).toBe('10 500 €/m²')
+  })
+
+  it('opportunity: nothing under 5 %, rounded from 5 % up', () => {
+    expect(opportunity(4.99)).toBeNull()
+    expect(opportunity(5)).toBe('Opportunité, 5 % sous le marché')
+    expect(opportunity(5.4)).toBe('Opportunité, 5 % sous le marché')
+    expect(opportunity(5.5)).toBe('Opportunité, 6 % sous le marché')
+    expect(opportunity(0)).toBeNull()
+    expect(opportunity(-12)).toBeNull()
+    expect(opportunity(undefined)).toBeNull()
+    expect(opportunity(100)).toBe('Opportunité, 100 % sous le marché')
+  })
+
+  it('describe: every property type, rooms and surface edge cases', () => {
+    expect(describe(card({ property_type: 'land', surface: 700 }))).toBe('Terrain, 700 m²')
+    expect(describe(card({ property_type: 'parking' }))).toBe('Parking')
+    expect(describe(card({ property_type: 'other', rooms: 2 }))).toBe('Autre, 2 pièces')
+    expect(describe(card({ property_type: 'castle' }))).toBe('Bien')
+    // 0 pièce ou 0 m² ne s'écrivent pas ; une surface décimale est arrondie.
+    expect(describe(card({ property_type: 'apartment', rooms: 0, surface: 0 }))).toBe('Appartement')
+    expect(describe(card({ property_type: 'apartment', surface: 62.5 }))).toBe('Appartement, 63 m²')
+    expect(nbsp(describe(card({ property_type: 'house', surface: 1250 })))).toBe('Maison, 1 250 m²')
+    // Une location se décrit comme une vente.
+    expect(describe(card({ kind: 'for_rent', property_type: 'apartment', rooms: 2 }))).toBe(
+      'Appartement, 2 pièces',
+    )
+  })
+
+  it('describe: a car with partial data', () => {
+    expect(describe(card({ kind: 'car', brand: 'Renault' }))).toBe('Renault')
+    expect(describe(card({ kind: 'car', model: 'Clio', year: 2015 }))).toBe('Clio, 2015')
+    expect(describe(card({ kind: 'car', mileage_km: 0 }))).toBe('Véhicule, 0 km')
+    expect(describe(card({ kind: 'car', brand: 'Peugeot', rooms: 3, surface: 50 }))).toBe('Peugeot')
+  })
+
+  it('place: city alone, zipcode alone, neither', () => {
+    expect(place({ city: 'Nancy', zipcode: null })).toBe('Nancy')
+    expect(place({ city: 'Nancy' })).toBe('Nancy')
+    expect(place({ zipcode: '54000' })).toBe('54000')
+    expect(place({})).toBe('')
+  })
+
+  // Bug : format.ts:39 — le premier test est sur la vérité (`city && zipcode`),
+  // le repli sur la nullité (`city ?? zipcode`) : une ville vide masque le code postal.
+  it.fails('place: an empty city falls back to the zipcode', () => {
+    expect(place({ city: '', zipcode: '54000' })).toBe('54000')
+  })
+
+  it('counts: zero and one take the singular', () => {
+    expect(formatCount(0, 'bien', 'biens')).toBe('0 bien')
+    expect(formatCount(2, 'bien', 'biens')).toBe('2 biens')
+    expect(sellerLabel('agency')).toBeNull()
+    expect(sellerLabel(undefined)).toBeNull()
+  })
+})

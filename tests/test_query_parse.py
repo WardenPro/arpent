@@ -96,7 +96,7 @@ def filters(text):
 
 
 def labels(text):
-    return [c["label"].replace(" ", " ") for c in parse(text, towns)["chips"]]
+    return [c["label"].replace("\u202f", " ") for c in parse(text, towns)["chips"]]
 
 
 def test_a_house_with_three_bedrooms_and_a_garden_in_rennes():
