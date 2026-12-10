@@ -48,8 +48,11 @@ export function ListingsBlockView({
       <p className="text-xs text-muted">
         {block.subtitle || 'La plus proche de votre demande en premier'}
       </p>
-      {stacked && at === 0 && (
-        <p className="mt-1 text-xs font-medium text-accent">Le meilleur choix</p>
+      {/* The line stays once the deck moves on, empty: the frame must not move up. */}
+      {stacked && (
+        <p className="mt-1 text-xs font-medium text-accent">
+          {at === 0 ? 'Le meilleur choix' : ' '}
+        </p>
       )}
 
       {query.isPending ? (
