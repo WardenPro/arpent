@@ -1198,19 +1198,12 @@ async def search_cache(
     - dpe_max: worst acceptable label ("C" → A, B or C)
     - seller_kind: "private" | "pro"
     - near_lat/near_lng + radius_km: a circle (geocode a place first)
-    - station_max_m: nearest SNCF train station within N metres, straight
-      line (50-25000; « 10 min à pied » ≈ 800). Train stations only: no
-      metro or tram stop is known.
-    - school_max_m + school_level: nearest school within N metres;
-      school_level maternelle | elementaire | college | lycee, absent = a
-      maternelle or an élémentaire
+    - station_max_m / school_max_m: train station (no metro/tram) / school
+      within N m; school_level maternelle|elementaire|college|lycee
     - sort: recent | relevance | discount | price_asc | price_desc |
       ppsqm_asc | ppsqm_desc | surface_desc | station_asc | school_asc
-      (nearest station / school of `school_level` first)
 
-    Each result carries `proximity` (metres to the nearest station, its name,
-    and the nearest school of each level), or null when not computed yet. The
-    ad's point is blurred by a few hundred metres: quote them as approximate.
+    Results carry `proximity` in metres, approximate (blurred ad point).
 
     An empty result means "not indexed here yet", not "nothing on the market":
     say so, and offer `search` (paid) only if the user wants live results.
