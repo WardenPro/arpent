@@ -11,6 +11,7 @@ import {
   pill,
   shownOf,
   stepMs,
+  widthOf,
   type Dir,
 } from './deckPilot'
 
@@ -19,6 +20,12 @@ describe('deck geometry', () => {
     const offsets = Array.from({ length: 15 }, (_, x) => offsetOf(x))
     expect(offsets).toEqual([0, 26, 52, 62, 70, 76, 81, 85, 88, 91, 93, 95, 97, 97, 97])
     expect([1, 2, 3, 4, 12, 13].map(shownOf)).toEqual([26, 26, 10, 8, 2, 0])
+  })
+
+  it('draws the bands 4 % narrower, then each slice 1.1 % narrower than the one before', () => {
+    expect([0, 1, 2, 3, 4, 12, 13, 40].map(widthOf)).toEqual([
+      1, 0.96, 0.96, 0.949, 0.938, 0.85, 0.85, 0.85,
+    ])
   })
 
   it('keeps the active card as deep as its longest side can go', () => {
@@ -257,6 +264,12 @@ describe('DeckPilot', () => {
     expect(moves.at(-1)).toEqual({ to: 7, ms: 520 })
     await vi.runAllTimersAsync()
     expect(settled.at(-1)).toBe(7)
+
+    pilot.jump(0) // the first ad is on the deck too
+    expect(moves.at(-1)).toEqual({ to: 0, ms: 520 })
+    pilot.dispose() // gone mid-jump: it stops there, once
+    await vi.runAllTimersAsync()
+    expect(settled.slice(-2)).toEqual([7, 0])
   })
 
   it('runs what was asked during a jump once it lands', async () => {
@@ -264,6 +277,7 @@ describe('DeckPilot', () => {
     pilot.jump(5)
     await after(100)
     pilot.request(1)
+    expect(moves).toHaveLength(1) // it waits for the jump to land
     await vi.runAllTimersAsync()
     expect(moves.map((m) => m.to)).toEqual([5, 6])
   })
@@ -297,8 +311,7 @@ describe('DeckPilot', () => {
 
   it('plays every click of a button that was not held', async () => {
     const { pilot } = harness({ hurries: false })
-    pilot.press(1)
-    pilot.release()
+    pilot.request(1)
     pilot.press(1)
     pilot.release()
     pilot.press(1)
@@ -307,18 +320,28 @@ describe('DeckPilot', () => {
     expect(pilot.at).toBe(3)
   })
 
+  it('holds one button at a time: a second press replaces the first', async () => {
+    const { pilot } = harness()
+    const asked = vi.spyOn(pilot, 'request')
+    pilot.press(1)
+    pilot.press(1)
+    pilot.release()
+    await after(2000)
+    expect(asked).toHaveBeenCalledTimes(2)
+  })
+
   it('stops a held arrow key where the deck is when it is let go', async () => {
     const { pilot } = harness({ hurries: false })
+    pilot.key(1, false)
+    pilot.key(1, false)
+    pilot.keyUp() // separate presses are all played
+    await vi.runAllTimersAsync()
+    expect(pilot.at).toBe(2)
+
     pilot.key(1, false)
     pilot.key(1, true)
     pilot.key(1, true)
     pilot.keyUp()
-    await vi.runAllTimersAsync()
-    expect(pilot.at).toBe(1)
-
-    pilot.key(1, false)
-    pilot.key(1, false)
-    pilot.keyUp() // separate presses are all played
     await vi.runAllTimersAsync()
     expect(pilot.at).toBe(3)
   })
@@ -340,27 +363,53 @@ describe('DeckPilot', () => {
     await after(150)
     pilot.wheel(-30)
     expect(asked).toHaveBeenCalledTimes(3)
+
+    await after(150)
+    pilot.wheel(30)
+    await after(100)
+    pilot.wheel(5)
+    await after(60) // 160 ms after the first, but 60 after the last: the same scroll
+    pilot.wheel(5)
+    expect(asked).toHaveBeenCalledTimes(4)
   })
 
   it('follows a smaller deck, and drops what is pending once disposed', async () => {
-    const { pilot, moves } = harness({ at: 6, count: 7 })
+    const { pilot, moves, settled } = harness({ at: 6, count: 7 })
+    pilot.dispose() // nothing under way: nothing to tell
+    expect(settled).toEqual([])
     pilot.resize(3)
     expect(pilot.at).toBe(2)
     pilot.request(1)
     await vi.runAllTimersAsync()
     expect(moves).toEqual([])
+    expect(settled).toEqual([2])
 
-    pilot.press(-1)
+    await after(1000)
+    pilot.press(-1) // held, with a held key and a scroll on top
+    await after(380)
+    pilot.key(-1, true)
     pilot.wheel(-10)
     pilot.dispose()
-    await vi.runAllTimersAsync()
-    expect(moves.map((m) => m.to)).toEqual([1]) // no repeat of the held button
-    pilot.wheel(-30) // the scroll before was forgotten
-    await vi.runAllTimersAsync()
+    expect(settled).toEqual([2, 1]) // it stops on the card it was bringing in
+    await after(100)
+    pilot.wheel(-30) // the scroll from before was forgotten…
     expect(moves.map((m) => m.to)).toEqual([1])
-
-    pilot.request(-1) // mounted again, it answers again
+    await after(60)
+    pilot.wheel(-10) // …not this one, still under way
     await vi.runAllTimersAsync()
-    expect(moves.map((m) => m.to)).toEqual([1, 0])
+    expect(moves.map((m) => m.to)).toEqual([1, 0]) // and no repeat of the held button
+    expect(settled).toEqual([2, 1, 0])
+
+    // Mounted again, clicks and key presses are played whole.
+    pilot.request(1)
+    pilot.press(1)
+    pilot.release()
+    await vi.runAllTimersAsync()
+    expect(pilot.at).toBe(2)
+    pilot.key(-1, false)
+    pilot.key(-1, false)
+    pilot.keyUp()
+    await vi.runAllTimersAsync()
+    expect(pilot.at).toBe(0)
   })
 })

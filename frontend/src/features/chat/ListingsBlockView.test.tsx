@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListingsBlock } from '../../api/chats'
 import { makeCard, renderPage, stubApi } from '../../test/utils'
+import { DeckPilot } from './deckPilot'
 import { ListingsBlockView } from './ListingsBlockView'
 
 const BLOCK: ListingsBlock = {
@@ -21,12 +22,14 @@ const ads = (n: number) =>
 function deck(cards = ads(3)) {
   stubApi({ 'GET /api/v1/listings/cards': () => ({ body: cards }) })
   const onOpenRight = vi.fn()
-  renderPage(<ListingsBlockView block={BLOCK} onOpenRight={onOpenRight} />)
+  const { unmount } = renderPage(<ListingsBlockView block={BLOCK} onOpenRight={onOpenRight} />)
   const region = screen.getByRole('region', { name: BLOCK.title })
   const button = (name: string) => within(region).getByRole('button', { name })
   return {
     region,
     onOpenRight,
+    unmount,
+    group: () => within(region).getByRole('group', { name: /la meilleure en premier/ }),
     next: () => button('Annonce suivante'),
     back: () => button('Annonce précédente'),
   }
@@ -55,6 +58,9 @@ describe('ListingsBlockView', () => {
   it('stacks the ads around a fixed frame, the best one in it, and ↓ brings the next one', async () => {
     const { region, next, back } = deck()
     expect(within(await topCard(region)).getByText(/Ville b1/)).toBeInTheDocument()
+    expect(
+      within(region).getByText('La plus proche de votre demande en premier'),
+    ).toBeInTheDocument()
     expect(within(region).getByText('Le meilleur choix')).toBeInTheDocument()
     expect(within(region).getByText('Annonce 1 / 3')).toBeInTheDocument()
     expect(within(region).getByText('Annonce 1 sur 3')).toBeInTheDocument()
@@ -93,10 +99,29 @@ describe('ListingsBlockView', () => {
     expect(within(cardAt(region, 1)).getByTestId('strip-top')).toHaveTextContent(
       '101 000 €Appartement, 3 pièces, 63 m²',
     )
-    expect(stack(region).map((c) => c.classList.contains('far'))).toEqual([
+    expect(stack(region).map((c) => c.className)).toEqual([
+      'deck-card on',
+      'deck-card',
+      'deck-card',
+      'deck-card far',
+      'deck-card far',
+      'deck-card far',
+      'deck-card far',
+    ])
+    expect(stack(region).map((c) => c.style.scale)).toEqual([
+      '1',
+      '0.96 1',
+      '0.96 1',
+      '0.949 1',
+      '0.938 1',
+      '0.927 1',
+      '0.916 1',
+    ])
+    // Only the active ad can be reached; the others are a click on their band.
+    expect(stack(region).map((c) => c.querySelector('.deck-face')?.hasAttribute('inert'))).toEqual([
       false,
-      false,
-      false,
+      true,
+      true,
       true,
       true,
       true,
@@ -158,6 +183,8 @@ describe('ListingsBlockView', () => {
     await topCard(region)
     const counter = (text: string) => within(region).getByText(text)
     expect(counter('6 annonces en dessous')).toHaveStyle({ opacity: '1' })
+    // Centred on the slices below the two bands: 14.5 px from the edge.
+    expect(counter('6 annonces en dessous').style.translate).toBe('-50% -4.5px')
     expect(counter('0 annonce au-dessus')).toHaveStyle({ opacity: '0' })
 
     for (let n = 0; n < 2; n++) await userEvent.click(next())
@@ -166,6 +193,7 @@ describe('ListingsBlockView', () => {
 
     for (let n = 0; n < 4; n++) await userEvent.click(next())
     expect(counter('6 annonces au-dessus')).toHaveStyle({ opacity: '1' })
+    expect(counter('6 annonces au-dessus').style.translate).toBe('-50% 4.5px')
     expect(counter('0 annonce en dessous')).toHaveStyle({ opacity: '0' })
   })
 
@@ -203,8 +231,52 @@ describe('ListingsBlockView', () => {
     expect(within(await topCard(region)).getByText(/Ville b1/)).toBeInTheDocument()
     expect(fireEvent.wheel(group, { deltaY: 120, ctrlKey: true })).toBe(true)
     expect(within(await topCard(region)).getByText(/Ville b1/)).toBeInTheDocument()
+    fireEvent.wheel(group, { deltaY: 3 }) // three pixels: not yet
+    expect(within(await topCard(region)).getByText(/Ville b1/)).toBeInTheDocument()
     expect(fireEvent.wheel(group, { deltaY: 3, deltaMode: 1 })).toBe(false) // three lines
     expect(within(await topCard(region)).getByText(/Ville b2/)).toBeInTheDocument()
+    fireEvent.wheel(group, { deltaY: 0.1, deltaMode: 2 }) // a tenth of a page
+    expect(within(await topCard(region)).getByText(/Ville b3/)).toBeInTheDocument()
+  })
+
+  it('steps as soon as a button goes down, repeats while it is held, and stops when let go', async () => {
+    const { region, next } = deck(ads(7))
+    await topCard(region)
+    const counter = () => within(region).getByText(/^Annonce \d \/ 7$/).textContent
+    const button = next()
+    const capture = vi.fn()
+    button.setPointerCapture = capture
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    const fire = (event: () => boolean) => act(async () => void event())
+    try {
+      await fire(() => fireEvent.pointerDown(button, { button: 0, pointerId: 5 }))
+      expect(counter()).toBe('Annonce 2 / 7')
+      expect(capture).toHaveBeenCalledWith(5) // held, even off the button
+      await wait(380)
+      expect(counter()).toBe('Annonce 3 / 7')
+      await fire(() => fireEvent.pointerUp(button))
+      await fire(() => fireEvent.click(button)) // that press was played already
+      await wait(1000)
+      expect(counter()).toBe('Annonce 3 / 7')
+
+      await fire(() => fireEvent.click(button)) // a click with no press: Enter, a screen reader
+      expect(counter()).toBe('Annonce 4 / 7')
+      await fire(() => fireEvent.pointerDown(button, { button: 2 })) // a right click: no step…
+      expect(fireEvent.contextMenu(button)).toBe(false) // …and no menu
+      await wait(1000)
+      expect(counter()).toBe('Annonce 4 / 7')
+
+      // A press the browser takes back (a scroll that starts) stops there too.
+      await fire(() => fireEvent.pointerDown(button, { button: 0, pointerId: 6 }))
+      await fire(() => fireEvent.pointerCancel(button))
+      await wait(1000)
+      expect(counter()).toBe('Annonce 5 / 7')
+      await fire(() => fireEvent.click(button))
+      expect(counter()).toBe('Annonce 6 / 7')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('lays every ad out at once with « Tout afficher », and stacks them back', async () => {
@@ -214,7 +286,9 @@ describe('ListingsBlockView', () => {
 
     const spread = within(region).getByRole('button', { name: 'Tout afficher' })
     expect(spread).toHaveAttribute('aria-expanded', 'false')
+    const group = within(region).getByRole('group', { name: /la meilleure en premier/ })
     await userEvent.click(spread)
+    fireEvent.wheel(group, { deltaY: 120 }) // the deck that was there listens no more
     const list = within(region).getByRole('list', { name: /la meilleure en premier/ })
     const items = within(list).getAllByRole('listitem')
     expect(items.map((li) => within(li).getByRole('article').textContent)).toEqual([
@@ -231,6 +305,19 @@ describe('ListingsBlockView', () => {
     await userEvent.click(stackBack)
     expect(within(region).queryByRole('list')).toBeNull()
     expect(within(await topCard(region)).getByText(/Ville b2/)).toBeInTheDocument()
+  })
+
+  it('lets go of the deck when the block goes away', async () => {
+    const dispose = vi.spyOn(DeckPilot.prototype, 'dispose')
+    try {
+      const { region, unmount } = deck()
+      await topCard(region)
+      dispose.mockClear()
+      unmount()
+      expect(dispose).toHaveBeenCalledOnce()
+    } finally {
+      dispose.mockRestore()
+    }
   })
 
   it('a single ad is a card without arrows, and the ways out stay', async () => {
@@ -309,7 +396,9 @@ describe('ListingsBlockView, mid-step', () => {
       'inset(274px 0px 0px 0px round 12px)',
       'inset(0px 0px 0px 0px round 12px)',
     ])
-    expect(open?.keyframes.at(-1)?.scale).toBe('1')
+    // From the band's width to the frame's, on the deck's curve.
+    expect(open?.keyframes.map((k) => k.scale)).toEqual(['0.96 1', '1 1'])
+    expect(open?.keyframes[0]?.easing).toBe('cubic-bezier(.32, .72, 0, 1)')
     expect(open?.options.duration).toBe(520)
     const group = within(region).getByRole('group', { name: /la meilleure en premier/ })
     expect(group.style.getPropertyValue('--deck-step')).toBe('520ms')
@@ -322,6 +411,12 @@ describe('ListingsBlockView, mid-step', () => {
     await anim.finish()
     expect(z(region)).toEqual([999, 2000, 999, 998, 997, 996, 995])
     expect(await within(region).findByText('Annonce 2 sur 7')).toBeInTheDocument()
+
+    anim.later()
+    await userEvent.click(next()) // from any ad, the next one comes from its band
+    expect(anim.on(cardAt(region, 0))[0]?.keyframes[0]?.clipPath).toBe(
+      'inset(274px 0px 0px 0px round 12px)',
+    )
   })
 
   it('then settles the photo and brings the text in, line after line, the way the deck went', async () => {
@@ -340,7 +435,10 @@ describe('ListingsBlockView, mid-step', () => {
     lines.forEach((line, n) => {
       expect(line.options.delay).toBeCloseTo(520 * (0.14 + n * 0.09))
       expect(line.options).toMatchObject({ duration: 520, fill: 'backwards' })
-      expect(line.keyframes[0]).toEqual({ opacity: 0, translate: '0 12px' })
+      expect(line.keyframes).toEqual([
+        { opacity: 0, translate: '0 12px' },
+        { opacity: 1, translate: '0 0' },
+      ])
     })
     await anim.finish()
 
@@ -355,9 +453,11 @@ describe('ListingsBlockView, mid-step', () => {
     const { region } = deck(ads(7))
     await topCard(region)
     await userEvent.click(within(cardAt(region, 4)).getByTestId('strip-bottom'))
-    expect(anim.on(cardAt(region, 0))[0]?.keyframes[0]?.clipPath).toBe(
-      'inset(292px 0px 0px 0px round 12px)',
-    )
+    const [open] = anim.on(cardAt(region, 0))
+    expect(open?.keyframes[0]).toMatchObject({
+      clipPath: 'inset(292px 0px 0px 0px round 12px)',
+      scale: '0.938 1',
+    })
   })
 
   it('drops the zoom and the cascade when the requests come fast', async () => {
@@ -381,12 +481,95 @@ describe('ListingsBlockView, mid-step', () => {
     await topCard(region)
     await userEvent.click(back())
     const nudge = [{ transform: 'none' }, { transform: 'translateY(-7px)' }, { transform: 'none' }]
-    expect(anim.on(cardAt(region, 0))).toMatchObject([
-      { keyframes: nudge, options: { duration: 300 } },
-    ])
+    const options = { duration: 300, easing: 'ease-out' }
+    expect(anim.on(cardAt(region, 0))).toMatchObject([{ keyframes: nudge, options }])
     expect(anim.on(within(region).getByTestId('deck-frame'))).toMatchObject([
-      { keyframes: nudge, options: { duration: 300 } },
+      { keyframes: nudge, options },
     ])
     expect(anim.played).toHaveLength(2)
+  })
+
+  it('stops a held arrow key, on the deck or on a button, when it is let go', async () => {
+    const { region, group, back } = deck(ads(7))
+    await topCard(region)
+    const counter = () => within(region).getByText(/^Annonce \d \/ 7$/).textContent
+    const key = (target: HTMLElement, key: string, repeat = false) =>
+      act(async () => void fireEvent.keyDown(target, { key, repeat }))
+    const up = (target: HTMLElement, key: string) =>
+      act(async () => void fireEvent.keyUp(target, { key }))
+
+    expect(fireEvent.keyDown(group(), { key: 'ArrowDown' })).toBe(false) // the page stays
+    expect(counter()).toBe('Annonce 2 / 7')
+    for (let n = 0; n < 3; n++) await key(group(), 'ArrowDown', true)
+    await up(group(), 'Shift') // another key: the deck goes on
+    await anim.finish()
+    expect(counter()).toBe('Annonce 3 / 7')
+    await anim.finish()
+    expect(counter()).toBe('Annonce 4 / 7')
+    await up(group(), 'ArrowDown')
+    await anim.finish()
+    await anim.finish()
+    expect(counter()).toBe('Annonce 4 / 7')
+
+    await key(back(), 'ArrowUp')
+    await key(back(), 'ArrowUp', true)
+    await key(back(), 'ArrowUp', true)
+    expect(counter()).toBe('Annonce 3 / 7')
+    await anim.finish()
+    expect(counter()).toBe('Annonce 2 / 7')
+    await up(back(), 'ArrowUp')
+    await anim.finish()
+    await anim.finish()
+    expect(counter()).toBe('Annonce 2 / 7')
+  })
+
+  it('hurries what still moves in the deck when a request comes mid-step', async () => {
+    const { region, group, next } = deck(ads(7))
+    await topCard(region)
+    const moving = (
+      playState: AnimationPlayState,
+      currentTime: number | null,
+      { playbackRate = 1, effect = true } = {},
+    ) => ({
+      playState,
+      currentTime,
+      playbackRate,
+      effect: effect ? { getComputedTiming: () => ({ endTime: 520 }) } : null,
+      updatePlaybackRate: vi.fn(),
+    })
+    const all = [
+      moving('running', 100), // 420 ms left
+      moving('running', 0, { playbackRate: 2 }), // twice as fast already: 260 ms left
+      moving('running', 410), // ends in time anyway
+      moving('finished', 0),
+      moving('running', null),
+      moving('running', 0, { effect: false }),
+    ]
+    group().getAnimations = ((options?: GetAnimationsOptions) =>
+      options?.subtree ? all : []) as unknown as typeof Element.prototype.getAnimations
+    const rates = () => all.map((a) => a.updatePlaybackRate.mock.calls.at(-1)?.[0])
+
+    await userEvent.click(next())
+    expect(rates()).toEqual([undefined, undefined, undefined, undefined, undefined, undefined])
+    await userEvent.click(next()) // close behind: the new pace is 110 ms
+    expect(rates()).toEqual([
+      420 / 110,
+      (2 * 260) / 110,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('drops the waiting steps when the deck is laid out as a list', async () => {
+    const { region, next } = deck(ads(7))
+    await topCard(region)
+    await userEvent.click(next())
+    await userEvent.click(next())
+    await userEvent.click(within(region).getByRole('button', { name: 'Tout afficher' }))
+    await anim.finish()
+    await userEvent.click(within(region).getByRole('button', { name: 'Empiler' }))
+    expect(within(region).getByText('Annonce 2 / 7')).toBeInTheDocument()
   })
 })

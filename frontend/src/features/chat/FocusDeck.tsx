@@ -10,7 +10,16 @@ import {
 import type { ListingCard } from '../../api/client'
 import { describe, formatPrice, place } from '../../lib/format'
 import { ListingCardView } from '../listings/ListingCardView'
-import { LAST_RANK, countAds, depthOf, offsetOf, pill, type DeckPilot, type Dir } from './deckPilot'
+import {
+  LAST_RANK,
+  countAds,
+  depthOf,
+  offsetOf,
+  pill,
+  widthOf,
+  type DeckPilot,
+  type Dir,
+} from './deckPilot'
 import type { FocusDeckState } from './useFocusDeck'
 
 /**
@@ -88,6 +97,7 @@ export function FocusDeck({
             style={
               {
                 translate: `0 ${Math.sign(offset) * offsetOf(x)}px`,
+                scale: `${widthOf(x)} 1`,
                 zIndex: on ? 2000 : 1000 - Math.abs(k - layered),
                 '--d': Math.min(x, LAST_RANK),
               } as CSSProperties
@@ -192,9 +202,9 @@ function ArrowButton({
         if (e.button !== 0) return
         pressed.current = true
         try {
-          e.currentTarget.setPointerCapture?.(e.pointerId)
+          e.currentTarget.setPointerCapture(e.pointerId)
         } catch {
-          // A pointer already gone: the release comes anyway.
+          // A pointer already gone, or no capture at all: the release comes anyway.
         }
         pilot.press(dir)
       }}

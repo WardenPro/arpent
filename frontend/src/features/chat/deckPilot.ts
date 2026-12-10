@@ -27,6 +27,13 @@ export function shownOf(x: number): number {
   return offsetOf(x) - offsetOf(x - 1)
 }
 
+/** How wide the card x steps away is drawn: the bands 96 %, then 1.1 % less per slice. */
+export function widthOf(x: number): number {
+  if (x === 0) return 1
+  const slices = Math.max(0, Math.min(x, LAST_RANK) - 2)
+  return Math.round((0.96 - slices * 0.011) * 1000) / 1000
+}
+
 /** Room above and below the active card: as deep as the longest side of `count` ads can go. */
 export function depthOf(count: number): number {
   return offsetOf(Math.max(count - 1, 0))
@@ -199,12 +206,12 @@ export class DeckPilot {
     await this.moves.go(from, to, SLOW_MS)
     if (run !== this.run) return
     this.busy = false
-    if (this.queue) void this.pump()
-    else this.moves.settle(this.at)
+    void this.pump() // what was asked meanwhile, or where the deck stopped
   }
 
-  /** Drops what is pending: the deck is gone, or laid out as a list. */
+  /** Drops what is pending: the deck is gone, or laid out as a list. It stops where it is. */
   dispose() {
+    if (this.busy) this.moves.settle(this.at)
     this.run++
     this.queue = 0
     this.busy = false

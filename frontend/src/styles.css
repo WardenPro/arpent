@@ -174,13 +174,12 @@ body {
   overflow: hidden;
   border-radius: 12px;
   cursor: pointer;
-  scale: calc(0.96 - max(0, var(--d) - 2) * 0.011) 1;
+  /* Its translate and its width (scale) come from deckPilot.ts, set inline. */
   transition:
     translate var(--deck-step, 520ms) var(--deck-ease),
     scale var(--deck-step, 520ms) var(--deck-ease);
 }
 .deck-card.on {
-  scale: 1;
   cursor: auto;
 }
 /* Its own stacking context: the heart's z-index stays under the summary strips. */

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { DeckPilot, fadeMs, isFast, shownOf, type DeckMoves, type Dir } from './deckPilot'
+import { DeckPilot, fadeMs, isFast, shownOf, widthOf, type DeckMoves, type Dir } from './deckPilot'
 
 const EASE = 'cubic-bezier(.32, .72, 0, 1)'
 /** The corners of a listing card (`rounded-xl`), which the frame and the unfolding follow. */
@@ -47,14 +47,15 @@ export class DeckStage implements DeckMoves {
   async go(from: number, to: number, ms: number) {
     const card = this.cards[to] ?? null
     const dir: Dir = to > from ? 1 : -1
+    const x = Math.abs(to - from)
     // The card leaves from exactly what showed of it: its band, or its slice.
-    const hidden = card ? card.offsetHeight - shownOf(Math.abs(to - from)) : 0
-    const scale = card ? getComputedStyle(card).scale : ''
+    const hidden = card ? card.offsetHeight - shownOf(x) : 0
     this.deck?.style.setProperty('--deck-step', `${Math.round(ms)}ms`)
     this.deck?.style.setProperty('--deck-fade', `${Math.round(fadeMs(ms))}ms`)
     // Every card takes its new place at once; CSS transitions slide them there.
     flushSync(() => this.show(to))
-    await unfold(card, { top: dir > 0 ? hidden : 0, bottom: dir < 0 ? hidden : 0, scale, dir, ms })
+    const width = widthOf(x)
+    await unfold(card, { top: dir > 0 ? hidden : 0, bottom: dir < 0 ? hidden : 0, width, dir, ms })
     // The stacking order changes only now: mid-step, a card would flash in front of another.
     this.layer(to)
   }
@@ -107,16 +108,16 @@ function unfold(
   {
     top,
     bottom,
-    scale,
+    width,
     dir,
     ms,
-  }: { top: number; bottom: number; scale: string; dir: Dir; ms: number },
+  }: { top: number; bottom: number; width: number; dir: Dir; ms: number },
 ): Promise<void> {
   if (!card || typeof card.animate !== 'function') return Promise.resolve()
   const open = card.animate(
     [
-      { clipPath: inset(top, bottom), scale: scale || 'none', easing: EASE },
-      { clipPath: inset(0, 0), scale: '1' },
+      { clipPath: inset(top, bottom), scale: `${width} 1`, easing: EASE },
+      { clipPath: inset(0, 0), scale: '1 1' },
     ],
     { duration: ms },
   )
