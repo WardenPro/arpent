@@ -36,6 +36,9 @@ test('a conversation does not scroll sideways', async ({ page }) => {
   await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
   await page.getByRole('button', { name: 'Envoyer' }).click()
   await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
+  // The answer is done and stored: React no longer redraws it, so what is
+  // added below stays.
+  await expect(page.getByText(/· répondu en /)).toBeVisible()
   // What real answers carry and the scripted one does not: an ad's URL, a
   // tool's identifier, a five-column table, a long line of code.
   await page

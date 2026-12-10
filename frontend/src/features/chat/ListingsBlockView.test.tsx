@@ -46,6 +46,19 @@ describe('ListingsBlockView', () => {
     expect(within(region).getByRole('button', { name: 'Annonce suivante' })).toBeDisabled()
   })
 
+  it('shows the next ad in the strip below the top card, and nothing after the last', async () => {
+    const { region } = deck()
+    await topCard(region)
+    const peek = () => within(region).queryByTestId('deck-peek')
+    expect(peek()).toHaveTextContent(/Ville b2/)
+    expect(within(region).getAllByTestId('deck-peek')).toHaveLength(1)
+
+    await userEvent.click(within(region).getByRole('button', { name: 'Annonce suivante' }))
+    expect(peek()).toHaveTextContent(/Ville b3/)
+    await userEvent.click(within(region).getByRole('button', { name: 'Annonce suivante' }))
+    expect(peek()).toBeNull()
+  })
+
   it('answers the arrow keys, a swipe and a sideways scroll', async () => {
     const { region } = deck()
     await topCard(region)
