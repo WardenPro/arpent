@@ -1,10 +1,9 @@
 import { AlertTriangle, SearchX } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
 import { useListingCards } from '../../api/chats'
 import { parseQuery, useListingsSearch } from '../../api/listings'
-import { MapSkeleton } from '../../components/MapSkeleton'
 import { formatCount, formatPpsqm } from '../../lib/format'
 import {
   applyParsed,
@@ -21,15 +20,16 @@ import { ExplorerToolbar, type View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
 import { FiltersDrawer } from './FiltersDrawer'
 import { ListingCardSkeleton, ListingCardView } from './ListingCardView'
+import { MapExplorer } from './MapExplorer'
 import { SaveSearchDialog } from './SaveSearchDialog'
 import { SearchBox } from './SearchBox'
 import { sortCards } from './sortCards'
 
-const ResultsMap = lazy(() => import('./ResultsMap'))
-
 /** `/annonces` — « Explorer les annonces » (capture 3). State is the URL. */
 export function ExplorerPage() {
   const [params, setParams] = useSearchParams()
+  // The map view takes the whole page; the list keeps the page's margins.
+  if (params.get('vue') === 'carte') return <Explorer params={params} onParams={setParams} />
   return (
     <div className="mx-auto max-w-7xl px-4 pt-14 pb-6 sm:px-8 md:pt-6">
       <Explorer params={params} onParams={setParams} />
@@ -60,19 +60,25 @@ interface ExplorerProps {
 export function Explorer({ params, onParams, selection }: ExplorerProps) {
   const filters = useMemo(() => filtersFromParams(params), [params])
   const view: View = params.get('vue') === 'carte' ? 'map' : 'list'
+  // The map view's numbered page; the list view scrolls instead.
+  const page = Math.min(Math.max(Math.trunc(Number(params.get('page'))) || 1, 1), 500)
   const [drawer, setDrawer] = useState(false)
   const [saving, setSaving] = useState(false)
   const picked = !!selection?.picked
   // On the picks, the order is the assistant's until another one is chosen.
   const [pickedSort, setPickedSort] = useState<Sort>('relevance')
-  const search = useListingsSearch(filters)
+  // The list view's infinite query; the map view runs its own, page by page.
+  const search = useListingsSearch(filters, view === 'list')
   const cards = useListingCards(selection?.ids ?? [])
 
-  const go = (next: SearchFilters, nextView: View = view) => {
+  // A new search starts at page 1, whatever the view.
+  const go = (next: SearchFilters, nextView: View = view, nextPage = 1) => {
     const p = paramsFromFilters(next)
     if (nextView === 'map') p.set('vue', 'carte')
-    // A new search leaves the picks for the results it asks for.
-    if (next !== filters) selection?.onPicked(false)
+    if (nextView === 'map' && nextPage > 1) p.set('page', String(nextPage))
+    // A new search leaves the picks for the results it asks for, and so does
+    // the map: it pins the whole search, not a hand-picked few.
+    if (next !== filters || nextView === 'map') selection?.onPicked(false)
     onParams(p)
   }
 
@@ -92,6 +98,77 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   const listings = picked ? chosen : found
   const chips = chipsFromFilters(filters)
   const Heading = selection ? 'h2' : 'h1'
+  // A saved search is what is searched and how it is shown, not which page was open.
+  const saved = new URLSearchParams(params)
+  saved.delete('page')
+
+  const dialogs = (
+    <>
+      {saving && (
+        <SaveSearchDialog
+          query={saved.toString()}
+          suggestedName={chips.map((c) => c.label).join(' · ') || 'Toutes les annonces'}
+          onClose={() => setSaving(false)}
+        />
+      )}
+      {drawer && (
+        <FiltersDrawer
+          filters={filters}
+          onApply={(next) => {
+            setDrawer(false)
+            go(next)
+          }}
+          onClose={() => setDrawer(false)}
+        />
+      )}
+    </>
+  )
+
+  if (view === 'map') {
+    const map = (
+      <MapExplorer
+        filters={filters}
+        page={page}
+        onFilters={(next) => go(next)}
+        onPage={(n) => go(filters, 'map', n)}
+        onView={(v) => go(filters, v)}
+        onSearch={onSearch}
+        onReset={() => go({})}
+        onSave={() => setSaving(true)}
+        onOpenFilters={() => setDrawer(true)}
+      />
+    )
+    if (!selection) {
+      return (
+        <>
+          <h1 className="sr-only">Explorer les annonces</h1>
+          {map}
+          {dialogs}
+        </>
+      )
+    }
+    // The split view: the map in a frame of its own, the picks one click away.
+    return (
+      <div className="flex flex-col gap-3">
+        <Heading className="sr-only">Explorer les annonces</Heading>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel px-4 py-2.5 text-sm">
+          <span>Toutes les annonces de sa recherche</span>
+          <button
+            type="button"
+            onClick={() => {
+              go(filters, 'list')
+              selection.onPicked(true)
+            }}
+            className="rounded-md border border-line px-3 py-1 hover:bg-panel-hover"
+          >
+            Revenir à sa sélection
+          </button>
+        </div>
+        <div className="h-[75vh] overflow-hidden rounded-xl border border-line">{map}</div>
+        {dialogs}
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -149,27 +226,10 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         state={picked ? cards : search}
         more={picked ? undefined : search}
         listings={listings}
-        view={view}
         rows={!!selection}
         onClear={() => go(clearFilters(filters))}
       />
-      {saving && (
-        <SaveSearchDialog
-          query={params.toString()}
-          suggestedName={chips.map((c) => c.label).join(' · ') || 'Toutes les annonces'}
-          onClose={() => setSaving(false)}
-        />
-      )}
-      {drawer && (
-        <FiltersDrawer
-          filters={filters}
-          onApply={(next) => {
-            setDrawer(false)
-            go(next)
-          }}
-          onClose={() => setDrawer(false)}
-        />
-      )}
+      {dialogs}
     </div>
   )
 }
@@ -187,12 +247,11 @@ interface ResultsProps {
   /** The search being paged through; none for the picks, loaded at once. */
   more?: Search
   listings: ListingCard[]
-  view: View
   rows: boolean
   onClear: () => void
 }
 
-function Results({ state: search, more, listings, view, rows, onClear }: ResultsProps) {
+function Results({ state: search, more, listings, rows, onClear }: ResultsProps) {
   const grid = rows ? ROWS : GRID
   if (search.isPending) {
     return (
@@ -229,26 +288,6 @@ function Results({ state: search, more, listings, view, rows, onClear }: Results
       </State>
     )
   }
-  if (view === 'map') {
-    // The picks are all loaded at once: only the search has more to load.
-    const total = more?.data?.pages[0]?.total ?? listings.length
-    return (
-      <>
-        <Suspense fallback={<MapSkeleton className="h-[480px] rounded-xl" />}>
-          <div className="h-[70vh]">
-            <ResultsMap listings={listings} />
-          </div>
-        </Suspense>
-        {/* The map pins every page loaded; the next one is the reader's call. */}
-        {total > listings.length && (
-          <p className="text-center text-sm text-muted">
-            {count.format(listings.length)} annonces chargées sur {count.format(total)}.
-          </p>
-        )}
-        {more && <LoadMore search={more} auto={false} />}
-      </>
-    )
-  }
   return (
     <>
       {/* Busy while a new filter loads over the previous results (kept on screen). */}
@@ -268,24 +307,18 @@ function Results({ state: search, more, listings, view, rows, onClear }: Results
   )
 }
 
-const count = new Intl.NumberFormat('fr-FR')
-
 const GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 [&>li>article]:w-full'
 /** The split view: one ad per row, laid out by the panel's width, not the screen's. */
 const ROWS = '@container flex flex-col gap-6 [&>li>article]:w-full'
 
-/**
- * Infinite scroll, with a real button as the fallback and for keyboards.
- * `auto={false}` under the map: its sentinel would always be in view there,
- * and would page through every result on its own.
- */
-function LoadMore({ search, auto = true }: { search: Search; auto?: boolean }) {
+/** Infinite scroll, with a real button as the fallback and for keyboards. */
+function LoadMore({ search }: { search: Search }) {
   const sentinel = useRef<HTMLDivElement>(null)
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = search
 
   useEffect(() => {
     const el = sentinel.current
-    if (!auto || !el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
+    if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage()
@@ -294,7 +327,7 @@ function LoadMore({ search, auto = true }: { search: Search; auto?: boolean }) {
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [auto, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   if (!hasNextPage) return null
   return (

@@ -1,10 +1,16 @@
-import { Loader2, Mic, Search, Square } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowUp, Loader2, Mic, Search, Square } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { listen, speechSupported } from '../../lib/speech'
 
 interface Props {
   onSearch: (text: string) => Promise<void> | void
   placeholder?: string
+  /**
+   * `floating`: the white rounded card over the explorer's map, with a round
+   * send button, and `footer` under the field (the « 📍 Bordeaux ✕ » line).
+   */
+  variant?: 'inline' | 'floating'
+  footer?: ReactNode
 }
 
 /**
@@ -15,7 +21,10 @@ interface Props {
 export function SearchBox({
   onSearch,
   placeholder = 'Ville, type de bien, mot-clé… (« appartement vue mer à La Ciotat »)',
+  variant = 'inline',
+  footer,
 }: Props) {
+  const floating = variant === 'floating'
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
@@ -61,8 +70,22 @@ export function SearchBox({
   }
 
   return (
-    <form role="search" onSubmit={submit} className="flex flex-col gap-1">
-      <div className="flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 focus-within:border-muted">
+    <form
+      role="search"
+      onSubmit={submit}
+      className={
+        floating
+          ? 'flex flex-col rounded-2xl border border-line bg-bg shadow-lg focus-within:border-muted'
+          : 'flex flex-col gap-1'
+      }
+    >
+      <div
+        className={
+          floating
+            ? 'flex items-center gap-2 px-3 py-1.5'
+            : 'flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 focus-within:border-muted'
+        }
+      >
         {busy ? (
           <Loader2 size={18} className="animate-spin text-muted" aria-hidden />
         ) : (
@@ -88,9 +111,20 @@ export function SearchBox({
             {listening ? <Square size={14} /> : <Mic size={14} />}
           </button>
         )}
+        {floating && (
+          <button
+            type="submit"
+            disabled={busy}
+            aria-label="Lancer la recherche"
+            className="grid size-8 shrink-0 place-items-center rounded-full bg-accent-strong text-white hover:bg-accent-hover disabled:opacity-60"
+          >
+            <ArrowUp size={16} />
+          </button>
+        )}
       </div>
+      {footer}
       {micError && (
-        <p role="alert" className="px-1 text-xs text-accent-fg">
+        <p role="alert" className={`text-xs text-accent-fg ${floating ? 'px-3 pb-2' : 'px-1'}`}>
           {micError}
         </p>
       )}

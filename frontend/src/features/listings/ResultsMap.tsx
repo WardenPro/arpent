@@ -1,119 +1,424 @@
-import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
-import type { ListingCard } from '../../api/client'
+import type { Feature, FeatureCollection } from 'geojson'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { MapListing } from '../../api/client'
+import type { Bbox } from '../../api/map'
 import { MapOfflineNotice, MapSkeleton } from '../../components/MapSkeleton'
-import { formatPrice } from '../../lib/format'
+import { formatDistance, formatPrice, pinLabel } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
-import { readTheme } from '../../lib/theme'
 import { useOnline } from '../../lib/useOnline'
+import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
+import { fillColor } from '../map/palette'
+import type { Choropleth } from './map/choropleth'
+import { clusterPoints } from './map/cluster'
+import { pathLength, type LngLat } from './map/measure'
+import type { MapClick, MapTool } from './map/slots'
 
-// Same keyless basemaps as the legacy map (arpent/web/static/map.js).
-const STYLES = {
-  dark: 'https://tiles.openfreemap.org/styles/dark',
-  light: 'https://tiles.openfreemap.org/styles/liberty',
+const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
+/** How far in a group may zoom: past it, a group is ads at one address. */
+const MAX_ZOOM = 18
+/** Pins this far off screen are still laid out, so a pan does not pop them in. */
+const MARGIN_PX = 80
+const RULER = '#c94a18'
+
+// The controls speak French, as the rest of the page.
+const LOCALE = {
+  'NavigationControl.ZoomIn': 'Zoomer',
+  'NavigationControl.ZoomOut': 'Dézoomer',
+  'NavigationControl.ResetBearing': 'Boussole : remettre le nord en haut',
+  'GeolocateControl.FindMyLocation': 'Me localiser',
+  'GeolocateControl.LocationNotAvailable': 'Position indisponible',
 }
 
-// As on the Carte page: when the basemap host is unreachable, the price pills
-// still draw, on a plain background rather than on nothing.
-const BLANK: StyleSpecification = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'blank', type: 'background', paint: { 'background-color': '#202020' } }],
+export interface ResultsMapProps {
+  /** Every ad of the search inside the box (the server's pins), newest first. */
+  pins: MapListing[]
+  choropleth?: Choropleth
+  layers: { prices: boolean; pins: boolean }
+  base: Base
+  /** Hovered in the list: its pin (or its group) stands out. */
+  highlighted: string | null
+  /** Picked on the map: a pin, or a group too tight to split. */
+  selected: string[]
+  /** A new box to frame: a new search, a place. The reader's zoom is kept otherwise. */
+  frame: Bbox | null
+  tool: MapTool
+  onMove: (bbox: Bbox, zoom: number) => void
+  onSelect: (ids: string[]) => void
+  onOpen: (id: string) => void
+  onMapClick?: (click: MapClick) => void
 }
 
-const FRANCE: [number, number, number, number] = [-5.2, 41.3, 9.6, 51.1]
+function addLayers(map: maplibregl.Map, base: Base) {
+  if (map.getSource('prices')) return
+  map.addSource('prices', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'prices-fill',
+    type: 'fill',
+    source: 'prices',
+    paint: { 'fill-color': fillColor([]), 'fill-opacity': 0.5 },
+  })
+  map.addSource('ruler', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'ruler-line',
+    type: 'line',
+    source: 'ruler',
+    filter: ['==', ['geometry-type'], 'LineString'],
+    paint: { 'line-color': RULER, 'line-width': 2.5, 'line-dasharray': [2, 1] },
+  })
+  map.addLayer({
+    id: 'ruler-points',
+    type: 'circle',
+    source: 'ruler',
+    filter: ['==', ['geometry-type'], 'Point'],
+    paint: {
+      'circle-radius': 4,
+      'circle-color': '#ffffff',
+      'circle-stroke-color': RULER,
+      'circle-stroke-width': 2,
+    },
+  })
+  toggleBuildings(map, base === '3d')
+}
+
+/** Not gated on `isStyleLoaded()`, which stays false through every zoom (see CommuneMap). */
+function paintPrices(map: maplibregl.Map, data: Choropleth | undefined, visible: boolean) {
+  const source = map.getSource('prices') as maplibregl.GeoJSONSource | undefined
+  if (!source) return
+  source.setData(data && !data.tooWide ? data.geojson : EMPTY)
+  map.setPaintProperty('prices-fill', 'fill-color', fillColor(data?.breaks ?? []))
+  map.setLayoutProperty('prices-fill', 'visibility', visible ? 'visible' : 'none')
+}
+
+function paintRuler(map: maplibregl.Map, points: LngLat[]) {
+  const source = map.getSource('ruler') as maplibregl.GeoJSONSource | undefined
+  if (!source) return
+  const features: Feature[] = points.map((p) => ({
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'Point', coordinates: p },
+  }))
+  if (points.length > 1)
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: points },
+    })
+  source.setData({ type: 'FeatureCollection', features })
+}
+
+const PIN =
+  'relative rounded-md border border-white/80 bg-accent-strong px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white shadow-md transition-transform ' +
+  "after:absolute after:top-full after:left-1/2 after:-translate-x-1/2 after:border-x-[5px] after:border-t-[6px] after:border-x-transparent after:border-t-accent-strong after:content-[''] " +
+  'hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ' +
+  'data-[on=true]:scale-110 data-[on=true]:bg-accent-hover data-[on=true]:ring-2 data-[on=true]:ring-white'
+
+const GROUP =
+  'grid size-8 place-items-center rounded-md border-2 border-white bg-accent-strong text-xs font-bold text-white shadow-md transition-transform ' +
+  'hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ' +
+  'data-[on=true]:scale-110 data-[on=true]:bg-accent-hover data-[on=true]:ring-2 data-[on=true]:ring-white'
+
+function bounds(map: maplibregl.Map): Bbox {
+  const b = map.getBounds()
+  return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
+}
 
 /**
- * The « Carte » view of the explorer: the loaded results as price pills.
- * Only what the list has loaded is drawn — the full choropleth map, with
- * every commune, is the Carte page (Lot 6). Loaded lazily, so the list view
- * never downloads MapLibre.
+ * The explorer's map: the €/m² choropleth under one price pill per ad of the
+ * search, overlapping pills grouped into a red square with their count.
  *
- * One map for the life of the view: the pins follow the listings, the camera
- * follows the reader. It frames the results only when they are a new search —
- * « Afficher plus » appends a page, a refetch brings the same ads back, and
- * neither may throw away the zoom the reader chose.
+ * A pin click puts the ad forward in the list, a second click (or a double
+ * click) opens it; a group zooms in on its ads, or — ads at one address —
+ * selects them all. Pins are buttons: Tab reaches them, Enter acts as a click.
+ *
+ * One map for the life of the view; loaded lazily, so the list view never
+ * downloads MapLibre.
  */
-export default function ResultsMap({ listings }: { listings: ListingCard[] }) {
+export default function ResultsMap(props: ResultsMapProps) {
+  const { pins, choropleth, layers, base, highlighted, selected, frame, tool } = props
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  // The first ad framed: a different one means a different search.
-  const framed = useRef<string | null>(null)
-  const navigate = useNavigate()
+  const markers = useRef<maplibregl.Marker[]>([])
+  // Ad id → the marker that shows it (its own pin, or its group).
+  const shown = useRef(new Map<string, HTMLElement>())
+  const applied = useRef(base)
   const online = useOnline()
   const [ready, setReady] = useState(false)
+  const [ruler, setRuler] = useState<LngLat[]>([])
+  const [rulerTool, setRulerTool] = useState(tool)
+  // Leaving the ruler (or coming back to it) starts a new measure.
+  if (rulerTool !== tool) {
+    setRulerTool(tool)
+    setRuler([])
+  }
+  // Read by the map's own listeners, which are attached once.
+  const latest = useRef(props)
+  useEffect(() => {
+    latest.current = props
+  })
+
+  /** Lights up the markers of the hovered and selected ads. */
+  const mark = useCallback(() => {
+    const { highlighted: hot, selected: picked } = latest.current
+    const lit = new Set<HTMLElement>()
+    for (const id of [hot, ...picked]) {
+      const el = id ? shown.current.get(id) : undefined
+      if (el) lit.add(el)
+    }
+    for (const [id, el] of shown.current) {
+      const on = lit.has(el)
+      el.dataset.on = String(on)
+      el.style.zIndex = on ? '2' : ''
+      if (el.dataset.kind === 'pin') el.setAttribute('aria-pressed', String(picked.includes(id)))
+    }
+  }, [])
+
+  /** A group: zoom in on its ads, or select them when no zoom can split them. */
+  const spread = useCallback((members: MapListing[]) => {
+    const map = mapRef.current
+    if (!map) return
+    const ids = members.map((m) => m.id)
+    const box = new maplibregl.LngLatBounds()
+    for (const m of members) box.extend([m.lng, m.lat])
+    const oneAddress = members.every((m) => m.lng === members[0]!.lng && m.lat === members[0]!.lat)
+    const zoom = map.getZoom()
+    const camera = oneAddress
+      ? undefined
+      : map.cameraForBounds(box, { padding: 80, maxZoom: MAX_ZOOM })
+    if (camera?.zoom !== undefined && camera.zoom > zoom + 0.5)
+      map.fitBounds(box, { padding: 80, maxZoom: MAX_ZOOM })
+    else latest.current.onSelect(ids)
+  }, [])
+
+  /** Groups the pins that overlap at this zoom and draws one marker per group. */
+  const layout = useCallback(() => {
+    const map = mapRef.current
+    if (!map) return
+    markers.current.forEach((m) => m.remove())
+    markers.current = []
+    shown.current.clear()
+    const { pins: all, layers: on } = latest.current
+    const el = container.current
+    const width = el?.clientWidth ?? 0
+    const height = el?.clientHeight ?? 0
+    const byId = new Map(all.map((p) => [p.id, p]))
+    const points = (on.pins ? all : [])
+      .map((p) => ({ id: p.id, ...map.project([p.lng, p.lat]) }))
+      // jsdom lays nothing out: without a size, keep every pin.
+      .filter(
+        (p) =>
+          !width ||
+          !height ||
+          (p.x > -MARGIN_PX &&
+            p.x < width + MARGIN_PX &&
+            p.y > -MARGIN_PX &&
+            p.y < height + MARGIN_PX),
+      )
+    for (const group of clusterPoints(points)) {
+      const members = group.ids.map((id) => byId.get(id)!)
+      const marker =
+        members.length === 1
+          ? pinMarker(members[0]!, () => {
+              const { selected: now, onOpen, onSelect } = latest.current
+              const id = members[0]!.id
+              // Already the one selected: this second click opens it (a double click does both).
+              if (now.length === 1 && now[0] === id) onOpen(id)
+              else onSelect([id])
+            })
+          : groupMarker(members, () => spread(members))
+      for (const id of group.ids) shown.current.set(id, marker.el)
+      const lng = members.reduce((s, m) => s + m.lng, 0) / members.length
+      const lat = members.reduce((s, m) => s + m.lat, 0) / members.length
+      markers.current.push(
+        new maplibregl.Marker({ element: marker.el, anchor: marker.anchor })
+          .setLngLat([lng, lat])
+          .addTo(map),
+      )
+    }
+    // For the end-to-end tests: how many ads the markers stand for, and how many markers.
+    if (el) {
+      el.dataset.pinned = String(points.length)
+      el.dataset.markers = String(markers.current.length)
+    }
+    mark()
+  }, [mark, spread])
 
   useEffect(() => {
     if (!container.current) return
     const map = new maplibregl.Map({
       container: container.current,
-      style: STYLES[readTheme() === 'light' ? 'light' : 'dark'],
+      style: styleFor(latest.current.base),
       bounds: FRANCE,
+      maxZoom: 19,
+      locale: LOCALE,
       attributionControl: { compact: true },
     })
     mapRef.current = map
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+    // Top left, as on the mockup: zoom, compass, then « me localiser ».
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left')
+    map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), 'top-left')
+    const moved = () => {
+      latest.current.onMove(bounds(map), map.getZoom())
+      layout()
+    }
     let styled = false
     map.on('style.load', () => {
       styled = true
       setReady(true)
+      addLayers(map, latest.current.base)
+      paintPrices(map, latest.current.choropleth, latest.current.layers.prices)
+      moved()
     })
     map.on('load', () => setReady(true))
     // The style of an unreachable basemap never loads: swap in the plain
-    // background. Not on a tile failing mid-zoom, which also leaves
-    // isStyleLoaded() false under a basemap that is on screen.
+    // background. Not on a tile failing mid-zoom (see CommuneMap).
     let fellBack = false
     map.on('error', () => {
       if (fellBack || styled) return
       fellBack = true
       map.setStyle(BLANK, { diff: false })
     })
+    map.on('moveend', moved)
+    map.on('resize', layout)
+    map.on('click', (e: maplibregl.MapMouseEvent) => {
+      const now = latest.current
+      const at = { lng: e.lngLat.lng, lat: e.lngLat.lat }
+      if (now.tool === 'measure') {
+        setRuler((points) => [...points, [at.lng, at.lat]])
+        return
+      }
+      if (now.selected.length) now.onSelect([])
+      now.onMapClick?.(at)
+    })
+    map.on('idle', () => {
+      if (!container.current || !map.getLayer('prices-fill')) return
+      const drawn = map.queryRenderedFeatures({ layers: ['prices-fill'] }).length
+      container.current.dataset.drawnCells = String(drawn)
+    })
     return () => {
+      markers.current.forEach((m) => m.remove())
+      markers.current = []
       map.remove()
       mapRef.current = null
-      framed.current = null
     }
-  }, [])
+  }, [layout])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || applied.current === base) return
+    const was = applied.current
+    applied.current = base
+    switchBase(map, was, base)
+  }, [base])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (map) paintPrices(map, choropleth, layers.prices)
+  }, [choropleth, layers.prices])
+
+  useEffect(() => layout(), [pins, layers.pins, layout])
+  useEffect(() => mark(), [highlighted, selected, mark])
+
+  useEffect(() => {
+    if (!frame) return
+    // Clear of the search bar and the buttons above, the legend below — when
+    // the map is tall enough to spare the room.
+    const tall = (container.current?.clientHeight ?? 0) > 480
+    const padding = tall ? { top: 160, bottom: 130, left: 60, right: 60 } : 40
+    mapRef.current?.fitBounds(frame, { padding, maxZoom: 15, duration: 0 })
+  }, [frame])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    const placed = listings.filter((l) => l.lat != null && l.lng != null)
-    const markers = placed.map((l) => {
-      const el = document.createElement('button')
-      el.type = 'button'
-      el.className =
-        'rounded-full bg-accent-strong px-2 py-0.5 text-xs font-semibold text-white shadow hover:bg-accent-hover'
-      el.textContent = formatPrice(l.price, l.kind)
-      el.setAttribute('aria-label', `${l.title ?? 'Annonce'} — ${el.textContent}`)
-      el.addEventListener('click', () => navigate(`/annonces/${encodeURIComponent(l.id)}`))
-      return new maplibregl.Marker({ element: el }).setLngLat([l.lng!, l.lat!]).addTo(map)
-    })
-    const first = placed[0]?.id ?? null
-    if (first !== null && first !== framed.current) {
-      const bounds = new maplibregl.LngLatBounds()
-      for (const l of placed) bounds.extend([l.lng!, l.lat!])
-      map.fitBounds(bounds, { padding: 60, maxZoom: 14, duration: 0 })
-    }
-    framed.current = first
-    return () => markers.forEach((m) => m.remove())
-  }, [listings, navigate])
+    paintRuler(map, ruler)
+    const canvas = map.getCanvas?.()
+    if (canvas) canvas.style.cursor = tool === 'measure' ? 'crosshair' : ''
+  }, [ruler, tool])
 
   return (
-    <div className="relative h-full min-h-[480px] w-full">
+    // On a phone the top left belongs to the menu and the search bar: the
+    // zoom, compass and location buttons move to the right edge.
+    <div className="relative h-full w-full max-md:[&_.maplibregl-ctrl-top-left]:top-[40%] max-md:[&_.maplibregl-ctrl-top-left]:right-0 max-md:[&_.maplibregl-ctrl-top-left]:left-auto">
       <div
         ref={container}
         data-testid="results-map"
-        className="h-full w-full rounded-xl border border-line"
+        role="region"
+        aria-label="Carte des annonces"
+        className="h-full w-full"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && ruler.length) setRuler([])
+        }}
       />
-      {ready && !online && <MapOfflineNotice className="absolute top-3 left-3 z-10" />}
-      {!ready && (
-        <MapSkeleton
-          className="absolute inset-0 z-10 rounded-xl border border-line"
-          offline={!online}
-        />
+      {tool === 'measure' && (
+        <div
+          role="status"
+          className="absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-line bg-bg/95 px-3 py-2 text-sm shadow-lg"
+        >
+          <span>
+            Règle : <strong>{ruler.length > 1 ? formatDistance(pathLength(ruler)) : '—'}</strong>
+          </span>
+          <span className="text-muted">
+            {ruler.length ? 'Cliquez pour prolonger' : 'Cliquez sur la carte pour mesurer'}
+          </span>
+          {ruler.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setRuler([])}
+              className="rounded-md px-2 py-0.5 text-accent-fg hover:bg-panel-hover"
+            >
+              Effacer
+            </button>
+          )}
+        </div>
       )}
+      {ready && !online && <MapOfflineNotice className="absolute top-3 left-14 z-10" />}
+      {!ready && <MapSkeleton className="absolute inset-0 z-10" offline={!online} />}
     </div>
   )
+}
+
+/** One ad: a price pill pointing down at it. */
+function pinMarker(l: MapListing, onClick: () => void) {
+  const el = document.createElement('button')
+  el.type = 'button'
+  el.dataset.kind = 'pin'
+  el.className = PIN
+  el.textContent = formatPrice(l.price, l.kind)
+  el.setAttribute('aria-label', pinLabel(l))
+  el.title = 'Clic : mettre en avant dans la liste · double clic : ouvrir la fiche'
+  el.addEventListener('click', (e) => {
+    e.stopPropagation()
+    onClick()
+  })
+  // Not the map's double-click zoom.
+  el.addEventListener('dblclick', (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+  })
+  return { el, anchor: 'bottom' as const }
+}
+
+/** Ads whose pills would overlap: a red square with their count. */
+function groupMarker(members: MapListing[], onClick: () => void) {
+  const el = document.createElement('button')
+  el.type = 'button'
+  el.dataset.kind = 'group'
+  el.className = GROUP
+  el.textContent = String(members.length)
+  const prices = members.map((m) => m.price).filter((p): p is number => p != null)
+  const range =
+    prices.length > 0
+      ? ` de ${formatPrice(Math.min(...prices))} à ${formatPrice(Math.max(...prices))}`
+      : ''
+  el.setAttribute('aria-label', `${members.length} annonces regroupées${range}`)
+  el.title = 'Zoomer sur ces annonces'
+  el.addEventListener('click', (e) => {
+    e.stopPropagation()
+    onClick()
+  })
+  el.addEventListener('dblclick', (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+  })
+  return { el, anchor: 'center' as const }
 }

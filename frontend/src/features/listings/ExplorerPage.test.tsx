@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { makeCard, makePage, renderPage, stubApi } from '../../test/utils'
 import { ExplorerPage } from './ExplorerPage'
 
+// The map view has its own tests (MapExplorer.test.tsx): here only that it opens.
 vi.mock('./ResultsMap', () => ({
-  default: ({ listings }: { listings: unknown[] }) => (
-    <div data-testid="results-map">{listings.length} sur la carte</div>
-  ),
+  default: () => <div data-testid="results-map" />,
 }))
 
 const queries = (spy: ReturnType<typeof stubApi>) =>
@@ -100,8 +99,9 @@ describe('ExplorerPage', () => {
     await userEvent.selectOptions(screen.getByLabelText('Trier par'), 'price_asc')
     await waitFor(() => expect(location.current).toContain('sort=price_asc'))
     await userEvent.click(screen.getByRole('button', { name: /Carte/ }))
-    expect(await screen.findByTestId('results-map')).toHaveTextContent('1 sur la carte')
+    expect(await screen.findByTestId('results-map')).toBeInTheDocument()
     expect(location.current).toContain('vue=carte')
+    expect(location.current).toContain('sort=price_asc')
     // A new search forgets what was searched, not how it is displayed.
     await userEvent.click(screen.getByRole('button', { name: /Nouvelle recherche/ }))
     await waitFor(() => expect(location.current).toBe('/annonces?vue=carte'))
@@ -139,25 +139,6 @@ describe('ExplorerPage', () => {
     renderPage(<ExplorerPage />, { path: '/annonces' })
     await userEvent.click(await screen.findByRole('button', { name: 'Afficher plus' }))
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
-    expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
-  })
-
-  it('draws every loaded page on the map, and loads the next one from there', async () => {
-    const spy = stubApi({
-      '/api/v1/listings': (url) => {
-        const page = Number(url.searchParams.get('page'))
-        return { body: makePage([makeCard(`p${page}`)], { total: 25, page, page_size: 20 }) }
-      },
-    })
-    renderPage(<ExplorerPage />, { path: '/annonces?vue=carte' })
-    expect(await screen.findByTestId('results-map')).toHaveTextContent('1 sur la carte')
-    // Under the map, no scroll sentinel to fire it: only the reader asks.
-    expect(queries(spy)).toHaveLength(1)
-    await userEvent.click(screen.getByRole('button', { name: 'Afficher plus' }))
-    await waitFor(() =>
-      expect(screen.getByTestId('results-map')).toHaveTextContent('2 sur la carte'),
-    )
-    expect(screen.getByText('2 annonces chargées sur 25.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
@@ -295,8 +276,10 @@ describe('ExplorerPage — URL, API et vue', () => {
   it('opens straight on the map, and « Liste » keeps the filters', async () => {
     stubApi({ '/api/v1/listings': page })
     const { location } = renderPage(<ExplorerPage />, { path: '/annonces?city=Nancy&vue=carte' })
-    expect(await screen.findByTestId('results-map')).toHaveTextContent('2 sur la carte')
-    expect(screen.queryByRole('list', { name: 'Annonces' })).not.toBeInTheDocument()
+    expect(await screen.findByTestId('results-map')).toBeInTheDocument()
+    // The map view lists the same search in its column.
+    const column = await screen.findByRole('list', { name: 'Annonces' })
+    expect(within(column).getAllByRole('article')).toHaveLength(2)
     expect(screen.getByRole('button', { name: /Carte/ })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(screen.getByRole('button', { name: /Liste/ }))
     await waitFor(() => expect(location.current).toBe('/annonces?city=Nancy'))
@@ -424,13 +407,13 @@ describe('ExplorerPage — URL, API et vue', () => {
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument()
   })
 
-  it('an empty selection on the map shows the empty state, not an empty map', async () => {
+  it('an empty selection on the map says so in the column, the price map stays', async () => {
     stubApi({ '/api/v1/listings': () => ({ body: makePage([]) }) })
     const { location } = renderPage(<ExplorerPage />, {
       path: '/annonces?city=Nulle+Part&sort=price_asc&vue=carte',
     })
     expect(await screen.findByText('Aucune annonce ne correspond')).toBeInTheDocument()
-    expect(screen.queryByTestId('results-map')).not.toBeInTheDocument()
+    expect(screen.getByTestId('results-map')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Retirer les filtres' }))
     await waitFor(() => expect(location.current).toBe('/annonces?sort=price_asc&vue=carte'))
   })
