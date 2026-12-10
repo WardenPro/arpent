@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router'
 import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
 import { useListingCards } from '../../api/chats'
 import { parseQuery, useListingsSearch } from '../../api/listings'
-import { formatCount, formatPpsqm } from '../../lib/format'
+import { formatCount, formatPpsqm, type SchoolLevel } from '../../lib/format'
 import {
   applyParsed,
   chipsFromFilters,
@@ -232,6 +232,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         listings={listings}
         rows={!!selection}
         onClear={() => go(clearFilters(filters))}
+        schoolLevel={filters.school_level}
       />
       {dialogs}
     </div>
@@ -253,9 +254,11 @@ interface ResultsProps {
   listings: ListingCard[]
   rows: boolean
   onClear: () => void
+  /** The school level searched for: the cards show its distance. */
+  schoolLevel?: SchoolLevel | null
 }
 
-function Results({ state: search, more, listings, rows, onClear }: ResultsProps) {
+function Results({ state: search, more, listings, rows, onClear, schoolLevel }: ResultsProps) {
   const grid = rows ? ROWS : GRID
   if (search.isPending) {
     return (
@@ -302,7 +305,7 @@ function Results({ state: search, more, listings, rows, onClear }: ResultsProps)
       >
         {listings.map((card) => (
           <li key={card.id} className="flex">
-            <ListingCardView card={card} layout={rows ? 'row' : 'card'} />
+            <ListingCardView card={card} layout={rows ? 'row' : 'card'} schoolLevel={schoolLevel} />
           </li>
         ))}
       </ul>

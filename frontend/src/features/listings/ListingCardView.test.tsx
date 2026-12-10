@@ -104,3 +104,36 @@ describe('ListingCardView', () => {
     await waitFor(() => expect(sent(spy)).toContain('PUT /api/v1/me/favorites/f1'))
   })
 })
+
+describe('ListingCardView, proximité', () => {
+  const proximity = {
+    station_m: 452,
+    station_name: 'Nancy-Ville',
+    ecole_m: 198,
+    maternelle_m: 198,
+    elementaire_m: 260,
+    college_m: 830,
+    lycee_m: 2400,
+  }
+
+  it('one line: the nearest station and école, the caveat as its title', () => {
+    const { article } = show(makeCard('p1', { proximity }))
+    const line = article.getByTestId('proximity')
+    expect(nbsp(line.textContent)).toBe('Gare 450 m · École 200 m')
+    expect(line).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Gare la plus proche : Nancy-Ville\. Distances approximatives/),
+    )
+  })
+
+  it('the level searched for', () => {
+    stubApi()
+    renderPage(<ListingCardView card={makeCard('p2', { proximity })} schoolLevel="lycee" />)
+    expect(nbsp(screen.getByTestId('proximity').textContent)).toBe('Gare 450 m · Lycée 2,4 km')
+  })
+
+  it('no distance computed: no line', () => {
+    const { article } = show(makeCard('p3', { proximity: null }))
+    expect(article.queryByTestId('proximity')).not.toBeInTheDocument()
+  })
+})

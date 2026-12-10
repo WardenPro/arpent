@@ -79,6 +79,25 @@ export function useSearchPins(filters: SearchFilters, bbox: Bbox | null) {
   })
 }
 
+/**
+ * From this zoom on, the « Gares et écoles » layer is asked for: a town's
+ * width, where the server stops refusing the box as too wide.
+ */
+export const POIS_ZOOM = 13
+
+/** The stations and schools of the proximity search, in the box shown. */
+export function useMapPois(bbox: Bbox | null, enabled: boolean) {
+  const key = bbox ? bboxParam(padBbox(bbox)) : ''
+  return useQuery({
+    queryKey: ['map', 'pois', key],
+    queryFn: () => unwrap(api.GET('/api/v1/map/pois', { params: { query: { bbox: key } } })),
+    enabled: enabled && bbox !== null,
+    placeholderData: keepPreviousData,
+    // Rebuilt with DVF, a few times a year: no need to ask again within the session.
+    staleTime: 10 * 60_000,
+  })
+}
+
 export function fetchPlace(name: string) {
   return unwrap(api.GET('/api/v1/map/place', { params: { query: { name } } }))
 }

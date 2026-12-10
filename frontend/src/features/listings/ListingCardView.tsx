@@ -7,10 +7,12 @@ import {
   opportunity,
   place,
   sellerLabel,
+  type SchoolLevel,
 } from '../../lib/format'
 import { DpeBadge } from './DpeBadge'
 import { FavoriteButton } from './FavoriteButton'
 import { PhotoMosaic } from './PhotoMosaic'
+import { ProximityLine } from './ProximityLine'
 
 /**
  * The explorer card of capture 3. The title link is stretched over the whole
@@ -21,11 +23,14 @@ import { PhotoMosaic } from './PhotoMosaic'
 export function ListingCardView({
   card,
   layout = 'card',
+  schoolLevel,
 }: {
   card: ListingCard
   /** `row`: the split view's list — photos left, text right — once its
    * container is wide enough (`@container`), a card again below that. */
   layout?: 'card' | 'row'
+  /** The school level searched for: its distance instead of the nearest école. */
+  schoolLevel?: SchoolLevel | null
 }) {
   const ppsqm = card.kind === 'for_rent' ? null : formatPpsqm(card.price_per_sqm)
   const deal = card.kind === 'for_sale' ? opportunity(card.market?.decote_pct) : null
@@ -60,6 +65,7 @@ export function ListingCardView({
           </Link>
         </h2>
         <p className="text-sm text-muted">{place(card)}</p>
+        <ProximityLine proximity={card.proximity} schoolLevel={schoolLevel} />
         {(deal || card.is_new) && (
           <div className="mt-1 flex flex-wrap gap-1.5">
             {deal && <Badge>{deal}</Badge>}

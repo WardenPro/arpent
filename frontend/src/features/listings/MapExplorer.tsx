@@ -17,7 +17,7 @@ import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
 import { ApiError, type Chip, type SearchFilters } from '../../api/client'
 import { useListingsPage } from '../../api/listings'
-import { useSearchPins, type Bbox, type MapKind } from '../../api/map'
+import { POIS_ZOOM, useMapPois, useSearchPins, type Bbox, type MapKind } from '../../api/map'
 import { MapSkeleton } from '../../components/MapSkeleton'
 import { narrowScreen } from '../../lib/screen'
 import {
@@ -96,7 +96,7 @@ export function MapExplorer(p: MapExplorerProps) {
   const [bbox, setBbox] = useState<Bbox | null>(null)
   const [zoom, setZoom] = useState(0)
   const [base, setBase] = useState<Base>('plan')
-  const [layers, setLayers] = useState({ prices: true, pins: true })
+  const [layers, setLayers] = useState<Layers>({ prices: true, pins: true, pois: false })
   const [tool, setTool] = useState<MapTool>('select')
   const [highlighted, setHighlighted] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>([])
@@ -106,6 +106,8 @@ export function MapExplorer(p: MapExplorerProps) {
 
   const search = useListingsPage(filters, page)
   const pins = useSearchPins(filters, bbox)
+  const poisShown = layers.pois && zoom >= POIS_ZOOM
+  const pois = useMapPois(bbox, poisShown)
   const autoSource = useAutoSource(p.choroplethSource ? null : bbox, zoom)
   const choropleth = useChoropleth(bbox, kind, p.choroplethSource ?? autoSource)
   const listings = search.data?.listings ?? []
@@ -187,6 +189,7 @@ export function MapExplorer(p: MapExplorerProps) {
         onCollapse={() => setCollapsed(true)}
         drawerOpen={drawerOpen}
         onDrawer={setDrawerOpen}
+        schoolLevel={filters.school_level}
       />
       <div className="relative min-w-0 flex-1">
         <Suspense fallback={<MapSkeleton />}>
@@ -194,6 +197,7 @@ export function MapExplorer(p: MapExplorerProps) {
             pins={pinData?.listings ?? []}
             choropleth={choropleth.data}
             layers={layers}
+            pois={poisShown ? (pois.data?.places ?? []) : []}
             base={base}
             highlighted={highlighted}
             selected={selected}
@@ -358,7 +362,19 @@ export function MapExplorer(p: MapExplorerProps) {
                   </button>
                 )}
               </Toggle>
-              <LayersMenu layers={layers} onChange={setLayers} />
+              <LayersMenu
+                layers={layers}
+                onChange={setLayers}
+                poisNote={
+                  !layers.pois
+                    ? null
+                    : zoom < POIS_ZOOM
+                      ? 'Zoomez sur une ville pour les voir'
+                      : pois.data?.available === false
+                        ? 'Référentiel pas encore construit'
+                        : null
+                }
+              />
             </div>
             {slots?.building && (
               <div className={`max-h-[calc(100vh-14rem)] w-80 max-w-full overflow-y-auto ${SHEET}`}>
@@ -487,13 +503,18 @@ function ToggleButton({
   )
 }
 
-/** « Calques »: the €/m² choropleth and the pins, each on or off. */
+type Layers = { prices: boolean; pins: boolean; pois: boolean }
+
+/** « Calques »: the €/m² choropleth, the pins, and the stations and schools, each on or off. */
 function LayersMenu({
   layers,
   onChange,
+  poisNote,
 }: {
-  layers: { prices: boolean; pins: boolean }
-  onChange: (next: { prices: boolean; pins: boolean }) => void
+  layers: Layers
+  onChange: (next: Layers) => void
+  /** Why the stations and schools are not on the map yet, if they are not. */
+  poisNote: string | null
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -511,7 +532,7 @@ function LayersMenu({
       {open && (
         <fieldset
           id="map-layers"
-          className="absolute top-full right-0 z-20 mt-1 w-48 space-y-1 rounded-lg border border-line bg-bg p-2 text-sm shadow-lg"
+          className="absolute top-full right-0 z-20 mt-1 w-56 space-y-1 rounded-lg border border-line bg-bg p-2 text-sm shadow-lg"
         >
           <legend className="sr-only">Calques affichés</legend>
           <label className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-hover">
@@ -530,6 +551,17 @@ function LayersMenu({
             />
             Annonces
           </label>
+          <label className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-hover">
+            <input
+              type="checkbox"
+              checked={layers.pois}
+              onChange={(e) => onChange({ ...layers, pois: e.target.checked })}
+            />
+            Gares et écoles
+          </label>
+          <p className="px-1 text-xs text-muted">
+            {poisNote ?? 'Gares SNCF (ni métro ni tram), écoles, collèges et lycées.'}
+          </p>
         </fieldset>
       )}
     </div>

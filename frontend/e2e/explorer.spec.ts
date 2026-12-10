@@ -38,6 +38,40 @@ test('search box → chips → results, like the La Ciotat capture', async ({ pa
   await expect(page.getByRole('list', { name: 'Filtres actifs' })).toHaveCount(0)
 })
 
+test('« appartement près de la gare à Nancy » → chips → ads with their distances', async ({
+  page,
+}) => {
+  await openExplorer(page)
+  await page.getByRole('searchbox').fill('appartement près de la gare à Nancy')
+  await page.getByRole('searchbox').press('Enter')
+  const chips = page.getByRole('list', { name: 'Filtres actifs' })
+  await expect(chips.getByRole('listitem')).toHaveText([
+    'Appartement',
+    'Nancy',
+    'Gare ≤ 1 km',
+    'Tout effacer',
+  ])
+  await expect(page).toHaveURL(/station_max_m=1000/)
+  await settled(page)
+  // The demo station is south-west of Nancy's ads: 7 of its 12 sales are within 1 km.
+  await expect(page.getByText(/7\sbiens/)).toBeVisible()
+  const cards = page.getByRole('article')
+  await expect(cards).toHaveCount(7)
+  for (const card of await cards.all()) {
+    await expect(card).toContainText('Nancy (54000)')
+    await expect(card.getByTestId('proximity')).toHaveText(/^Gare \d+ m · École \d+ m$/)
+  }
+  // The nearest station first.
+  await page.getByLabel('Trier par').selectOption('station_asc')
+  await settled(page)
+  await expect(cards.first().getByTestId('proximity')).toContainText('Gare 720 m')
+  // The chip goes, the other Nancy sales come back.
+  await chips.getByRole('button', { name: 'Retirer Gare ≤ 1 km' }).click()
+  await expect(page).not.toHaveURL(/station_max_m/)
+  await settled(page)
+  await expect(page.getByText(/12\sbiens/)).toBeVisible()
+})
+
 test('sale/rent, sort by discount, and the opportunity badge', async ({ page }) => {
   await openExplorer(page)
   await expect(page.getByText(/48\sbiens/)).toBeVisible()

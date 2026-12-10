@@ -152,3 +152,37 @@ describe('FiltersDrawer', () => {
     expect(onApply).toHaveBeenCalledWith({ price_max: 250000 })
   })
 })
+
+describe('FiltersDrawer, proximité', () => {
+  it('sets a station and a school distance, with a level', async () => {
+    const { d, onApply } = open({ city: 'Nancy' })
+    await userEvent.selectOptions(d.getByLabelText('Gare à moins de'), '1000')
+    await userEvent.selectOptions(d.getByLabelText('École à moins de'), '500')
+    await userEvent.selectOptions(d.getByLabelText('Niveau'), 'college')
+    await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
+    expect(onApply).toHaveBeenCalledWith({
+      city: 'Nancy',
+      station_max_m: 1000,
+      school_max_m: 500,
+      school_level: 'college',
+    })
+  })
+
+  it('keeps a distance typed in the search box among the choices', () => {
+    const { d } = open({ station_max_m: 800 })
+    const select = d.getByLabelText('Gare à moins de')
+    expect(select).toHaveValue('800')
+    expect(within(select).getByRole('option', { name: '800 m' })).toBeInTheDocument()
+  })
+
+  it('« Indifférent » clears it, and says what the distances are worth', async () => {
+    const { d, onApply } = open({ station_max_m: 500, school_level: 'lycee' })
+    expect(d.getByText(/Gares SNCF seulement : ni métro ni tram/)).toHaveTextContent(
+      /position de l’annonce floutée de quelques centaines de mètres/,
+    )
+    await userEvent.selectOptions(d.getByLabelText('Gare à moins de'), '')
+    await userEvent.selectOptions(d.getByLabelText('Niveau'), '')
+    await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
+    expect(onApply).toHaveBeenCalledWith({})
+  })
+})

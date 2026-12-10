@@ -751,6 +751,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/map/pois': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Pois
+     * @description Gares SNCF et écoles de la zone affichée : le référentiel de la recherche par proximité.
+     */
+    get: operations['pois_api_v1_map_pois_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/sections': {
     parameters: {
       query?: never
@@ -1897,6 +1917,7 @@ export interface components {
       price_per_sqm?: number | null
       /** Property Type */
       property_type?: string | null
+      proximity?: components['schemas']['Proximity'] | null
       /** Rooms */
       rooms?: number | null
       /** Seller Kind */
@@ -1990,6 +2011,7 @@ export interface components {
       price_per_sqm?: number | null
       /** Property Type */
       property_type?: string | null
+      proximity?: components['schemas']['Proximity'] | null
       /** Region */
       region?: string | null
       /** Removed At */
@@ -2062,6 +2084,45 @@ export interface components {
       too_wide: boolean
       /** Total */
       total: number
+      /** Truncated */
+      truncated: boolean
+    }
+    /**
+     * MapPoi
+     * @description A train station or a school of the proximity reference.
+     */
+    MapPoi: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'station' | 'school'
+      /** Lat */
+      lat: number
+      /**
+       * Levels
+       * @default []
+       */
+      levels: ('maternelle' | 'elementaire' | 'college' | 'lycee')[]
+      /** Lng */
+      lng: number
+      /** Name */
+      name: string
+      /** Public */
+      public?: boolean | null
+    }
+    /**
+     * MapPois
+     * @description The stations and schools of the box (`too_wide`: none past a town's
+     *     width). `available` is false when the DVF file predates build_pois.py.
+     */
+    MapPois: {
+      /** Available */
+      available: boolean
+      /** Places */
+      places: components['schemas']['MapPoi'][]
+      /** Too Wide */
+      too_wide: boolean
       /** Truncated */
       truncated: boolean
     }
@@ -2336,6 +2397,31 @@ export interface components {
       error?: string | null
       /** Ok */
       ok: boolean
+    }
+    /**
+     * Proximity
+     * @description Straight-line distances (metres) from the ad's point — blurred by
+     *     leboncoin by a few hundred metres — to the nearest train station and
+     *     school of each level; None beyond 25 km.
+     */
+    Proximity: {
+      /** College M */
+      college_m?: number | null
+      /**
+       * Ecole M
+       * @description Maternelle ou élémentaire, la plus proche
+       */
+      ecole_m?: number | null
+      /** Elementaire M */
+      elementaire_m?: number | null
+      /** Lycee M */
+      lycee_m?: number | null
+      /** Maternelle M */
+      maternelle_m?: number | null
+      /** Station M */
+      station_m?: number | null
+      /** Station Name */
+      station_name?: string | null
     }
     /** PushKeyOut */
     PushKeyOut: {
@@ -5134,6 +5220,12 @@ export interface operations {
         near?: string | null
         radius_km?: number
         seen_days?: number | null
+        /** @description Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau) */
+        station_max_m?: number | null
+        /** @description École la plus proche à moins de N mètres (du niveau `school_level`) */
+        school_max_m?: number | null
+        /** @description Niveau de l'école des filtres et du tri ; sans lui, une maternelle ou une élémentaire */
+        school_level?: ('maternelle' | 'elementaire' | 'college' | 'lycee') | null
         sort?:
           | 'recent'
           | 'relevance'
@@ -5143,6 +5235,8 @@ export interface operations {
           | 'ppsqm_asc'
           | 'ppsqm_desc'
           | 'surface_desc'
+          | 'station_asc'
+          | 'school_asc'
         page?: number
         page_size?: number
       }
@@ -5461,6 +5555,12 @@ export interface operations {
         near?: string | null
         radius_km?: number
         seen_days?: number | null
+        /** @description Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau) */
+        station_max_m?: number | null
+        /** @description École la plus proche à moins de N mètres (du niveau `school_level`) */
+        school_max_m?: number | null
+        /** @description Niveau de l'école des filtres et du tri ; sans lui, une maternelle ou une élémentaire */
+        school_level?: ('maternelle' | 'elementaire' | 'college' | 'lycee') | null
         /** @description ouest,sud,est,nord */
         bbox: string
       }
@@ -5526,6 +5626,47 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  pois_api_v1_map_pois_get: {
+    parameters: {
+      query: {
+        /** @description ouest,sud,est,nord */
+        bbox: string
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MapPois']
         }
       }
       /** @description Validation Error */

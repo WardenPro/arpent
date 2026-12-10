@@ -1,9 +1,9 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { MapListing } from '../../api/client'
+import type { MapListing, MapPoi } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { MapOfflineNotice, MapSkeleton } from '../../components/MapSkeleton'
-import { formatDistance, formatPrice, pinLabel } from '../../lib/format'
+import { formatDistance, formatPrice, pinLabel, poiLabel } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
@@ -37,7 +37,9 @@ export interface ResultsMapProps {
   /** Every ad of the search inside the box (the server's pins), newest first. */
   pins: MapListing[]
   choropleth?: Choropleth
-  layers: { prices: boolean; pins: boolean }
+  layers: { prices: boolean; pins: boolean; pois?: boolean }
+  /** The stations and schools of the box (« Gares et écoles »), drawn when `layers.pois`. */
+  pois?: MapPoi[]
   base: Base
   /** Hovered in the list: its pin (or its group) stands out. */
   highlighted: string | null
@@ -199,7 +201,8 @@ function bounds(map: maplibregl.Map): Bbox {
  * downloads MapLibre.
  */
 export default function ResultsMap(props: ResultsMapProps) {
-  const { pins, choropleth, layers, base, highlighted, selected, frame, tool, compared } = props
+  const { pins, choropleth, layers, base, highlighted, selected, frame, tool, compared, pois } =
+    props
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   // One marker per group on screen, keyed by its ads (ids, prices, places): a
@@ -446,6 +449,19 @@ export default function ResultsMap(props: ResultsMapProps) {
   }, [compared])
 
   useEffect(() => layout(), [pins, layers.pins, layout])
+
+  // « Gares et écoles »: small markers under the pins, named on hover.
+  const showPois = layers.pois ?? false
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !showPois || !pois?.length) return
+    const drawn = pois.map((p) =>
+      new maplibregl.Marker({ element: poiMarker(p), anchor: 'center' })
+        .setLngLat([p.lng, p.lat])
+        .addTo(map),
+    )
+    return () => drawn.forEach((m) => m.remove())
+  }, [pois, showPois])
   useEffect(() => mark(), [highlighted, selected, mark])
 
   useEffect(() => {
@@ -510,6 +526,30 @@ export default function ResultsMap(props: ResultsMapProps) {
 }
 
 /** One ad: a price pill pointing down at it. */
+/** A station (blue « G ») or a school (amber « É », « C » collège, « L » lycée). */
+function poiMarker(p: MapPoi) {
+  const el = document.createElement('span')
+  const station = p.kind === 'station'
+  const levels = p.levels ?? []
+  el.dataset.kind = station ? 'station' : 'school'
+  el.textContent = station
+    ? 'G'
+    : levels.includes('lycee')
+      ? 'L'
+      : levels.includes('college')
+        ? 'C'
+        : 'É'
+  el.className = POI
+  el.style.background = station ? '#1d4ed8' : '#b45309'
+  el.setAttribute('role', 'img')
+  el.setAttribute('aria-label', poiLabel(p))
+  el.title = poiLabel(p)
+  return el
+}
+
+const POI =
+  'flex h-5 w-5 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow'
+
 function pinMarker(l: MapListing, onClick: () => void) {
   const el = document.createElement('button')
   el.type = 'button'

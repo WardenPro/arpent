@@ -1,7 +1,12 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { SearchFilters } from '../../api/client'
-import { PROPERTY_LABELS } from '../../lib/format'
+import {
+  formatDistance,
+  PROPERTY_LABELS,
+  PROXIMITY_CAVEAT,
+  SCHOOL_LEVEL_LABELS,
+} from '../../lib/format'
 import { DRAWER_FIELDS } from '../../lib/searchParams'
 
 interface Props {
@@ -25,6 +30,8 @@ const NUMERIC = new Set<string>([
   'surface_max',
   'rooms_min',
   'seen_days',
+  'station_max_m',
+  'school_max_m',
 ])
 
 function fromDraft(filters: SearchFilters, draft: Draft): SearchFilters {
@@ -124,6 +131,30 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
               <option value="pro">Professionnel</option>
             </select>
           </Field>
+          <fieldset className="space-y-2 text-sm">
+            <legend className="text-muted">Proximité</legend>
+            <Field label="Gare à moins de">
+              <DistanceSelect value={draft.station_max_m} onChange={set('station_max_m')} />
+            </Field>
+            <div className="flex gap-2">
+              <Field label="École à moins de" className="flex-1">
+                <DistanceSelect value={draft.school_max_m} onChange={set('school_max_m')} />
+              </Field>
+              <Field label="Niveau" className="flex-1">
+                <select value={draft.school_level} onChange={set('school_level')} className={INPUT}>
+                  <option value="">Maternelle ou élémentaire</option>
+                  {Object.entries(SCHOOL_LEVEL_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <p className="text-xs text-muted">
+              Gares SNCF seulement : ni métro ni tram. {PROXIMITY_CAVEAT}
+            </p>
+          </fieldset>
           <Field label="Vue depuis (jours)">
             <input
               type="number"
@@ -162,9 +193,44 @@ const DECIMAL = 'any'
 
 const INPUT = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+/** The distances offered; one typed in the search box (« 10 min à pied » = 800 m) is added. */
+const DISTANCES = [300, 500, 1000, 2000, 5000, 10000]
+
+function DistanceSelect({
+  value,
+  onChange,
+}: {
+  value: string | undefined
+  onChange: (e: { target: { value: string } }) => void
+}) {
+  const current = Number(value)
+  const options =
+    value && Number.isFinite(current) && !DISTANCES.includes(current)
+      ? [...DISTANCES, current].sort((a, b) => a - b)
+      : DISTANCES
   return (
-    <label className="block text-sm">
+    <select value={value ?? ''} onChange={onChange} className={INPUT}>
+      <option value="">Indifférent</option>
+      {options.map((m) => (
+        <option key={m} value={String(m)}>
+          {formatDistance(m)}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+function Field({
+  label,
+  children,
+  className = '',
+}: {
+  label: string
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <label className={`block text-sm ${className}`}>
       <span className="text-muted">{label}</span>
       {children}
     </label>
