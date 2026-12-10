@@ -97,6 +97,12 @@ def idx(dvf):
     # Vendue sous un autre de ses codes postaux : le nom, seul dans le département.
     ("74960", "Cluses", "74081"),
     ("75015 ", " Paris ", "75115"),
+    # La ville de leboncoin porte le code postal, et souvent le quartier.
+    ("74890", "Fessy 74890", "74119"),
+    ("74890", "Lully 74890 Le Bourg", "74155"),
+    ("75015", "Paris 75015 Necker", "75115"),
+    ("13008", "Marseille 13008 Saint-Giniez", "13208"),
+    ("42000", "Saint-Étienne 42000 Centre-ville - Jacquard", "42218"),
 ])
 def test_postcode_and_town(idx, zipcode, city, code):
     assert idx.resolve(zipcode, city) == code
@@ -147,6 +153,8 @@ def test_a_dvf_without_postcodes_still_resolves_by_name_and_department(tmp_path)
     ("Saint-Étienne", "saint etienne"), ("Ste Foy", "sainte foy"),
     ("Paris 1er Arrondissement", "paris"), ("Marseille 8eme arrondissement", "marseille"),
     ("L'Haÿ-les-Roses", "l hay les roses"), ("Annecy Cedex 9", "annecy"), (None, ""),
+    ("Thonon-les-Bains 74200 Ouest", "thonon les bains"), ("Bonneville 74130", "bonneville"),
+    ("Roanne 42300 Centre-ville - Varenne", "roanne"),
 ])
 def test_normalize_name(name, norm):
     assert insee.normalize_name(name) == norm
