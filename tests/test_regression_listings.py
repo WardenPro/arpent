@@ -597,6 +597,34 @@ def test_legacy_filters_forward_only_what_is_set():
     assert cq.legacy_filters() == {"city": "Nancy", "price_max": 1}
 
 
+# ------------------------------------------------------------- le bloc « annonces en cache » du dossier
+
+def test_dossier_cache_block_reads_the_real_cache(reg):
+    from arpent import dossier
+
+    out = dossier._cached_listings(LAT, LNG, 1500, None, "for_sale", 100)
+    got = {r["id"] for r in out["items"]}
+    assert {"seaview", "bargain", "house-big", "plot-bargain"} <= got
+    assert not got & {"far-away", "gone", "no-coords", "rent-small", "bargain-car"}
+    assert out["n"] == len(out["items"])
+    seen = [r["last_seen_at"] for r in out["items"]]
+    assert seen == sorted(seen, reverse=True)
+    prices = sorted(r["price"] for r in out["items"] if r["price"])
+    assert out["median_price"] == round(prices[len(prices) // 2])
+
+
+def test_dossier_cache_block_filters_type_kind_and_limit(reg):
+    from arpent import dossier
+
+    land = dossier._cached_listings(LAT, LNG, 1500, "land", "for_sale", 100)
+    assert {r["id"] for r in land["items"]} == {"plot-bargain", "plot-agricole"}
+    rents = dossier._cached_listings(LAT, LNG, 1500, None, "for_rent", 100)
+    assert {r["id"] for r in rents["items"]} == {"rent-small", "rent-big"}
+    assert dossier._cached_listings(LAT, LNG, 1500, None, None, 3)["n"] == 3
+    empty = dossier._cached_listings(10.0, 10.0, 500, None, "for_sale", 10)
+    assert empty == {"n": 0, "median_price": None, "items": []}
+
+
 # ------------------------------------------------------------- location : la valeur de `kind`
 
 def test_the_indexer_files_a_rental_under_for_rent():
