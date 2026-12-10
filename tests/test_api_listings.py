@@ -47,6 +47,114 @@ def test_detail_and_404(api):
     assert api.get("/api/v1/listings/bad%20id").status_code == 422
 
 
+def test_detail_carries_what_only_the_page_shows(api):
+    full = api.get("/api/v1/listings/seaview").json()["listing"]
+    assert full["department"] == "54"
+    assert full["removed_at"] is None
+    assert {"region", "vehicle_type"} <= set(full)
+
+
+# ---------------------------------------------------------------- environs
+
+@pytest.fixture
+def environs_sources(monkeypatch):
+    """Géorisques and Overpass stubbed: zero network, every call counted."""
+    from arpent import dossier, geo
+    from arpent.cache import TTLCache
+    from arpent.tools import environs
+
+    from .test_environs import PAYLOADS, poi
+
+    monkeypatch.setattr(environs, "_cache", TTLCache(ttl_seconds=60, persist=False))
+    calls: list[str] = []
+
+    async def risk_query(kind, insee, lat, lng, radius_m, limit=20):
+        calls.append(kind)
+        return PAYLOADS[kind]
+
+    async def pois_many(categories, lat, lng, limit=200, timeout_s=45.0):
+        calls.append("overpass")
+        return {cat: [poi("Gare de Nancy", 820.0)] if cat == "rail_station" else []
+                for cat in categories}
+
+    monkeypatch.setattr(dossier, "risk_query", risk_query)
+    monkeypatch.setattr(geo, "pois_many", pois_many)
+    return calls
+
+
+def test_environs_returns_every_block(api, environs_sources):
+    r = api.get("/api/v1/listings/seaview/environs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["listing_id"] == "seaview"
+    assert body["location"]["insee_code"] == "54395" and body["location"]["blurred"] is True
+    assert {line["kind"] for line in body["risks"]} == {"rga", "azi", "catnat", "sismicite",
+                                                       "radon", "icpe"}
+    gare = body["transports"][0]
+    assert gare["key"] == "rail_station" and gare["nearest"] == [
+        {"name": "Gare de Nancy", "distance_m": 820}]
+    assert [c["label"] for c in body["schools"]][-1] == "Lycée"
+    assert all(s["ok"] for s in body["sources"])
+    assert body["notes"]
+
+
+def test_environs_is_cached_between_visits(api, environs_sources):
+    api.get("/api/v1/listings/seaview/environs")
+    api.get("/api/v1/listings/seaview/environs")
+    assert environs_sources.count("overpass") == 1
+    assert environs_sources.count("radon") == 1
+
+
+def test_environs_survives_a_source_down(api, environs_sources, monkeypatch):
+    from arpent import geo
+
+    async def down(*a, **kw):
+        raise RuntimeError("all Overpass mirrors failed")
+
+    monkeypatch.setattr(geo, "pois_many", down)
+    r = api.get("/api/v1/listings/seaview/environs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["transports"] == [] and len(body["risks"]) == 6
+    overpass = next(s for s in body["sources"] if s["name"] == "overpass")
+    assert overpass["ok"] is False and "Overpass" in overpass["error"]
+
+
+def test_environs_without_coordinates_is_a_200_with_empty_blocks(api, environs_sources, explorer):  # noqa: F811
+    import sqlite3
+
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute("UPDATE listings SET lat = NULL, lng = NULL, insee_code = NULL WHERE id = 'commerce'")
+    conn.commit()
+    conn.close()
+    from arpent import duck
+    duck.close()
+
+    r = api.get("/api/v1/listings/commerce/environs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["risks"] == [] and body["schools"] == [] and body["location"]["lat"] is None
+    assert not any(s["ok"] for s in body["sources"])
+    assert environs_sources == []
+
+
+def test_environs_unknown_or_invalid_id(api, environs_sources):
+    assert api.get("/api/v1/listings/nope/environs").status_code == 404
+    assert api.get("/api/v1/listings/bad%20id/environs").status_code == 422
+    assert api.get(f"/api/v1/listings/{'x' * 65}/environs").status_code == 422
+    assert environs_sources == []
+
+
+def test_environs_missing_database_is_a_503(tmp_path, monkeypatch):
+    from arpent import duck
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(tmp_path / "missing" / "dvf.duckdb"))
+    monkeypatch.setattr(duck, "_con", None)
+    with TestClient(main.create_app(require_auth=False), raise_server_exceptions=False) as c:
+        r = c.get("/api/v1/listings/seaview/environs")
+    duck.close()
+    assert r.status_code == 503
+
+
 def test_cards_keep_the_requested_order_and_skip_unknown_ids(api):
     r = api.get("/api/v1/listings/cards", params=[("ids", "seaview"), ("ids", "nope"), ("ids", "pro-flat"),
                                                   ("ids", "seaview")])

@@ -284,11 +284,21 @@ def detail(listing_id: str) -> Optional[dict]:
     if d is None:
         return None
     row = d.pop("listing")
-    if _has_images_column():
-        found = query("SELECT images FROM lbc.listings WHERE id = ?", (listing_id,))
-        row["images"] = found[0]["images"] if found else None
+    images = "images" if _has_images_column() else "NULL AS images"
+    # B608: `images` is one of the two fixed fragments above.
+    found = query(
+        f"SELECT {images}, department, region, removed_at FROM lbc.listings WHERE id = ?",  # nosec B608
+        (listing_id,),
+    )
+    extra = found[0] if found else {}
+    row["images"] = extra.get("images")
     full = card(row, d.pop("scoring", None))
     full["description"] = row.get("description")
+    # What only the detail page shows: where the ad sits administratively, the
+    # vehicle's body type, and when it was last seen taken down.
+    full["vehicle_type"] = row.get("vehicle_type")
+    for k in ("department", "region", "removed_at"):
+        full[k] = extra.get(k)
     return {"listing": full, **d}
 
 

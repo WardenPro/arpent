@@ -648,6 +648,29 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/listings/{listing_id}/environs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Environs
+     * @description Autour de l'annonce : risques Géorisques, transports, écoles, santé, commerces.
+     *
+     *     Chargé à part de la fiche : une source lente ou en panne ne retient ni ne
+     *     casse rien, `sources` dit laquelle a répondu.
+     */
+    get: operations['get_environs_api_v1_listings__listing_id__environs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/communes': {
     parameters: {
       query?: never
@@ -1507,6 +1530,67 @@ export interface components {
       /** Name */
       name: string
     }
+    /**
+     * Environs
+     * @description What is around a listing: risks, transport, schools, health, shops.
+     */
+    Environs: {
+      /**
+       * Health
+       * @default []
+       */
+      health: components['schemas']['NearbyCategory'][]
+      /** Listing Id */
+      listing_id: string
+      location: components['schemas']['EnvironsLocation']
+      /**
+       * Notes
+       * @default []
+       */
+      notes: string[]
+      /**
+       * Risks
+       * @default []
+       */
+      risks: components['schemas']['RiskLine'][]
+      /**
+       * Schools
+       * @default []
+       */
+      schools: components['schemas']['NearbyCategory'][]
+      /**
+       * Shops
+       * @default []
+       */
+      shops: components['schemas']['NearbyCategory'][]
+      /**
+       * Sources
+       * @default []
+       */
+      sources: components['schemas']['SourceStatus'][]
+      /**
+       * Transports
+       * @default []
+       */
+      transports: components['schemas']['NearbyCategory'][]
+    }
+    /** EnvironsLocation */
+    EnvironsLocation: {
+      /**
+       * Blurred
+       * @description La position d'une annonce est floutée par le site
+       * @default true
+       */
+      blurred: boolean
+      /** City */
+      city?: string | null
+      /** Insee Code */
+      insee_code?: string | null
+      /** Lat */
+      lat?: number | null
+      /** Lng */
+      lng?: number | null
+    }
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -1635,6 +1719,8 @@ export interface components {
       brand?: string | null
       /** City */
       city?: string | null
+      /** Department */
+      department?: string | null
       /** Description */
       description?: string | null
       /** Dpe */
@@ -1676,6 +1762,10 @@ export interface components {
       price_per_sqm?: number | null
       /** Property Type */
       property_type?: string | null
+      /** Region */
+      region?: string | null
+      /** Removed At */
+      removed_at?: number | null
       /** Rooms */
       rooms?: number | null
       /** Seller Kind */
@@ -1688,6 +1778,8 @@ export interface components {
       title?: string | null
       /** Url */
       url?: string | null
+      /** Vehicle Type */
+      vehicle_type?: string | null
       /** Year */
       year?: number | null
       /** Zipcode */
@@ -1817,6 +1909,32 @@ export interface components {
       spent_usd: number
       /** Tokens */
       tokens: number
+    }
+    /**
+     * NearbyCategory
+     * @description One kind of place (gare, collège…): how many in the radius, the nearest few.
+     */
+    NearbyCategory: {
+      /** Count */
+      count: number
+      /** Key */
+      key: string
+      /** Label */
+      label: string
+      /**
+       * Nearest
+       * @default []
+       */
+      nearest: components['schemas']['NearbyPlace'][]
+      /** Radius M */
+      radius_m: number
+    }
+    /** NearbyPlace */
+    NearbyPlace: {
+      /** Distance M */
+      distance_m: number
+      /** Name */
+      name?: string | null
     }
     /** NotificationOut */
     NotificationOut: {
@@ -1995,6 +2113,42 @@ export interface components {
       email: string
       /** Expires At */
       expires_at: number
+    }
+    /**
+     * RiskLine
+     * @description One Géorisques family, as the page states it.
+     */
+    RiskLine: {
+      /** Count */
+      count?: number | null
+      /**
+       * Details
+       * @default []
+       */
+      details: string[]
+      /** Error */
+      error?: string | null
+      /** Kind */
+      kind: string
+      /** Label */
+      label: string
+      /**
+       * Level
+       * @description Le niveau tel que Géorisques le nomme
+       */
+      level?: string | null
+      /**
+       * Scope
+       * @description `commune` : donnée communale ; `point` : mesurée autour de la position (floutée)
+       * @enum {string}
+       */
+      scope: 'commune' | 'point'
+      /**
+       * Status
+       * @description high : à regarder ; low : faible ; none : rien de recensé ; unknown : réponse sans le champ attendu ; error : source en panne
+       * @enum {string}
+       */
+      status: 'high' | 'low' | 'none' | 'unknown' | 'error'
     }
     /** RunIn */
     RunIn: {
@@ -2260,6 +2414,15 @@ export interface components {
       last_seen_at: number
       /** User Agent */
       user_agent?: string | null
+    }
+    /** SourceStatus */
+    SourceStatus: {
+      /** Error */
+      error?: string | null
+      /** Name */
+      name: string
+      /** Ok */
+      ok: boolean
     }
     /**
      * SpendLine
@@ -4665,6 +4828,55 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ListingDetail']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  get_environs_api_v1_listings__listing_id__environs_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Environs']
         }
       }
       /** @description Not Found */
