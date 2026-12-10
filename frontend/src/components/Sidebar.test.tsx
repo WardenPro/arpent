@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { holdReplies, makeAgent, ME, MONTH, renderPage, sent, stubApi } from '../test/utils'
+import { holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../test/utils'
 import { Sidebar } from './Sidebar'
 
 function renderSidebar(props: Partial<Parameters<typeof Sidebar>[0]> = {}, path = '/') {
@@ -33,17 +33,13 @@ describe('Sidebar', () => {
   it('shows every block of the reference rail', async () => {
     stubApi()
     renderSidebar()
-    for (const title of [
-      'Chats récents',
-      'Favoris',
-      'Recherches',
-      'Vues récemment',
-      'Vos agents',
-    ]) {
+    for (const title of ['Chats récents', 'Favoris', 'Recherches', 'Vues récemment']) {
       expect(screen.getByRole('button', { name: title })).toBeInTheDocument()
     }
     expect(screen.getByRole('link', { name: 'Notifications' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Tarifs' })).toBeInTheDocument()
+    // The agents live on their own page (Explorer › Agents), not twice in the rail.
+    expect(screen.queryByRole('button', { name: 'Vos agents' })).not.toBeInTheDocument()
     expect(await screen.findByText('Aucun favori.')).toBeInTheDocument()
     expect(screen.getByText('Aucune recherche sauvegardée.')).toBeInTheDocument()
   })
@@ -117,19 +113,37 @@ describe('Sidebar', () => {
     expect(sent(spy)).toContain('DELETE /api/v1/me/recent')
   })
 
-  it('lists the user’s agents first, three of them, each starting a chat', async () => {
-    const provided = ['a', 'b', 'c', 'd'].map((id) => makeAgent(id))
-    const mine = makeAgent('m', { name: 'Mon agent', system: false })
-    stubApi({ 'GET /api/v1/agents': () => ({ body: [...provided, mine] }) })
+  it('shows three rows of each list, then « Voir plus » unrolls the rest', async () => {
+    const listings = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...SAVED, id, title: `Bien ${id}` }))
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: listings }),
+      'GET /api/v1/me/recent': () => ({ body: listings.slice(0, 3) }),
+      'GET /api/v1/me/searches': () => ({
+        body: ['1', '2', '3', '4'].map((id) => ({
+          id,
+          name: `Recherche ${id}`,
+          query: '',
+          created_at: 1,
+        })),
+      }),
+    })
     renderSidebar()
-    const first = await screen.findByRole('link', { name: /Mon agent/ })
-    expect(first).toHaveAttribute('href', `/chat?agent=${mine.id}`)
-    expect(screen.getByRole('link', { name: /Agent a/ })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /Agent c/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Voir les 2 autres' })).toHaveAttribute(
-      'href',
-      '/agents',
+    await screen.findByRole('link', { name: 'Recherche 3' })
+    expect(screen.queryByRole('link', { name: 'Recherche 4' })).not.toBeInTheDocument()
+    // Favourites show a, b, c; the recent views show the same three, and need no toggle.
+    expect(screen.getAllByRole('link', { name: /Bien c/ })).toHaveLength(2)
+    expect(screen.queryByRole('link', { name: /Bien d/ })).not.toBeInTheDocument()
+    const toggles = screen.getAllByRole('button', { name: 'Voir plus' })
+    expect(toggles).toHaveLength(2)
+
+    await userEvent.click(toggles[0] as HTMLElement)
+    expect(screen.getByRole('link', { name: /Bien e/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Voir moins' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
     )
+    await userEvent.click(screen.getByRole('button', { name: 'Voir plus' }))
+    expect(screen.getByRole('link', { name: 'Recherche 4' })).toBeInTheDocument()
   })
 
   it('draws placeholder rows, not the empty hints, while the lists load', async () => {
@@ -139,7 +153,6 @@ describe('Sidebar', () => {
       'GET /api/v1/me/favorites': hold.reply([SAVED]),
       'GET /api/v1/me/recent': hold.reply([]),
       'GET /api/v1/me/searches': hold.reply([]),
-      'GET /api/v1/agents': hold.reply([makeAgent('a')]),
       'GET /api/v1/me/month': hold.reply(MONTH),
     })
     renderSidebar()
@@ -148,7 +161,6 @@ describe('Sidebar', () => {
       'Chargement : favoris',
       'Chargement : recherches',
       'Chargement : vues récemment',
-      'Chargement : vos agents',
       'Chargement de votre mois…',
     ]) {
       expect(screen.getByRole('status', { name })).toHaveAttribute('aria-busy', 'true')
@@ -157,7 +169,6 @@ describe('Sidebar', () => {
 
     hold.release()
     expect(await screen.findByRole('link', { name: /T3 vue mer/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Agent a/ })).toBeInTheDocument()
     expect(screen.queryByRole('status', { name: /^Chargement/ })).not.toBeInTheDocument()
   })
 

@@ -1,7 +1,11 @@
 """`lbc-worker`: the saved searches' alerts, and the agents' background runs.
 
-    lbc-worker              # alerts every LBC_WORKER_INTERVAL seconds (default 900)
+    lbc-worker              # alerts and veille every LBC_WORKER_INTERVAL seconds (default 900)
     lbc-worker --once       # one pass of each, then exit (cron, tests, debugging)
+
+On the same tick, the saved searches with a veille IA that is due are run
+live and their best new ads notified (`watch.py`): that needs the assistant's
+settings too, for the model that picks and the MCP server that searches.
 
 Agent runs (`assistant/runs.py`) are looked for every LBC_RUNS_POLL seconds
 (default 5) and answered LBC_RUNS_CONCURRENCY at a time (default 2, 0 turns
@@ -32,7 +36,7 @@ from pathlib import Path
 from .. import backup, logs
 from ..appdb import db as appdb
 from ..assistant import runs, schedules, service
-from . import alerts, mail
+from . import alerts, mail, watch
 
 log = logging.getLogger("lbc.worker")
 
@@ -43,6 +47,14 @@ def tick() -> alerts.Pass:
         mailed = mail.send_digests(db, int(time.time()))
     log.info("alerts: %d searches, %d notifications, %d failed, %d mails",
              result.searches, result.created, len(result.failed), mailed)
+    return result
+
+
+async def watch_tick(assistant: service.Assistant) -> watch.WatchPass:
+    result = await watch.run_once(assistant)
+    if result.searches:
+        log.info("watch: %d searches, %d live, %d picks, %d failed",
+                 result.searches, result.live, result.picked, len(result.failed))
     return result
 
 
@@ -116,6 +128,12 @@ async def serve(args: argparse.Namespace) -> int:
                 await asyncio.to_thread(tick)
             except Exception as e:  # noqa: BLE001 — the loop outlives any one pass
                 log.warning("alerts: pass failed: %s", type(e).__name__)
+                if args.once:
+                    return 1
+            try:
+                await watch_tick(pool.assistant)
+            except Exception as e:  # noqa: BLE001 — no providers file, database away…
+                log.warning("watch: pass failed: %s", type(e).__name__)
                 if args.once:
                     return 1
             await asyncio.to_thread(maybe_backup)

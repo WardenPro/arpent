@@ -4,19 +4,20 @@ import { formatPrice } from '../lib/format'
 import type { SavedListing } from '../api/client'
 import { PlaceholderPhoto, SafePhoto } from './PlaceholderPhoto'
 import { EmptyHint } from './SidebarSection'
+import { useUnroll } from './useUnroll'
 
 interface Props {
   items: SavedListing[]
   empty: string
-  limit?: number
 }
 
-/** Sidebar rows « vignette · prix · titre » for favourites and recent views. */
-export function SavedList({ items, empty, limit = 5 }: Props) {
+/** Sidebar rows « vignette · prix · titre » for favourites and recent views: three, then « Voir plus ». */
+export function SavedList({ items, empty }: Props) {
+  const { shown, toggle } = useUnroll(items)
   if (items.length === 0) return <EmptyHint>{empty}</EmptyHint>
   return (
     <ul className="flex flex-col gap-0.5">
-      {items.slice(0, limit).map((item) => (
+      {shown.map((item) => (
         <li key={item.id}>
           <Link
             to={`/annonces/${encodeURIComponent(item.id)}`}
@@ -45,6 +46,7 @@ export function SavedList({ items, empty, limit = 5 }: Props) {
           </Link>
         </li>
       ))}
+      {toggle}
     </ul>
   )
 }

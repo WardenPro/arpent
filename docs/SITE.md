@@ -58,8 +58,15 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
 - **les notifications** sur `/notifications` (`/api/v1/notifications`) :
   nouvelles annonces et baisses de prix des recherches sauvegardées qui ont
   une alerte, avec un badge dans la barre latérale et, si `LBC_SMTP_HOST` est
-  défini, un récapitulatif par e-mail. Elles sont produites par `lbc-worker`,
-  qui relit les annonces déjà indexées et ne scrape jamais ;
+  défini, un récapitulatif par e-mail. Elles sont produites par `lbc-worker`.
+  Une alerte simple relit les annonces déjà indexées et ne scrape jamais. Une
+  recherche avec la **veille IA** (case à l'enregistrement ou sur la page
+  Notifications, avec nouveautés / baisses et une fréquence de 1 h à 24 h) est
+  relancée en direct sur leboncoin à ce rythme — pour un admin, BrightData
+  configuré, sous le plafond journalier ; l'index seul sinon — puis ses
+  nouveautés et baisses sont classées (décote DVF, rendement brut de la
+  commune, risques Géorisques) et le modèle n'en notifie que les 3 meilleures,
+  avec une phrase sur le pourquoi (`worker/watch.py`) ;
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
   les conversations, nouveautés, recherches et agents sont à portée ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant

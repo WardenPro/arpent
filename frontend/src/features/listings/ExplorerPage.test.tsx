@@ -172,6 +172,10 @@ describe('ExplorerPage — saved searches and favourites', () => {
         expect(await req.json()).toEqual({
           name: 'La Ciotat · Vue mer',
           query: 'city=La+Ciotat&q=vue+mer&vue=carte',
+          watch: false,
+          alert_new: false,
+          alert_price_drop: false,
+          watch_every_h: 24,
         })
         return {
           status: 201,
@@ -186,6 +190,38 @@ describe('ExplorerPage — saved searches and favourites', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(spy.mock.calls.some(([r]) => (r as Request).method === 'POST')).toBe(true)
+  })
+
+  it('ticks the veille IA with its kinds and rhythm when saving', async () => {
+    let body: unknown = null
+    stubApi({
+      '/api/v1/listings': () => ({ body: makePage([makeCard('a')]) }),
+      'POST /api/v1/me/searches': async (_u, req) => {
+        body = await req.json()
+        return { status: 201, body: { id: 's1', name: 'x', query: 'x', created_at: 1 } }
+      },
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?city=Nancy' })
+    await userEvent.click(screen.getByRole('button', { name: /Sauvegarder/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Sauvegarder la recherche' })
+    expect(within(dialog).queryByLabelText('Fréquence')).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByLabelText('Veille IA'))
+    await userEvent.selectOptions(within(dialog).getByLabelText('Fréquence'), '6')
+    await userEvent.click(within(dialog).getByLabelText('Nouveautés'))
+    await userEvent.click(within(dialog).getByLabelText('Baisses de prix'))
+    // Neither kind ticked: nothing to watch, nothing to save.
+    expect(within(dialog).getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await userEvent.click(within(dialog).getByLabelText('Baisses de prix'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(body).toEqual({
+      name: 'Nancy',
+      query: 'city=Nancy',
+      watch: true,
+      alert_new: false,
+      alert_price_drop: true,
+      watch_every_h: 6,
+    })
   })
 
   it('shows a refused save and rolls back a refused favourite', async () => {

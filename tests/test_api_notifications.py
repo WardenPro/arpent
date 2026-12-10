@@ -44,6 +44,42 @@ def test_switching_alerts_on_starts_from_now():
     assert bob.patch(f"/api/v1/me/searches/{sid}", json={"alert_new": False}).status_code == 404
 
 
+def test_the_veille_is_ticked_when_saving_and_retimed_later():
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    before = int(time.time())
+    r = c.post("/api/v1/me/searches", json={
+        "name": "Nancy", "query": "city=Nancy", "watch": True, "alert_new": True,
+        "watch_every_h": 6})
+    assert r.status_code == 201
+    out = r.json()
+    assert (out["watch"], out["alert_new"], out["alert_price_drop"], out["watch_every_h"],
+            out["watched_at"]) == (True, True, False, 6, None)
+    with db.session() as s:
+        row = s.get(SavedSearch, out["id"])
+        assert row.checked_at >= before  # alerts start from the moment it is saved
+        row.watched_at = 123
+        s.commit()
+    # A new rhythm runs at the next pass; an unknown one is refused.
+    r = c.patch(f"/api/v1/me/searches/{out['id']}", json={"watch_every_h": 12})
+    assert (r.json()["watch_every_h"], r.json()["watched_at"]) == (12, None)
+    assert c.patch(f"/api/v1/me/searches/{out['id']}",
+                   json={"watch_every_h": 5}).status_code == 422
+    r = c.patch(f"/api/v1/me/searches/{out['id']}", json={"watch": False})
+    assert r.json()["watch"] is False
+    # Saved without ticking anything: no alert, no veille.
+    plain = c.post("/api/v1/me/searches", json={"name": "X", "query": "city=Metz"}).json()
+    assert (plain["watch"], plain["alert_new"], plain["watch_every_h"]) == (False, False, 24)
+
+
+def test_an_ai_pick_is_listed_like_any_notification():
+    app, _ = app_with([{"text": "ok"}])
+    alice = login(app, "a@x.fr")
+    _note(_uid(alice), "x1", kind="ai_pick", at=10)
+    (item,) = alice.get("/api/v1/notifications").json()["items"]
+    assert item["kind"] == "ai_pick"
+
+
 def test_list_unread_and_mark_read_are_per_person():
     app, _ = app_with([{"text": "ok"}])
     alice, bob = login(app, "a@x.fr"), login(app, "b@x.fr")
