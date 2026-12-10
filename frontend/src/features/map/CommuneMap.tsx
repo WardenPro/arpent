@@ -1,46 +1,15 @@
-import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 import { useEffect, useRef, useState } from 'react'
 import type { Commune, CommunesMap, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { MapSkeleton } from '../../components/MapSkeleton'
 import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
-import { readTheme } from '../../lib/theme'
 import { useOnline } from '../../lib/useOnline'
+import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
 import { fillColor } from './palette'
 
-export type Base = 'plan' | 'satellite' | '3d'
+export type { Base } from './basemap'
 
-// Keyless basemaps, as on the legacy map (arpent/web/static/map.js).
-const PLAN = {
-  dark: 'https://tiles.openfreemap.org/styles/dark',
-  light: 'https://tiles.openfreemap.org/styles/liberty',
-}
-const SATELLITE: StyleSpecification = {
-  version: 8,
-  sources: {
-    esri: {
-      type: 'raster',
-      tileSize: 256,
-      attribution: 'Esri, Maxar, Earthstar Geographics',
-      tiles: [
-        'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      ],
-    },
-  },
-  layers: [{ id: 'esri', type: 'raster', source: 'esri' }],
-}
-
-// When the basemap host is unreachable (ad blocker, corporate proxy), the
-// style never loads and neither would our layers: fall back to a plain
-// background so the prices still draw, on no map rather than not at all.
-const BLANK: StyleSpecification = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'blank', type: 'background', paint: { 'background-color': '#202020' } }],
-}
-
-const FRANCE: Bbox = [-5.2, 41.3, 9.6, 51.1]
 type Collection = maplibregl.GeoJSONSourceSpecification['data'] & object
 const EMPTY = { type: 'FeatureCollection' as const, features: [] }
 // Bubbles are DOM nodes (focusable, readable); past this many the DOM is the
@@ -57,10 +26,6 @@ type Props = {
   onMove: (bbox: Bbox, zoom: number) => void
   onSelect: (code: string) => void
   onOpen?: (id: string) => void
-}
-
-function styleFor(base: Base) {
-  return base === 'satellite' ? SATELLITE : PLAN[readTheme() === 'light' ? 'light' : 'dark']
 }
 
 /** The commune choropleth, its outlines, the selected commune and (in 3D) the buildings. */
@@ -81,32 +46,6 @@ function addLayers(map: maplibregl.Map, base: Base) {
     paint: { 'line-color': '#ffffff', 'line-width': 1.5 },
   })
   toggleBuildings(map, base === '3d')
-}
-
-/**
- * OpenFreeMap's vector source carries building heights; the satellite style
- * has no vector source, so there 3D is the tilt alone.
- */
-function toggleBuildings(map: maplibregl.Map, on: boolean) {
-  if (!on) {
-    if (map.getLayer('buildings-3d')) map.removeLayer('buildings-3d')
-    return
-  }
-  if (map.getSource('openmaptiles') && !map.getLayer('buildings-3d')) {
-    map.addLayer({
-      id: 'buildings-3d',
-      type: 'fill-extrusion',
-      source: 'openmaptiles',
-      'source-layer': 'building',
-      minzoom: 13,
-      paint: {
-        'fill-extrusion-color': '#9a9a9a',
-        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
-        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.75,
-      },
-    })
-  }
 }
 
 /**
@@ -246,12 +185,7 @@ export default function CommuneMap(props: Props) {
     if (!map || applied.current === base) return
     const was = applied.current
     applied.current = base
-    // Plan and 3D share a basemap: only the buildings and the tilt change.
-    // A real style swap is not diffed, so `style.load` fires and our layers return.
-    if ((was === 'satellite') !== (base === 'satellite'))
-      map.setStyle(styleFor(base), { diff: false })
-    else toggleBuildings(map, base === '3d')
-    map.easeTo({ pitch: base === '3d' ? 60 : 0, duration: 600 })
+    switchBase(map, was, base)
   }, [base])
 
   useEffect(() => {
