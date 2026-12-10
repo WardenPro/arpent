@@ -24,6 +24,20 @@ class MarketPosition(BaseModel):
     market: Optional[dict[str, Any]] = None
 
 
+class Proximity(BaseModel):
+    """Straight-line distances (metres) from the ad's point — blurred by
+    leboncoin by a few hundred metres — to the nearest train station and
+    school of each level; None beyond 25 km."""
+
+    station_m: Optional[int] = None
+    station_name: Optional[str] = None
+    ecole_m: Optional[int] = Field(None, description="Maternelle ou élémentaire, la plus proche")
+    maternelle_m: Optional[int] = None
+    elementaire_m: Optional[int] = None
+    college_m: Optional[int] = None
+    lycee_m: Optional[int] = None
+
+
 class ListingCard(BaseModel):
     id: str
     site: str
@@ -56,6 +70,7 @@ class ListingCard(BaseModel):
     excerpt: str
     is_new: bool
     market: Optional[MarketPosition] = None
+    proximity: Optional[Proximity] = None
 
 
 class SearchPage(BaseModel):
@@ -268,6 +283,25 @@ class MapListings(BaseModel):
     total: int
     truncated: bool
     too_wide: bool
+
+
+class MapPoi(BaseModel):
+    """A train station or a school of the proximity reference."""
+    kind: Literal["station", "school"]
+    name: str
+    lat: float
+    lng: float
+    levels: list[Literal["maternelle", "elementaire", "college", "lycee"]] = []
+    public: Optional[bool] = None
+
+
+class MapPois(BaseModel):
+    """The stations and schools of the box (`too_wide`: none past a town's
+    width). `available` is false when the DVF file predates build_pois.py."""
+    places: list[MapPoi]
+    too_wide: bool
+    truncated: bool
+    available: bool
 
 
 class Place(BaseModel):

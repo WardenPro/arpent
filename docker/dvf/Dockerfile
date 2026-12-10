@@ -7,6 +7,8 @@ WORKDIR /app
 COPY build_dvf.py /app/build_dvf.py
 # Cadastral sections: medians per section + Etalab outlines (~10 MB per department).
 COPY build_sections.py /app/build_sections.py
+# Stations (SNCF) and schools (Annuaire de l'éducation), ~4 MB of downloads.
+COPY build_pois.py /app/build_pois.py
 
 # /data is the DB volume; /tmp/dvf and /tmp/cadastre are scratch for downloads.
 VOLUME ["/data"]

@@ -75,7 +75,15 @@ CREATE TABLE IF NOT EXISTS listings (
 
     -- Photo URLs, a JSON array (v5). The web explorer's cards are a photo
     -- mosaic; `Listing.images` was parsed on every scrape and then dropped.
-    images TEXT
+    images TEXT,
+
+    -- Straight-line distances (metres) to the nearest train station and
+    -- schools, from the DVF file's reference (v7, see proximity.py). NULL
+    -- until computed, and beyond proximity.MAX_M.
+    station_m INTEGER, station_name TEXT,
+    ecole_m INTEGER, maternelle_m INTEGER, elementaire_m INTEGER,
+    college_m INTEGER, lycee_m INTEGER,
+    proximity_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_car
@@ -217,7 +225,8 @@ WHERE prev_price IS NOT NULL AND price <> prev_price;
 # can tell which shape it is looking at without inspecting every table.
 # v4: price_history.last_observed_at + unix-seconds timestamps + price_cuts view.
 # v6: area_sweeps + search_leases (freshness of an area, one live search per area).
-SCHEMA_VERSION = 6
+# v7: distances to the nearest station and schools (proximity.py).
+SCHEMA_VERSION = 7
 
 
 def _ensure_dir(path: Path) -> None:
@@ -275,6 +284,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "images" not in cols:
         conn.execute("ALTER TABLE listings ADD COLUMN images TEXT")
         cols.add("images")
+
+    # v7: distances to the nearest station and schools. NULL until the next
+    # write of the ad, or `python -m arpent.proximity` for the whole cache.
+    from .proximity import COLUMN_TYPES
+
+    for col, sql_type in COLUMN_TYPES.items():
+        if col not in cols:
+            # Both from proximity's own constants, never caller input.
+            conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {sql_type}")
+            cols.add(col)
 
     # v3 replaced the write-only `raw_json` blob with `description`. Recover
     # the descriptions already captured inside those blobs before dropping
@@ -500,6 +519,21 @@ def _fill_insee(rows: list[dict]) -> None:
         _log.warning("insee: resolution skipped (%s: %s)", type(e).__name__, e)
 
 
+def _fill_proximity(rows: list[dict]) -> None:
+    """The distances of each row to the nearest station and schools.
+
+    Same contract as `_fill_insee`: never fails a write. Without the reference
+    (no DVF file, or one built before build_pois.py), the columns stay NULL —
+    and on an update, whatever an earlier pass stored stays (COALESCE).
+    """
+    try:
+        from .proximity import fill
+
+        fill(rows)
+    except Exception as e:  # noqa: BLE001 — a missing distance must not lose the ads
+        _log.warning("proximity: distances skipped (%s: %s)", type(e).__name__, e)
+
+
 def upsert_listings(
     items: Iterable[tuple[Listing, dict]],
     *,
@@ -523,6 +557,7 @@ def upsert_listings(
     if not rows:
         return {"inserted": 0, "updated": 0, "price_changed": 0}
     _fill_insee([row for _, row in rows])
+    _fill_proximity([row for _, row in rows])
     now = int(time.time())
     with _connect(path) as conn:
         for _, row in rows:

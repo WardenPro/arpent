@@ -6,6 +6,10 @@ costs BrightData credit on every page; this reads what the indexer and past
 searches already stored, so a user can filter and paginate as much as they
 like without spending anything.
 
+Distances to the nearest train station and school are stored with each ad
+(`arpent.proximity`): the « near a station / a school » filters and sorts read
+those columns, and each card carries them in `proximity`.
+
 Two kinds of sort:
 
 * **SQL sorts** (recent, price, €/m², surface) paginate in the database and
@@ -29,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from .. import market
 from ..duck import query
+from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
 from . import keywords
 
@@ -47,8 +52,13 @@ NEAR_PATTERN = rf"^{_LAT},{_LNG}$"
 Kind = Literal["for_sale", "for_rent", "car"]
 Sort = Literal[
     "recent", "relevance", "discount", "price_asc", "price_desc",
-    "ppsqm_asc", "ppsqm_desc", "surface_desc",
+    "ppsqm_asc", "ppsqm_desc", "surface_desc", "station_asc", "school_asc",
 ]
+SchoolLevel = Literal["maternelle", "elementaire", "college", "lycee"]
+# Below this the blur of the ad's position (a few hundred metres) is the answer.
+MIN_DISTANCE_M = 50
+PROXIMITY_COLUMNS = ("station_m", "station_name", "ecole_m",
+                     *(f"{lv}_m" for lv in SCHOOL_LEVELS))
 _RANKED: frozenset[str] = frozenset({"relevance", "discount"})
 
 
@@ -84,6 +94,15 @@ class CacheFilters(BaseModel):
     near: Optional[str] = Field(None, pattern=NEAR_PATTERN, description="Centre du cercle, « lat,lng »")
     radius_km: float = Field(10.0, gt=0, le=100)
     seen_days: Optional[float] = Field(None, gt=0, le=3650)
+    station_max_m: Optional[int] = Field(
+        None, ge=MIN_DISTANCE_M, le=MAX_M,
+        description="Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau)")
+    school_max_m: Optional[int] = Field(
+        None, ge=MIN_DISTANCE_M, le=MAX_M,
+        description="École la plus proche à moins de N mètres (du niveau `school_level`)")
+    school_level: Optional[SchoolLevel] = Field(
+        None, description="Niveau de l'école des filtres et du tri ; sans lui, une "
+                          "maternelle ou une élémentaire")
 
     def near_point(self) -> Optional[tuple[float, float]]:
         if not self.near:
@@ -97,6 +116,10 @@ class CacheFilters(BaseModel):
                 "year_min", "year_max", "mileage_max", "seen_days", "brand", "model",
                 "fuel", "gearbox", "city", "property_type", "seller_kind", "zipcode")
         return {k: getattr(self, k) for k in keys if getattr(self, k) is not None}
+
+    def school_column(self) -> str:
+        """The stored distance the school filter and sort read — a whitelist."""
+        return f"{self.school_level}_m" if self.school_level in SCHOOL_LEVELS else "ecole_m"
 
 
 class CacheQuery(CacheFilters):
@@ -131,6 +154,16 @@ def where_clause(cq: CacheFilters) -> tuple[str, list]:
         nsql, nparams = _near_sql(point[0], point[1], cq.radius_km)
         where += nsql
         params += nparams
+    for column, limit in (("station_m", cq.station_max_m),
+                          (cq.school_column(), cq.school_max_m)):
+        if limit is None:
+            continue
+        if not _has_proximity_columns():
+            # A cache not migrated yet knows no distance: no ad is known to be near.
+            where += " AND FALSE"
+            continue
+        where += f" AND {column} <= ?"
+        params.append(limit)
     return where, params
 
 
@@ -159,9 +192,49 @@ def _has_images_column() -> bool:
     return bool(rows)
 
 
+# listings.db path → (when last looked, found). A missing column is looked for
+# again after `_RECHECK_S`: the MCP server or the indexer migrates the file
+# while the site runs, and the site should not need a restart to see it. Once
+# found, it stays.
+_proximity_checked: dict[str, tuple[float, bool]] = {}
+_RECHECK_S = 60.0
+
+
+def _has_proximity_columns() -> bool:
+    """Whether listings.db is at schema v7 yet (see `_has_images_column`)."""
+    from .. import duck
+
+    key = str(duck.LISTINGS_DB)
+    at, found = _proximity_checked.get(key, (0.0, False))
+    if found or (at and time.monotonic() - at < _RECHECK_S):
+        return found
+    rows = query(
+        "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
+        "AND table_name = 'listings' AND column_name = 'proximity_at'"
+    )
+    _proximity_checked[key] = (time.monotonic(), bool(rows))
+    return bool(rows)
+
+
+def _proximity_select() -> str:
+    if _has_proximity_columns():
+        return ", ".join(PROXIMITY_COLUMNS)
+    return ", ".join(f"NULL AS {c}" for c in PROXIMITY_COLUMNS)
+
+
 def _columns() -> str:
     images = "images" if _has_images_column() else "NULL AS images"
-    return f"{data._LISTING_COLUMNS}, {images}"
+    return f"{data._LISTING_COLUMNS}, {images}, {_proximity_select()}"
+
+
+def _order(cq: CacheQuery) -> str:
+    """The ORDER BY of a SQL sort, from fixed fragments only."""
+    if cq.sort in ("station_asc", "school_asc"):
+        if not _has_proximity_columns():
+            return data.SORTS["recent"]
+        column = "station_m" if cq.sort == "station_asc" else cq.school_column()
+        return f"{column} ASC NULLS LAST"
+    return data.SORTS.get(cq.sort, data.SORTS["recent"])
 
 
 # B608 below: `where` is assembled only from fixed fragments (`where_clause`,
@@ -202,8 +275,7 @@ def search(cq: CacheQuery) -> dict:
         rows = _rank(rows, scores, cq)[offset: offset + cq.page_size]
         ranked_within = RANK_POOL if summary["total"] > RANK_POOL else None
     else:
-        rows = _rows(where, params, data.SORTS.get(cq.sort, data.SORTS["recent"]),
-                     cq.page_size, offset)
+        rows = _rows(where, params, _order(cq), cq.page_size, offset)
         scores = ranking.score_rows(rows)
         ranked_within = None
     return {
@@ -248,7 +320,19 @@ def card(row: dict, scored: Optional[dict]) -> dict:
     out["price_per_sqm"] = _round(price / surface) if price and surface else None
     out["is_new"] = bool(first_seen) and time.time() - first_seen < NEW_DAYS * 86400
     out["market"] = _market(scored)
+    out["proximity"] = proximity(row)
     return out
+
+
+def proximity(row: dict) -> Optional[dict]:
+    """The stored distances, or None when none was computed or none is in reach."""
+    found = {c: row.get(c) for c in PROXIMITY_COLUMNS}
+    if all(v is None for k, v in found.items() if k != "station_name"):
+        return None
+    for k, v in found.items():
+        if v is not None and k != "station_name":
+            found[k] = int(v)
+    return found
 
 
 def _market(scored: Optional[dict]) -> Optional[dict]:
@@ -293,13 +377,16 @@ def detail(listing_id: str) -> Optional[dict]:
         return None
     row = d.pop("listing")
     images = "images" if _has_images_column() else "NULL AS images"
-    # B608: `images` is one of the two fixed fragments above.
+    # B608: `images` and the distances are fixed fragments (see above).
     found = query(
-        f"SELECT {images}, department, region, removed_at FROM lbc.listings WHERE id = ?",  # nosec B608
+        f"SELECT {images}, {_proximity_select()}, department, region, removed_at "  # nosec B608
+        "FROM lbc.listings WHERE id = ?",
         (listing_id,),
     )
     extra = found[0] if found else {}
     row["images"] = extra.get("images")
+    for c in PROXIMITY_COLUMNS:
+        row[c] = extra.get(c)
     full = card(row, d.pop("scoring", None))
     full["description"] = row.get("description")
     # What only the detail page shows: where the ad sits administratively, the

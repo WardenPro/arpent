@@ -12,6 +12,10 @@ still narrow the search and appear as a chip the user can remove.
 
 City detection checks candidate phrases against the communes of the DVF grid,
 so « la » in « La Ciotat » is kept while « à la plage » is not read as a town.
+
+Distances to a station or a school (« à moins de 10 min à pied d'une gare »,
+« près d'un collège ») are read first of all: their numbers would otherwise be
+taken for a price — « moins de 500 m » for 500 M€, « 10 min » for 10 €.
 """
 from __future__ import annotations
 
@@ -94,6 +98,49 @@ _DPE = re.compile(r"\bdpe\s*(?:max\s*)?([a-g])\b")
 
 CommuneLookup = Callable[[str], Optional[str]]
 
+# ------------------------------------------------------------- proximity
+
+# Metres per minute: walking unless said otherwise.
+SPEEDS = {"pied": 80, "marche": 80, "velo": 250, "voiture": 500}
+WALK_M_PER_MIN = SPEEDS["pied"]
+# « proche de la gare », with no figure.
+NEAR_DEFAULT_M = 1000
+# « à deux pas de l'école ».
+NEAR_TIGHT_M = 500
+# cache_search.CacheFilters' bounds.
+DISTANCE_MIN_M, DISTANCE_MAX_M = 50, 25_000
+
+# What can be near, most specific first: « école maternelle » before « école ».
+# A word, never a piece of one: « garage » is no station, and a bare « école »
+# with no distance or « près » before it (« rue de l'École ») is no filter.
+_TARGETS: list[tuple[str, str, Optional[str]]] = [
+    (r"gares?(?:\s+sncf)?|stations?\s+sncf", "station_max_m", None),
+    (r"(?:ecoles?\s+)?maternelles?", "school_max_m", "maternelle"),
+    (r"(?:ecoles?\s+)?(?:primaires?|elementaires?)", "school_max_m", "elementaire"),
+    (r"colleges?", "school_max_m", "college"),
+    (r"lycees?", "school_max_m", "lycee"),
+    (r"ecoles?|groupes?\s+scolaires?", "school_max_m", None),
+]
+_TARGET = "|".join(f"(?P<t{i}>{pat})" for i, (pat, _f, _l) in enumerate(_TARGETS))
+# « de la », « d'un », « des », « du », or nothing (« proche gare »).
+_LINK = r"(?:\s+(?:de|du|des|d))?(?:\s+(?:la|le|les|l|un|une|ma|mon))?\s+"
+_MODE = r"(?:\s+(?:a|en|de)\s+(?P<{name}>pied|marche|velo|voiture))?"
+_HOW_FAR = (r"(?:\ba\s+)?(?:(?:moins\s+de|max(?:imum)?|maxi)\s+)?"
+            r"(?P<num>\d+(?:[.,]\d+)?)\s*"
+            r"(?P<unit>kms?|kilometres?|m|metres?|mn|mins?|minutes?)\b" + _MODE.format(name="mode"))
+# « à 10 min à pied d'une gare », « moins de 500 m de l'école ».
+_DISTANCE_TO = re.compile(rf"{_HOW_FAR}{_LINK}\b(?:{_TARGET})\b" + _MODE.format(name="mode2"))
+# « gare à 10 min », « une école à moins de 300 m ».
+_TARGET_AT = re.compile(rf"\b(?:{_TARGET})\b\s+{_HOW_FAR}")
+# « proche gare », « près de la gare », « à deux pas d'une école ».
+_NEAR = re.compile(r"\b(?P<near>proche|pres|a\s+cote|a\s+proximite|non\s+loin|pas\s+loin"
+                   rf"|a\s+deux\s+pas){_LINK}\b(?:{_TARGET})\b")
+# « … de la gare et des écoles »: one more target, at the same distance.
+_AND = re.compile(rf"\s*(?:,|\bet\b|\bou\b)(?:{_LINK}|\s*)\b(?:{_TARGET})\b")
+
+LEVEL_LABELS = {None: "École", "maternelle": "École maternelle",
+                "elementaire": "École élémentaire", "college": "Collège", "lycee": "Lycée"}
+
 
 def _amount(digits: str, unit: Optional[str]) -> Optional[float]:
     """« 300 000 » / « 300.000 » → 300000 ; with a unit the separator is a
@@ -156,6 +203,66 @@ def _surface(text: str, filters: dict, chips: list) -> str:
         field = "surface_max" if is_max else "surface_min"
         filters[field] = float(m.group(2))
         chips.append({"field": field, "label": f"{'≤' if is_max else '≥'} {m.group(2)} m²"})
+    return text
+
+
+def _metres(m: re.Match[str]) -> Optional[int]:
+    """A distance phrase's metres, within the search's bounds."""
+    raw = float(m.group("num").replace(",", "."))
+    unit = m.group("unit")
+    if unit.startswith("k"):
+        metres = raw * 1000
+    elif unit == "m" or unit.startswith("metre"):
+        metres = raw
+    else:
+        mode = m.groupdict().get("mode") or m.groupdict().get("mode2") or "pied"
+        metres = raw * SPEEDS[mode]
+    if metres <= 0:
+        return None
+    return int(min(max(round(metres), DISTANCE_MIN_M), DISTANCE_MAX_M))
+
+
+def _target(m: re.Match[str]) -> tuple[str, Optional[str]]:
+    i = next(i for i in range(len(_TARGETS)) if m.group(f"t{i}"))
+    return _TARGETS[i][1], _TARGETS[i][2]
+
+
+def distance_label(metres: float) -> str:
+    """« 500 m », « 1 km », « 1,5 km » — the chips' wording, the site's too."""
+    if metres < 1000:
+        return f"{int(metres)} m"
+    return f"{metres / 1000:.1f}".rstrip("0").rstrip(".").replace(".", ",") + " km"
+
+
+def proximity_chip(field: str, metres: float, level: Optional[str] = None) -> dict[str, str]:
+    what = "Gare" if field == "station_max_m" else LEVEL_LABELS.get(level, "École")
+    return {"field": field, "label": f"{what} ≤ {distance_label(metres)}"}
+
+
+def _proximity(text: str, filters: dict, chips: list) -> str:
+    """Take out every « near a station / a school » phrase, set its filter."""
+    def apply(field: str, level: Optional[str], metres: Optional[int]) -> None:
+        if metres is None or field in filters:
+            return  # the first phrase wins: one distance per kind of place
+        filters[field] = metres
+        if field == "school_max_m" and level:
+            filters["school_level"] = level
+        chips.append(proximity_chip(field, metres, level))
+
+    for _ in range(4):
+        m = _DISTANCE_TO.search(text) or _TARGET_AT.search(text)
+        metres = _metres(m) if m else None
+        if m is None:
+            m = _NEAR.search(text)
+            if m is None:
+                break
+            metres = NEAR_TIGHT_M if "deux" in m.group("near") else NEAR_DEFAULT_M
+        apply(*_target(m), metres)
+        end = m.end()
+        while more := _AND.match(text, end):
+            apply(*_target(more), metres)
+            end = more.end()
+        text = text[: m.start()] + " " + text[end:]
     return text
 
 
@@ -231,6 +338,8 @@ def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
     filters: dict[str, Any] = {}
     chips: list[dict[str, str]] = []
     folded = fold(text)[:300].replace("-", " ").replace("'", " ")
+    near_chips: list[dict[str, str]] = []
+    folded = _proximity(folded, filters, near_chips)
     folded = _numbers(folded, filters, chips)
     folded = _codes(folded, filters, chips)
     features, folded = _features(folded)
@@ -243,6 +352,7 @@ def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
         # « boulogne billancourt » would miss every Boulogne-Billancourt ad.
         filters["city"] = city[1]
         chips.append({"field": "city", "label": city[1]})
+    chips += near_chips
     leftovers = [w for w in words if w not in STOP and len(w) > 2 and not w.isdigit()]
     terms: list[str] = []
     for term in features + leftovers:

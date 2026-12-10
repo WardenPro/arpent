@@ -420,3 +420,89 @@ def test_a_long_sentence_still_yields_a_valid_query():
 def test_a_long_sentence_keeps_its_features_first():
     text = "appartement vue mer " + " ".join(f"mot{i:03d}" for i in range(45))
     assert filters(text)["q"].startswith("vue mer, mot000")
+
+
+# ====================================================================
+# Proximité : une gare, une école, à une distance dite ou « proche ».
+# ====================================================================
+
+TOWNS["annecy"] = "Annecy"
+
+
+@pytest.mark.parametrize("text,expected", [
+    # Minutes à pied : 80 m par minute.
+    ("à moins de 10 min à pied d'une gare", {"station_max_m": 800}),
+    ("à 10 minutes de la gare à pied", {"station_max_m": 800}),
+    ("gare à 10 min", {"station_max_m": 800}),
+    ("à 15 minutes en vélo de la gare", {"station_max_m": 3750}),
+    ("à 5 min en voiture de la gare", {"station_max_m": 2500}),
+    # Mètres, kilomètres.
+    ("à 500 m d'une école", {"school_max_m": 500}),
+    ("à 500 mètres de l'école", {"school_max_m": 500}),
+    ("à 1,5 km du lycée", {"school_max_m": 1500, "school_level": "lycee"}),
+    ("moins de 2 km de la gare SNCF", {"station_max_m": 2000}),
+    # « Proche », « près » : 1 km ; « à deux pas » : 500 m.
+    ("proche gare", {"station_max_m": 1000}),
+    ("près de la gare", {"station_max_m": 1000}),
+    ("à proximité d'un collège", {"school_max_m": 1000, "school_level": "college"}),
+    ("près d'un lycée", {"school_max_m": 1000, "school_level": "lycee"}),
+    ("près d'une école maternelle", {"school_max_m": 1000, "school_level": "maternelle"}),
+    ("proche école primaire", {"school_max_m": 1000, "school_level": "elementaire"}),
+    ("pas loin d'une école élémentaire", {"school_max_m": 1000, "school_level": "elementaire"}),
+    ("près du groupe scolaire", {"school_max_m": 1000}),
+    ("à deux pas de l'école", {"school_max_m": 500}),
+    # Deux lieux, une distance.
+    ("proche des écoles et de la gare", {"school_max_m": 1000, "station_max_m": 1000}),
+    ("près de la gare, d'un collège",
+     {"station_max_m": 1000, "school_max_m": 1000, "school_level": "college"}),
+    # Bornes de la recherche.
+    ("à 100 km de la gare", {"station_max_m": 25000}),
+    ("à 10 m de la gare", {"station_max_m": 50}),
+])
+def test_distances_to_a_station_or_a_school(text, expected):
+    assert filters(text) == expected
+
+
+def test_a_house_near_the_station_keeps_its_town():
+    assert filters("maison près de la gare à Annecy") == {
+        "property_type": "house", "city": "Annecy", "station_max_m": 1000}
+    assert labels("maison près de la gare à Annecy") == ["Maison", "Annecy", "Gare ≤ 1 km"]
+
+
+def test_a_distance_is_never_a_price():
+    """« moins de 500 m » was a 500 M€ ceiling, « 10 min » a 10 € price."""
+    f = filters("T3 à moins de 500 m de la gare moins de 300k Nancy")
+    assert f == {"property_type": "apartment", "rooms_min": 3, "station_max_m": 500,
+                 "price_max": 300_000, "city": "Nancy"}
+    assert "price_max" not in filters("maison à 10 min à pied d'une école")
+
+
+def test_the_chips_say_the_place_and_the_distance():
+    assert labels("à 10 min à pied d'un collège") == ["Collège ≤ 800 m"]
+    assert labels("à 15 minutes en vélo de la gare") == ["Gare ≤ 3,8 km"]
+    assert labels("près d'une école maternelle") == ["École maternelle ≤ 1 km"]
+    assert labels("près d'une école") == ["École ≤ 1 km"]
+
+
+@pytest.mark.parametrize("text,expected", [
+    # A garage is a parking space, never a station.
+    ("maison avec garage à Nancy", {"property_type": "house", "city": "Nancy", "q": "garage"}),
+    ("garage proche gare", {"property_type": "parking", "station_max_m": 1000}),
+    ("garages", {"property_type": "parking"}),
+    # A street named after the school, with no distance and no « près »: a keyword.
+    ("appartement rue de l'École Nancy",
+     {"property_type": "apartment", "city": "Nancy", "q": "rue, ecole"}),
+    ("place de la gare", {"q": "place, gare"}),
+    # A surface stays a surface next to a station.
+    ("moins de 50 m2 proche gare", {"surface_max": 50.0, "station_max_m": 1000}),
+    # « Station » alone is a ski or seaside resort, not a train station.
+    ("appartement station de ski", {"property_type": "apartment", "q": "station, ski"}),
+    # The first distance to the same kind of place wins.
+    ("près de la gare à 300 m de la gare", {"station_max_m": 300}),
+])
+def test_proximity_false_positives(text, expected):
+    assert filters(text) == expected
+
+
+def test_proximity_filters_are_accepted_by_the_api():
+    CacheQuery(**filters("à 1,5 km du lycée près de la gare"))
