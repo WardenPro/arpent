@@ -658,7 +658,7 @@ def indexed_rentals(world):  # noqa: F811 — pytest fixture injection
     """Remplace les locations écrites à la main du monde de test par six
     annonces leboncoin passées par l'indexeur réel (`search_index.rows` puis
     `store.upsert_listings`) : `kind` vient de l'URL, les colonnes typées des
-    attributs, et `insee_code` reste vide, comme dans le vrai cache."""
+    attributs, et `insee_code` du code postal et de la ville (arpent/insee.py)."""
     from arpent import search_index, store
     from arpent.schemas import Listing, Location, Money, SearchResult
 
@@ -686,13 +686,21 @@ def indexed_rentals(world):  # noqa: F811 — pytest fixture injection
         "SELECT DISTINCT kind, property_type, insee_code FROM listings WHERE id LIKE 'loc-%'",
     ).fetchall()
     conn.close()
-    assert written == [("for_rent", "apartment", None)]
+    assert written == [("for_rent", "apartment", "54395")]
     return world
 
 
+@pytest.fixture
+def legacy_rentals(indexed_rentals):
+    """Les mêmes locations, indexées avant que l'indexeur ne déduise l'INSEE."""
+    conn = sqlite3.connect(indexed_rentals / "listings.db")
+    conn.execute("UPDATE listings SET insee_code = NULL WHERE id LIKE 'loc-%'")
+    conn.commit()
+    conn.close()
+    return indexed_rentals
+
+
 def test_the_commune_yield_finds_indexed_rentals_by_insee(indexed_rentals):
-    """Le dossier demande le rendement par code INSEE ; l'indexeur n'en écrit
-    pas. Le repli sur la ville et le département retrouve les six locations."""
     from arpent import yields
 
     y = yields.commune_yield(insee="54395")
@@ -701,12 +709,23 @@ def test_the_commune_yield_finds_indexed_rentals_by_insee(indexed_rentals):
     assert 6.0 < y["gross_yield_pct"] < 8.0
 
 
-def test_the_insee_fallback_stays_inside_the_department(indexed_rentals):
+def test_the_commune_yield_finds_rentals_indexed_without_insee(legacy_rentals):
+    """Des locations d'avant le rattrapage, sans code INSEE : le repli sur la
+    ville et le département les retrouve quand même."""
+    from arpent import yields
+
+    y = yields.commune_yield(insee="54395")
+    assert y["rents"]["n"] == 6
+    assert y["commune"] == "Nancy"
+    assert 6.0 < y["gross_yield_pct"] < 8.0
+
+
+def test_the_insee_fallback_stays_inside_the_department(legacy_rentals):
     """Une location de « Nancy » classée dans un autre département n'est pas
     une location de Nancy (54) : le repli exige le département du code."""
     from arpent import yields
 
-    conn = sqlite3.connect(indexed_rentals / "listings.db")
+    conn = sqlite3.connect(legacy_rentals / "listings.db")
     conn.execute("UPDATE listings SET department = '13' WHERE id LIKE 'loc-%'")
     conn.commit()
     conn.close()
@@ -747,3 +766,78 @@ def test_the_map_yield_mesh_and_cell_panel_see_indexed_rentals(indexed_rentals):
         assert 6.0 < feat["properties"]["yield_pct"] < 8.0
         rent = client.get(f"/api/cell/8/{feat['id']}").json()["rent"]
         assert rent["n"] == 6 and rent["yield_pct"] is not None
+
+
+# ------------------------------------------------------------- code INSEE : de l'indexeur aux lecteurs
+
+def _nancy_rent_bubble() -> int:
+    from arpent.tools import map_communes
+
+    from .test_map_communes import BOX
+
+    found = map_communes.communes(BOX, "for_rent")["communes"]
+    return next((c["ads"] for c in found if c["code_commune"] == "54395"), 0)
+
+
+def test_an_indexed_ad_gets_its_commune_bubble(indexed_rentals):
+    """map_communes compte les annonces par `insee_code` : celles que l'indexeur
+    vient d'écrire y apparaissent, sans rien changer à map_communes."""
+    assert _nancy_rent_bubble() == 6
+
+
+def test_the_backfill_brings_back_the_bubbles_of_older_ads(legacy_rentals):
+    from arpent import duck, insee
+
+    assert _nancy_rent_bubble() == 0       # sans code, la bulle ignore les annonces
+    duck.close()                           # le rattrapage écrit dans listings.db
+    report = insee.backfill(legacy_rentals / "listings.db")
+    assert report["filled"] >= 6
+    assert _nancy_rent_bubble() == 6
+    assert insee.backfill(legacy_rentals / "listings.db")["filled"] == 0
+
+
+@pytest.mark.asyncio
+async def test_environs_reads_the_commune_tables_of_an_indexed_ad(indexed_rentals, monkeypatch):
+    from arpent import dossier, geo
+    from arpent.cache import TTLCache
+    from arpent.tools import environs
+
+    sent = {}
+
+    async def georisques(kind, **kw):
+        sent[kind] = kw
+        return {"data": []}
+
+    async def no_pois(categories, lat, lng, **kw):
+        return {}
+
+    monkeypatch.setattr(environs, "_cache", TTLCache(ttl_seconds=60, persist=False))
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    monkeypatch.setattr(geo, "pois_many", no_pois)
+    row = environs.locate("loc-0")
+    assert row["insee_code"] == "54395"
+    out = await environs.build(row)
+    assert out["location"]["insee_code"] == "54395"
+    commune_tables = set(dossier.RISK_KINDS) - dossier.RISK_BY_POINT
+    assert all(sent[k]["code_insee"] == "54395" for k in commune_tables)
+    assert all(s["ok"] for s in out["sources"] if s["name"] in commune_tables)
+
+
+def test_the_veille_ranks_an_indexed_ad_on_its_commune(indexed_rentals, monkeypatch):
+    import asyncio
+
+    from arpent import dossier
+    from arpent.worker import watch
+
+    card = watch.listing_cards(["loc-0"])["loc-0"]
+    assert card["insee_code"] == "54395"
+    assert 6.0 < watch.commune_yield(card["insee_code"], card["property_type"]) < 8.0
+    asked = []
+
+    async def risks(insee, lat, lng, radius_m):
+        asked.append(insee)
+        return {}
+
+    monkeypatch.setattr(dossier, "risks", risks)
+    asyncio.run(watch.risks_near(card))
+    assert asked == ["54395"]
