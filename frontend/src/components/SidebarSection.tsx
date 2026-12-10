@@ -24,7 +24,7 @@ export function SidebarSection({ title, action, loading = false, rows = 'line', 
           type="button"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          className="flex items-center gap-1 hover:text-fg"
+          className="-my-1.5 flex items-center gap-1 py-1.5 hover:text-fg"
         >
           {title}
           <ChevronDown size={12} className={open ? '' : '-rotate-90'} />

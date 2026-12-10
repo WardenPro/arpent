@@ -11,7 +11,7 @@ import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 type Key = keyof BrightDataIn
 const INPUT =
   'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm disabled:opacity-60'
-const SMALL = 'rounded-md border border-line px-2 py-0.5 text-xs hover:bg-panel-hover'
+const SMALL = 'rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover'
 
 const LABELS: Record<Key, string> = {
   token: 'Jeton API',

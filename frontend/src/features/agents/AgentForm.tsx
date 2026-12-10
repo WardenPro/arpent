@@ -70,15 +70,19 @@ export function AgentForm(props: {
           Tous les outils gratuits
         </label>
         {!draft.allTools && (
-          <div className="grid max-h-40 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto rounded-md border border-line p-2">
+          <div className="grid max-h-40 grid-cols-1 gap-x-3 sm:grid-cols-2 gap-y-1 overflow-y-auto rounded-md border border-line p-2">
             {tools.map((t) => (
-              <label key={t.name} title={t.description} className="flex items-center gap-2 text-xs">
+              <label
+                key={t.name}
+                title={t.description}
+                className="flex min-w-0 items-center gap-2 py-1 text-xs sm:py-0"
+              >
                 <input
                   type="checkbox"
                   checked={draft.tools?.includes(t.name) ?? false}
                   onChange={() => toggle(t.name)}
                 />
-                {t.name}
+                <span className="min-w-0 truncate">{t.name}</span>
               </label>
             ))}
           </div>

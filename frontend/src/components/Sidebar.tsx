@@ -141,7 +141,7 @@ function RecentChats() {
       title="Chats récents"
       loading={chatsQuery.isPending}
       action={
-        <Link to="/chat" aria-label="Nouveau chat" className="hover:text-fg">
+        <Link to="/chat" aria-label="Nouveau chat" className="-m-2 p-2 hover:text-fg">
           <SquarePen size={13} />
         </Link>
       }
@@ -226,7 +226,11 @@ function PersonalBlocks() {
         rows="thumb"
         action={
           recent.length > 0 ? (
-            <button type="button" onClick={() => clear.mutate()} className="text-xs hover:text-fg">
+            <button
+              type="button"
+              onClick={() => clear.mutate()}
+              className="-my-1.5 py-1.5 text-xs hover:text-fg"
+            >
               Effacer
             </button>
           ) : null

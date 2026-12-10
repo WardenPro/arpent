@@ -18,7 +18,9 @@ function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
   const kind = KIND[n.kind]
   const Icon = kind.icon
   return (
-    <li className={`flex items-start gap-3 px-4 py-3 ${n.read ? '' : 'bg-panel-hover/60'}`}>
+    <li
+      className={`relative flex items-start gap-3 px-4 py-3 ${n.read ? '' : 'bg-panel-hover/60'}`}
+    >
       <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-accent-fg" />
       <div className="min-w-0 flex-1">
         <p className="text-xs text-muted">
@@ -28,7 +30,8 @@ function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {
         <Link
           to={`/annonces/${encodeURIComponent(n.listing_id)}`}
           onClick={onOpen}
-          className={`block truncate text-sm hover:underline ${n.read ? '' : 'font-semibold'}`}
+          // Stretched over the row: the whole notification is the target, not its one line.
+          className={`block truncate text-sm after:absolute after:inset-0 hover:underline ${n.read ? '' : 'font-semibold'}`}
         >
           {n.title || 'Annonce'}
         </Link>
@@ -52,7 +55,8 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
       <Link
         to={`/annonces${search.query ? `?${search.query}` : ''}`}
-        className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
+        // Its own line on a phone: sharing one with the switches, it shrank to a letter.
+        className="-my-1 min-w-0 basis-full truncate py-1 text-sm font-medium hover:underline sm:flex-1"
       >
         {search.name}
       </Link>
@@ -105,7 +109,7 @@ export function NotificationsPage() {
   const items = (notes.data?.items ?? []).filter((n) => !unreadOnly || !n.read)
   const unread = notes.data?.unread ?? 0
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
+    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>

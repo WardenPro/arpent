@@ -92,14 +92,38 @@ test('no page scrolls sideways, even with long titles', async ({ page }) => {
         })
       : route.continue(),
   )
-  for (const path of ['/', '/annonces', '/agents', '/documents', '/notifications', '/tarifs']) {
-    await page.goto(path)
-    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
-    const { scrollWidth, clientWidth } = await page
-      .getByRole('main')
-      .evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
-    expect(scrollWidth, `${path} scrolls sideways`).toBeLessThanOrEqual(clientWidth)
+  const pages = [
+    '/',
+    '/annonces',
+    '/annonces/demo011',
+    '/agents',
+    '/documents',
+    '/notifications',
+    '/tarifs',
+    '/compte',
+    '/admin',
+  ]
+  // The phone the project emulates, then an iPhone SE, the narrowest still sold.
+  const phone = page.viewportSize()!
+  for (const width of [phone.width, 320]) {
+    await page.setViewportSize({ width, height: phone.height })
+    for (const path of pages) {
+      await page.goto(path)
+      await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
+      // What loads after the heading (the admin's accounts, a listing's
+      // sales nearby) is what widens a page.
+      await page.waitForLoadState('networkidle')
+      // The column, and the page itself: a positioned element can escape the
+      // column and widen the whole document.
+      const widths = await page
+        .getByRole('main')
+        .evaluate((main) =>
+          [main, document.documentElement].map((el) => el.scrollWidth - el.clientWidth),
+        )
+      expect(widths, `${path} scrolls sideways at ${width}px`).toEqual([0, 0])
+    }
   }
+  await page.setViewportSize(phone)
   // The long title is cut with « … » inside its card, not laid out in full.
   await page.goto('/')
   const row = page.getByRole('link', { name: new RegExp(`${title} 1`) })

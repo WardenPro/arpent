@@ -117,7 +117,7 @@ function BackLink() {
   return (
     <Link
       to="/annonces"
-      className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
+      className="-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg"
     >
       <ArrowLeft size={15} /> Annonces
     </Link>

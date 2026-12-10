@@ -133,8 +133,10 @@ export function AgentsPage() {
   const provided = agents.data?.filter((a) => a.system) ?? []
   const mine = agents.data?.filter((a) => !a.system) ?? []
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8">
-      <div className="flex items-center justify-between gap-4">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      {/* A phone stacks the text over the button: side by side, the text
+          shrank to a column of two words a line. */}
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
           <p className="mt-1 text-sm text-muted">
