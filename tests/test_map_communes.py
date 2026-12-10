@@ -13,7 +13,7 @@ from arpent.tools import map_communes
 from arpent.web import data
 
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
-from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
+from .test_web import LAT, LNG, _rentals, world  # noqa: F401 — fixture re-export
 
 BOX = (LNG - 0.2, LAT - 0.2, LNG + 0.2, LAT + 0.2)
 
@@ -42,7 +42,11 @@ def test_tap_compare_with_the_legacy_grid(explorer):  # noqa: F811
 
 
 def test_rent_bubbles_and_wide_boxes(explorer):  # noqa: F811
-    assert all(c["ads"] == 0 for c in map_communes.communes(BOX, "for_rent")["communes"])
+    # Les locations du monde de test sont écrites en `for_rent`, comme par
+    # l'indexeur (elles l'étaient en « rental », que rien ne lisait) : toutes à Nancy.
+    rents = map_communes.communes(BOX, "for_rent")["communes"]
+    assert next(c for c in rents if c["code_commune"] == "54395")["ads"] == len(_rentals())
+    assert all(c["ads"] == 0 for c in rents if c["code_commune"] != "54395")
     wide = map_communes.communes((0, 40, 8, 50))
     assert wide["too_wide"] and wide["features"] == []
 
