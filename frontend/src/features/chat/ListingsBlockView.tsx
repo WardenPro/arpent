@@ -40,9 +40,12 @@ const WHEEL_PAUSE_MS = 450
 export function ListingsBlockView({
   block,
   onOpenRight,
+  opened = false,
 }: {
   block: ListingsBlock
-  onOpenRight: (block: ListingsBlock) => void
+  onOpenRight: (block: ListingsBlock | null) => void
+  /** Shown on the right right now: the button says so, and closes it. */
+  opened?: boolean
 }) {
   const query = useListingCards(block.listing_ids)
   const cards = query.data ?? []
@@ -188,10 +191,13 @@ export function ListingsBlockView({
         </Link>
         <button
           type="button"
-          onClick={() => onOpenRight(block)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
+          onClick={() => onOpenRight(opened ? null : block)}
+          aria-pressed={opened}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-panel-hover ${
+            opened ? 'border-accent/60 text-accent-fg' : 'border-line'
+          }`}
         >
-          <PanelRight size={14} aria-hidden /> Comparer
+          <PanelRight size={14} aria-hidden /> {opened ? 'Ouvert à droite' : 'Comparer'}
         </button>
       </div>
     </section>

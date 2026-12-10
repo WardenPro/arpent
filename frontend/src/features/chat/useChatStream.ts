@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { streamMessage, type ListingsBlock, type StreamEvent } from '../../api/chats'
+import { streamMessage, type StreamEvent, type UiBlock } from '../../api/chats'
 import type { DocumentRef } from '../../api/client'
 
 export interface LiveTool {
@@ -22,7 +22,7 @@ export interface LiveAnswer {
   started: number
   text: string
   tools: LiveTool[]
-  blocks: ListingsBlock[]
+  blocks: UiBlock[]
   error: string | null
 }
 
@@ -65,8 +65,13 @@ export function reduce(live: LiveAnswer, e: StreamEvent): LiveAnswer {
  * failed or cut — the conversation is refetched: the server stored every step
  * as it went, so the refetch is the truth and the live copy is dropped.
  */
-export function useChatStream(chatId: string | undefined) {
+export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBlock) => void) {
   const client = useQueryClient()
+  // The page's latest handler, read when a block arrives mid-stream.
+  const blockHandler = useRef(onBlock)
+  useEffect(() => {
+    blockHandler.current = onBlock
+  })
   const [live, setLive] = useState<LiveAnswer | null>(null)
   const abort = useRef<AbortController | null>(null)
 
@@ -93,6 +98,7 @@ export function useChatStream(chatId: string | undefined) {
           (e) => {
             current = reduce(current, e)
             setLive(current)
+            if (e.event === 'ui_block') blockHandler.current?.(e.data)
           },
           controller.signal,
         )

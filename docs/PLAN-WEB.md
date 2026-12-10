@@ -22,6 +22,42 @@
 | — | Devcontainer pour Coder (Unraid) | ✅ fait (#33) |
 | 15 | Héberger lbc dans l'espace Coder pour des tests (voir « Lot 15 ») | à faire |
 | 16 | Documents en base de connaissances : mémoire de l'assistant, cherchée par grep (voir « Lot 16 ») | ✅ fait |
+| 17 | Vue scindée façon explorateur, rail d'icônes replié, graphiques dans le chat (voir « Lot 17 ») | ✅ fait |
+
+## Lot 17 — Vue scindée, rail d'icônes, graphiques dans le chat
+
+### Ce qui est fait
+- **Vue scindée** : le panneau de droite est l'explorateur lui-même
+  (`Explorer`, sorti d'`ExplorerPage`) avec un état local, pas celui de
+  l'URL : chercher à droite n'emmène pas la conversation ailleurs.
+  - Il s'ouvre sur la sélection : « N annonces choisies par l'assistant »,
+    triables sur place (« Pertinence » = l'ordre de l'assistant).
+    « Voir toutes les annonces » montre toute la recherche dont elles
+    viennent, avec pastilles, filtres, tri et carte.
+  - Annonces en lignes (grande photo et vignettes à gauche, texte à droite)
+    selon la largeur du panneau (`@container`), en cartes s'il est étroit.
+  - Sur écran large, il s'ouvre seul quand l'assistant présente des
+    annonces, et replie la barre latérale (`lib/shell.ts`). Le bouton de la
+    carte dit « Ouvert à droite » et referme. Sur téléphone, il couvre la
+    conversation.
+- **Barre repliée** : un rail d'icônes (Accueil, Nouveau chat, Documents,
+  Annonces, Carte, Agents, Favoris, Recherches, Notifications avec pastille,
+  Tarifs, compte), chaque icône nommée et titrée. Favoris et Recherches
+  déplient la barre, ce sont des listes.
+- **Graphiques** :
+  - `present_price_chart` (outil d'interface) : l'assistant nomme une ville
+    et le site mesure lui-même, sur DVF, le prix médian au m² par trimestre
+    (`tools/price_history.py`). Même population que la carte. Un trimestre
+    de moins de 5 ventes est un trou, pas une estimation. Deux vues : la
+    ville et son département, puis ses arrondissements (Paris, Lyon,
+    Marseille) ou ses communes voisines. L'outil renvoie au modèle les
+    derniers chiffres et l'évolution, qu'il cite tels quels.
+  - `present_chart` : barres ou courbe de chiffres déjà obtenus par les
+    outils, source obligatoire.
+  - `ChartBlockView` : SVG sans bibliothèque. Une couleur par série, dans un
+    ordre fixe validé pour les daltonismes en clair et en sombre
+    (`--series-N`). Légende avec valeur et évolution, réticule à la souris
+    et aux flèches, tableau « Voir les données ».
 
 ## Lot 16 — Documents en base de connaissances
 

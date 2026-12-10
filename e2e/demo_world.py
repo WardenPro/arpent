@@ -69,10 +69,41 @@ def _sales(rng: random.Random) -> list[tuple]:
     return rows
 
 
+# Four years of sales around Bordeaux, no listing there: what the chat's price
+# chart (« L'Analyste de zone », e2e/server.py) draws — Bordeaux sliding from
+# ~4 520 to ~4 025 €/m², its neighbours on their own course.
+HISTORY = [
+    ("Bordeaux", "33063", 44.8378, -0.5792, [4520, 4580, 4690, 4600, 4560, 4540, 4520, 4520,
+                                             4480, 4420, 4350, 4300, 4250, 4180, 4120, 4090,
+                                             4050, 4025]),
+    ("Mérignac", "33281", 44.8386, -0.6436, [3600 + 8 * q for q in range(18)]),
+    ("Pessac", "33318", 44.8067, -0.6311, [3500 - 5 * q for q in range(18)]),
+    ("Talence", "33522", 44.8079, -0.5886, [3900 - 12 * q for q in range(18)]),
+]
+
+
+def _history(start: int) -> list[tuple]:
+    rows: list[tuple] = []
+    for name, insee, lat, lng, medians in HISTORY:
+        for q, median in enumerate(medians):  # T1 2022 → T2 2026
+            year, month = 2022 + q // 4, 3 * (q % 4) + 2
+            for k in range(7):
+                p = median + (k - 3) * 15.0
+                surface = 30.0 + 4 * k
+                rows.append((
+                    f"{year}-{month:02d}-15", year, "Vente", round(p * surface), insee, name,
+                    "COURS DEMO", str(start + len(rows)), "Appartement", surface, None,
+                    lng + (k - 3) * 0.002, lat + (q % 6 - 3) * 0.002, p,
+                ))
+    return rows
+
+
 def build_dvf(path: Path) -> None:
     con = duckdb.connect(str(path))
     con.execute(DVF_DDL)
-    con.executemany(f"INSERT INTO dvf VALUES ({','.join('?' * 14)})", _sales(random.Random(1)))
+    sales = _sales(random.Random(1))
+    con.executemany(f"INSERT INTO dvf VALUES ({','.join('?' * 14)})",
+                    sales + _history(len(sales) + 1))
     con.close()
     spec = importlib.util.spec_from_file_location("build_h3", ROOT / "docker" / "dvf" / "build_h3.py")
     assert spec and spec.loader
