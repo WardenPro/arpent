@@ -16,7 +16,7 @@ export function InstallBanner() {
       <img src="/icon-192.png" alt="" className="size-10 shrink-0 rounded-lg" />
       <div className="min-w-0 flex-1">
         <h2 id="install-title" className="text-sm font-medium">
-          Installer l’application sur votre téléphone ?
+          Installer l’application sur votre téléphone&nbsp;?
         </h2>
         {offer === 'prompt' ? (
           <p className="text-xs text-muted">
