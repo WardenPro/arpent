@@ -120,6 +120,7 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     # Never start on an orphan tool result: providers reject it.
     while msgs and msgs[0].role != "user":
         msgs.pop(0)
+    msgs = well_formed(msgs)
     # The knowledge base heads the conversation, framed as data (lot 16).
     kept = memory.block(memory.load(db, chat.user_id) if remembered is None else remembered)
     if kept and msgs:
@@ -372,6 +373,33 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
 
 STOPPED_TOOL = '{"error": "interrompu : la réponse a été arrêtée"}'
 STOPPED_NOTE = "[Réponse interrompue avant la fin.]"
+
+
+def well_formed(msgs: list[Message]) -> list[Message]:
+    """The stored conversation as a provider accepts it. A turn whose process
+    was killed (an API redeployed or restarted mid-answer) never ran the
+    cleanup of `interrupted`: a tool call left without its result, or a reply
+    left empty, then made every later message of the conversation fail with a
+    400 (« Provider returned error » through OpenRouter). Each call gets a
+    result before the next message, a result without its call is dropped, and
+    an empty reply says it was cut short."""
+    out: list[Message] = []
+    waiting: list[str] = []  # calls of the last assistant message without a result yet
+    for m in msgs:
+        if m.role == "tool":
+            if m.tool_call_id in waiting:
+                waiting.remove(m.tool_call_id)
+                out.append(m)
+            continue
+        out.extend(Message("tool", STOPPED_TOOL, tool_call_id=i) for i in waiting)
+        waiting = []
+        if m.role == "assistant" and m.tool_calls:
+            waiting = [c.id for c in m.tool_calls]
+        elif m.role == "assistant" and not m.content.strip():
+            m = Message("assistant", STOPPED_NOTE)
+        out.append(m)
+    out.extend(Message("tool", STOPPED_TOOL, tool_call_id=i) for i in waiting)
+    return out
 
 
 def interrupted(msgs: list[Message], start: int, draft: str) -> list[Message]:
