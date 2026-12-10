@@ -516,11 +516,10 @@ async def test_one_risk_family_failing_costs_only_that_family(stubs, monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=KeyError, reason=(
-    "bug : dossier.py:80, 97 et 274 — chaque famille de risques et le bloc « risks » "
-    "entier ont le même délai TIMEOUT_S ; une seule famille qui pend fait expirer le "
-    "bloc avant elle, et les cinq familles qui ont répondu sont perdues (idem POI)"))
 async def test_one_risk_family_hanging_times_out_alone(stubs, monkeypatch, fessy_insee):
+    """Le bloc « risks » et chacune de ses familles avaient le même délai : une
+    famille qui pendait faisait expirer le bloc avant elle, et les cinq qui
+    avaient répondu étaient perdues."""
     async def georisques(kind, **kw):
         if kind == "radon":
             await asyncio.sleep(30)
@@ -529,14 +528,60 @@ async def test_one_risk_family_hanging_times_out_alone(stubs, monkeypatch, fessy
     monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
     monkeypatch.setattr(dossier, "od_georisques", georisques)
     out = await dossier.build(place=fessy_insee)
+    assert out["sources"]["risks"] == {"ok": True}
     assert out["risks"]["radon"] == {"error": "timeout after 0s"}
-    assert out["risks"]["rga"] == {"n": 0, "first": None}
+    for kind in set(dossier.RISK_KINDS) - {"radon"}:
+        assert out["risks"][kind] == {"n": 0, "first": None}
+
+
+@pytest.mark.asyncio
+async def test_one_poi_family_hanging_times_out_alone(stubs, monkeypatch):
+    async def pois(kind, lat, lng, radius_m, limit=30):
+        if kind == "train_station":
+            await asyncio.sleep(30)
+        return [_Poi(300.0)]
+
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "geo_pois", pois)
+    out = await dossier.build(place="Fessy")
+    assert out["sources"]["pois"] == {"ok": True}
+    assert out["pois"]["train_station"] == {"error": "timeout after 0s"}
+    for kind in set(dossier.POI_KINDS) - {"train_station"}:
+        assert out["pois"][kind] == {"n": 1, "nearest_m": 300}
+
+
+def test_a_fanout_block_outlives_its_families():
+    """Le délai du bloc doit dépasser strictement celui de ses familles."""
+    assert dossier.FANOUT_TIMEOUT_FACTOR > 1
+    assert {"risks", "pois"} <= dossier.FANOUT_BLOCKS
+
+
+@pytest.mark.asyncio
+async def test_a_block_that_hangs_as_a_whole_still_times_out(stubs, monkeypatch):
+    """Le délai plus long des blocs en éventail reste un délai : un bloc qui
+    pend en entier (et non une famille) finit en erreur, le reste sort."""
+    async def hung(*a, **kw):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "_pois", hung)
+    out = await dossier.build(place="Fessy")
+    assert out["sources"]["pois"] == {"ok": False, "error": "timeout after 0s"}
+    assert out["sources"]["risks"] == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_guard_reads_the_timeout_at_call_time(monkeypatch):
+    async def slow():
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.01)
+    assert await dossier._guard("x", slow()) == ("x", None, "timeout after 0s")
 
 
 @pytest.mark.asyncio
 async def test_a_hanging_risk_family_never_costs_the_other_blocks(stubs, monkeypatch):
-    """Quoi qu'il advienne du bloc « risks » (voir le xfail ci-dessus), les autres
-    blocs du dossier sortent."""
+    """Quoi qu'il advienne du bloc « risks », les autres blocs du dossier sortent."""
     async def georisques(kind, **kw):
         if kind == "radon":
             await asyncio.sleep(30)
@@ -557,6 +602,12 @@ async def test_a_hanging_risk_family_never_costs_the_other_blocks(stubs, monkeyp
     ({"data": "pas une liste"}, 0, None),
     ({}, 0, None),
     (None, 0, None),
+    # /rga ne pagine pas : un objet plat pour le point (réponse réelle, cf.
+    # test_environs). Il donnait n=0 et le bloc argiles restait muet.
+    ({"codeExposition": "3", "exposition": "Exposition forte"}, 1,
+     {"codeExposition": "3", "exposition": "Exposition forte"}),
+    ({"codeExposition": "0", "exposition": "Pas d'exposition"}, 1,
+     {"codeExposition": "0", "exposition": "Pas d'exposition"}),
 ])
 async def test_risk_payload_shapes(stubs, monkeypatch, payload, n, first):
     async def georisques(kind, **kw):

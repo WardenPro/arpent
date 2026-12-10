@@ -141,10 +141,17 @@ group('format — bornes', () => {
     expect(place({})).toBe('')
   })
 
-  // Bug : format.ts:39 — le premier test est sur la vérité (`city && zipcode`),
-  // le repli sur la nullité (`city ?? zipcode`) : une ville vide masque le code postal.
-  it.fails('place: an empty city falls back to the zipcode', () => {
+  // Le repli était sur la nullité (`city ?? zipcode`) : une ville vide
+  // masquait le code postal.
+  it('place: an empty city falls back to the zipcode', () => {
     expect(place({ city: '', zipcode: '54000' })).toBe('54000')
+    expect(place({ city: '  ', zipcode: '54000' })).toBe('54000')
+  })
+
+  it('place: an empty zipcode leaves the city alone', () => {
+    expect(place({ city: 'Nancy', zipcode: '' })).toBe('Nancy')
+    expect(place({ city: ' Nancy ', zipcode: ' 54000 ' })).toBe('Nancy (54000)')
+    expect(place({ city: '', zipcode: '' })).toBe('')
   })
 
   it('counts: zero and one take the singular', () => {

@@ -212,3 +212,28 @@ def test_parse_picks_keeps_only_shortlisted_ids():
                              short)[0].why == "ok"
     assert watch.parse_picks("rien", short) == []
     assert watch.parse_picks('{"picks": "a"}', short) == []
+
+
+@pytest.mark.parametrize("code,flagged", [
+    ("0", False), ("1", False), ("2", True), ("3", True), (None, False), ("?", False),
+])
+def test_clay_counts_as_a_risk_from_a_medium_exposure(monkeypatch, code, flagged):
+    """/rga répond pour tout point de France, « pas d'exposition » compris : depuis
+    que le dossier lit son objet plat (n=1), seule une exposition moyenne ou forte
+    pénalise une annonce de la veille."""
+    async def risks(insee, lat, lng, radius_m):
+        return {"rga": {"n": 1, "first": {"codeExposition": code}},
+                "azi": {"n": 0, "first": None}, "icpe": {"error": "timeout after 12s"}}
+
+    monkeypatch.setattr(watch.dossier, "risks", risks)
+    found = asyncio.run(watch.risks_near({"lat": 48.69, "lng": 6.18, "insee_code": "54395"}))
+    assert found == (["argiles (retrait-gonflement)"] if flagged else [])
+
+
+def test_other_families_count_as_soon_as_they_list_something(monkeypatch):
+    async def risks(insee, lat, lng, radius_m):
+        return {"azi": {"n": 1, "first": {}}, "icpe": {"n": 2, "first": {}}}
+
+    monkeypatch.setattr(watch.dossier, "risks", risks)
+    found = asyncio.run(watch.risks_near({"lat": 48.69, "lng": 6.18}))
+    assert found == ["zone inondable", "site industriel classé proche"]

@@ -199,7 +199,7 @@ const KINDS = {
   for_sale: { label:'Vente', source:'dvf', mesh:MESH_DVF, metric:'median_ppsqm',
               points:POINTS_SALE, point:'score', cols:COLS_IMMO, filters:F_IMMO,
               meshLabel:'Mailles · ventes DVF', unit:'biens' },
-  rental:   { label:'Location', source:'listings', mesh:MESH_RENT, metric:'median_ppsqm',
+  for_rent: { label:'Location', source:'listings', mesh:MESH_RENT, metric:'median_ppsqm',
               points:POINTS_RENT, point:'price_per_sqm', cols:COLS_IMMO, filters:F_IMMO,
               meshLabel:'Mailles · loyers demandés', unit:'biens' },
   car:      { label:'Voitures', source:'listings', mesh:MESH_CAR, metric:'median_price',

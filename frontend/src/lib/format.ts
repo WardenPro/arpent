@@ -36,8 +36,11 @@ export function describe(card: ListingCard): string {
 
 /** « La Ciotat (13600) ». */
 export function place(card: Pick<ListingCard, 'city' | 'zipcode'>): string {
-  if (card.city && card.zipcode) return `${card.city} (${card.zipcode})`
-  return card.city ?? card.zipcode ?? ''
+  // On truthiness both ways: an empty city must not hide the zipcode.
+  const city = card.city?.trim()
+  const zipcode = card.zipcode?.trim()
+  if (city && zipcode) return `${city} (${zipcode})`
+  return city || zipcode || ''
 }
 
 export function sellerLabel(kind: string | null | undefined): string | null {

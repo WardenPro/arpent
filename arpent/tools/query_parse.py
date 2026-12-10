@@ -20,14 +20,21 @@ from collections.abc import Callable
 from typing import Any, Optional
 
 from ..text import fold
+from ..trims import _BRANDS as CAR_BRANDS
 
-# Words that carry no filter: politeness, verbs of searching, articles.
+# Words that carry no filter: politeness, verbs of searching, articles — and
+# the comparison words a bound leaves behind when its number went elsewhere
+# (« au moins 3 pièces » : the rooms take « 3 pièces », « moins » is noise).
 STOP = frozenset("""
     je j cherche recherche cherchons voudrais veux trouve trouver moi nous un une des
     de du d le la les l a au aux en dans sur pour avec et ou proche pres vers
     bien biens annonce annonces achat acheter vente vendre pas cher bon bonne
     qui que quel quelle environ autour secteur quartier ville commune
+    moins plus partir max maximum min minimum budget sous jusqu mois
 """.split())
+
+# CacheQuery.q's max_length: a longer keyword string is a 422 for the explorer.
+MAX_Q = 200
 
 PROPERTY_WORDS = {
     "apartment": ("appartement", "appartements", "appart", "apparts", "studio",
@@ -40,27 +47,47 @@ PROPERTY_WORDS = {
 PROPERTY_LABELS = {"apartment": "Appartement", "house": "Maison", "land": "Terrain",
                    "parking": "Parking"}
 RENT_WORDS = ("location", "louer", "loyer", "locations")
+# A car query switches the mode, like a rent word: without it the search runs
+# on real estate and finds nothing. A brand also says « car », and stays a
+# keyword so it still narrows the search (the title names the brand).
+CAR_WORDS = ("voiture", "voitures", "auto", "autos", "automobile", "automobiles",
+             "vehicule", "vehicules")
 
-# Multi-word features first: « vue sur la mer » must win over « mer ».
+# Multi-word phrases first, within a feature too: « vue sur la mer » must win
+# over « mer », « programme neuf » over « neuf ».
 FEATURES = {
     "vue mer": ("vue sur la mer", "vue sur mer", "vues mer", "vus mer", "vue mer"),
     "vue montagne": ("vue sur la montagne", "vue sur montagne", "vue montagne"),
     "bord de mer": ("bord de mer", "pieds dans l eau", "front de mer"),
     "piscine": ("piscine",), "jardin": ("jardin",), "terrasse": ("terrasse",),
     "balcon": ("balcon",), "ascenseur": ("ascenseur",), "cave": ("cave",),
-    "garage": ("avec garage",), "neuf": ("neuf", "programme neuf"),
+    "garage": ("avec garage",), "neuf": ("programme neuf", "neuf"),
     "travaux": ("a renover", "travaux"),
 }
 
-_NUM = r"(\d[\d\s.,]*)\s*(k|m|keur|k€|millions?)?"
+# One amount: « 300 000 », « 300.000 », « 1,5 », « 180000 ». Thousands go by
+# groups of three, so « 200 000 3 pièces » stops before the 3; and never in
+# the middle of a number, or « 50 m2 » would backtrack into a price of 5.
+_AMOUNT = r"(\d{1,3}(?:[\s.,]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?![.,]?\d)"
+# Longest unit first, and whole: « 1,5 millions » is not « m » + « illions ».
+_UNIT = r"(millions?|keur|k€|k|m€|m)(?![a-z0-9])"
+_NUM = rf"{_AMOUNT}\s*(?:{_UNIT})?"
+_CURRENCY = r"\s*(?:€|eur\b|(?:d\s+)?euros?\b)?"
 # Never a surface: « moins de 50 m2 » is read by _SURFACE, which runs first.
 _NOT_AREA = r"(?!\s*(?:m2|m²|metres?))"
-_PRICE_MAX = re.compile(rf"\b(?:moins de|max(?:imum)?|jusqu a|budget|sous)\s+{_NUM}{_NOT_AREA}\s*(?:€|eur\b|euros?\b)?")
-_PRICE_MIN = re.compile(rf"\b(?:plus de|min(?:imum)?|a partir de)\s+{_NUM}{_NOT_AREA}\s*(?:€|eur\b|euros?\b)?")
+_PRICE_MAX = re.compile(rf"\b(?:moins de|max(?:imum)?|jusqu a|budget|sous)\s+{_NUM}{_NOT_AREA}{_CURRENCY}")
+_PRICE_MIN = re.compile(rf"\b(?:plus de|min(?:imum)?|a partir de)\s+{_NUM}{_NOT_AREA}{_CURRENCY}")
+# A budget said without « moins de »: « maison 250k », « 1,2 M€ », « 300 000 € ».
+# It needs a money unit — a bare number is a postcode, a year or a count — and
+# not the bare « m », which is as often metres.
+_PRICE_BARE = re.compile(
+    rf"\b{_AMOUNT}\s*(?:(millions?|keur|k€|k|m€)(?![a-z0-9]){_CURRENCY}|(?:€|eur\b|euros?\b))")
 # No bare « m »: « 1,2 M » is a price in millions, not 2 m².
 _SURFACE = re.compile(r"\b(?:(plus de|min(?:imum)?|au moins|moins de|max(?:imum)?)\s+)?(\d{1,4})\s*(?:m2|m²|metres? carres?)")
 # « T3 » / « F3 » are read with the property words (they also mean a flat).
-_ROOMS = re.compile(r"\b(\d)\s*(?:pieces?|p)\b")
+# Read before the prices, bound words included: « plus de 3 pièces » is a room
+# count, not a price floor of 3 €.
+_ROOMS = re.compile(r"\b(?:(?:plus de|au moins|min(?:imum)?|a partir de)\s+)?(\d)\s*(?:pieces?|p)\b")
 _ZIP = re.compile(r"\b(\d{5})\b")
 _DEPT = re.compile(r"\b(?:dept|departement|dpt)\s*(2[ab]|\d{2,3})\b")
 _DPE = re.compile(r"\bdpe\s*(?:max\s*)?([a-g])\b")
@@ -97,6 +124,12 @@ def _take(pattern: re.Pattern, text: str) -> tuple[Optional[re.Match], str]:
 
 def _numbers(text: str, filters: dict, chips: list) -> str:
     text = _surface(text, filters, chips)
+    m, text = _take(_ROOMS, text)
+    rooms_chip = None
+    if m:
+        rooms = int(m.group(1))
+        filters["rooms_min"] = rooms
+        rooms_chip = {"field": "rooms_min", "label": f"{rooms} pièces et +"}
     m, text = _take(_PRICE_MAX, text)
     if m and (v := _amount(m.group(1), m.group(2))):
         filters["price_max"] = v
@@ -105,11 +138,14 @@ def _numbers(text: str, filters: dict, chips: list) -> str:
     if m and (v := _amount(m.group(1), m.group(2))):
         filters["price_min"] = v
         chips.append({"field": "price_min", "label": f"≥ {_euros(v)}"})
-    m, text = _take(_ROOMS, text)
-    if m:
-        rooms = int(m.group(1))
-        filters["rooms_min"] = rooms
-        chips.append({"field": "rooms_min", "label": f"{rooms} pièces et +"})
+    if "price_max" not in filters and "price_min" not in filters:
+        m, text = _take(_PRICE_BARE, text)
+        if m and (v := _amount(m.group(1), m.group(2))):
+            filters["price_max"] = v
+            chips.append({"field": "price_max", "label": f"≤ {_euros(v)}"})
+    # The chips keep their old order: prices, then rooms.
+    if rooms_chip:
+        chips.append(rooms_chip)
     return text
 
 
@@ -167,7 +203,11 @@ def _words_filters(words: list[str], filters: dict, chips: list) -> list[str]:
                 chips.append({"field": "rooms_min", "label": f"{w[1:]} pièces et +"})
         elif w in RENT_WORDS:
             filters["kind"] = "for_rent"
+        elif w in CAR_WORDS:
+            filters["kind"] = "car"
         elif not ptype:
+            if w in CAR_BRANDS:
+                filters["kind"] = "car"
             rest.append(w)
     return rest
 
@@ -204,7 +244,13 @@ def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
         filters["city"] = city[1]
         chips.append({"field": "city", "label": city[1]})
     leftovers = [w for w in words if w not in STOP and len(w) > 2 and not w.isdigit()]
-    terms = features + leftovers
+    terms: list[str] = []
+    for term in features + leftovers:
+        # Whole terms only, up to what CacheQuery accepts: the tail of a long
+        # sentence is dropped rather than turning the whole search into a 422.
+        if len(", ".join([*terms, term])) > MAX_Q:
+            break
+        terms.append(term)
     if terms:
         filters["q"] = ", ".join(terms)
         chips += [{"field": "q", "value": t, "label": t.capitalize()} for t in terms]

@@ -478,6 +478,28 @@ MAX_IMAGES = 30
 _KEEP_IF_BLANK = frozenset({"description"})
 
 
+def _fill_insee(rows: list[dict]) -> None:
+    """The INSEE code of each row that has none, from its postcode and town.
+
+    No adapter knows it, and every reader that joins an ad to its commune
+    (yield, commune map, Géorisques) needs it — see `insee`. Never fails a
+    write: without DVF, or on any error, the rows keep a NULL code.
+    """
+    missing = [r for r in rows if not r.get("insee_code") and (r.get("zipcode") or r.get("city"))]
+    if not missing:
+        return
+    try:
+        from .insee import resolver
+
+        resolve = resolver()
+        if resolve is None:
+            return
+        for r in missing:
+            r["insee_code"] = resolve(r.get("zipcode"), r.get("city"), r.get("lat"), r.get("lng"))
+    except Exception as e:  # noqa: BLE001 — a missing code must not lose the ads
+        _log.warning("insee: resolution skipped (%s: %s)", type(e).__name__, e)
+
+
 def upsert_listings(
     items: Iterable[tuple[Listing, dict]],
     *,
@@ -500,6 +522,7 @@ def upsert_listings(
     rows = [(l, _listing_to_row(l, extra)) for l, extra in items]
     if not rows:
         return {"inserted": 0, "updated": 0, "price_changed": 0}
+    _fill_insee([row for _, row in rows])
     now = int(time.time())
     with _connect(path) as conn:
         for _, row in rows:

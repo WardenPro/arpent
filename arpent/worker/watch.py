@@ -183,7 +183,25 @@ async def risks_near(card: dict[str, Any]) -> list[str]:
         return []
     found = await dossier.risks(card.get("insee_code"), float(card["lat"]), float(card["lng"]),
                                 RISK_RADIUS_M)
-    return [label for kind, label in RISKS.items() if (found.get(kind) or {}).get("n")]
+    return [label for kind, label in RISKS.items() if _is_a_risk(kind, found.get(kind) or {})]
+
+
+# Géorisques' clay exposure codes: 0 none, 1 low, 2 medium, 3 strong.
+RGA_RISK_FROM = 2
+
+
+def _is_a_risk(kind: str, summary: dict[str, Any]) -> bool:
+    """Whether a family's dossier summary is worth a penalty.
+
+    `/rga` answers for every point in France, exposure « none » included: its
+    one record is a risk only from a medium exposure on.
+    """
+    if not summary.get("n"):
+        return False
+    if kind != "rga":
+        return True
+    code = str((summary.get("first") or {}).get("codeExposition") or "").strip()
+    return code.isdigit() and int(code) >= RGA_RISK_FROM
 
 
 async def shortlist(events: list[alerts.Event]) -> list[Candidate]:

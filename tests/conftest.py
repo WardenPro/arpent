@@ -33,6 +33,10 @@ os.environ["ARPENT_DOTENV"] = "0"
 
 _TMP = Path(tempfile.mkdtemp(prefix="arpent-tests-"))
 os.environ["ARPENT_CACHE_DB"] = str(_TMP / "listings.db")
+# Nor the developer's DVF database: every write to listings.db now reads it to
+# find an ad's INSEE code (arpent/insee.py). Tests that need DVF build their own
+# and point opendata.DVF_DB_PATH at it.
+os.environ["DVF_DB_PATH"] = str(_TMP / "dvf.duckdb")
 # Disk cache off by default: tests that want it build their own TTLCache
 # with an explicit disk_ttl_seconds, and cross-test bleed would be invisible.
 os.environ["CACHE_DISK_TTL_SECONDS"] = "0"

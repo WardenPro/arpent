@@ -103,6 +103,7 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
             <input
               type="number"
               min={0}
+              step={1}
               value={draft.rooms_min}
               onChange={set('rooms_min')}
               className={INPUT}
@@ -127,6 +128,7 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
             <input
               type="number"
               min={0}
+              step={DECIMAL}
               value={draft.seen_days}
               onChange={set('seen_days')}
               className={INPUT}
@@ -152,6 +154,11 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
     </dialog>
   )
 }
+
+// Without `step`, a number input steps by 1 and the browser refuses
+// « 80,5 m² » or « 1,5 jour » at submit, though `fromDraft` reads decimals.
+// Only the room count is a whole number (CacheQuery.rooms_min is an int).
+const DECIMAL = 'any'
 
 const INPUT = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
 
@@ -180,6 +187,7 @@ function Range({ label, min, max, draft, set }: RangeProps) {
         <input
           type="number"
           min={0}
+          step={DECIMAL}
           aria-label={`${label} minimum`}
           placeholder="Min"
           value={draft[min]}
@@ -189,6 +197,7 @@ function Range({ label, min, max, draft, set }: RangeProps) {
         <input
           type="number"
           min={0}
+          step={DECIMAL}
           aria-label={`${label} maximum`}
           placeholder="Max"
           value={draft[max]}
