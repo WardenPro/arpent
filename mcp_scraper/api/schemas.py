@@ -433,19 +433,29 @@ class SavedListing(BaseModel):
     city: Optional[str] = Field(default=None, max_length=100)
 
 
+# How often the « veille IA » runs a saved search live, in hours.
+WatchEvery = Literal[1, 3, 6, 12, 24]
+
+
 class SavedSearchIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     # The explorer's URL query, e.g. « city=La+Ciotat&q=vue+mer&vue=carte ».
     query: str = Field(max_length=2000)
+    # Ticked in the save dialog: switch the veille on straight away, watching
+    # new ads, price drops or both, every `watch_every_h` hours.
+    watch: bool = False
+    alert_new: bool = False
+    alert_price_drop: bool = False
+    watch_every_h: WatchEvery = 24
 
 
 class SavedSearchOut(SavedSearchIn):
     id: str
     created_at: int
     # Alerts (lot 9): new ads, price drops, and a copy by e-mail.
-    alert_new: bool = False
-    alert_price_drop: bool = False
     alert_email: bool = False
+    # When the veille last ran the search live; None until its first run.
+    watched_at: Optional[int] = None
 
 
 class SearchAlertsIn(BaseModel):
@@ -454,11 +464,13 @@ class SearchAlertsIn(BaseModel):
     alert_new: Optional[bool] = None
     alert_price_drop: Optional[bool] = None
     alert_email: Optional[bool] = None
+    watch: Optional[bool] = None
+    watch_every_h: Optional[WatchEvery] = None
 
 
 class NotificationOut(BaseModel):
     id: int
-    kind: Literal["new_listing", "price_drop"]
+    kind: Literal["new_listing", "price_drop", "ai_pick"]
     listing_id: str
     title: str
     detail: str

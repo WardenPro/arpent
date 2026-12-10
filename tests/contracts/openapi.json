@@ -2171,7 +2171,8 @@
           "kind": {
             "enum": [
               "new_listing",
-              "price_drop"
+              "price_drop",
+              "ai_pick"
             ],
             "title": "Kind",
             "type": "string"
@@ -2856,6 +2857,16 @@
       },
       "SavedSearchIn": {
         "properties": {
+          "alert_new": {
+            "default": false,
+            "title": "Alert New",
+            "type": "boolean"
+          },
+          "alert_price_drop": {
+            "default": false,
+            "title": "Alert Price Drop",
+            "type": "boolean"
+          },
           "name": {
             "maxLength": 120,
             "minLength": 1,
@@ -2866,6 +2877,23 @@
             "maxLength": 2000,
             "title": "Query",
             "type": "string"
+          },
+          "watch": {
+            "default": false,
+            "title": "Watch",
+            "type": "boolean"
+          },
+          "watch_every_h": {
+            "default": 24,
+            "enum": [
+              1,
+              3,
+              6,
+              12,
+              24
+            ],
+            "title": "Watch Every H",
+            "type": "integer"
           }
         },
         "required": [
@@ -2910,6 +2938,34 @@
             "maxLength": 2000,
             "title": "Query",
             "type": "string"
+          },
+          "watch": {
+            "default": false,
+            "title": "Watch",
+            "type": "boolean"
+          },
+          "watch_every_h": {
+            "default": 24,
+            "enum": [
+              1,
+              3,
+              6,
+              12,
+              24
+            ],
+            "title": "Watch Every H",
+            "type": "integer"
+          },
+          "watched_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watched At"
           }
         },
         "required": [
@@ -3129,6 +3185,35 @@
               }
             ],
             "title": "Alert Price Drop"
+          },
+          "watch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watch"
+          },
+          "watch_every_h": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  3,
+                  6,
+                  12,
+                  24
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watch Every H"
           }
         },
         "title": "SearchAlertsIn",
@@ -7497,7 +7582,7 @@
         ]
       },
       "patch": {
-        "description": "Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix, e-mail).",
+        "description": "Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix,\ne-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures).",
         "operationId": "set_alerts_api_v1_me_searches__search_id__patch",
         "parameters": [
           {
