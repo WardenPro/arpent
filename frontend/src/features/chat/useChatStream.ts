@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { streamMessage, type StreamEvent, type UiBlock } from '../../api/chats'
-import type { DocumentRef } from '../../api/client'
+import type { ChatDetail, DocumentRef } from '../../api/client'
 
 export interface LiveTool {
   id: string
@@ -43,7 +43,13 @@ export function reduce(live: LiveAnswer, e: StreamEvent): LiveAnswer {
     case 'token':
       return { ...live, text: live.text + e.data.text }
     case 'tool_start':
-      return { ...live, tools: [...live.tools, { id: e.data.id, name: e.data.name }] }
+      return {
+        ...live,
+        // What the model writes after the tool starts a new paragraph, as in
+        // the stored answer (`joinAnswers`): not glued to the sentence before.
+        text: live.text && !live.text.endsWith('\n\n') ? `${live.text}\n\n` : live.text,
+        tools: [...live.tools, { id: e.data.id, name: e.data.name }],
+      }
     case 'tool_end':
       return {
         ...live,
@@ -90,6 +96,8 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       const controller = new AbortController()
       abort.current = controller
       let current = EMPTY(text, documents, baseline)
+      // The connection dropped (a proxy, a network change): not the answer.
+      let cut = false
       setLive(current)
       try {
         await streamMessage(
@@ -104,6 +112,7 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
         )
       } catch (err) {
         if (controller.signal.aborted) return
+        cut = true
         current = { ...current, error: err instanceof Error ? err.message : 'Erreur réseau' }
         setLive(current)
       }
@@ -117,8 +126,13 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       await client.invalidateQueries({ queryKey: ['chat', chatId] })
       void client.invalidateQueries({ queryKey: ['chats'] })
       void client.invalidateQueries({ queryKey: ['me', 'month'] })
-      // Keep a failure visible: there may be no stored answer to show instead.
-      setLive(current.error ? current : null)
+      // The answer goes on on the server when only the connection dropped
+      // (`turns.py`): the stored copy, polled while it is pending, takes over
+      // rather than a frozen live copy drawn above it. Keep a failure visible
+      // otherwise: there may be no stored answer to show instead.
+      const stored = client.getQueryData<ChatDetail>(['chat', chatId])
+      const goesOn = cut && (!!stored?.pending || (stored?.messages.length ?? 0) > baseline + 1)
+      setLive(current.error && !goesOn ? current : null)
     },
     [chatId, client],
   )

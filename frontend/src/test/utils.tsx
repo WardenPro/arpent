@@ -144,7 +144,13 @@ export function makePage(listings: ListingCard[], extra: Partial<SearchPage> = {
   }
 }
 
-type Reply = { status?: number; body?: unknown; sse?: [string, unknown][] }
+type Reply = {
+  status?: number
+  body?: unknown
+  sse?: [string, unknown][]
+  /** The connection drops after the `sse` events, as through a proxy that gives up. */
+  cut?: boolean
+}
 type Handler = (url: URL, request: Request) => Reply | Promise<Reply>
 
 export function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
@@ -236,11 +242,20 @@ export function stubApi(routes: Record<string, Handler> = {}) {
       status = 200,
       body,
       sse,
+      cut,
     } = handler ? await handler(url, request) : { status: 404, body: { detail: 'not found' } }
     if (sse) {
       // A server-sent-event stream: `[event, data]` pairs, sent as one body.
       const text = sse.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
-      return new Response(text, { status, headers: { 'Content-Type': 'text/event-stream' } })
+      const headers = { 'Content-Type': 'text/event-stream' }
+      if (!cut) return new Response(text, { status, headers })
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(text))
+          c.error(new TypeError('network error'))
+        },
+      })
+      return new Response(stream, { status, headers })
     }
     const payload = status === 204 ? null : JSON.stringify(body ?? null)
     return new Response(payload, { status, headers: { 'Content-Type': 'application/json' } })

@@ -9,6 +9,7 @@ import { formatFullDate, formatMessageTime } from '../../lib/format'
 import { answerTimes } from './answerTimes'
 import { ChartBlockView } from './ChartBlockView'
 import { ChatImage } from './ChatImage'
+import { joinAnswers } from './joinAnswers'
 import { blockKey } from './links'
 import { ListingsBlockView } from './ListingsBlockView'
 import { Thinking } from './Thinking'
@@ -35,10 +36,12 @@ export function Messages({ messages, live, pending, onOpenRight, opened = null }
   const answered = !!live && live.finished && messages.length > live.baseline + 1
   // The last answer is still being written: no « répondu en » on it yet.
   const writing = (!!live && !answered) || (!live && !!pending)
-  const timing = answerTimes(messages, writing)
+  // Counted above on the stored messages, drawn below one bubble per answer.
+  const shown = joinAnswers(messages)
+  const timing = answerTimes(shown, writing)
   return (
     <ol className="flex flex-col gap-6" aria-live="polite">
-      {messages.map((m) =>
+      {shown.map((m) =>
         m.role === 'user' ? (
           <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} at={m.created_at} />
         ) : (
