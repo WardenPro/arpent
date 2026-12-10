@@ -60,7 +60,7 @@ def test_documents_of_earlier_turns_are_only_referenced():
     full = attachments.frame(doc, {"id": "d1", "name": "compromis.pdf"})
     brief = attachments.frame(doc, {"id": "d1", "name": "compromis.pdf"}, brief=True)
     assert len(full) > attachments.PART_CHARS and len(brief) < 300
-    assert 'id="d1"' in brief and "search_documents" in brief
+    assert 'id="d1"' in brief and "grep_documents" in brief
 
 
 def test_cached_tokens_cost_less():

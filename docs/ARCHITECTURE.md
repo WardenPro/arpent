@@ -184,7 +184,9 @@ disque + grep » plutôt que « tout le PDF dans le contexte » :
   remplacé par un résumé de quelques lignes, et `read_result` en retrouve un
   passage par mots-clés (`assistant/compact.py`) ;
 - **documents** : seul le début d'un document joint entre au tour où il est
-  joint ; ensuite, sa référence, et `search_documents` / `read_document`.
+  joint ; ensuite, sa référence. Les documents en mémoire n'entrent que par
+  leur catalogue (nom, catégorie, note, pages, lignes) ; leur texte se
+  cherche avec `grep_documents` et se lit avec `read_document`.
 
 Pas de conteneur par agent pour cela : l'économie vient de ce qui entre dans
 le contexte, pas de l'isolation. Un conteneur sans réseau ne se justifie que
