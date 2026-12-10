@@ -125,7 +125,7 @@ function Conversations() {
               <Link to={`/chat/${c.id}`} className={ROW}>
                 <MessageSquare size={14} aria-hidden="true" className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                <span className="text-xs text-muted">
+                <span className="shrink-0 text-xs text-muted">
                   {WHEN.format(new Date(c.updated_at * 1000))}
                 </span>
               </Link>
@@ -251,7 +251,10 @@ export function HomePage({ me }: { me: Me }) {
         Posez une question à l’assistant, ou reprenez là où vous en étiez.
       </p>
       <Ask />
-      <div className="mt-8 grid gap-4 md:grid-cols-2">
+      {/* One explicit column on a phone: an implicit one is as wide as its
+          longest unbroken line, so a long conversation title would widen the
+          page sideways instead of being cut with « … ». */}
+      <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
         <Conversations />
         <News />
         <Searches />

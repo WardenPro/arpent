@@ -75,6 +75,38 @@ test('on a small phone the drawer scrolls as one page and a swipe to the left fo
   await expect(rail).toBeHidden()
 })
 
+test('no page scrolls sideways, even with long titles', async ({ page }) => {
+  // Titles as people type them: one long line, no break a phone could use.
+  const title =
+    'Cherche moi un immeuble avec 4 appartements loyer minimum 600 euros par lot à Nancy'
+  const now = Math.floor(Date.now() / 1000)
+  await page.route('**/api/v1/chats', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          json: [1, 2, 3].map((i) => ({
+            id: `long${i}`,
+            title: `${title} ${i}`,
+            updated_at: now,
+            pending: false,
+          })),
+        })
+      : route.continue(),
+  )
+  for (const path of ['/', '/annonces', '/agents', '/documents', '/notifications', '/tarifs']) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
+    const { scrollWidth, clientWidth } = await page
+      .getByRole('main')
+      .evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+    expect(scrollWidth, `${path} scrolls sideways`).toBeLessThanOrEqual(clientWidth)
+  }
+  // The long title is cut with « … » inside its card, not laid out in full.
+  await page.goto('/')
+  const row = page.getByRole('link', { name: new RegExp(`${title} 1`) })
+  const box = await row.boundingBox()
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()!.width)
+})
+
 test('a conversation does not scroll sideways', async ({ page }) => {
   await page.goto('/chat')
   await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
