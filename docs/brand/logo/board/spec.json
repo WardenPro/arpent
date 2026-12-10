@@ -1,0 +1,35 @@
+{
+  "brand": "Arpent",
+  "tagline": "Les biens sous le prix du marché, mesurés sur les ventes réelles",
+  "brief": "Arpent compare les annonces immobilières et automobiles aux ventes réelles (DVF) et aux données publiques, et les met à portée d'une question en français. Le logo doit dire « mesurer le terrain » sans tomber dans les clichés de l'immobilier (toit, clé, épingle de carte, loupe).",
+  "adjectives": ["précis", "fiable", "sobre", "à l'affût"],
+  "criteria": "Réussite : lisible à 16 px, fonctionne en une couleur, ne ressemble à aucun portail immobilier, garde l'orange déjà utilisé par le site.",
+  "industry": "saas",
+  "mockups": ["website", "favicon-tab", "app-icon", "social", "readme", "business-card"],
+  "nav": ["Annonces", "Carte", "Assistant"],
+  "brand_color": "#F0612D",
+  "tile_color": "#1F1F1F",
+  "greyscale": false,
+  "final": true,
+  "deck_title": "identité finale",
+  "concepts": [
+    {
+      "name": "Parcelle",
+      "symbol": "../svg/arpent-symbol-color.svg",
+      "lockup": "../svg/arpent-horizontal-color.svg",
+      "stacked": "../svg/arpent-stacked-color.svg",
+      "avatar": "../svg/arpent-symbol-small.svg",
+      "symbol_on_tile": "../svg/arpent-symbol-color.svg",
+      "symbol_on_dark": "../svg/arpent-symbol-color.svg",
+      "lockup_on_dark": "../svg/arpent-horizontal-color-dark.svg",
+      "stacked_on_dark": "../svg/arpent-stacked-color-dark.svg",
+      "idea": "Une parcelle et l'arc tracé depuis sa borne : mesurer le terrain.",
+      "rationale": [
+        "L'arpent est une mesure de terrain : la parcelle et l'arc de l'arpenteur racontent le nom.",
+        "Une seule forme, une seule couleur : lisible à 16 px, avec une découpe simplifiée pour le favicon.",
+        "L'orange #F0612D du site devient la couleur de marque ; le mot-symbole est dessiné, sans police à licencier."
+      ]
+    }
+  ],
+  "recommendation": "Parcelle, en orange #F0612D sur fond clair comme sur fond sombre."
+}

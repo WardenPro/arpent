@@ -12,7 +12,10 @@ export function AuthLayout({
   return (
     <main className="flex min-h-full items-center justify-center px-4 py-12">
       <div className="w-full max-w-sm">
-        <p className="text-sm font-semibold tracking-tight">Arpent</p>
+        <p className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+          <img src="/favicon.svg" alt="" width={20} height={20} />
+          Arpent
+        </p>
         <h1 className="mt-6 text-2xl font-semibold tracking-tight">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
         <div className="mt-6">{children}</div>
