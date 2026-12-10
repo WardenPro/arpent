@@ -44,7 +44,7 @@ export function ListingPage() {
   const deal = listing.kind === 'for_sale' ? opportunity(listing.market?.decote_pct) : null
   return (
     <article className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-14 pb-6 sm:px-8 md:pt-6">
-      <BackLink />
+      <TopRow />
       <Gallery listing={listing} />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
@@ -83,7 +83,7 @@ export function ListingPage() {
 function ListingSkeleton() {
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-8">
-      <BackLink />
+      <TopRow />
       <SkeletonGroup label="Chargement de l’annonce" className="flex flex-col gap-6">
         <Skeleton className="aspect-[4/3] max-h-[480px] w-full rounded-xl" />
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -109,6 +109,22 @@ function ListingSkeleton() {
           <SkeletonText lines={4} />
         </div>
       </SkeletonGroup>
+    </div>
+  )
+}
+
+/**
+ * « ← Annonces », and on a phone the app's mark at the other end of the line:
+ * there the rail that carries the name is folded away, and the line would
+ * otherwise read as empty. A wide screen has it in the rail already.
+ */
+function TopRow() {
+  return (
+    <div className="flex items-center justify-between">
+      <BackLink />
+      <Link to="/" aria-label="Arpent, accueil" className="-my-2 -mr-1 rounded-md p-1 md:hidden">
+        <img src="/favicon.svg" alt="" width={24} height={24} className="size-6" />
+      </Link>
     </div>
   )
 }
