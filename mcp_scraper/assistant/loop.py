@@ -99,7 +99,10 @@ PAID_RULE = """
 - Recherche en direct : `search` (et `get_listing`, `dossier` avec scrape)
   interroge les sites via BrightData et COÛTE de l'argent au propriétaire du
   site. Essaie d'abord search_cache ; n'utilise search que si le cache ne
-  suffit pas ou si on te le demande, et dis-le dans ta réponse."""
+  suffit pas ou si on te le demande, et dis-le dans ta réponse. Une zone
+  cherchée il y a moins de 5 jours revient du cache sans frais
+  (`source: "cache"`) : cite l'âge donné dans `freshness`. `refresh=true`
+  uniquement si l'utilisateur demande explicitement une recherche à jour."""
 
 
 # The general agent holds no MCP tool (`agents.GENERAL`): the server's tool guide

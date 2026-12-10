@@ -35,6 +35,7 @@ est la frontière à préserver pour deux futurs services indépendants.
 | Changer le site web (front) | `frontend/src/` | React + Vite + TS ; `npm run build` écrit dans `api/static/`. |
 | Changer la page | `web/static/index.html`, `app.css`, `map.js`, `panels.js`, `dossier.js`, `interactions.js` | Structure, style, carte, panneaux, dossiers et événements. |
 | Changer les écritures | `store.py`, `indexer/` | Schéma SQLite, historique, parcours des annonces. |
+| Changer quand `search` repaie une zone | `freshness.py` | Zones lues, fenêtre de fraîcheur, un bail par zone. |
 
 `web/data.py` conserve quelques réexports de `web/ranking.py` pour les
 consommateurs existants ; les nouveaux appels doivent importer `ranking`

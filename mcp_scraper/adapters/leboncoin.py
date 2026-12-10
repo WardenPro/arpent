@@ -762,6 +762,7 @@ class LeboncoinAdapter(ScrapeAdapter):
             site=self.id,
             query={"text": query, "filters": filters.model_dump(exclude_none=True), "page": start_page},
             total=total,
+            scanned=len(seen_ids),
             page=start_page,
             listings=kept[:limit],
         )

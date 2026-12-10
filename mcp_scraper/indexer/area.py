@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from .. import budget, store
+from .. import budget, freshness, store
 from ..adapters.leboncoin import LeboncoinAdapter
 from ..filters import (
     SearchFilters,
@@ -252,6 +252,9 @@ class Sweeper:
         self.progress = Progress.load(
             checkpoint or CHECKPOINT_DIR / f"sweep-leboncoin-{kind}-{department}.json"
         )
+        # A run resumed from a checkpoint read part of the department earlier,
+        # possibly days ago: it is not recorded as a fresh sweep (see run()).
+        self.resumed = bool(self.progress.done)
         self.stopped: Optional[str] = None
         self.truncated: list[str] = []
         self.failed: list[str] = []
@@ -429,6 +432,21 @@ class Sweeper:
                  len(bands), sum(b.total or 0 for b in bands))
         await asyncio.gather(*(self._band_pages(b) for b in bands))
         self._checkpoint(force=True)
+        complete = not self.stopped and not self.failed and not self.truncated
+        # The sweep is what lets `search` answer this department's searches
+        # from the store for the next few days (freshness.py). A stopped or
+        # partial sweep is recorded too, as partial: it can still answer a
+        # search the stored ads are enough to fill. A resumed run is not: the
+        # pages its checkpoint skipped were read at some earlier date.
+        if self.progress.ads and not self.resumed:
+            try:
+                freshness.record_department_sweep(
+                    site=LeboncoinAdapter.id, kind=self.kind, department=self.department,
+                    announced=sum(b.total or 0 for b in bands),
+                    seen=self.progress.ads, complete=complete,
+                )
+            except Exception as e:  # bookkeeping must never fail a paid sweep
+                log.warning("could not record the sweep of %s: %s", self.department, e)
         return {
             "department": self.department,
             "kind": self.kind,
@@ -449,7 +467,7 @@ class Sweeper:
             # Pages past the last ad, answered rather than missing: a band whose
             # count shrank mid-sweep. Counted in pages_by_backend, never a gap.
             "pages_past_end": self.past_end,
-            "complete": not self.stopped and not self.failed and not self.truncated,
+            "complete": complete,
             "truncated_bands": self.truncated,
             "stopped": self.stopped,
             "usd": round(budget.spent_usd() - spend0, 4),

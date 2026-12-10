@@ -75,6 +75,9 @@ def sweeper(tmp_path, monkeypatch):
         return {"inserted": len(rows), "updated": 0, "price_changed": 0}
 
     monkeypatch.setattr(sw.store, "upsert_listings", fake_upsert)
+    recorded: list[dict] = []
+    monkeypatch.setattr(sw.freshness, "record_department_sweep",
+                        lambda **kw: recorded.append(kw))
 
     def build(totals, **kw):
         s = sw.Sweeper(department="74", pause=0.0,
@@ -83,6 +86,7 @@ def sweeper(tmp_path, monkeypatch):
         return s
 
     build.stored = stored
+    build.recorded = recorded
     return build
 
 
@@ -145,6 +149,19 @@ def test_resume_skips_pages_already_stored(sweeper, tmp_path):
     bands = len(sw.SEED_EDGES) - 1
     assert len(s2.adapter.calls) == bands < first_pass
     assert report["pages_done"] == len(s1.progress.done)
+
+
+def test_a_sweep_is_recorded_as_fresh_coverage_unless_resumed(sweeper):
+    """`search` answers the department from the store for the next days on the
+    strength of this record (freshness.py) — so a resumed run, whose skipped
+    pages were read at some earlier date, must not stamp it fresh."""
+    asyncio.run(sweeper(lambda lo, hi: 100).run())
+    assert sweeper.recorded == [{
+        "site": "leboncoin", "kind": "for_sale", "department": "74",
+        "announced": 1100, "seen": 1100, "complete": True,
+    }]
+    asyncio.run(sweeper(lambda lo, hi: 100).run())
+    assert len(sweeper.recorded) == 1
 
 
 def test_a_page_no_tier_could_fetch_is_reported_not_hidden(sweeper):

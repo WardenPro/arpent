@@ -37,6 +37,21 @@ rater, et les conclusions que la donnée ne permet pas.
 - **SeLoger** via proxy résidentiel, puis navigateur stealth (anti-bot)
 - Indexation automatique en base SQLite à chaque recherche
 - Filtres : prix, surface, localisation, type de bien, carburant, kilométrage…
+- **Une zone n'est payée qu'une fois par fenêtre de fraîcheur** (`freshness.py`) :
+  chaque recherche en direct note la zone lue (ville, code postal, département
+  ou cercle), ses filtres et son texte (table `area_sweeps`). Une recherche
+  suivante sur la même zone, ou une zone qu'elle contient (le département
+  contient ses codes postaux, un cercle les cercles intérieurs), avec des
+  filtres au moins aussi étroits, est servie depuis la base tant que ce
+  balayage a moins de `LBC_SEARCH_MAX_AGE_DAYS` jours (5) : `source: "cache"`,
+  âge et zone dans `freshness`. Un balayage partiel (arrêté à `limit`) ne
+  sert que les pages qu'il peut remplir. Les balayages de département de
+  l'indexeur comptent aussi.
+- **Deux recherches simultanées sur une zone n'en font qu'une** : un bail par
+  zone (table `search_leases`, partagé entre processus par le fichier SQLite)
+  fait attendre la seconde, qui relit ensuite la base. `refresh=true` force
+  une recherche en direct, seulement sur demande explicite de l'utilisateur ;
+  deux `refresh` simultanés ne paient toujours qu'une fois.
 
 ### Analyse immobilière — 3 sources de prix
 - **DVF local** (DuckDB) — données notariales Etalab, fenêtre glissante de ~5 ans
@@ -319,6 +334,14 @@ LBC_APICARTO_BASE=https://apicarto.ign.fr/api
 #             recherche déjà faite. Mettre CACHE_DISK_TTL_SECONDS=0 le désactive.
 CACHE_TTL_SECONDS=600
 CACHE_DISK_TTL_SECONDS=3600
+
+# Fraîcheur d'une zone : `search` sert depuis la base une zone déjà lue il y a
+# moins de N jours (filtres au moins aussi étroits), sans requête payante.
+# 0 = toujours en direct. Par appel : `max_age_days`, ou `refresh=true`.
+LBC_SEARCH_MAX_AGE_DAYS=5
+# Attente maximale d'une recherche sur une zone qu'une autre recherche est en
+# train de lire (s), avant de chercher quand même.
+LBC_SEARCH_WAIT_SECONDS=150
 
 # Coupe-circuit de dépense BrightData, plafond par JOUR (UTC). Une fois
 # l'estimation atteinte, les backends payants refusent de partir et lèvent

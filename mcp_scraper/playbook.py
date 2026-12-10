@@ -32,7 +32,10 @@ locales ou ouvertes (gratuits, illimités) et ceux qui **scrapent** leboncoin
 Pour **trouver des annonces**, appelle **`search_cache`** d'abord : il cherche
 dans les annonces déjà indexées, gratuitement, avec filtres, mots-clés
 (« vue mer ») et la décote de chacune. `search` (payant) seulement si le cache
-ne couvre pas la zone et que l'utilisateur veut du direct.
+ne couvre pas la zone et que l'utilisateur veut du direct. Une zone déjà
+cherchée il y a moins de 5 jours est servie sans frais par `search` lui-même
+(`source: "cache"`, âge dans `freshness`) : `refresh=true` seulement si
+l'utilisateur demande explicitement les annonces du jour.
 
 Pour toute question du type « ce bien / cette zone, ça vaut quoi ? », appelle
 **`dossier`** en premier : un seul appel lance en parallèle les prix DVF sur la

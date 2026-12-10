@@ -1300,6 +1300,18 @@
           "title": "Limit",
           "type": "integer"
         },
+        "max_age_days": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Age Days"
+        },
         "page": {
           "default": 1,
           "title": "Page",
@@ -1316,6 +1328,11 @@
           ],
           "default": null,
           "title": "Query"
+        },
+        "refresh": {
+          "default": false,
+          "title": "Refresh",
+          "type": "boolean"
         },
         "site": {
           "title": "Site",
