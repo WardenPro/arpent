@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 from hypothesis import given, settings, strategies as st
-from pydantic import ValidationError
 
 from arpent.tools.cache_search import CacheQuery
 from arpent.tools.query_parse import parse
@@ -304,65 +303,120 @@ def test_lookup_strips_the_arrondissement_suffix(monkeypatch):
     assert seen[0] == ("paris", "paris")
 
 
-# -------------------------------------------------- bugs avérés (xfail strict)
+# -------------------------------------------------- bugs corrigés : nombres, mots vides, voitures
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : query_parse.py:59 — _PRICE_MIN lit « plus de 3 pièces » comme un prix "
-    "minimum de 3 € ; le nombre de pièces est perdu et « pieces » devient un mot-clé"))
-def test_plus_de_3_pieces_is_a_room_count_not_a_price():
-    assert filters("maison plus de 3 pièces") == {"property_type": "house", "rooms_min": 3}
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : query_parse.py:55 — _NUM avale les espaces et le nombre suivant : "
-    "« moins de 200 000 3 pièces » donne price_max = 2 000 003"))
-def test_a_bare_price_followed_by_a_room_count_keeps_both():
-    assert filters("appartement moins de 200 000 3 pièces") == {
-        "property_type": "apartment", "price_max": 200_000, "rooms_min": 3}
+@pytest.mark.parametrize("text", [
+    "maison plus de 3 pièces", "maison au moins 3 pièces", "maison minimum 3 pièces",
+    "maison à partir de 3 pièces", "maison 3 pièces", "maison 3p",
+])
+def test_a_bounded_room_count_is_a_room_count_not_a_price(text):
+    # « plus de 3 pièces » était lu comme un prix minimum de 3 € ; « au moins »
+    # laissait « moins » en mot-clé.
+    assert filters(text) == {"property_type": "house", "rooms_min": 3}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : query_parse.py:206 — dans « au moins 3 pièces », « moins » n'est pas un mot "
-    "vide : il devient un mot-clé qui restreint la recherche aux annonces qui le contiennent"))
-def test_au_moins_leaves_no_keyword_behind():
-    assert filters("maison au moins 3 pièces") == {"property_type": "house", "rooms_min": 3}
+@pytest.mark.parametrize("text,price", [
+    ("appartement moins de 200 000 3 pièces", 200_000),
+    ("appartement moins de 200.000 3 pièces", 200_000),
+    ("appartement max 1 500 000 3 pièces", 1_500_000),
+    ("appartement moins de 900 3 pièces", 900),
+])
+def test_a_bare_price_followed_by_a_room_count_keeps_both(text, price):
+    # _NUM avalait les espaces et le nombre suivant : 2 000 003 €.
+    assert filters(text) == {"property_type": "apartment", "price_max": price, "rooms_min": 3}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : query_parse.py:58 — un budget sans « moins de / max / budget » (« 250k ») "
-    "devient le mot-clé « 250k », qui ne trouve aucune annonce"))
-def test_a_bare_budget_is_a_price_ceiling():
-    assert filters("maison 250k Rennes") == {
-        "property_type": "house", "city": "Rennes", "price_max": 250_000}
+def test_a_price_and_a_postcode_stay_apart():
+    assert filters("maison moins de 300 000 54000") == {
+        "property_type": "house", "price_max": 300_000, "zipcode": "54000"}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : query_parse.py:55 — dans l'alternative des unités, « m » passe avant "
-    "« millions » : « 1,5 millions » donne bien 1 500 000 € mais laisse le mot-clé "
-    "« illions », qui ne trouve aucune annonce"))
-def test_millions_leaves_no_keyword_behind():
-    assert filters("appartement budget 1,5 millions") == {
-        "property_type": "apartment", "price_max": 1_500_000}
+def test_a_price_floor_followed_by_a_room_count_keeps_both():
+    assert filters("maison plus de 200 000 4 pièces") == {
+        "property_type": "house", "price_min": 200_000, "rooms_min": 4}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : query_parse.py:51 — « neuf » est essayé avant « programme neuf » : "
-    "« programme » reste un mot-clé en plus de la caractéristique"))
-def test_programme_neuf_is_one_feature():
-    assert filters("appartement programme neuf") == {"property_type": "apartment", "q": "neuf"}
+def test_moins_de_n_pieces_is_not_a_price_either():
+    # Pas de borne max de pièces dans CacheQuery : on garde le nombre, sans
+    # inventer un prix plafond de 3 €.
+    f = filters("appartement moins de 3 pièces")
+    assert "price_max" not in f and "q" not in f
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "manque : query_parse.py ne connaît pas les voitures ; « voiture » reste un "
-    "mot-clé et kind reste for_sale, la recherche part sur l'immobilier"))
-def test_a_car_query_switches_to_the_car_mode():
-    assert filters("voiture diesel moins de 10000 €").get("kind") == "car"
+@pytest.mark.parametrize("text,price", [
+    ("maison 250k Rennes", 250_000), ("maison 250 k€ Rennes", 250_000),
+    ("maison 250 keur Rennes", 250_000), ("maison 250 000 € Rennes", 250_000),
+    ("maison 250000 euros Rennes", 250_000), ("maison 1,2 M€ Rennes", 1_200_000),
+    ("maison 1,5 millions Rennes", 1_500_000),
+])
+def test_a_bare_budget_is_a_price_ceiling(text, price):
+    # « 250k » devenait un mot-clé, qui ne trouvait aucune annonce.
+    assert filters(text) == {"property_type": "house", "city": "Rennes", "price_max": price}
 
 
-@pytest.mark.xfail(strict=True, raises=ValidationError, reason=(
-    "bug : query_parse.py:209 — q n'est pas plafonné : une phrase de plus de 200 "
-    "caractères de mots inconnus produit un q que CacheQuery (max_length=200) refuse, "
-    "l'explorateur reçoit une 422"))
+@pytest.mark.parametrize("text", [
+    "maison 35000 Rennes",      # un code postal, pas un budget
+    "maison 3 m Rennes",        # des mètres, pas des millions
+    "maison 1990 Rennes",       # une année
+])
+def test_a_number_without_a_money_unit_is_not_a_budget(text):
+    assert "price_max" not in filters(text)
+
+
+def test_a_bare_budget_does_not_override_an_explicit_bound():
+    assert filters("maison min 200k 300k")["price_min"] == 200_000
+    assert "price_max" not in filters("maison min 200k 300k")
+
+
+@pytest.mark.parametrize("text,price", [
+    ("appartement budget 1,5 millions", 1_500_000),
+    ("appartement budget 2 millions", 2_000_000),
+    ("appartement moins de 1,5 million", 1_500_000),
+    ("appartement budget 1,5 millions d'euros", 1_500_000),
+    ("appartement max 1,2 M€", 1_200_000),
+])
+def test_millions_leave_no_keyword_behind(text, price):
+    # « m » passait avant « millions » : il restait le mot-clé « illions ».
+    assert filters(text) == {"property_type": "apartment", "price_max": price}
+
+
+@pytest.mark.parametrize("text", ["appartement programme neuf", "appartement neuf"])
+def test_programme_neuf_is_one_feature(text):
+    assert filters(text) == {"property_type": "apartment", "q": "neuf"}
+
+
+@pytest.mark.parametrize("text", [
+    "voiture diesel moins de 10000 €", "voitures diesel", "une auto pas chère",
+    "véhicule utilitaire", "Peugeot 208 moins de 10000 €", "vw golf",
+])
+def test_a_car_query_switches_to_the_car_mode(text):
+    f = filters(text)
+    assert f["kind"] == "car"
+    assert "property_type" not in f
+    assert not {"voiture", "voitures", "auto", "vehicule"} & set((f.get("q") or "").split(", "))
+
+
+def test_a_car_brand_stays_a_keyword():
+    f = filters("peugeot 208 moins de 10000 €")
+    assert f == {"kind": "car", "price_max": 10_000, "q": "peugeot"}
+
+
+def test_a_word_that_merely_contains_auto_is_not_a_car():
+    assert "kind" not in filters("maison chauffage automatique")
+
+
 def test_a_long_sentence_still_yields_a_valid_query():
+    # Plus de 200 caractères de mots inconnus : q n'était pas plafonné, 422.
     words = " ".join(f"mot{i:03d}" for i in range(45))   # 269 caractères
-    CacheQuery(**parse(words, towns)["filters"])
+    out = parse(words, towns)
+    CacheQuery(**out["filters"])
+    q = out["filters"]["q"]
+    assert len(q) <= 200 and q.startswith("mot000, mot001")
+    # Des termes entiers seulement, et une puce par terme gardé.
+    assert all(t.startswith("mot") and len(t) == 6 for t in q.split(", "))
+    assert len([c for c in out["chips"] if c["field"] == "q"]) == len(q.split(", "))
+
+
+def test_a_long_sentence_keeps_its_features_first():
+    text = "appartement vue mer " + " ".join(f"mot{i:03d}" for i in range(45))
+    assert filters(text)["q"].startswith("vue mer, mot000")
