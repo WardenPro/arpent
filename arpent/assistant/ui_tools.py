@@ -46,17 +46,12 @@ PRESENT_LISTINGS = ToolSpec(
 
 PRESENT_PRICE_CHART = ToolSpec(
     "present_price_chart",
-    "Affiche dans la conversation le graphique de l'évolution du prix médian au m² "
-    "d'une ville, trimestre par trimestre, mesuré par le site sur les ventes "
-    "notariées DVF : la ville face à son département, et ses secteurs "
-    "(arrondissements, ou communes voisines). Appelle-le dès que tu parles du "
-    "niveau ou de l'évolution des prix d'une ville. Renvoie les derniers chiffres : "
-    "cite-les tels quels.",
+    "Graphique du prix médian au m² d'une ville par trimestre, mesuré par le site "
+    "sur DVF (ville, département, secteurs). Renvoie les chiffres à citer.",
     {
         "type": "object",
         "properties": {
-            "commune": {"type": "string", "maxLength": 80,
-                        "description": "nom de la commune (« Bordeaux », « Paris ») ou code INSEE"},
+            "commune": {"type": "string", "maxLength": 80, "description": "nom ou code INSEE"},
             "property_type": {"type": "string", "enum": ["apartment", "house", "all"]},
             "since_year": {"type": "integer", "minimum": 2014},
         },
@@ -66,17 +61,15 @@ PRESENT_PRICE_CHART = ToolSpec(
 
 PRESENT_CHART = ToolSpec(
     "present_chart",
-    "Affiche un graphique simple (barres ou courbe) de chiffres DÉJÀ obtenus par tes "
-    "outils : comparer des annonces (prix au m², décote), des scénarios de "
-    "financement, des loyers… Jamais de chiffre inventé ou estimé de tête ; cite la "
-    "source. Pour les prix d'une ville, préfère present_price_chart.",
+    "Graphique (barres ou courbe) de chiffres déjà donnés par tes outils, jamais "
+    "estimés ; cite la source.",
     {
         "type": "object",
         "properties": {
             "title": {"type": "string", "maxLength": 80},
             "subtitle": {"type": "string", "maxLength": 120},
             "kind": {"type": "string", "enum": ["bar", "line"]},
-            "unit": {"type": "string", "maxLength": 12, "description": "ex. « €/m² », « € », « % »"},
+            "unit": {"type": "string", "maxLength": 12},
             "labels": {"type": "array", "items": {"type": "string", "maxLength": 40},
                        "minItems": 1, "maxItems": MAX_POINTS},
             "series": {
@@ -86,8 +79,7 @@ PRESENT_CHART = ToolSpec(
                     "values": {"type": "array", "items": {"type": ["number", "null"]}},
                 }, "required": ["name", "values"]},
             },
-            "source": {"type": "string", "maxLength": 80,
-                       "description": "l'outil ou la donnée d'où viennent les chiffres"},
+            "source": {"type": "string", "maxLength": 80},
         },
         "required": ["title", "kind", "labels", "series", "source"],
     },
