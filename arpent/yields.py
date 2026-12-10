@@ -44,6 +44,10 @@ MIN_SALES = 5
 RENT_PPSQM_MIN = 4.0
 RENT_PPSQM_MAX = 60.0
 
+# The scrapers store a rental ad under the search's kind, `for_rent`; `rental`
+# is the name this module was first written against and is still accepted.
+RENTAL_KINDS = "('for_rent', 'rental')"
+
 _RENTS_CTE = f"""
     SELECT h3_latlng_to_cell(lat, lng, {{res}}) AS cell,
            count(*)                              AS n_rent,
@@ -52,7 +56,7 @@ _RENTS_CTE = f"""
            median(surface)                       AS rent_surface,
            mode(property_type)                   AS rent_type
     FROM lbc.listings
-    WHERE kind = 'for_rent' AND removed_at IS NULL
+    WHERE kind IN {RENTAL_KINDS} AND removed_at IS NULL
       AND price > 0 AND surface > 0
       AND price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}
       AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
@@ -128,8 +132,12 @@ def commune_yield(
     city: Optional[str] = None,
     property_type: Optional[str] = None,
     res: int = 8,
+    with_cells: bool = True,
 ) -> dict:
     """Gross yield for one commune, both sides shown, plus its cells.
+
+    `with_cells=False` skips the per-cell breakdown (and the H3 grid it reads):
+    the map's comparison panel only needs the commune's own figure.
 
     Deliberately returns the ingredients and not just the ratio: a yield of
     7,4 % computed on four rentals is a different statement from the same
@@ -138,7 +146,7 @@ def commune_yield(
     if not insee and not city:
         raise ValueError("insee or city is required")
 
-    where = ["kind = 'for_rent'", "removed_at IS NULL", "price > 0", "surface > 0",
+    where = [f"kind IN {RENTAL_KINDS}", "removed_at IS NULL", "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
     name = _commune_name(insee) if insee else None
@@ -203,7 +211,7 @@ def commune_yield(
             "dominant_type": rent.get("rent_type"),
         },
         "sales": sale,
-        "cells": _commune_cells(code, res) if code else [],
+        "cells": _commune_cells(code, res) if code and with_cells else [],
         "caveats": caveats,
     }
 

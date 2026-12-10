@@ -277,6 +277,201 @@ class Place(BaseModel):
     lng: float
 
 
+SectionKind = Literal["all", "apartment", "house"]
+
+
+class SectionsMap(BaseModel):
+    """GeoJSON FeatureCollection of cadastral sections coloured by their median
+    €/m² (`properties.value`), and the legend's six classes. `available` is
+    false when the DVF file predates the sections build."""
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    features: list[dict[str, Any]]
+    breaks: list[float]
+    kind: SectionKind
+    too_wide: bool
+    truncated: bool
+    available: bool
+    value_kind: str
+
+
+class ZonePrices(BaseModel):
+    n: int
+    p25: Optional[float] = None
+    median: Optional[float] = None
+    p75: Optional[float] = None
+
+
+class ZoneYear(BaseModel):
+    year: int
+    n: int
+    median: Optional[float] = None
+
+
+class ZoneEvolution(BaseModel):
+    years: list[ZoneYear]
+    change_pct: Optional[float] = None
+    from_year: Optional[int] = None
+    to_year: Optional[int] = None
+
+
+class ZoneDpe(BaseModel):
+    scope: Literal["commune", "section_bbox"]
+    counts: dict[str, int]
+    total: int
+    passoires_pct: Optional[float] = None
+
+
+class ZoneRents(BaseModel):
+    scope: Literal["commune"]
+    n: int
+    median_ppsqm: Optional[float] = None
+    median_rent: Optional[float] = None
+    dominant_type: Optional[str] = None
+
+
+class ZoneYield(BaseModel):
+    scope: Literal["commune"]
+    gross_yield_pct: Optional[float] = None
+    sale_ppsqm: Optional[float] = None
+    sale_basis: Optional[str] = None
+    n_rents: int
+    n_sales: int
+
+
+class ZoneDoctors(BaseModel):
+    radius_m: int
+    n: int
+
+
+class ZoneOut(BaseModel):
+    code: str
+    type: Literal["section", "commune"]
+    label: str
+    commune: Optional[str] = None
+    code_commune: str
+    found: bool
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    bbox: Optional[list[float]] = None
+    prices: Optional[ZonePrices] = None
+    evolution: Optional[ZoneEvolution] = None
+    dpe: Optional[ZoneDpe] = None
+    rents: Optional[ZoneRents] = None
+    yield_: Optional[ZoneYield] = Field(None, alias="yield")
+    doctors: Optional[ZoneDoctors] = None
+    # Source → message, for the sources that failed on this zone.
+    errors: dict[str, str]
+
+    model_config = {"populate_by_name": True}
+
+
+class CompareTab(BaseModel):
+    key: str
+    label: str
+    available: bool
+    source: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class ZoneCompare(BaseModel):
+    kind: SectionKind
+    zones: list[ZoneOut]
+    tabs: list[CompareTab]
+
+
+class BuildingParcel(BaseModel):
+    idu: str
+    section_code: Optional[str] = None
+    code_insee: Optional[str] = None
+    commune: Optional[str] = None
+    section: Optional[str] = None
+    numero: Optional[str] = None
+    contenance_m2: Optional[int] = None
+
+
+class BuildingZoning(BaseModel):
+    document: str
+    zone: Optional[str] = None
+    zone_type: Optional[str] = None
+    label_long: Optional[str] = None
+
+
+class BuildingFacts(BaseModel):
+    logements: Optional[int] = None
+    niveaux: Optional[int] = None
+    annee_construction: Optional[int] = None
+    periode: Optional[str] = None
+    usage: Optional[str] = None
+    source: str
+
+
+class MedianRef(BaseModel):
+    code: str
+    label: Optional[str] = None
+    median_ppsqm: Optional[float] = None
+    n: int
+
+
+class BuildingDpe(BaseModel):
+    etiquette_dpe: Optional[str] = None
+    etiquette_ges: Optional[str] = None
+    surface: Optional[float] = None
+    conso_kwh_m2: Optional[float] = None
+    energie: Optional[str] = None
+    date: Optional[str] = None
+    complement: Optional[str] = None
+
+
+class BuildingFloor(BaseModel):
+    floor: Optional[int] = None
+    label: str
+    items: list[BuildingDpe]
+
+
+class BuildingDpeBlock(BaseModel):
+    total: int
+    floors: list[BuildingFloor]
+
+
+class BuildingSale(BaseModel):
+    date: str
+    price: Optional[float] = None
+    ppsqm: Optional[float] = None
+    surface: Optional[float] = None
+    type_local: Optional[str] = None
+    lots: int
+
+
+class BuildingSaleYear(BaseModel):
+    year: int
+    n: int
+    median_ppsqm: Optional[float] = None
+    sales: list[BuildingSale]
+
+
+class BuildingSales(BaseModel):
+    total: int
+    years: list[BuildingSaleYear]
+    # False when the parcel's sales cannot be read (no parcel id in DVF).
+    available: bool
+
+
+class BuildingSheet(BaseModel):
+    lat: float
+    lng: float
+    id: str
+    rnb_id: Optional[str] = None
+    address: Optional[str] = None
+    parcel: Optional[BuildingParcel] = None
+    zoning: Optional[BuildingZoning] = None
+    building: Optional[BuildingFacts] = None
+    section_median: Optional[MedianRef] = None
+    commune_median: Optional[MedianRef] = None
+    dpe: BuildingDpeBlock
+    sales: BuildingSales
+    errors: dict[str, str]
+
+
 # ---------------------------------------------------------------- accounts
 
 LISTING_ID = r"^[A-Za-z0-9_.:-]+$"

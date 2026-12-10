@@ -543,6 +543,571 @@
         "title": "BrightDataTestOut",
         "type": "object"
       },
+      "BuildingDpe": {
+        "properties": {
+          "complement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complement"
+          },
+          "conso_kwh_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conso Kwh M2"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "energie": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Energie"
+          },
+          "etiquette_dpe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiquette Dpe"
+          },
+          "etiquette_ges": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiquette Ges"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface"
+          }
+        },
+        "title": "BuildingDpe",
+        "type": "object"
+      },
+      "BuildingDpeBlock": {
+        "properties": {
+          "floors": {
+            "items": {
+              "$ref": "#/components/schemas/BuildingFloor"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "floors"
+        ],
+        "title": "BuildingDpeBlock",
+        "type": "object"
+      },
+      "BuildingFacts": {
+        "properties": {
+          "annee_construction": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annee Construction"
+          },
+          "logements": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logements"
+          },
+          "niveaux": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Niveaux"
+          },
+          "periode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Periode"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "BuildingFacts",
+        "type": "object"
+      },
+      "BuildingFloor": {
+        "properties": {
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BuildingDpe"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "items"
+        ],
+        "title": "BuildingFloor",
+        "type": "object"
+      },
+      "BuildingParcel": {
+        "properties": {
+          "code_insee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Insee"
+          },
+          "commune": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commune"
+          },
+          "contenance_m2": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contenance M2"
+          },
+          "idu": {
+            "title": "Idu",
+            "type": "string"
+          },
+          "numero": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numero"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "section_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Code"
+          }
+        },
+        "required": [
+          "idu"
+        ],
+        "title": "BuildingParcel",
+        "type": "object"
+      },
+      "BuildingSale": {
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "lots": {
+            "title": "Lots",
+            "type": "integer"
+          },
+          "ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ppsqm"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface"
+          },
+          "type_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type Local"
+          }
+        },
+        "required": [
+          "date",
+          "lots"
+        ],
+        "title": "BuildingSale",
+        "type": "object"
+      },
+      "BuildingSaleYear": {
+        "properties": {
+          "median_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ppsqm"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "sales": {
+            "items": {
+              "$ref": "#/components/schemas/BuildingSale"
+            },
+            "title": "Sales",
+            "type": "array"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "n",
+          "sales"
+        ],
+        "title": "BuildingSaleYear",
+        "type": "object"
+      },
+      "BuildingSales": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/BuildingSaleYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "total",
+          "years",
+          "available"
+        ],
+        "title": "BuildingSales",
+        "type": "object"
+      },
+      "BuildingSheet": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "building": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BuildingFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commune_median": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MedianRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dpe": {
+            "$ref": "#/components/schemas/BuildingDpeBlock"
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lng": {
+            "title": "Lng",
+            "type": "number"
+          },
+          "parcel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BuildingParcel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rnb_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rnb Id"
+          },
+          "sales": {
+            "$ref": "#/components/schemas/BuildingSales"
+          },
+          "section_median": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MedianRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "zoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BuildingZoning"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "lat",
+          "lng",
+          "id",
+          "dpe",
+          "sales",
+          "errors"
+        ],
+        "title": "BuildingSheet",
+        "type": "object"
+      },
+      "BuildingZoning": {
+        "properties": {
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "label_long": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Long"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone"
+          },
+          "zone_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone Type"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "title": "BuildingZoning",
+        "type": "object"
+      },
       "ChatCreate": {
         "properties": {
           "agent_id": {
@@ -895,6 +1460,51 @@
           "value_kind"
         ],
         "title": "CommunesMap",
+        "type": "object"
+      },
+      "CompareTab": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "available"
+        ],
+        "title": "CompareTab",
         "type": "object"
       },
       "DocumentOut": {
@@ -2301,6 +2911,46 @@
           "csrf_token"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "MedianRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "median_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ppsqm"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "n"
+        ],
+        "title": "MedianRef",
         "type": "object"
       },
       "MessageIn": {
@@ -3812,6 +4462,68 @@
         "title": "SearchPage",
         "type": "object"
       },
+      "SectionsMap": {
+        "description": "GeoJSON FeatureCollection of cadastral sections coloured by their median\n€/m² (`properties.value`), and the legend's six classes. `available` is\nfalse when the DVF file predates the sections build.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "breaks": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
+          "features": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "all",
+              "apartment",
+              "house"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "too_wide": {
+            "title": "Too Wide",
+            "type": "boolean"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "FeatureCollection",
+            "default": "FeatureCollection",
+            "title": "Type",
+            "type": "string"
+          },
+          "value_kind": {
+            "title": "Value Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "features",
+          "breaks",
+          "kind",
+          "too_wide",
+          "truncated",
+          "available",
+          "value_kind"
+        ],
+        "title": "SectionsMap",
+        "type": "object"
+      },
       "ServiceStatus": {
         "description": "The admin's dashboard: what the site depends on, and what it spends.",
         "properties": {
@@ -4214,6 +4926,484 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "ZoneCompare": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "all",
+              "apartment",
+              "house"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/CompareTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneOut"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "zones",
+          "tabs"
+        ],
+        "title": "ZoneCompare",
+        "type": "object"
+      },
+      "ZoneDoctors": {
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "radius_m": {
+            "title": "Radius M",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "radius_m",
+          "n"
+        ],
+        "title": "ZoneDoctors",
+        "type": "object"
+      },
+      "ZoneDpe": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "passoires_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passoires Pct"
+          },
+          "scope": {
+            "enum": [
+              "commune",
+              "section_bbox"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope",
+          "counts",
+          "total"
+        ],
+        "title": "ZoneDpe",
+        "type": "object"
+      },
+      "ZoneEvolution": {
+        "properties": {
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "from_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Year"
+          },
+          "to_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Year"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "years"
+        ],
+        "title": "ZoneEvolution",
+        "type": "object"
+      },
+      "ZoneOut": {
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "code_commune": {
+            "title": "Code Commune",
+            "type": "string"
+          },
+          "commune": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commune"
+          },
+          "doctors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZoneDoctors"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dpe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZoneDpe"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "evolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZoneEvolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lng": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lng"
+          },
+          "prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZonePrices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZoneRents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "enum": [
+              "section",
+              "commune"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "yield": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZoneYield"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "type",
+          "label",
+          "code_commune",
+          "found",
+          "errors"
+        ],
+        "title": "ZoneOut",
+        "type": "object"
+      },
+      "ZonePrices": {
+        "properties": {
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "p25": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P25"
+          },
+          "p75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P75"
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "title": "ZonePrices",
+        "type": "object"
+      },
+      "ZoneRents": {
+        "properties": {
+          "dominant_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dominant Type"
+          },
+          "median_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ppsqm"
+          },
+          "median_rent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Rent"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "scope": {
+            "const": "commune",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "n"
+        ],
+        "title": "ZoneRents",
+        "type": "object"
+      },
+      "ZoneYear": {
+        "properties": {
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "n"
+        ],
+        "title": "ZoneYear",
+        "type": "object"
+      },
+      "ZoneYield": {
+        "properties": {
+          "gross_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Yield Pct"
+          },
+          "n_rents": {
+            "title": "N Rents",
+            "type": "integer"
+          },
+          "n_sales": {
+            "title": "N Sales",
+            "type": "integer"
+          },
+          "sale_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Basis"
+          },
+          "sale_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Ppsqm"
+          },
+          "scope": {
+            "const": "commune",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "n_rents",
+          "n_sales"
+        ],
+        "title": "ZoneYield",
         "type": "object"
       }
     }
@@ -7568,6 +8758,62 @@
         ]
       }
     },
+    "/api/v1/map/building": {
+      "get": {
+        "description": "Fiche bâtiment : parcelle, PLU, RNB/BDNB, DPE de l'adresse et ventes DVF de la parcelle.",
+        "operationId": "building_api_v1_map_building_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "lat",
+            "required": true,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "title": "Lat",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lng",
+            "required": true,
+            "schema": {
+              "maximum": 180,
+              "minimum": -180,
+              "title": "Lng",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildingSheet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Building",
+        "tags": [
+          "map"
+        ]
+      }
+    },
     "/api/v1/map/communes": {
       "get": {
         "description": "Prix de vente au m² par commune dans la zone affichée, et annonces actives par commune.",
@@ -8164,6 +9410,140 @@
           }
         },
         "summary": "Place",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/v1/map/sections": {
+      "get": {
+        "description": "Médiane €/m² des ventes par section cadastrale dans la zone affichée (contours Etalab).",
+        "operationId": "sections_api_v1_map_sections_get",
+        "parameters": [
+          {
+            "description": "ouest,sud,est,nord",
+            "in": "query",
+            "name": "bbox",
+            "required": true,
+            "schema": {
+              "description": "ouest,sud,est,nord",
+              "maxLength": 100,
+              "pattern": "^-?\\d+(\\.\\d+)?(,-?\\d+(\\.\\d+)?){3}$",
+              "title": "Bbox",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "apartment",
+                "house"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectionsMap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Sections",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/v1/map/zones/compare": {
+      "get": {
+        "description": "Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone.",
+        "operationId": "compare_zones_api_v1_map_zones_compare_get",
+        "parameters": [
+          {
+            "description": "communes (INSEE) et/ou sections, séparées par des virgules ; la première est la référence",
+            "in": "query",
+            "name": "codes",
+            "required": true,
+            "schema": {
+              "description": "communes (INSEE) et/ou sections, séparées par des virgules ; la première est la référence",
+              "maxLength": 60,
+              "pattern": "^\\d[\\dAB]\\d{3}(\\d{3}[0-9A-Z]{2})?(,\\d[\\dAB]\\d{3}(\\d{3}[0-9A-Z]{2})?){0,3}$",
+              "title": "Codes",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "apartment",
+                "house"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneCompare"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Zones",
         "tags": [
           "map"
         ]
