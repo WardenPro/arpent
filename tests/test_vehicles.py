@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from mcp_scraper import store
-from mcp_scraper.adapters.leboncoin import _build_api_body, _build_url
-from mcp_scraper.filters import SearchFilters, matches
-from mcp_scraper.indexer.area import _extra
-from mcp_scraper.schemas import Listing, Location, Money
-from mcp_scraper.text import fold
+from arpent import store
+from arpent.adapters.leboncoin import _build_api_body, _build_url
+from arpent.filters import SearchFilters, matches
+from arpent.indexer.area import _extra
+from arpent.schemas import Listing, Location, Money
+from arpent.text import fold
 from tests.fixtures import AD_FULL
 
 
@@ -222,7 +222,7 @@ def test_a_car_missing_its_mileage_is_dropped_by_a_mileage_filter():
 def test_a_real_lbc_payload_matches_its_own_filters():
     """Guards the attribute *labels*: the fixture mirrors a live ad, so a
     renamed key_label breaks here rather than in production."""
-    from mcp_scraper.adapters.leboncoin import listing_from_ad
+    from arpent.adapters.leboncoin import listing_from_ad
 
     l = listing_from_ad(AD_FULL)
     assert matches(l, SearchFilters(
@@ -307,7 +307,7 @@ def _planned_bands(kind: str, totals) -> list[str]:
     """Run `Sweeper.plan` with the network stubbed out, return the band keys."""
     import asyncio
 
-    from mcp_scraper.indexer.area import Sweeper
+    from arpent.indexer.area import Sweeper
 
     sw = Sweeper(department="57", kind=kind, checkpoint=Path(tempfile.mkdtemp()) / "cp.json")
     seen: list[str] = []
@@ -348,7 +348,7 @@ def test_property_sweep_keeps_its_own_edges():
 def test_dense_car_band_is_split_rather_than_truncated():
     # 2 657 ads in 20-30k (measured on dept 57) must not come back truncated:
     # halving it stays inside DEPTH_CAP long before MAX_SPLIT_DEPTH.
-    from mcp_scraper.indexer.area import DEPTH_CAP
+    from arpent.indexer.area import DEPTH_CAP
 
     def totals(band):
         lo, hi = band.lo or 0, band.hi
@@ -359,7 +359,7 @@ def test_dense_car_band_is_split_rather_than_truncated():
 
     import asyncio
 
-    from mcp_scraper.indexer.area import Sweeper
+    from arpent.indexer.area import Sweeper
 
     sw = Sweeper(department="57", kind="car",
                  checkpoint=Path(tempfile.mkdtemp()) / "cp.json")
@@ -372,7 +372,7 @@ def test_dense_car_band_is_split_rather_than_truncated():
 
 def _run_cli(argv, reports, monkeypatch, capsys):
     """Drive the indexer CLI with `sweep` stubbed. Returns (exit_code, swept, payload)."""
-    import mcp_scraper.indexer.__main__ as cli
+    import arpent.indexer.__main__ as cli
 
     swept: list[str] = []
     queue = list(reports)
@@ -382,7 +382,7 @@ def _run_cli(argv, reports, monkeypatch, capsys):
         return {"department": dept, **queue.pop(0)}
 
     monkeypatch.setattr(cli, "sweep", fake_sweep)
-    monkeypatch.setattr("sys.argv", ["mcp_scraper.indexer", *argv])
+    monkeypatch.setattr("sys.argv", ["arpent.indexer", *argv])
     code = cli.main()
     return code, swept, json.loads(capsys.readouterr().out)
 
@@ -426,7 +426,7 @@ def test_model_token_keeps_leboncoin_spelling():
 
     Upper-casing or underscore-joining any of these returns 0 ads.
     """
-    from mcp_scraper.adapters.leboncoin import _car_model_token
+    from arpent.adapters.leboncoin import _car_model_token
 
     def tok(brand, model):
         return _car_model_token(SearchFilters(kind="car", brand=brand, model=model))
@@ -449,7 +449,7 @@ def _search_pages(monkeypatch, pages, **filter_kw):
     """Drive `_search_with` over canned pages. Returns (kept, urls_requested)."""
     import asyncio
 
-    from mcp_scraper.adapters.leboncoin import LeboncoinAdapter
+    from arpent.adapters.leboncoin import LeboncoinAdapter
 
     a = LeboncoinAdapter()
     urls: list[str] = []

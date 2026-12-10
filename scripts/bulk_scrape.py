@@ -21,7 +21,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Load .env (BRD_TOKEN etc.) before importing the scraper modules so the
-# adapters see the credentials. Same minimal loader as `mcp_scraper.server`.
+# adapters see the credentials. Same minimal loader as `arpent.server`.
 import os  # noqa: E402
 
 for _cand in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"):
@@ -37,9 +37,9 @@ for _cand in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".en
                 os.environ[_key] = _val
         break
 
-from mcp_scraper import store  # noqa: E402
-from mcp_scraper.adapters import registry  # noqa: E402
-from mcp_scraper.filters import (  # noqa: E402
+from arpent import store  # noqa: E402
+from arpent.adapters import registry  # noqa: E402
+from arpent.filters import (  # noqa: E402
     listing_brand,
     listing_fuel,
     listing_gearbox,
@@ -144,7 +144,7 @@ async def main_async(args) -> int:
 
     # Clean up the warm browser if backend chains hit it.
     try:
-        from mcp_scraper.browser import get_pool
+        from arpent.browser import get_pool
         await get_pool().stop()
     except Exception:
         pass

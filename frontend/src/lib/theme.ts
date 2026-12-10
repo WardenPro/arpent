@@ -1,6 +1,6 @@
 export type Theme = 'dark' | 'light'
 
-const KEY = 'lbc.theme'
+const KEY = 'arpent.theme'
 
 /** The stored choice, else dark — the captures' look is the default. */
 export function readTheme(storage: Pick<Storage, 'getItem'> = localStorage): Theme {

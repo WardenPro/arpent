@@ -15,7 +15,7 @@ export interface BeforeInstallPromptEvent extends Event {
 /** What the banner can offer: Chrome's own dialog, the iPhone steps, or nothing. */
 export type InstallOffer = 'prompt' | 'ios' | null
 
-const KEY = 'lbc.install.dismissed'
+const KEY = 'arpent.install.dismissed'
 /** « Plus tard » is a month, not forever: the phone may change, the mind too. */
 export const SNOOZE_MS = 30 * 24 * 3600 * 1000
 

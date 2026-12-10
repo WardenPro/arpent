@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper.api import __main__ as cli, ratelimit
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import UserSession, now
+from arpent.api import __main__ as cli, ratelimit
+from arpent.appdb import accounts, db
+from arpent.appdb.models import UserSession, now
 
 from .test_api_accounts import PASSWORD, actions, client, logged_in, make_user
 
@@ -142,11 +142,11 @@ def test_an_unknown_or_expired_reset_link_is_404():
 
 
 def test_cli_reset_link_for_the_locked_out_admin(monkeypatch, capsys):
-    monkeypatch.setenv("LBC_PUBLIC_URL", "https://lbc.example")
+    monkeypatch.setenv("ARPENT_PUBLIC_URL", "https://arpent.example")
     make_user("root@b.fr", admin=True)
     cli.main(["reset-link", "--email", "Root@b.fr"])
     url = capsys.readouterr().out.strip()
-    assert url.startswith("https://lbc.example/reinitialiser/")
+    assert url.startswith("https://arpent.example/reinitialiser/")
     assert client().get(f"/api/v1/auth/reset/{url.rsplit('/', 1)[1]}").status_code == 200
     with pytest.raises(SystemExit, match="aucun compte"):
         cli.main(["reset-link", "--email", "ghost@b.fr"])

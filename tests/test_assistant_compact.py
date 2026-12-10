@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 
-from mcp_scraper.appdb.models import Document
-from mcp_scraper.assistant import attachments, compact, mcp_bridge
-from mcp_scraper.assistant.config import ModelSpec
-from mcp_scraper.assistant.providers import Message, ToolCall
-from mcp_scraper.assistant.service import usage_cost
+from arpent.appdb.models import Document
+from arpent.assistant import attachments, compact, mcp_bridge
+from arpent.assistant.config import ModelSpec
+from arpent.assistant.providers import Message, ToolCall
+from arpent.assistant.service import usage_cost
 
 BIG = json.dumps({"rows": [{"commune": f"Ville {i}", "prix_m2": 2000 + i} for i in range(200)]
                   + [{"commune": "Nancy", "prix_m2": 2650, "note": "centre"}]})
@@ -76,8 +76,8 @@ def test_stub_fits_well_under_a_result():
 
 
 async def test_a_turn_greps_an_earlier_result_back():
-    from mcp_scraper.assistant import loop
-    from mcp_scraper.assistant.providers.fake import FakeProvider
+    from arpent.assistant import loop
+    from arpent.assistant.providers.fake import FakeProvider
 
     msgs, shelf = compact.compact(conversation()[:7])  # the second question, unanswered
     fake = FakeProvider([

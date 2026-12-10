@@ -14,9 +14,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select
 
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import Notification, PushSubscription
-from mcp_scraper.worker import push
+from arpent.appdb import db
+from arpent.appdb.models import Notification, PushSubscription
+from arpent.worker import push
 
 from .test_api_chats import app_with, login
 
@@ -38,8 +38,8 @@ def _browser_keys() -> dict[str, str]:
 @pytest.fixture
 def vapid(monkeypatch):
     key = push.generate_key()
-    monkeypatch.setenv("LBC_VAPID_PRIVATE_KEY", key)
-    monkeypatch.setenv("LBC_VAPID_SUBJECT", "mailto:admin@exemple.fr")
+    monkeypatch.setenv("ARPENT_VAPID_PRIVATE_KEY", key)
+    monkeypatch.setenv("ARPENT_VAPID_SUBJECT", "mailto:admin@exemple.fr")
     return key
 
 
@@ -72,7 +72,7 @@ def _device(user_id, endpoint=FCM):
     ("https://fcm.googleapis.com:8443/x", False),
     ("https://evil-fcm.googleapis.com.attacker.fr/x", False),
     ("https://169.254.169.254/latest", False),
-    ("https://lbc-api:8003/api", False),
+    ("https://arpent-api:8003/api", False),
 ])
 def test_only_known_push_services(url, ok):
     assert push.endpoint_allowed(url) is ok
@@ -83,7 +83,7 @@ def test_keys_are_generated_and_the_public_one_derived(vapid, capsys):
     assert len(public) == 65 and public[0] == 4  # an uncompressed P-256 point
     assert push.main(["--keys"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("LBC_VAPID_PRIVATE_KEY=") and "clé publique" in out
+    assert out.startswith("ARPENT_VAPID_PRIVATE_KEY=") and "clé publique" in out
     assert push.main([]) == 2
 
 
@@ -91,7 +91,7 @@ def test_messages_say_what_was_found():
     one = Notification(id=7, kind="price_drop", listing_id="a1", title="Maison",
                        detail="−10 %", search_name="Nancy")
     assert push.message([one]) == {"title": "Baisse de prix · Nancy", "body": "Maison — −10 %",
-                                   "url": "/annonces/a1", "tag": "lbc-7"}
+                                   "url": "/annonces/a1", "tag": "arpent-7"}
     picks = [Notification(kind="ai_pick", listing_id=f"p{i}", title=f"T{i}", detail="",
                           search_name="Nancy") for i in range(5)]
     msg = push.message(picks)
@@ -138,7 +138,7 @@ def test_each_person_gets_one_message_per_device_once(vapid):
 
 
 def test_nothing_is_sent_while_push_is_not_configured(monkeypatch):
-    monkeypatch.delenv("LBC_VAPID_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("ARPENT_VAPID_PRIVATE_KEY", raising=False)
     with db.session() as s:
         assert push.send_pending(s, NOW) == 0
     assert push.public_key() is None
@@ -173,7 +173,7 @@ def test_api_subscribes_a_device_and_forgets_it(vapid):
     assert alice.get("/api/v1/push").json() == {"public_key": push.public_key()}
     keys = _browser_keys()
     assert alice.post("/api/v1/push/subscriptions",
-                      json={"endpoint": "https://lbc-api:8003/x", "keys": keys}).status_code == 400
+                      json={"endpoint": "https://arpent-api:8003/x", "keys": keys}).status_code == 400
     assert alice.post("/api/v1/push/subscriptions",
                       json={"endpoint": FCM, "keys": keys}).status_code == 204
     # The same browser, now signed in as Bob, takes the device over.
@@ -200,7 +200,7 @@ def test_api_caps_the_devices_and_refuses_when_push_is_off(vapid, monkeypatch):
                       json={"endpoint": f"{FCM}/{i}", "keys": keys}).status_code == 204
     r = c.post("/api/v1/push/subscriptions", json={"endpoint": f"{FCM}/10", "keys": keys})
     assert r.status_code == 409
-    monkeypatch.delenv("LBC_VAPID_PRIVATE_KEY")
+    monkeypatch.delenv("ARPENT_VAPID_PRIVATE_KEY")
     assert c.get("/api/v1/push").json() == {"public_key": None}
     r = c.post("/api/v1/push/subscriptions", json={"endpoint": f"{FCM}/0", "keys": keys})
     assert r.status_code == 503

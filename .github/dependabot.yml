@@ -14,6 +14,11 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    groups:
+      # init and analyze must run the same CodeQL version: bumped apart, the
+      # analyze step refuses the other's configuration and both PRs fail.
+      codeql:
+        patterns: ["github/codeql-action*"]
   # Base images (Dockerfile) and service images (compose) are pinned by
   # digest; these keep the digests moving, one reviewed PR at a time.
   - package-ecosystem: docker

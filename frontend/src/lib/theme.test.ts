@@ -7,7 +7,7 @@ describe('theme', () => {
   })
 
   it('ignores an unknown stored value', () => {
-    localStorage.setItem('lbc.theme', 'sepia')
+    localStorage.setItem('arpent.theme', 'sepia')
     expect(readTheme()).toBe('dark')
   })
 

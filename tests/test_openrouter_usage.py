@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from mcp_scraper.assistant.providers import Message, Usage, openai_compat
+from arpent.assistant.providers import Message, Usage, openai_compat
 
 from .test_assistant_providers import collect, spec, sse, transport
 

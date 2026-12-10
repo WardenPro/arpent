@@ -3,12 +3,12 @@ import { defineConfig, devices } from '@playwright/test'
 import { STATE } from './e2e/demo'
 
 /**
- * End-to-end tests against the real `lbc-api` serving the built SPA over the
+ * End-to-end tests against the real `arpent-api` serving the built SPA over the
  * demo world (../e2e/server.py) — no mocks between the browser and SQL.
  * `npm run build` must have run first (`npm run e2e` does both).
  */
 const port = Number(process.env.E2E_PORT ?? 8010)
-const python = process.env.LBC_E2E_PYTHON ?? '../.venv/bin/python'
+const python = process.env.ARPENT_E2E_PYTHON ?? '../.venv/bin/python'
 // A preinstalled browser (e.g. /opt/pw-browsers/chromium) instead of `playwright install`.
 const executablePath = process.env.PW_CHROMIUM_PATH || undefined
 

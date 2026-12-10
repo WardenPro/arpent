@@ -12,7 +12,7 @@
 #
 # Chain (BACKEND=auto, the default): Web Unlocker first, then the residential
 # proxy, then the local browser. Each tier is asked only when the one before
-# missed. A miss is an error, a timeout (LBC_UNLOCKER_TIMEOUT, 150 s on the
+# missed. A miss is an error, a timeout (ARPENT_UNLOCKER_TIMEOUT, 150 s on the
 # search page), a block page, or an empty page inside the count leboncoin
 # announced. The unlocker's JSON route falls back to its HTML page before the
 # proxy is asked. A page leboncoin reports as zero results is an answer and is
@@ -28,7 +28,7 @@
 # The report ends with `pages_by_backend`: how many pages each tier served, and
 # how many no tier could — the throughput measurement for this sweep.
 #
-# Progress is checkpointed to ~/.lbc-cache/sweep-leboncoin-<kind>-<dept>.json.
+# Progress is checkpointed to ~/.arpent/sweep-leboncoin-<kind>-<dept>.json.
 # Re-running is cheap: pages already stored are skipped. Delete that file to
 # force a full re-scrape.
 #
@@ -43,6 +43,6 @@ BACKEND="${BACKEND:-auto}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 cd "$ROOT"
-exec .venv/bin/python -m mcp_scraper.indexer \
+exec .venv/bin/python -m arpent.indexer \
   --department "$DEPT" --kind "$KIND" --backend "$BACKEND" \
   --concurrency "$CONC" --verbose

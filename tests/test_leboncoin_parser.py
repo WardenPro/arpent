@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.adapters.leboncoin import (
+from arpent.adapters.leboncoin import (
     _walk_for_ads,
     listing_from_ad,
 )
-from mcp_scraper.schemas import Listing
+from arpent.schemas import Listing
 from tests.fixtures import (
     AD_FULL,
     AD_MINIMAL,
@@ -282,8 +282,8 @@ def test_auto_tries_unlocker_before_proxy(monkeypatch):
     first and only fall back to proxy, then browser."""
     import asyncio
 
-    from mcp_scraper import brd
-    from mcp_scraper.adapters.leboncoin import LeboncoinAdapter
+    from arpent import brd
+    from arpent.adapters.leboncoin import LeboncoinAdapter
 
     tried: list[str] = []
 

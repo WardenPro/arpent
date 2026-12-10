@@ -188,7 +188,7 @@ describe('Sidebar', () => {
         expect(await req.json()).toEqual({ email: 'ami@exemple.fr', days: 7 })
         return {
           status: 201,
-          body: { token: 't', url: 'https://lbc.example/invitation/t', expires_at: 1 },
+          body: { token: 't', url: 'https://arpent.example/invitation/t', expires_at: 1 },
         }
       },
     })
@@ -199,12 +199,12 @@ describe('Sidebar', () => {
     await userEvent.type(screen.getByLabelText(/E-mail/), 'ami@exemple.fr')
     await userEvent.click(screen.getByRole('button', { name: 'Créer le lien' }))
     expect(await screen.findByLabelText('Lien d’invitation')).toHaveValue(
-      'https://lbc.example/invitation/t',
+      'https://arpent.example/invitation/t',
     )
     const writeText = vi.fn(() => Promise.resolve())
     Object.assign(navigator, { clipboard: { writeText } })
     await userEvent.click(screen.getByRole('button', { name: 'Copier le lien' }))
-    expect(writeText).toHaveBeenCalledWith('https://lbc.example/invitation/t')
+    expect(writeText).toHaveBeenCalledWith('https://arpent.example/invitation/t')
     expect(await screen.findByText('Lien copié.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Fermer' }))
     expect(sent(spy)).toContain('POST /api/v1/admin/invites')

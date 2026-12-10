@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper.settings import Settings
+from arpent.settings import Settings
 
 
 @pytest.fixture(autouse=True)
@@ -13,7 +13,7 @@ def clean_env(monkeypatch):
         "BRD_RESIDENTIAL_PASSWORD", "BRD_MAX_USD_PER_DAY", "DISPLAY", "HEADLESS",
         # conftest sets this for test isolation; it would otherwise mask the
         # shipped default this test is asserting.
-        "CACHE_DISK_TTL_SECONDS", "CACHE_TTL_SECONDS", "LBC_CACHE_DB",
+        "CACHE_DISK_TTL_SECONDS", "CACHE_TTL_SECONDS", "ARPENT_CACHE_DB",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -93,8 +93,8 @@ def test_env_vars_are_read(monkeypatch):
 
 
 def test_configured_paths_expand_the_home_directory():
-    cfg = make(lbc_cache_db="~/cache/listings.db", dvf_db_path="~/dvf.duckdb")
-    assert "~" not in str(cfg.lbc_cache_db)
+    cfg = make(arpent_cache_db="~/cache/listings.db", dvf_db_path="~/dvf.duckdb")
+    assert "~" not in str(cfg.arpent_cache_db)
     assert "~" not in str(cfg.dvf_db_path)
 
 

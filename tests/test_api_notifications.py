@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import time
 
-from mcp_scraper.appdb import db
-from mcp_scraper.appdb.models import Notification, SavedSearch
+from arpent.appdb import db
+from arpent.appdb.models import Notification, SavedSearch
 
 from .test_api_chats import app_with, login
 

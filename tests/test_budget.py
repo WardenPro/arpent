@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_scraper import budget
+from arpent import budget
 
 
 @pytest.fixture(autouse=True)
@@ -154,7 +154,7 @@ def test_history_returns_dollar_estimates():
 
 
 def test_new_day_starts_from_zero():
-    from mcp_scraper import store
+    from arpent import store
     store.spend_add(unlocker_requests=1000, day="2020-01-01")
     assert budget.today()["unlocker_requests"] == 0
     assert budget.spent_usd() == 0
@@ -179,7 +179,7 @@ def test_new_env_zero_disables_the_deprecated_cap(monkeypatch):
 
 def test_a_broken_ledger_does_not_break_scraping(monkeypatch):
     """A failed write must not turn a successful fetch into an exception."""
-    from mcp_scraper import store
+    from arpent import store
 
     def boom(*a, **kw):
         raise RuntimeError("disk full")
@@ -190,7 +190,7 @@ def test_a_broken_ledger_does_not_break_scraping(monkeypatch):
 
 
 def test_an_unreadable_ledger_reports_zero_rather_than_crashing(monkeypatch):
-    from mcp_scraper import store
+    from arpent import store
 
     def boom(*a, **kw):
         raise RuntimeError("locked")
@@ -201,7 +201,7 @@ def test_an_unreadable_ledger_reports_zero_rather_than_crashing(monkeypatch):
 
 
 def test_a_cap_fails_closed_when_the_ledger_is_unreadable(monkeypatch):
-    from mcp_scraper import store
+    from arpent import store
 
     monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "1")
     monkeypatch.setattr(store, "spend_today", lambda: 1 / 0)
@@ -210,7 +210,7 @@ def test_a_cap_fails_closed_when_the_ledger_is_unreadable(monkeypatch):
 
 
 def test_a_cap_pauses_after_a_ledger_write_failure(monkeypatch):
-    from mcp_scraper import store
+    from arpent import store
 
     monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "1")
     monkeypatch.setattr(store, "spend_add", lambda **kwargs: 1 / 0)
@@ -221,7 +221,7 @@ def test_a_cap_pauses_after_a_ledger_write_failure(monkeypatch):
 
 def test_brd_and_proxy_client_report_the_shared_counters():
     """The old per-module counters must not have survived the move."""
-    from mcp_scraper import brd, proxy_client
+    from arpent import brd, proxy_client
 
     budget.add_unlocker_request(3)
     budget.add_proxy_bytes("residential", 4096)

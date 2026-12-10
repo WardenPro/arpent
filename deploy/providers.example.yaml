@@ -1,5 +1,5 @@
-# The assistant's LLMs. Copy to ~/.lbc-cache/providers.yaml (or point
-# LBC_PROVIDERS at it) and keep only the providers you use.
+# The assistant's LLMs. Copy to ~/.arpent/providers.yaml (or point
+# ARPENT_PROVIDERS at it) and keep only the providers you use.
 #
 # Keys are never written here: `apiKey: "{env:NAME}"` reads the variable NAME
 # when a request is made. A provider whose variable is unset is skipped.

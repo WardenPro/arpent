@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from mcp_scraper.tools.cache_search import CacheQuery
-from mcp_scraper.tools.query_parse import parse
+from arpent.tools.cache_search import CacheQuery
+from arpent.tools.query_parse import parse
 
 COMMUNES = {"la ciotat": "La Ciotat", "paris": "Paris", "boulogne billancourt":
             "Boulogne-Billancourt", "nancy": "Nancy", "la": None}

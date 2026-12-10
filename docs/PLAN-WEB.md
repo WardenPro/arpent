@@ -79,7 +79,7 @@ le site pour des tests**, et le propriétaire doit pouvoir y accéder depuis son
 poste.
 
 Aujourd'hui, la démo se lance à la main dans un terminal de l'espace et
-s'arrête quand on le ferme. Le site réel (MCP et `lbc-api`) demande deux
+s'arrête quand on le ferme. Le site réel (MCP et `arpent-api`) demande deux
 processus et une suite de commandes connue seulement de `docs/SITE.md`.
 
 ### A. De son côté : commandes CLI (aucun changement dans le dépôt)
@@ -95,7 +95,7 @@ processus et une suite de commandes connue seulement de `docs/SITE.md`.
      dépôt ;
    - le jeton ne va jamais dans le dépôt.
 3. **Créer l'espace** : `coder create lbc --template lbc`, avec le dépôt
-   `https://github.com/WardenPro/lbc-mcp`.
+   `https://github.com/WardenPro/arpent`.
    - La première construction prend quelques minutes : `post-create.sh`
      installe le venv, `npm ci`, la compilation et Chromium.
    - Suivi : `coder list`, puis `coder ssh lbc`.
@@ -103,7 +103,7 @@ processus et une suite de commandes connue seulement de `docs/SITE.md`.
    `site`). Le site reste en ligne après la déconnexion.
 5. **Y accéder depuis son poste** :
    - `coder port-forward lbc --tcp 8010:8010`, puis ouvrir
-     http://localhost:8010 (démo : `demo@lbc.test` / `demo password 2026`) ;
+     http://localhost:8010 (démo : `demo@arpent.test` / `demo password 2026`) ;
    - pour le site réel, utiliser `--tcp 8003:8003` ;
    - les ports du tableau de bord Coder ne marchent qu'avec une URL d'accès
      *wildcard* : la SPA appelle `/api/…` en chemin absolu, ce qu'une
@@ -116,12 +116,12 @@ processus et une suite de commandes connue seulement de `docs/SITE.md`.
    fonctions bash. Commandes :
    - `demo` : `e2e/server.py --port 8010`. La démo est jetable et repart de
      zéro à chaque lancement ;
-   - `site` : lit `.env` s'il existe, lance `lbc-mcp --http` sur 127.0.0.1:8000
-     puis `lbc-api` sur 127.0.0.1:8003 :
-     - les données vont dans `~/.lbc-cache`, qui pointe vers `.cache/` et
+   - `site` : lit `.env` s'il existe, lance `arpent-mcp --http` sur 127.0.0.1:8000
+     puis `arpent-api` sur 127.0.0.1:8003 :
+     - les données vont dans `~/.arpent`, qui pointe vers `.cache/` et
        survit aux reconstructions ;
      - s'il n'y a encore aucun compte, le script rappelle
-       `lbc-api create-admin` au lieu de le créer à l'aveugle ;
+       `arpent-api create-admin` au lieu de le créer à l'aveugle ;
    - `stop`, `status` et `logs`.
    - Comportement :
      - lancement par `nohup` et `setsid`, avec les PID dans `.cache/run/` et
@@ -129,7 +129,7 @@ processus et une suite de commandes connue seulement de `docs/SITE.md`.
      - idempotent : un service déjà en marche n'est pas relancé ;
      - attend `/healthz`, jusqu'à 60 s, avant de dire « prêt ».
    - Tout reste en loopback : le port-forward Coder passe par l'agent, et
-     `lbc-mcp` refuse une autre adresse sans jeton (T-MCP du 12a).
+     `arpent-mcp` refuse une autre adresse sans jeton (T-MCP du 12a).
 2. **`docs/SITE.md`**, section « Environnement de développement » :
    - remplacer les quatre étapes vagues par les commandes CLI de A ;
    - ajouter `serve.sh` et la note sur le *wildcard*.
@@ -171,7 +171,7 @@ Deux règles posées au lot 4 changent donc, à la demande du propriétaire :
 
 Le modèle de menaces le dit.
 
-### 1. Le coffre : `mcp_scraper/brd_secrets.py`
+### 1. Le coffre : `arpent/brd_secrets.py`
 Ce module est hors de `api/`, parce que le serveur MCP et l'indexeur le lisent
 aussi.
 - **Noms gérés** : `BRD_TOKEN`, `BRD_ZONE`, `BRD_CUSTOMER`,
@@ -185,16 +185,16 @@ aussi.
   - c'est l'esprit de `settings.py`, qui relit déjà `os.getenv` à chaque
     appel.
 - **Fichier** :
-  - `LBC_SECRETS_FILE`, par défaut `brightdata.secret` à côté de
-    `LBC_CACHE_DB`, c'est-à-dire dans `/data` sous compose ;
+  - `ARPENT_SECRETS_FILE`, par défaut `brightdata.secret` à côté de
+    `ARPENT_CACHE_DB`, c'est-à-dire dans `/data` sous compose ;
   - chiffré par Fernet (`cryptography`, déjà dans les verrous, à déclarer dans
     `pyproject`) ;
-  - clé dérivée par HKDF-SHA256 de `LBC_SECRET_KEY`, une chaîne longue
-    (`openssl rand -hex 32`), comme `LBC_MCP_TOKEN` ;
+  - clé dérivée par HKDF-SHA256 de `ARPENT_SECRET_KEY`, une chaîne longue
+    (`openssl rand -hex 32`), comme `ARPENT_MCP_TOKEN` ;
   - écrit en atomique (`tmp` puis `os.replace`), mode 0600.
 - **Pourquoi chiffrer** : une copie de `/data` ou d'une sauvegarde ne livre
   pas les clés sans le `.env`.
-- **Sans `LBC_SECRET_KEY`, ou fichier illisible** (mauvaise clé) : le coffre
+- **Sans `ARPENT_SECRET_KEY`, ou fichier illisible** (mauvaise clé) : le coffre
   est vu comme vide, le statut le dit, et l'écriture est refusée.
 - **Remplacer les lectures** `os.getenv("BRD_…")` de ces noms par
   `brd_secrets.get(…)`. Fichiers concernés :
@@ -219,7 +219,7 @@ aussi.
 - **`PUT /api/v1/admin/brightdata`** :
   - modification partielle : champ absent = inchangé, chaîne vide = effacé ;
   - validation : formats de zone et d'ID client, plafond ≥ 0 ;
-  - 400 sans `LBC_SECRET_KEY` ;
+  - 400 sans `ARPENT_SECRET_KEY` ;
   - audit `brightdata_updated` avec les seuls *noms* des champs, jamais les
     valeurs.
 - **`POST /api/v1/admin/brightdata/test`** `{kind}` :
@@ -270,12 +270,12 @@ aussi.
   admins y ont accès.
 
 ### 5. Déploiement et docs
-- **`.env.example`** : `LBC_SECRET_KEY` et `LBC_SECRETS_FILE`. Le test de
+- **`.env.example`** : `ARPENT_SECRET_KEY` et `ARPENT_SECRETS_FILE`. Le test de
   complétude l'exige.
 - **Compose** : rien à ajouter, `api` et `mcp` lisent le même `.env` et le même
   `/data`. L'indexation sur l'hôte lit le fichier sous `deploy/data` avec la
   même clé.
-- **`mcp_scraper/backup.py`** : le fichier chiffré entre dans la sauvegarde ;
+- **`arpent/backup.py`** : le fichier chiffré entre dans la sauvegarde ;
   sans `.env`, il reste illisible.
 - **`docs/THREAT_MODEL.md`** :
   - nouvelle ligne T25 « Identifiants BrightData saisis sur le site » :
@@ -310,7 +310,7 @@ aussi.
   - délai long pour `search`.
 - **Front** : test du panneau (affichage masqué, champ grisé quand il vient de
   `.env`, seuls les champs modifiés envoyés).
-- **E2E** : le serveur de démo définit `LBC_SECRET_KEY`. L'admin enregistre un
+- **E2E** : le serveur de démo définit `ARPENT_SECRET_KEY`. L'admin enregistre un
   jeton, la page affiche « configuré · …abcd », et le jeton n'apparaît nulle
   part dans la page.
 
@@ -413,7 +413,7 @@ propriétaire :
    - production : `deploy/` avec compose et Caddy ;
    - MCP seul : `run_mcp.sh` et configuration de Claude.
 4. **Architecture** : un schéma (bloc de texte du plan, mis à jour : Caddy →
-   lbc-api → MCP, worker, app.db, listings.db, fournisseurs LLM), puis 3
+   arpent-api → MCP, worker, app.db, listings.db, fournisseurs LLM), puis 3
    lignes sur les choix (MCP en HTTP, aucun scraping payant depuis le site,
    clés seulement dans l'environnement).
 5. **Qualité et sécurité** : la grille de tests en une liste (CI, E2E,
@@ -431,7 +431,7 @@ propriétaire :
   - Outils MCP exposés.
   - Installation, variables d'environnement, base DVF, configuration MCP.
   - Sources de données, ajout d'un adaptateur.
-- **`docs/SITE.md`** : la section « Site web » (pages, commandes `lbc-api`,
+- **`docs/SITE.md`** : la section « Site web » (pages, commandes `arpent-api`,
   comptes, réinitialisation, fournisseurs).
 - **`docs/EXPLOITATION.md`** :
   - Visualisation (`/legacy`, atlas).
@@ -439,7 +439,7 @@ propriétaire :
   - Exploitation, déploiement `deploy/`.
 - **Tests** : la section « Tests » du README rejoint `docs/TESTING.md`, s'il
   manque quelque chose.
-- **Liens à vérifier** : `grep -rn "README" docs/ deploy/ ops/ mcp_scraper/`
+- **Liens à vérifier** : `grep -rn "README" docs/ deploy/ ops/ arpent/`
   pour corriger les renvois du type « voir le README, section … ».
 - **Vérifié** :
   - aucun test ne lit le README ;
@@ -454,7 +454,7 @@ propriétaire :
   fond uni ici, avec les tuiles en CI.
 - Pour chaque image committée, la relire (outil Read) avant le commit. Points
   à vérifier :
-  - aucune donnée personnelle : seul le compte de démo `demo@lbc.test` apparaît ;
+  - aucune donnée personnelle : seul le compte de démo `demo@arpent.test` apparaît ;
   - pas d'état parasite.
 - Liens relatifs du README et des nouveaux docs vérifiés par un petit script :
   chaque `](chemin)` local existe.
@@ -486,13 +486,13 @@ cassé aujourd'hui, mais un incident coûterait cher. Trois PR, par ordre de pri
 
 ### PR 12a — Corriger ce qui est faux (P0)
 1. **Tout le monde a la même IP derrière Caddy.** `client_ip()`
-   (`mcp_scraper/api/auth.py`) lit `request.client.host`, c'est-à-dire l'IP du
+   (`arpent/api/auth.py`) lit `request.client.host`, c'est-à-dire l'IP du
    conteneur Caddy. Or le limiteur de connexion bloque dès qu'une de ses clés
    (IP ou e-mail) est saturée (`ratelimit.LOGIN.blocked(*keys)`, `any`). Cinq
    mauvais mots de passe tapés par n'importe qui bloquent donc **toutes** les
    connexions pendant 15 min. Le journal d'audit enregistre aussi une fausse IP.
    - Correctif : `uvicorn.run(..., proxy_headers=True, forwarded_allow_ips=…)` dans
-     `api/__main__.py`, réglé par `LBC_TRUSTED_PROXIES` (vide par défaut : aucun
+     `api/__main__.py`, réglé par `ARPENT_TRUSTED_PROXIES` (vide par défaut : aucun
      en-tête n'est cru). Compose le règle sur le réseau interne. Caddy envoie déjà
      `X-Forwarded-For`.
    - Tests : un `X-Forwarded-For` est cru seulement s'il vient d'un proxy de
@@ -507,10 +507,10 @@ cassé aujourd'hui, mais un incident coûterait cher. Trois PR, par ordre de pri
 3. **Le serveur MCP en HTTP n'a aucune authentification.** Tout ce qui atteint
    `mcp:8000` peut appeler `search`, un outil payant, ou `proxy_fetch`. La liste
    blanche n'est appliquée que par l'API.
-   - Ajouter un jeton partagé `LBC_MCP_TOKEN` : vérifié par un middleware ASGI dans
+   - Ajouter un jeton partagé `ARPENT_MCP_TOKEN` : vérifié par un middleware ASGI dans
      `server.py` en mode `--http`, envoyé par `assistant/mcp_bridge.py` dans l'en-tête
      `Authorization`.
-   - `lbc-mcp --http` refuse de démarrer sur une adresse autre que loopback sans
+   - `arpent-mcp --http` refuse de démarrer sur une adresse autre que loopback sans
      jeton.
    - Compose passe le même jeton aux deux services, lu dans `deploy/.env`.
    - Tests : 401 sans jeton ou avec un mauvais jeton, 200 avec le bon.
@@ -519,7 +519,7 @@ cassé aujourd'hui, mais un incident coûterait cher. Trois PR, par ordre de pri
    et le profil Postgres sont perdus avec le disque.
    - Étendre `ops/backup.sh` : `app.db` par l'API `backup()` de SQLite (même
      vérification `integrity_check` que pour listings), `documents/` en tar,
-     `pg_dump` si `LBC_APP_DB_URL` est en Postgres. Rotation inchangée.
+     `pg_dump` si `ARPENT_APP_DB_URL` est en Postgres. Rotation inchangée.
    - Nouveau `ops/restore.sh`.
    - `deploy.yml` lance une sauvegarde avant `pull`/`up`, pour pouvoir revenir en
      arrière après une migration.
@@ -529,15 +529,15 @@ Notes de réalisation (12a) :
 - l'en-tête `X-Forwarded-For` est lu par l'app elle-même
   (`ProxyHeadersMiddleware` dans `create_app`, uvicorn sans `proxy_headers`) :
   le comportement est ainsi testé par `TestClient` ;
-- compose fixe le sous-réseau de son réseau (`LBC_SUBNET`, 172.30.89.0/24 par
+- compose fixe le sous-réseau de son réseau (`ARPENT_SUBNET`, 172.30.89.0/24 par
   défaut) pour que l'API puisse le nommer ; un visiteur sur l'hôte lui-même
   apparaît comme la passerelle de ce réseau, ce qui est juste ;
 - le serveur MCP n'utilise plus `mcp.run` en HTTP : `_serve_http` monte
   l'app streamable-http derrière `BearerAuth` et la sert avec uvicorn ;
 - sauvegardes : la logique de `ops/backup.sh` est passée dans
-  `mcp_scraper/backup.py`, pour être testée et tourner dans l'image, qui n'a
-  pas `ops/` ; `lbc-worker` prend la sauvegarde quotidienne quand
-  `LBC_BACKUP_DIR` est défini (compose : `/data/backups`), sans cron. Le
+  `arpent/backup.py`, pour être testée et tourner dans l'image, qui n'a
+  pas `ops/` ; `arpent-worker` prend la sauvegarde quotidienne quand
+  `ARPENT_BACKUP_DIR` est défini (compose : `/data/backups`), sans cron. Le
   `pg_dump` du profil Postgres n'est fait que si l'outil est présent, sinon
   la commande à lancer est donnée ;
 - `smoke.sh` attend Caddy jusqu'à une minute : sans healthcheck, il pouvait
@@ -589,7 +589,7 @@ Notes de réalisation (12b) :
 - l'identifiant d'une session montré à son propriétaire est l'empreinte de
   l'empreinte stockée : jamais la clé d'une ligne de la base ;
 - lien de réinitialisation dans une table à part (`password_resets`,
-  migration 0007), valable 24 h ; `lbc-api reset-link` pour l'admin qui a
+  migration 0007), valable 24 h ; `arpent-api reset-link` pour l'admin qui a
   perdu le sien ; page `/compte` (mot de passe, sessions) et
   `/reinitialiser/:token`.
 
@@ -624,7 +624,7 @@ Notes de réalisation (12c) :
   de plus à épingler pour un seul cas) ; le message dit désormais « le
   modèle n'a pas répondu à temps (délai de N s dépassé) » au lieu de
   « fournisseur injoignable », qui envoyait chercher du côté du réseau ;
-  `chaos.sh` lance le socket muet avec l'image de la pile (`lbc-silent`) et
+  `chaos.sh` lance le socket muet avec l'image de la pile (`arpent-silent`) et
   utilise le fournisseur `silent` de la config de smoke ;
 - références visuelles : l'hôte des artefacts restant bloqué depuis le poste
   de développement, le run de la PR les a écrites dans son journal (étape
@@ -702,7 +702,7 @@ Points ouverts hérités du lot 0 :
     l'option existe dans le pont MCP pour les agents du lot 7, sous quota ;
   - les UI tools (`present_listings`) sont exécutés par l'API, pas par le MCP ;
     les id d'annonces sont vérifiés dans le cache ;
-  - taux d'emprunt par défaut indicatifs, surchargés par `LBC_RATES` ; le
+  - taux d'emprunt par défaut indicatifs, surchargés par `ARPENT_RATES` ; le
     calcul suit la règle HCSF (35 % assurance comprise, 25 ans) ;
   - un MCP injoignable n'empêche pas de répondre : l'assistant dit qu'il ne
     peut pas chercher ;
@@ -773,7 +773,7 @@ Points ouverts hérités du lot 0 :
     mémoire, en CPU et en durée (`documents/extract.py`) ; un PDF scanné, protégé
     ou illisible est gardé, avec la raison, mais l'assistant ne peut pas le lire
     (pas d'OCR) ;
-  - fichiers hors webroot, un dossier par personne (`LBC_DOCUMENTS_DIR`), sous
+  - fichiers hors webroot, un dossier par personne (`ARPENT_DOCUMENTS_DIR`), sous
     un nom choisi par le serveur ; le texte vit en base, c'est lui que lit
     l'assistant ; un document se récupère en téléchargement seulement ;
   - le « + » du composeur joint jusqu'à trois documents par message (ou en envoie
@@ -786,7 +786,7 @@ Points ouverts hérités du lot 0 :
     un document supprimé est dit supprimé au tour suivant ;
   - les fichiers d'un compte supprimé sont effacés avec lui (lot 10).
 - Lot 9 :
-  - `lbc-worker` est une simple boucle (`LBC_WORKER_INTERVAL`, 900 s par
+  - `arpent-worker` est une simple boucle (`ARPENT_WORKER_INTERVAL`, 900 s par
     défaut ; `--once` pour cron et les tests) plutôt qu'APScheduler : un seul
     travail, une période fixe, une passe trop longue décale simplement la
     suivante ;
@@ -803,7 +803,7 @@ Points ouverts hérités du lot 0 :
     font qu'une notification ;
   - une alerte part de l'instant où on l'active : pas de rattrapage de tout
     l'historique ;
-  - e-mail facultatif (`LBC_SMTP_*`) : un récapitulatif par personne et par
+  - e-mail facultatif (`ARPENT_SMTP_*`) : un récapitulatif par personne et par
     passe, des seules notifications fraîches et non lues des recherches qui
     l'ont demandé ; un envoi raté est retenté à la passe suivante ;
   - badge de la barre latérale relu chaque minute ; page Notifications (lu /
@@ -820,7 +820,7 @@ Points ouverts hérités du lot 0 :
 - Lot 10 :
   - quota mensuel mesuré deux fois : coût estimé (prix par modèle de
     `providers.yaml`) et tokens, car un modèle auto-hébergé ne coûte rien ;
-    défauts du site `LBC_QUOTA_USD` (5) et `LBC_QUOTA_TOKENS` (2 M), réglables
+    défauts du site `ARPENT_QUOTA_USD` (5) et `ARPENT_QUOTA_TOKENS` (2 M), réglables
     par personne par l'admin (vide = défaut, 0 = pas de limite) ; la jauge
     montre la mesure la plus remplie ;
   - mois civil en UTC : tout le monde repart à zéro au même instant ;
@@ -876,9 +876,9 @@ Points ouverts hérités du lot 0 :
 
 ## Contexte
 
-Le projet s'est construit autour du serveur MCP (`mcp_scraper/server.py`, 27 outils, FastMCP,
+Le projet s'est construit autour du serveur MCP (`arpent/server.py`, 27 outils, FastMCP,
 transports stdio / SSE / streamable-http) et d'une carte web en lecture seule
-(`mcp_scraper/web/`, Starlette + MapLibre en JS sans build). L'objectif devient un **site
+(`arpent/web/`, Starlette + MapLibre en JS sans build). L'objectif devient un **site
 complet** qui reproduit les captures fournies : barre latérale, explorateur d'annonces, carte
 choroplèthe, et surtout un **chat assistant** qui appelle le MCP avec une IA que l'utilisateur
 héberge lui-même ou fournit par clé API. Le tout doit être couvert par une **batterie de tests
@@ -917,13 +917,13 @@ Contraintes à respecter :
 navigateur (React SPA)
    │  HTTPS, cookie de session, SSE pour le chat
    ▼
-lbc-api (FastAPI) ── app.db (SQLAlchemy+Alembic, SQLite par défaut, Postgres supporté)
+arpent-api (FastAPI) ── app.db (SQLAlchemy+Alembic, SQLite par défaut, Postgres supporté)
    │   ├── /api/v1/listings, /map…  → web/data.py + ranking.py (lecture DuckDB/SQLite)
    │   ├── /api/v1/chats…           → assistant/ (boucle LLM)
    │   │        ├── providers/  openai_compat · anthropic · openai   ← providers.yaml
-   │   │        └── mcp_bridge  ── streamable-http ──► lbc-mcp (server.py --http)
+   │   │        └── mcp_bridge  ── streamable-http ──► arpent-mcp (server.py --http)
    │   └── sert frontend/dist en statique
-lbc-worker (alertes) ── lit listings.db + price_cuts, écrit les notifications dans app.db
+arpent-worker (alertes) ── lit listings.db + price_cuts, écrit les notifications dans app.db
 ```
 
 **Pourquoi FastAPI** (alors que `PLAN-VISUALISATION.md` avait retenu Starlette pur) : le site
@@ -939,13 +939,13 @@ entière, et les tests utilisent le transport mémoire du SDK
 Nouvelle arborescence :
 
 ```
-mcp_scraper/api/          FastAPI : main.py, deps.py, routers/{auth,listings,map,chats,agents,
+arpent/api/          FastAPI : main.py, deps.py, routers/{auth,listings,map,chats,agents,
                           documents,notifications,me,admin,health,img}.py
-mcp_scraper/appdb/        models.py, session.py, alembic/
-mcp_scraper/assistant/    config.py (providers.yaml), providers/{base,openai_compat,anthropic}.py,
+arpent/appdb/        models.py, session.py, alembic/
+arpent/assistant/    config.py (providers.yaml), providers/{base,openai_compat,anthropic}.py,
                           mcp_bridge.py, loop.py, ui_tools.py, prompts/, agents_seed.py
-mcp_scraper/worker/       alerts.py, __main__.py
-mcp_scraper/tools/        nouveaux outils MCP (borrowing.py, cache_search.py) enregistrés dans server.py
+arpent/worker/       alerts.py, __main__.py
+arpent/tools/        nouveaux outils MCP (borrowing.py, cache_search.py) enregistrés dans server.py
 frontend/                 Vite + React + TS + Tailwind, src/{app,components/ui,features/*,api}
 e2e/                      Playwright (acceptance, visuel, axe)
 perf/                     scénarios k6 (load, soak)
@@ -977,7 +977,7 @@ Police Inter.
 
 ### Lot 0 — Fondations et CI de base
 - Squelette `frontend/` (Vite React TS, Tailwind, ESLint, Prettier, Vitest).
-- Squelette `mcp_scraper/api/` FastAPI, avec `/healthz`, `/readyz` et `web.app` monté sous
+- Squelette `arpent/api/` FastAPI, avec `/healthz`, `/readyz` et `web.app` monté sous
   `/legacy`.
 - `pyproject` : nouvelles dépendances (fastapi, sqlalchemy, alembic, argon2-cffi, sse-starlette,
   pyyaml, pypdf). Le groupe `dev` ajoute hypothesis, pytest-cov, schemathesis, mypy,
@@ -993,7 +993,7 @@ Police Inter.
 - **Migration store v5** : colonne `images` (JSON). `Listing.images` existe déjà dans
   `schemas.py:39` mais n'est pas persisté. `upsert_listings` (`store.py:428`) l'écrit. Les
   anciennes lignes s'affichent avec un visuel de remplacement.
-- **Outil de recherche gratuite dans la base** `mcp_scraper/tools/cache_search.py`.
+- **Outil de recherche gratuite dans la base** `arpent/tools/cache_search.py`.
   - Paramètres :
     - filtres (kind, type, prix, surface, pièces, DPE, ville/CP/dépt, rayon)
     - **mots-clés plein texte** sur titre et description (« vue mer »)
@@ -1055,7 +1055,7 @@ Police Inter.
 ### Lot 3 — Comptes et données personnelles
 - Inscription **sur invitation** (lien créé par l'admin) ; mot de passe argon2.
 - Session en cookie httpOnly, Secure, SameSite=Lax, plus un en-tête anti-CSRF.
-- Limitation de débit sur login et chat. Premier admin créé par `lbc-api create-admin`.
+- Limitation de débit sur login et chat. Premier admin créé par `arpent-api create-admin`.
 - Tables :
   - `users`, `sessions`, `invites`
   - `favorites`, `saved_searches` (filtres JSON)
@@ -1085,7 +1085,7 @@ Police Inter.
   - `openai_compat` : chat/completions + tools, streaming
   - `anthropic` : messages + tool_use
   - Le format d'outil MCP (JSON Schema) est converti vers chacun.
-- **`mcp_bridge.py`** : `ClientSession` en streamable-http vers `lbc-mcp`.
+- **`mcp_bridge.py`** : `ClientSession` en streamable-http vers `arpent-mcp`.
   - Il fait `list_tools` en cache et applique une **liste blanche par agent**.
   - Exclus par défaut : `proxy_fetch`, `proxy_probe`, `shutdown_browser`, `scrape_backends`.
   - Le `search` en direct, qui est payant, ne passe que si l'agent l'autorise **et** dans la
@@ -1196,7 +1196,7 @@ Police Inter.
 ### Lot 9 — Notifications et alertes
 - Une **recherche sauvegardée** peut s'abonner aux nouvelles annonces et aux baisses de prix
   (vue `price_cuts`).
-- `lbc-worker` (simple boucle, voir les notes du lot 9) compare depuis le dernier passage, **sans
+- `arpent-worker` (simple boucle, voir les notes du lot 9) compare depuis le dernier passage, **sans
   scraper**. Les données viennent de l'indexeur et du timer de rafraîchissement existants.
 - Il écrit dans la table `notifications`.
 - Badge de la barre latérale, page Notifications (lu / non lu), e-mail SMTP optionnel.
@@ -1220,7 +1220,7 @@ Police Inter.
 
 ### Lot 11 — Déploiement et tests d'exploitation
 - `deploy/Dockerfile` multi-stage : node build → image python avec `frontend/dist`. Image
-  `lbc-mcp` séparée.
+  `arpent-mcp` séparée.
 - `deploy/compose.yml` : api, mcp, worker, caddy (TLS) ; profils `postgres` et `ollama`
   optionnels ; volumes listings.db / dvf / app.db.
 - Healthchecks ; endpoint `/metrics` Prometheus ; logs JSON ; OpenTelemetry optionnel (spans
@@ -1291,24 +1291,24 @@ Police Inter.
 
 ## Fichiers clés touchés
 - Modifiés :
-  - `mcp_scraper/server.py` : enregistrement de `search_cache`, `borrowing_capacity`,
+  - `arpent/server.py` : enregistrement de `search_cache`, `borrowing_capacity`,
     `rent_capacity`
-  - `mcp_scraper/playbook.py` : fiche budget
-  - `mcp_scraper/store.py` : migration v5 `images`, et `upsert_listings`
-  - `mcp_scraper/web/data.py` : extension de `filter_sql` (plein texte, vendeur, tri)
+  - `arpent/playbook.py` : fiche budget
+  - `arpent/store.py` : migration v5 `images`, et `upsert_listings`
+  - `arpent/web/data.py` : extension de `filter_sql` (plein texte, vendeur, tri)
   - `pyproject.toml`, `.github/workflows/ci.yml`, `.env.example`, `README.md`,
     `docs/ARCHITECTURE.md`
-- Nouveaux : `mcp_scraper/{api,appdb,assistant,worker,tools}/`, `frontend/`, `e2e/`,
+- Nouveaux : `arpent/{api,appdb,assistant,worker,tools}/`, `frontend/`, `e2e/`,
   `perf/`, `deploy/`, `docs/TESTING.md`, `docs/THREAT_MODEL.md`.
-- Conservés : `mcp_scraper/web/` sous `/legacy` jusqu'à la fin du Lot 6, puis retiré (avec
+- Conservés : `arpent/web/` sous `/legacy` jusqu'à la fin du Lot 6, puis retiré (avec
   l'accord de l'utilisateur) ; `run_mcp.sh` intact.
 
 ## Vérification (de bout en bout, à chaque lot)
 1. `.venv/bin/python -m ruff check .` et `.venv/bin/python -m pytest -q` : ~460 tests
    existants plus les nouveaux, tous verts.
 2. `cd frontend && npm ci && npm run lint && npm run typecheck && npm test && npm run build`.
-3. `npx playwright test` contre `lbc-api` lancé sur le fixture avec
-   `LBC_LLM_PROVIDER=fake`.
+3. `npx playwright test` contre `arpent-api` lancé sur le fixture avec
+   `ARPENT_LLM_PROVIDER=fake`.
 4. `docker compose -f deploy/compose.yml up -d`, puis le script `deploy/smoke.sh` : healthz,
    login, recherche, `initialize`/`list_tools` MCP, un message de chat avec le faux LLM.
 5. Lancement réel (skill `run`) et captures d'écran comparées aux photos de référence. Un

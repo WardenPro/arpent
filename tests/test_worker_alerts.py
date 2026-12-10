@@ -1,4 +1,4 @@
-"""lbc-worker (lot 9): alerts on saved searches, from listings.db only.
+"""arpent-worker (lot 9): alerts on saved searches, from listings.db only.
 
 The clock is passed in (`run_once(now=…)`), so every window is exact; the
 listings and price history are written straight into the demo world's
@@ -11,10 +11,10 @@ from email.message import EmailMessage
 import pytest
 from sqlalchemy import select
 
-from mcp_scraper import duck, store
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Notification, SavedSearch
-from mcp_scraper.worker import __main__ as worker_main, alerts, mail
+from arpent import duck, store
+from arpent.appdb import accounts, db
+from arpent.appdb.models import Notification, SavedSearch
+from arpent.worker import __main__ as worker_main, alerts, mail
 
 from .test_cache_search import _COLUMNS, _ad
 from .test_web import world  # noqa: F401 — fixture re-export
@@ -177,7 +177,7 @@ def test_digest_mails_only_opted_in_fresh_unread(listings):
 
 
 def test_digest_is_off_without_smtp(monkeypatch):
-    monkeypatch.delenv("LBC_SMTP_HOST", raising=False)
+    monkeypatch.delenv("ARPENT_SMTP_HOST", raising=False)
     with db.session() as s:
         assert mail.send_digests(s, T0) == 0
 
@@ -216,9 +216,9 @@ def test_smtp_send_uses_tls_and_the_env_credentials(monkeypatch):
             calls.append(("send", msg["To"]))
 
     monkeypatch.setattr(mail.smtplib, "SMTP", FakeSMTP)
-    monkeypatch.setenv("LBC_SMTP_HOST", "smtp.example")
-    monkeypatch.setenv("LBC_SMTP_USER", "bot")
-    monkeypatch.setenv("LBC_SMTP_PASSWORD", "s3cret")
+    monkeypatch.setenv("ARPENT_SMTP_HOST", "smtp.example")
+    monkeypatch.setenv("ARPENT_SMTP_USER", "bot")
+    monkeypatch.setenv("ARPENT_SMTP_PASSWORD", "s3cret")
     msg = EmailMessage()
     msg["To"] = "a@x.fr"
     assert mail.configured()
@@ -228,7 +228,7 @@ def test_smtp_send_uses_tls_and_the_env_credentials(monkeypatch):
 
 
 def test_a_long_digest_is_cut(listings):
-    from mcp_scraper.appdb.models import User
+    from arpent.appdb.models import User
 
     items = [Notification(title=f"Annonce {i}", detail="1 €", listing_id=f"l{i}") for i in range(25)]
     body = mail.message(User(email="a@x.fr", name="Camille"), items).get_content()

@@ -4,9 +4,9 @@
 import http from 'k6/http'
 import { check, group } from 'k6'
 
-export const BASE = __ENV.LBC_BASE || 'http://127.0.0.1:8010'
-const EMAIL = __ENV.LBC_EMAIL || 'demo@lbc.test'
-const PASSWORD = __ENV.LBC_PASSWORD || 'demo password 2026'
+export const BASE = __ENV.ARPENT_BASE || 'http://127.0.0.1:8010'
+const EMAIL = __ENV.ARPENT_EMAIL || 'demo@arpent.test'
+const PASSWORD = __ENV.ARPENT_PASSWORD || 'demo password 2026'
 
 // Logging in from every virtual user would trip the login rate limit (5 per
 // quarter hour): one session, shared.
@@ -15,7 +15,7 @@ export function login() {
     headers: { 'Content-Type': 'application/json' },
   })
   check(res, { 'login 200': (r) => r.status === 200 })
-  const cookie = res.cookies.lbc_session
+  const cookie = res.cookies.arpent_session
   if (!cookie || cookie.length === 0) throw new Error(`login failed: ${res.status}`)
   return { session: cookie[0].value }
 }
@@ -24,7 +24,7 @@ const TOWNS = ['Nancy', 'La Ciotat', 'Boulogne-Billancourt']
 const BOXES = ['6.10,48.65,6.26,48.73', '5.55,43.14,5.66,43.21', '2.20,48.81,2.32,48.86']
 
 export function browse(data) {
-  const params = { cookies: { lbc_session: data.session }, tags: {} }
+  const params = { cookies: { arpent_session: data.session }, tags: {} }
   const i = Math.floor(Math.random() * TOWNS.length)
   group('search', () => {
     params.tags.name = 'listings'

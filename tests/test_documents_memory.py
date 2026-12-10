@@ -6,10 +6,10 @@ from __future__ import annotations
 import json
 import typing
 
-from mcp_scraper.api import schemas
-from mcp_scraper.appdb.models import Document
-from mcp_scraper.assistant import attachments, memory
-from mcp_scraper.documents import categories, store
+from arpent.api import schemas
+from arpent.appdb.models import Document
+from arpent.assistant import attachments, memory
+from arpent.documents import categories, store
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login

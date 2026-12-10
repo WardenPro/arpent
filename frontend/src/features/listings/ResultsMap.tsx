@@ -8,7 +8,7 @@ import { maplibregl } from '../../lib/maplibre'
 import { readTheme } from '../../lib/theme'
 import { useOnline } from '../../lib/useOnline'
 
-// Same keyless basemaps as the legacy map (mcp_scraper/web/static/map.js).
+// Same keyless basemaps as the legacy map (arpent/web/static/map.js).
 const STYLES = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
   light: 'https://tiles.openfreemap.org/styles/liberty',

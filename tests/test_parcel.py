@@ -11,7 +11,7 @@ import json
 import httpx
 import pytest
 
-from mcp_scraper import parcel
+from arpent import parcel
 
 # Captured once: stubbing twice in one test would wrap an already-stubbed client.
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
@@ -284,7 +284,7 @@ async def test_the_surface_is_checked_only_when_one_is_given(monkeypatch):
 # ---------- the MCP tool ----------
 
 async def test_the_parcel_tool_returns_the_report_for_its_point(monkeypatch):
-    from mcp_scraper import server
+    from arpent import server
 
     stub_apicarto(monkeypatch, answer_by_endpoint(
         parcels=[feat(PARCEL_PROPS)], zone=[feat(PLU_PROPS)],
@@ -298,7 +298,7 @@ async def test_the_parcel_tool_returns_the_report_for_its_point(monkeypatch):
 
 
 async def test_the_parcel_tool_is_served_with_its_point_warning():
-    from mcp_scraper import server
+    from arpent import server
 
     tools = {t.name: t for t in await server.mcp.list_tools()}
     tool = tools["parcel"]

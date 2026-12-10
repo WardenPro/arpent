@@ -7,8 +7,8 @@ import json
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from mcp_scraper import server
-from mcp_scraper.assistant.mcp_bridge import NEVER, ToolBox, ToolPolicy, clip, names
+from arpent import server
+from arpent.assistant.mcp_bridge import NEVER, ToolBox, ToolPolicy, clip, names
 
 
 async def test_the_default_policy_hides_paid_and_dangerous_tools():

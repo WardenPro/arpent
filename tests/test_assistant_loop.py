@@ -6,11 +6,11 @@ import json
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from mcp_scraper import server
-from mcp_scraper.assistant import loop, mcp_bridge
-from mcp_scraper.assistant.mcp_bridge import ToolBox
-from mcp_scraper.assistant.providers import Message
-from mcp_scraper.assistant.providers.fake import FakeProvider
+from arpent import server
+from arpent.assistant import loop, mcp_bridge
+from arpent.assistant.mcp_bridge import ToolBox
+from arpent.assistant.providers import Message
+from arpent.assistant.providers.fake import FakeProvider
 
 KNOWN = {"a1", "a2"}
 
@@ -106,7 +106,7 @@ async def test_slow_and_broken_tools_are_answers():
 
 
 async def test_invalid_json_arguments_are_sent_back():
-    from mcp_scraper.assistant.providers.base import ToolCall
+    from arpent.assistant.providers.base import ToolCall
 
     class Garbled(FakeProvider):
         async def stream(self, messages, tools, max_tokens=4096):
@@ -114,7 +114,7 @@ async def test_invalid_json_arguments_are_sent_back():
             if self.turn == 1:
                 yield ToolCall("c", "guide", {}, invalid="{nope")
             else:
-                from mcp_scraper.assistant.providers.base import Done, TextDelta
+                from arpent.assistant.providers.base import Done, TextDelta
                 yield TextDelta("ok")
                 yield Done()
 

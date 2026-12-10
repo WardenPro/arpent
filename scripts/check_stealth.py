@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_scraper.browser import get_pool, human_pause
+from arpent.browser import get_pool, human_pause
 
 PROBES = [
     ("sannysoft", "https://bot.sannysoft.com/"),

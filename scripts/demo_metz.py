@@ -10,11 +10,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_scraper.adapters import registry  # noqa: E402
-from mcp_scraper.aggregate import stats  # noqa: E402
-from mcp_scraper.browser import get_pool  # noqa: E402
-from mcp_scraper.geo import geocode, haversine_m, pois  # noqa: E402
-from mcp_scraper.schemas import Listing  # noqa: E402
+from arpent.adapters import registry  # noqa: E402
+from arpent.aggregate import stats  # noqa: E402
+from arpent.browser import get_pool  # noqa: E402
+from arpent.geo import geocode, haversine_m, pois  # noqa: E402
+from arpent.schemas import Listing  # noqa: E402
 
 
 async def main():

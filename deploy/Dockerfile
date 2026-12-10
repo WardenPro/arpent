@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # One image for the three processes of the site; compose picks the command:
-#   lbc-api (default)   the web site and its API, port 8003
-#   lbc-mcp --http      the MCP server the assistant calls, port 8000
-#   lbc-worker          the alerts of saved searches
+#   arpent-api (default)   the web site and its API, port 8003
+#   arpent-mcp --http      the MCP server the assistant calls, port 8000
+#   arpent-worker          the alerts of saved searches
 # Built from the repository root: docker build -f deploy/Dockerfile .
 # Base images are pinned by digest (Dependabot moves them): a tag can be
 # re-pointed under us, a digest cannot.
@@ -15,15 +15,15 @@ RUN --mount=type=secret,id=ca \
     if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; \
     npm ci --no-audit --no-fund
 COPY frontend/ ./
-# Vite writes into ../mcp_scraper/api/static, where the wheel picks it up.
-RUN mkdir -p /src/mcp_scraper/api && npm run build
+# Vite writes into ../arpent/api/static, where the wheel picks it up.
+RUN mkdir -p /src/arpent/api && npm run build
 
 # --- The wheel, with the compiled SPA inside.
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS wheel
 WORKDIR /src
 COPY pyproject.toml README.md ./
-COPY mcp_scraper/ mcp_scraper/
-COPY --from=front /src/mcp_scraper/api/static/ mcp_scraper/api/static/
+COPY arpent/ arpent/
+COPY --from=front /src/arpent/api/static/ arpent/api/static/
 RUN --mount=type=secret,id=ca \
     if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
     pip wheel --no-cache-dir --no-deps -w /dist .
@@ -36,14 +36,14 @@ FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9
 ARG DUCKDB_EXTENSIONS=1
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    LBC_CACHE_DB=/data/listings.db \
+    ARPENT_CACHE_DB=/data/listings.db \
     DVF_DB_PATH=/data/dvf.duckdb \
-    LBC_APP_DB_URL=sqlite:////data/app.db \
-    LBC_DOCUMENTS_DIR=/data/documents \
-    LBC_IMAGE_CACHE=/data/cache/img \
-    LBC_API_HOST=0.0.0.0 \
+    ARPENT_APP_DB_URL=sqlite:////data/app.db \
+    ARPENT_DOCUMENTS_DIR=/data/documents \
+    ARPENT_IMAGE_CACHE=/data/cache/img \
+    ARPENT_API_HOST=0.0.0.0 \
     MCP_HTTP_HOST=0.0.0.0 \
-    LBC_LOG_FORMAT=json
+    ARPENT_LOG_FORMAT=json
 # The release builds from a layer cache: a new value (release.yml passes the
 # day) rebuilds from here on, so the upgrade below is at most a day old
 # instead of frozen in the cache.
@@ -54,7 +54,7 @@ ARG APT_REFRESH=none
 # --error-on=any: an unreachable mirror is a failed build, not a warning
 # that quietly ships the old packages.
 # postgresql-client: pg_dump for the worker's daily backup and pg_restore to
-# put it back, when LBC_APP_DB_URL is Postgres (backup.py). Debian's client
+# put it back, when ARPENT_APP_DB_URL is Postgres (backup.py). Debian's client
 # (17 on trixie) dumps any server up to its own version. Not pinned, like the
 # upgrade above: the security fixes are the point, and a pin would break the
 # build at Debian's next point release.
@@ -62,7 +62,7 @@ ARG APT_REFRESH=none
 RUN apt-get update --error-on=any && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends postgresql-client \
     && rm -rf /var/lib/apt/lists/*
-RUN useradd --create-home --uid 10001 lbc && mkdir /data && chown lbc:lbc /data
+RUN useradd --create-home --uid 10001 arpent && mkdir /data && chown arpent:arpent /data
 # Pinned dependencies first (a layer that changes rarely), then the app itself.
 COPY deploy/requirements.lock /tmp/requirements.lock
 # A network that intercepts TLS can pass its CA as a build secret
@@ -78,19 +78,19 @@ COPY --from=wheel /dist/ /tmp/dist/
 RUN pip install --no-cache-dir --no-deps /tmp/dist/*.whl && rm -rf /tmp/dist \
     && python -m pip uninstall --yes pip
 USER 10001
-WORKDIR /home/lbc
+WORKDIR /home/arpent
 # Readable by any uid, and named as the directory of installed extensions
 # (duckdb_ext.py): a container run as another user (--user 1000 on a NAS
 # whose data belongs to uid 1000) has its own empty $HOME: DuckDB loads the
 # extension in place from here, instead of failing on h3.
 RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
       python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')" \
-      && chmod -R a+rX /home/lbc/.duckdb && chmod 755 /home/lbc; \
+      && chmod -R a+rX /home/arpent/.duckdb && chmod 755 /home/arpent; \
     fi
-ENV LBC_DUCKDB_EXTENSION_DIR=/home/lbc/.duckdb/extensions
+ENV ARPENT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions
 VOLUME ["/data"]
 EXPOSE 8003 8000
 # The site's probe; compose replaces it for the MCP server and the worker.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/healthz', timeout=4)"]
-CMD ["lbc-api"]
+CMD ["arpent-api"]

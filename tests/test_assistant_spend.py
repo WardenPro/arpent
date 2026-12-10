@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import Agent, AgentRun, Chat, Usage
-from mcp_scraper.assistant import runs
+from arpent.appdb import accounts, db
+from arpent.appdb.models import Agent, AgentRun, Chat, Usage
+from arpent.assistant import runs
 
 from .test_api_chats import app_with, login
 

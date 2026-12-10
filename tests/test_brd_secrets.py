@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_scraper import brd, brd_secrets, budget, proxy_client, settings
+from arpent import brd, brd_secrets, budget, proxy_client, settings
 
 # Low-entropy stand-ins: gitleaks would read realistic values as leaked keys.
 KEY = "k" * 64
@@ -17,7 +17,7 @@ RESI = "r" * 14
 
 @pytest.fixture
 def vault(monkeypatch):
-    monkeypatch.setenv("LBC_SECRET_KEY", KEY)
+    monkeypatch.setenv("ARPENT_SECRET_KEY", KEY)
     for name in brd_secrets.MANAGED:
         monkeypatch.delenv(name, raising=False)
     return brd_secrets.path()
@@ -48,26 +48,26 @@ def test_an_empty_string_clears_and_an_unchanged_value_is_not_reported(vault):
 
 def test_a_wrong_key_reads_as_empty_and_refuses_to_write(vault, monkeypatch):
     brd_secrets.update({"BRD_TOKEN": TOKEN})
-    monkeypatch.setenv("LBC_SECRET_KEY", "another-key-that-is-long-enough-xx")
+    monkeypatch.setenv("ARPENT_SECRET_KEY", "another-key-that-is-long-enough-xx")
     assert brd_secrets.get("BRD_TOKEN") is None
     assert brd_secrets.stored() == ({}, False)
     with pytest.raises(brd_secrets.VaultError, match="ne s'ouvre pas"):
         brd_secrets.update({"BRD_ZONE": "z"})  # would wipe the token typed earlier
-    monkeypatch.setenv("LBC_SECRET_KEY", KEY)
+    monkeypatch.setenv("ARPENT_SECRET_KEY", KEY)
     assert brd_secrets.get("BRD_TOKEN") == TOKEN
 
 
 def test_without_a_master_key_nothing_is_written(vault, monkeypatch):
-    monkeypatch.setenv("LBC_SECRET_KEY", "short")
+    monkeypatch.setenv("ARPENT_SECRET_KEY", "short")
     assert not brd_secrets.ready()
-    with pytest.raises(brd_secrets.VaultError, match="LBC_SECRET_KEY"):
+    with pytest.raises(brd_secrets.VaultError, match="ARPENT_SECRET_KEY"):
         brd_secrets.update({"BRD_TOKEN": TOKEN})
     assert not vault.exists()
 
 
 def test_unknown_names_are_refused(vault):
     with pytest.raises(brd_secrets.VaultError, match="inconnus"):
-        brd_secrets.update({"LBC_MCP_TOKEN": "x"})
+        brd_secrets.update({"ARPENT_MCP_TOKEN": "x"})
 
 
 def test_a_change_by_another_process_is_seen_without_restart(vault):

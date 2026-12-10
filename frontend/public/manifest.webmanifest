@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "lbc — annonces & marché",
-  "short_name": "lbc",
+  "name": "Arpent — annonces & marché",
+  "short_name": "Arpent",
   "description": "Annonces immobilier et auto, prix du marché et alertes.",
   "start_url": "/",
   "scope": "/",

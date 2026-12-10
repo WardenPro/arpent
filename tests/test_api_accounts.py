@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from mcp_scraper.api import __main__ as cli, main, ratelimit
-from mcp_scraper.appdb import accounts, db
-from mcp_scraper.appdb.models import AuditLog
+from arpent.api import __main__ as cli, main, ratelimit
+from arpent.appdb import accounts, db
+from arpent.appdb.models import AuditLog
 
 PASSWORD = "correct horse battery"
 
@@ -78,7 +78,7 @@ def test_login_sets_a_locked_down_cookie_and_me_works():
 
 
 def test_plain_http_dev_mode_drops_secure(monkeypatch):
-    monkeypatch.setenv("LBC_COOKIE_SECURE", "0")
+    monkeypatch.setenv("ARPENT_COOKIE_SECURE", "0")
     make_user("a@b.fr")
     r = TestClient(main.create_app()).post("/api/v1/auth/login", json={"email": "a@b.fr", "password": PASSWORD})
     assert "secure" not in r.headers["set-cookie"].lower()
@@ -95,11 +95,11 @@ def test_writes_need_the_csrf_header():
 
 def test_logout_revokes_the_session():
     c = logged_in("a@b.fr")
-    cookie = c.cookies.get("lbc_session")
+    cookie = c.cookies.get("arpent_session")
     assert c.post("/api/v1/auth/logout").status_code == 204
     replay = client()
-    replay.cookies.set("lbc_session", cookie, domain="testserver.local")
-    assert replay.get("/api/v1/me", cookies={"lbc_session": cookie}).status_code == 401
+    replay.cookies.set("arpent_session", cookie, domain="testserver.local")
+    assert replay.get("/api/v1/me", cookies={"arpent_session": cookie}).status_code == 401
     assert actions() == ["login", "logout"]
 
 
@@ -171,7 +171,7 @@ def test_favorites_upsert_validate_and_cap(monkeypatch):
     assert c.put("/api/v1/me/favorites/lbc1", json=SNAP).status_code == 204
     assert c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 1}).status_code == 204
     assert c.get("/api/v1/me/favorites").json()[0]["price"] == 1
-    monkeypatch.setattr("mcp_scraper.api.routers.me.MAX_FAVORITES", 1)
+    monkeypatch.setattr("arpent.api.routers.me.MAX_FAVORITES", 1)
     assert c.put("/api/v1/me/favorites/lbc2", json={**SNAP, "id": "lbc2"}).status_code == 409
     assert c.delete("/api/v1/me/favorites/lbc1").status_code == 204
     assert c.get("/api/v1/me/favorites").json() == []
@@ -180,15 +180,15 @@ def test_favorites_upsert_validate_and_cap(monkeypatch):
 def test_recent_views_keep_the_newest(monkeypatch):
     c = logged_in("a@b.fr")
     t = iter(range(1_000, 2_000))
-    monkeypatch.setattr("mcp_scraper.api.routers.me.now", lambda: next(t))
-    monkeypatch.setattr("mcp_scraper.appdb.models.now", lambda: next(t))
+    monkeypatch.setattr("arpent.api.routers.me.now", lambda: next(t))
+    monkeypatch.setattr("arpent.appdb.models.now", lambda: next(t))
     for i in range(55):
         assert c.put(f"/api/v1/me/recent/a{i}", json={**SNAP, "id": f"a{i}"}).status_code == 204
     c.put("/api/v1/me/recent/a3", json={**SNAP, "id": "a3"})     # seen again: back on top
     shown = [r["id"] for r in c.get("/api/v1/me/recent").json()]
     assert len(shown) == 20 and shown[:2] == ["a3", "a54"]
     with db.session() as s:
-        from mcp_scraper.appdb.models import RecentView
+        from arpent.appdb.models import RecentView
         kept = {r.listing_id for r in s.scalars(select(RecentView))}
     assert len(kept) == 50 and "a3" in kept and "a4" not in kept
     assert c.delete("/api/v1/me/recent").status_code == 204
@@ -209,21 +209,21 @@ def test_saved_searches_must_be_runnable(query, status):
 
 def test_saved_searches_cap(monkeypatch):
     c = logged_in("a@b.fr")
-    monkeypatch.setattr("mcp_scraper.api.routers.me.MAX_SEARCHES", 1)
+    monkeypatch.setattr("arpent.api.routers.me.MAX_SEARCHES", 1)
     assert c.post("/api/v1/me/searches", json={"name": "a", "query": ""}).status_code == 201
     assert c.post("/api/v1/me/searches", json={"name": "b", "query": ""}).status_code == 409
 
 
 def test_cli_creates_the_admin_and_invites(monkeypatch, capsys):
-    monkeypatch.setenv("LBC_ADMIN_PASSWORD", PASSWORD)
-    monkeypatch.setenv("LBC_PUBLIC_URL", "https://lbc.example/")
+    monkeypatch.setenv("ARPENT_ADMIN_PASSWORD", PASSWORD)
+    monkeypatch.setenv("ARPENT_PUBLIC_URL", "https://arpent.example/")
     cli.main(["create-admin", "--email", "Root@b.fr", "--name", "Root"])
     assert "root@b.fr" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="existe déjà"):
         cli.main(["create-admin", "--email", "root@b.fr"])
     cli.main(["invite", "--email", "friend@b.fr", "--days", "2"])
     url = capsys.readouterr().out.strip()
-    assert url.startswith("https://lbc.example/invitation/")
+    assert url.startswith("https://arpent.example/invitation/")
     with pytest.raises(SystemExit, match="invalide"):
         cli.main(["invite", "--email", "nope"])
     assert client().get(f"/api/v1/auth/invite/{url.rsplit('/', 1)[1]}").json()["email"] == "friend@b.fr"
@@ -242,7 +242,7 @@ def _audited_ips() -> list[str | None]:
 
 def test_behind_a_trusted_proxy_each_visitor_has_its_own_address(monkeypatch):
     # The test client's peer plays the reverse proxy (Caddy in deploy/).
-    monkeypatch.setenv("LBC_TRUSTED_PROXIES", "testclient")
+    monkeypatch.setenv("ARPENT_TRUSTED_PROXIES", "testclient")
     make_user("a@b.fr")
     c = client()
     for n in range(5):   # a stranger hammering other addresses from one IP

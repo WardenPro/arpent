@@ -1,14 +1,14 @@
 # The site behind Caddy (TLS), the MCP server and the alerts worker, from one
 # image. From the repository root:
-#   cp .env.example deploy/.env        # then set LBC_DOMAIN, keys, quotas…
+#   cp .env.example deploy/.env        # then set ARPENT_DOMAIN, keys, quotas…
 #   docker compose -f deploy/compose.yml up -d
-#   docker compose -f deploy/compose.yml exec api lbc-api create-admin --email you@example.org
+#   docker compose -f deploy/compose.yml exec api arpent-api create-admin --email you@example.org
 # Optional: --profile postgres (app database), --profile ollama (local LLM).
 #
-# Data lives in LBC_DATA_DIR (default deploy/data): listings.db and dvf.duckdb
+# Data lives in ARPENT_DATA_DIR (default deploy/data): listings.db and dvf.duckdb
 # go there, app.db and the documents are created there. The containers run as
 # uid 10001, which must be able to write it (chown -R 10001 deploy/data).
-name: lbc
+name: arpent
 
 # Docker's json-file logs grow without end unless told: 5 x 10 MB a service.
 x-logging: &logging
@@ -31,7 +31,7 @@ x-hardened: &hardened
 
 x-app: &app
   <<: *hardened
-  image: ${LBC_IMAGE:-ghcr.io/wardenpro/lbc-mcp:latest}
+  image: ${ARPENT_IMAGE:-ghcr.io/wardenpro/arpent:latest}
   build:
     context: ..
     dockerfile: deploy/Dockerfile
@@ -40,7 +40,7 @@ x-app: &app
     - path: .env
       required: false
   volumes:
-    - ${LBC_DATA_DIR:-./data}:/data
+    - ${ARPENT_DATA_DIR:-./data}:/data
 
 services:
   api:
@@ -48,22 +48,22 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${LBC_API_MEMORY:-2g}
-          cpus: "${LBC_API_CPUS:-2}"
+          memory: ${ARPENT_API_MEMORY:-2g}
+          cpus: "${ARPENT_API_CPUS:-2}"
           pids: 256
     environment:
-      LBC_MCP_URL: http://mcp:8000/mcp
-      LBC_PROVIDERS: /config/providers.yaml
-      LBC_PUBLIC_URL: https://${LBC_DOMAIN:-localhost}
+      ARPENT_MCP_URL: http://mcp:8000/mcp
+      ARPENT_PROVIDERS: /config/providers.yaml
+      ARPENT_PUBLIC_URL: https://${ARPENT_DOMAIN:-localhost}
       # Scraped by Prometheus on the compose network; Caddy refuses it outside.
-      LBC_METRICS: "1"
+      ARPENT_METRICS: "1"
       # Every request reaches the API through Caddy: X-Forwarded-For is
       # believed from the compose network only (the API port is not published).
-      LBC_TRUSTED_PROXIES: ${LBC_SUBNET:-172.30.89.0/24}
-      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+      ARPENT_TRUSTED_PROXIES: ${ARPENT_SUBNET:-172.30.89.0/24}
+      ARPENT_MCP_TOKEN: ${ARPENT_MCP_TOKEN:?set ARPENT_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
     volumes:
-      - ${LBC_DATA_DIR:-./data}:/data
-      - ${LBC_CONFIG_DIR:-./config}:/config:ro
+      - ${ARPENT_DATA_DIR:-./data}:/data
+      - ${ARPENT_CONFIG_DIR:-./config}:/config:ro
     depends_on:
       mcp:
         condition: service_healthy
@@ -73,15 +73,15 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${LBC_MCP_MEMORY:-1g}
-          cpus: "${LBC_MCP_CPUS:-1}"
+          memory: ${ARPENT_MCP_MEMORY:-1g}
+          cpus: "${ARPENT_MCP_CPUS:-1}"
           pids: 256
-    command: ["lbc-mcp", "--http"]
+    command: ["arpent-mcp", "--http"]
     environment:
       # FastMCP only admits localhost Host headers unless told otherwise.
       MCP_ALLOWED_HOSTS: mcp:8000,mcp
       # Without it the server refuses to listen beyond loopback (mcp_auth.py).
-      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+      ARPENT_MCP_TOKEN: ${ARPENT_MCP_TOKEN:?set ARPENT_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3)"]
       interval: 15s
@@ -93,25 +93,25 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${LBC_WORKER_MEMORY:-512m}
-          cpus: "${LBC_WORKER_CPUS:-1}"
+          memory: ${ARPENT_WORKER_MEMORY:-512m}
+          cpus: "${ARPENT_WORKER_CPUS:-1}"
           pids: 256
-    command: ["lbc-worker"]
+    command: ["arpent-worker"]
     environment:
       # A verified snapshot of listings.db, app.db and the PDFs, once a day,
       # into the data volume: copy that folder off the machine as well.
-      LBC_BACKUP_DIR: /data/backups
+      ARPENT_BACKUP_DIR: /data/backups
       # The agents' background runs (assistant/runs.py) use the assistant
       # exactly as the API does: same models, same MCP server.
-      LBC_MCP_URL: http://mcp:8000/mcp
-      LBC_PROVIDERS: /config/providers.yaml
-      LBC_MCP_TOKEN: ${LBC_MCP_TOKEN:?set LBC_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
-      LBC_RUNS_CONCURRENCY: ${LBC_RUNS_CONCURRENCY:-2}
+      ARPENT_MCP_URL: http://mcp:8000/mcp
+      ARPENT_PROVIDERS: /config/providers.yaml
+      ARPENT_MCP_TOKEN: ${ARPENT_MCP_TOKEN:?set ARPENT_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+      ARPENT_RUNS_CONCURRENCY: ${ARPENT_RUNS_CONCURRENCY:-2}
       # Links in the alert e-mails, and the contact of the push messages.
-      LBC_PUBLIC_URL: https://${LBC_DOMAIN:-localhost}
+      ARPENT_PUBLIC_URL: https://${ARPENT_DOMAIN:-localhost}
     volumes:
-      - ${LBC_DATA_DIR:-./data}:/data
-      - ${LBC_CONFIG_DIR:-./config}:/config:ro
+      - ${ARPENT_DATA_DIR:-./data}:/data
+      - ${ARPENT_CONFIG_DIR:-./config}:/config:ro
     healthcheck:
       disable: true
     depends_on:
@@ -134,10 +134,10 @@ services:
     # Host ports: 80/443 for a real site (Let's Encrypt needs them); another
     # pair where those are taken, as on the CI runners.
     ports:
-      - "${LBC_HTTP_PORT:-80}:80"
-      - "${LBC_HTTPS_PORT:-443}:443"
+      - "${ARPENT_HTTP_PORT:-80}:80"
+      - "${ARPENT_HTTPS_PORT:-443}:443"
     environment:
-      LBC_DOMAIN: ${LBC_DOMAIN:-localhost}
+      ARPENT_DOMAIN: ${ARPENT_DOMAIN:-localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -152,14 +152,14 @@ services:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
     environment:
-      POSTGRES_USER: lbc
-      POSTGRES_DB: lbc
+      POSTGRES_USER: arpent
+      POSTGRES_DB: arpent
       # Set it in deploy/.env; the postgres image refuses to start without one.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "lbc"]
+      test: ["CMD", "pg_isready", "-U", "arpent"]
       interval: 10s
 
   ollama:
@@ -171,12 +171,12 @@ services:
       - ollama:/root/.ollama
 
 # A fixed subnet, so the API can name the proxies it trusts. Change
-# LBC_SUBNET if it collides with a network of the host.
+# ARPENT_SUBNET if it collides with a network of the host.
 networks:
   default:
     ipam:
       config:
-        - subnet: ${LBC_SUBNET:-172.30.89.0/24}
+        - subnet: ${ARPENT_SUBNET:-172.30.89.0/24}
 
 volumes:
   caddy_data:

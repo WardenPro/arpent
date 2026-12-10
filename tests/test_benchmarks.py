@@ -13,8 +13,8 @@ import time
 
 import pytest
 
-from mcp_scraper.tools import cache_search, map_communes
-from mcp_scraper.tools.cache_search import CacheQuery
+from arpent.tools import cache_search, map_communes
+from arpent.tools.cache_search import CacheQuery
 
 from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
 

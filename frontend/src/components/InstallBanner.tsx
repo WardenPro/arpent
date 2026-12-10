@@ -20,7 +20,7 @@ export function InstallBanner() {
         </h2>
         {offer === 'prompt' ? (
           <p className="text-xs text-muted">
-            lbc s’ouvrira depuis l’écran d’accueil, en plein écran, comme une application.
+            Arpent s’ouvrira depuis l’écran d’accueil, en plein écran, comme une application.
           </p>
         ) : (
           <p className="text-xs text-muted">
