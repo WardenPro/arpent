@@ -155,6 +155,12 @@ l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
    transaction que le run, donc une occurrence ne donne qu'un run, même à
    deux workers ou après un redémarrage. Pas de rattrapage après une panne ;
    quota du mois et file appliqués comme à une question posée à la main.
+   Une occurrence cherche ce qui est **nouveau** depuis la précédente
+   (`service.Routine`) : pour un admin, BrightData configuré, l'agent reçoit
+   `search` en direct (même l'Agent général) avec la consigne de chercher les
+   annonces neuves ; sinon `search_cache` limité aux annonces vues depuis
+   (`seen_days`). Les 3 premières annonces montrées et apparues depuis
+   deviennent des notifications « Sélection IA » (`runs.notify_picks`).
 2. **Plusieurs workers** : les runs et les planifications se répartissent déjà
    seuls. Les alertes et la sauvegarde, elles, devront prendre un verrou
    (consultatif Postgres) avant un second worker.

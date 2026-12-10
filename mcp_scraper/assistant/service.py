@@ -208,6 +208,54 @@ def _agent_model(assistant: Assistant, agent: Optional[Agent]) -> Optional[str]:
     return agent.model if agent.model in assistant.config.model_ids() else None
 
 
+@dataclass(frozen=True)
+class Routine:
+    """A scheduled occurrence (`runs.execute`): what is wanted is what is NEW
+    since `since` (the previous occurrence), not what the cache already held."""
+
+    since: int
+
+
+ROUTINE_RULE = """
+
+# Tâche répétée
+Cette demande revient à intervalle régulier ; sa dernière exécution date du
+{since}. Ce qu'on attend : les biens NOUVEAUX depuis, pas ceux déjà vus.
+{how}
+- Retiens au plus 3 biens, les plus intéressants pour la demande (décote par
+  rapport au marché DVF, risques, rendement), et montre-les avec
+  present_listings, le meilleur d'abord : ils sont envoyés en notification.
+- Rien de nouveau, ou rien qui vaille d'être signalé : dis-le simplement, sans
+  present_listings."""
+
+ROUTINE_LIVE = """- Ne te contente pas du cache : lance `search` EN DIRECT sur leboncoin avec les
+  critères de la demande (une page suffit, c'est payant), puis compare avec
+  search_cache (seen_days={days}) pour la décote. Cette règle passe avant
+  « search_cache d'abord »."""
+ROUTINE_LIVE_DELEGATE = """- Pour cette tâche tu disposes aussi de `search` : lance-le EN DIRECT sur
+  leboncoin avec les critères de la demande (une page suffit, c'est payant),
+  puis fais évaluer par les agents les annonces trouvées (décote, risques,
+  rendement), en leur demandant de se limiter aux annonces vues depuis {days}
+  jour(s) (seen_days={days})."""
+ROUTINE_CACHE = """- Cherche avec search_cache en passant seen_days={days} : seules les annonces
+  apparues depuis la dernière exécution comptent{delegate}."""
+
+
+def routine_rule(routine: Routine, live: bool, delegate: bool, at: Optional[int] = None) -> str:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    at = now() if at is None else at
+    days = min(3650, max(1, -(-(at - routine.since) // 86400)))
+    if live:
+        how = (ROUTINE_LIVE_DELEGATE if delegate else ROUTINE_LIVE).format(days=days)
+    else:
+        how = ROUTINE_CACHE.format(
+            days=days, delegate=" (demande-le aux agents que tu consultes)" if delegate else "")
+    when = datetime.fromtimestamp(routine.since, ZoneInfo("Europe/Paris"))
+    return ROUTINE_RULE.format(since=when.strftime("%d/%m/%Y à %H:%M"), how=how)
+
+
 def paid_allowed(db: Session, chat: Chat) -> bool:
     """May this conversation spend BrightData credit? Only an admin's, and
     only once a paid backend is configured. The daily ceiling is still
@@ -243,8 +291,11 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  model_id: Optional[str],
                  disconnected: Callable[[], Awaitable[bool]] | None = None,
                  documents: tuple[Document, ...] = (),
+                 routine: Optional[Routine] = None,
                  ) -> AsyncIterator[loop.LoopEvent]:
-    """Store the user's message, run the loop, store everything it produced."""
+    """Store the user's message, run the loop, store everything it produced.
+    A `routine` (a scheduled occurrence) looks for what is new since the last
+    one, live when the person may pay for it: the agent then also gets `search`."""
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
     model_name, provider, spec = assistant.provider(
         model_id or chat.model or _agent_model(assistant, agent))
@@ -265,8 +316,17 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     # Paid live search for admins only (lot 14), when BrightData is set up;
     # an agent narrows the rest to its own tools.
     policy = agents.policy(agent, paid_allowed(db, chat))
-    msgs, shelf = compact.compact(history(
-        db, chat, agent, docs, policy.allow_paid and _offers_search(policy), remembered))
+    live = routine is not None and policy.allow_paid
+    if live and policy.allowlist is not None and "search" not in policy.allowlist:
+        # A scheduled occurrence wants NEW ads: the cache only knows the old ones.
+        policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=policy.allowlist | {"search"},
+                                       max_chars=policy.max_chars)
+    prompt = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
+                     remembered)
+    if routine is not None:
+        prompt[0] = Message("system", prompt[0].content + routine_rule(
+            routine, live, agents.is_general(agent)))
+    msgs, shelf = compact.compact(prompt)
     saved = len(msgs)
     pending: dict[str, Any] = {}
     async with assistant.tools(policy) as box:
