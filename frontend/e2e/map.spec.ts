@@ -44,6 +44,36 @@ test('describe a place → the map centres on it → a commune → its ads', asy
   await expect(page.getByRole('article').first()).toContainText('Nancy')
 })
 
+test('zoomed in on a town, its ads stay on the map, one pin each, and open', async ({ page }) => {
+  await page.goto('/carte')
+  const box = page.getByRole('textbox', { name: 'Décrire le bien' })
+  await box.fill('appartement à Nancy')
+  await box.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: 'Carte centrée' })).toHaveText(
+    'Carte centrée sur Nancy.',
+  )
+  // The town's view (zoom 13): one bubble for its ads.
+  const map = page.getByTestId('commune-map')
+  await expect(page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })).toBeVisible()
+
+  // One step closer: the street. The ads themselves replace the bubble.
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  const pins = map.getByRole('link', { name: / — [\d\s]+ €$/ })
+  await expect(pins.first()).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })).toHaveCount(0)
+  const legend = page.getByRole('region', { name: 'Légende' })
+  await expect(legend).toContainText(/\d+ annonces? sur la carte/)
+  const said = Number((await legend.textContent())?.match(/(\d+) annonces? sur la carte/)?.[1])
+  await expect(pins).toHaveCount(said)
+  // The demo's Nancy has twelve sales, all within a few hundred metres.
+  expect(said).toBe(12)
+  // The prices are still drawn under the pins, repainted for the new box.
+  await expect(map).toHaveAttribute('data-drawn-cells', /^[1-9]\d*$/)
+
+  await pins.first().click()
+  await expect(page).toHaveURL(/\/annonces\/demo\d{3}$/)
+})
+
 test('market and basemap toggles, and the page is accessible', async ({ page }) => {
   await page.goto('/carte')
   await expect(page.getByTestId('commune-map').locator('canvas')).toBeAttached()
