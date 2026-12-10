@@ -82,10 +82,37 @@ describe('ListingsBlockView', () => {
     expect(within(await topCard(region)).getByText(/Ville b3/)).toBeInTheDocument()
   })
 
+  it('lays every ad out at once with « Tout afficher », and stacks them back', async () => {
+    const { region } = deck()
+    await topCard(region)
+    await userEvent.click(within(region).getByRole('button', { name: 'Annonce suivante' }))
+
+    const spread = within(region).getByRole('button', { name: 'Tout afficher' })
+    expect(spread).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(spread)
+    const list = within(region).getByRole('list', { name: /la meilleure en premier/ })
+    const items = within(list).getAllByRole('listitem')
+    expect(items.map((li) => within(li).getByRole('article').textContent)).toEqual([
+      expect.stringMatching(/Ville b1/),
+      expect.stringMatching(/Ville b2/),
+      expect.stringMatching(/Ville b3/),
+    ])
+    expect(within(region).queryByRole('button', { name: 'Annonce suivante' })).toBeNull()
+    expect(within(region).queryByText('Annonce 2 sur 3')).toBeNull()
+
+    const stack = within(region).getByRole('button', { name: 'Empiler' })
+    expect(stack).toHaveAttribute('aria-expanded', 'true')
+    expect(stack).toHaveAttribute('aria-controls', list.id)
+    await userEvent.click(stack)
+    expect(within(region).queryByRole('list')).toBeNull()
+    expect(within(await topCard(region)).getByText(/Ville b2/)).toBeInTheDocument()
+  })
+
   it('a single ad is a card without arrows, and the ways out stay', async () => {
     const { region, onOpenRight } = deck([makeCard('b1')])
     await topCard(region)
     expect(within(region).queryByRole('button', { name: 'Annonce suivante' })).toBeNull()
+    expect(within(region).queryByRole('button', { name: 'Tout afficher' })).toBeNull()
     expect(within(region).getByRole('link', { name: 'Voir les 3 annonces' })).toHaveAttribute(
       'href',
       '/annonces',

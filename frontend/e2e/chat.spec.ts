@@ -36,6 +36,11 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await expect(page.getByRole('region', { name: 'Annonces à La Ciotat' })).toBeVisible()
   // Stored, the question says when it was sent and the answer how long it took.
   await expect(page.getByText(/^\d{2}:\d{2} · répondu en /)).toBeVisible()
+  // « Tout afficher » lays the whole deck out, every ad readable (axe runs on it below).
+  const stored = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  await stored.getByRole('button', { name: 'Tout afficher' }).click()
+  await expect(stored.getByRole('listitem').getByRole('article')).toHaveCount(3)
+  await expect(stored.getByRole('button', { name: 'Empiler' })).toBeVisible()
 
   await page.getByRole('button', { name: /Ouvrir à droite/ }).click()
   const right = page.getByRole('complementary', { name: 'Annonces choisies' })
