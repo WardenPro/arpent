@@ -1,4 +1,12 @@
-import { ArrowLeft, PanelLeft, Search, SquarePen } from 'lucide-react'
+import {
+  ArrowLeft,
+  Bookmark,
+  Heart,
+  PanelLeft,
+  Search,
+  SquarePen,
+  type LucideIcon,
+} from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink } from 'react-router'
 import { useClearRecent, useFavorites, useMonth, useRecent, useSearches } from '../api/account'
@@ -35,22 +43,7 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
   const unread = useNotifications().data?.unread ?? 0
   const monthQuery = useMonth()
   const swipe = useSwipeToClose(onToggle)
-  if (collapsed) {
-    // A phone keeps only the button, floating over the page's top-left corner:
-    // a full-height rail would be an empty strip eating a tenth of the width.
-    return (
-      <aside className="fixed top-2 left-2 z-30 md:static md:flex md:w-12 md:shrink-0 md:flex-col md:items-center md:border-r md:border-line md:bg-panel md:py-3">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-label="Déplier la barre latérale"
-          className="rounded-md border border-line bg-panel p-1.5 text-muted shadow-sm hover:bg-panel-hover hover:text-fg md:border-transparent md:bg-transparent md:shadow-none"
-        >
-          <PanelLeft size={16} />
-        </button>
-      </aside>
-    )
-  }
+  if (collapsed) return <FoldedRail me={me} unread={unread} onToggle={onToggle} />
   return (
     <>
       {/* On a phone the open rail is a drawer over the page; a tap beside it,
@@ -129,6 +122,106 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
         </div>
       </aside>
     </>
+  )
+}
+
+/**
+ * The folded rail: the same destinations, as icons (capture of the split
+ * view). The lists — favourites, saved searches — unfold the rail rather than
+ * open a page of their own. A phone keeps only the button, floating over the
+ * page's top-left corner: a full-height strip would eat a tenth of the width.
+ */
+function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle: () => void }) {
+  return (
+    <aside
+      aria-label="Raccourcis"
+      className="fixed top-2 left-2 z-30 md:static md:flex md:w-14 md:shrink-0 md:flex-col md:items-center md:border-r md:border-line md:bg-panel md:py-3"
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label="Déplier la barre latérale"
+        title="Déplier la barre latérale"
+        className="rounded-md border border-line bg-panel p-1.5 text-muted shadow-sm hover:bg-panel-hover hover:text-fg md:border-transparent md:bg-transparent md:p-2 md:shadow-none"
+      >
+        <PanelLeft size={18} />
+      </button>
+      <nav aria-label="Navigation" className="mt-4 hidden flex-col items-center gap-1 md:flex">
+        {EXPLORER.slice(0, 1).map((item) => (
+          <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} />
+        ))}
+        <RailLink to="/chat" label="Nouveau chat" icon={SquarePen} />
+        {EXPLORER.slice(1).map((item) => (
+          <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} />
+        ))}
+        <RailButton label="Favoris" icon={Heart} onClick={onToggle} />
+        <RailButton label="Recherches sauvegardées" icon={Bookmark} onClick={onToggle} />
+        <span aria-hidden className="my-2 h-px w-6 bg-line" />
+        <RailLink
+          to={NOTIFICATIONS.to}
+          label={unread ? `Notifications, ${unread} non lues` : NOTIFICATIONS.label}
+          icon={NOTIFICATIONS.icon}
+          dot={unread > 0}
+        />
+      </nav>
+      <div className="mt-auto hidden flex-col items-center gap-2 md:flex">
+        <RailLink to={PRICING.to} label={PRICING.label} icon={PRICING.icon} />
+        <Link
+          to="/compte"
+          aria-label={`Mon compte (${me.name})`}
+          title={me.name}
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-strong text-xs font-semibold text-white hover:opacity-90"
+        >
+          {me.name.slice(0, 1).toUpperCase()}
+        </Link>
+      </div>
+    </aside>
+  )
+}
+
+const RAIL_ITEM =
+  'relative flex h-9 w-9 items-center justify-center rounded-md text-muted hover:bg-panel-hover hover:text-fg'
+
+function RailLink({
+  to,
+  label,
+  icon: Icon,
+  dot = false,
+}: {
+  to: string
+  label: string
+  icon: LucideIcon
+  dot?: boolean
+}) {
+  return (
+    <NavLink
+      to={to}
+      end={to === '/' || to === '/chat'}
+      aria-label={label}
+      title={label}
+      className={({ isActive }) => `${RAIL_ITEM} ${isActive ? 'bg-panel-hover text-fg' : ''}`}
+    >
+      <Icon size={18} />
+      {dot && (
+        <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-accent" />
+      )}
+    </NavLink>
+  )
+}
+
+function RailButton({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string
+  icon: LucideIcon
+  onClick: () => void
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label} className={RAIL_ITEM}>
+      <Icon size={18} />
+    </button>
   )
 }
 

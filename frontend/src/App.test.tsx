@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { holdReplies, ME, sent, stubApi } from './test/utils'
+
+const MAIN = 'Navigation principale'
 
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -62,9 +64,15 @@ describe('App', () => {
     stubApi()
     renderAt('/')
     await userEvent.click(await screen.findByRole('button', { name: 'Replier la barre latérale' }))
-    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: MAIN })).not.toBeInTheDocument()
+    // Folded, the rail keeps its destinations as icons.
+    const rail = screen.getByRole('complementary', { name: 'Raccourcis' })
+    expect(within(rail).getByRole('link', { name: 'Documents' })).toHaveAttribute(
+      'href',
+      '/documents',
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Déplier la barre latérale' }))
-    expect(screen.getByRole('navigation')).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: MAIN })).toBeInTheDocument()
   })
 
   describe('on a phone', () => {
@@ -86,7 +94,7 @@ describe('App', () => {
       )
       await userEvent.click(screen.getByRole('link', { name: 'Documents' }))
       expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
-      expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+      expect(screen.queryByRole('complementary', { name: MAIN })).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Déplier la barre latérale' })).toBeInTheDocument()
     })
   })
@@ -96,7 +104,7 @@ describe('App', () => {
     renderAt('/')
     await userEvent.click(await screen.findByRole('link', { name: 'Documents' }))
     expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
-    expect(screen.getByRole('navigation')).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: MAIN })).toBeInTheDocument()
   })
 
   it('asks a signed-out visitor to log in, then shows the page they opened', async () => {
