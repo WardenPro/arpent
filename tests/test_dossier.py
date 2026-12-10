@@ -67,12 +67,14 @@ def stubs(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_one_call_asks_every_free_source(stubs):
-    out = await dossier.build(place="Fessy")
+async def test_one_call_asks_every_free_source(stubs, monkeypatch):
+    # With its INSEE code the commune also gets its rental yield.
+    monkeypatch.setattr(dossier.yields, "commune_yield", lambda insee: {"gross_yield_pct": 5.1})
+    out = await dossier.build(place="Fessy", insee="74128")
 
     assert out["location"]["commune"] == "Fessy"
     assert set(out["sources"]) == {
-        "prices", "risks", "pois", "dpe", "market_stats", "cached_listings",
+        "prices", "risks", "pois", "dpe", "market_stats", "cached_listings", "yield",
     }
     assert all(s["ok"] for s in out["sources"].values())
     # One HTTP round-trip per risk family and per POI preset, no more.
@@ -83,6 +85,44 @@ async def test_one_call_asks_every_free_source(stubs):
                                                     "alea": "fort"}}
     assert out["pois"]["supermarket"] == {"n": 3, "nearest_m": 120}
     assert out["dpe"] == {"n": 1}
+
+
+@pytest.mark.asyncio
+async def test_each_risk_family_gets_the_one_locator_it_accepts(monkeypatch):
+    """Géorisques answers 400 when a commune table is also sent a point (and
+    the reverse): the dossier showed four families out of six as failed."""
+    sent: dict[str, dict] = {}
+
+    async def georisques(kind, **kw):
+        sent[kind] = kw
+        return {"data": []}
+
+    monkeypatch.setattr(dossier, "od_georisques", georisques)
+    await dossier._risks("74128", 46.31, 6.44, 1500)
+
+    for kind in dossier.RISK_BY_POINT:
+        assert "code_insee" not in sent[kind]
+        assert (sent[kind]["lat"], sent[kind]["lng"], sent[kind]["rayon_m"]) == (46.31, 6.44, 1500)
+    for kind in set(dossier.RISK_KINDS) - dossier.RISK_BY_POINT:
+        assert sent[kind]["code_insee"] == "74128"
+        assert "lat" not in sent[kind] and "rayon_m" not in sent[kind]
+
+
+@pytest.mark.asyncio
+async def test_a_commune_family_without_insee_says_so(stubs):
+    out = await dossier.build(place="Fessy")
+
+    assert stubs["risks"] == len(dossier.RISK_BY_POINT)
+    assert "code INSEE" in out["risks"]["radon"]["error"]
+    assert out["risks"]["rga"]["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_guard_takes_its_own_deadline():
+    async def slow():
+        await asyncio.sleep(1)
+
+    assert await dossier._guard("x", slow(), timeout_s=0.01) == ("x", None, "timeout after 0s")
 
 
 @pytest.mark.asyncio
