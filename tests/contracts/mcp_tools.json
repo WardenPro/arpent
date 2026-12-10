@@ -1526,6 +1526,30 @@
           "default": null,
           "title": "Rooms Min"
         },
+        "school_level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "School Level"
+        },
+        "school_max_m": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "School Max M"
+        },
         "seller_kind": {
           "anyOf": [
             {
@@ -1542,6 +1566,18 @@
           "default": "recent",
           "title": "Sort",
           "type": "string"
+        },
+        "station_max_m": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Station Max M"
         },
         "surface_max": {
           "anyOf": [

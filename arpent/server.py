@@ -1177,6 +1177,9 @@ async def search_cache(
     near_lat: Optional[float] = None,
     near_lng: Optional[float] = None,
     radius_km: float = 10.0,
+    station_max_m: Optional[int] = None,
+    school_max_m: Optional[int] = None,
+    school_level: Optional[str] = None,
     sort: str = "recent",
     page: int = 1,
     page_size: int = 10,
@@ -1195,8 +1198,12 @@ async def search_cache(
     - dpe_max: worst acceptable label ("C" → A, B or C)
     - seller_kind: "private" | "pro"
     - near_lat/near_lng + radius_km: a circle (geocode a place first)
+    - station_max_m / school_max_m: train station (no metro/tram) / school
+      within N m; school_level maternelle|elementaire|college|lycee
     - sort: recent | relevance | discount | price_asc | price_desc |
-      ppsqm_asc | ppsqm_desc | surface_desc
+      ppsqm_asc | ppsqm_desc | surface_desc | station_asc | school_asc
+
+    Results carry `proximity` in metres, approximate (blurred ad point).
 
     An empty result means "not indexed here yet", not "nothing on the market":
     say so, and offer `search` (paid) only if the user wants live results.

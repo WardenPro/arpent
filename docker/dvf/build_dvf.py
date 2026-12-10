@@ -13,6 +13,7 @@ Env vars:
                    every year Etalab currently publishes
     DVF_DB_PATH    output DB path (default: /data/dvf.duckdb)
     DVF_KEEP_CSV   "1" to keep downloaded .csv.gz (default: "0")
+    DVF_SKIP_POIS  "1" to keep the previous stations and schools (build_pois.py)
 """
 from __future__ import annotations
 
@@ -212,6 +213,11 @@ def main() -> int:
     # department); DVF_SKIP_SECTIONS=1 leaves the previous ones in place.
     if os.getenv("DVF_SKIP_SECTIONS", "0") != "1":
         _build_sections(db_path)
+    # Stations and schools for the « near a station / a school » search: two
+    # small national files (~4 MB), refreshed daily upstream. DVF_SKIP_POIS=1
+    # leaves the previous reference in place.
+    if os.getenv("DVF_SKIP_POIS", "0") != "1":
+        _build_pois(db_path)
 
     print(
         f"[dvf] DONE — DB total: {db_total:,} rows over {len(covered)} year(s), "
@@ -266,6 +272,29 @@ def _build_sections(db_path: Path) -> None:
         module.build(db_path, departments=module.departments_from_env())
     except Exception as e:
         print(f"[dvf] sections failed ({type(e).__name__}: {e}) — run "
+              f"`python {script} {db_path}` once the cause is fixed", flush=True)
+
+
+def _build_pois(db_path: Path) -> None:
+    """Stations and schools (build_pois.py, same directory).
+
+    Same contract as `_build_h3`: loaded by path, and a failure is reported
+    without failing the sales build — the previous reference stays.
+    """
+    import importlib.util
+
+    script = Path(__file__).resolve().parent / "build_pois.py"
+    if not script.exists():
+        print(f"[dvf] {script.name} missing — skipping stations and schools", flush=True)
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("build_pois", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        print("[dvf] building the stations and schools reference", flush=True)
+        module.build(db_path)
+    except Exception as e:
+        print(f"[dvf] stations and schools failed ({type(e).__name__}: {e}) — run "
               f"`python {script} {db_path}` once the cause is fixed", flush=True)
 
 

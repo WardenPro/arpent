@@ -1,4 +1,4 @@
-import type { ListingCard } from '../api/client'
+import type { ListingCard, MapPoi } from '../api/client'
 
 const euros = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 
@@ -102,6 +102,60 @@ const km = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
 /** « 820 m », « 1,2 km ». */
 export function formatDistance(metres: number): string {
   return metres < 1000 ? `${euros.format(metres)} m` : `${km.format(metres / 1000)} km`
+}
+
+const LEVEL_NAMES: Record<string, string> = {
+  maternelle: 'maternelle',
+  elementaire: 'élémentaire',
+  college: 'collège',
+  lycee: 'lycée',
+}
+
+/** « Gare : Nancy-Ville », « École Jules Ferry (maternelle, élémentaire), privé ». */
+export function poiLabel(p: Pick<MapPoi, 'kind' | 'name' | 'levels' | 'public'>): string {
+  if (p.kind === 'station') return `Gare : ${p.name}`
+  const levels = (p.levels ?? []).map((l) => LEVEL_NAMES[l] ?? l).join(', ')
+  return `${p.name}${levels ? ` (${levels})` : ''}${p.public === false ? ', privé' : ''}`
+}
+
+export type SchoolLevel = 'maternelle' | 'elementaire' | 'college' | 'lycee'
+
+/** A school level as the filters and chips say it (none: a maternelle or an élémentaire). */
+export const SCHOOL_LEVEL_LABELS: Record<SchoolLevel, string> = {
+  maternelle: 'École maternelle',
+  elementaire: 'École élémentaire',
+  college: 'Collège',
+  lycee: 'Lycée',
+}
+const SCHOOL_SHORT: Record<SchoolLevel, string> = {
+  maternelle: 'Maternelle',
+  elementaire: 'Élémentaire',
+  college: 'Collège',
+  lycee: 'Lycée',
+}
+
+/** What the distances are worth, said wherever they are shown. */
+export const PROXIMITY_CAVEAT =
+  'Distances approximatives, à vol d’oiseau : position de l’annonce floutée de quelques centaines de mètres.'
+
+/** To the nearest 10 m: the ad's point is blurred by far more than that. */
+const roughly = (metres: number) =>
+  formatDistance(metres < 1000 ? Math.round(metres / 10) * 10 : metres)
+
+/**
+ * « Gare 450 m · École 200 m »: the nearest train station and school of an
+ * ad, the school of the level searched for when there is one.
+ */
+export function proximityLine(
+  proximity: ListingCard['proximity'],
+  level?: SchoolLevel | null,
+): string | null {
+  if (!proximity) return null
+  const parts: string[] = []
+  if (proximity.station_m != null) parts.push(`Gare ${roughly(proximity.station_m)}`)
+  const school = level ? proximity[`${level}_m`] : proximity.ecole_m
+  if (school != null) parts.push(`${level ? SCHOOL_SHORT[level] : 'École'} ${roughly(school)}`)
+  return parts.length ? parts.join(' · ') : null
 }
 
 export function formatCount(n: number, one: string, many: string): string {

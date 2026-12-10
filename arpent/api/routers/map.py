@@ -6,13 +6,14 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
 
-from ...tools import map_building, map_communes, map_sections, map_zones
+from ...tools import map_building, map_communes, map_pois, map_sections, map_zones
 from ...tools.cache_search import CacheFilters
 from ..schemas import (
     ApiError,
     BuildingSheet,
     CommunesMap,
     MapListings,
+    MapPois,
     Place,
     SectionsMap,
     ZoneCompare,
@@ -58,6 +59,14 @@ async def listings(q: Annotated[MapListingsQuery, Query()]) -> Any:
     """Les annonces actives de la zone affichée qui répondent aux filtres, une épingle chacune."""
     box = parse_bbox(q.bbox)
     return await _run(map_communes.listings, box, q)
+
+
+@router.get("/pois", response_model=MapPois, responses=_UNAVAILABLE)
+async def pois(
+    bbox: Annotated[str, Query(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")],
+) -> Any:
+    """Gares SNCF et écoles de la zone affichée : le référentiel de la recherche par proximité."""
+    return await _run(map_pois.pois, parse_bbox(bbox))
 
 
 @router.get("/sections", response_model=SectionsMap, responses=_UNAVAILABLE)

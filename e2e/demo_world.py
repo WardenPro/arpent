@@ -12,6 +12,11 @@ zone comparison and the building sheet have something to show; the open
 sources those call (cadastre, PLU, RNB, BDNB, ADEME, OpenStreetMap) are
 answered by `patch_open_data`, never the network.
 
+Nancy has a train station and a few schools (`build_pois.py`'s tables), and
+every ad its distances to them, computed by `arpent.proximity` itself: the
+« près de la gare » search has something true to find. The other towns have
+none within 25 km, as a town without a reference would.
+
 Nothing here touches the network: photos are generated PNGs served by a
 patched image proxy (see server.py).
 """
@@ -144,6 +149,27 @@ def section_features() -> list[dict]:
     return features
 
 
+# Around Nancy's block of ads (± 300 m north-south, ± 300 m east-west): the
+# station south-west of it, so « près de la gare » keeps some ads, not all.
+STATIONS = [("87141002", "Nancy-Ville (démo)", "A", NANCY, 48.6880, 6.1720)]
+# uai, name, level, public, lat, lng: a primary school is two rows.
+SCHOOLS = [
+    ("0540001A", "École Jules Ferry (démo)", "maternelle", True, 48.6935, 6.1870),
+    ("0540001A", "École Jules Ferry (démo)", "elementaire", True, 48.6935, 6.1870),
+    ("0540002B", "Collège Jacques Callot (démo)", "college", True, 48.6970, 6.1790),
+    ("0540003C", "Lycée Henri Poincaré (démo)", "lycee", False, 48.6880, 6.1900),
+]
+
+
+def build_pois(con: Any) -> None:
+    """The stations and schools reference, written by the builder itself."""
+    pois = _load("build_pois", "build_pois.py")
+    pois.write_stations(con, [(uic, name, seg, code, lat, lng)
+                              for uic, name, seg, code, lat, lng in STATIONS], "démo")
+    pois.write_schools(con, [(uai, name, level, public, NANCY, "Nancy", lat, lng)
+                             for uai, name, level, public, lat, lng in SCHOOLS], "démo")
+
+
 def build_dvf(path: Path) -> None:
     con = duckdb.connect(str(path))
     con.execute(DVF_DDL)
@@ -153,6 +179,7 @@ def build_dvf(path: Path) -> None:
     sections = _load("build_sections", "build_sections.py")
     sections.aggregate(con)
     sections.write_sections(con, section_features(), keep=None)
+    build_pois(con)
     con.close()
     if _load("build_h3", "build_h3.py").build(path) != 0:
         raise RuntimeError("H3 grid build failed")
@@ -225,6 +252,10 @@ def build(directory: Path, now: int | None = None) -> tuple[Path, Path]:
     dvf, listings = directory / "dvf.duckdb", directory / "listings.db"
     build_dvf(dvf)
     build_listings(listings, now or int(time.time()))
+    # The distances, as `python -m arpent.proximity` fills them in production.
+    from arpent import proximity
+
+    proximity.backfill(listings, ref=proximity.load(str(dvf)))
     return dvf, listings
 
 

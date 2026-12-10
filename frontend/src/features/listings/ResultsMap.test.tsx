@@ -559,4 +559,32 @@ describe('ResultsMap', () => {
     expect(calls.removed).toHaveBeenCalled()
     expect(markers()).toEqual([])
   })
+
+  it('« Gares et écoles »: a marker each, named, only when the layer is on', () => {
+    const pois = [
+      { kind: 'station' as const, name: 'Nancy-Ville', lat: 48.69, lng: 6.17, levels: [] },
+      {
+        kind: 'school' as const,
+        name: 'Collège Callot',
+        lat: 48.7,
+        lng: 6.18,
+        levels: ['college' as const],
+        public: true,
+      },
+    ]
+    const { rerender, unmount } = setup({ pins: [], pois })
+    expect(markers().filter((el) => el.dataset.kind === 'station')).toEqual([])
+    rerender({ layers: { prices: true, pins: true, pois: true } })
+    const station = markers().find((el) => el.dataset.kind === 'station')!
+    expect(station).toHaveAttribute('aria-label', 'Gare : Nancy-Ville')
+    expect(station).toHaveTextContent('G')
+    const school = markers().find((el) => el.dataset.kind === 'school')!
+    expect(school).toHaveAttribute('title', 'Collège Callot (collège)')
+    expect(school).toHaveTextContent('C')
+    rerender({ layers: { prices: true, pins: true, pois: false } })
+    expect(markers().filter((el) => el.dataset.kind === 'school')).toEqual([])
+    rerender({ layers: { prices: true, pins: true, pois: true } })
+    unmount()
+    expect(markers()).toEqual([])
+  })
 })

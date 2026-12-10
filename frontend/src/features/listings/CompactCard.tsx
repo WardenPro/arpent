@@ -2,7 +2,8 @@ import { forwardRef } from 'react'
 import { Link } from 'react-router'
 import { imageUrl, type ListingCard } from '../../api/client'
 import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
-import { formatPpsqm, formatPrice, headline, shortFacts } from '../../lib/format'
+import { formatPpsqm, formatPrice, headline, shortFacts, type SchoolLevel } from '../../lib/format'
+import { ProximityLine } from './ProximityLine'
 
 interface Props {
   card: ListingCard
@@ -11,6 +12,8 @@ interface Props {
   /** Picked on the map (a pin click): also said to screen readers. */
   selected?: boolean
   onHover?: (id: string | null) => void
+  /** The school level searched for: its distance instead of the nearest école. */
+  schoolLevel?: SchoolLevel | null
 }
 
 /**
@@ -19,7 +22,7 @@ interface Props {
  * the explorer's big cards; hovering or focusing it lights its pin up.
  */
 export const CompactCard = forwardRef<HTMLElement, Props>(function CompactCard(
-  { card, active, selected = false, onHover },
+  { card, active, selected = false, onHover, schoolLevel },
   ref,
 ) {
   const ppsqm = card.kind === 'for_rent' ? null : formatPpsqm(card.price_per_sqm)
@@ -64,6 +67,7 @@ export const CompactCard = forwardRef<HTMLElement, Props>(function CompactCard(
           </Link>
         </h3>
         <p className="truncate text-sm text-muted">{shortFacts(card)}</p>
+        <ProximityLine proximity={card.proximity} schoolLevel={schoolLevel} className="text-xs" />
       </div>
     </article>
   )

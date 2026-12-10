@@ -2095,6 +2095,16 @@
             ],
             "title": "Property Type"
           },
+          "proximity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Proximity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rooms": {
             "anyOf": [
               {
@@ -2479,6 +2489,16 @@
             ],
             "title": "Property Type"
           },
+          "proximity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Proximity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "region": {
             "anyOf": [
               {
@@ -2753,6 +2773,96 @@
           "too_wide"
         ],
         "title": "MapListings",
+        "type": "object"
+      },
+      "MapPoi": {
+        "description": "A train station or a school of the proximity reference.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "station",
+              "school"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "levels": {
+            "default": [],
+            "items": {
+              "enum": [
+                "maternelle",
+                "elementaire",
+                "college",
+                "lycee"
+              ],
+              "type": "string"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "lng": {
+            "title": "Lng",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "public": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "lat",
+          "lng"
+        ],
+        "title": "MapPoi",
+        "type": "object"
+      },
+      "MapPois": {
+        "description": "The stations and schools of the box (`too_wide`: none past a town's\nwidth). `available` is false when the DVF file predates build_pois.py.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/MapPoi"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "too_wide": {
+            "title": "Too Wide",
+            "type": "boolean"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "places",
+          "too_wide",
+          "truncated",
+          "available"
+        ],
+        "title": "MapPois",
         "type": "object"
       },
       "MapZone": {
@@ -3495,6 +3605,91 @@
           "duration_ms"
         ],
         "title": "ProviderTestOut",
+        "type": "object"
+      },
+      "Proximity": {
+        "description": "Straight-line distances (metres) from the ad's point — blurred by\nleboncoin by a few hundred metres — to the nearest train station and\nschool of each level; None beyond 25 km.",
+        "properties": {
+          "college_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "College M"
+          },
+          "ecole_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maternelle ou élémentaire, la plus proche",
+            "title": "Ecole M"
+          },
+          "elementaire_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elementaire M"
+          },
+          "lycee_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lycee M"
+          },
+          "maternelle_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maternelle M"
+          },
+          "station_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station M"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Name"
+          }
+        },
+        "title": "Proximity",
         "type": "object"
       },
       "PushKeyOut": {
@@ -8427,6 +8622,70 @@
             }
           },
           {
+            "description": "Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau)",
+            "in": "query",
+            "name": "station_max_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 25000,
+                  "minimum": 50,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau)",
+              "title": "Station Max M"
+            }
+          },
+          {
+            "description": "École la plus proche à moins de N mètres (du niveau `school_level`)",
+            "in": "query",
+            "name": "school_max_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 25000,
+                  "minimum": 50,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "École la plus proche à moins de N mètres (du niveau `school_level`)",
+              "title": "School Max M"
+            }
+          },
+          {
+            "description": "Niveau de l'école des filtres et du tri ; sans lui, une maternelle ou une élémentaire",
+            "in": "query",
+            "name": "school_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "maternelle",
+                    "elementaire",
+                    "college",
+                    "lycee"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Niveau de l'école des filtres et du tri ; sans lui, une maternelle ou une élémentaire",
+              "title": "School Level"
+            }
+          },
+          {
             "in": "query",
             "name": "sort",
             "required": false,
@@ -8440,7 +8699,9 @@
                 "price_desc",
                 "ppsqm_asc",
                 "ppsqm_desc",
-                "surface_desc"
+                "surface_desc",
+                "station_asc",
+                "school_asc"
               ],
               "title": "Sort",
               "type": "string"
@@ -9299,6 +9560,70 @@
             }
           },
           {
+            "description": "Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau)",
+            "in": "query",
+            "name": "station_max_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 25000,
+                  "minimum": 50,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Gare SNCF la plus proche à moins de N mètres (à vol d'oiseau)",
+              "title": "Station Max M"
+            }
+          },
+          {
+            "description": "École la plus proche à moins de N mètres (du niveau `school_level`)",
+            "in": "query",
+            "name": "school_max_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 25000,
+                  "minimum": 50,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "École la plus proche à moins de N mètres (du niveau `school_level`)",
+              "title": "School Max M"
+            }
+          },
+          {
+            "description": "Niveau de l'école des filtres et du tri ; sans lui, une maternelle ou une élémentaire",
+            "in": "query",
+            "name": "school_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "maternelle",
+                    "elementaire",
+                    "college",
+                    "lycee"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Niveau de l'école des filtres et du tri ; sans lui, une maternelle ou une élémentaire",
+              "title": "School Level"
+            }
+          },
+          {
             "description": "ouest,sud,est,nord",
             "in": "query",
             "name": "bbox",
@@ -9410,6 +9735,63 @@
           }
         },
         "summary": "Place",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/v1/map/pois": {
+      "get": {
+        "description": "Gares SNCF et écoles de la zone affichée : le référentiel de la recherche par proximité.",
+        "operationId": "pois_api_v1_map_pois_get",
+        "parameters": [
+          {
+            "description": "ouest,sud,est,nord",
+            "in": "query",
+            "name": "bbox",
+            "required": true,
+            "schema": {
+              "description": "ouest,sud,est,nord",
+              "maxLength": 100,
+              "pattern": "^-?\\d+(\\.\\d+)?(,-?\\d+(\\.\\d+)?){3}$",
+              "title": "Bbox",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapPois"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Pois",
         "tags": [
           "map"
         ]

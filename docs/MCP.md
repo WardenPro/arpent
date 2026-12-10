@@ -399,6 +399,16 @@ médiane n'est pas comparable à celle de sa voisine. Les cellules H3 sont
 zoom garde le même sens. Res 8 (531 m d'arête) ≈ la maille de 500 m que le
 détecteur utilise déjà.
 
+Il termine par `build_pois.py` : gares SNCF et écoles (tables `ref_stations`,
+`ref_schools`), d'où viennent les distances des annonces et les filtres
+`station_max_m` / `school_max_m` de `search_cache`. `DVF_SKIP_POIS=1` le
+désactive ; pour ne régénérer que ce référentiel, puis rattraper le cache :
+
+```bash
+.venv/bin/python docker/dvf/build_pois.py .cache/dvf/dvf.duckdb
+.venv/bin/python -m arpent.proximity --refresh
+```
+
 Sans cette base, `dvf` et `detect_underpriced` utilisent automatiquement l'API
 OpenDataSoft.
 

@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, PanelLeftClose, SearchX, X } from 'lucide-react'
 import { useEffect, useRef, type RefObject } from 'react'
 import type { ListingCard } from '../../api/client'
-import { formatCount } from '../../lib/format'
+import { formatCount, type SchoolLevel } from '../../lib/format'
 import { SORT_LABELS, type Sort } from '../../lib/searchParams'
 import { CompactCard } from './CompactCard'
 import { Pagination } from './Pagination'
@@ -33,6 +33,8 @@ interface Props {
   /** Phone: the drawer is pulled up over the map. */
   drawerOpen: boolean
   onDrawer: (open: boolean) => void
+  /** The school level searched for: the rows show its distance. */
+  schoolLevel?: SchoolLevel | null
 }
 
 /**
@@ -138,6 +140,7 @@ export function ResultsColumn(p: Props) {
                     active={card.id === p.highlighted}
                     selected
                     onHover={p.onHover}
+                    schoolLevel={p.schoolLevel}
                   />
                 </li>
               ))}
@@ -198,6 +201,7 @@ function Rows(p: Props & { rows: RefObject<Map<string, HTMLElement>> }) {
             active={card.id === p.highlighted || p.selected.includes(card.id)}
             selected={p.selected.includes(card.id)}
             onHover={p.onHover}
+            schoolLevel={p.schoolLevel}
           />
         </li>
       ))}

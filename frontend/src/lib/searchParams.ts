@@ -1,5 +1,5 @@
 import type { Chip, SearchFilters } from '../api/client'
-import { PROPERTY_LABELS } from './format'
+import { formatDistance, PROPERTY_LABELS, SCHOOL_LEVEL_LABELS, type SchoolLevel } from './format'
 
 /**
  * The explorer's state lives in the URL (`/annonces?city=La+Ciotat&q=vue+mer`):
@@ -22,6 +22,8 @@ const NUMBERS = [
   'mileage_max',
   'radius_km',
   'seen_days',
+  'station_max_m',
+  'school_max_m',
 ] as const
 const STRINGS = [
   'q',
@@ -39,6 +41,7 @@ const ENUMS = {
   property_type: ['apartment', 'house', 'land', 'parking', 'other'],
   dpe_max: ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
   seller_kind: ['private', 'pro'],
+  school_level: ['maternelle', 'elementaire', 'college', 'lycee'],
   sort: [
     'recent',
     'relevance',
@@ -48,6 +51,8 @@ const ENUMS = {
     'ppsqm_asc',
     'ppsqm_desc',
     'surface_desc',
+    'station_asc',
+    'school_asc',
   ],
 } as const
 
@@ -60,6 +65,8 @@ export const SORT_LABELS: Record<Sort, string> = {
   ppsqm_asc: '€/m² croissant',
   ppsqm_desc: '€/m² décroissant',
   surface_desc: 'Surface',
+  station_asc: 'Gare proche',
+  school_asc: 'École proche',
 }
 
 export const DEFAULT_KIND: Kind = 'for_sale'
@@ -127,7 +134,18 @@ const LABELS: [keyof SearchFilters, (v: string | number) => string][] = [
   ['year_min', (v) => `Depuis ${v}`],
   ['mileage_max', (v) => `≤ ${euros.format(Number(v))} km`],
   ['near', () => 'Autour d’un point'],
+  ['station_max_m', (v) => `Gare ≤ ${formatDistance(Number(v))}`],
 ]
+
+/** « Collège ≤ 800 m »; the level alone (a sort by the nearest collège) is a chip too. */
+function schoolChip(filters: SearchFilters): Chip | null {
+  const level = filters.school_level as SchoolLevel | null | undefined
+  const what = level ? SCHOOL_LEVEL_LABELS[level] : 'École'
+  if (filters.school_max_m != null)
+    return { field: 'school_max_m', label: `${what} ≤ ${formatDistance(filters.school_max_m)}` }
+  if (level) return { field: 'school_level', label: `Niveau : ${what.toLowerCase()}` }
+  return null
+}
 
 /**
  * The removable pills (« Appartement × · La Ciotat × · Vue mer × »), derived
@@ -140,6 +158,8 @@ export function chipsFromFilters(filters: SearchFilters): Chip[] {
     const value = filters[field]
     if (value != null && value !== '') chips.push({ field, label: label(value) })
   }
+  const school = schoolChip(filters)
+  if (school) chips.push(school)
   for (const term of keywordTerms(filters.q)) {
     chips.push({ field: 'q', value: term, label: term.charAt(0).toUpperCase() + term.slice(1) })
   }
@@ -154,6 +174,8 @@ export function removeChip(filters: SearchFilters, chip: Chip): SearchFilters {
   } else {
     delete next[chip.field]
     if (chip.field === 'near') delete next.radius_km
+    // The level belongs to the distance: « Collège ≤ 800 m » goes as one.
+    if (chip.field === 'school_max_m') delete next.school_level
   }
   return next as SearchFilters
 }
@@ -174,6 +196,9 @@ export const DRAWER_FIELDS = [
   'dpe_max',
   'seller_kind',
   'seen_days',
+  'station_max_m',
+  'school_max_m',
+  'school_level',
 ] as const
 
 export function drawerCount(filters: SearchFilters): number {
