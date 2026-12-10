@@ -313,8 +313,29 @@ class Notification(Base):
     detail: Mapped[str] = mapped_column(String(300), default="")
     search_name: Mapped[str] = mapped_column(String(120), default="")
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Sent to the person's devices by Web Push (worker/push.py).
+    pushed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[int] = mapped_column(Integer, default=now)
     read_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class PushSubscription(Base):
+    """One browser (or, later, app) where this person accepted push notifications.
+
+    `endpoint` is the push service's URL for that device, `p256dh` and `auth`
+    the keys the message is encrypted to (RFC 8291). A device is one row:
+    subscribing again from it, even signed in as someone else, takes it over.
+    """
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE", name="fk_push_subscriptions_user"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1000), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[int] = mapped_column(Integer, default=now)
 
 
 class AgentRun(Base):

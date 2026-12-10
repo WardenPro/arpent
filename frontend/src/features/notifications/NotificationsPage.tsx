@@ -5,6 +5,7 @@ import { useSearches, useSetAlerts, WATCH_EVERY, type AlertSwitches } from '../.
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
+import { DevicePush } from './DevicePush'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
 const KIND = {
@@ -124,6 +125,7 @@ export function NotificationsPage() {
           <CheckCheck size={15} aria-hidden="true" /> Tout marquer comme lu
         </button>
       </div>
+      <DevicePush />
       <div role="group" aria-label="Filtre" className="mt-6 flex gap-1 text-sm">
         {[
           [false, 'Toutes'],

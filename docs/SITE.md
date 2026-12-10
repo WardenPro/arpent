@@ -66,7 +66,12 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   configuré, sous le plafond journalier ; l'index seul sinon — puis ses
   nouveautés et baisses sont classées (décote DVF, rendement brut de la
   commune, risques Géorisques) et le modèle n'en notifie que les 3 meilleures,
-  avec une phrase sur le pourquoi (`worker/watch.py`) ;
+  avec une phrase sur le pourquoi (`worker/watch.py`). Avec
+  `LBC_VAPID_PRIVATE_KEY` (générée par `python -m mcp_scraper.worker.push
+  --keys`, donnée à l'API et au worker), « Notifications sur cet appareil »
+  les envoie aussi en **push** au navigateur, même site fermé ; sur iPhone, le
+  site doit d'abord être ajouté à l'écran d'accueil (`worker/push.py`,
+  `public/sw.js`) ;
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
   les conversations, nouveautés, recherches et agents sont à portée ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
