@@ -19,7 +19,7 @@ COPY frontend/ ./
 RUN mkdir -p /src/mcp_scraper/api && npm run build
 
 # --- The wheel, with the compiled SPA inside.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS wheel
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS wheel
 WORKDIR /src
 COPY pyproject.toml README.md ./
 COPY mcp_scraper/ mcp_scraper/
@@ -29,7 +29,7 @@ RUN --mount=type=secret,id=ca \
     pip wheel --no-cache-dir --no-deps -w /dist .
 
 # --- Runtime.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 # The map's SQL needs DuckDB's h3 and sqlite extensions; they are fetched at
 # build time so the containers run without outbound access. 0 only for a
 # local build on a network that cannot reach extensions.duckdb.org.
