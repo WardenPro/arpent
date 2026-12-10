@@ -86,7 +86,48 @@ test('the deck still slides when the system asks for reduced motion', async ({ p
   await card.getByRole('button', { name: 'Annonce suivante' }).click()
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { slid: string[] }).slid))
-    .toContain('transform')
+    .toContain('translate')
+})
+
+/** The deck in « focus fixe »: the active ad and its frame never move, the others scroll around them. */
+test('the active ad keeps its place while the deck scrolls around it', async ({ page }, info) => {
+  await page.goto('/chat')
+  await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
+  await page.getByRole('button', { name: 'Envoyer' }).click()
+  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const deck = card.getByRole('group', { name: /la meilleure en premier/ })
+  const frame = card.getByTestId('deck-frame')
+  const active = card.getByRole('article')
+  await expect(card.getByText('Annonce 1 sur 3')).toBeAttached()
+  await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
+  await deck.scrollIntoViewIfNeeded()
+  const place = { frame: await frame.boundingBox(), card: await active.boundingBox() }
+  expect(place.card).not.toBeNull()
+
+  await card.getByRole('button', { name: 'Annonce suivante' }).click()
+  await expect(card.getByText('Annonce 2 sur 3')).toBeAttached()
+  await expect.poll(() => active.boundingBox()).toEqual(place.card)
+  expect(await frame.boundingBox()).toEqual(place.frame)
+
+  if (info.project.name !== 'desktop') return
+  // A notch of the wheel over the deck: one ad, and the chat does not scroll.
+  const scrolled = () =>
+    deck.evaluate((el) => {
+      let node: HTMLElement | null = el
+      while (node && node.scrollHeight <= node.clientHeight) node = node.parentElement
+      return node ? node.scrollTop : window.scrollY
+    })
+  const top = await scrolled()
+  await deck.hover()
+  await page.mouse.wheel(0, 100)
+  await expect(card.getByText('Annonce 3 sur 3')).toBeAttached()
+  expect(await scrolled()).toBe(top)
+  // Past the last one, a bounce and nothing else.
+  await page.mouse.wheel(0, 100)
+  await expect(card.getByText('Annonce 3 / 3')).toBeVisible()
+  await expect.poll(() => frame.boundingBox()).toEqual(place.frame)
+  await expect.poll(() => active.boundingBox()).toEqual(place.card)
+  expect(await scrolled()).toBe(top)
 })
 
 test('a message being typed is kept when the page is left and found again', async ({ page }) => {

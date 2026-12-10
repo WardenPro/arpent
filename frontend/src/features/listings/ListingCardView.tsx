@@ -45,13 +45,17 @@ export function ListingCardView({
       }`}
     >
       <div
+        data-part="photo"
         className={`relative h-52 ${row ? 'shrink-0 overflow-hidden rounded-xl @xl:h-64 @xl:w-[58%] @3xl:h-80' : ''}`}
       >
         <PhotoMosaic images={card.images} title={card.title} seed={card.id} />
         <DpeBadge value={card.dpe} className="absolute top-2 left-2 shadow" />
         <FavoriteButton card={card} className="absolute top-2 right-2 z-10" />
       </div>
-      <div className={`flex flex-1 flex-col gap-1 ${row ? 'min-w-0 py-3 @xl:py-1' : 'p-3'}`}>
+      <div
+        data-part="body"
+        className={`flex flex-1 flex-col gap-1 ${row ? 'min-w-0 py-3 @xl:py-1' : 'p-3'}`}
+      >
         <div className="flex items-baseline gap-2">
           <span className="text-lg font-semibold">{formatPrice(card.price, card.kind)}</span>
           {ppsqm && <span className="text-sm text-muted">{ppsqm}</span>}
