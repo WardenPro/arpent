@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router'
 import { useMe } from './api/account'
 import type { Me } from './api/client'
+import { InstallBanner } from './components/InstallBanner'
 import { Skeleton, SkeletonGroup } from './components/Skeleton'
 import { Sidebar } from './components/Sidebar'
 import { AdminPage } from './features/admin/AdminPage'
@@ -121,6 +122,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
+      <InstallBanner />
     </div>
   )
 }
