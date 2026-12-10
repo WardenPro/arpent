@@ -261,23 +261,28 @@ describe('MapPage', () => {
     const sheet = await screen.findByRole('complementary', { name: 'Fiche bâtiment' })
     const asked = sent(spy).find((r) => r.startsWith('GET /api/v1/map/building'))!
     expect(asked).toMatch(/lat=48\.70\d*&lng=6\.2$/)
+    // Pinned, the sheet stays put, even when it sends its section to the comparison.
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Épingler la fiche' }))
+    fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
+    const buildings = () => sent(spy).filter((r) => r.startsWith('GET /api/v1/map/building'))
+    expect(buildings()).toHaveLength(1)
     await userEvent.click(await within(sheet).findByRole('button', { name: 'Comparer la section' }))
     await vi.waitFor(() =>
       expect(sent(spy)).toContain(
         'GET /api/v1/map/zones/compare?codes=54395%2C33063000HT&kind=all',
       ),
     )
+    expect(sheet).toBeInTheDocument()
 
-    // Pinned, the sheet stays put; unpinned, the next right click replaces it.
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Épingler la fiche' }))
-    fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
-    const buildings = () => sent(spy).filter((r) => r.startsWith('GET /api/v1/map/building'))
-    expect(buildings()).toHaveLength(1)
+    // Unpinned, the next right click replaces it, and comparing its section closes it.
     await userEvent.click(within(sheet).getByRole('button', { name: 'Détacher la fiche' }))
     fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
     await vi.waitFor(() => expect(buildings()).toHaveLength(2))
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Comparer la section' }))
+    expect(screen.queryByRole('complementary', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Fermer la fiche' }))
+    fireEvent.contextMenu(map, { clientX: 10, clientY: 10 })
+    await userEvent.click(await screen.findByRole('button', { name: 'Fermer la fiche' }))
     expect(screen.queryByRole('complementary', { name: 'Fiche bâtiment' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Fermer la comparaison' }))
     expect(screen.queryByRole('region', { name: 'Zones comparables' })).not.toBeInTheDocument()

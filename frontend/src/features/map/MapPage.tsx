@@ -98,7 +98,9 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
 /**
  * The two panels the future map will host, wired here for now: « Comparer »
  * on a commune fills « Zones comparables », a right click (a long press on a
- * phone) opens the building sheet. A pinned sheet stays until unpinned.
+ * phone) opens the building sheet. A pinned sheet stays until unpinned;
+ * an unpinned one gives way to the comparison when it sends its section
+ * there (on a phone the two would overlap).
  */
 function usePanels(bbox: Bbox | null) {
   const [zones, setZones] = useState<string[]>([])
@@ -115,7 +117,22 @@ function usePanels(bbox: Bbox | null) {
     setPoint(null)
     setPinned(false)
   }
-  return { zones, setZones, addZone, point, pinned, setPinned, openAt, longPress, closeSheet }
+  const compareSection = (code: string) => {
+    addZone(code)
+    if (!pinned) closeSheet()
+  }
+  return {
+    zones,
+    setZones,
+    addZone,
+    compareSection,
+    point,
+    pinned,
+    setPinned,
+    openAt,
+    longPress,
+    closeSheet,
+  }
 }
 
 /**
@@ -150,8 +167,18 @@ export function MapPage() {
     [navigate],
   )
   const commune = communes.data?.communes.find((c) => c.code_commune === selected)
-  const { zones, setZones, addZone, point, pinned, setPinned, openAt, longPress, closeSheet } =
-    usePanels(bbox)
+  const {
+    zones,
+    setZones,
+    addZone,
+    compareSection,
+    point,
+    pinned,
+    setPinned,
+    openAt,
+    longPress,
+    closeSheet,
+  } = usePanels(bbox)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -239,7 +266,7 @@ export function MapPage() {
             pinned={pinned}
             onPinnedChange={setPinned}
             onClose={closeSheet}
-            onCompareSection={addZone}
+            onCompareSection={compareSection}
             className="min-h-0 flex-1"
           />
         )}
