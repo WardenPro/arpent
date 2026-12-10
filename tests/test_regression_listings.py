@@ -21,9 +21,11 @@ from arpent.tools import cache_search
 from arpent.tools.cache_search import CacheQuery
 
 from .test_cache_search import NOW, explorer, ids  # noqa: F401 — fixture re-export
-from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
+from .test_web import LAT, LNG, _rentals, world  # noqa: F401 — fixture re-export
 
 DAY = 86_400
+# Les locations du monde de test_web, écrites en `for_rent` comme par l'indexeur.
+WORLD_RENTS = {r[0] for r in _rentals()}
 
 
 def _row(lid: str, **over) -> dict:
@@ -266,7 +268,7 @@ def test_a_removed_ad_keeps_its_detail_page_and_its_card(reg):
 def test_kind_separates_sales_rentals_and_cars(reg):
     sales = search()["listings"]
     assert {l["kind"] for l in sales} == {"for_sale"}
-    assert found(kind="for_rent") == {"rent-small", "rent-big"}
+    assert found(kind="for_rent") == {"rent-small", "rent-big"} | WORLD_RENTS
     cars = search(kind="car")["listings"]
     assert cars and {l["kind"] for l in cars} == {"car"}
 
@@ -279,7 +281,9 @@ def test_rentals_are_never_scored_against_dvf(reg):
 
 def test_rental_keyword_and_price_filters(reg):
     assert found(kind="for_rent", q="piscine") == {"rent-small"}
-    assert found(kind="for_rent", price_max=700) == {"rent-small"}
+    # rent-0 et rent-lonely du monde de test sont à 700 € pile : la borne les garde.
+    assert found(kind="for_rent", price_max=700) == {"rent-small", "rent-0", "rent-lonely"}
+    assert found(kind="for_rent", price_max=699) == {"rent-small"}
 
 
 def test_car_filters_fold_accents_and_bound_years_and_mileage(reg):
@@ -619,7 +623,7 @@ def test_dossier_cache_block_filters_type_kind_and_limit(reg):
     land = dossier._cached_listings(LAT, LNG, 1500, "land", "for_sale", 100)
     assert {r["id"] for r in land["items"]} == {"plot-bargain", "plot-agricole"}
     rents = dossier._cached_listings(LAT, LNG, 1500, None, "for_rent", 100)
-    assert {r["id"] for r in rents["items"]} == {"rent-small", "rent-big"}
+    assert {r["id"] for r in rents["items"]} == {"rent-small", "rent-big"} | WORLD_RENTS
     assert dossier._cached_listings(LAT, LNG, 1500, None, None, 3)["n"] == 3
     empty = dossier._cached_listings(10.0, 10.0, 500, None, "for_sale", 10)
     assert empty == {"n": 0, "median_price": None, "items": []}
@@ -639,16 +643,107 @@ def test_the_indexer_files_a_rental_under_for_rent():
     assert search_index.typed_fields(ad, {"kind": "for_rent"})["kind"] == "for_rent"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "bug : yields.py (l. 55 et 141) et web/data.py::cell_rent (l. 651) lisent "
-    "kind = 'rental', alors que l'indexeur écrit 'for_rent' : le rendement "
-    "locatif ne voit jamais une location réellement indexée"))
 def test_the_rental_yield_counts_the_rentals_the_indexer_wrote(reg):
+    """yields.py et web/data.py::cell_rent lisaient `kind = 'rental'`, une valeur
+    que l'indexeur n'a jamais écrite : le rendement ne voyait aucune location."""
     from arpent import yields
 
-    # Le monde de test écrit ses locations en 'rental' ; le vrai cache, en 'for_rent'.
-    conn = sqlite3.connect(reg / "listings.db")
-    conn.execute("UPDATE listings SET kind = 'for_rent' WHERE kind = 'rental'")
+    assert yields.commune_yield(insee="54395")["rents"]["n"] >= 6
+
+
+# ------------------------------------------------------------- rendement : de l'indexeur au dossier et à la carte
+
+@pytest.fixture
+def indexed_rentals(world):  # noqa: F811 — pytest fixture injection
+    """Remplace les locations écrites à la main du monde de test par six
+    annonces leboncoin passées par l'indexeur réel (`search_index.rows` puis
+    `store.upsert_listings`) : `kind` vient de l'URL, les colonnes typées des
+    attributs, et `insee_code` reste vide, comme dans le vrai cache."""
+    from arpent import search_index, store
+    from arpent.schemas import Listing, Location, Money, SearchResult
+
+    db = world / "listings.db"
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM listings WHERE kind = 'for_rent'")
     conn.commit()
     conn.close()
-    assert yields.commune_yield(insee="54395")["rents"]["n"] >= 6
+    ads = [
+        Listing(
+            site="leboncoin", id=f"loc-{i}", title="Appartement T3 60 m²",
+            url=f"https://www.leboncoin.fr/ad/locations/{3_000 + i}",
+            price=Money(amount=700 + i * 10),
+            location=Location(city="Nancy", zipcode="54000",
+                              lat=LAT + 0.002 + i * 0.0002, lng=LNG + 0.002 + i * 0.0002),
+            attributes={"Type de bien": "Appartement", "Surface": "60 m²",
+                        "Nombre de pièces": "3"},
+        )
+        for i in range(6)
+    ]
+    result = SearchResult(site="leboncoin", query={}, listings=ads)
+    store.upsert_listings(search_index.rows(result), path=db)
+    conn = sqlite3.connect(db)
+    written = conn.execute(
+        "SELECT DISTINCT kind, property_type, insee_code FROM listings WHERE id LIKE 'loc-%'",
+    ).fetchall()
+    conn.close()
+    assert written == [("for_rent", "apartment", None)]
+    return world
+
+
+def test_the_commune_yield_finds_indexed_rentals_by_insee(indexed_rentals):
+    """Le dossier demande le rendement par code INSEE ; l'indexeur n'en écrit
+    pas. Le repli sur la ville et le département retrouve les six locations."""
+    from arpent import yields
+
+    y = yields.commune_yield(insee="54395")
+    assert y["rents"]["n"] == 6
+    assert y["commune"] == "Nancy"
+    assert 6.0 < y["gross_yield_pct"] < 8.0
+
+
+def test_the_insee_fallback_stays_inside_the_department(indexed_rentals):
+    """Une location de « Nancy » classée dans un autre département n'est pas
+    une location de Nancy (54) : le repli exige le département du code."""
+    from arpent import yields
+
+    conn = sqlite3.connect(indexed_rentals / "listings.db")
+    conn.execute("UPDATE listings SET department = '13' WHERE id LIKE 'loc-%'")
+    conn.commit()
+    conn.close()
+    assert yields.commune_yield(insee="54395")["rents"]["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_the_dossier_yield_block_is_filled_by_indexed_rentals(indexed_rentals, monkeypatch):
+    from arpent import dossier
+
+    async def empty(*a, **kw):
+        return {}
+
+    async def none_found(*a, **kw):
+        return []
+
+    monkeypatch.setattr(dossier, "od_georisques", empty)
+    monkeypatch.setattr(dossier, "geo_pois", none_found)
+    monkeypatch.setattr(dossier, "dpe_search", none_found)
+    monkeypatch.setattr(dossier, "ods_market_stats", empty)
+    out = await dossier.build(lat=LAT, lng=LNG, insee="54395", property_type="apartment")
+    assert out["sources"]["yield"] == {"ok": True}
+    assert out["yield"]["rents"]["n"] == 6
+    assert 6.0 < out["yield"]["gross_yield_pct"] < 8.0
+
+
+def test_the_map_yield_mesh_and_cell_panel_see_indexed_rentals(indexed_rentals):
+    from fastapi.testclient import TestClient
+
+    from arpent.web import app as web_app
+
+    from .test_web import BBOX
+
+    with TestClient(web_app.create_app()) as client:
+        fc = client.get(f"/api/cells?bbox={BBOX}&zoom=13&source=yield").json()
+        feat = max(fc["features"], key=lambda f: f["properties"]["n_rent"])
+        assert feat["properties"]["n_rent"] == 6
+        assert 6.0 < feat["properties"]["yield_pct"] < 8.0
+        rent = client.get(f"/api/cell/8/{feat['id']}").json()["rent"]
+        assert rent["n"] == 6 and rent["yield_pct"] is not None
