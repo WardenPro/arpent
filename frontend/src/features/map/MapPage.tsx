@@ -1,8 +1,16 @@
 import { Search, WifiOff } from 'lucide-react'
 import { lazy, Suspense, useCallback, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
 import { ApiError } from '../../api/client'
 import { parseQuery } from '../../api/listings'
-import { fetchPlace, useCommunes, type Bbox, type MapKind } from '../../api/map'
+import {
+  fetchPlace,
+  LISTINGS_ZOOM,
+  useCommunes,
+  useMapListings,
+  type Bbox,
+  type MapKind,
+} from '../../api/map'
 import { MapSkeleton } from '../../components/MapSkeleton'
 import { useOnline } from '../../lib/useOnline'
 import type { Base } from './CommuneMap'
@@ -83,20 +91,37 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
   return { filters, status, run }
 }
 
-/** « Carte » (capture 4): sale prices by commune, ads as orange bubbles. */
+/**
+ * « Carte » (capture 4): sale prices by commune, ads as orange bubbles; zoomed
+ * in to the street, one pin per ad instead.
+ */
 export function MapPage() {
   const [kind, setKind] = useState<MapKind>('for_sale')
   const [base, setBase] = useState<Base>('plan')
   const [bbox, setBbox] = useState<Bbox | null>(null)
+  const [zoom, setZoom] = useState(0)
   const [focus, setFocus] = useState<Bbox | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [text, setText] = useState('')
   const communes = useCommunes(bbox, kind)
+  const street = zoom >= LISTINGS_ZOOM
+  const ads = useMapListings(bbox, kind, street)
+  // Only at street level, and only for a box the server agreed to list: a very
+  // wide screen can exceed it, and then the bubbles stay.
+  const pins = street && ads.data && !ads.data.too_wide ? ads.data : undefined
+  const navigate = useNavigate()
   const online = useOnline()
   // Pending covers the first box, before the map has moved, and a query paused while offline.
   const loading = communes.isPending || communes.isFetching
   const search = useMapSearch(setFocus)
-  const onMove = useCallback((b: Bbox) => setBbox(b), [])
+  const onMove = useCallback((b: Bbox, z: number) => {
+    setBbox(b)
+    setZoom(z)
+  }, [])
+  const onOpen = useCallback(
+    (id: string) => navigate(`/annonces/${encodeURIComponent(id)}`),
+    [navigate],
+  )
   const commune = communes.data?.communes.find((c) => c.code_commune === selected)
 
   const submit = (e: FormEvent) => {
@@ -110,11 +135,13 @@ export function MapPage() {
       <Suspense fallback={<MapSkeleton />}>
         <CommuneMap
           data={communes.data}
+          listings={pins}
           base={base}
           focus={focus}
           selected={selected}
           onMove={onMove}
           onSelect={setSelected}
+          onOpen={onOpen}
         />
       </Suspense>
       <div className="pointer-events-none absolute top-3 right-3 left-12 z-10 md:left-3 flex flex-wrap items-start gap-2">
@@ -155,7 +182,7 @@ export function MapPage() {
             Données de prix indisponibles.
           </p>
         ) : (
-          <Legend data={communes.data} loading={loading} />
+          <Legend data={communes.data} pins={pins} loading={loading} />
         )}
       </div>
       {commune && (
