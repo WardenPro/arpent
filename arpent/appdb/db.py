@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from alembic import command
@@ -12,6 +13,11 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from .. import paths
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover — Windows: one process at a time, as before
+    fcntl = None  # type: ignore[assignment]
 
 MIGRATIONS = Path(__file__).parent / "migrations"
 
@@ -41,7 +47,35 @@ def alembic_config(url: str) -> Config:
 
 
 def upgrade(url: str | None = None, revision: str = "head") -> None:
-    command.upgrade(alembic_config(url or database_url()), revision)
+    url = url or database_url()
+    with _migration_lock(url):
+        command.upgrade(alembic_config(url), revision)
+
+
+def _sqlite_file(url: str) -> Path | None:
+    if not url.startswith("sqlite:///"):
+        return None
+    name = url.removeprefix("sqlite:///").split("?", 1)[0]
+    return None if name in ("", ":memory:") else Path(name)
+
+
+@contextmanager
+def _migration_lock(url: str) -> Iterator[None]:
+    """One process at a time migrates a SQLite file. On a fresh volume the
+    worker, the API and `arpent-api create-admin` all reach `engine()` within
+    a second: two migrations of the same file fail on « table … already
+    exists », and the CLI's admin was never created (compose smoke on main)."""
+    path = _sqlite_file(url)
+    if path is None or fcntl is None:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.name + ".migrate.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def engine(url: str | None = None) -> Engine:

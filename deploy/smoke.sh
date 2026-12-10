@@ -46,8 +46,12 @@ expect 404 "$BASE/metrics"
 
 step "admin account and login"
 # -e NAME without a value: passed from the environment, not the command line.
-ARPENT_ADMIN_PASSWORD=$PASSWORD "${COMPOSE[@]}" exec -T -e ARPENT_ADMIN_PASSWORD api \
-  arpent-api create-admin --email "$EMAIL" >/dev/null 2>&1 || true  # already there is fine
+if ! OUT=$(ARPENT_ADMIN_PASSWORD=$PASSWORD "${COMPOSE[@]}" exec -T -e ARPENT_ADMIN_PASSWORD api \
+    arpent-api create-admin --email "$EMAIL" 2>&1); then
+  # Already there is fine (a second run on the same data); anything else is
+  # the failure, not the 401 of the login that follows.
+  grep -q "existe déjà" <<<"$OUT" || { echo "  create-admin : $OUT"; exit 1; }
+fi
 CSRF=$("${CURL[@]}" -c "$JAR" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" "$BASE/api/v1/auth/login" |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')

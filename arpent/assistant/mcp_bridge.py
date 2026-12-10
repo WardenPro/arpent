@@ -14,18 +14,29 @@ On top of that contract this module narrows what a model may call:
 
 Results are cut to a size the model's context can afford: the loop must not
 let one tool answer evict the conversation.
+
+A server that dies or restarts in the middle of a call is noticed within
+seconds (`ToolBox` pings it while it waits), not when the call's own delay
+runs out: the SDK drops the error of a broken SSE response, so without the
+ping a `get_listing` caught by a restart waited its full 180 s, and every
+later call of the turn failed on the dead session. The box then opens a new
+session (`Link`) for the calls that follow.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
+import anyio
 from mcp import ClientSession
-from mcp.types import CallToolResult, TextContent
+from mcp.shared.exceptions import McpError
+from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 
 from .providers.base import ToolSpec
 
@@ -34,6 +45,18 @@ PAID = frozenset({"search", "get_listing"})
 # Tools that scrape live once paid tools are allowed (dossier: scrape=True).
 LIVE = PAID | {"dossier"}
 MAX_RESULT_CHARS = 12_000
+# While a call runs, the server is pinged this often; a ping that fails means
+# it is gone. One that only times out does not: a busy server is still there.
+PING_EVERY_S = 10.0
+PING_TIMEOUT_S = 10.0
+OPEN_TIMEOUT_S = 15.0
+CLOSE_TIMEOUT_S = 5.0
+# What the SDK answers for a session id the server does not know (a 404):
+# the server restarted. Positive, as the SDK writes it.
+SESSION_TERMINATED = 32600
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
 def mcp_url() -> str:
@@ -57,12 +80,38 @@ class ToolPolicy:
         return args
 
 
+class Lost(Exception):
+    """The MCP server went away. `ran`: the call may have reached it (and been
+    billed), so it must not be sent again on its own."""
+
+    def __init__(self, ran: bool):
+        super().__init__("ran" if ran else "unsent")
+        self.ran = ran
+
+
+def _lost(e: BaseException) -> Optional[Lost]:
+    """The `Lost` a failure of the session means, or None for any other error."""
+    if isinstance(e, Lost):
+        return e
+    if isinstance(e, McpError) and e.error.code == SESSION_TERMINATED:
+        return Lost(ran=False)  # refused by a restarted server: never ran
+    if isinstance(e, McpError) and e.error.code == CONNECTION_CLOSED:
+        return Lost(ran=True)
+    if isinstance(e, (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)):
+        return Lost(ran=False)  # the transport was already down: nothing was sent
+    return None
+
+
 @dataclass
 class ToolBox:
-    """The tools one conversation may use, bound to an MCP session."""
+    """The tools one conversation may use, bound to an MCP session. With a
+    `link`, a session the server dropped is replaced by a new one."""
 
     session: ClientSession
     policy: ToolPolicy = field(default_factory=ToolPolicy)
+    link: Optional[Link] = None
+    ping_every: float = PING_EVERY_S
+    ping_timeout: float = PING_TIMEOUT_S
     _specs: Optional[list[ToolSpec]] = None
 
     async def tools(self) -> list[ToolSpec]:
@@ -78,9 +127,137 @@ class ToolBox:
         if not self.policy.permits(name):
             reason = ("outil payant non autorisé ici : utilise search_cache"
                       if name in PAID else "outil inconnu ou non autorisé")
-            return json.dumps({"error": f"{name} : {reason}"}, ensure_ascii=False), True
-        result = await self.session.call_tool(name, self.policy.arguments(name, args))
-        return clip(render(result), self.policy.max_chars), bool(result.isError)
+            return _error(name, reason), True
+        args = self.policy.arguments(name, args)
+        for attempt in range(2):
+            try:
+                result = await self._watched(self.session.call_tool(name, args))
+                return clip(render(result), self.policy.max_chars), bool(result.isError)
+            except Exception as e:
+                lost = _lost(e)
+                if lost is None:
+                    raise
+            log.warning("MCP session lost during %s (%s)", name, lost)
+            if not await self._reconnect():
+                return _error(name, "le serveur d'outils ne répond plus, réessaie plus tard"), True
+            if lost.ran or attempt:
+                # Sent again, a paid call could be paid twice: the model decides.
+                return _error(name, "le serveur d'outils a redémarré pendant l'appel, "
+                                    "résultat perdu ; relance-le si tu en as encore besoin"), True
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _watched(self, call: Awaitable[T]) -> T:
+        """`call`'s result, or `Lost` as soon as the server is known to be gone:
+        a ping it refuses, or the session closed under the call."""
+        session = self.session
+        task: asyncio.Future[T] = asyncio.ensure_future(call)
+        # The task holding the session: when its transport crashes, the SDK
+        # closes the session without failing the requests still waiting.
+        holder = self.link.holder() if self.link else None
+        ping: Optional[asyncio.Future[Any]] = None
+        try:
+            while True:
+                waiting: set[asyncio.Future[Any]] = {task}
+                waiting |= {f for f in (holder, ping) if f is not None}
+                done, _ = await asyncio.wait(
+                    waiting, timeout=self.ping_every if ping is None else self.ping_timeout,
+                    return_when=asyncio.FIRST_COMPLETED)
+                if task in done:
+                    return task.result()
+                if holder is not None and holder in done:
+                    raise Lost(ran=True)
+                if ping is not None and ping in done:
+                    failure, ping = ping.exception(), None
+                    if failure is not None:
+                        if _lost(failure) is None:
+                            raise failure
+                        raise Lost(ran=True) from failure  # the call is gone with it
+                elif ping is None:
+                    ping = asyncio.ensure_future(session.send_ping())
+                else:  # unanswered: a busy server is still a server
+                    ping.cancel()
+                    ping = None
+        finally:
+            pending = {f for f in (task, ping) if f is not None and not f.done()}
+            for f in pending:
+                f.cancel()
+            if pending:
+                await asyncio.wait(pending)
+
+    async def _reconnect(self) -> bool:
+        if self.link is None:
+            return False
+        try:
+            self.session = await self.link.open()
+        except Exception as e:  # noqa: BLE001 — still down: the call says so
+            log.warning("MCP reconnection failed: %s", type(e).__name__)
+            return False
+        return True
+
+
+def _error(name: str, reason: str) -> str:
+    return json.dumps({"error": f"{name} : {reason}"}, ensure_ascii=False)
+
+
+class Link:
+    """One MCP session at a time to `url`, held open by a task of its own.
+
+    The SDK's transport is a task group, which only the task that entered it
+    may leave: a reconnection asked from inside `asyncio.wait_for` (its own
+    task before Python 3.12) could not close the dead session otherwise. And
+    a transport that crashes cancels that holding task, not the turn."""
+
+    def __init__(self, url: str, headers: Optional[dict[str, str]] = None,
+                 open_timeout: float = OPEN_TIMEOUT_S):
+        self.url, self.headers, self.open_timeout = url, headers, open_timeout
+        self._held: Optional[tuple[asyncio.Task[None], asyncio.Event]] = None
+
+    async def open(self) -> ClientSession:
+        """A new initialised session; the previous one, if any, is closed."""
+        await self.close()
+        ready: asyncio.Future[ClientSession] = asyncio.get_running_loop().create_future()
+        stop = asyncio.Event()
+        self._held = (asyncio.create_task(self._hold(ready, stop)), stop)
+        try:
+            return await asyncio.wait_for(asyncio.shield(ready), self.open_timeout)
+        except BaseException:
+            await self.close()
+            if ready.done() and not ready.cancelled():
+                ready.exception()  # retrieved: no "never retrieved" warning
+            raise
+
+    def holder(self) -> Optional[asyncio.Task[None]]:
+        """The task holding the current session: done once that session is."""
+        return self._held[0] if self._held else None
+
+    async def close(self) -> None:
+        held, self._held = self._held, None
+        if held is None:
+            return
+        task, stop = held
+        stop.set()
+        done, _ = await asyncio.wait({task}, timeout=CLOSE_TIMEOUT_S)
+        if not done:  # a DELETE to a server that does not answer
+            task.cancel()
+            await asyncio.wait({task})
+
+    async def _hold(self, ready: asyncio.Future[ClientSession], stop: asyncio.Event) -> None:
+        from mcp.client.streamable_http import streamablehttp_client
+
+        try:
+            async with streamablehttp_client(self.url, headers=self.headers) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    ready.set_result(session)
+                    await stop.wait()
+        except Exception as e:  # noqa: BLE001 — reported to `open`, or the session just ends
+            if not ready.done():
+                ready.set_exception(e)
+            else:
+                log.info("MCP session ended: %s", type(e).__name__)
+        finally:
+            if not ready.done():
+                ready.cancel()
 
 
 def render(result: CallToolResult) -> str:
@@ -106,11 +283,11 @@ def names(specs: Iterable[ToolSpec]) -> list[str]:
 @asynccontextmanager
 async def connect(policy: ToolPolicy, url: Optional[str] = None) -> AsyncIterator[ToolBox]:
     """A ToolBox over streamable HTTP to the running `arpent-mcp`."""
-    from mcp.client.streamable_http import streamablehttp_client
-
     from .. import mcp_auth
 
-    async with streamablehttp_client(url or mcp_url(), headers=mcp_auth.headers()) as (read, write, _):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            yield ToolBox(session, policy)
+    link = Link(url or mcp_url(), mcp_auth.headers())
+    session = await link.open()
+    try:
+        yield ToolBox(session, policy, link=link)
+    finally:
+        await link.close()

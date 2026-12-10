@@ -260,6 +260,11 @@ aussi.
   - de le dire à la personne quand il l'utilise.
 - **Délai** : `search` et `get_listing` ont un délai d'outil plus long
   (180 s), car l'Unlocker peut prendre 150 s. Les autres outils gardent 60 s.
+  Un tour de chat a en plus un budget total de 5 min pour ses outils
+  (`turns.CHAT_BUDGET_S`) : au-delà, ils sont refusés et le modèle répond avec
+  ce qu'il a ; le tour est coupé à 7 min. Un serveur MCP qui meurt ou
+  redémarre pendant un appel est vu en ~10 s (ping), et le pont rouvre une
+  session pour la suite (`mcp_bridge.Link`).
 - **Les garde-fous restent ceux du MCP** :
   - le plafond `BRD_MAX_USD_PER_DAY`, lu via le coffre, fait refuser les
     backends payants (`BudgetExceeded`) ;

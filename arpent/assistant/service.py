@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -32,13 +33,16 @@ ToolsFactory = Callable[[mcp_bridge.ToolPolicy], AbstractAsyncContextManager[Opt
 async def mcp_tools(policy: mcp_bridge.ToolPolicy) -> AsyncIterator[Optional[mcp_bridge.ToolBox]]:
     """The MCP server's tools, or None when it is down: the assistant still
     answers (and says it cannot search) rather than failing the request."""
-    try:
-        async with mcp_bridge.connect(policy) as box:
-            yield box
-            return
-    except Exception as e:  # noqa: BLE001 — any transport failure means "no tools"
-        log.warning("MCP unreachable: %s", type(e).__name__)
-    yield None
+    async with AsyncExitStack() as stack:
+        box: Optional[mcp_bridge.ToolBox] = None
+        try:
+            box = await stack.enter_async_context(mcp_bridge.connect(policy))
+        except Exception as e:  # noqa: BLE001 — any transport failure means "no tools"
+            log.warning("MCP unreachable: %s", type(e).__name__)
+        # Only the connection is caught: an error of the turn itself goes
+        # through as it is (a second `yield` here would turn it into a
+        # RuntimeError of the context manager).
+        yield box
 
 
 def _ids_in_cache(ids: list[str]) -> set[str]:
@@ -296,10 +300,13 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  disconnected: Callable[[], Awaitable[bool]] | None = None,
                  documents: tuple[Document, ...] = (),
                  routine: Optional[Routine] = None,
+                 budget: Optional[float] = None,
                  ) -> AsyncIterator[loop.LoopEvent]:
     """Store the user's message, run the loop, store everything it produced.
     A `routine` (a scheduled occurrence) looks for what is new since the last
-    one, live when the person may pay for it: the agent then also gets `search`."""
+    one, live when the person may pay for it: the agent then also gets `search`.
+    `budget`: seconds the turn's tools may take in all (`loop.Turn.deadline`)."""
+    deadline = None if budget is None else time.monotonic() + budget
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
     model_name, provider, spec = assistant.provider(
         model_id or chat.model or _agent_model(assistant, agent))
@@ -340,7 +347,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              model=model_name,
                              documents=attachments.Library(library) if library else None,
                              consult=_council(assistant, agent, s_name, s_provider, s_spec),
-                             shelf=shelf)
+                             shelf=shelf, deadline=deadline)
             async for ev in loop.run(turn, msgs):
                 rec.event(ev, pending)
                 if ev.type == "token":

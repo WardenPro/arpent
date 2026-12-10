@@ -138,3 +138,34 @@ async def test_an_injected_instruction_finds_nothing_to_call():
     ends = [e.data for e in events if e.type == "tool_end"]
     assert [e["ok"] for e in ends] == [False, False]
     assert "non autorisé" in ends[0]["preview"] and "search_cache" in ends[1]["preview"]
+
+
+async def test_past_the_turn_budget_tools_are_refused_and_the_model_answers():
+    """Three slow live calls in a row made an 11-minute turn: once the turn's
+    deadline is near, a running tool is cut at the deadline (not at its own,
+    longer delay), the next ones are refused at once, and the model answers."""
+    script = [{"tool_calls": [{"name": "slow", "arguments": {}}, {"name": "slow", "arguments": {}},
+                              {"name": "slow", "arguments": {}}]},
+              {"text": "Voici ce que j'ai."}]
+    started = asyncio.get_running_loop().time()
+    events, _, fake = await play(script, SlowBox(), tool_timeout=30,
+                                 deadline=loop.time.monotonic() + 0.1)
+    assert asyncio.get_running_loop().time() - started < 0.9  # one cut call, not 3 × 1 s
+    previews = [e.data["preview"] for e in events if e.type == "tool_end"]
+    assert len(previews) == 3 and all("temps de réponse épuisé" in p for p in previews)
+    assert events[-1].type == "done" and fake.turn == 2
+
+
+async def test_the_budget_also_bounds_a_consultation():
+    async def consult(args):
+        await asyncio.sleep(5)
+        return "{}", []
+
+    spec = loop.ToolSpec("consult_agents", "", {"type": "object"})
+    script = [{"tool_calls": [{"name": "consult_agents", "arguments": {}}]}, {"text": "ok"}]
+    events, _, _ = await play(script, consult=(spec, consult),
+                              deadline=loop.time.monotonic() + 0.05)
+    end = next(e.data for e in events if e.type == "tool_end")
+    assert not end["ok"] and "temps de réponse épuisé" in end["preview"]
+    assert events[-1].type == "done"
+
