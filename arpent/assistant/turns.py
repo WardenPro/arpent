@@ -10,8 +10,10 @@ the answer. Now:
   answered, with `started_at`: a person who comes back sees « l'agent
   réfléchit depuis 1 min 12 s », then the answer, read from the database
   where the turn writes every step as it goes;
-- one turn at a time per conversation; a turn is bounded by
-  `runs.RUN_TIMEOUT_S`, and one left `running` by a stopped API is ended by
+- one turn at a time per conversation; its tools get `CHAT_BUDGET_S` in all,
+  after which the model answers with what it has (a person is waiting: three
+  live `get_listing` of 180 s each made an 11-minute turn), and the turn is cut
+  at `CHAT_TIMEOUT_S`; one left `running` by a stopped API is ended by
   `runs.sweep`, never replayed (it may have spent paid searches);
 - the person can stop it (`stop`): the run is marked `stopped`, the task is
   cancelled — at once when it runs here, else by `runs.watch` — and what was
@@ -31,6 +33,9 @@ from sqlalchemy.orm import Session
 from ..appdb import db as appdb
 from ..appdb.models import AgentRun, Chat, Document, now
 from . import loop, runs, service
+
+CHAT_BUDGET_S = 300.0
+CHAT_TIMEOUT_S = CHAT_BUDGET_S + runs.ANSWER_MARGIN_S
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +109,8 @@ class Follower:
 class Turns:
     """The turns running in this API process (held on `app.state`)."""
 
-    timeout: float = runs.RUN_TIMEOUT_S
+    timeout: float = CHAT_TIMEOUT_S
+    budget: float = CHAT_BUDGET_S
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     by_run: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     poll: Optional[float] = None  # `runs.STOP_POLL_S`
@@ -142,7 +148,7 @@ class Turns:
                     docs = _own_documents(db, user_id, document_ids)
                     async with asyncio.timeout(self.timeout):
                         async for ev in service.answer(helper, db, chat, text, model,
-                                                       documents=docs):
+                                                       documents=docs, budget=self.budget):
                             if ev.type == "error":
                                 error = str(ev.data.get("message") or "échec")
                             follower.put(ev)

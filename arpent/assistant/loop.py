@@ -1,7 +1,9 @@
 """One assistant turn: model → tools → model … until it answers.
 
 Bounded on every axis a runaway model could push: number of model calls,
-time per tool, size of each tool result (in the bridge). Everything that
+time per tool, time for the whole turn (`Turn.deadline`: past it, tools are
+refused and the model answers with what it has), size of each tool result
+(in the bridge). Everything that
 happens is yielded as events the API streams to the browser and stores.
 
 Prompt injection: tool results — and the listing descriptions inside them —
@@ -38,6 +40,8 @@ TOOL_TIMEOUT_S = 60.0
 # hard page: the usual 60 s would cut every paid search short.
 PAID_TOOL_TIMEOUT_S = 180.0
 PREVIEW_CHARS = 300
+OUT_OF_TIME = ("temps de réponse épuisé : réponds maintenant avec les résultats "
+               "déjà obtenus, sans appeler d'autre outil, et dis ce qui reste à vérifier")
 
 SYSTEM = """\
 Tu es l'assistant de recherche immobilière et automobile du site. Réponds en
@@ -90,6 +94,12 @@ class Turn:
     consult: Optional[tuple[ToolSpec, Consult]] = None
     # Long results of earlier turns, taken out of the context (`compact.py`).
     shelf: Optional[compact.Shelf] = None
+    # `time.monotonic()` past which no tool runs, and a running one is cut: the
+    # model then answers with what it has instead of the person waiting on.
+    deadline: Optional[float] = None
+
+    def time_left(self) -> Optional[float]:
+        return None if self.deadline is None else self.deadline - time.monotonic()
 
 
 Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list["LoopEvent"]]]]
@@ -208,7 +218,7 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message]) -> AsyncIter
         text, ok = turn.shelf.handle(call.name, call.arguments)
         failed = not ok
     elif turn.consult and call.name == turn.consult[0].name:
-        text, sub_events = await turn.consult[1](call.arguments)
+        text, sub_events = await _consult(turn, turn.consult[1], call)
         for ev in sub_events:
             yield ev
         failed = '"error"' in text[:20]
@@ -223,13 +233,34 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message]) -> AsyncIter
         yield LoopEvent("ui_block", block)
 
 
+def _out_of_time(name: str) -> str:
+    return json.dumps({"error": f"{name} : {OUT_OF_TIME}"}, ensure_ascii=False)
+
+
+async def _consult(turn: Turn, consult: Consult, call: ToolCall) -> tuple[str, list[LoopEvent]]:
+    left = turn.time_left()
+    if left is not None and left <= 0:
+        return _out_of_time(call.name), []
+    try:
+        return await asyncio.wait_for(consult(call.arguments), left)
+    except asyncio.TimeoutError:
+        return _out_of_time(call.name), []
+
+
 async def _call_mcp(turn: Turn, call: ToolCall) -> tuple[str, bool]:
     if turn.toolbox is None:
         return '{"error": "les outils de recherche sont indisponibles"}', True
+    left = turn.time_left()
+    if left is not None and left <= 0:
+        return _out_of_time(call.name), True
     timeout = timeout_for(turn, call.name)
+    cut = left is not None and left < timeout  # the turn ends before the tool's own delay
     try:
-        return await asyncio.wait_for(turn.toolbox.call(call.name, call.arguments), timeout)
+        return await asyncio.wait_for(turn.toolbox.call(call.name, call.arguments),
+                                      left if cut else timeout)
     except asyncio.TimeoutError:
+        if cut:
+            return _out_of_time(call.name), True
         return f'{{"error": "{call.name} : délai dépassé ({timeout:.0f} s)"}}', True
     except Exception as e:  # noqa: BLE001 — a broken tool is an answer, not a crash
         return f'{{"error": "{call.name} a échoué : {type(e).__name__}"}}', True
