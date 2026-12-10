@@ -63,6 +63,8 @@ describe('ListingPage', () => {
       'noopener noreferrer',
     )
     expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
+    // The top line carries the app's mark at its right end (shown on a phone only).
+    expect(screen.getByRole('link', { name: 'Accueil' })).toHaveAttribute('href', '/')
     await userEvent.click(screen.getByRole('button', { name: 'Photo 2 sur 2' }))
     expect(screen.getByRole('button', { name: 'Photo 2 sur 2' })).toHaveAttribute(
       'aria-current',
@@ -153,13 +155,15 @@ describe('ListingPage', () => {
 
   it('turns a photo that fails to load into a stand-in, in the hero or a thumbnail', async () => {
     stubApi({ '/api/v1/listings/a1': () => ({ body: { listing: flat } }) })
-    const { container } = page()
+    page()
     await screen.findByRole('heading', { level: 1 })
-    expect(container.querySelectorAll('img')).toHaveLength(3)
-    fireEvent.error(container.querySelectorAll('img')[2]!)
-    expect(container.querySelectorAll('img')).toHaveLength(2)
-    fireEvent.error(container.querySelectorAll('img')[0]!)
-    expect(container.querySelectorAll('img')).toHaveLength(1)
+    // The gallery's own pictures, not the app's mark on the top line.
+    const photos = () => screen.getByRole('region', { name: 'Photos' }).querySelectorAll('img')
+    expect(photos()).toHaveLength(3)
+    fireEvent.error(photos()[2]!)
+    expect(photos()).toHaveLength(2)
+    fireEvent.error(photos()[0]!)
+    expect(photos()).toHaveLength(1)
     expect(screen.getByRole('img', { name: 'Appartement a1' })).toBeInTheDocument()
   })
 })
