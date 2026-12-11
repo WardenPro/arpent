@@ -1,9 +1,16 @@
 """Offline parser tests — no network, no browser."""
 from __future__ import annotations
 
+import json
+import math
+
 import pytest
+from hypothesis import given, strategies as st
+from pydantic import ValidationError
 
 from arpent.adapters.leboncoin import (
+    _extract_next_data_from_html,
+    _money,
     _walk_for_ads,
     listing_from_ad,
 )
@@ -16,6 +23,7 @@ from tests.fixtures import (
     SEARCH_PAYLOAD,
     SEARCH_PAYLOAD_EMPTY,
 )
+from tests.strategies import json_values
 
 # ---------- listing_from_ad: full ad ----------
 
@@ -301,3 +309,133 @@ def test_auto_tries_unlocker_before_proxy(monkeypatch):
 
     asyncio.run(LeboncoinAdapter()._fetch_page("https://www.leboncoin.fr/recherche", "auto"))
     assert tried == ["unlocker", "proxy", "browser"]
+
+
+# ------------------------------------------------- untrusted payloads: properties
+# leboncoin's JSON is third-party input: whatever it holds, the parsers return
+# a value of their type, and a price is never negative, NaN or infinite.
+
+LBC_KEYS = ["ads", "list_id", "id", "subject", "price", "location", "owner", "images",
+            "attributes", "total", "props", "pageProps", "searchData"]
+
+
+@pytest.mark.parametrize("price", [-1, [-3], "-12", "nan", float("nan"), float("inf"),
+                                   "1e400", [10**400], True, [], "abc", {"v": 1}])
+def test_money_refuses_what_no_ad_costs(price):
+    assert _money({"price": price}) is None
+
+
+def test_money_keeps_zero_and_the_currency():
+    m = _money({"price": [0], "price_currency": "CHF"})
+    assert (m.amount, m.currency) == (0, "CHF")
+    assert _money({"price": "1 250,5"}).amount == 1250.5
+
+
+@pytest.mark.parametrize("blob", ["[" * 100_000 + "]" * 100_000, "1" * 5000, "{nope"])
+def test_next_data_python_cannot_decode_is_none(blob):
+    html = f'<script id="__NEXT_DATA__" type="application/json">{blob}</script>'
+    assert _extract_next_data_from_html(html) is None
+
+
+@pytest.mark.xfail(strict=True, raises=(AttributeError, ValidationError), reason=(
+    "bug : leboncoin.py:132-174 — _location, _images et _seller appellent .get() sans vérifier "
+    "le type, et Location/Listing refusent un champ d'un autre type : une annonce dont "
+    "location est une liste, owner ou images un texte, lat ou subject d'un autre type lève "
+    "au lieu d'être lue sans ce champ"))
+@pytest.mark.parametrize("ad", [
+    {"list_id": 1, "location": ["Paris"]}, {"list_id": 1, "owner": "pro"},
+    {"list_id": 1, "images": "https://img"}, {"list_id": 1, "location": {"lat": "n/a"}},
+    {"list_id": 1, "subject": 5},
+])
+def test_listing_from_ad_ignores_fields_of_the_wrong_type(ad):
+    assert isinstance(listing_from_ad(ad), Listing)
+
+
+text = st.text(max_size=20)
+opt_text = st.none() | text
+scalar = st.none() | st.booleans() | st.integers() | st.floats() | text
+number = st.integers() | st.floats() | text
+coordinate = st.none() | st.floats() | st.integers(-1000, 1000)
+
+# Ads as leboncoin sends them: each field with the type the parser expects, any value.
+ads = st.fixed_dictionaries({}, optional={
+    "list_id": st.integers() | text, "id": st.integers() | text,
+    "subject": opt_text, "title": opt_text, "body": opt_text,
+    "price": st.none() | number | st.lists(number, max_size=2), "price_currency": opt_text,
+    "category_name": opt_text,
+    "category": st.none() | text | st.fixed_dictionaries({}, optional={"name": opt_text}),
+    "url": scalar,
+    "images": st.none() | st.lists(scalar, max_size=3) | st.fixed_dictionaries({}, optional={
+        "urls_large": st.none() | st.lists(scalar, max_size=3),
+        "urls": st.none() | st.lists(scalar, max_size=3), "thumb_url": scalar}),
+    "location": st.none() | st.fixed_dictionaries({}, optional={
+        "city_label": opt_text, "city": opt_text, "zipcode": opt_text, "region_name": opt_text,
+        "country_id": opt_text, "lat": coordinate, "lng": coordinate}),
+    "owner": st.none() | st.fixed_dictionaries({}, optional={"name": opt_text, "type": opt_text}),
+    "first_publication_date": opt_text, "publication_date": opt_text,
+    "attributes": st.none() | scalar | st.lists(scalar | st.fixed_dictionaries({}, optional={
+        "key_label": scalar, "key": scalar, "value_label": scalar,
+        "values_label": scalar | st.lists(scalar, max_size=3), "value": scalar}), max_size=4),
+})
+
+
+@given(ads)
+def test_any_well_typed_ad_gives_a_valid_listing(ad):
+    l = listing_from_ad(ad)
+    if ad.get("list_id") or ad.get("id"):
+        assert isinstance(l, Listing)
+    if l is not None:
+        assert l.id in {str(ad[k]) for k in ("list_id", "id") if k in ad}
+        assert all(isinstance(u, str) for u in l.images)
+        if l.price is not None:
+            assert math.isfinite(l.price.amount) and l.price.amount >= 0
+
+
+# Half of the documents hold an "ads" list of anything: ads that are not
+# objects are where a walker that trusts the shape breaks.
+@given(json_values(LBC_KEYS)
+       | st.fixed_dictionaries({"ads": st.lists(json_values(LBC_KEYS), min_size=1, max_size=3)}))
+def test_walk_for_ads_never_raises_on_any_json(data):
+    assert isinstance(_walk_for_ads(data), list)
+
+
+def has_key(data, key: str) -> bool:
+    if isinstance(data, dict):
+        return key in data or any(has_key(v, key) for v in data.values())
+    if isinstance(data, list):
+        return any(has_key(v, key) for v in data)
+    return False
+
+
+@given(json_values(LBC_KEYS))
+def test_walk_for_ads_finds_nothing_without_an_ads_key(data):
+    if not has_key(data, "ads"):
+        assert _walk_for_ads(data) == []
+
+
+@st.composite
+def trees_with_ads(draw):
+    """A JSON object with a list of ads planted under a random chain of keys."""
+    planted = draw(st.lists(st.fixed_dictionaries({"list_id": st.integers(1)}, optional={
+        "subject": text}), min_size=1, max_size=4))
+    data = draw(st.dictionaries(text, json_values(LBC_KEYS), max_size=4))
+    node = data
+    for key in draw(st.lists(text, max_size=4)):
+        child = node.get(key)
+        node[key] = child if isinstance(child, dict) else {}
+        node = node[key]
+    node["ads"] = planted
+    return data, planted
+
+
+@given(trees_with_ads())
+def test_every_planted_ad_is_found(case):
+    data, planted = case
+    found = _walk_for_ads(data)
+    assert all(any(ad is f for f in found) for ad in planted)
+
+
+@given(json_values(LBC_KEYS, allow_nan=False).filter(lambda v: "</script>" not in json.dumps(v)))
+def test_next_data_round_trips_any_json(data):
+    html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script>'
+    assert _extract_next_data_from_html(html) == data

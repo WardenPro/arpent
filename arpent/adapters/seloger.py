@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from typing import Any, Optional
 from urllib.parse import urlencode
@@ -180,6 +181,13 @@ def _slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
 
 
+def _eur(amount: float) -> Optional[Money]:
+    """A euro price, or None for an amount no ad can carry (negative, NaN, infinite)."""
+    if not math.isfinite(amount) or amount < 0:
+        return None
+    return Money(amount=amount, currency="EUR")
+
+
 # ---------- new SSR URL builder ----------
 
 def _build_classified_search_url(location_id: str, filters: SearchFilters, page: int) -> str:
@@ -224,12 +232,16 @@ def _build_url(query: Optional[str], filters: SearchFilters, page: int) -> str:
         zc = filters.zipcode
         dept_code = zc[:2].upper()
         if dept_code in ("20",) and len(zc) >= 3:
+            # Corse-du-Sud is 200xx-201xx, Haute-Corse 202xx and up (Bastia 20200).
             sub = zc[2]
-            dept_code = "2A" if sub < "5" else "2B"
+            dept_code = "2A" if sub < "2" else "2B"
         dept_name = _DEPT_SLUG.get(dept_code, dept_code)
         loc = f"{dept_name}-{dept_code.lower()}"
     else:
         loc = ""
+    # Zipcode and department are free text from the caller: one slug, so no
+    # `/`, `?` or `#` of theirs can move the filters out of the query string.
+    loc = _slugify(loc)
 
     parts = [BASE, "annonces", project]
     if type_slug:
@@ -392,7 +404,7 @@ def _serp_card_to_listing(
         raw = _clean_number_str(pm.group(1))
         if raw:
             try:
-                price = Money(amount=float(raw), currency="EUR")
+                price = _eur(float(raw))
             except (ValueError, TypeError):
                 pass
 
@@ -403,7 +415,7 @@ def _serp_card_to_listing(
             raw = _clean_number_str(tm.group(1))
             if raw:
                 try:
-                    price = Money(amount=float(raw), currency="EUR")
+                    price = _eur(float(raw))
                 except (ValueError, TypeError):
                     pass
 
@@ -548,7 +560,7 @@ def _parse_serp_html(html: str) -> tuple[list[Listing], Optional[int]]:
             if raw:
                 try:
                     total = int(float(raw)) or None
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):  # 400 digits: float is inf
                     pass
 
     # Cards
@@ -601,24 +613,36 @@ async def _extract_cards_from_dom(page) -> tuple[list[Listing], Optional[int]]:
 
 # ---------- JSON extraction (legacy BFF path) ----------
 
+# What `json.loads` raises on a page it cannot decode: JSONDecodeError (a
+# ValueError), ValueError past 4 300 digits in a number, RecursionError for
+# arrays or objects nested too deep.
+_JSON_ERRORS = (ValueError, RecursionError)
+
+
 def _extract_next_data(html: str) -> Optional[dict]:
     m = _NEXT_DATA_RE.search(html)
     if not m:
         return None
     try:
         return json.loads(m.group(1))
-    except json.JSONDecodeError:
+    except _JSON_ERRORS:
         return None
 
 
 def _walk(obj: Any):
-    if isinstance(obj, dict):
-        yield obj
-        for v in obj.values():
-            yield from _walk(v)
-    elif isinstance(obj, list):
-        for v in obj:
-            yield from _walk(v)
+    """Every dict and list inside `obj`, `obj` included, depth first.
+
+    Iterative: a payload nested deeper than the recursion limit must not raise.
+    """
+    stack = [obj]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            yield node
+            stack.extend(reversed(list(node.values())))
+        elif isinstance(node, list):
+            yield node
+            stack.extend(reversed(node))
 
 
 # Known paths to the listings array inside __NEXT_DATA__
@@ -666,7 +690,7 @@ def _extract_from_rendered_html(html: str) -> tuple[list[dict], Optional[int]]:
             cards, total = parse_search_payload(data)
             if cards:
                 return cards, total
-        except (json.JSONDecodeError, ValueError):
+        except _JSON_ERRORS:
             pass
 
     for m in _INLINE_JSON_RE.finditer(html):
@@ -675,7 +699,7 @@ def _extract_from_rendered_html(html: str) -> tuple[list[dict], Optional[int]]:
             cards, total = parse_search_payload(data)
             if cards:
                 return cards, total
-        except (json.JSONDecodeError, ValueError):
+        except _JSON_ERRORS:
             pass
 
     for m in re.finditer(
@@ -687,7 +711,7 @@ def _extract_from_rendered_html(html: str) -> tuple[list[dict], Optional[int]]:
                 cards, total = parse_search_payload(data)
                 if cards:
                     return cards, total
-        except (json.JSONDecodeError, ValueError):
+        except _JSON_ERRORS:
             pass
 
     return [], None
@@ -766,8 +790,8 @@ def _parse_price(card: dict) -> Optional[Money]:
     if amount is None:
         return None
     try:
-        return Money(amount=float(amount), currency="EUR")
-    except (ValueError, TypeError):
+        return _eur(float(amount))
+    except (ValueError, TypeError, OverflowError):  # OverflowError: an int past float range
         return None
 
 
@@ -959,7 +983,7 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
         return None
     try:
         data = json.loads(json.loads('"' + m.group(1) + '"'))
-    except (json.JSONDecodeError, ValueError):
+    except _JSON_ERRORS:
         return None
 
     classified = (
@@ -992,7 +1016,7 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
         )
         pm = re.search(r"(\d+)", aria.replace(" ", "").replace("\xa0", "").replace(" ", ""))
         if pm:
-            price = Money(amount=float(pm.group(1)), currency="EUR")
+            price = _eur(float(pm.group(1)))
     except Exception:
         pass
 
