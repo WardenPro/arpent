@@ -5,8 +5,7 @@ import json
 import math
 
 import pytest
-from hypothesis import given, strategies as st
-from pydantic import ValidationError
+from hypothesis import given, settings, strategies as st
 
 from arpent.adapters.leboncoin import (
     _extract_next_data_from_html,
@@ -23,7 +22,15 @@ from tests.fixtures import (
     SEARCH_PAYLOAD,
     SEARCH_PAYLOAD_EMPTY,
 )
-from tests.strategies import json_values
+from tests.hypothesis_profiles import examples
+from tests.strategies import (
+    a_wrong_type_somewhere,
+    changed_anywhere,
+    json_values,
+    node_paths,
+    removed,
+    replaced,
+)
 
 # ---------- listing_from_ad: full ad ----------
 
@@ -337,18 +344,52 @@ def test_next_data_python_cannot_decode_is_none(blob):
     assert _extract_next_data_from_html(html) is None
 
 
-@pytest.mark.xfail(strict=True, raises=(AttributeError, ValidationError), reason=(
-    "bug : leboncoin.py:132-174 — _location, _images et _seller appellent .get() sans vérifier "
-    "le type, et Location/Listing refusent un champ d'un autre type : une annonce dont "
-    "location est une liste, owner ou images un texte, lat ou subject d'un autre type lève "
-    "au lieu d'être lue sans ce champ"))
 @pytest.mark.parametrize("ad", [
     {"list_id": 1, "location": ["Paris"]}, {"list_id": 1, "owner": "pro"},
     {"list_id": 1, "images": "https://img"}, {"list_id": 1, "location": {"lat": "n/a"}},
     {"list_id": 1, "subject": 5},
 ])
 def test_listing_from_ad_ignores_fields_of_the_wrong_type(ad):
-    assert isinstance(listing_from_ad(ad), Listing)
+    # The field of the wrong type reads as if it were absent...
+    assert listing_from_ad(ad) == listing_from_ad({"list_id": 1})
+    # ...and the rest of a full ad is still read.
+    full = {**AD_FULL, **ad}
+    l = listing_from_ad(full)
+    assert l == listing_from_ad({k: v for k, v in full.items() if k == "list_id" or k not in ad})
+    assert l.price.amount == 7900 and l.attributes == listing_from_ad(AD_FULL).attributes
+
+
+# More of the same, found by the properties below: each ad reads as the ad without its field
+# of the wrong type (an int past float range and NaN are no coordinates).
+@pytest.mark.parametrize("ad,absent", [
+    ({"list_id": 1, "price": 5, "price_currency": 5}, {"list_id": 1, "price": 5}),
+    ({"list_id": 1, "category_name": ["x"], "category": {"name": "Immobilier"}},
+     {"list_id": 1, "category": {"name": "Immobilier"}}),
+    ({"list_id": 1, "category": {"name": 5}}, {"list_id": 1}),
+    ({"list_id": 1, "title": "Maison", "subject": ["x"], "body": {"x": 1}},
+     {"list_id": 1, "title": "Maison"}),
+    ({"list_id": 1, "first_publication_date": 5, "publication_date": "2026-05-28"},
+     {"list_id": 1, "publication_date": "2026-05-28"}),
+    ({"list_id": 1, "images": {"urls_large": [5], "urls": ["https://img/1.jpg"], "thumb_url": 5}},
+     {"list_id": 1, "images": {"urls": ["https://img/1.jpg"]}}),
+    ({"list_id": 1, "location": {"city": "Annecy", "lat": 10**400, "lng": float("nan")}},
+     {"list_id": 1, "location": {"city": "Annecy"}}),
+    ({"list_id": 1, "location": {"zipcode": 74000, "lat": True, "lng": "6.12"}}, {"list_id": 1}),
+    ({"list_id": 1, "owner": {"name": 5, "type": "pro"}}, {"list_id": 1, "owner": {"type": "pro"}}),
+    ({"list_id": 1, "owner": {"name": ["x"]}}, {"list_id": 1}),
+])
+def test_more_fields_of_the_wrong_type_read_as_absent(ad, absent):
+    assert listing_from_ad(ad) == listing_from_ad(absent)
+
+
+def test_the_fallback_fields_are_read_when_the_first_choice_is_absent():
+    # What the cases above fall back on: without it, both sides would read nothing alike.
+    l = listing_from_ad({"list_id": 1, "title": "Maison", "publication_date": "2026-05-28",
+                         "category": {"name": "Immobilier"},
+                         "images": {"urls": ["https://img/1.jpg"]}})
+    assert (l.title, l.posted_at, l.category, l.images) == (
+        "Maison", "2026-05-28", "Immobilier", ["https://img/1.jpg"])
+    assert listing_from_ad({"list_id": 1}).title == ""
 
 
 text = st.text(max_size=20)
@@ -389,6 +430,50 @@ def test_any_well_typed_ad_gives_a_valid_listing(ad):
         assert all(isinstance(u, str) for u in l.images)
         if l.price is not None:
             assert math.isfinite(l.price.amount) and l.price.amount >= 0
+
+
+# Every field `listing_from_ad` reads, each with a value of the type it reads.
+EVERY_FIELD = {
+    "list_id": 2812345678, "id": 7, "subject": "Maison 5 pièces", "title": "Maison",
+    "body": "Maison avec jardin et cave.", "price": [425000], "price_currency": "EUR",
+    "category_name": "Ventes immobilières", "category": {"name": "Immobilier"},
+    "url": "https://www.leboncoin.fr/ad/ventes_immobilieres/2812345678",
+    "images": {"urls_large": ["https://img/1-large.jpg", "https://img/2-large.jpg"],
+               "urls": ["https://img/1.jpg"], "thumb_url": "https://img/1-thumb.jpg"},
+    "location": {"city_label": "Annecy 74000", "city": "Annecy", "zipcode": "74000",
+                 "region_name": "Auvergne-Rhône-Alpes", "country_id": "FR",
+                 "lat": 45.9, "lng": 6.12},
+    "owner": {"name": "Jean D.", "type": "private"},
+    "first_publication_date": "2026-05-28 14:23:11", "publication_date": "2026-05-27 09:00:00",
+    "attributes": [{"key_label": "Surface", "key": "square", "value_label": "120 m²",
+                    "values_label": ["120 m²"], "value": "120"}],
+}
+AD_KEYS = sorted({k for path in node_paths(EVERY_FIELD) for k in path if isinstance(k, str)})
+
+
+@given(changed_anywhere(EVERY_FIELD, AD_KEYS))
+def test_any_json_in_any_field_of_an_ad_gives_a_valid_listing(ad):
+    l = listing_from_ad(ad)
+    assert l is None or isinstance(l, Listing)
+    if isinstance(ad, dict) and (ad.get("list_id") or ad.get("id")) is not None:
+        assert isinstance(l, Listing)
+    if l is not None:
+        assert all(isinstance(u, str) for u in l.images)
+        if l.price is not None:
+            assert math.isfinite(l.price.amount) and l.price.amount >= 0
+
+
+@given(a_wrong_type_somewhere(
+    EVERY_FIELD, keys=AD_KEYS,
+    # Read through str() or float(), whatever they hold: the ids, the price, the attributes.
+    skip=[("list_id",), ("id",), ("price",), *(("attributes", "*", k) for k in (
+        "key_label", "key", "value_label", "values_label", "value"))],
+    accept={("images",): {"object", "array"}}))
+@settings(max_examples=examples(200))
+def test_a_field_of_the_wrong_type_reads_as_if_it_were_absent(change):
+    path, value = change
+    assert listing_from_ad(replaced(EVERY_FIELD, path, value)) == listing_from_ad(
+        removed(EVERY_FIELD, path))
 
 
 # Half of the documents hold an "ads" list of anything: ads that are not

@@ -781,60 +781,98 @@ def parse_search_payload(data: Optional[dict]) -> tuple[list[dict], Optional[int
 
 
 # ---------- listing parsing (legacy JSON BFF cards) ----------
+# Pages are third-party input: a field whose value has another type than the one
+# read there reads as absent, and the rest of the card is still read.
+
+def _text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _coordinate(value: Any) -> Optional[float]:
+    """A finite number, else None: text, a bool, NaN, an int past float range."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _amount(value: Any) -> Any:
+    """A price as a card holds it, a number or its text; None for anything else (a bool too)."""
+    if isinstance(value, str) or (isinstance(value, (int, float)) and not isinstance(value, bool)):
+        return value
+    return None
+
 
 def _parse_price(card: dict) -> Optional[Money]:
-    pricing = card.get("pricing") or {}
-    amount = pricing.get("price") if isinstance(pricing, dict) else None
+    amount = _amount(_dict(card.get("pricing")).get("price"))
     if amount is None:
-        amount = card.get("price")
+        amount = _amount(card.get("price"))
     if amount is None:
         return None
     try:
         return _eur(float(amount))
-    except (ValueError, TypeError, OverflowError):  # OverflowError: an int past float range
+    except (ValueError, OverflowError):  # OverflowError: an int past float range
         return None
+
+
+def _location_of(loc: Any) -> Optional[Location]:
+    """The location an object holds; None for no object, or one where nothing is read."""
+    if not isinstance(loc, dict):
+        return None
+    location = Location(
+        city=_text(loc.get("city")) or _text(loc.get("cityLabel")),
+        zipcode=_text(loc.get("postalCode")) or _text(loc.get("zipCode")),
+        region=_text(loc.get("regionLabel")) or _text(loc.get("departmentLabel")),
+        lat=_coordinate(loc.get("latitude")) or _coordinate(loc.get("lat")),
+        lng=_coordinate(loc.get("longitude")) or _coordinate(loc.get("lng")),
+    )
+    return location if location != Location() else None
 
 
 def _parse_location(card: dict) -> Optional[Location]:
-    loc = card.get("localisation") or card.get("location") or {}
-    if not isinstance(loc, dict) or not loc:
-        return None
-    return Location(
-        city=loc.get("city") or loc.get("cityLabel"),
-        zipcode=loc.get("postalCode") or loc.get("zipCode"),
-        region=loc.get("regionLabel") or loc.get("departmentLabel"),
-        lat=loc.get("latitude") or loc.get("lat"),
-        lng=loc.get("longitude") or loc.get("lng"),
-    )
+    return _location_of(card.get("localisation")) or _location_of(card.get("location"))
 
 
 def _parse_images(card: dict) -> list[str]:
-    photos = card.get("photos") or []
     out: list[str] = []
-    for p in photos:
+    for p in _list(card.get("photos")):
         if isinstance(p, str):
             out.append(p)
         elif isinstance(p, dict):
-            url = p.get("url") or p.get("src") or p.get("href")
-            if isinstance(url, str):
+            url = _text(p.get("url")) or _text(p.get("src")) or _text(p.get("href"))
+            if url is not None:
                 out.append(url)
     return out
 
 
-def _parse_seller(card: dict) -> Optional[Seller]:
-    contact = card.get("contact") or card.get("seller") or {}
-    if not isinstance(contact, dict) or not contact:
+def _seller_of(contact: Any) -> Optional[Seller]:
+    """The seller an object holds; None for no object, or one where nothing is read."""
+    if not isinstance(contact, dict):
         return None
-    profile = (contact.get("profileType") or contact.get("type") or "").lower()
+    profile = (_text(contact.get("profileType")) or _text(contact.get("type")) or "").lower()
     kind: Optional[str] = None
     if profile in ("agency", "developer", "pro", "professionnel"):
         kind = "pro"
     elif profile in ("private", "particulier"):
         kind = "private"
-    return Seller(
-        name=contact.get("agencyName") or contact.get("name"),
-        kind=kind,
-    )
+    name = _text(contact.get("agencyName")) or _text(contact.get("name"))
+    seller = Seller(name=name, kind=kind)
+    return seller if seller != Seller() else None
+
+
+def _parse_seller(card: dict) -> Optional[Seller]:
+    return _seller_of(card.get("contact")) or _seller_of(card.get("seller"))
 
 
 _TAG_ROOMS_RE = re.compile(r"(\d+)\s*pi[eè]ce", re.I)
@@ -863,7 +901,7 @@ def _parse_attributes(card: dict) -> dict[str, str]:
     if ges:
         attrs["GES"] = str(ges).upper()[:1] if str(ges).upper()[:1] in "ABCDEFG" else str(ges)
 
-    for tag in (card.get("tags") or []):
+    for tag in _list(card.get("tags")):
         if not isinstance(tag, str):
             continue
         tl = tag.lower()
@@ -896,19 +934,19 @@ def _parse_attributes(card: dict) -> dict[str, str]:
 
 def _parse_category(card: dict) -> Optional[str]:
     nature = card.get("nature")
-    if isinstance(nature, int):
+    if isinstance(nature, int) and not isinstance(nature, bool):  # True is no nature code
         return _NATURE_LABEL.get(nature)
     if isinstance(nature, str) and nature:
         return nature
-    ctype = card.get("type") or card.get("cardType")
-    if isinstance(ctype, str) and ctype not in ("classified", "card"):
+    ctype = _text(card.get("type")) or _text(card.get("cardType"))
+    if ctype is not None and ctype not in ("classified", "card"):
         return ctype
     return None
 
 
 def _parse_url(card: dict) -> str:
-    url = card.get("classifiedURL") or card.get("url")
-    if isinstance(url, str) and url:
+    url = _text(card.get("classifiedURL")) or _text(card.get("url"))
+    if url:
         return url
     cid = card.get("id") or card.get("hashID") or card.get("estateId")
     return f"{BASE}/annonces/{cid}.htm" if cid else BASE
@@ -924,14 +962,14 @@ def listing_from_card(card: dict) -> Optional[Listing]:
         site="seloger",
         id=str(cid),
         url=_parse_url(card),
-        title=card.get("title") or "",
+        title=_text(card.get("title")) or "",
         price=_parse_price(card),
-        description=card.get("description"),
+        description=_text(card.get("description")),
         category=_parse_category(card),
         images=_parse_images(card),
         location=_parse_location(card),
         seller=_parse_seller(card),
-        posted_at=card.get("publicationDate") or card.get("creationDate"),
+        posted_at=_text(card.get("publicationDate")) or _text(card.get("creationDate")),
         attributes=_parse_attributes(card),
     )
 
@@ -976,7 +1014,10 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
     SeLoger's new CLDP architecture (2026+) embeds listing data as a
     double-JSON-encoded window variable instead of __NEXT_DATA__.
 
-    Returns None if the blob is absent or yields insufficient data.
+    Returns None if the blob is absent or yields insufficient data, a blob
+    that is not an object holding `app_cldp.data.classified` included. A
+    section or an element of another type than the one read there is
+    skipped, and the rest of the classified is still read.
     """
     m = _UFRN_RE.search(html)
     if not m:
@@ -986,16 +1027,12 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
     except _JSON_ERRORS:
         return None
 
-    classified = (
-        data.get("app_cldp", {})
-            .get("data", {})
-            .get("classified", {})
-    )
+    classified = _dict(_get_by_path(data, "app_cldp", "data", "classified"))
     if not classified:
         return None
 
-    sections = classified.get("sections", {})
-    meta = classified.get("metadata", {})
+    sections = _dict(classified.get("sections"))
+    meta = _dict(classified.get("metadata"))
 
     # ---- ID / URL ----
     cid = classified.get("id") or meta.get("legacyId") or ""
@@ -1005,38 +1042,31 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
 
     # ---- price ----
     price: Optional[Money] = None
-    try:
-        aria = (
-            sections.get("price", {})
-                    .get("base", {})
-                    .get("main", {})
-                    .get("value", {})
-                    .get("main", {})
-                    .get("ariaLabel", "")
-        )
-        pm = re.search(r"(\d+)", aria.replace(" ", "").replace("\xa0", "").replace(" ", ""))
-        if pm:
-            price = _eur(float(pm.group(1)))
-    except Exception:
-        pass
+    aria = _text(_get_by_path(
+        sections, "price", "base", "main", "value", "main", "ariaLabel")) or ""
+    pm = re.search(r"(\d+)", aria.replace(" ", "").replace("\xa0", "").replace(" ", ""))
+    if pm:
+        price = _eur(float(pm.group(1)))  # 400 digits read as inf, which _eur refuses
 
     # ---- description ----
-    desc_section = sections.get("description", {})
-    description: Optional[str] = desc_section.get("description") or None
-    headline: str = desc_section.get("headline") or ""
+    desc_section = _dict(sections.get("description"))
+    description: Optional[str] = _text(desc_section.get("description")) or None
+    headline: str = _text(desc_section.get("headline")) or ""
 
     # ---- location ----
-    addr = sections.get("location", {}).get("address", {})
-    location: Optional[Location] = None
-    if addr:
-        location = Location(
-            city=addr.get("city"),
-            zipcode=addr.get("zipCode"),
-        )
+    addr = _dict(_get_by_path(sections, "location", "address"))
+    location: Optional[Location] = Location(
+        city=_text(addr.get("city")),
+        zipcode=_text(addr.get("zipCode")),
+    )
+    if location == Location():
+        location = None  # nothing read: as if absent
 
     # ---- attributes from hardFacts ----
     attrs: dict[str, str] = {}
-    for fact in sections.get("hardFacts", {}).get("facts", []):
+    for fact in _list(_get_by_path(sections, "hardFacts", "facts")):
+        if not isinstance(fact, dict):
+            continue
         ftype = fact.get("type", "")
         val = fact.get("splitValue") or fact.get("value") or ""
         if ftype == "numberOfRooms":
@@ -1046,7 +1076,7 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
         elif ftype == "livingSpace":
             attrs["Surface"] = f"{val} m²" if not str(val).endswith("m²") else str(val)
         elif ftype == "plotSpace":
-            attrs["Terrain"] = str(fact.get("value", val))
+            attrs["Terrain"] = str(fact.get("value") or val)  # a null value is no value
 
     # ---- features (preview + details) ----
     _FEAT_MAP = {
@@ -1057,24 +1087,26 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
         "ascenseur": "ascenseur", "digicode": "digicode",
         "gardien": "gardien",
     }
-    feat_section = sections.get("features", {})
-    preview_list = feat_section.get("preview") or []
+    feat_section = _dict(sections.get("features"))
+    preview_list = _list(feat_section.get("preview"))
     details_raw = feat_section.get("details") or {}
     # details is a dict with 'categories' → list of {title, elements:[{icon,value}]}
     details_list: list[dict] = []
     if isinstance(details_raw, dict):
-        for cat in (details_raw.get("categories") or []):
-            for el in (cat.get("elements") or []):
+        for cat in _list(details_raw.get("categories")):
+            for el in _list(_dict(cat).get("elements")):
                 if isinstance(el, dict):
                     details_list.append(el)
     elif isinstance(details_raw, list):
         for item in details_raw:
             if isinstance(item, dict) and "items" in item:
-                details_list.extend(item["items"] if isinstance(item["items"], list) else [])
+                details_list.extend(_list(item["items"]))
             elif isinstance(item, dict):
                 details_list.append(item)
-    all_features: list[dict] = list(preview_list) + details_list
+    all_features: list = preview_list + details_list
     for feat in all_features:
+        if not isinstance(feat, dict):
+            continue
         val_str = (str(feat.get("value") or "") + " " + str(feat.get("icon") or "")).lower()
         for kw, attr_key in _FEAT_MAP.items():
             if kw in val_str:
@@ -1087,10 +1119,12 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
             attrs.setdefault(attr_key, "oui (desc)")
 
     # ---- energy / DPE ----
-    for cert in sections.get("energy", {}).get("certificates", []):
-        for feat in (cert.get("features") or []):
+    for cert in _list(_get_by_path(sections, "energy", "certificates")):
+        for feat in _list(_dict(cert).get("features")):
+            if not isinstance(feat, dict):
+                continue
             ftype = feat.get("type", "")
-            val = feat.get("value", "")
+            val = _text(feat.get("value"))
             if ftype == "energyClassification" and val and val[0] in "ABCDEFG":
                 attrs.setdefault("Classe énergie", val[0])
             elif ftype == "greenhouseGasClassification" and val and val[0] in "ABCDEFG":
@@ -1098,8 +1132,9 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
 
     # ---- images ----
     images: list[str] = []
-    for img in sections.get("gallery", {}).get("images", []):
-        src = img.get("url") or img.get("src") or ""
+    for item in _list(_get_by_path(sections, "gallery", "images")):
+        img = _dict(item)
+        src = _text(img.get("url")) or _text(img.get("src"))
         if src:
             images.append(src)
 
@@ -1116,7 +1151,7 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
         title=title,
         price=price,
         description=description,
-        category=classified.get("rawData", {}).get("propertyTypeLabel"),
+        category=_text(_get_by_path(classified, "rawData", "propertyTypeLabel")),
         images=images,
         location=location,
         attributes=attrs,
