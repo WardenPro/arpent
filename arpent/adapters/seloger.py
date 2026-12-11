@@ -496,12 +496,12 @@ def _parse_detail_html(html: str, url: str, source: str = "fetch") -> Optional[L
     Shared by the Web Unlocker and residential-proxy detail paths. Tries,
     in order: UFRN (new CLDP), __NEXT_DATA__ (legacy SSR), inline JSON.
     Returns None if the page is a captcha/block or yields no listing data.
+    The data is looked for first: a page that holds the listing may still name
+    a captcha (an anti-bot script, a contact form), so the word only tells,
+    in the log, why a page without data had none.
     """
     if not html or len(html) < 5000:
         log.debug("seloger detail: %s returned short/empty page for %s", source, url)
-        return None
-    if "geetest" in html.lower() or "captcha" in html.lower():
-        log.debug("seloger detail: %s returned captcha page for %s", source, url)
         return None
 
     # 1. New CLDP architecture: __UFRN_LIFECYCLE_SERVERREQUEST__
@@ -528,6 +528,10 @@ def _parse_detail_html(html: str, url: str, source: str = "fetch") -> Optional[L
             log.debug("seloger: %s detail parsed from inline JSON for %s", source, url)
             return listing
 
+    if "geetest" in html.lower() or "captcha" in html.lower():
+        log.debug("seloger detail: %s returned captcha page for %s", source, url)
+    else:
+        log.debug("seloger detail: %s returned no listing data for %s", source, url)
     return None
 
 
