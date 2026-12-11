@@ -3,6 +3,9 @@ import { FRANCE } from './basemap'
 import { BORDERS, LAND } from './franceOutline'
 import { viewBox } from './mercator'
 
+// How long the picture of France waits for the tiles once the style is up.
+export const TILES_PATIENCE_MS = 3000
+
 type Props = {
   /** No network link: the basemap will not come, say so. */
   offline?: boolean

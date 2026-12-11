@@ -5,7 +5,7 @@ import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
-import { MapPlaceholder } from './MapPlaceholder'
+import { MapPlaceholder, TILES_PATIENCE_MS } from './MapPlaceholder'
 import { fillColor } from './palette'
 
 export type { Base } from './basemap'
@@ -15,8 +15,6 @@ const EMPTY = { type: 'FeatureCollection' as const, features: [] }
 // Bubbles are DOM nodes (focusable, readable); past this many the DOM is the
 // bottleneck, and the smallest towns are the ones that get dropped.
 const MAX_BUBBLES = 150
-// How long the picture of France waits for the tiles once the style is up.
-export const TILES_PATIENCE_MS = 3000
 
 type Props = {
   data?: CommunesMap
