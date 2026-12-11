@@ -33,14 +33,10 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-      # `ruff format` is deliberately not enforced: the lint config is a
-      # bug-catcher, and a repo-wide reformat would drown real findings.
-      - name: Ruff
-        run: ruff check .
-      - name: Mypy (strict on the web packages)
-        run: mypy arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py arpent/buildings.py arpent/proximity.py arpent/liveness.py
-      - name: Bandit (web packages)
-        run: bandit -q -c pyproject.toml -r arpent/api arpent/tools arpent/appdb arpent/assistant arpent/documents arpent/worker arpent/backup.py arpent/mcp_auth.py arpent/logs.py arpent/brd_secrets.py arpent/freshness.py arpent/buildings.py arpent/proximity.py arpent/liveness.py
+      # The checks of every required job are in scripts/verify.py, the same
+      # command as in Coder or on a laptop (docs/TESTING.md).
+      - name: Ruff, mypy and bandit (web packages)
+        run: python scripts/verify.py lint-py
 
   test-py:
     name: Tests (Python ${{ matrix.python-version }})
@@ -62,24 +58,10 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-      # Includes the schemathesis fuzz pass (25 examples per operation) and the
-      # contract snapshots; benchmarks run once as plain tests here and for
-      # real in the `benchmark` job.
-      - name: Pytest + coverage
-        run: pytest -q --cov --cov-report=term --cov-report=xml --benchmark-disable
-      - name: Coverage floors
-        run: |
-          coverage report --fail-under=60 > /dev/null
-          coverage report --include='arpent/api/*,arpent/tools/*,arpent/appdb/*,arpent/assistant/*,arpent/documents/*,arpent/worker/*' --fail-under=90
-      - name: Coverage summary
-        if: matrix.python-version == '3.12'
-        run: |
-          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
-          import xml.etree.ElementTree as ET
-          root = ET.parse("coverage.xml").getroot()
-          print(f"### Couverture Python : {float(root.get('line-rate')) * 100:.1f} % des lignes, "
-                f"{float(root.get('branch-rate')) * 100:.1f} % des branches")
-          EOF
+      # Pytest + coverage (with the schemathesis fuzz pass and the contract
+      # snapshots), the coverage floors, and the coverage in the run summary.
+      - name: Pytest, coverage floors
+        run: python scripts/verify.py test-py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.python-version == '3.12'
         with:
@@ -120,38 +102,23 @@ jobs:
   test-front:
     name: Front (lint, types, tests, build)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # For scripts/verify.py only: nothing of the Python project is installed.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      # Contract: the TS client is generated from the OpenAPI snapshot the
-      # backend tests pin (tests/contracts/openapi.json). A diff here means
-      # one side changed without the other.
-      - name: TS client matches the OpenAPI contract
-        run: |
-          npm run gen:api
-          git diff --exit-code -- src/api/schema.d.ts
-      - name: Prettier
-        run: npm run format:check
-      - name: ESLint
-        run: npm run lint
-      - name: TypeScript
-        run: npm run typecheck
-      - name: Vitest + coverage
-        run: npm run coverage
-      - name: Coverage summary
-        run: |
-          node -e "const s=require('./coverage/coverage-summary.json').total;
-          console.log('### Couverture front : ' + s.lines.pct + ' % des lignes, ' + s.branches.pct + ' % des branches')" >> "$GITHUB_STEP_SUMMARY"
-      - name: Build
-        run: npm run build
+        working-directory: frontend
+      # The TS client against the OpenAPI contract (tests/contracts/openapi.json),
+      # Prettier, ESLint, TypeScript, Vitest + coverage, then the build.
+      - name: Contract, lint, types, tests, build
+        run: python scripts/verify.py test-front
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-dist
@@ -171,37 +138,11 @@ jobs:
         with:
           name: frontend-dist
           path: arpent/api/static
-      - name: Build wheel
-        run: python -m pip wheel --no-deps -w dist .
-      - name: Wheel ships both UIs
-        run: |
-          python - <<'EOF'
-          import glob, zipfile
-          names = set(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist())
-          required = {f"arpent/web/static/{f}" for f in (
-              "index.html", "app.css", "map.js", "panels.js", "dossier.js", "interactions.js")}
-          required.add("arpent/api/static/index.html")
-          missing = sorted(required - names)
-          assert not missing, missing
-          assert any(n.startswith("arpent/api/static/assets/") and n.endswith(".js")
-                     for n in names), "no JS bundle in the wheel"
-          EOF
-      # Smoke test: the installed wheel — not the source tree — boots and serves
-      # the probes and the SPA (with client-side routing), and refuses data
-      # without a session.
-      - name: Smoke test the installed wheel
-        run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/pip install -q dist/*.whl
-          cd /tmp && ARPENT_API_PORT=8003 /tmp/smoke/bin/arpent-api &
-          for _ in $(seq 1 30); do curl -sf localhost:8003/healthz && break; sleep 1; done
-          curl -sf localhost:8003/healthz | grep -q '"ok"'
-          curl -sf localhost:8003/annonces | grep -q 'id="root"'
-          # Fail-closed: the legacy map and every API route need a session.
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8003/legacy)" = 401
-          curl -sf localhost:8003/api/openapi.json | grep -q '/api/v1/meta'
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8003/api/v1/listings)" = 401
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8003/api/v1/nope)" = 401
+      # The wheel ships both UIs; installed in a fresh venv — not the source
+      # tree — it boots, serves the probes and the SPA (with client-side
+      # routing), and refuses data without a session.
+      - name: Wheel, smoke test of the installed wheel
+        run: python scripts/verify.py build
 
   # The app database against a real Postgres: migrations up/down/up, models
   # matching the migrations, the account services. SQLite runs in test-py.
@@ -230,20 +171,12 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-      - name: Pytest (Postgres)
+      # Pytest on Postgres, then the migrations to head and the alembic check
+      # (no model change without a migration), all on this database.
+      - name: Pytest (Postgres), alembic check
         env:
           ARPENT_TEST_POSTGRES_URL: postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test
-        run: pytest -q tests/test_appdb.py -k postgres -rs
-      - name: Alembic check (no model change without a migration)
-        env:
-          ARPENT_APP_DB_URL: postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test
-        run: |
-          python -c "from arpent.appdb import db; db.upgrade(db.database_url())"
-          python - <<'EOF'
-          from alembic import command
-          from arpent.appdb import db
-          command.check(db.alembic_config(db.database_url()))
-          EOF
+        run: python scripts/verify.py integration
 
   e2e:
     name: E2E (Playwright, axe, visuel)
@@ -280,12 +213,10 @@ jobs:
       # instead of being written quietly. They were rendered on this runner
       # (fonts differ elsewhere); after a wanted visual change, the new
       # renders are in `playwright-report` (expected / actual / diff), and
-      # `--update-snapshots=changed` in a branch's run gives the files.
+      # `npx playwright test --update-snapshots=changed` in a branch's run
+      # gives the files.
       - name: Playwright
-        working-directory: frontend
-        env:
-          ARPENT_E2E_PYTHON: python
-        run: npx playwright test --update-snapshots=none
+        run: python scripts/verify.py e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -451,6 +382,10 @@ jobs:
           $cli sh -c 'cd ~ && arpent-serve demo'
           $cli sh -c 'curl -sf http://127.0.0.1:8010/healthz && arpent-serve status | grep -q "demo : en marche"'
           $cli arpent-serve stop
+          # What an agent runs to show its work (CLAUDE.md, « Fin de tâche »).
+          $cli sh -c 'cd ~ && ARPENT_DEMO_PORT=8020 arpent-serve demo'
+          $cli sh -c 'curl -sf http://127.0.0.1:8020/healthz && arpent-serve status | grep -q "port 8020"'
+          $cli arpent-serve stop
 
   security:
     name: Security audits
@@ -465,28 +400,67 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - name: pip-audit (locked Python dependencies)
-        run: |
-          pip install pip-audit
-          pip-audit -r requirements-dev.lock --progress-spinner off
-          pip-audit -r deploy/requirements.lock --progress-spinner off
-      - name: npm audit (all front dependencies, dev tools included)
-        working-directory: frontend
-        run: npm audit --audit-level=high
-      - name: Gitleaks (secrets in history)
-        run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            detect --source /repo --redact --no-banner --verbose
+      - name: Install pip-audit
+        run: pip install pip-audit
+      # pip-audit on both lock files (requirements-dev.lock and the image's
+      # deploy/requirements.lock), npm audit on every front dependency, dev
+      # tools included, and gitleaks over the whole history.
+      - name: pip-audit, npm audit, gitleaks
+        run: python scripts/verify.py security
 
   lint-workflows:
     name: Lint workflows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
-      - name: hadolint (deploy/Dockerfile, .devcontainer/Dockerfile)
+      # For scripts/verify.py only: the linters themselves are pinned images.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # actionlint on the workflows, hadolint on deploy/Dockerfile and
+      # .devcontainer/Dockerfile.
+      - name: actionlint, hadolint
+        run: python scripts/verify.py lint-workflows
+
+  # Not a required check: mutation of the lines the PR changes, Python with
+  # mutmut (scripts/mutate_diff.py), front with StrykerJS (npm run mutate:diff).
+  # Each half skips, and says so in the summary, when no file of its language
+  # changed. A mutant left undetected on a changed line fails the job and is
+  # listed in the summary: kill it with a test, or argue in the PR that it is
+  # equivalent. The whole-file nightly run of borrowing.py is in nightly.yml.
+  mutation-diff:
+    name: Mutation (diff)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
         run: |
-          for f in deploy/Dockerfile .devcontainer/Dockerfile; do
-            docker run --rm -i hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d hadolint - < "$f"
-          done
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - name: Python (mutmut)
+        run: python scripts/mutate_diff.py --base "$BASE_SHA"
+      # Runs even when the Python half failed, so that both lists of survivors
+      # reach the summary.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Front (StrykerJS)
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run mutate:diff -- "$BASE_SHA"

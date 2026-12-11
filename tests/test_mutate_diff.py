@@ -1,0 +1,688 @@
+"""scripts/mutate_diff.py: which lines a branch changed, which functions mutmut
+should mutate for them, and which survivors are on those lines."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import textwrap
+from collections.abc import Iterable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+# Named after its path, the way mutmut names it, so that the script's own
+# mutation run can tell which tests cover which of its functions.
+_SPEC = importlib.util.spec_from_file_location(
+    "scripts.mutate_diff", Path(__file__).resolve().parent.parent / "scripts" / "mutate_diff.py")
+assert _SPEC and _SPEC.loader
+mutate_diff = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = mutate_diff
+_SPEC.loader.exec_module(mutate_diff)
+
+Function = mutate_diff.Function
+Mutant = mutate_diff.Mutant
+
+
+# --- git diff -U0 -> changed lines -------------------------------------------
+
+def test_a_modified_hunk_gives_its_new_side_lines():
+    diff = textwrap.dedent("""\
+        diff --git a/arpent/x.py b/arpent/x.py
+        index 1111111..2222222 100644
+        --- a/arpent/x.py
+        +++ b/arpent/x.py
+        @@ -10,2 +10,3 @@ def f():
+        -    a = 1
+        -    b = 2
+        +    a = 10
+        +    b = 20
+        +    c = 30
+        @@ -40 +41 @@ def g():
+        -    return 1
+        +    return 2
+        """)
+    assert mutate_diff.parse_diff(diff) == {"arpent/x.py": {10, 11, 12, 41}}
+
+
+def test_a_pure_deletion_changes_no_line():
+    diff = textwrap.dedent("""\
+        --- a/arpent/x.py
+        +++ b/arpent/x.py
+        @@ -5,2 +4,0 @@ def f():
+        -    a = 1
+        -    b = 2
+        """)
+    assert mutate_diff.parse_diff(diff) == {}
+
+
+def test_new_and_deleted_files():
+    diff = textwrap.dedent("""\
+        --- /dev/null
+        +++ b/arpent/new.py
+        @@ -0,0 +1,3 @@
+        +import os
+        +
+        +X = 1
+        --- a/arpent/gone.py
+        +++ /dev/null
+        @@ -1,2 +0,0 @@
+        -import os
+        -Y = 2
+        """)
+    assert mutate_diff.parse_diff(diff) == {"arpent/new.py": {1, 2, 3}}
+
+
+def test_content_that_looks_like_a_header_stays_content():
+    # A removed "-- note" and an added "++ b/other.py" print as "--- note" and
+    # "+++ b/other.py" inside the hunk: they are lines, not a new file, even the
+    # last line of the hunk.
+    diff = textwrap.dedent("""\
+        --- a/arpent/x.py
+        +++ b/arpent/x.py
+        @@ -3,2 +3,2 @@
+        --- note
+        -@@ -1 +1 @@
+        +x = 1
+        +++ b/other.py
+        \\ No newline at end of file
+        @@ -9 +9 @@
+        -a
+        +b
+        """)
+    assert mutate_diff.parse_diff(diff) == {"arpent/x.py": {3, 4, 9}}
+
+
+@pytest.mark.parametrize(("field", "path"), [
+    # What git prints (core.quotePath=false): a tab after a path with a space,
+    # C-style quotes around one with a quote, a backslash or a control character.
+    ("b/arpent/a b.py\t", "arpent/a b.py"),
+    ('"b/arpent/q\\"t.py"', 'arpent/q"t.py'),
+    ('"b/arpent/a \\\\b.py"\t', "arpent/a \\b.py"),
+    ('"b/arpent/\\a\\b\\t\\n\\v\\f\\r\\303\\251é.py"', "arpent/\a\b\t\n\v\f\réé.py"),
+    ('"b/arpent/"', "arpent/"),
+    ('"', '"'),
+])
+def test_paths_are_read_as_git_prints_them(field, path):
+    diff = f"--- {field}\n+++ {field}\n@@ -1 +1 @@\n-a\n+b\n"
+    assert mutate_diff.parse_diff(diff) == {path: {1}}
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("arpent/tools/borrowing.py", True),
+    ("arpent/api/__init__.py", True),
+    ("arpent/api/__main__.py", False),
+    ("arpent/appdb/migrations/versions/0005_alerts.py", False),
+    ("arpent/appdb/migrations/env.py", False),
+    ("arpent/tests/test_x.py", False),
+    ("arpent/tests/helpers.py", False),
+    ("arpent/test/helpers.py", False),
+    ("arpent/test_helpers.py", False),
+    ("arpent/x_test.py", False),
+    ("arpent/conftest.py", False),
+    ("arpent/web/static/map.js", False),
+    ("arpent/data.pyi", False),
+    ("tests/test_borrowing.py", False),
+    ("scripts/mutate_diff.py", False),
+    ("e2e/arpent/x.py", False),
+])
+def test_targets_are_the_python_modules_of_the_package(path, expected):
+    assert mutate_diff.is_target(path) is expected
+
+
+# --- changed lines -> functions mutmut can mutate ----------------------------
+
+SOURCE = textwrap.dedent("""\
+    import os
+
+    X = 1
+
+
+    def top(a):
+        return a + 1
+
+
+    @decorator
+    def decorated():
+        return 2
+
+
+    class C:
+        attr = 3
+
+        def method(self):
+            return 4
+
+        @staticmethod
+        def static():
+            return 5
+
+        @property
+        def prop(self):
+            return 6
+
+        @classmethod
+        @cache
+        def stacked(cls):
+            return 7
+
+        class Inner:
+            def deep(self):
+                return 8
+
+
+    async def coro():
+        def nested():
+            return 9
+        return nested()
+
+
+    class D:
+        @classmethod
+        def make(cls):
+            return 10
+    """)
+
+
+def _line(text: str) -> int:
+    return SOURCE.splitlines().index(text) + 1
+
+
+def test_a_changed_body_line_targets_its_function():
+    assert mutate_diff.touched_functions(SOURCE, {_line("    return a + 1")}) == [
+        Function("x_top", 6, 7, mutable=True)]
+
+
+def test_module_and_class_level_lines_target_nothing():
+    lines = {_line("X = 1"), _line("    attr = 3"), _line("import os")}
+    assert mutate_diff.touched_functions(SOURCE, lines) == []
+
+
+def test_methods_are_named_after_their_class():
+    lines = {_line("        return 4"), _line("        return 5")}
+    assert mutate_diff.touched_functions(SOURCE, lines) == [
+        Function("xǁCǁmethod", 18, 19, mutable=True),
+        Function("xǁCǁstatic", 21, 23, mutable=True)]
+
+
+def test_decorated_functions_and_nested_classes_are_not_mutable():
+    # mutmut leaves them alone: decorators run at import time, and only the
+    # direct methods of a top-level class get trampolines.
+    lines = {_line("    return 2"), _line("        return 6"), _line("        return 7"),
+             _line("            return 8")}
+    assert mutate_diff.touched_functions(SOURCE, lines) == [
+        Function("x_decorated", 10, 12, mutable=False),
+        Function("xǁCǁprop", 25, 27, mutable=False),
+        Function("xǁCǁstacked", 29, 32, mutable=False),
+        Function("xǁC.Innerǁdeep", 35, 36, mutable=False)]
+
+
+def test_a_lone_staticmethod_or_classmethod_is_mutable():
+    lines = {_line("        return 5"), _line("        return 10")}
+    assert mutate_diff.touched_functions(SOURCE, lines) == [
+        Function("xǁCǁstatic", 21, 23, mutable=True),
+        Function("xǁDǁmake", 46, 48, mutable=True)]
+
+
+def test_a_decorator_line_belongs_to_its_function():
+    assert mutate_diff.touched_functions(SOURCE, {_line("    @staticmethod")}) == [
+        Function("xǁCǁstatic", 21, 23, mutable=True)]
+
+
+def test_a_nested_function_is_mutated_with_the_outer_one():
+    assert mutate_diff.touched_functions(SOURCE, {_line("        return 9")}) == [
+        Function("x_coro", 39, 42, mutable=True)]
+
+
+def test_the_first_and_last_lines_of_a_function_count():
+    assert mutate_diff.touched_functions(SOURCE, {6}) == [Function("x_top", 6, 7, mutable=True)]
+    assert mutate_diff.touched_functions(SOURCE, {7}) == [Function("x_top", 6, 7, mutable=True)]
+    assert mutate_diff.touched_functions(SOURCE, {5, 8, 9}) == []
+
+
+@pytest.mark.parametrize(("path", "key", "pattern"), [
+    ("arpent/tools/borrowing.py", "x_annuity_factor", "arpent.tools.borrowing.x_annuity_factor__mutmut_*"),
+    ("arpent/api/__init__.py", "xǁAppǁrun", "arpent.api.xǁAppǁrun__mutmut_*"),
+    ("arpent/store.py", "x_get", "arpent.store.x_get__mutmut_*"),
+])
+def test_mutant_patterns_follow_mutmut_names(path, key, pattern):
+    assert mutate_diff.mutant_pattern(path, key) == pattern
+
+
+# --- survivors -> the ones on a changed line ---------------------------------
+
+FILE = textwrap.dedent("""\
+    class C:
+        def f(self, a, b):
+            return g(
+                a,
+                b,
+            )
+
+        def h(self, x):
+            return x + 1
+    """).splitlines()
+
+
+def test_the_mutated_line_is_found_in_the_span_of_the_mutant():
+    # `mutmut show` prints the function on its own, dedented: line numbers and
+    # indentation are the function's, not the file's.
+    show = textwrap.dedent("""\
+        # arpent.x.xǁCǁf__mutmut_2: survived
+        --- arpent/x.py
+        +++ arpent/x.py
+        @@ -2,5 +2,4 @@
+             return g(
+                 a,
+        -        b,
+             )""")
+    assert mutate_diff.mutated_lines(show, 3, 6, FILE) == {5}
+    assert mutate_diff.mutated_lines(show, 3, 4, FILE) == {3, 4}
+
+
+def test_an_operator_mutant_is_on_its_own_line():
+    show = "--- arpent/x.py\n+++ arpent/x.py\n@@ -1,2 +1,2 @@\n def h(self, x):\n-    return x + 1\n+    return x - 1"
+    assert mutate_diff.mutated_lines(show, 9, 9, FILE) == {9}
+
+
+def test_an_unindented_line_is_found_too():
+    show = "--- arpent/y.py\n+++ arpent/y.py\n@@ -1,2 +1,2 @@\n-def f(a=1):\n+def f(a=2):\n     return a"
+    assert mutate_diff.mutated_lines(show, 1, 2, ["def f(a=1):", "    return a"]) == {1}
+
+
+def test_without_a_removed_line_the_whole_span_counts():
+    show = "--- arpent/x.py\n+++ arpent/x.py\n@@ -1 +1,2 @@\n def h(self, x):\n+    pass"
+    assert mutate_diff.mutated_lines(show, 8, 9, FILE) == {8, 9}
+
+
+def _mutant(status: str, *lines: int) -> Any:  # a Mutant
+    return Mutant(f"arpent.x.x_f__mutmut_{status}_{lines}", status, frozenset(lines))
+
+
+def test_only_survivors_on_changed_lines_are_kept():
+    kept = [_mutant("survived", 4), _mutant("no tests", 7, 8), _mutant("not checked", 9)]
+    dropped = [_mutant("survived", 5), _mutant("killed", 4), _mutant("timeout", 4),
+               _mutant("caught by type check", 4), _mutant("no tests", 1, 2)]
+    assert mutate_diff.failing_on_changed(dropped + kept, {3, 4, 8, 9}) == kept
+
+
+HEAD = "### Mutation du diff (Python)\n\nBase `0123456789ab` : 12 mutants dans les fonctions modifiées"
+
+
+def test_the_summary_lists_each_survivor_with_its_diff():
+    survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "-    return 1\n+    return 2")
+    assert mutate_diff.summary([survivor], total=12, base="0123456789abcdef") == (
+        f"{HEAD}, **1 survivant** sur les lignes modifiées "
+        "(à tuer par un test, ou à justifier comme équivalent dans la PR) :\n"
+        "\n`arpent.x.x_f__mutmut_3` (survived)\n\n```diff\n-    return 1\n+    return 2\n```\n")
+
+
+def test_the_summary_counts_the_survivors():
+    two = [Mutant(f"arpent.x.x_f__mutmut_{n}", "no tests", frozenset({4}), "d") for n in (1, 2)]
+    text = mutate_diff.summary(two, total=12, base="0123456789abcdef")
+    assert text.startswith(f"{HEAD}, **2 survivants** sur")
+    assert "```\n\n`arpent.x.x_f__mutmut_2` (no tests)" in text
+
+
+def test_the_summary_says_so_when_nothing_survives():
+    assert mutate_diff.summary([], total=12, base="0123456789abcdef") == (
+        f"{HEAD}, aucun ne survit sur les lignes modifiées.\n")
+
+
+@pytest.mark.parametrize(("numbers", "text"), [
+    ([], ""), ([3], "3"), ([3, 4, 5, 8, 10, 11], "3-5, 8, 10-11"), ([1, 3], "1, 3")])
+def test_line_numbers_are_shown_as_ranges(numbers, text):
+    assert mutate_diff._ranges(numbers) == text
+
+
+# --- mutmut's files -> mutants -----------------------------------------------
+
+# "return 1" twice: only the span of a mutant tells which one it changes.
+M_PY = "def f(a):\n    if a:\n        return 1\n    if a > 1:\n        return 1\n    return 2\n"
+F = Function("x_f", 1, 6, mutable=True)
+
+
+def _show_of(key: str, removed: str, added: str) -> str:
+    body = M_PY.replace(f"{removed}\n", f"-{removed}\n+{added}\n", 1).replace("\n    ", "\n     ")
+    return f"# {key}: survived\n--- arpent/m.py\n+++ arpent/m.py\n@@ -1,6 +1,6 @@\n {body}"
+
+
+def _meta(tmp_path: Path, data: dict[str, Any]) -> None:
+    (tmp_path / "arpent").mkdir()
+    (tmp_path / "arpent" / "m.py").write_text(M_PY)
+    meta = tmp_path / mutate_diff.MUTANTS_DIR / "arpent" / "m.py.meta"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(json.dumps(data))
+
+
+def test_mutants_are_read_from_mutmuts_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _meta(tmp_path, {
+        "exit_code_by_key": {
+            "arpent.m.x_f__mutmut_1": 1,       # killed
+            "arpent.m.x_f__mutmut_2": 0,       # survived, with its span
+            "arpent.m.x_g__mutmut_1": 0,       # another function
+            "arpent.m.x_f__mutmut_3": 5,       # no tests, no span: the function's
+        },
+        "source_span_by_key": {"arpent.m.x_f__mutmut_2": [5, 15, 5, 16]},
+    })
+    shows = {
+        "arpent.m.x_f__mutmut_2": _show_of("arpent.m.x_f__mutmut_2", "        return 1", "        return 3"),
+        "arpent.m.x_f__mutmut_3": _show_of("arpent.m.x_f__mutmut_3", "    return 2", "    return 3"),
+    }
+    monkeypatch.setattr(mutate_diff, "_show", shows.__getitem__)
+
+    assert mutate_diff.load_mutants("arpent/m.py", [F]) == [
+        Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset()),
+        Mutant("arpent.m.x_f__mutmut_2", "survived", frozenset({5}), shows["arpent.m.x_f__mutmut_2"]),
+        Mutant("arpent.m.x_f__mutmut_3", "no tests", frozenset({6}), shows["arpent.m.x_f__mutmut_3"]),
+    ]
+
+
+def test_without_spans_the_whole_function_is_searched(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _meta(tmp_path, {"exit_code_by_key": {"arpent.m.x_f__mutmut_2": 0}})
+    show = _show_of("arpent.m.x_f__mutmut_2", "        return 1", "        return 3")
+    monkeypatch.setattr(mutate_diff, "_show", lambda key: show)
+    assert mutate_diff.load_mutants("arpent/m.py", [F]) == [
+        Mutant("arpent.m.x_f__mutmut_2", "survived", frozenset({3, 5}), show)]
+
+
+def test_without_mutmuts_files_there_are_no_mutants(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert mutate_diff.load_mutants("arpent/m.py", [F]) is None
+
+
+# --- git: committed, uncommitted and untracked work --------------------------
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,
+                          check=True, capture_output=True, text=True).stdout
+
+
+def test_changed_lines_cover_commits_edits_and_new_files(tmp_path):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "diff.mnemonicPrefix", "true")   # a user's config: c/ and w/
+    pkg = tmp_path / "arpent"
+    pkg.mkdir()
+    (pkg / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
+    (pkg / "b.py").write_text("b = 1\n")
+    (pkg / "c d.py").write_text("c = 1\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD").strip()
+
+    (pkg / "a.py").write_text("x = 1\ny = 20\nz = 3\n")
+    _git(tmp_path, "commit", "-q", "-am", "committed")
+    (pkg / "b.py").write_text("b = 1\nc = 2\n")           # uncommitted
+    (pkg / "c d.py").write_text("c = 1\nd = 2\n")         # a space: git adds a tab
+    (pkg / "new.py").write_text("n = 1\nm = 2\n")         # untracked
+    (pkg / "é.py").write_text("e = 1\n", encoding="utf-8")  # untracked, quoted by default
+    (pkg / "empty.py").write_text("")
+    (tmp_path / ".gitignore").write_text("ignored.py\n")
+    (pkg / "ignored.py").write_text("i = 1\n")
+
+    assert mutate_diff.changed_lines(base, tmp_path) == {
+        "arpent/a.py": {2}, "arpent/b.py": {2}, "arpent/c d.py": {2}, "arpent/new.py": {1, 2},
+        "arpent/é.py": {1}, ".gitignore": {1}}
+    assert mutate_diff.changed_lines(base, tmp_path, ["arpent/b.py"]) == {"arpent/b.py": {2}}
+
+
+def test_an_unknown_base_is_an_error_not_an_empty_diff(tmp_path):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    with pytest.raises(subprocess.CalledProcessError):
+        mutate_diff.changed_lines("no-such-ref", tmp_path)
+
+
+# --- mutmut, in this process -------------------------------------------------
+
+class _Cli:
+    def __init__(self, outcome: object) -> None:
+        self.outcome = outcome
+        self.calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def main(self, args: list[str], **kwargs: Any) -> object:
+        self.calls.append((args, kwargs))
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+@pytest.mark.parametrize(("outcome", "code"), [
+    (None, 0), (3, 3), (SystemExit(None), 0), (SystemExit(0), 0), (SystemExit(4), 4),
+    (SystemExit("a message"), 1), (AssertionError("nothing matches"), 1)])
+def test_mutmut_runs_in_this_process_and_gives_its_exit_code(monkeypatch, capsys, outcome, code):
+    cli = _Cli(outcome)
+    monkeypatch.setitem(sys.modules, "mutmut.__main__", SimpleNamespace(cli=cli))
+    assert mutate_diff.mutmut("run", "arpent.m.x_f__mutmut_*") == code
+    # Not standalone: click would leave the process on its own.
+    assert cli.calls == [(["run", "arpent.m.x_f__mutmut_*"], {"prog_name": "mutmut", "standalone_mode": False})]
+    if isinstance(outcome, AssertionError):
+        assert capsys.readouterr().err == "mutmut: nothing matches\n"
+
+
+def test_show_captures_what_mutmut_prints(monkeypatch):
+    calls = []
+
+    def mutmut(*argv: str) -> int:
+        calls.append(argv)
+        print("\n# arpent.m.x_f__mutmut_1: survived\n--- arpent/m.py\n")
+        return 0
+
+    monkeypatch.setattr(mutate_diff, "mutmut", mutmut)
+    assert mutate_diff._show("arpent.m.x_f__mutmut_1") == "# arpent.m.x_f__mutmut_1: survived\n--- arpent/m.py"
+    assert calls == [("show", "arpent.m.x_f__mutmut_1")]
+
+
+def test_the_run_settings_lie_over_the_nightly_ones(monkeypatch):
+    import mutmut.configuration as mutmut_config
+
+    nightly = {"source_paths": ["elsewhere/"], "only_mutate": ["arpent/tools/borrowing.py"], "debug": True}
+    monkeypatch.setattr(mutmut_config, "_config_reader", lambda: lambda key, default: nightly.get(key, default))
+    resets: list[bool] = []
+    monkeypatch.setattr(mutmut_config, "reset_config", lambda: resets.append(True))
+
+    mutate_diff.configure_mutmut(["arpent/a.py", "arpent/b.py"])
+
+    read = mutmut_config._config_reader()
+    assert {key: read(key, None) for key in (
+        "source_paths", "only_mutate", "mutants_dir", "also_copy",
+        "pytest_add_cli_args_test_selection", "pytest_add_cli_args", "process_isolation")} == {
+        "source_paths": ["arpent/"],
+        "only_mutate": ["arpent/a.py", "arpent/b.py"],
+        "mutants_dir": "mutants-diff",
+        "also_copy": mutate_diff.ALSO_COPY,
+        "pytest_add_cli_args_test_selection": mutate_diff.TESTS,
+        "pytest_add_cli_args": ["--benchmark-disable"],
+        "process_isolation": "fork",
+    }
+    assert read("debug", False) is True          # the nightly's
+    assert read("max_stack_depth", 7) == 7       # mutmut's default
+    assert resets == [True]                      # its cached config is dropped
+
+
+def test_the_report_goes_to_the_console_and_to_the_run_summary(tmp_path, monkeypatch, capsys):
+    summary_file = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
+    mutate_diff._report("one")
+    mutate_diff._report("deux é")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY")
+    mutate_diff._report("three")
+    assert capsys.readouterr().out == "one\ndeux é\nthree\n"
+    assert summary_file.read_text(encoding="utf-8") == "one\ndeux é\n"
+
+
+# --- the command ---------------------------------------------------------------
+
+MODULE = textwrap.dedent("""\
+    def f(a):
+        return a + 1
+
+
+    @decorator
+    def g():
+        return 2
+
+    X = 3
+
+
+    def h():
+        return 4
+    """)
+F_KEY = "arpent.m.x_f__mutmut_*"
+TITLE = "### Mutation du diff (Python)\n\n"
+
+
+@pytest.fixture
+def command(tmp_path, monkeypatch):
+    """main() on a project in tmp_path, with git and mutmut replaced."""
+    monkeypatch.chdir(tmp_path)                    # main() moves to ROOT: back afterwards
+    (tmp_path / "arpent").mkdir()
+    (tmp_path / "arpent" / "m.py").write_text(MODULE)
+    run = SimpleNamespace(changed={"arpent/m.py": {2}}, mutants=[], code=0,
+                          git=[], diffs=[], configured=[], mutmut=[], loaded=[],
+                          summary=tmp_path / "summary.md")
+
+    def git(args: list[str], cwd: Path) -> str:
+        run.git.append((args, cwd))
+        return "feedc0ffee0123456789\n"
+
+    def changed_lines(base: str, cwd: Path, paths: Iterable[str] = ()) -> dict[str, set[int]]:
+        run.diffs.append((base, cwd, list(paths)))
+        return run.changed
+
+    def mutmut(*argv: str) -> int:
+        run.mutmut.append(argv)
+        return run.code
+
+    def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
+        run.loaded.append((path, functions))
+        return run.mutants
+
+    monkeypatch.setattr(mutate_diff, "ROOT", tmp_path)
+    monkeypatch.setattr(mutate_diff, "_git", git)
+    monkeypatch.setattr(mutate_diff, "changed_lines", changed_lines)
+    monkeypatch.setattr(mutate_diff, "configure_mutmut", run.configured.append)
+    monkeypatch.setattr(mutate_diff, "mutmut", mutmut)
+    monkeypatch.setattr(mutate_diff, "load_mutants", load_mutants)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(run.summary))
+    return run
+
+
+def test_the_command_fails_on_a_survivor_of_a_changed_line(command, tmp_path, capsys):
+    (tmp_path / "arpent" / "n.py").write_text(MODULE)
+    command.changed = {"arpent/m.py": {1, 2, 7, 9, 13}, "arpent/n.py": {7},
+                       "arpent/tests/test_m.py": {1}, "README.md": {1}}
+    on_changed = Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({2}), "diff one")
+    command.mutants = [on_changed, Mutant("arpent.m.x_f__mutmut_2", "survived", frozenset({3}), "diff two"),
+                       Mutant("arpent.m.x_f__mutmut_3", "killed", frozenset())]
+    (tmp_path / "mutants-diff" / "old").mkdir(parents=True)
+
+    assert mutate_diff.main(["--base", "abc123", "--max-children", "3"]) == 1
+
+    assert command.git == []
+    assert command.diffs == [("abc123", tmp_path, ["arpent/"])]
+    assert command.configured == [["arpent/m.py"]]
+    assert not (tmp_path / "mutants-diff").exists()
+    assert command.mutmut == [("run", "--max-children", "3", F_KEY, "arpent.m.x_h__mutmut_*")]
+    assert command.loaded == [("arpent/m.py", [Function("x_f", 1, 2, mutable=True),
+                                               Function("x_h", 12, 13, mutable=True)])]
+    out = capsys.readouterr().out
+    assert out.startswith("arpent/m.py: x_f, x_h\narpent/n.py: no function to mutate\n"
+                          "Changed, but mutmut does not mutate:\n"
+                          "  arpent/m.py: x_g (decorated, or in a nested class)\n"
+                          "  arpent/m.py: lines 9 (outside any function)\n"
+                          "  arpent/n.py: x_g (decorated, or in a nested class)\n\ndiff one\n")
+    assert "diff two" not in out
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([on_changed], total=3, base="abc123") + "\n")
+
+
+def test_the_command_passes_when_nothing_survives_on_a_changed_line(command):
+    command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({1}), "diff"),
+                       Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset())]
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.mutmut == [("run", F_KEY)]
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([], total=2, base="abc123") + "\n")
+
+
+def test_the_command_diffs_against_the_merge_base_by_default(command, tmp_path):
+    command.changed = {"README.md": {1}, "arpent/tests/test_m.py": {1}}
+    assert mutate_diff.main([]) == 0
+    assert command.git == [(["merge-base", "HEAD", "origin/main"], tmp_path)]
+    assert command.diffs[0][0] == "feedc0ffee0123456789"
+    assert command.mutmut == []
+    assert command.summary.read_text(encoding="utf-8") == (
+        f"{TITLE}Aucun module Python de `arpent/` modifié depuis `feedc0ffee01` : rien à muter.\n")
+
+
+def test_the_command_has_nothing_to_do_without_a_function_mutmut_mutates(command, capsys):
+    command.changed = {"arpent/m.py": {7}}
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.configured == command.mutmut == []
+    assert capsys.readouterr().out.startswith("arpent/m.py: no function to mutate\n")
+    assert command.summary.read_text(encoding="utf-8") == (
+        f"{TITLE}Aucune fonction que mutmut sait muter parmi les lignes modifiées : rien à muter.\n")
+
+
+def test_the_command_has_nothing_to_test_without_mutants(command):
+    command.code = 1        # e.g. "nothing matches" for a function with nothing to mutate
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.summary.read_text(encoding="utf-8") == (
+        f"{TITLE}mutmut ne produit aucun mutant dans les fonctions modifiées : rien à tester.\n")
+
+
+@pytest.mark.parametrize(("code", "mutants"), [
+    (0, None),                                                          # no files from mutmut
+    (1, [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]),    # mutmut failed midway
+])
+def test_the_command_reports_a_mutmut_failure(command, code, mutants):
+    command.code, command.mutants = code, mutants
+    assert mutate_diff.main(["--base", "abc123"]) == 2
+    assert command.summary.read_text(encoding="utf-8") == (
+        f"{TITLE}mutmut a échoué (code {code}) : voir le journal du job.\n")
+
+
+def test_the_command_reports_a_git_failure(command, monkeypatch, capsys):
+    def changed_lines(base: str, cwd: Path, paths: Iterable[str] = ()) -> dict[str, set[int]]:
+        raise subprocess.CalledProcessError(128, ["git", "diff", base], stderr="fatal: bad revision\n")
+
+    monkeypatch.setattr(mutate_diff, "changed_lines", changed_lines)
+    assert mutate_diff.main(["--base", "nope"]) == 2
+    assert capsys.readouterr().err == "git failed: git diff nope\nfatal: bad revision\n\n"
+
+
+def test_the_command_needs_linux(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert mutate_diff.main(["--base", "abc123"]) == 2
+    assert capsys.readouterr().err == (
+        "mutmut forks one process per mutant: run this on Linux, e.g. in Coder\n")
+
+
+def test_the_command_explains_itself(capsys):
+    with pytest.raises(SystemExit) as leaving:
+        mutate_diff.main(["--help"])
+    assert leaving.value.code == 0
+    usage = " ".join(capsys.readouterr().out.split())   # argparse wraps to the terminal
+    assert "] Mutation testing of the lines a branch changed (mutmut 3, Linux only). options:" in usage
+    assert "--base BASE commit to diff against (default: merge base with origin/main)" in usage
+    assert "--max-children MAX_CHILDREN mutmut workers (default: one per CPU)" in usage
+
+
+def test_the_command_wants_a_number_of_workers(capsys):
+    with pytest.raises(SystemExit) as leaving:
+        mutate_diff.main(["--max-children", "many"])
+    assert leaving.value.code == 2
+    assert "invalid int value: 'many'" in capsys.readouterr().err
+
+
+def test_the_command_needs_mutmut(monkeypatch, capsys):
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *rest: None if name == "mutmut" else find_spec(name, *rest))
+    assert mutate_diff.main(["--base", "abc123"]) == 2
+    assert capsys.readouterr().err == "mutmut is missing: pip install -r requirements-dev.lock\n"

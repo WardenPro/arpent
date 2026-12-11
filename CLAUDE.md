@@ -58,8 +58,15 @@ avoir montré le résultat au propriétaire et obtenu son accord :
 1. **Branche** : travailler sur une branche `claude/<sujet>` (jamais sur `main`),
    en commits petits et lisibles ; un lot du [plan web](docs/PLAN-WEB.md) = une PR.
    Rien n'est poussé avant l'accord de l'étape 3.
-2. **Vérifier** : ruff, mypy, bandit, pytest + couverture, et côté front
-   format/lint/typecheck/coverage/build + Playwright, tous verts en local.
+2. **Vérifier** : `python scripts/verify.py`, la commande que lance la CI (mêmes
+   contrôles, mêmes options), dans Coder :
+   `projet run ".venv/bin/python scripts/verify.py --skip security --skip lint-workflows"`
+   (plus `--skip integration` sans Postgres). L'espace n'a pas Docker : les deux
+   étapes qui en ont besoin passent sur le PC si Docker Desktop tourne, sinon le
+   dire. Tout doit être vert ; chaque étape `NOT RUN` du résumé est signalée.
+   Puis la mutation des lignes changées, dans Coder (`python scripts/mutate_diff.py`
+   et `npm run mutate:diff` dans `frontend/`) : chaque survivant est tué par un
+   test ou justifié comme équivalent dans la PR.
 3. **Montrer, puis demander** : le message de fin de tâche montre le changement
    (l'URL où le voir quand le site change, voir « Fin de tâche » ; sinon ce que
    fait le diff) et pose une seule question : ouvrir la PR ? Dans l'app de
@@ -83,5 +90,93 @@ avoir montré le résultat au propriétaire et obtenu son accord :
 
 Contrôles requis sur `main` (noms des jobs de `.github/workflows/ci.yml`) : lint
 Python, tests Python 3.11/3.12/3.13, front, intégration Postgres, E2E, wheel +
-smoke, audits de sécurité, lint des workflows. Renommer un job impose de mettre
-à jour la protection de branche dans la même PR.
+smoke, audits de sécurité, lint des workflows. Chacun de ces jobs prépare sa
+machine puis lance `python scripts/verify.py <son id>` ; `STEPS` dans
+`scripts/verify.py` en tient la liste, et `tests/test_verify.py` la garde alignée
+sur `ci.yml`. Renommer un job impose de mettre à jour la protection de branche et
+`STEPS` dans la même PR.
+
+## Fin de tâche : une URL pour voir le changement
+
+Quand une tâche change ce que le site montre ou ce qu'il fait (un écran, un
+composant, un style, une réponse de l'API ou de l'assistant, une alerte…), le
+dernier message à l'utilisateur donne une URL cliquable où le voir, servie par
+le code de la tâche.
+
+- **Elle mène à l'écran concerné** (`/annonces/<id>`, la carte sur la bonne
+  commune…), pas à l'accueil. Une ligne dit quoi faire pour voir le changement
+  (cliquer sur…, demander à l'assistant…), avec le compte de démo
+  `demo@arpent.test` / `demo password 2026`.
+- **Elle sert la démo** (`e2e/server.py` : monde jetable, sans clé ni réseau),
+  compilée depuis le dossier ou le worktree de la tâche, jamais un serveur
+  qu'une autre session a laissé tourner. Le site réel (`serve.sh site`, qui lit
+  `.env`) seulement si l'utilisateur le demande.
+- **Elle est vérifiée avant d'être donnée** : elle répond depuis le PC et, si un
+  navigateur est à portée (panneau navigateur, Playwright), la page montre bien
+  le changement. Une URL non vérifiée ne se donne pas.
+- **Pas d'URL** quand rien ne se voit dans le site (docs, CI, tests seuls,
+  refactor sans effet, outil MCP que le site n'appelle pas). Quand elle est
+  impossible (Claude Code sur le web, Coder en panne) : le dire en une ligne, et
+  donner la commande du [README](README.md#démarrer) pour lancer la démo.
+
+Le port : de 8020 à 8039. 8010 est celui des tests E2E dans Coder, et 8000,
+8003 et 8010 sont souvent déjà transférés sur le PC. `serve.sh` refuse un port
+déjà pris : prendre le suivant.
+
+**Depuis le PC**, dans le dossier de la tâche (`8020` : le port choisi) :
+
+1. Si la copie Coder n'a pas encore ses dépendances :
+
+   ```powershell
+   projet run "python3 -m venv .venv && .venv/bin/pip install -q -e .[dev] && cd frontend && npm ci"
+   ```
+
+2. Compiler le site et (re)lancer la démo, qui survit à la commande :
+
+   ```powershell
+   projet run "cd frontend && npm run build && cd .. && bash .devcontainer/serve.sh stop && ARPENT_DEMO_PORT=8020 bash .devcontainer/serve.sh demo"
+   ```
+
+3. Remplacer le tunnel de ce port : celui d'avant ne répond plus si l'espace a
+   redémarré. Arrêter l'ancien, puis ouvrir le nouveau, détaché pour qu'il
+   survive à la session :
+
+   ```powershell
+   Get-CimInstance Win32_Process -Filter "Name='coder.exe'" | Where-Object { $_.CommandLine -like '*port-forward arpent --tcp 8020:8020*' } | ForEach-Object { Stop-Process -Id $_.ProcessId }
+   ```
+
+   ```powershell
+   Start-Process coder -ArgumentList 'port-forward','arpent','--tcp','8020:8020' -WindowStyle Hidden
+   ```
+
+4. Vérifier, puis donner `http://127.0.0.1:8020/<écran>` :
+
+   ```powershell
+   curl.exe -fsS -m 10 http://127.0.0.1:8020/healthz
+   ```
+
+**Depuis un espace Coder** (`CODER_WORKSPACE_NAME` défini) : les étapes 1 et 2
+dans le dossier de la tâche, sans `projet run`, puis `curl` sur le port dans
+l'espace. Donner l'URL avec la commande du tunnel à lancer sur le PC, où
+`<espace>` est la valeur de `CODER_WORKSPACE_NAME` :
+`coder port-forward <espace> --tcp 8020:8020`.
+
+La démo et le tunnel restent en marche jusqu'à la réponse de l'utilisateur. Un
+redémarrage de l'espace arrête la démo : refaire les étapes 2 à 4. Si la
+réponse demande des corrections, refaire les étapes 2 à 4 après elles et
+redonner l'URL.
+
+**Nettoyer, dès le oui à la PR** (étape 3 du flux de travail) : la démo et le
+tunnel ne servent plus.
+
+- Depuis le PC, arrêter la démo dans la copie de la tâche, puis le tunnel
+  (la commande d'arrêt de l'étape 3) :
+
+  ```powershell
+  projet run "bash .devcontainer/serve.sh stop"
+  ```
+
+- Depuis un espace Coder : `bash .devcontainer/serve.sh stop` dans le dossier
+  de la tâche, et dire à l'utilisateur qu'il peut fermer son tunnel.
+
+Le dire en une ligne dans le message qui annonce la PR.

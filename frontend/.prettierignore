@@ -4,3 +4,5 @@ package-lock.json
 test-results
 playwright-report
 e2e/.auth
+reports
+.stryker-tmp

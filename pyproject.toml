@@ -94,6 +94,10 @@ dev = [
     "pytest-benchmark>=4.0",
     # The `integration` CI job runs the app-db tests against a real Postgres.
     "psycopg[binary]>=3.1",
+    # Mutation testing: the changed lines of a PR (scripts/mutate_diff.py, CI
+    # job `mutation-diff`) and the loan maths every night. The script wraps
+    # mutmut's config reader and reads its source spans, both from 3.10.
+    "mutmut>=3.10,<4",
 ]
 postgres = ["psycopg[binary]>=3.1"]
 

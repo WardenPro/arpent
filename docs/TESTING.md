@@ -7,24 +7,64 @@ marqué ✅ que s'il tourne vraiment en CI ; les autres indiquent leur lot.
 
 ## Lancer en local
 
+Une seule commande rejoue les contrôles requis de la CI, avec les mêmes commandes
+et les mêmes options : `python scripts/verify.py`. Chaque job requis de
+`.github/workflows/ci.yml` prépare sa machine (Python, Node, dépendances, service
+Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <son id>`.
+À lancer avec l'interpréteur du projet, dans Coder (`projet run "…"`) :
+
 ```bash
-# Python : lint, types, sécurité, tests + couverture
-.venv/bin/python -m ruff check .
-.venv/bin/mypy arpent/api
-.venv/bin/bandit -q -c pyproject.toml -r arpent/api
-.venv/bin/python -m pytest -q --cov
+.venv/bin/python scripts/verify.py                   # toutes les étapes, dans l'ordre ; arrêt au premier échec
+.venv/bin/python scripts/verify.py lint-py test-py   # seulement celles-là (toujours dans l'ordre ci-dessous)
+.venv/bin/python scripts/verify.py --skip security --skip lint-workflows
+.venv/bin/python scripts/verify.py --list            # les étapes et ce que chacune demande
 # Les propriétés hypothesis seules, au budget de la nuit (20 fois celui de la PR)
 .venv/bin/python -m pytest tests -m hypothesis --ignore=tests/test_api_fuzz.py --hypothesis-profile=nightly
+```
 
-# Front
+| Étape | Job requis (contrôle sur `main`) | Ce qu'elle lance | Ce qu'elle demande |
+|---|---|---|---|
+| `lint-py` | Lint & static analysis (Python) | ruff ; mypy strict et bandit sur les paquets web | les dépendances de `requirements-dev.lock` |
+| `test-py` | Tests (Python 3.11 / 3.12 / 3.13) | pytest + couverture, planchers 60 % global et 90 % sur les paquets web, couverture dans le résumé du run | idem ; en local, la seule version de Python de l'interpréteur |
+| `test-front` | Front (lint, types, tests, build) | `gen:api` puis `git diff --exit-code` sur `src/api/schema.d.ts`, Prettier, ESLint, tsc, Vitest + couverture, build | Node 22, `npm ci` dans `frontend/`, git |
+| `build` | Wheel + smoke | le wheel embarque les deux interfaces ; installé dans un venv neuf, `arpent-api` démarre sur un port libre, avec un dossier personnel neuf, et répond aux sondes HTTP | le front construit par `test-front`, le réseau (pip) |
+| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable |
+| `e2e` | E2E (Playwright, axe, visuel) | Playwright contre `e2e/server.py`, lancé par ce même interpréteur sur un port libre (`E2E_PORT`, pour ne jamais réutiliser le serveur de démo d'une autre copie), `--update-snapshots=none`, 2 navigateurs à la fois comme sur un runner GitHub (laissé libre, Playwright en ouvre 28 dans l'espace Coder et la base du serveur de démo sature) | le front construit, `npm ci`, Chromium (`npx playwright install --with-deps chromium` ou `PW_CHROMIUM_PATH`) |
+| `security` | Security audits | pip-audit sur les deux verrous, `npm audit --audit-level=high`, gitleaks sur l'historique | Docker, le réseau, un clone complet (pas un worktree git : gitleaks ne verrait pas l'historique) |
+| `lint-workflows` | Lint workflows | actionlint, hadolint | Docker |
+
+- **Un outil absent fait échouer l'étape**, avec la raison (Docker, la variable
+  `ARPENT_TEST_POSTGRES_URL`, Chromium, `node_modules`, le front pas construit…) :
+  aucune étape n'est sautée en silence.
+- **`--skip <étape>`** (répétable) l'écarte explicitement : le résumé l'affiche
+  `NOT RUN` et la dernière ligne dit `passed, but NOT RUN: …` au lieu de
+  `all passed`. L'espace Coder n'a pas Docker : `security` et `lint-workflows`
+  s'y passent avec `--skip` et se lancent sur le PC quand Docker Desktop tourne.
+- **Les installations restent dans le YAML de la CI** : `pip install -r
+  requirements-dev.lock && pip install -e . --no-deps`, `npm ci` dans `frontend/`,
+  `npx playwright install --with-deps chromium`.
+- `test-front` compare le client régénéré à la copie indexée par git : un
+  `schema.d.ts` modifié mais pas encore committé le fait échouer en local.
+- La CI exporte `CI=true`, que Playwright et Vitest lisent (`test.only` refusé,
+  une reprise par test en échec, serveur de démo jamais réutilisé) : `CI=1` devant
+  la commande reproduit ce comportement.
+- Postgres jetable pour `integration`, avec l'image de la CI :
+
+  ```bash
+  docker run --rm -d --name arpent-pg -p 5432:5432 -e POSTGRES_USER=arpent -e POSTGRES_PASSWORD=arpent -e POSTGRES_DB=arpent_test postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test .venv/bin/python scripts/verify.py integration
+  ```
+
+Les étapes sont tenues alignées sur la CI par `tests/test_verify.py` : chaque étape
+est lancée par le job requis du même id, sous le nom de contrôle attendu, et aucun
+job n'appelle `verify.py` pour une étape qui n'existe pas. Le même fichier vérifie,
+sans les lancer, que les commandes de chaque étape visent un outil installé, un
+script de `package.json` et des fichiers qui existent.
+
+Autres commandes du front, hors CI :
+
+```bash
 cd frontend
-npm ci
-npm run format:check && npm run lint && npm run typecheck
-npm run coverage
-npm run build          # écrit dans arpent/api/static, servi par arpent-api
-
-# E2E : Playwright contre arpent-api sur le monde de démo (e2e/server.py), hors ligne
-npx playwright install chromium     # ou PW_CHROMIUM_PATH=/chemin/vers/chromium
 npm run e2e                          # build + scénarios + axe + captures visuelles
 npm run gen:api                      # régénère le client TS depuis l'OpenAPI figée
 npm run screenshots                  # refait les images du README (docs/images/)
@@ -49,6 +89,44 @@ Pratique aussi pour regarder le site sans données :
 En développement, `cd frontend && npm run dev` sert la SPA avec rechargement à
 chaud et relaie `/api`, `/legacy` et `/static` vers `arpent-api`.
 
+### Mutation des lignes modifiées
+
+Avant de dire qu'un changement est fini, ses lignes sont mutées : chaque mutant
+qui survit sur une ligne modifiée est tué par un nouveau test, ou justifié
+comme équivalent (même comportement pour toute entrée) dans la PR. mutmut ne
+tourne que sous Linux : sur le PC, passer par Coder, depuis le dossier du
+travail (le travail non committé est envoyé aussi).
+
+```bash
+projet run ".venv/bin/python scripts/mutate_diff.py"      # Python (arpent/)
+projet run "cd frontend && npm run mutate:diff"           # front (frontend/src)
+```
+
+La base est par défaut `git merge-base HEAD origin/main` (`git fetch origin`
+d'abord) ; `--base <ref>` (Python) ou `npm run mutate:diff -- <ref>` (front)
+en donne une autre. Le diff couvre le travail committé, non committé et les
+fichiers non suivis.
+
+- Python : `scripts/mutate_diff.py` mute avec mutmut les seules fonctions de
+  `arpent/` qui contiennent une ligne modifiée (hors tests, `migrations/` et
+  `__main__.py`), puis ne garde que les survivants dont la ligne mutée est
+  dans le diff, affichés avec `mutmut show`. Sa configuration se pose sur
+  `[tool.mutmut]` (celle de la nuit) sans la changer, et il travaille dans
+  `mutants-diff/`, vidé à chaque lancement. Il commence par passer la suite une
+  fois (hors fuzz schemathesis et benchmarks) pour savoir quels tests couvrent
+  quelles fonctions : compter un quart d'heure dans Coder pour une fonction
+  modifiée (la suite elle-même en prend l'essentiel). mutmut ne mute ni le code
+  hors fonction ni les fonctions décorées (hors `@staticmethod` et
+  `@classmethod`) : ces lignes sont listées, sans échec.
+- Front : `npm run mutate:diff` passe à StrykerJS (`stryker.config.mjs`, runner
+  Vitest) les plages modifiées de `src/**/*.{ts,tsx}` hors tests, aides de test,
+  `.d.ts` et `main.tsx` (`scripts/changed-ranges.mjs`) ; tout mutant non
+  détecté (survivant ou sans couverture) fait échouer la commande.
+
+Les deux sortent en 0 quand rien n'est à muter, en le disant, en 1 s'il reste
+un survivant, et en 2 quand git ou l'outil de mutation échoue (une base
+inconnue, par exemple, n'est jamais prise pour un diff vide).
+
 ## Grille
 
 ### Pré-production — à chaque PR (`.github/workflows/ci.yml`)
@@ -61,11 +139,12 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `arpent-api`.
 | Static analysis | ruff, mypy strict sur `arpent/api`, bandit, tsc strict, ESLint, CodeQL (`codeql.yml`) | ✅ |
 | Coverage | pytest-cov + Vitest v8, résumé dans l'onglet *Summary* du run ; seuils : 60 % global Python, **90 %** sur `arpent/api` et `arpent/tools`, 80 % front | ✅ |
 | Lint tests | ruff, ESLint, Prettier, actionlint, hadolint (`deploy/Dockerfile`, `.devcontainer/Dockerfile`) | ✅ |
-| Smoke tests | le wheel installé démarre ; `/healthz`, SPA, `/legacy`, OpenAPI, 404 JSON ; job `docker` (non requis) : image construite, pile compose (api, mcp, worker, Caddy) sur le monde de démo, `deploy/smoke.sh` : sondes, HSTS et Permissions-Policy, accès fermé (401, `/metrics` en 404), connexion admin, recherche, `list_tools` du MCP avec le jeton et 401 sans, adresse du visiteur (et non celle de Caddy) dans le journal d'audit, un message de chat (fournisseur factice), métriques ; job `devcontainer` (non requis) : `.devcontainer/` construit par la CLI officielle, script de création exécuté, puis pytest, Vitest et un test Playwright dans le conteneur, et `arpent-serve demo` lancé depuis le dossier personnel, qui répond sur `/healthz` après la fin de la commande | ✅ |
+| Smoke tests | le wheel installé démarre ; `/healthz`, SPA, `/legacy`, OpenAPI, 404 JSON ; job `docker` (non requis) : image construite, pile compose (api, mcp, worker, Caddy) sur le monde de démo, `deploy/smoke.sh` : sondes, HSTS et Permissions-Policy, accès fermé (401, `/metrics` en 404), connexion admin, recherche, `list_tools` du MCP avec le jeton et 401 sans, adresse du visiteur (et non celle de Caddy) dans le journal d'audit, un message de chat (fournisseur factice), métriques ; job `devcontainer` (non requis) : `.devcontainer/` construit par la CLI officielle, script de création exécuté, puis pytest, Vitest et un test Playwright dans le conteneur, et `arpent-serve demo` lancé depuis le dossier personnel, qui répond sur `/healthz` après la fin de la commande, puis de nouveau sur le port 8020 (`ARPENT_DEMO_PORT`, celui des agents qui montrent leur travail) | ✅ |
 | Penetration (audits) | pip-audit sur `requirements-dev.lock` et `deploy/requirements.lock` (l'image), `npm audit --audit-level=high` sur tout `frontend/package-lock.json`, outils de dev compris (vite, vitest, Playwright, ESLint, openapi-typescript tournent sur la CI et les postes), gitleaks sur l'historique | ✅ |
 | Fuzz tests | schemathesis génère des requêtes pour chaque route de l'OpenAPI (`tests/test_api_fuzz.py`, 25 exemples par route en PR, `ARPENT_FUZZ_EXAMPLES` en nightly) ; hypothesis sur le parseur de mots-clés ; octets arbitraires derrière un en-tête `%PDF-` envoyés à l'extraction (toujours une réponse, jamais un plantage) ; pages et payloads quelconques (texte, HTML, JSON récursif, JSON trop profond ou aux nombres trop longs pour Python) donnés aux parseurs SeLoger et leboncoin : jamais d'exception, toujours un résultat du type annoncé (`tests/test_seloger_parser.py`, `tests/test_leboncoin_parser.py`) ; texte quelconque donné à la garde anti-SSRF : rendu tel quel ou `ValueError`, rien d'autre (`tests/test_url_safety.py`) | ✅ |
 | Property based | hypothesis : motifs de mots-clés sans métacaractère, toute coordonnée valide acceptée (`tests/test_cache_search.py`) ; `borrowing_capacity` jamais négatif, croissant avec le revenu et l'apport, décroissant avec le taux (`tests/test_borrowing.py`) ; parseurs SeLoger et leboncoin (`tests/test_seloger_parser.py`, `tests/test_leboncoin_parser.py`, pages synthétiques dans `tests/seloger_fixtures.py`) : un prix lu est toujours fini et ≥ 0, un nombre écrit à la française se relit à l'identique, les URL SeLoger construites restent en https sur www.seloger.com avec un chemin en slugs et des filtres qui se relisent, une liste d'annonces placée n'importe où dans le JSON est retrouvée, chaque carte de la page de résultats donne une annonce, dans l'ordre ; `public_http_url` refuse toute IP privée, de bouclage, link-local, multicast ou réservée (v4, v6, IPv4 dans l'IPv6, écritures anciennes `127.1`, `0x7f.0.0.1`, `0177.0.0.1`), tout schéma autre que http(s) et toute URL avec identifiants, et laisse passer les noms et adresses publics (`tests/test_url_safety.py`). Les bugs trouvés et pas encore corrigés sont épinglés en `xfail(strict=True)` avec fichier et ligne. Budget : celui de la PR par défaut (en CI, Hypothesis charge son profil `ci`, dérandomisé), 20 fois plus la nuit (profil `nightly`, `tests/hypothesis_profiles.py` ; un budget propre à un test passe par `examples(n)` pour grandir avec le profil) | ✅ |
 | Benchmark | pytest-benchmark sur 20 000 annonces (`tests/test_benchmarks.py`, dont la requête bbox de la carte), job `benchmark` avec tableau dans le résumé du run | ✅ |
+| Mutation tests (diff) | job `mutation-diff` (*Mutation (diff)*, non requis), base = commit de base de la PR : mutmut sur les fonctions de `arpent/` qui contiennent une ligne modifiée (`scripts/mutate_diff.py`), StrykerJS sur les plages modifiées de `frontend/src` (`npm run mutate:diff`) ; tout mutant non détecté sur une ligne modifiée fait échouer le job et figure dans le résumé du run ; chaque moitié est sautée, en le disant dans le résumé, quand aucun fichier de son langage n'a changé (voir « Mutation des lignes modifiées ») | ✅ |
 | Contract tests | instantanés de `list_tools` du MCP et de l'OpenAPI (`tests/contracts/`, `tests/test_contracts.py`), et des agents fournis (rôle, outils : `agents.json`) ; client TS `frontend/src/api/schema.d.ts` régénéré depuis l'OpenAPI figée, tout diff casse la CI ; adaptateurs LLM (compatible OpenAI, Anthropic) contre des flux SSE enregistrés via `httpx.MockTransport` (`tests/test_assistant_providers.py`) | ✅ |
 | Acceptance tests | Playwright (`frontend/e2e/explorer.spec.ts`) : recherche « appartements vus mer à la Ciotat » → puces → résultats, Vente/Location, tri par décote, tiroir de filtres, liste ↔ carte, fiche + favori + vues récentes ; desktop et mobile ; `chat.spec.ts` : la capture La Ciotat jouée par le modèle scripté de `e2e/server.py`, qui appelle les vrais outils MCP (transport mémoire) sur le monde de démo → carte « Annonces à La Ciotat », rechargement, vue scindée, axe ; `map.spec.ts` : « appartement 3 pièces à Nancy » → carte centrée → bulle → panneau → explorateur pré-filtré, bascules Marché/Fond, axe, fonds de carte coupés, mailles réellement rendues ; `agents.spec.ts` : agents fournis, création d'un agent, conversation avec lui (outil hors liste refusé par le serveur), suppression, axe ; `documents.spec.ts` : envoi d'un PDF (texte extrait par l'API), « Analyser » → conversation avec le document joint, suppression, faux PDF refusé, axe ; `notifications.spec.ts` : alertes produites par le vrai worker sur le monde de démo (nouvelle annonce, baisse de prix), badge, marquer comme lu, interrupteurs d'une recherche, axe ; `accounts.spec.ts` : invitation, changement de mot de passe qui ferme l'autre session, lien de réinitialisation créé depuis l'administration, axe ; `home.spec.ts` : accueil (question posée à l'assistant, nouveautés des alertes), Tarifs, administration (comptes, invitation créée puis révoquée, état du service), axe | ✅ |
 | Regression tests | captures visuelles Playwright (`visual.spec.ts`) de l'explorateur et de la fiche, sombre et clair, desktop et mobile. Les références, dans `frontend/e2e/__snapshots__/`, ont été rendues sur le runner GitHub (le poste local rend les polices autrement) ; la CI tourne en `--update-snapshots=none` : une référence manquante ou un écart au-delà de 1 % des pixels fait échouer le run. Après un changement visuel voulu, le rapport Playwright (artefact `playwright-report`) montre l'attendu, l'obtenu et l'écart ; un run de branche en `--update-snapshots=changed` donne les fichiers à committer | ✅ |
@@ -80,7 +159,7 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `arpent-api`.
 
 | Catégorie | Outil | État |
 |---|---|---|
-| Mutation tests | mutmut sur `tools/borrowing.py` (`[tool.mutmut]` du `pyproject.toml`) ; score affiché dans le résumé, échec sous 95 % ; 368 mutants tués sur 375, les 7 restants équivalents (même sortie pour toute entrée) ; survivants en artefact | ✅ |
+| Mutation tests | en PR, les lignes modifiées (job `mutation-diff`, Python et front, voir la grille par PR) ; la nuit, mutmut sur tout `tools/borrowing.py` (`[tool.mutmut]` du `pyproject.toml`) ; score affiché dans le résumé, échec sous 95 % ; 368 mutants tués sur 375, les 7 restants équivalents (même sortie pour toute entrée) ; survivants en artefact | ✅ |
 | Fuzz tests (long) | schemathesis à 500 exemples par route (`ARPENT_FUZZ_EXAMPLES`) ; toutes les propriétés hypothesis (`pytest tests -m hypothesis --hypothesis-profile=nightly`, schemathesis à part) à 20 fois leur budget de PR, avec une graine nouvelle chaque nuit et le blob qui rejoue un échec ; 20 min au plus | ✅ |
 | Benchmark (tendance) | pytest-benchmark comparé à la nuit précédente (cache) : échec si une médiane prend plus de 20 % | ✅ |
 | Performance / Load | k6 (`perf/load.js`) : recherche, carte, parseur, montée à 30 utilisateurs ; p95 < 800 ms, < 1 % d'erreurs | ✅ |
@@ -90,7 +169,7 @@ chaud et relaie `/api`, `/legacy` et `/static` vers `arpent-api`.
 | Restauration | sauvegarde de la pile → restauration dans un volume vide (`python -m arpent.backup restore`) → la pile redémarre dessus et `smoke.sh` passe (job `chaos`) | ✅ |
 | Chaos testing | `deploy/chaos.sh` sur la pile compose : MCP arrêté → sondes vertes, l'admin le voit en panne, le chat répond quand même ; MCP relancé → retour à la normale. API tuée (`docker compose kill -s SIGKILL`) au milieu d'un flot d'écritures (favoris), puis relancée → sondes vertes, connexion, **chaque écriture acquittée (2xx) avant le kill est toujours là**. Worker tué (SIGKILL de son conteneur) en pleine réponse d'un agent (fournisseur `stalled` : le même hôte muet, attendu jusqu'à 120 s), puis relancé → une question posée pendant la panne reçoit sa réponse, puis la question coupée par le kill est arrêtée par son propriétaire. Après chaque kill, `app.db` et `listings.db` passent `PRAGMA integrity_check`, ouverts en lecture seule dans le conteneur. DuckDB absent → 503 propre (`SMOKE_NO_DATA=1`). LLM muet : un conteneur `arpent-silent` accepte la connexion sans répondre ; le tour finit au délai du fournisseur `silent` (3 s) par un événement `error`, sans token compté. Même scénario en pytest (`tests/test_chaos_slow_llm.py`) | ✅ |
 | Shadowing / teeing, évals LLM | conversations de référence contre un vrai modèle | ⏳ attend une clé de fournisseur en secret (décision du propriétaire) |
-| Stryker (front) | mutation des utilitaires front | ⏳ plus tard |
+| Stryker (front) | les lignes modifiées de chaque PR (job `mutation-diff`) ; une passe complète du front la nuit | ⏳ passe complète plus tard |
 
 ### Release et production (`release.yml`, `deploy.yml`)
 
