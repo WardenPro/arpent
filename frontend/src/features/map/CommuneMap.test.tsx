@@ -226,7 +226,7 @@ describe('CommuneMap', () => {
     fake.state.handlers['idle']?.()
     expect(view.getByTestId('commune-map').dataset.drawnCells).toBe('2')
     fake.state.handlers['moveend']?.()
-    expect(onMove).toHaveBeenCalledWith([6, 48, 7, 49], 11)
+    expect(onMove).toHaveBeenCalledWith([6, 48, 7, 49], 11, false)
 
     // Plan → 3D keeps the basemap; → satellite swaps it.
     view.rerender(<CommuneMap {...props} data={DATA} base="3d" />)
@@ -306,6 +306,33 @@ describe('CommuneMap', () => {
     fake.state.styleLoaded = false
     fire('error')
     expect(called('setStyle')).toHaveLength(0)
+  })
+
+  it('follows a drag all along, glide included, and a zoom only where it ends', () => {
+    reset()
+    const onMove = vi.fn()
+    render(
+      <CommuneMap base="plan" focus={null} selected={null} onMove={onMove} onSelect={vi.fn()} />,
+    )
+    fire('style.load')
+    expect(onMove).toHaveBeenLastCalledWith([6, 48, 7, 49], 11, false)
+    onMove.mockClear()
+    // A zoom (wheel, buttons) or a flight: nothing on the way.
+    fire('move')
+    expect(onMove).not.toHaveBeenCalled()
+    fire('dragstart')
+    fire('move')
+    fire('move')
+    expect(onMove.mock.calls).toEqual([
+      [[6, 48, 7, 49], 11, true],
+      [[6, 48, 7, 49], 11, true],
+    ])
+    fire('moveend')
+    expect(onMove).toHaveBeenLastCalledWith([6, 48, 7, 49], 11, false)
+    // The drag is over: the next zoom is quiet again until it ends.
+    onMove.mockClear()
+    fire('move')
+    expect(onMove).not.toHaveBeenCalled()
   })
 
   it('zoomed out past a region, outlines the départements, counts their ads, zooms into one', () => {
