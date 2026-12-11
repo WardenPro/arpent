@@ -57,8 +57,12 @@ ALSO_COPY = [".github/", ".devcontainer/", ".env.example", "deploy/", "docker/",
 # a function they reach would pay for them again (about a minute for the fuzz).
 # test_verify checks the CI's commands against the whole checkout, frontend/
 # included, which the copy does not hold: it tests no result of the package.
+# The .env.example check reads the package's text, where mutmut writes every
+# mutant of a file at once: `os.getenv("XXARPENT_CACHE_DBXX")` fails it for any
+# changed file that reads a variable, and it can tell no mutant from another.
 TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py",
-         "--ignore=tests/test_verify.py"]
+         "--ignore=tests/test_verify.py",
+         "--deselect=tests/test_config_files.py::test_env_example_lists_every_variable_the_code_reads"]
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests", "not checked"})
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name
