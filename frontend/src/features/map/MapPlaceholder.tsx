@@ -11,10 +11,12 @@ type Props = {
 }
 
 /**
- * The Carte page's map before it can draw: its code, its style and its first
- * tiles are still on the way. A picture of what it opens on (France, its
- * neighbours, the sea), in the basemap's colours and projection, so the map
- * lands on it without a jump; the prices then come on top as they do on the map.
+ * A map that opens on France (the Carte page's, the Annonces page's) before it
+ * can draw: its code, its style and its first tiles are still on the way. A
+ * picture of what it opens on (France, its neighbours, the sea), in the
+ * basemap's colours and projection, so the map lands on it without a jump; the
+ * prices then come on top as they do on the map. A search framed before the
+ * first draw (Annonces) lands on its own ads: the picture fades into them.
  * Its land reaches past France, for a screen wider or taller than the box.
  */
 export function MapPlaceholder({ offline = false, leaving = false }: Props) {

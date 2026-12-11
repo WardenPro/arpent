@@ -18,7 +18,6 @@ import { useListingCards } from '../../api/chats'
 import { ApiError, type Chip, type SearchFilters } from '../../api/client'
 import { useListingsPage } from '../../api/listings'
 import { POIS_ZOOM, useMapPois, useSearchPins, type Bbox, type MapKind } from '../../api/map'
-import { MapSkeleton } from '../../components/MapSkeleton'
 import { narrowScreen } from '../../lib/screen'
 import {
   chipsFromFilters,
@@ -28,7 +27,9 @@ import {
   removeChip,
   type Sort,
 } from '../../lib/searchParams'
+import { useOnline } from '../../lib/useOnline'
 import type { Base } from '../map/basemap'
+import { MapPlaceholder } from '../map/MapPlaceholder'
 import type { View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
 import { useAutoSource, useChoropleth, type ChoroplethSource } from './map/choropleth'
@@ -92,6 +93,7 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, 
 export function MapExplorer(p: MapExplorerProps) {
   const { filters, page, slots } = p
   const navigate = useNavigate()
+  const online = useOnline()
   const kind: MapKind = filters.kind === 'for_rent' ? 'for_rent' : 'for_sale'
   const [bbox, setBbox] = useState<Bbox | null>(null)
   const [zoom, setZoom] = useState(0)
@@ -192,7 +194,7 @@ export function MapExplorer(p: MapExplorerProps) {
         schoolLevel={filters.school_level}
       />
       <div className="relative min-w-0 flex-1">
-        <Suspense fallback={<MapSkeleton />}>
+        <Suspense fallback={<MapPlaceholder offline={!online} />}>
           <ResultsMap
             pins={pinData?.listings ?? []}
             choropleth={choropleth.data}

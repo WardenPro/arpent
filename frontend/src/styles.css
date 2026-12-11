@@ -50,7 +50,7 @@
   --series-4: #6a4ce2;
   --series-5: #ee7fac;
   /* The basemap's own land, sea and borders (OpenFreeMap Liberty, and Dark
-     below): the Carte page's picture of France stands in for it while it loads. */
+     below): the picture of France stands in for it while a map loads. */
   --map-land: #f8f4f0;
   --map-water: #9ebdff;
   --map-border: #68686a;

@@ -486,6 +486,7 @@ describe('ResultsMap', () => {
   it('measures distances with the ruler, and forgets them when put down', async () => {
     const { props, rerender } = setup({ tool: 'measure' })
     fire('style.load')
+    fire('load')
     expect(screen.getByRole('status')).toHaveTextContent('Cliquez sur la carte pour mesurer')
     fire('click', { lngLat: { lng: 2.3522, lat: 48.8566 } })
     fire('click', { lngLat: { lng: 4.8357, lat: 45.764 } })
@@ -529,15 +530,22 @@ describe('ResultsMap', () => {
     expect(calls.easeTo).toHaveBeenLastCalledWith({ pitch: 60, duration: 600 })
   })
 
-  it('keeps a skeleton until the style loads, then falls back to a plain background', () => {
+  it('keeps the picture of France until the first complete draw, on a plain background if need be', () => {
     setup()
-    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
+    const picture = screen.getByRole('status', { name: 'Chargement de la carte' })
+    expect(picture.querySelector('svg[viewBox]')).not.toBeNull()
     fire('error')
     fire('error')
     expect(calls.setStyle).toHaveBeenCalledOnce()
     expect(calls.setStyle.mock.calls[0]?.[0]).toMatchObject({ layers: [{ type: 'background' }] })
+    // A style is not a map yet: its tiles are still on the way.
+    fire('style.load')
+    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBe(picture)
+    expect(picture).not.toHaveClass('invisible')
     fire('load')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // It fades out over the map rather than vanishing.
+    expect(picture).toHaveClass('invisible', 'opacity-0')
   })
 
   it('leaves a later error alone once a style is up', () => {
@@ -547,10 +555,11 @@ describe('ResultsMap', () => {
     expect(calls.setStyle).not.toHaveBeenCalled()
   })
 
-  it('says the map is unavailable offline', () => {
+  it('says the map is unavailable offline, over the picture of France', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     setup()
     expect(screen.getByRole('status')).toHaveTextContent('Carte indisponible hors connexion')
+    expect(screen.getByRole('status').querySelector('svg[viewBox]')).not.toBeNull()
   })
 
   it('cleans up its map and markers on the way out', () => {

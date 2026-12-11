@@ -2,11 +2,12 @@ import type { Feature, FeatureCollection } from 'geojson'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MapListing, MapPoi } from '../../api/client'
 import type { Bbox } from '../../api/map'
-import { MapOfflineNotice, MapSkeleton } from '../../components/MapSkeleton'
+import { MapOfflineNotice } from '../../components/MapSkeleton'
 import { formatDistance, formatPrice, pinLabel, poiLabel } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
+import { MapPlaceholder } from '../map/MapPlaceholder'
 import { fillColor } from '../map/palette'
 import { sectionFill } from '../map/sections'
 import type { Choropleth } from './map/choropleth'
@@ -348,13 +349,14 @@ export default function ResultsMap(props: ResultsMapProps) {
     let styled = false
     map.on('style.load', () => {
       styled = true
-      setReady(true)
       addLayers(map, latest.current.base)
       const now = latest.current
       paintPrices(map, now.choropleth, now.layers.prices)
       outline(map, now.compared)
       moved()
     })
+    // The picture of France fades out on the first complete draw: not on
+    // `style.load`, which comes before any tile (see CommuneMap).
     map.on('load', () => setReady(true))
     // The style of an unreachable basemap never loads: swap in the plain
     // background. Not on a tile failing mid-zoom (see CommuneMap).
@@ -520,7 +522,7 @@ export default function ResultsMap(props: ResultsMapProps) {
         </div>
       )}
       {ready && !online && <MapOfflineNotice className="absolute top-3 left-14 z-10" />}
-      {!ready && <MapSkeleton className="absolute inset-0 z-10" offline={!online} />}
+      <MapPlaceholder offline={!online} leaving={ready} />
     </div>
   )
 }
