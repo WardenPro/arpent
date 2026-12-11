@@ -441,18 +441,75 @@ describe('ResultsMap', () => {
     }
   })
 
-  it('frames a new box, and only then', () => {
+  it('holds the first box until the map has drawn France, flies to it, then frames at once', () => {
     const { rerender } = setup()
+    rerender({ frame: [5, 47, 5.2, 47.2] })
+    // A style is not a draw: France stays under its picture.
+    fire('style.load')
     expect(calls.fit).not.toHaveBeenCalled()
+    // A newer box takes the place of the one waiting.
     rerender({ frame: [6, 48, 6.2, 48.2] })
+    expect(calls.fit).not.toHaveBeenCalled()
+    fire('load')
     // jsdom lays nothing out: a short map, an even margin.
-    expect(calls.fit).toHaveBeenCalledWith([6, 48, 6.2, 48.2], {
+    expect(calls.fit).toHaveBeenCalledExactlyOnceWith([6, 48, 6.2, 48.2], {
+      padding: 40,
+      maxZoom: 15,
+      duration: 800,
+    })
+    rerender({ highlighted: 'a' })
+    expect(calls.fit).toHaveBeenCalledOnce()
+    rerender({ frame: [5, 47, 5.2, 47.2] })
+    expect(calls.fit).toHaveBeenLastCalledWith([5, 47, 5.2, 47.2], {
       padding: 40,
       maxZoom: 15,
       duration: 0,
     })
-    rerender({ highlighted: 'a' })
-    expect(calls.fit).toHaveBeenCalledOnce()
+  })
+
+  it('flies to the first box after the wait for the tiles, should they never come', () => {
+    vi.useFakeTimers()
+    try {
+      setup({ frame: [6, 48, 6.2, 48.2] })
+      fire('style.load')
+      act(() => {
+        vi.advanceTimersByTime(TILES_PATIENCE_MS - 1)
+      })
+      expect(calls.fit).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(calls.fit).toHaveBeenCalledExactlyOnceWith([6, 48, 6.2, 48.2], {
+        padding: 40,
+        maxZoom: 15,
+        duration: 800,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('jumps to the first box too when the reader asks for less motion', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    }))
+    setup({ frame: [6, 48, 6.2, 48.2] })
+    fire('load')
+    expect(calls.fit).toHaveBeenCalledExactlyOnceWith([6, 48, 6.2, 48.2], {
+      padding: 40,
+      maxZoom: 15,
+      duration: 0,
+    })
+  })
+
+  it('flies when the system asks for no less motion', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    setup({ frame: [6, 48, 6.2, 48.2] })
+    fire('load')
+    expect(calls.fit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ duration: 800 }),
+    )
   })
 
   it('lays out only the pins near the screen, and frames clear of the overlays', () => {
@@ -466,11 +523,12 @@ describe('ResultsMap', () => {
     // 7.5° E is 1 500 px right of a 900 px map: not drawn; 6.95° E is.
     expect(screen.getByTestId('results-map').dataset.pinned).toBe('4')
     expect(texts().filter((t) => t === '250 000 €')).toHaveLength(1) // edge, not east
+    fire('load')
     rerender({ frame: [6, 48, 6.2, 48.2] })
     expect(calls.fit).toHaveBeenCalledWith([6, 48, 6.2, 48.2], {
       padding: { top: 160, bottom: 130, left: 60, right: 60 },
       maxZoom: 15,
-      duration: 0,
+      duration: 800,
     })
   })
 

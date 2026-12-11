@@ -5,6 +5,7 @@ import type { Bbox } from '../../api/map'
 import { MapOfflineNotice } from '../../components/MapOfflineNotice'
 import { formatDistance, formatPrice, pinLabel, poiLabel } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
+import { reducedMotion } from '../../lib/screen'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
 import { MapPlaceholder, TILES_PATIENCE_MS } from '../map/MapPlaceholder'
@@ -20,6 +21,8 @@ const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
 const MAX_ZOOM = 18
 /** Pins this far off screen are still laid out, so a pan does not pop them in. */
 const MARGIN_PX = 80
+/** The flight from France to the first box framed, once the map has drawn. */
+const FIRST_FRAME_MS = 800
 const RULER = '#c94a18'
 /** A finger held this long without moving opens what a right click opens. */
 const LONG_PRESS_MS = 550
@@ -46,7 +49,10 @@ export interface ResultsMapProps {
   highlighted: string | null
   /** Picked on the map: a pin, or a group too tight to split. */
   selected: string[]
-  /** A new box to frame: a new search, a place. The reader's zoom is kept otherwise. */
+  /**
+   * A new box to frame: a new search, a place. The reader's zoom is kept
+   * otherwise. The first waits for the map's first draw, then is flown to.
+   */
   frame: Bbox | null
   tool: MapTool
   onMove: (bbox: Bbox, zoom: number) => void
@@ -473,14 +479,21 @@ export default function ResultsMap(props: ResultsMapProps) {
   }, [pois, showPois])
   useEffect(() => mark(), [highlighted, selected, mark])
 
+  // The first box waits for the first draw: the map draws France right under
+  // the picture of France, which fades out without a jump, then flies to the
+  // box. The boxes after it (a new search, a place) are framed at once.
+  const flown = useRef(false)
   useEffect(() => {
-    if (!frame) return
+    if (!frame || !ready) return
     // Clear of the search bar and the buttons above, the legend below — when
     // the map is tall enough to spare the room.
     const tall = (container.current?.clientHeight ?? 0) > 480
     const padding = tall ? { top: 160, bottom: 130, left: 60, right: 60 } : 40
-    mapRef.current?.fitBounds(frame, { padding, maxZoom: 15, duration: 0 })
-  }, [frame])
+    const duration = flown.current || reducedMotion() ? 0 : FIRST_FRAME_MS
+    flown.current = true
+    // Stryker disable next-line OptionalChaining: `ready` comes from the map's own events, so the map is there
+    mapRef.current?.fitBounds(frame, { padding, maxZoom: 15, duration })
+  }, [frame, ready])
 
   useEffect(() => {
     const map = mapRef.current
