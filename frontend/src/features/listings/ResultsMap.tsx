@@ -334,9 +334,10 @@ export default function ResultsMap(props: ResultsMapProps) {
   }, [mark, spread])
 
   useEffect(() => {
-    if (!container.current) return
+    const el = container.current
+    if (!el) return
     const map = new maplibregl.Map({
-      container: container.current,
+      container: el,
       style: styleFor(latest.current.base),
       bounds: FRANCE,
       maxZoom: 19,
@@ -352,10 +353,8 @@ export default function ResultsMap(props: ResultsMapProps) {
       // For the end-to-end tests: where a place of the map is on the screen,
       // and whether the map has reached the search's box (or been stopped on
       // its way there).
-      if (container.current) {
-        container.current.dataset.bbox = box.join(',')
-        if (flown.current) container.current.dataset.framed = 'true'
-      }
+      el.dataset.bbox = box.join(',')
+      if (flown.current) el.dataset.framed = 'true'
       latest.current.onMove(box, map.getZoom())
       layout()
     }
