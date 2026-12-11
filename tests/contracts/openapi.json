@@ -1398,7 +1398,7 @@
         "type": "object"
       },
       "CommunesMap": {
-        "description": "GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus\nthe commune list and the legend's six classes.",
+        "description": "GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus\nthe commune list and the legend's six classes. `too_wide`: wider than a\nregion, no commune is drawn; `features` are then the outlines of the\ndépartements it touches, listed in `departments`.",
         "properties": {
           "breaks": {
             "items": {
@@ -1412,6 +1412,14 @@
               "$ref": "#/components/schemas/CommuneOut"
             },
             "title": "Communes",
+            "type": "array"
+          },
+          "departments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DepartmentOut"
+            },
+            "title": "Departments",
             "type": "array"
           },
           "features": {
@@ -1505,6 +1513,64 @@
           "available"
         ],
         "title": "CompareTab",
+        "type": "object"
+      },
+      "DepartmentOut": {
+        "description": "A département of the overview: its €/m² and its active ads, all of\nthem, not only those in the box; `lat`/`lng` place its label inside its\noutline, `bbox` (west, south, east, north) is the outline's extent.",
+        "properties": {
+          "ads": {
+            "title": "Ads",
+            "type": "integer"
+          },
+          "bbox": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Bbox",
+            "type": "array"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lng": {
+            "title": "Lng",
+            "type": "number"
+          },
+          "median_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ppsqm"
+          },
+          "nom": {
+            "title": "Nom",
+            "type": "string"
+          },
+          "sales": {
+            "title": "Sales",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "nom",
+          "sales",
+          "ads",
+          "lat",
+          "lng",
+          "bbox"
+        ],
+        "title": "DepartmentOut",
         "type": "object"
       },
       "DocumentOut": {
@@ -2895,6 +2961,11 @@
           },
           "communes": {
             "title": "Communes",
+            "type": "integer"
+          },
+          "departments": {
+            "default": 0,
+            "title": "Departments",
             "type": "integer"
           },
           "median_ppsqm": {

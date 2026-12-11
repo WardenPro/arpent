@@ -13,11 +13,19 @@ than the grid the legacy map already uses.
 The commune €/m² is the sales-weighted mean of its cells' medians: the grid
 keeps medians per cell, not the raw sales. Close to the commune median when
 cells are homogeneous, and said as much in the response (`value_kind`).
+
+A box wider than a region (`too_wide`) has too many communes to draw, but an
+empty map there leaves the user nowhere to zoom — and the page opens on the
+whole of France. It gets the overview instead: the départements it touches,
+drawn with their real outlines (`arpent.departements`), each coloured by its
+€/m² — the same weighted mean, over all its cells — and labelled with its
+count of active ads; a click zooms in to its communes.
 """
 from __future__ import annotations
 
 from typing import Any, Optional
 
+from .. import departements
 from ..duck import query
 from ..web import data
 from . import cache_search
@@ -42,6 +50,31 @@ SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt, code_commune
 FROM dvf_h3
 WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 ORDER BY n DESC LIMIT ?
+"""
+
+# The overview: each département's €/m² over all its sales, not only those in
+# the box — a département half on screen keeps its own colour. The département
+# is read off the INSEE code like `insee.department_of`: three characters
+# overseas (« 974 »), else two (« 2A »). Every dvf_h3 cell has a median: its
+# sales are those with a €/m² (build_h3.py).
+_DEPARTMENT_PRICES_SQL = """
+SELECT CASE WHEN code_commune LIKE '97%' THEN substr(code_commune, 1, 3)
+            ELSE substr(code_commune, 1, 2) END AS code,
+       sum(n)::BIGINT AS sales, sum(n * median_ppsqm) / sum(n) AS median_ppsqm
+FROM dvf_h3
+WHERE res = 8
+GROUP BY 1
+"""
+
+# And its active ads, those the map can place, wherever they are in it.
+_DEPARTMENT_ADS_SQL = """
+SELECT CASE WHEN insee_code LIKE '97%' THEN substr(insee_code, 1, 3)
+            ELSE substr(insee_code, 1, 2) END AS code,
+       count(*)::BIGINT AS ads
+FROM lbc.listings
+WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
+  AND lat IS NOT NULL AND lng IS NOT NULL
+GROUP BY 1
 """
 
 # Active ads per commune: the bubbles. Same box, same kind as the page. The
@@ -79,8 +112,7 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
     commune list (for bubbles and the side panel) and the legend's breaks."""
     w, s, e, n = bbox
     if e - w > MAX_SPAN_DEG or n - s > MAX_SPAN_DEG:
-        return {"type": "FeatureCollection", "features": [], "communes": [], "breaks": [],
-                "too_wide": True, "value_kind": "weighted_cell_medians"}
+        return overview(bbox, kind)
     rows = query(_COMMUNES_SQL, _box(bbox))
     ads = {r["code_commune"]: r for r in _ads(kind, bbox)}
     by_code = {r["code_commune"]: {**r, "ads": int(ads[r["code_commune"]]["ads"])
@@ -115,6 +147,37 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
         "breaks": data.quantile_breaks([c["median_ppsqm"] for c in found]),
         "too_wide": False, "truncated": len(features) >= CELL_LIMIT,
         "value_kind": "weighted_cell_medians", "zone": _zone(found),
+    }
+
+
+def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, Any]:
+    """The box too wide for communes: the départements it touches, outlined,
+    coloured by their €/m² and counting their active ads (`departments`)."""
+    w, s, e, n = bbox
+    outlines = departements.outlines()
+    shown = sorted(code for code, d in outlines.items()
+                   if d.bbox[0] <= e and d.bbox[2] >= w and d.bbox[1] <= n and d.bbox[3] >= s)
+    prices = {r["code"]: r for r in query(_DEPARTMENT_PRICES_SQL)}
+    ads = {r["code"]: int(r["ads"]) for r in _department_ads(kind)}
+    found = [{"code": code, "nom": outlines[code].nom,
+              "sales": int(prices[code]["sales"]) if code in prices else 0,
+              "median_ppsqm": _round(prices[code]["median_ppsqm"]) if code in prices else None,
+              "ads": ads.get(code, 0), "lng": outlines[code].label[0], "lat": outlines[code].label[1],
+              "bbox": list(outlines[code].bbox)}
+             for code in shown]
+    features = [{
+        "type": "Feature", "id": f["code"], "geometry": outlines[f["code"]].geometry,
+        "properties": {"departement": f["code"], "nom": f["nom"], "value": f["median_ppsqm"],
+                       "ads": f["ads"]},
+    } for f in found]
+    sales = sum(f["sales"] for f in found)
+    ppsqm = sum(f["sales"] * f["median_ppsqm"] for f in found if f["sales"]) / sales if sales else None
+    return {
+        "type": "FeatureCollection", "features": features, "communes": [], "departments": found,
+        "breaks": data.quantile_breaks([f["median_ppsqm"] for f in found]),
+        "too_wide": True, "truncated": False, "value_kind": "weighted_cell_medians",
+        "zone": {"communes": 0, "departments": sum(1 for f in found if f["sales"]), "sales": sales,
+                 "ads": sum(f["ads"] for f in found), "median_ppsqm": _round(ppsqm)},
     }
 
 
@@ -165,6 +228,13 @@ def _ads(kind: str, bbox: tuple[float, float, float, float]) -> list[dict]:
     try:
         return query(_ADS_SQL, (kind, *_box(bbox)))
     except Exception:  # noqa: BLE001 — no listings cache: prices still draw, bubbles do not
+        return []
+
+
+def _department_ads(kind: str) -> list[dict]:
+    try:
+        return query(_DEPARTMENT_ADS_SQL, (kind,))
+    except Exception:  # noqa: BLE001 — no listings cache: the overview's prices still draw
         return []
 
 

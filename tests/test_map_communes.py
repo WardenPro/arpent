@@ -8,7 +8,9 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from arpent import departements
 from arpent.api import main
+from arpent.insee import department_of
 from arpent.tools import cache_search, map_communes
 from arpent.tools.cache_search import CacheFilters
 from arpent.web import data
@@ -48,8 +50,9 @@ def test_rent_bubbles_and_wide_boxes(explorer):  # noqa: F811
     rents = map_communes.communes(BOX, "for_rent")["communes"]
     assert next(c for c in rents if c["code_commune"] == "54395")["ads"] == len(_rentals())
     assert all(c["ads"] == 0 for c in rents if c["code_commune"] != "54395")
-    wide = map_communes.communes((0, 40, 8, 50))
-    assert wide["too_wide"] and wide["features"] == []
+    wide = map_communes.communes((0, 40, 8, 50), "for_rent")
+    assert wide["too_wide"] and wide["communes"] == []
+    assert {d["code"]: d["ads"] for d in wide["departments"] if d["ads"]} == {"54": len(_rentals())}
 
 
 def test_no_listings_cache_still_draws_prices(explorer, monkeypatch):  # noqa: F811
@@ -200,6 +203,137 @@ def test_an_empty_zoomed_box_has_no_bubble(explorer):  # noqa: F811
 def test_no_listings_cache_while_zoomed(explorer, monkeypatch):  # noqa: F811
     monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
     assert map_communes.communes(ZOOMED)["communes"] == []
+
+
+# ------------------------------------------- too wide for communes: the overview
+#
+# Signalé : « trop dézoomé, on ne voit aucune alvéole ni bulle, on ne sait pas
+# où zoomer ». La page s'ouvre sur toute la France, plus large que les 3° des
+# communes : elle était vide. Elle montre désormais les départements, leurs
+# contours colorés par leur €/m², avec leur nombre d'annonces à l'intérieur.
+
+FRANCE = (-5.2, 41.3, 9.6, 51.1)
+
+
+def _department_prices():
+    """Each département's sales and weighted €/m², from the legacy res-8 grid."""
+    sums: dict[str, tuple[int, float]] = {}
+    for f in data.cells((-180, -90, 180, 90), 8)["features"]:
+        props = f["properties"]
+        code = department_of(props["code_commune"])
+        sales, total = sums.get(code, (0, 0.0))
+        sums[code] = (sales + props["n"], total + props["n"] * props["median_ppsqm"])
+    return {code: (sales, round(total / sales)) for code, (sales, total) in sums.items()}
+
+
+def _active_in_departement(world_dir, code, kind="for_sale"):
+    conn = sqlite3.connect(world_dir / "listings.db")
+    rows = conn.execute("SELECT insee_code FROM listings WHERE removed_at IS NULL AND kind = ? "
+                        "AND insee_code IS NOT NULL AND lat IS NOT NULL AND lng IS NOT NULL",
+                        (kind,)).fetchall()
+    conn.close()
+    return sum(1 for (insee,) in rows if department_of(insee) == code)
+
+
+def test_a_wide_box_draws_the_departements_it_touches(explorer):  # noqa: F811
+    out = map_communes.communes(FRANCE)
+    outlines = departements.outlines()
+    codes = [d["code"] for d in out["departments"]]
+    assert out["type"] == "FeatureCollection" and out["too_wide"] and out["communes"] == []
+    assert out["value_kind"] == "weighted_cell_medians" and not out["truncated"]
+    # Metropolitan France, Corsica included, and nothing overseas.
+    assert {"29", "54", "2A", "2B", "06", "59"} <= set(codes) and "974" not in codes
+    assert codes == sorted(codes)
+    prices = _department_prices()
+    assert set(prices) == {"54"}  # the test world sells in Nancy only
+    for dep, f in zip(out["departments"], out["features"], strict=True):
+        outline = outlines[dep["code"]]
+        sales, ppsqm = prices.get(dep["code"], (0, None))
+        assert dep == {"code": dep["code"], "nom": outline.nom, "sales": sales, "median_ppsqm": ppsqm,
+                       "ads": dep["ads"], "lng": outline.label[0], "lat": outline.label[1],
+                       "bbox": list(outline.bbox)}
+        assert f == {"type": "Feature", "id": dep["code"], "geometry": outline.geometry,
+                     "properties": {"departement": dep["code"], "nom": outline.nom,
+                                    "value": ppsqm, "ads": dep["ads"]}}
+    nancy = out["departments"][codes.index("54")]
+    assert nancy["nom"] == "Meurthe-et-Moselle" and nancy["ads"] == _active_in_departement(explorer, "54")
+    # One priced département: a single class, and the zone is its own.
+    assert out["breaks"] == [] and out["zone"] == {
+        "communes": 0, "departments": 1, "sales": nancy["sales"], "ads": nancy["ads"],
+        "median_ppsqm": nancy["median_ppsqm"]}
+
+
+def test_a_departement_counts_all_its_ads_and_prices(explorer):  # noqa: F811
+    _add_ads(explorer, [
+        _map_ad("ov-dom-1", -21.10, 55.50, insee="97411", city="Saint-Denis"),
+        _map_ad("ov-dom-2", -21.30, 55.40, insee="97411", city="Saint-Denis"),
+        _map_ad("ov-paris", 48.86, 2.35, insee="75056", city="Paris"),
+        _map_ad("ov-gone", 48.86, 2.35, insee="75056", city="Paris", removed=int(time.time())),
+        _map_ad("ov-rent", 48.86, 2.35, insee="75056", city="Paris", kind="for_rent"),
+        _map_ad("ov-nowhere", None, None, insee="75056", city="Paris"),
+    ])
+    globe = map_communes.communes((-180, -60, 180, 60))
+    ads = {d["code"]: d["ads"] for d in globe["departments"] if d["ads"]}
+    # Three characters overseas; a sold ad, a rental, an ad with no position do not count.
+    assert ads == {"54": _active_in_departement(explorer, "54"), "974": 2, "75": 1}
+    assert len(globe["departments"]) == len(departements.outlines())
+    assert globe["zone"]["ads"] == sum(ads.values())
+    # A box over Nancy's corner of Lorraine still counts every ad of the
+    # département and prices all of its sales, not only those in the box.
+    corner = map_communes.communes((6.5, 46.0, 10.0, 49.0))
+    nancy = next(d for d in corner["departments"] if d["code"] == "54")
+    assert nancy["ads"] == ads["54"] and nancy["sales"] == _department_prices()["54"][0]
+    assert {d["code"] for d in corner["departments"]} >= {"54", "67", "88", "68", "90"}
+    assert "75" not in {d["code"] for d in corner["departments"]}
+
+
+def test_the_departements_of_a_box_are_those_its_edges_touch(explorer):  # noqa: F811
+    w, s, e, n = departements.outlines()["2A"].bbox
+    # Each box 4° across, wide enough for the overview, on one side of Corse-du-Sud.
+    for box in ((w - 4, s, w, n), (e, s, e + 4, n), (w, n, e, n + 4), (w, s - 4, e, s)):
+        assert "2A" in {d["code"] for d in map_communes.communes(box)["departments"]}, box
+    for box in ((w - 4, s, w - 0.001, n), (e + 0.001, s, e + 4, n), (w, n + 0.001, e, n + 4),
+                (w, s - 4, e, s - 0.001)):
+        assert "2A" not in {d["code"] for d in map_communes.communes(box)["departments"]}, box
+
+
+def test_departements_are_priced_and_classed_together(explorer, monkeypatch):  # noqa: F811
+    real = map_communes.query
+
+    def priced(sql, params=()):
+        if "dvf_h3" in sql and "GROUP BY 1" in sql:
+            return [{"code": "54", "sales": 100, "median_ppsqm": 2000.4},
+                    {"code": "57", "sales": 300, "median_ppsqm": 3000.0},
+                    {"code": "88", "sales": 0, "median_ppsqm": None}]
+        return real(sql, params)
+    monkeypatch.setattr(map_communes, "query", priced)
+    out = map_communes.communes((5.5, 48.0, 9.0, 49.5))
+    deps = {d["code"]: d for d in out["departments"]}
+    assert deps["54"]["median_ppsqm"] == 2000 and deps["57"]["median_ppsqm"] == 3000
+    assert deps["88"]["median_ppsqm"] is None and deps["67"]["sales"] == 0
+    assert out["breaks"] == data.quantile_breaks([2000, 3000])
+    assert out["zone"]["departments"] == 2 and out["zone"]["sales"] == 400
+    assert out["zone"]["median_ppsqm"] == round((100 * 2000.4 + 300 * 3000) / 400)
+
+
+def test_a_wide_box_without_listings_cache_still_draws_prices(explorer, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
+    out = map_communes.communes(FRANCE)
+    assert out["features"] and all(d["ads"] == 0 for d in out["departments"])
+    assert out["zone"]["ads"] == 0 and out["zone"]["sales"] > 0
+
+
+def test_a_wide_box_over_the_sea_has_nothing(explorer):  # noqa: F811
+    out = map_communes.communes((-60, -60, -50, -50))
+    assert out["features"] == [] and out["departments"] == [] and out["breaks"] == []
+    assert out["zone"] == {"communes": 0, "departments": 0, "sales": 0, "ads": 0, "median_ppsqm": None}
+
+
+def test_the_overview_through_the_route(api):
+    body = api.get("/api/v1/map/communes", params={"bbox": ",".join(map(str, FRANCE))}).json()
+    nancy = next(d for d in body["departments"] if d["code"] == "54")
+    assert body["too_wide"] and body["features"] and nancy["nom"] == "Meurthe-et-Moselle"
+    assert body["zone"]["departments"] == 1
 
 
 # ------------------------------------------- street level: one pin per ad
