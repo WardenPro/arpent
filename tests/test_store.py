@@ -393,3 +393,78 @@ def test_migration_adds_the_images_column_to_a_v4_file(db):
     assert "images" in cols
     assert version == store.SCHEMA_VERSION
     assert _images(db) is None
+
+
+# ---------- v8: publication date, time on market, the market window
+
+def test_posted_at_reads_both_sites_formats():
+    # leboncoin: Paris time without an offset (winter: UTC+1).
+    assert store.posted_at_seconds("2026-01-02 10:00:00") == 1767344400
+    # SeLoger: ISO 8601 with an offset, or Z.
+    assert store.posted_at_seconds("2026-01-02T09:00:00Z") == 1767344400
+    assert store.posted_at_seconds("2026-01-02T10:00:00+01:00") == 1767344400
+    assert store.posted_at_seconds("hier") is None
+    assert store.posted_at_seconds(None) is None
+
+
+def test_the_publication_date_is_stored_and_kept(db):
+    ad = car("p1")
+    ad.posted_at = "2026-01-02 10:00:00"
+    store.upsert_listings([(ad, FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("p1"), FULL_EXTRA)], path=db)  # a page without it
+    with store._connect(db) as conn:
+        assert conn.execute("SELECT posted_at FROM listings").fetchone()[0] == 1767344400
+
+
+def test_days_online():
+    day = 86400
+    assert store.days_online({"posted_at": 0, "first_seen_at": 5 * day,
+                              "removed_at": 34 * day}) == 34.0
+    # No publication date: from our first sighting.
+    assert store.days_online({"first_seen_at": 5 * day, "removed_at": 34 * day}) == 29.0
+    # Still online: to now.
+    assert store.days_online({"posted_at": 0}, now=2.5 * day) == 2.5
+    assert store.days_online({}) is None
+
+
+def test_the_market_window_keeps_a_year_of_removed_ads(db):
+    now = time.time()
+    for lid, removed in (("active", None), ("sold-in-spring", now - 200 * 86400),
+                         ("sold-two-years-ago", now - 800 * 86400)):
+        store.upsert_listings([(car(lid), FULL_EXTRA)], path=db)
+        with store._connect(db) as conn:
+            conn.execute("UPDATE listings SET removed_at=? WHERE id=?", (removed, lid))
+    with store._connect(db) as conn:
+        kept = {r[0] for r in conn.execute(
+            f"SELECT id FROM listings WHERE {store.market_window_sql(now)}")}  # nosec B608
+    assert kept == {"active", "sold-in-spring"}
+
+
+def test_a_removed_ad_stays_a_comparable_while_recent(db):
+    store.upsert_listings([(car("sold", 7000.0), FULL_EXTRA), (car("up"), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET removed_at=? WHERE id='sold'", (int(time.time()),))
+    got = {r["id"] for r in store.query_cohort_cars(brand="Renault", path=db)}
+    assert got == {"sold", "up"}
+
+
+def test_a_v7_file_gains_the_v8_columns(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "v7.db"
+    old = store._SCHEMA
+    for col in ("posted_at INTEGER,", "checked_at INTEGER,", "check_status TEXT,",
+                "gone_votes INTEGER NOT NULL DEFAULT 0,", "gone_since INTEGER,"):
+        old = old.replace(col, "")
+    conn = sqlite3.connect(path)
+    conn.executescript(old)
+    conn.execute("INSERT INTO listings (id, site, first_seen_at, last_seen_at) "
+                 "VALUES ('x', 'leboncoin', 1, 1)")
+    conn.commit()
+    conn.close()
+    with store._connect(path) as c:
+        r = dict(c.execute("SELECT posted_at, checked_at, check_status, gone_votes, "
+                           "gone_since FROM listings").fetchone())
+        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 8
+    assert r == {"posted_at": None, "checked_at": None, "check_status": None,
+                 "gone_votes": 0, "gone_since": None}
