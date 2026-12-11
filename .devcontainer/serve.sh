@@ -31,10 +31,13 @@ port_of() {
   esac
 }
 
+# A pid file outlives a restart of the workspace, and its number may then
+# belong to anything, even a command run in this tree: only a process that
+# carries the mark launch gives it is taken for the service.
 running() {
   local pid
   pid=$(cat "$RUN/$1.pid" 2>/dev/null) || return 1
-  kill -0 "$pid" 2>/dev/null
+  tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -Fxq "ARPENT_SERVE=$1@$PWD"
 }
 
 # The port the service was started on, which may not be today's default.
@@ -72,7 +75,7 @@ launch() {
   fi
   port_of "$name" >"$RUN/$name.port"
   # shellcheck disable=SC2016 # expanded by the inner bash, on purpose
-  setsid -f bash -c 'echo $$ > "$0"; exec "$@"' "$RUN/$name.pid" "$@" \
+  ARPENT_SERVE="$name@$PWD" setsid -f bash -c 'echo $$ > "$0"; exec "$@"' "$RUN/$name.pid" "$@" \
     >>"$LOGS/$name.log" 2>&1 </dev/null
   sleep 0.2
 }

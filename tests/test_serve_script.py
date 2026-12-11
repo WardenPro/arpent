@@ -52,15 +52,47 @@ def test_demo_refuses_a_port_another_server_holds(tmp_path: Path) -> None:
     assert f"le port {port} est déjà pris" in out.stderr
 
 
+def _process(cwd: Path, **env: str) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(["sleep", "60"], cwd=cwd, env={**os.environ, **env})  # noqa: S603, S607
+
+
 def test_a_running_demo_is_not_taken_for_one_on_another_port(tmp_path: Path) -> None:
-    run = tmp_path / ".cache" / "run"
+    tree = tmp_path.resolve()
+    run = tree / ".cache" / "run"
     run.mkdir(parents=True)
-    (run / "demo.pid").write_text(f"{os.getpid()}\n")  # alive for the test's length
-    (run / "demo.port").write_text("8021\n")
+    demo = _process(tree, ARPENT_SERVE=f"demo@{tree}")  # what launch starts
+    try:
+        (run / "demo.pid").write_text(f"{demo.pid}\n")
+        (run / "demo.port").write_text("8021\n")
 
-    out = _serve(tmp_path, "demo", port=_free_port())
-    assert out.returncode == 1, out.stdout + out.stderr
-    assert "tourne déjà sur le port 8021" in out.stderr
+        out = _serve(tree, "demo", port=_free_port())
+        assert out.returncode == 1, out.stdout + out.stderr
+        assert "tourne déjà sur le port 8021" in out.stderr
 
-    status = _serve(tmp_path, "status", port=_free_port())
-    assert f"demo : en marche (pid {os.getpid()}, port 8021)" in status.stdout
+        status = _serve(tree, "status", port=_free_port())
+        assert f"demo : en marche (pid {demo.pid}, port 8021)" in status.stdout
+    finally:
+        demo.kill()
+        demo.wait()
+
+
+def test_stop_leaves_alone_a_process_that_got_the_old_pid(tmp_path: Path) -> None:
+    """A pid file outlives a restart of the workspace, and its number then
+    belongs to whatever started since: here, in the same tree, the demo of
+    another copy (another session's work)."""
+    tree = tmp_path.resolve()
+    run = tree / ".cache" / "run"
+    run.mkdir(parents=True)
+    stranger = _process(tree, ARPENT_SERVE=f"demo@{tree}-other-copy")
+    try:
+        (run / "demo.pid").write_text(f"{stranger.pid}\n")
+
+        status = _serve(tree, "status", port=_free_port())
+        assert "demo : arrêté" in status.stdout
+
+        _serve(tree, "stop", port=_free_port())
+        assert stranger.poll() is None, "stop killed a process that is not the demo"
+        assert not (run / "demo.pid").exists()
+    finally:
+        stranger.kill()
+        stranger.wait()
