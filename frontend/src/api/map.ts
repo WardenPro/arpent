@@ -17,8 +17,10 @@ export function useCommunes(bbox: Bbox | null, kind: MapKind) {
   const key = bbox ? bboxParam(bbox) : ''
   return useQuery({
     queryKey: ['map', 'communes', key, kind],
-    queryFn: () =>
-      unwrap(api.GET('/api/v1/map/communes', { params: { query: { bbox: key, kind } } })),
+    // A box the map has already left (the drag went on, the market changed)
+    // is cancelled rather than downloaded for nothing.
+    queryFn: ({ signal }) =>
+      unwrap(api.GET('/api/v1/map/communes', { params: { query: { bbox: key, kind } }, signal })),
     enabled: bbox !== null,
     // The previous colours stay on screen while the next box loads.
     placeholderData: keepPreviousData,
@@ -38,8 +40,8 @@ export function useMapListings(bbox: Bbox | null, kind: MapKind, enabled: boolea
   const key = bbox ? bboxParam(bbox) : ''
   return useQuery({
     queryKey: ['map', 'listings', key, kind],
-    queryFn: () =>
-      unwrap(api.GET('/api/v1/map/listings', { params: { query: { bbox: key, kind } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET('/api/v1/map/listings', { params: { query: { bbox: key, kind } }, signal })),
     enabled: enabled && bbox !== null,
     // The pins of the previous box stay put while the next one loads.
     placeholderData: keepPreviousData,
