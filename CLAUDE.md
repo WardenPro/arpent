@@ -151,6 +151,22 @@ l'espace. Donner l'URL avec la commande du tunnel à lancer sur le PC, où
 `<espace>` est la valeur de `CODER_WORKSPACE_NAME` :
 `coder port-forward <espace> --tcp 8020:8020`.
 
-La démo et le tunnel restent en marche pour l'utilisateur ;
-`bash .devcontainer/serve.sh stop`, dans la même copie, arrête la démo. Un
-redémarrage de l'espace arrête la démo : refaire les étapes 2 à 4.
+La démo et le tunnel restent en marche jusqu'à la réponse de l'utilisateur. Un
+redémarrage de l'espace arrête la démo : refaire les étapes 2 à 4. Si la
+réponse demande des corrections, refaire les étapes 2 à 4 après elles et
+redonner l'URL.
+
+**Nettoyer, dès le oui à la PR** (étape 3 du flux de travail) : la démo et le
+tunnel ne servent plus.
+
+- Depuis le PC, arrêter la démo dans la copie de la tâche, puis le tunnel
+  (la commande d'arrêt de l'étape 3) :
+
+  ```powershell
+  projet run "bash .devcontainer/serve.sh stop"
+  ```
+
+- Depuis un espace Coder : `bash .devcontainer/serve.sh stop` dans le dossier
+  de la tâche, et dire à l'utilisateur qu'il peut fermer son tunnel.
+
+Le dire en une ligne dans le message qui annonce la PR.
