@@ -1,6 +1,7 @@
 """`arpent-api` over the demo world, for Playwright and for a quick look.
 
     .venv/bin/python e2e/server.py --port 8010
+    .venv/bin/python e2e/server.py --port 8020 --auto-login   # opens signed in
 
 Offline by construction: the DuckDB extensions are replaced by the test shim
 when they cannot be downloaded, and the photo proxy answers with generated
@@ -8,7 +9,11 @@ PNGs instead of calling the CDN. The SPA must have been built first
 (`cd frontend && npm run build`).
 
 Signs in as the demo administrator below; the app database lives in the
-same throwaway directory as the demo world.
+same throwaway directory as the demo world. With `--auto-login` (dev only,
+what `arpent-serve demo` passes), a browser is signed in without the login
+page (e2e/autologin.py). A bare `npm run e2e` that reuses such a server
+finds its signed-out pages signed in: `scripts/verify.py e2e` starts its own
+on a free port.
 """
 from __future__ import annotations
 
@@ -32,6 +37,7 @@ demo_env.isolate(os.environ)
 import demo_world  # noqa: E402
 import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
+from autologin import AutoLogin  # noqa: E402
 
 from arpent import dossier, duck, geo, opendata  # noqa: E402
 from arpent.api import images, main  # noqa: E402
@@ -179,7 +185,7 @@ def _offline_surroundings(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(geo, "_overpass", no_overpass)
 
 
-def serve(port: int) -> None:
+def serve(port: int, auto_login: bool = False) -> None:
     patch = pytest.MonkeyPatch()
     h3_shim.install(patch)
     workdir = Path(tempfile.mkdtemp(prefix="arpent-e2e-"))
@@ -205,10 +211,14 @@ def serve(port: int) -> None:
     logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
     app = main.create_app()
     app.state.assistant = _assistant(workdir)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    served = AutoLogin(app, DEMO_EMAIL) if auto_login else app
+    uvicorn.run(served, host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8010)
-    serve(parser.parse_args().port)
+    parser.add_argument("--auto-login", action="store_true",
+                        help="dev only: open signed in as the demo administrator")
+    args = parser.parse_args()
+    serve(args.port, args.auto_login)
