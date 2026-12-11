@@ -55,6 +55,9 @@ graphify-out/
 arpent/api/static/
 node_modules/
 frontend/coverage/
+# StrykerJS (npm run mutate:diff): sandboxes and reports.
+frontend/.stryker-tmp/
+frontend/reports/
 
 
 .hypothesis/
@@ -72,3 +75,4 @@ deploy/.env
 deploy/data/
 deploy/config/
 mutants/
+mutants-diff/
