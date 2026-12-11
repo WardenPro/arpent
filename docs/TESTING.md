@@ -7,24 +7,64 @@ marqué ✅ que s'il tourne vraiment en CI ; les autres indiquent leur lot.
 
 ## Lancer en local
 
+Une seule commande rejoue les contrôles requis de la CI, avec les mêmes commandes
+et les mêmes options : `python scripts/verify.py`. Chaque job requis de
+`.github/workflows/ci.yml` prépare sa machine (Python, Node, dépendances, service
+Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <son id>`.
+À lancer avec l'interpréteur du projet, dans Coder (`projet run "…"`) :
+
 ```bash
-# Python : lint, types, sécurité, tests + couverture
-.venv/bin/python -m ruff check .
-.venv/bin/mypy arpent/api
-.venv/bin/bandit -q -c pyproject.toml -r arpent/api
-.venv/bin/python -m pytest -q --cov
+.venv/bin/python scripts/verify.py                   # toutes les étapes, dans l'ordre ; arrêt au premier échec
+.venv/bin/python scripts/verify.py lint-py test-py   # seulement celles-là (toujours dans l'ordre ci-dessous)
+.venv/bin/python scripts/verify.py --skip security --skip lint-workflows
+.venv/bin/python scripts/verify.py --list            # les étapes et ce que chacune demande
 # Les propriétés hypothesis seules, au budget de la nuit (20 fois celui de la PR)
 .venv/bin/python -m pytest tests -m hypothesis --ignore=tests/test_api_fuzz.py --hypothesis-profile=nightly
+```
 
-# Front
+| Étape | Job requis (contrôle sur `main`) | Ce qu'elle lance | Ce qu'elle demande |
+|---|---|---|---|
+| `lint-py` | Lint & static analysis (Python) | ruff ; mypy strict et bandit sur les paquets web | les dépendances de `requirements-dev.lock` |
+| `test-py` | Tests (Python 3.11 / 3.12 / 3.13) | pytest + couverture, planchers 60 % global et 90 % sur les paquets web, couverture dans le résumé du run | idem ; en local, la seule version de Python de l'interpréteur |
+| `test-front` | Front (lint, types, tests, build) | `gen:api` puis `git diff --exit-code` sur `src/api/schema.d.ts`, Prettier, ESLint, tsc, Vitest + couverture, build | Node 22, `npm ci` dans `frontend/`, git |
+| `build` | Wheel + smoke | le wheel embarque les deux interfaces ; installé dans un venv neuf, `arpent-api` démarre sur un port libre, avec un dossier personnel neuf, et répond aux sondes HTTP | le front construit par `test-front`, le réseau (pip) |
+| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable |
+| `e2e` | E2E (Playwright, axe, visuel) | Playwright contre `e2e/server.py`, lancé par ce même interpréteur sur un port libre (`E2E_PORT`, pour ne jamais réutiliser le serveur de démo d'une autre copie), `--update-snapshots=none`, 2 navigateurs à la fois comme sur un runner GitHub (laissé libre, Playwright en ouvre 28 dans l'espace Coder et la base du serveur de démo sature) | le front construit, `npm ci`, Chromium (`npx playwright install --with-deps chromium` ou `PW_CHROMIUM_PATH`) |
+| `security` | Security audits | pip-audit sur les deux verrous, `npm audit --audit-level=high`, gitleaks sur l'historique | Docker, le réseau, un clone complet (pas un worktree git : gitleaks ne verrait pas l'historique) |
+| `lint-workflows` | Lint workflows | actionlint, hadolint | Docker |
+
+- **Un outil absent fait échouer l'étape**, avec la raison (Docker, la variable
+  `ARPENT_TEST_POSTGRES_URL`, Chromium, `node_modules`, le front pas construit…) :
+  aucune étape n'est sautée en silence.
+- **`--skip <étape>`** (répétable) l'écarte explicitement : le résumé l'affiche
+  `NOT RUN` et la dernière ligne dit `passed, but NOT RUN: …` au lieu de
+  `all passed`. L'espace Coder n'a pas Docker : `security` et `lint-workflows`
+  s'y passent avec `--skip` et se lancent sur le PC quand Docker Desktop tourne.
+- **Les installations restent dans le YAML de la CI** : `pip install -r
+  requirements-dev.lock && pip install -e . --no-deps`, `npm ci` dans `frontend/`,
+  `npx playwright install --with-deps chromium`.
+- `test-front` compare le client régénéré à la copie indexée par git : un
+  `schema.d.ts` modifié mais pas encore committé le fait échouer en local.
+- La CI exporte `CI=true`, que Playwright et Vitest lisent (`test.only` refusé,
+  une reprise par test en échec, serveur de démo jamais réutilisé) : `CI=1` devant
+  la commande reproduit ce comportement.
+- Postgres jetable pour `integration`, avec l'image de la CI :
+
+  ```bash
+  docker run --rm -d --name arpent-pg -p 5432:5432 -e POSTGRES_USER=arpent -e POSTGRES_PASSWORD=arpent -e POSTGRES_DB=arpent_test postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test .venv/bin/python scripts/verify.py integration
+  ```
+
+Les étapes sont tenues alignées sur la CI par `tests/test_verify.py` : chaque étape
+est lancée par le job requis du même id, sous le nom de contrôle attendu, et aucun
+job n'appelle `verify.py` pour une étape qui n'existe pas. Le même fichier vérifie,
+sans les lancer, que les commandes de chaque étape visent un outil installé, un
+script de `package.json` et des fichiers qui existent.
+
+Autres commandes du front, hors CI :
+
+```bash
 cd frontend
-npm ci
-npm run format:check && npm run lint && npm run typecheck
-npm run coverage
-npm run build          # écrit dans arpent/api/static, servi par arpent-api
-
-# E2E : Playwright contre arpent-api sur le monde de démo (e2e/server.py), hors ligne
-npx playwright install chromium     # ou PW_CHROMIUM_PATH=/chemin/vers/chromium
 npm run e2e                          # build + scénarios + axe + captures visuelles
 npm run gen:api                      # régénère le client TS depuis l'OpenAPI figée
 npm run screenshots                  # refait les images du README (docs/images/)

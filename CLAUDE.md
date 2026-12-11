@@ -58,9 +58,13 @@ avoir montré le résultat au propriétaire et obtenu son accord :
 1. **Branche** : travailler sur une branche `claude/<sujet>` (jamais sur `main`),
    en commits petits et lisibles ; un lot du [plan web](docs/PLAN-WEB.md) = une PR.
    Rien n'est poussé avant l'accord de l'étape 3.
-2. **Vérifier** : ruff, mypy, bandit, pytest + couverture, et côté front
-   format/lint/typecheck/coverage/build + Playwright, tous verts en local ;
-   puis la mutation des lignes changées, dans Coder (`python scripts/mutate_diff.py`
+2. **Vérifier** : `python scripts/verify.py`, la commande que lance la CI (mêmes
+   contrôles, mêmes options), dans Coder :
+   `projet run ".venv/bin/python scripts/verify.py --skip security --skip lint-workflows"`
+   (plus `--skip integration` sans Postgres). L'espace n'a pas Docker : les deux
+   étapes qui en ont besoin passent sur le PC si Docker Desktop tourne, sinon le
+   dire. Tout doit être vert ; chaque étape `NOT RUN` du résumé est signalée.
+   Puis la mutation des lignes changées, dans Coder (`python scripts/mutate_diff.py`
    et `npm run mutate:diff` dans `frontend/`) : chaque survivant est tué par un
    test ou justifié comme équivalent dans la PR.
 3. **Montrer, puis demander** : le message de fin de tâche montre le changement
@@ -86,8 +90,11 @@ avoir montré le résultat au propriétaire et obtenu son accord :
 
 Contrôles requis sur `main` (noms des jobs de `.github/workflows/ci.yml`) : lint
 Python, tests Python 3.11/3.12/3.13, front, intégration Postgres, E2E, wheel +
-smoke, audits de sécurité, lint des workflows. Renommer un job impose de mettre
-à jour la protection de branche dans la même PR.
+smoke, audits de sécurité, lint des workflows. Chacun de ces jobs prépare sa
+machine puis lance `python scripts/verify.py <son id>` ; `STEPS` dans
+`scripts/verify.py` en tient la liste, et `tests/test_verify.py` la garde alignée
+sur `ci.yml`. Renommer un job impose de mettre à jour la protection de branche et
+`STEPS` dans la même PR.
 
 ## Fin de tâche : une URL pour voir le changement
 

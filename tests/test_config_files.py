@@ -66,8 +66,9 @@ def _image_refs(text: str) -> list[tuple[str, bool]]:
 
 
 def test_every_image_is_pinned_by_digest():
+    # scripts/verify.py: the images the required CI jobs run (gitleaks, actionlint, hadolint).
     files = [ROOT / "deploy" / "Dockerfile", ROOT / "deploy" / "compose.yml",
-             ROOT / ".devcontainer" / "Dockerfile", *_workflows()]
+             ROOT / ".devcontainer" / "Dockerfile", ROOT / "scripts" / "verify.py", *_workflows()]
     loose = [f"{f.name}: {ref}" for f in files for ref, pinned in _image_refs(f.read_text()) if not pinned]
     assert not loose, f"images non épinglées par digest : {loose}"
     # Images named without any tag are just as loose.
