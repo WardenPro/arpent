@@ -64,6 +64,14 @@ describe('viewBox', () => {
     expect(box[2]).toBeCloseTo(WORLD)
     expect(box[3]).toBeCloseTo(WORLD, 3)
   })
+
+  it('gives the size of a box away from the corner of the world', () => {
+    const [x, y, width, height] = viewBox([-5.2, 41.3, 9.6, 51.1]).split(' ').map(Number)
+    expect(x).toBeCloseTo(48555.56, 1)
+    expect(y).toBeCloseTo(33433.56, 1)
+    expect(width).toBeCloseTo(4111.11, 1)
+    expect(height).toBeCloseTo(3948.37, 1)
+  })
 })
 
 describe('franceOutline', () => {
