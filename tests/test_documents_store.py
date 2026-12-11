@@ -17,6 +17,7 @@ from starlette.testclient import TestClient
 from arpent.api import upload_limit
 from arpent.documents import store
 
+from .hypothesis_profiles import examples
 from .pdfs import flate_bomb, make_pdf
 
 
@@ -44,7 +45,7 @@ def test_a_slow_file_times_out():
     assert store.extract(make_pdf(["x"]), timeout=0.001).error == "PDF trop long à lire"
 
 
-@settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@settings(max_examples=examples(12), deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(st.binary(max_size=4000))
 def test_any_bytes_after_the_magic_get_an_answer(tail):
     data = b"%PDF-1.7\n" + tail

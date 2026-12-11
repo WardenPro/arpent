@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from arpent.tools import cache_search, keywords
 from arpent.tools.cache_search import CacheQuery
 
+from .hypothesis_profiles import examples
 from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
 
 NOW = int(time.time())
@@ -95,7 +96,7 @@ def test_terms_fold_and_cap():
 
 
 @given(st.text(max_size=300))
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=examples(200), deadline=None)
 def test_any_query_yields_metacharacter_free_patterns(q):
     """Property: whatever is typed, the pattern holds only \\w words and our
     own fixed syntax — a user can never smuggle regex into the SQL."""

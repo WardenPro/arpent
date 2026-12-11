@@ -16,6 +16,7 @@ from hypothesis import given, settings, strategies as st
 from arpent import opendata, proximity, store
 from arpent.schemas import Listing, Location, Money
 
+from .hypothesis_profiles import examples
 from .pois_world import (
     COLLEGE_M,
     LYCEE_M,
@@ -86,7 +87,7 @@ points = st.lists(st.tuples(st.floats(47.5, 49.5), st.floats(5.0, 7.5)), min_siz
 
 
 @given(points, st.floats(47.5, 49.5), st.floats(5.0, 7.5))
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=examples(150), deadline=None)
 def test_the_grid_finds_what_brute_force_finds(pts, lat, lng):
     """Property: the ring search returns the true nearest point within reach."""
     grid = proximity.Grid.of([(a, b, f"p{i}") for i, (a, b) in enumerate(pts)])

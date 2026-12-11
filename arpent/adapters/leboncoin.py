@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -46,7 +47,9 @@ def _extract_next_data_from_html(html: str) -> Optional[dict]:
         return None
     try:
         return json.loads(m.group(1))
-    except json.JSONDecodeError:
+    # ValueError: JSONDecodeError, or a number past 4 300 digits; RecursionError:
+    # arrays or objects nested too deep for the decoder.
+    except (ValueError, RecursionError):
         return None
 
 
@@ -103,7 +106,10 @@ def _first_number(value: Any) -> Optional[float]:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:  # an int past float range
+            return None
     if isinstance(value, str):
         try:
             return float(value.replace(" ", "").replace(",", "."))
@@ -117,7 +123,8 @@ def _money(ad: dict | None) -> Optional[Money]:
         return None
     amount = _first_number(ad.get("price"))
     currency = ad.get("price_currency") or "EUR"
-    if amount is None:
+    # No ad costs a negative, NaN or infinite amount ("nan", "1e400" parse as floats).
+    if amount is None or not math.isfinite(amount) or amount < 0:
         return None
     return Money(amount=amount, currency=currency)
 

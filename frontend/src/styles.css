@@ -137,3 +137,157 @@ body {
   border: 1px solid var(--color-line);
   padding: 0.25em 0.5em;
 }
+
+/* The chat's deck of ads in « focus fixe » (features/chat/FocusDeck.tsx). The
+   active card sits in a frame that never moves; the others scroll around it.
+   `--d` is a card's distance to the active one (capped at 12): past the two
+   readable bands, each rank makes it 1.1 % narrower and 0.45 point darker,
+   its edge fainter. Depth comes from these steps alone, no gradient, no
+   shadow. The script sets `--deck-step` (slides) and `--deck-fade` (colour
+   fades) on each step, shorter when the requests come fast. The motion plays
+   even under `prefers-reduced-motion`: Windows reports it when its animation
+   effects are off, and the deck would then show no transition at all. */
+:root {
+  --deck-band-l: 92%;
+  --deck-hover-l: 95%;
+  --deck-on: #ffffff;
+  --deck-edge: 0 0 0;
+  --deck-edge-a: 0.1;
+  --deck-shadow: rgb(0 0 0 / 0.18);
+}
+:root.dark {
+  --deck-band-l: 12.5%;
+  --deck-hover-l: 15%;
+  --deck-on: #2a2a2a;
+  --deck-edge: 255 255 255;
+  --deck-edge-a: 0.12;
+  --deck-shadow: rgb(0 0 0 / 0.5);
+}
+.deck {
+  --deck-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  position: relative;
+  display: grid;
+}
+.deck-card {
+  grid-area: 1 / 1;
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  cursor: pointer;
+  /* Its translate and its width (scale) come from deckPilot.ts, set inline. */
+  transition:
+    translate var(--deck-step, 520ms) var(--deck-ease),
+    scale var(--deck-step, 520ms) var(--deck-ease);
+}
+.deck-card.on {
+  cursor: auto;
+}
+/* Its own stacking context: the heart's z-index stays under the summary strips. */
+.deck-face {
+  height: 100%;
+  isolation: isolate;
+}
+.deck-card article {
+  height: 100%;
+  background-color: var(--deck-on);
+}
+.deck-card.on article {
+  border-color: transparent;
+}
+.deck [data-part='photo'] {
+  overflow: hidden;
+}
+/* What a card shows while it is not the active one: its band's colour and,
+   top and bottom, a summary strip (« price · kind » above the active card,
+   « price · town » below it). */
+.deck-skin {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgb(var(--deck-edge) / calc(var(--deck-edge-a) - max(0, var(--d) - 2) * 0.006));
+  background-color: hsl(0 0% calc(var(--deck-band-l) - max(0, var(--d) - 2) * 0.45%));
+  transition:
+    opacity var(--deck-fade, 350ms),
+    background-color var(--deck-fade, 350ms),
+    border-color var(--deck-fade, 350ms);
+}
+.deck-card:hover:not(.on) .deck-skin {
+  background-color: hsl(0 0% var(--deck-hover-l));
+}
+.deck-card.on .deck-skin {
+  opacity: 0;
+  pointer-events: none;
+}
+.deck-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  transition: opacity calc(var(--deck-fade, 350ms) * 0.7);
+}
+.deck-strip > * {
+  transition: opacity calc(var(--deck-fade, 350ms) * 0.7);
+}
+.deck-strip b {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+.deck-strip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deck-strip span::before {
+  content: '·';
+  margin-right: 8px;
+}
+.deck-strip-top {
+  top: 0;
+}
+.deck-strip-bottom {
+  bottom: 0;
+}
+/* The new active card never shows a strip over its content. */
+.deck-card.on .deck-strip {
+  opacity: 0;
+  transition: opacity 80ms;
+}
+.deck-card.far .deck-strip > * {
+  opacity: 0;
+}
+.deck-frame {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3000;
+  pointer-events: none;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1.5px var(--color-accent),
+    0 16px 36px var(--deck-shadow);
+}
+.deck-pill {
+  position: absolute;
+  left: 50%;
+  z-index: 1500;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+  transition:
+    translate var(--deck-step, 520ms) var(--deck-ease),
+    opacity 0.25s;
+}

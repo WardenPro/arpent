@@ -15,7 +15,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from . import h3_shim
+from . import h3_shim, hypothesis_profiles  # noqa: F401 — registers the `nightly` profile
 
 # The developer's (or the cloud container's) real BrightData and tuning
 # variables must not leak into the suite: tests assert documented defaults
