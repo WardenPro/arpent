@@ -4,6 +4,7 @@ import {
   describe,
   formatCount,
   formatDate,
+  onlineFor,
   formatDistance,
   formatFullDate,
   formatMessageTime,
@@ -207,5 +208,19 @@ group('the map view’s short forms', () => {
     expect(pinLabel({ ...pin, city: null, rooms: null, surface: null, price: null })).toBe(
       'Appartement à vendre — Prix non communiqué',
     )
+  })
+})
+
+group('onlineFor', () => {
+  it('says how long, in whole days', () => {
+    expect(onlineFor(34.4)).toBe('34 jours')
+    expect(onlineFor(1.2)).toBe('1 jour')
+    expect(onlineFor(0.3)).toBe('moins d’un jour')
+    expect(onlineFor(1234)).toBe(`${new Intl.NumberFormat('fr-FR').format(1234)} jours`)
+  })
+
+  it('says nothing when unknown', () => {
+    expect(onlineFor(null)).toBeNull()
+    expect(onlineFor(undefined)).toBeNull()
   })
 })

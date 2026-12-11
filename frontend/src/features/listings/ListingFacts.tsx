@@ -1,5 +1,5 @@
 import type { ListingFull } from '../../api/client'
-import { formatDate, PROPERTY_LABELS, sellerLabel } from '../../lib/format'
+import { formatDate, onlineFor, PROPERTY_LABELS, sellerLabel } from '../../lib/format'
 
 const n = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 
@@ -8,9 +8,14 @@ function rows(l: ListingFull): [string, string | number | null | undefined][] {
     ['Vendeur', sellerLabel(l.seller_kind)],
     ['Département', l.department],
     ['Région', l.region],
-    ['Publiée ou vue pour la première fois', formatDate(l.first_seen_at)],
+    // The site's own publication date when the file has it; else our first
+    // sighting, which may be later than the real start.
+    l.posted_at
+      ? ['Publiée le', formatDate(l.posted_at)]
+      : ['Publiée ou vue pour la première fois', formatDate(l.first_seen_at)],
     ['Vue pour la dernière fois', formatDate(l.last_seen_at)],
     ['Retirée du site le', formatDate(l.removed_at)],
+    [l.removed_at ? 'Restée en ligne' : 'En ligne depuis', onlineFor(l.days_online)],
   ]
   if (l.kind === 'car') {
     return [

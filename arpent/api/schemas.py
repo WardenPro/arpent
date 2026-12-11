@@ -90,6 +90,10 @@ class ListingFull(ListingCard):
     region: Optional[str] = None
     vehicle_type: Optional[str] = None
     removed_at: Optional[int] = None
+    # When the site says the ad was published, and how long it has been (or
+    # was, once removed) on the market, in days.
+    posted_at: Optional[int] = None
+    days_online: Optional[float] = None
 
 
 class ListingDetail(BaseModel):
@@ -790,7 +794,7 @@ class SearchAlertsIn(BaseModel):
 
 class NotificationOut(BaseModel):
     id: int
-    kind: Literal["new_listing", "price_drop", "ai_pick"]
+    kind: Literal["new_listing", "price_drop", "ai_pick", "gone"]
     listing_id: str
     title: str
     detail: str

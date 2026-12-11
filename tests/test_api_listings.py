@@ -52,6 +52,9 @@ def test_detail_carries_what_only_the_page_shows(api):
     assert full["department"] == "54"
     assert full["removed_at"] is None
     assert {"region", "vehicle_type"} <= set(full)
+    # Online since our first sighting (the world has no publication date), to now.
+    assert full["posted_at"] is None
+    assert isinstance(full["days_online"], float) and full["days_online"] >= 0
 
 
 # ---------------------------------------------------------------- environs

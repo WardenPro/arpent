@@ -184,3 +184,11 @@ export function formatFullDate(epochSeconds: number): string {
     timeStyle: 'medium',
   })
 }
+
+/** « 34 jours », « 1 jour », « moins d’un jour »; nothing when unknown. */
+export function onlineFor(days: number | null | undefined): string | null {
+  if (days == null) return null
+  const d = Math.round(days)
+  if (d < 1) return 'moins d’un jour'
+  return `${new Intl.NumberFormat('fr-FR').format(d)} jour${d > 1 ? 's' : ''}`
+}

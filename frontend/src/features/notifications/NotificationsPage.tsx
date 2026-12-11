@@ -1,4 +1,4 @@
-import { BellRing, CheckCheck, Sparkles, TrendingDown } from 'lucide-react'
+import { Archive, BellRing, CheckCheck, Sparkles, TrendingDown } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useSearches, useSetAlerts, WATCH_EVERY, type AlertSwitches } from '../../api/account'
@@ -12,6 +12,7 @@ const KIND = {
   new_listing: { label: 'Nouvelle annonce', icon: BellRing },
   price_drop: { label: 'Baisse de prix', icon: TrendingDown },
   ai_pick: { label: 'Sélection IA', icon: Sparkles },
+  gone: { label: 'Annonce retirée', icon: Archive },
 } as const
 
 function Item({ n, onOpen }: { n: Notification; onOpen: () => void }) {

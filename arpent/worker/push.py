@@ -43,7 +43,7 @@ PUSH_HOSTS = ("fcm.googleapis.com", "push.services.mozilla.com", "push.apple.com
               "notify.windows.com")
 
 KIND_TITLE = {"ai_pick": "Sélection IA", "new_listing": "Nouvelle annonce",
-              "price_drop": "Baisse de prix"}
+              "price_drop": "Baisse de prix", "gone": "Annonce retirée"}
 
 
 class Gone(Exception):

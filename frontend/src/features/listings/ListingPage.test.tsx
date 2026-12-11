@@ -20,6 +20,8 @@ const flat = {
   department: '13',
   region: 'Provence-Alpes-Côte d’Azur',
   removed_at: 1_700_600_000,
+  posted_at: 1_699_000_000,
+  days_online: 18.5,
 }
 
 function page(path = '/annonces/a1') {
@@ -68,6 +70,10 @@ describe('ListingPage', () => {
     expect(screen.getByText('Région').nextSibling).toHaveTextContent('Provence-Alpes-Côte d’Azur')
     expect(screen.getByText('Code INSEE de la commune').nextSibling).toHaveTextContent('13028')
     expect(screen.getByText('Retirée du site le').nextSibling).toHaveTextContent('2023')
+    // The site's publication date replaces our first sighting, and the time it stayed up.
+    expect(screen.getByText('Publiée le').nextSibling).toHaveTextContent('2023')
+    expect(screen.queryByText('Publiée ou vue pour la première fois')).not.toBeInTheDocument()
+    expect(screen.getByText('Restée en ligne').nextSibling).toHaveTextContent('19 jours')
     // What is around it, loaded on its own.
     expect(await screen.findByRole('region', { name: 'Risques (Géorisques)' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Transports à proximité' })).toBeInTheDocument()

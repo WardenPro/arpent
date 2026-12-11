@@ -305,7 +305,7 @@ class Notification(Base):
     search_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("saved_searches.id", ondelete="SET NULL", name="fk_notifications_search"),
         nullable=True)
-    kind: Mapped[str] = mapped_column(String(20))  # new_listing | price_drop | ai_pick
+    kind: Mapped[str] = mapped_column(String(20))  # new_listing | price_drop | ai_pick | gone
     listing_id: Mapped[str] = mapped_column(String(64))
     event_at: Mapped[int] = mapped_column(Integer)
     # A snapshot, like favourites: readable after the ad is gone.

@@ -16,6 +16,11 @@ ARPENT_PROVIDERS, ARPENT_MCP_URL and ARPENT_MCP_TOKEN. On the same poll, the age
 schedules due by then are turned into queued runs (`assistant/schedules.py`),
 before the queue is claimed.
 
+On the same tick, ARPENT_LIVENESS_BATCH cached ads (500 by default, 0 turns it
+off) are checked through their photos, for free (`arpent/liveness.py`), the
+favourites first; then whoever kept a removed ad in their favourites is told
+(`favorites.py`).
+
 With ARPENT_BACKUP_DIR set, it also takes the daily backup (arpent/backup.py)
 once the last one is ARPENT_BACKUP_HOURS old (24 by default): a container stack
 then needs no cron of its own.
@@ -35,10 +40,10 @@ import os
 import time
 from pathlib import Path
 
-from .. import backup, logs
+from .. import backup, liveness, logs
 from ..appdb import db as appdb
 from ..assistant import runs, schedules, service
-from . import alerts, mail, push, watch
+from . import alerts, favorites, mail, push, watch
 
 log = logging.getLogger("arpent.worker")
 
@@ -66,6 +71,26 @@ async def watch_tick(assistant: service.Assistant) -> watch.WatchPass:
     if result.searches:
         log.info("watch: %d searches, %d live, %d picks, %d failed",
                  result.searches, result.live, result.picked, len(result.failed))
+    return result
+
+
+async def liveness_tick() -> liveness.Pass:
+    """The photo check, favourites first, then the removed favourites notified."""
+    if liveness.batch_size() == 0:
+        return liveness.Pass()
+
+    def favourite_ids() -> list[str]:
+        with appdb.session() as db:
+            return favorites.favourite_ids(db)
+
+    def notify() -> int:
+        with appdb.session() as db:
+            return favorites.notify_gone(db)
+
+    result = await liveness.run_once(priority=await asyncio.to_thread(favourite_ids))
+    told = await asyncio.to_thread(notify)
+    if told:
+        log.info("favorites: %d removed ad(s) notified", told)
     return result
 
 
@@ -147,6 +172,10 @@ async def serve(args: argparse.Namespace) -> int:
                 log.warning("watch: pass failed: %s", type(e).__name__)
                 if args.once:
                     return 1
+            try:
+                await liveness_tick()
+            except Exception as e:  # noqa: BLE001 — listings.db locked, network away…
+                log.warning("liveness: pass failed: %s", type(e).__name__)
             try:
                 await asyncio.to_thread(push_tick)
             except Exception as e:  # noqa: BLE001 — database away: next tick

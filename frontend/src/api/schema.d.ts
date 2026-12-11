@@ -1968,6 +1968,8 @@ export interface components {
       brand?: string | null
       /** City */
       city?: string | null
+      /** Days Online */
+      days_online?: number | null
       /** Department */
       department?: string | null
       /** Description */
@@ -2005,6 +2007,8 @@ export interface components {
       mileage_km?: number | null
       /** Model */
       model?: string | null
+      /** Posted At */
+      posted_at?: number | null
       /** Price */
       price?: number | null
       /** Price Per Sqm */
@@ -2293,7 +2297,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: 'new_listing' | 'price_drop' | 'ai_pick'
+      kind: 'new_listing' | 'price_drop' | 'ai_pick' | 'gone'
       /** Listing Id */
       listing_id: string
       /** Read */
