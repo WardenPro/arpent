@@ -58,8 +58,20 @@ avoir montré le résultat au propriétaire et obtenu son accord :
 1. **Branche** : travailler sur une branche `claude/<sujet>` (jamais sur `main`),
    en commits petits et lisibles ; un lot du [plan web](docs/PLAN-WEB.md) = une PR.
    Rien n'est poussé avant l'accord de l'étape 3.
-2. **Vérifier** : `python scripts/verify.py`, la commande que lance la CI (mêmes
-   contrôles, mêmes options), dans Coder :
+2. **Vérifier vite** : avant de montrer, seulement les contrôles rapides du
+   changement : le lint (ruff, ESLint, tsc) et les tests des fichiers touchés
+   (`pytest tests/test_<sujet>.py`, `npx vitest run <fichiers>`), plus la
+   compilation du front quand la démo doit le servir. Les contrôles longs
+   (`verify.py` complet, E2E, mutation) attendent le oui de l'étape 3 : le
+   propriétaire voit le résultat sans attendre qu'ils tournent.
+3. **Montrer, puis demander** : le message de fin de tâche montre le changement
+   (l'URL où le voir quand le site change, voir « Fin de tâche » ; sinon ce que
+   fait le diff) et pose une seule question : ouvrir la PR ? Dans l'app de
+   bureau, c'est la question du bilan de fin de tour, avec un bouton « Ouvre la
+   PR ». Tant que la réponse n'est pas oui, la branche reste locale : les
+   corrections demandées s'y ajoutent, puis on montre de nouveau et on redemande.
+4. **Tout vérifier, après ce oui** : `python scripts/verify.py`, la commande que
+   lance la CI (mêmes contrôles, mêmes options), dans Coder :
    `projet run ".venv/bin/python scripts/verify.py --skip security --skip lint-workflows"`
    (plus `--skip integration` sans Postgres). L'espace n'a pas Docker : les deux
    étapes qui en ont besoin passent sur le PC si Docker Desktop tourne, sinon le
@@ -68,25 +80,20 @@ avoir montré le résultat au propriétaire et obtenu son accord :
    et `npm run mutate:diff` dans `frontend/`) : chaque survivant est tué par un
    test ou, s'il est équivalent, justifié dans le code (`# equivalent mutant:
    <raison>`, `// Stryker disable next-line <Mutator>: <raison>`, voir
-   docs/TESTING.md) ; seul un survivant non justifié fait échouer.
-3. **Montrer, puis demander** : le message de fin de tâche montre le changement
-   (l'URL où le voir quand le site change, voir « Fin de tâche » ; sinon ce que
-   fait le diff) et pose une seule question : ouvrir la PR ? Dans l'app de
-   bureau, c'est la question du bilan de fin de tour, avec un bouton « Ouvre la
-   PR ». Tant que la réponse n'est pas oui, la branche reste locale : les
-   corrections demandées s'y ajoutent, puis on montre de nouveau et on redemande.
-4. **Ouvrir** la PR vers `main` après ce oui (`gh api repos/WardenPro/arpent/pulls`) :
+   docs/TESTING.md) ; seul un survivant non justifié fait échouer. Si un
+   correctif change ce qui a été montré, on remontre et on redemande.
+5. **Ouvrir** la PR vers `main` une fois tout vert (`gh api repos/WardenPro/arpent/pulls`) :
    titre court, description qui dit le quoi, le pourquoi et ce qui a été vérifié.
-   Ce oui vaut accord pour la suite : pousser les corrections, fusionner.
-5. **Suivre** : s'abonner à l'activité de la PR (`subscribe_pr_activity`), lire
+   Le oui de l'étape 3 vaut accord pour la suite : pousser les corrections, fusionner.
+6. **Suivre** : s'abonner à l'activité de la PR (`subscribe_pr_activity`), lire
    chaque échec de CI et chaque commentaire, corriger par de nouveaux commits sur
    la branche. Jamais de test désactivé ou sauté pour obtenir du vert, jamais de
    commit vide pour relancer la CI.
-6. **Fusionner** soi-même dès que tous les contrôles requis passent : *squash*
+7. **Fusionner** soi-même dès que tous les contrôles requis passent : *squash*
    via `gh api -X PUT repos/WardenPro/arpent/pulls/<n>/merge -f merge_method=squash`
    (ou l'auto-merge `.../pulls/<n>/ccr/auto_merge`), puis repartir de `main` à jour
    pour la PR suivante.
-7. **Signaler** au propriétaire ce qui a été fusionné, et s'arrêter pour lui
+8. **Signaler** au propriétaire ce qui a été fusionné, et s'arrêter pour lui
    demander quand une décision lui revient (changement de périmètre, coût,
    secret manquant, CI rouge sans correctif évident).
 
@@ -107,15 +114,20 @@ le code de la tâche.
 
 - **Elle mène à l'écran concerné** (`/annonces/<id>`, la carte sur la bonne
   commune…), pas à l'accueil. Une ligne dit quoi faire pour voir le changement
-  (cliquer sur…, demander à l'assistant…), avec le compte de démo
-  `demo@arpent.test` / `demo password 2026`.
+  (cliquer sur…, demander à l'assistant…).
+- **Elle s'ouvre sans connexion** : la démo se lance avec `--auto-login`
+  (`serve.sh demo` le passe ; lancée à la main :
+  `.venv/bin/python e2e/server.py --port 8020 --auto-login`), qui connecte
+  d'office au compte d'administration de démo. Pour le dev seulement : jamais
+  sur le site réel, ni sur le serveur des tests E2E.
 - **Elle sert la démo** (`e2e/server.py` : monde jetable, sans clé ni réseau),
   compilée depuis le dossier ou le worktree de la tâche, jamais un serveur
   qu'une autre session a laissé tourner. Le site réel (`serve.sh site`, qui lit
   `.env`) seulement si l'utilisateur le demande.
 - **Elle est vérifiée avant d'être donnée** : elle répond depuis le PC et, si un
   navigateur est à portée (panneau navigateur, Playwright), la page montre bien
-  le changement. Une URL non vérifiée ne se donne pas.
+  le changement, sans passer par la page de connexion. Une URL non vérifiée ne
+  se donne pas.
 - **Pas d'URL** quand rien ne se voit dans le site (docs, CI, tests seuls,
   refactor sans effet, outil MCP que le site n'appelle pas). Quand elle est
   impossible (Claude Code sur le web, Coder en panne) : le dire en une ligne, et
