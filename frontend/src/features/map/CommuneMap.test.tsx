@@ -1,7 +1,8 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommunesMap, MapListings } from '../../api/client'
-import CommuneMap, { TILES_PATIENCE_MS } from './CommuneMap'
+import CommuneMap from './CommuneMap'
+import { TILES_PATIENCE_MS } from './MapPlaceholder'
 import { communeZoom } from './zoom'
 
 type Handler = (e?: unknown) => void

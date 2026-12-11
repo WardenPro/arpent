@@ -20,11 +20,14 @@ const seen = vi.hoisted(() => ({
   frames: [] as unknown[],
   // The zoom the stand-in reports with its box.
   zoom: 12,
+  // The map's code still on the way, as Suspense sees a lazy chunk.
+  pending: undefined as Promise<never> | undefined,
 }))
 vi.mock('./ResultsMap', async () => {
-  const { useEffect } = await import('react')
+  const { use, useEffect } = await import('react')
   return {
     default: function FakeMap(props: ResultsMapProps) {
+      if (seen.pending) use(seen.pending)
       seen.props = props
       const { onMove, frame } = props
       useEffect(() => onMove([5.5, 43, 5.7, 43.3], seen.zoom), [onMove])
@@ -301,6 +304,27 @@ describe('Explorer — map view', () => {
       expect(location.current).toBe('/annonces?city=Bordeaux&kind=for_rent&vue=carte'),
     )
     await waitFor(() => expect(seen.frames.length).toBeGreaterThan(framed))
+  })
+
+  it('shows the picture of France while the map’s code loads, and says so offline', async () => {
+    seen.pending = new Promise<never>(() => {})
+    const path = '/annonces?city=Bordeaux&vue=carte'
+    try {
+      world()
+      const { unmount } = renderPage(<ExplorerPage />, { path })
+      const picture = await screen.findByRole('status', { name: 'Chargement de la carte' })
+      expect(picture.querySelector('svg[viewBox]')).not.toBeNull()
+      expect(screen.queryByTestId('results-map')).not.toBeInTheDocument()
+      expect(screen.queryByText('Carte indisponible hors connexion')).not.toBeInTheDocument()
+      unmount()
+
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+      renderPage(<ExplorerPage />, { path })
+      expect(await screen.findByText('Carte indisponible hors connexion')).toBeInTheDocument()
+    } finally {
+      seen.pending = undefined
+      vi.restoreAllMocks()
+    }
   })
 
   it('keeps the filters in the URL through Vente | Location and Liste | Carte', async () => {

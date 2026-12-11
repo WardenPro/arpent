@@ -272,10 +272,12 @@ async function onePin(map: Locator) {
 async function openMapView(page: Page, query: string, { drawer = true } = {}) {
   await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await page.goto(`/annonces?${query}&vue=carte`)
-  // Framed on the search, its pins drawn.
-  await expect(page.getByTestId('results-map')).toHaveAttribute('data-pinned', /^[1-9]/, {
+  // Framed on the search (the first box is flown to once the map has drawn),
+  // its pins drawn.
+  await expect(page.getByTestId('results-map')).toHaveAttribute('data-framed', 'true', {
     timeout: 15_000,
   })
+  await expect(page.getByTestId('results-map')).toHaveAttribute('data-pinned', /^[1-9]/)
   // On a phone the column is a drawer: pull it up to reach the rows.
   if (drawer && isMobile(page))
     await page.getByRole('button', { name: 'Afficher la liste' }).click()
