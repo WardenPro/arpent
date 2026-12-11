@@ -15,6 +15,8 @@ const EMPTY = { type: 'FeatureCollection' as const, features: [] }
 // Bubbles are DOM nodes (focusable, readable); past this many the DOM is the
 // bottleneck, and the smallest towns are the ones that get dropped.
 const MAX_BUBBLES = 150
+// How long the picture of France waits for the tiles once the style is up.
+export const TILES_PATIENCE_MS = 3000
 
 type Props = {
   data?: CommunesMap
@@ -144,8 +146,14 @@ export default function CommuneMap(props: Props) {
     // A style (re)load drops our layers: put them back and repaint.
     const moved = () => latest.current.onMove(bounds(map), map.getZoom())
     let styled = false
+    let patience: number | undefined
     map.on('style.load', () => {
       styled = true
+      // A tile that never answers, or a worker that never starts, would hold
+      // the picture of France up for good: past this delay the basemap fills
+      // in under the eyes instead, as before the picture.
+      window.clearTimeout(patience)
+      patience = window.setTimeout(() => setReady(true), TILES_PATIENCE_MS)
       const now = latest.current
       addLayers(map, now.base)
       paint(map, now.data, now.selected)
@@ -153,7 +161,8 @@ export default function CommuneMap(props: Props) {
     })
     // The picture of France fades out on the first complete draw: style and
     // tiles, of the basemap or of the blank fallback below. Not on `style.load`,
-    // which comes before any tile and would bare an empty map.
+    // which comes before any tile and would bare an empty map; at the latest,
+    // TILES_PATIENCE_MS after it.
     map.on('load', () => setReady(true))
     // Only a style that never came up: a tile failing mid-zoom also leaves
     // isStyleLoaded() false, and must not wipe a basemap that is on screen.
@@ -176,6 +185,7 @@ export default function CommuneMap(props: Props) {
       if (typeof code === 'string') latest.current.onSelect(code)
     })
     return () => {
+      window.clearTimeout(patience)
       map.remove()
       mapRef.current = null
     }

@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommunesMap, MapListings } from '../../api/client'
-import CommuneMap from './CommuneMap'
+import CommuneMap, { TILES_PATIENCE_MS } from './CommuneMap'
 
 type Handler = (e?: unknown) => void
 
@@ -327,6 +327,48 @@ describe('CommuneMap', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     // It fades out over the map rather than vanishing.
     expect(picture).toHaveClass('invisible', 'opacity-0')
+  })
+
+  it('lifts the picture a while after the style, should the tiles never come', () => {
+    vi.useFakeTimers()
+    try {
+      renderMap()
+      // No style yet: nothing to show in its place, however long it takes.
+      act(() => {
+        vi.advanceTimersByTime(10 * TILES_PATIENCE_MS)
+      })
+      const picture = screen.getByRole('status', { name: 'Chargement de la carte' })
+      fire('style.load')
+      act(() => {
+        vi.advanceTimersByTime(TILES_PATIENCE_MS - 1)
+      })
+      expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBe(picture)
+      // A second style (the satellite) starts the wait over.
+      fire('style.load')
+      act(() => {
+        vi.advanceTimersByTime(TILES_PATIENCE_MS - 1)
+      })
+      expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBe(picture)
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(picture).toHaveClass('invisible', 'opacity-0')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves no wait behind once gone', () => {
+    vi.useFakeTimers()
+    try {
+      const view = renderMap()
+      fire('style.load')
+      view.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says the map is unavailable offline, over the picture of France', () => {
