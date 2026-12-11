@@ -94,7 +94,9 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
 
 /**
  * « Carte » (capture 4): sale prices by commune, ads as orange bubbles; zoomed
- * in to the street, one pin per ad instead.
+ * in to the street, one pin per ad instead. Zoomed out past a region (the
+ * page opens on France), the overview: the départements outlined, coloured
+ * by price, their ads counted inside.
  */
 export function MapPage() {
   const [kind, setKind] = useState<MapKind>('for_sale')

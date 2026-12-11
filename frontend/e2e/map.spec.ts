@@ -18,8 +18,9 @@ test('describe a place → the map centres on it → a commune → its ads', asy
   await page.goto('/carte')
   const legend = page.getByRole('region', { name: 'Légende' })
   await expect(legend).toContainText(/zone affichée/i)
-  // All of France is wider than the choropleth draws.
-  await expect(legend).toContainText('Zoomez sur une région')
+  // All of France is wider than the communes: the départements instead.
+  await expect(legend).toContainText('Vue par département')
+  await expect(page.getByTestId('commune-map')).toHaveAttribute('data-drawn-cells', /^[1-9]\d*$/)
 
   const box = page.getByRole('textbox', { name: 'Décrire le bien' })
   await box.fill('appartement 3 pièces à Nancy')
@@ -42,6 +43,31 @@ test('describe a place → the map centres on it → a commune → its ads', asy
   await expect(page).toHaveURL(/\/annonces\?.*city=Nancy/)
   await expect(page).toHaveURL(/property_type=apartment/)
   await expect(page.getByRole('article').first()).toContainText('Nancy')
+})
+
+test('zoomed out on France, a département shows its ads and leads to its communes', async ({
+  page,
+}) => {
+  await page.goto('/carte')
+  const legend = page.getByRole('region', { name: 'Légende' })
+  await expect(legend).toContainText('Vue par département')
+  // Every département of France outlined; the demo world sells in five of them
+  // (its four towns' and Bordeaux's), and has ads in four.
+  await expect(legend).toContainText(/ventes · 5 départements · \d+ annonces/)
+  await expect(page.getByTestId('commune-map')).toHaveAttribute('data-drawn-cells', /^[1-9]\d*$/)
+  // Its ads counted inside each of them.
+  const nancy = page.getByRole('button', {
+    name: /^Meurthe-et-Moselle \(54\) : \d+ annonces, zoomer dessus$/,
+  })
+  await expect(nancy).toBeVisible()
+  await expect(page.getByRole('button', { name: /zoomer dessus$/ })).toHaveCount(4)
+
+  await nancy.click()
+  // Down to the communes: their figures, and the town's own bubble.
+  await expect(legend).toContainText(/\d+ communes? ·/)
+  await expect(legend).not.toContainText('Vue par département')
+  await expect(page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /zoomer dessus$/ })).toHaveCount(0)
 })
 
 test('zoomed in on a town, its ads stay on the map, one pin each, and open', async ({ page }) => {

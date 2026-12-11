@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommunesMap, MapListings } from '../../api/client'
 import CommuneMap from './CommuneMap'
+import { communeZoom } from './zoom'
 
 type Handler = (e?: unknown) => void
 
@@ -10,9 +11,13 @@ const fake = vi.hoisted(() => {
     handlers: {} as Record<string, Handler>,
     layers: new Set<string>(),
     sources: new Set<string>(['openmaptiles']),
-    markers: [] as { el: HTMLElement; removed: boolean }[],
+    markers: [] as { el: HTMLElement; removed: boolean; at?: unknown }[],
     calls: [] as [string, ...unknown[]][],
     styleLoaded: false,
+    // What our sources and layers were added with, by id.
+    specs: {} as Record<string, unknown>,
+    // What cameraForBounds answers: the view that fits the box asked.
+    camera: undefined as { center: [number, number]; zoom: number } | undefined,
   }
   class Map {
     constructor(opts: { style: unknown }) {
@@ -26,14 +31,16 @@ const fake = vi.hoisted(() => {
       if (!state.sources.has(id)) return undefined
       return { setData: (d: unknown) => state.calls.push(['setData', d]) }
     }
-    addSource(id: string) {
+    addSource(id: string, spec: unknown) {
       state.sources.add(id)
+      state.specs[id] = spec
     }
     getLayer(id: string) {
       return state.layers.has(id) ? { id } : undefined
     }
     addLayer(l: { id: string }) {
       state.layers.add(l.id)
+      state.specs[l.id] = l
     }
     removeLayer(id: string) {
       state.layers.delete(id)
@@ -59,6 +66,16 @@ const fake = vi.hoisted(() => {
     fitBounds(b: unknown) {
       state.calls.push(['fitBounds', b])
     }
+    flyTo(opts: unknown) {
+      state.calls.push(['flyTo', opts])
+    }
+    cameraForBounds(b: unknown, opts: unknown) {
+      state.calls.push(['cameraForBounds', b, opts])
+      return state.camera
+    }
+    getContainer() {
+      return { clientWidth: 1024, clientHeight: 512 }
+    }
     queryRenderedFeatures() {
       return [{}, {}]
     }
@@ -73,12 +90,13 @@ const fake = vi.hoisted(() => {
     }
   }
   class Marker {
-    entry: { el: HTMLElement; removed: boolean }
+    entry: { el: HTMLElement; removed: boolean; at?: unknown }
     constructor(opts: { element: HTMLElement }) {
       this.entry = { el: opts.element, removed: false }
       state.markers.push(this.entry)
     }
-    setLngLat() {
+    setLngLat(at: unknown) {
+      this.entry.at = at
       return this
     }
     addTo() {
@@ -107,6 +125,7 @@ const DATA: CommunesMap = {
   type: 'FeatureCollection',
   features: [],
   communes: [commune('a', 3), commune('b', 0), commune('c', 40)],
+  departments: [],
   breaks: [1000],
   too_wide: false,
   truncated: false,
@@ -146,7 +165,9 @@ function reset() {
   fake.state.layers.clear()
   fake.state.sources = new Set(['openmaptiles'])
   fake.state.markers = []
+  fake.state.specs = {}
   fake.state.styleLoaded = false
+  fake.state.camera = undefined
 }
 
 /** Fires one of the fake map's listeners, as MapLibre would, inside React's act(). */
@@ -174,7 +195,11 @@ describe('CommuneMap', () => {
 
     // The style lands: our layers go in (no buildings outside 3D), data is painted.
     fire('style.load')
-    expect([...fake.state.layers]).toEqual(['communes-fill', 'communes-selected'])
+    expect([...fake.state.layers]).toEqual([
+      'communes-fill',
+      'communes-selected',
+      'departements-outline',
+    ])
     fake.state.styleLoaded = true
     view.rerender(<CommuneMap {...props} data={DATA} selected="c" />)
     expect(called('setData').at(-1)?.[1]).toBe(DATA)
@@ -188,6 +213,10 @@ describe('CommuneMap', () => {
     const live = fake.state.markers.filter((m) => !m.removed)
     expect(live.map((m) => m.el.textContent)).toEqual(['40', '3'])
     expect(live[0]?.el.getAttribute('aria-label')).toBe('Ville c : 40 annonces')
+    expect(live[0]?.at).toEqual([6.5, 48.5])
+    // Grows with the log of the count: 22 px plus 7 per power of ten.
+    expect(live.map((m) => m.el.style.width)).toEqual(['33px', '25px'])
+    expect(live[0]?.el.style.height).toBe('33px')
     live[1]?.el.click()
     expect(onSelect).toHaveBeenCalledWith('a')
     fake.state.handlers['click:communes-fill']?.({
@@ -208,7 +237,11 @@ describe('CommuneMap', () => {
     expect(called('setStyle')).toHaveLength(1)
     expect(JSON.stringify(called('setStyle')[0]?.[1])).toContain('arcgisonline')
     fire('style.load')
-    expect([...fake.state.layers]).toEqual(['communes-fill', 'communes-selected'])
+    expect([...fake.state.layers]).toEqual([
+      'communes-fill',
+      'communes-selected',
+      'departements-outline',
+    ])
     expect(called('setData').at(-1)?.[1]).toBe(DATA)
     view.rerender(<CommuneMap {...props} data={DATA} base="plan" />)
     fire('style.load')
@@ -300,6 +333,124 @@ describe('CommuneMap', () => {
     onMove.mockClear()
     fire('move')
     expect(onMove).not.toHaveBeenCalled()
+  })
+
+  it('zoomed out past a region, outlines the départements, counts their ads, zooms into one', () => {
+    reset()
+    const onSelect = vi.fn()
+    const dep = (code: string, nom: string, ads: number, lat: number, lng: number) => ({
+      code,
+      nom,
+      ads,
+      sales: 10,
+      median_ppsqm: 3000,
+      lat,
+      lng,
+      bbox: [lng - 0.5, lat - 0.5, lng + 0.5, lat + 0.5],
+    })
+    const overview: CommunesMap = {
+      ...DATA,
+      communes: [],
+      too_wide: true,
+      departments: [
+        dep('13', 'Bouches-du-Rhône', 3, 43.3, 5.4),
+        dep('48', 'Lozère', 0, 44.5, 3.5),
+        dep('54', 'Meurthe-et-Moselle', 12, 48.7, 6.2),
+      ],
+    }
+    const view = render(
+      <CommuneMap base="plan" focus={null} selected={null} onMove={vi.fn()} onSelect={onSelect} />,
+    )
+    fire('style.load')
+    // The départements' outlines: a line over the features that carry one,
+    // their source crediting IGN and Etalab (Licence Ouverte).
+    expect(fake.state.specs['departements-outline']).toEqual({
+      id: 'departements-outline',
+      type: 'line',
+      source: 'communes',
+      filter: ['has', 'departement'],
+      paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.8 },
+    })
+    expect(fake.state.specs['communes']).toMatchObject({
+      type: 'geojson',
+      attribution: 'Départements © IGN, Etalab',
+    })
+    // A click before any data, or off any feature, moves nothing.
+    fake.state.handlers['click:communes-fill']?.({})
+    fake.state.handlers['click:communes-fill']?.({
+      features: [{ properties: { departement: '54' } }],
+    })
+    expect(called('flyTo')).toHaveLength(0)
+    view.rerender(
+      <CommuneMap
+        base="plan"
+        focus={null}
+        selected={null}
+        onMove={vi.fn()}
+        onSelect={onSelect}
+        data={overview}
+      />,
+    )
+    // A count inside each département that has ads, none for Lozère.
+    const live = fake.state.markers.filter((m) => !m.removed)
+    expect(live.map((m) => m.el.textContent)).toEqual(['3', '12'])
+    expect(live.map((m) => m.at)).toEqual([
+      [5.4, 43.3],
+      [6.2, 48.7],
+    ])
+    const [marseille, nancy] = live.map((m) => m.el)
+    expect(nancy?.getAttribute('aria-label')).toBe(
+      'Meurthe-et-Moselle (54) : 12 annonces, zoomer dessus',
+    )
+    expect(nancy?.title).toBe('Meurthe-et-Moselle : cliquer pour zoomer')
+
+    // Small enough for the communes' view: all of it on screen.
+    const least = communeZoom(1024, 512, 48.7)
+    fake.state.camera = { center: [6.1, 48.6], zoom: least }
+    nancy?.click()
+    expect(called('cameraForBounds').at(-1)).toEqual([
+      'cameraForBounds',
+      [5.7, 48.2, 6.7, 49.2],
+      { padding: 40 },
+    ])
+    expect(called('flyTo').at(-1)?.[1]).toEqual({ center: [6.1, 48.6], zoom: least })
+
+    // Wider than that view: as much of it as the communes allow, on its middle.
+    fake.state.camera = { center: [5.3, 43.2], zoom: 5 }
+    marseille?.click()
+    expect(called('flyTo').at(-1)?.[1]).toEqual({
+      center: [5.3, 43.2],
+      zoom: communeZoom(1024, 512, 43.3),
+    })
+    fake.state.camera = undefined
+    nancy?.click()
+    expect(called('flyTo').at(-1)?.[1]).toEqual({ center: [6.2, 48.7], zoom: least })
+
+    // A click on the département itself, ads or not, does the same.
+    const flights = called('flyTo').length
+    fake.state.camera = { center: [3.5, 44.5], zoom: 9 }
+    fake.state.handlers['click:communes-fill']?.({
+      features: [{ properties: { departement: '48', nom: 'Lozère' } }],
+    })
+    expect(called('flyTo').at(-1)?.[1]).toEqual({ center: [3.5, 44.5], zoom: 9 })
+    // Outside any listed département, nothing moves; no commune is selected.
+    fake.state.handlers['click:communes-fill']?.({ features: [{ properties: {} }] })
+    fake.state.handlers['click:communes-fill']?.({ features: [] })
+    expect(called('flyTo')).toHaveLength(flights + 1)
+    expect(onSelect).not.toHaveBeenCalled()
+
+    // Back to the communes: their bubbles replace the départements' counts.
+    view.rerender(
+      <CommuneMap
+        base="plan"
+        focus={null}
+        selected={null}
+        onMove={vi.fn()}
+        onSelect={onSelect}
+        data={DATA}
+      />,
+    )
+    expect(liveLabels()).toEqual(['40', '3'])
   })
 
   it('keeps the bubbles of the communes when the map is zoomed', () => {

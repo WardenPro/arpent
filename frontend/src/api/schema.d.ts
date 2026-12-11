@@ -1680,13 +1680,20 @@ export interface components {
     /**
      * CommunesMap
      * @description GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus
-     *     the commune list and the legend's six classes.
+     *     the commune list and the legend's six classes. `too_wide`: wider than a
+     *     region, no commune is drawn; `features` are then the outlines of the
+     *     départements it touches, listed in `departments`.
      */
     CommunesMap: {
       /** Breaks */
       breaks: number[]
       /** Communes */
       communes: components['schemas']['CommuneOut'][]
+      /**
+       * Departments
+       * @default []
+       */
+      departments: components['schemas']['DepartmentOut'][]
       /** Features */
       features: {
         [key: string]: unknown
@@ -1720,6 +1727,30 @@ export interface components {
       reason?: string | null
       /** Source */
       source?: string | null
+    }
+    /**
+     * DepartmentOut
+     * @description A département of the overview: its €/m² and its active ads, all of
+     *     them, not only those in the box; `lat`/`lng` place its label inside its
+     *     outline, `bbox` (west, south, east, north) is the outline's extent.
+     */
+    DepartmentOut: {
+      /** Ads */
+      ads: number
+      /** Bbox */
+      bbox: number[]
+      /** Code */
+      code: string
+      /** Lat */
+      lat: number
+      /** Lng */
+      lng: number
+      /** Median Ppsqm */
+      median_ppsqm?: number | null
+      /** Nom */
+      nom: string
+      /** Sales */
+      sales: number
     }
     /** DocumentOut */
     DocumentOut: {
@@ -2136,6 +2167,11 @@ export interface components {
       ads: number
       /** Communes */
       communes: number
+      /**
+       * Departments
+       * @default 0
+       */
+      departments: number
       /** Median Ppsqm */
       median_ppsqm?: number | null
       /** Sales */

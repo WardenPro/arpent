@@ -7,11 +7,12 @@ const LOADED: CommunesMap = {
   type: 'FeatureCollection',
   features: [],
   communes: [],
+  departments: [],
   breaks: [2000, 2200, 2400, 2600, 2800],
   too_wide: false,
   truncated: false,
   value_kind: 'weighted_cell_medians',
-  zone: { communes: 2, sales: 240, ads: 1, median_ppsqm: 2350 },
+  zone: { communes: 2, departments: 0, sales: 240, ads: 1, median_ppsqm: 2350 },
 }
 
 describe('Legend', () => {
@@ -27,7 +28,18 @@ describe('Legend', () => {
     const legend = screen.getByRole('region', { name: 'Légende' })
     expect(legend).toHaveAttribute('aria-busy', 'false')
     expect(legend).toHaveTextContent('240 ventes · 2 communes · 1 annonce')
-    expect(within(legend).getAllByRole('listitem')).toHaveLength(6)
+    // French spacing (a narrow no-break space) made plain.
+    const ranges = within(legend)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent?.replace(/\s/g, ' '))
+    expect(ranges).toEqual([
+      '< 2 000 €/m²',
+      '2 000 – 2 200 €/m²',
+      '2 200 – 2 400 €/m²',
+      '2 400 – 2 600 €/m²',
+      '2 600 – 2 800 €/m²',
+      '≥ 2 800 €/m²',
+    ])
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
@@ -44,9 +56,44 @@ describe('Legend', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
-  it('asks for a smaller area, rather than a skeleton, when the view is too wide', () => {
-    render(<Legend data={{ ...LOADED, too_wide: true, zone: null }} loading />)
-    expect(screen.getByText(/Zoomez sur une région/)).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  it('sums up the départements and says how to reach the communes when the view is too wide', () => {
+    const zone = { communes: 0, departments: 3, sales: 900, ads: 12, median_ppsqm: 3100 }
+    render(<Legend data={{ ...LOADED, too_wide: true, zone }} loading={false} />)
+    const legend = screen.getByRole('region', { name: 'Légende' })
+    expect(legend).toHaveTextContent('3 100 €/m² · 900 ventes · 3 départements · 12 annonces')
+    expect(within(legend).getAllByRole('listitem')).toHaveLength(6)
+    expect(screen.getByText(/^Vue par département/)).toHaveTextContent(
+      'Vue par département. Cliquez sur un département, ou zoomez, pour les prix par commune.',
+    )
+  })
+
+  it('names its unit when a single one is priced: a commune, or a département', () => {
+    const one = { ...LOADED, breaks: [] }
+    const view = render(<Legend data={one} loading={false} />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('Une seule commune avec un prix')
+    const zone = { communes: 0, departments: 1, sales: 30, ads: 0, median_ppsqm: 2400 }
+    view.rerender(<Legend data={{ ...one, too_wide: true, zone }} loading={false} />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('Un seul département avec un prix')
+    expect(screen.getByRole('region', { name: 'Légende' })).toHaveTextContent(
+      '30 ventes · 1 département · 0 annonce',
+    )
+  })
+
+  it('only says how to zoom in when the overview has nothing priced', () => {
+    const zone = { communes: 0, departments: 0, sales: 0, ads: 0, median_ppsqm: null }
+    render(<Legend data={{ ...LOADED, too_wide: true, zone }} loading={false} />)
+    expect(screen.getByText(/^Vue par département/)).toBeInTheDocument()
+    expect(screen.queryByText('Aucune vente dans la zone.')).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+  })
+
+  it('reads each view by its own units: communes, then départements', () => {
+    const zone = { communes: 0, departments: 2, sales: 40, ads: 3, median_ppsqm: null }
+    const view = render(<Legend data={{ ...LOADED, zone }} loading={false} />)
+    expect(screen.getByText('Aucune vente dans la zone.')).toBeInTheDocument()
+    expect(screen.queryByText(/^Vue par département/)).not.toBeInTheDocument()
+    const flat = { ...zone, communes: 5, departments: 0 }
+    view.rerender(<Legend data={{ ...LOADED, too_wide: true, zone: flat }} loading={false} />)
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
   })
 })
