@@ -225,6 +225,8 @@ def _asking_12m(where: list[str], params: list[Any]) -> dict:
     from .store import market_window_sql
 
     started = started_at_sql()
+    # equivalent mutant: SQL keywords are case-insensitive
+    conditions = " AND ".join(where)
     # B608: `where` is the fixed fragments of `_cached_listings`, the window and
     # the start column come from module code; every value is bound.
     row = query(
@@ -235,7 +237,7 @@ def _asking_12m(where: list[str], params: list[Any]) -> dict:
                    median((removed_at - {started}) / 86400.0)
                        FILTER (WHERE removed_at IS NOT NULL) AS removed_median_days
             FROM lbc.listings
-            WHERE {market_window_sql()} AND price > 0 AND {' AND '.join(where)}""",  # nosec B608
+            WHERE {market_window_sql()} AND price > 0 AND {conditions}""",  # nosec B608
         tuple(params),
     )[0]
     for k in ("median_price", "median_ppsqm"):

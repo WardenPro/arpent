@@ -316,7 +316,8 @@ def test_the_summary_lists_each_survivor_with_its_diff():
     survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "-    return 1\n+    return 2")
     assert mutate_diff.summary([survivor], total=12, base="0123456789abcdef") == (
         f"{HEAD}, **1 survivant** sur les lignes modifiées "
-        "(à tuer par un test, ou à justifier comme équivalent dans la PR) :\n"
+        "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
+        "`# equivalent mutant: <raison>`) :\n"
         "\n`arpent.x.x_f__mutmut_3` (survived)\n\n```diff\n-    return 1\n+    return 2\n```\n")
 
 
@@ -330,6 +331,55 @@ def test_the_summary_counts_the_survivors():
 def test_the_summary_says_so_when_nothing_survives():
     assert mutate_diff.summary([], total=12, base="0123456789abcdef") == (
         f"{HEAD}, aucun ne survit sur les lignes modifiées.\n")
+
+
+EXCUSED = Mutant("arpent.x.x_f__mutmut_7", "survived", frozenset({4}),
+                 '-    sql = "IS NULL"\n+    sql = "is null"', "SQL keywords are case-insensitive")
+
+
+def test_the_summary_lists_the_excused_survivors_with_their_reason():
+    assert mutate_diff.summary([], total=12, base="0123456789abcdef", excused=[EXCUSED]) == (
+        f"{HEAD}, aucun survivant non justifié sur les lignes modifiées.\n"
+        "\n1 mutant équivalent, justifié dans le code :\n"
+        "\n`arpent.x.x_f__mutmut_7` (survived) : SQL keywords are case-insensitive\n"
+        '\n```diff\n-    sql = "IS NULL"\n+    sql = "is null"\n```\n')
+
+
+def test_the_summary_lists_both_the_failing_and_the_excused():
+    survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "d")
+    text = mutate_diff.summary([survivor], total=12, base="0123456789abcdef",
+                               excused=[EXCUSED, EXCUSED])
+    assert text.startswith(f"{HEAD}, **1 survivant** sur")
+    assert "\n2 mutants équivalents, justifiés dans le code :\n" in text
+    assert text.index("mutmut_3") < text.index("mutmut_7")
+
+
+COMMENTED = """def f(rows):
+    sql = "IS NULL"  # equivalent mutant: SQL keywords are case-insensitive
+    # Asked once per chunk.
+    # equivalent mutant: an empty chunk asks
+    #   for nothing.
+    n = len(rows)
+    # equivalent mutant:
+    m = 2
+    # equivalent mutant: too far above
+
+    k = 3
+    return n
+""".splitlines()
+
+
+@pytest.mark.parametrize(("lines", "reason"), [
+    ({2}, "SQL keywords are case-insensitive"),
+    ({6}, "an empty chunk asks for nothing."),          # the block above, reason run on
+    ({6, 2}, "SQL keywords are case-insensitive"),      # the first line that says it
+    ({8}, ""),                                          # a marker without a reason
+    ({11}, ""),                                         # not right above: a blank line between
+    ({12}, ""),                                         # nothing said
+    ({0, 99}, ""),                                      # outside the file
+])
+def test_the_reason_is_read_next_to_the_mutated_line(lines, reason):
+    assert mutate_diff.justification(lines, COMMENTED) == reason
 
 
 @pytest.mark.parametrize(("numbers", "text"), [
@@ -599,6 +649,17 @@ def test_the_command_fails_on_a_survivor_of_a_changed_line(command, tmp_path, ca
     assert "diff two" not in out
     assert command.summary.read_text(encoding="utf-8") == (
         mutate_diff.summary([on_changed], total=3, base="abc123") + "\n")
+
+
+def test_an_excused_survivor_does_not_fail_the_command(command, capsys):
+    excused = Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({2}), "diff one", "same SQL")
+    command.mutants = [excused, Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset())]
+
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+
+    assert "\ndiff one\n(equivalent: same SQL)\n" in capsys.readouterr().out
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([], total=2, base="abc123", excused=[excused]) + "\n")
 
 
 def test_the_command_passes_when_nothing_survives_on_a_changed_line(command):

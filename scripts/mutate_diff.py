@@ -7,7 +7,13 @@ Takes the Python modules of `arpent/` changed since `--base` (default: the
 merge base with origin/main; committed, uncommitted and untracked work alike),
 has mutmut mutate the functions that contain a changed line, and fails on every
 mutant left undetected on a changed line. Each one is printed with
-`mutmut show`: kill it with a test, or argue in the PR that it is equivalent.
+`mutmut show`: kill it with a test or, when no test can (the same behaviour
+for every input), say why next to the code, on the mutated line or in the
+comment right above it:
+
+    # equivalent mutant: SQL keywords are case-insensitive
+
+Such a survivor is excused, not failed, and listed with its reason.
 
 mutmut only mutates the body of top-level functions and of the methods of
 top-level classes, and skips decorated ones (@staticmethod and @classmethod
@@ -17,8 +23,8 @@ The run has its own mutmut configuration, laid over `[tool.mutmut]` of
 pyproject.toml (the nightly run's) without changing it, and its own directory,
 `mutants-diff/`, emptied first. mutmut forks: on Windows, run this in Coder.
 
-Exit codes: 0 nothing undetected on a changed line (or nothing to mutate, as
-printed), 1 survivors, 2 usage, git or mutmut error.
+Exit codes: 0 nothing undetected on a changed line but excused survivors (or
+nothing to mutate, as printed), 1 survivors, 2 usage, git or mutmut error.
 """
 from __future__ import annotations
 
@@ -58,6 +64,9 @@ FAILING = frozenset({"survived", "no tests", "not checked"})
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name
 TITLE = "### Mutation du diff (Python)\n\n"
 
+# The comment that excuses a survivor: on the mutated line, or in the block of
+# comment lines right above it, where the reason may go on over the next lines.
+JUSTIFICATION = re.compile(r"#\s*equivalent mutant:\s*(\S.*?)\s*$")
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 _QUOTED = re.compile(r'"(.+)"')
 
@@ -78,6 +87,7 @@ class Mutant:
     status: str
     lines: frozenset[int]  # lines of the source file that the mutant changes
     diff: str = ""
+    reason: str = ""  # why it is equivalent, as written in the code; "" if not said
 
 
 def _path(field: str) -> str:
@@ -187,20 +197,64 @@ def mutated_lines(show: str, first: int, last: int, file_lines: list[str]) -> se
     return {n for n, text in text_by_line.items() if text in removed}
 
 
+def _comment(text: str) -> str | None:
+    """The text of a comment-only line, None for any other line."""
+    stripped = text.strip()
+    return stripped[1:].strip() if stripped.startswith("#") else None
+
+
+def justification(lines: Iterable[int], file_lines: list[str]) -> str:
+    """Why the mutant of `lines` is equivalent, as written next to them; "" if not.
+
+    The marker goes on a mutated line itself, or in the comment lines right
+    above one, where the reason may run on over the comment lines that follow."""
+    for n in sorted(lines):
+        if not 1 <= n <= len(file_lines):
+            continue
+        inline = JUSTIFICATION.search(file_lines[n - 1])
+        if inline:
+            return inline[1]
+        top = n - 1
+        while top > 0 and _comment(file_lines[top - 1]) is not None:
+            top -= 1
+        block = file_lines[top:n - 1]
+        for i, text in enumerate(block):
+            found = JUSTIFICATION.search(text)
+            if found:
+                more = [_comment(t) or "" for t in block[i + 1:]]
+                return " ".join([found[1], *more]).strip()
+    return ""
+
+
 def failing_on_changed(mutants: Iterable[Mutant], changed: set[int]) -> list[Mutant]:
     """The mutants left undetected on one of the `changed` lines."""
     return [m for m in mutants if m.status in FAILING and not m.lines.isdisjoint(changed)]
 
 
-def summary(survivors: list[Mutant], *, total: int, base: str) -> str:
-    """Markdown for the run's summary on GitHub (in French, like the other ones)."""
+def summary(survivors: list[Mutant], *, total: int, base: str,
+            excused: Iterable[Mutant] = ()) -> str:
+    """Markdown for the run's summary on GitHub (in French, like the other ones).
+
+    `survivors` fail the run; `excused` are the survivors whose equivalence the
+    code explains, listed with their reason so that the review reads each one."""
     head = f"{TITLE}Base `{base[:12]}` : {total} mutants dans les fonctions modifiées"
-    if not survivors:
+    excused = list(excused)
+    if survivors:
+        plural = "s" if len(survivors) > 1 else ""
+        out = [f"{head}, **{len(survivors)} survivant{plural}** sur les lignes modifiées "
+               "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
+               "`# equivalent mutant: <raison>`) :\n"]
+        out += [f"\n`{m.key}` ({m.status})\n\n```diff\n{m.diff}\n```\n" for m in survivors]
+    elif excused:
+        out = [f"{head}, aucun survivant non justifié sur les lignes modifiées.\n"]
+    else:
         return f"{head}, aucun ne survit sur les lignes modifiées.\n"
-    plural = "s" if len(survivors) > 1 else ""
-    out = [f"{head}, **{len(survivors)} survivant{plural}** sur les lignes modifiées "
-           "(à tuer par un test, ou à justifier comme équivalent dans la PR) :\n"]
-    out += [f"\n`{m.key}` ({m.status})\n\n```diff\n{m.diff}\n```\n" for m in survivors]
+    if excused:
+        plural = "s" if len(excused) > 1 else ""
+        out.append(f"\n{len(excused)} mutant{plural} équivalent{plural}, justifié{plural} "
+                   "dans le code :\n")
+        out += [f"\n`{m.key}` ({m.status}) : {m.reason}\n\n```diff\n{m.diff}\n```\n"
+                for m in excused]
     return "".join(out)
 
 
@@ -296,7 +350,8 @@ def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
             continue
         first, last = (spans[key][0], spans[key][2]) if key in spans else (function.first, function.last)
         show = _show(key)
-        mutants.append(Mutant(key, status, frozenset(mutated_lines(show, first, last, file_lines)), show))
+        lines = frozenset(mutated_lines(show, first, last, file_lines))
+        mutants.append(Mutant(key, status, lines, show, justification(lines, file_lines)))
     return mutants
 
 
@@ -376,10 +431,12 @@ def main(argv: list[str] | None = None) -> int:
         _report(f"{TITLE}mutmut ne produit aucun mutant dans les fonctions modifiées : rien à tester.")
         return 0
 
-    survivors = [m for path, found in by_path.items() for m in failing_on_changed(found or [], changed[path])]
-    for m in survivors:
-        print(f"\n{m.diff}")
-    _report(summary(survivors, total=len(mutants), base=base))
+    undetected = [m for path, found in by_path.items() for m in failing_on_changed(found or [], changed[path])]
+    survivors = [m for m in undetected if not m.reason]
+    excused = [m for m in undetected if m.reason]
+    for m in undetected:
+        print(f"\n{m.diff}" + (f"\n(equivalent: {m.reason})" if m.reason else ""))
+    _report(summary(survivors, total=len(mutants), base=base, excused=excused))
     return 1 if survivors else 0
 
 

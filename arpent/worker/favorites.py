@@ -39,6 +39,7 @@ def favourite_ids(db: Session) -> list[str]:
 def _removed(ids: list[str], since: int) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     with store._connect(store._DEFAULT_PATH) as conn:
+        # equivalent mutant: a step of 1 reads overlapping chunks into the same dict
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
             sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk)))
@@ -74,6 +75,8 @@ def notify_gone(db: Session, now: Optional[int] = None) -> int:
         return 0
     seen = {(u, lid, at) for u, lid, at in db.execute(
         select(Notification.user_id, Notification.listing_id, Notification.event_at).where(
+            # equivalent mutant: without the IN, the read is wider but the set it is tested against
+            # is the same
             Notification.kind == KIND, Notification.listing_id.in_(removed)))}
     added = 0
     for f in favs:

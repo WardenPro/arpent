@@ -377,10 +377,13 @@ def detail(listing_id: str) -> Optional[dict]:
         return None
     row = d.pop("listing")
     images = "images" if _has_images_column() else "NULL AS images"
+    # equivalent mutant: SQL keywords and column names are case-insensitive; a column reference
+    # keeps its stored name, and the missing column reads None under any alias
     posted = "posted_at" if has_listing_column("posted_at") else "NULL AS posted_at"
     # B608: `images`, `posted` and the distances are fixed fragments (see above).
     found = query(
         f"SELECT {images}, {posted}, {_proximity_select()}, department, region, "  # nosec B608
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "removed_at FROM lbc.listings WHERE id = ?",
         (listing_id,),
     )

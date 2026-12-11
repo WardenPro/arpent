@@ -149,6 +149,7 @@ def commune_yield(
 
     # A rental let since last spring is still what the commune asks: removed
     # ads count for a year (store.MARKET_WINDOW_DAYS), as they do in the CTE.
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     where = [f"kind IN {RENTAL_KINDS}", market_window_sql(), "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
