@@ -58,7 +58,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import store
+from . import logs, store
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +73,13 @@ STALE_DAYS = 2.0          # seen by a search within this: online, not checked
 RECHECK_H = 20.0          # an ad is checked at most this often
 MIN_GAP_H = 12.0          # between the first and the last missing vote
 VOTES = 2                 # missing checks in a row before removed_at
-PHOTOS = 2                # photos asked per ad: the first and the last
 CANARIES = 3
 MAX_MISSING_SHARE = 0.8
 MIN_FOR_SHARE = 50        # under this many conclusive answers the ceiling is not read
 BATCH = 500
 CONCURRENCY = 8
+HOUR_S = 3600
+DAY_S = 86400
 TIMEOUT_S = 10.0
 USER_AGENT = "arpent-liveness/1.0 (+photo availability check)"
 
@@ -95,15 +96,17 @@ def batch_size() -> int:
     return max(0, int(_env_float("ARPENT_LIVENESS_BATCH", BATCH)))
 
 
-def photo_urls(images: Optional[str], n: int = PHOTOS) -> list[str]:
+def photo_urls(images: Optional[str]) -> list[str]:
     """The photos worth asking: the first and the last, on a known CDN only.
 
     Two rather than one because a seller who replaces a photo keeps the ad
     online; two rather than all because the answer is the same for every photo
     of a purged ad.
     """
+    if not images:
+        return []
     try:
-        urls = json.loads(images or "[]")
+        urls = json.loads(images)
     except ValueError:
         return []
     if not isinstance(urls, list):
@@ -111,8 +114,7 @@ def photo_urls(images: Optional[str], n: int = PHOTOS) -> list[str]:
     ok = [u for u in urls if isinstance(u, str) and _known(u)]
     if not ok:
         return []
-    picked = [ok[0], ok[-1]] if n >= 2 else [ok[0]]
-    return list(dict.fromkeys(picked))[:max(1, n)]
+    return list(dict.fromkeys([ok[0], ok[-1]]))
 
 
 def _known(url: str) -> bool:
@@ -160,8 +162,41 @@ async def check_ad(client: httpx.AsyncClient, urls: list[str]) -> str:
 
 
 # ------------------------------------------------------------------ the store
+#
+# The SQL lives here, as constants: values are always bound, and the statements
+# read the same in one place as the rules they apply.
 
 _COLUMNS = "id, images, last_seen_at, gone_votes, gone_since"
+_DUE = ("FROM listings WHERE removed_at IS NULL AND images LIKE '%img.leboncoin.fr%' "
+        "AND last_seen_at < ? AND (checked_at IS NULL OR checked_at < ?)")
+_SUSPECTS_SQL = f"SELECT {_COLUMNS} {_DUE} AND gone_votes > 0 ORDER BY gone_since LIMIT ?"
+_PRIORITY_SQL = f"SELECT {_COLUMNS} {_DUE} AND gone_votes = 0 AND id IN ({{ph}}) LIMIT ?"
+_OLDEST_SQL = (f"SELECT {_COLUMNS} {_DUE} AND gone_votes = 0 "
+               "ORDER BY checked_at IS NOT NULL, checked_at, last_seen_at LIMIT ?")
+_CANARIES_SQL = (f"SELECT {_COLUMNS} FROM listings WHERE removed_at IS NULL "
+                 "AND images LIKE '%img.leboncoin.fr%' AND last_seen_at >= ? "
+                 "ORDER BY last_seen_at DESC LIMIT ?")
+# Every write is guarded on the `last_seen_at` read at selection: a search that
+# saw the ad meanwhile wins.
+_GUARD = "WHERE id=? AND last_seen_at=? AND removed_at IS NULL"
+_PRESENT_SQL = ("UPDATE listings SET checked_at=?, check_status=?, gone_votes=0, "
+                f"gone_since=NULL {_GUARD}")
+_MISSING_SQL = ("UPDATE listings SET checked_at=?, check_status=?, "
+                f"gone_votes=gone_votes+1, gone_since=COALESCE(gone_since, ?) {_GUARD}")
+_REMOVE_SQL = ("UPDATE listings SET removed_at=gone_since WHERE id=? AND removed_at IS NULL "
+               "AND gone_votes >= ? AND ? - gone_since >= ?")
+_UNKNOWN_SQL = f"UPDATE listings SET checked_at=?, check_status=? {_GUARD}"
+_BY_STATUS_SQL = ("SELECT check_status s, COUNT(*) n FROM listings "
+                  "WHERE removed_at IS NULL GROUP BY check_status")
+_SUSPECT_COUNT_SQL = "SELECT COUNT(*) FROM listings WHERE removed_at IS NULL AND gone_votes > 0"
+# Removed by the photo check: gone_since is set and is the removal date.
+_LAG_SQL = ("SELECT COUNT(*) n, AVG((gone_since - last_seen_at) / 86400.0) d "
+            "FROM listings WHERE removed_at IS NOT NULL AND removed_at = gone_since")
+_CHUNK = 500  # ids per IN (...), under SQLite's bound-parameter limit
+
+
+def _clock(now: Optional[float]) -> float:
+    return time.time() if now is None else now
 
 
 def due(limit: int, *, now: Optional[float] = None,
@@ -173,31 +208,20 @@ def due(limit: int, *, now: Optional[float] = None,
     `RECHECK_H`. The photo host is filtered in SQL on its name only; `photo_urls`
     checks the scheme and host properly before anything is asked.
     """
-    t = now if now is not None else time.time()
-    where = ("removed_at IS NULL AND images LIKE '%img.leboncoin.fr%' "
-             "AND last_seen_at < ? AND (checked_at IS NULL OR checked_at < ?)")
-    params: list[Any] = [int(t - STALE_DAYS * 86400), int(t - RECHECK_H * 3600)]
+    t = _clock(now)
+    params = (int(t - STALE_DAYS * DAY_S), int(t - RECHECK_H * HOUR_S))
     prio = list(dict.fromkeys(priority))
-    rows: list[dict] = []
     with store._connect(path or store._DEFAULT_PATH) as conn:
-        # B608: `where` and the columns are module constants, values are bound.
-        rows += [dict(r) for r in conn.execute(
-            f"SELECT {_COLUMNS} FROM listings WHERE {where} AND gone_votes > 0 "  # nosec B608
-            "ORDER BY gone_since LIMIT ?", (*params, limit))]
-        for i in range(0, len(prio), 500):
+        rows = [dict(r) for r in conn.execute(_SUSPECTS_SQL, (*params, limit))]
+        for i in range(0, len(prio), _CHUNK):
             if len(rows) >= limit:
                 break
-            chunk = prio[i:i + 500]
-            ph = ",".join("?" * len(chunk))
-            rows += [dict(r) for r in conn.execute(
-                f"SELECT {_COLUMNS} FROM listings WHERE {where} AND gone_votes = 0 "  # nosec B608
-                f"AND id IN ({ph}) LIMIT ?", (*params, *chunk, limit - len(rows)))]
+            chunk = prio[i:i + _CHUNK]
+            sql = _PRIORITY_SQL.format(ph=",".join("?" * len(chunk)))
+            rows += [dict(r) for r in conn.execute(sql, (*params, *chunk, limit - len(rows)))]
         if len(rows) < limit:
             taken = {r["id"] for r in rows}
-            more = conn.execute(
-                f"SELECT {_COLUMNS} FROM listings WHERE {where} AND gone_votes = 0 "  # nosec B608
-                "ORDER BY checked_at IS NOT NULL, checked_at, last_seen_at LIMIT ?",
-                (*params, limit)).fetchall()
+            more = conn.execute(_OLDEST_SQL, (*params, limit)).fetchall()
             rows += [dict(r) for r in more if r["id"] not in taken][:limit - len(rows)]
     return rows
 
@@ -205,12 +229,9 @@ def due(limit: int, *, now: Optional[float] = None,
 def canaries(n: int = CANARIES, *, now: Optional[float] = None,
              path: Optional[Path] = None) -> list[dict]:
     """Ads a search saw in the last day: online, so their photos must be there."""
-    t = now if now is not None else time.time()
+    since = int(_clock(now) - DAY_S)
     with store._connect(path or store._DEFAULT_PATH) as conn:
-        return [dict(r) for r in conn.execute(
-            f"SELECT {_COLUMNS} FROM listings WHERE removed_at IS NULL "  # nosec B608
-            "AND images LIKE '%img.leboncoin.fr%' AND last_seen_at >= ? "
-            "ORDER BY last_seen_at DESC LIMIT ?", (int(t - 86400), n))]
+        return [dict(r) for r in conn.execute(_CANARIES_SQL, (since, n))]
 
 
 def record(results: dict[str, str], seen: dict[str, int], *, votes_allowed: bool,
@@ -221,33 +242,19 @@ def record(results: dict[str, str], seen: dict[str, int], *, votes_allowed: bool
     the ad since then wins, and the row is left alone. With `votes_allowed`
     False (a guard tripped) the missing verdicts are written as unknown.
     """
-    t = int(now if now is not None else time.time())
+    t = int(_clock(now))
     removed: list[str] = []
     with store._connect(path or store._DEFAULT_PATH) as conn:
         for ad_id, verdict in results.items():
             guard = (ad_id, seen[ad_id])
             if verdict == PRESENT:
-                conn.execute(
-                    "UPDATE listings SET checked_at=?, check_status=?, gone_votes=0, "
-                    "gone_since=NULL WHERE id=? AND last_seen_at=? AND removed_at IS NULL",
-                    (t, PRESENT, *guard))
+                conn.execute(_PRESENT_SQL, (t, PRESENT, *guard))
             elif verdict == MISSING and votes_allowed:
-                conn.execute(
-                    "UPDATE listings SET checked_at=?, check_status=?, "
-                    "gone_votes=gone_votes+1, gone_since=COALESCE(gone_since, ?) "
-                    "WHERE id=? AND last_seen_at=? AND removed_at IS NULL",
-                    (t, MISSING, t, *guard))
-                hit = conn.execute(
-                    "UPDATE listings SET removed_at=gone_since WHERE id=? AND "
-                    "removed_at IS NULL AND gone_votes >= ? AND ? - gone_since >= ?",
-                    (ad_id, VOTES, t, int(MIN_GAP_H * 3600))).rowcount
-                if hit:
+                conn.execute(_MISSING_SQL, (t, MISSING, t, *guard))
+                if conn.execute(_REMOVE_SQL, (ad_id, VOTES, t, MIN_GAP_H * HOUR_S)).rowcount:
                     removed.append(ad_id)
             else:
-                conn.execute(
-                    "UPDATE listings SET checked_at=?, check_status=? "
-                    "WHERE id=? AND last_seen_at=? AND removed_at IS NULL",
-                    (t, UNKNOWN, *guard))
+                conn.execute(_UNKNOWN_SQL, (t, UNKNOWN, *guard))
     return removed
 
 
@@ -332,36 +339,31 @@ async def run_once(limit: Optional[int] = None, *, priority: Iterable[str] = (),
 def report(*, path: Optional[Path] = None) -> dict[str, Any]:
     """Counts over the whole cache, no request: what the checks have found."""
     with store._connect(path or store._DEFAULT_PATH) as conn:
-        by_status = {r["s"] or "never": r["n"] for r in conn.execute(
-            "SELECT check_status s, COUNT(*) n FROM listings "
-            "WHERE removed_at IS NULL GROUP BY check_status")}
-        suspects = conn.execute(
-            "SELECT COUNT(*) FROM listings WHERE removed_at IS NULL AND gone_votes > 0"
-        ).fetchone()[0]
-        # Removed by the photo check: gone_since is set and is the removal date.
-        lag = conn.execute(
-            "SELECT COUNT(*) n, AVG((gone_since - last_seen_at) / 86400.0) d "
-            "FROM listings WHERE removed_at IS NOT NULL AND removed_at = gone_since"
-        ).fetchone()
+        by_status = {r["s"] or "never": r["n"] for r in conn.execute(_BY_STATUS_SQL)}
+        suspects = conn.execute(_SUSPECT_COUNT_SQL).fetchone()[0]
+        lag = conn.execute(_LAG_SQL).fetchone()
+    days = lag["d"]
     return {"active_by_last_check": by_status, "suspects": suspects,
             "removed_by_photos": lag["n"],
-            "mean_days_last_seen_to_missing": round(lag["d"], 1) if lag["d"] else None}
+            "mean_days_last_seen_to_missing": None if days is None else round(days, 1)}
+
+
+DESCRIPTION = "Is a cached ad still online? Asked of its photos, for free."
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    p = argparse.ArgumentParser(prog="arpent.liveness",
-                                description=(__doc__ or "").splitlines()[0])
+    """The CLI: one pass (exit 1 when a guard voided its votes), or `--report`."""
+    p = argparse.ArgumentParser(prog="arpent.liveness", description=DESCRIPTION)
     p.add_argument("--limit", type=int, default=None, help="ads to check (ARPENT_LIVENESS_BATCH)")
     p.add_argument("--report", action="store_true", help="the counts only, no request")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup("DEBUG" if args.verbose else None)
     if args.report:
-        print(json.dumps(report(), indent=2, ensure_ascii=False))
+        print(json.dumps(report(), indent=2))
         return 0
     result = asyncio.run(run_once(args.limit))
-    print(json.dumps(result.as_dict(), ensure_ascii=False))
+    print(json.dumps(result.as_dict()))
     return 1 if result.tripped else 0
 
 

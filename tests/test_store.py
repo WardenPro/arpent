@@ -403,7 +403,11 @@ def test_posted_at_reads_both_sites_formats():
     # SeLoger: ISO 8601 with an offset, or Z.
     assert store.posted_at_seconds("2026-01-02T09:00:00Z") == 1767344400
     assert store.posted_at_seconds("2026-01-02T10:00:00+01:00") == 1767344400
+    assert store.posted_at_seconds(" 2026-01-02 10:00:00\n") == 1767344400
+    # Summer: UTC+2.
+    assert store.posted_at_seconds("2026-07-02 10:00:00") == 1782979200
     assert store.posted_at_seconds("hier") is None
+    assert store.posted_at_seconds("") is None
     assert store.posted_at_seconds(None) is None
 
 
@@ -425,6 +429,24 @@ def test_days_online():
     # Still online: to now.
     assert store.days_online({"posted_at": 0}, now=2.5 * day) == 2.5
     assert store.days_online({}) is None
+    # A publication date of 0 is a date, not a missing one.
+    assert store.days_online({"posted_at": 0, "first_seen_at": day}, now=3 * day) == 3.0
+    # Rounded to a tenth; a clock behind the start gives 0, not a negative.
+    assert store.days_online({"posted_at": 0, "removed_at": 1.26 * day}) == 1.3
+    assert store.days_online({"posted_at": 0, "removed_at": 1.24 * day}) == 1.2
+    assert store.days_online({"posted_at": 10 * day, "removed_at": 0}) == 0.0
+    assert store.days_online({"posted_at": "0", "removed_at": "86400"}) == 1.0
+
+
+def test_days_online_reads_the_clock():
+    now = time.time()
+    assert store.days_online({"posted_at": now - 2 * 86400}) == 2.0
+
+
+def test_the_market_window_fragment():
+    assert store.market_window_sql(400 * 86400) == "(removed_at IS NULL OR removed_at >= 3024000)"
+    cutoff = int(store.market_window_sql().split(">= ")[1].rstrip(")"))
+    assert abs(cutoff - (time.time() - 365 * 86400)) < 60
 
 
 def test_the_market_window_keeps_a_year_of_removed_ads(db):

@@ -25,6 +25,10 @@ log = logging.getLogger(__name__)
 KIND = "gone"
 SEARCH_NAME = "Favoris"
 LOOKBACK_DAYS = 7
+DAY_S = 86400
+_CHUNK = 500  # ids per IN (...): far under SQLite's bound on parameters
+_REMOVED_SQL = ("SELECT id, title, price, city, posted_at, first_seen_at, removed_at "
+                "FROM listings WHERE removed_at >= ? AND id IN ({ph})")
 
 
 def favourite_ids(db: Session) -> list[str]:
@@ -35,13 +39,10 @@ def favourite_ids(db: Session) -> list[str]:
 def _removed(ids: list[str], since: int) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     with store._connect(store._DEFAULT_PATH) as conn:
-        for i in range(0, len(ids), 500):
-            chunk = ids[i:i + 500]
-            ph = ",".join("?" * len(chunk))
-            for r in conn.execute(
-                "SELECT id, title, price, city, posted_at, first_seen_at, removed_at "
-                f"FROM listings WHERE removed_at >= ? AND id IN ({ph})",  # nosec B608
-                (since, *chunk)):
+        for i in range(0, len(ids), _CHUNK):
+            chunk = ids[i:i + _CHUNK]
+            sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk)))
+            for r in conn.execute(sql, (since, *chunk)):
                 out[r["id"]] = dict(r)
     return out
 
@@ -68,7 +69,7 @@ def notify_gone(db: Session, now: Optional[int] = None) -> int:
     favs = db.execute(select(Favorite.user_id, Favorite.listing_id, Favorite.created_at)).all()
     if not favs:
         return 0
-    removed = _removed(sorted({f.listing_id for f in favs}), t - LOOKBACK_DAYS * 86400)
+    removed = _removed(sorted({f.listing_id for f in favs}), t - LOOKBACK_DAYS * DAY_S)
     if not removed:
         return 0
     seen = {(u, lid, at) for u, lid, at in db.execute(

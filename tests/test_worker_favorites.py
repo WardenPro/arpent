@@ -122,3 +122,91 @@ def test_the_worker_skips_it_all_when_turned_off(listings, monkeypatch):
 
     monkeypatch.setattr(liveness, "run_once", boom)
     assert asyncio.run(worker_main.liveness_tick()).checked == 0
+
+
+# ---------- the detail line, word by word
+
+@pytest.mark.parametrize(("row", "text"), [
+    ({"posted_at": T0, "removed_at": T0 + DAY, "price": 1000, "city": "Annecy"},
+     f"Retirée après 1 jour en ligne · dernier prix {alerts.euros(1000)} · Annecy"),
+    ({"posted_at": T0, "removed_at": T0 + 2 * DAY}, "Retirée après 2 jours en ligne"),
+    ({"first_seen_at": T0, "removed_at": T0 + DAY // 3}, "Retirée après 0 jour en ligne"),
+    ({"removed_at": T0, "price": 0, "city": ""}, "Retirée du site"),
+    ({"removed_at": T0, "city": "Lyon"}, "Retirée du site · Lyon"),
+])
+def test_detail(row, text):
+    assert favorites.detail(row) == text
+
+
+def test_detail_is_cut_to_fit():
+    assert len(favorites.detail({"removed_at": T0, "city": "x" * 400})) == 300
+
+
+# ---------- which removals count
+
+def test_the_look_back_edge_and_the_favourite_of_the_same_second(listings):
+    uid = _user("a@x.fr")
+    edge = T0 - favorites.LOOKBACK_DAYS * DAY
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=? WHERE id='old'", (edge,))
+        conn.execute("UPDATE listings SET removed_at=? WHERE id='up'", (edge - 1,))
+    _fav(uid, "old", edge - 1)       # removed exactly at the edge: told
+    _fav(uid, "up", edge - 2)        # a second before it: old news
+    _fav(uid, "sold", T0 - DAY)      # favourite of the very second it left: not news
+    with db.session() as s:
+        assert favorites.notify_gone(s, now=T0) == 1
+    assert [(lid, at) for _, _, lid, _, at in _notes()] == [("old", edge)]
+    with db.session() as s:
+        n = s.scalars(select(Notification)).one()
+        assert (n.search_id, n.kind, n.search_name) == (None, "gone", "Favoris")
+
+
+def test_a_title_is_cut_and_a_missing_one_is_empty(listings):
+    uid = _user("a@x.fr")
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET title=?, removed_at=? WHERE id='up'",
+                     ("t" * 300, T0 - DAY))
+        conn.execute("UPDATE listings SET title=NULL WHERE id='sold'")
+    for lid in ("sold", "up"):
+        _fav(uid, lid, T0 - 40 * DAY)
+    with db.session() as s:
+        assert favorites.notify_gone(s, now=T0) == 2
+    with db.session() as s:
+        titles = {n.listing_id: n.title for n in s.scalars(select(Notification))}
+    assert titles == {"sold": "", "up": "t" * 200}
+
+
+def test_no_removed_favourite_adds_nothing(listings):
+    uid = _user("a@x.fr")
+    _fav(uid, "up", T0 - 40 * DAY)
+    with db.session() as s:
+        assert favorites.notify_gone(s, now=T0) == 0
+    assert _notes() == []
+
+
+def test_the_real_clock_when_none_is_given(listings):
+    uid = _user("a@x.fr")
+    now = int(time.time())
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=? WHERE id='sold'", (now - DAY,))
+    _fav(uid, "sold", now - 40 * DAY)
+    with db.session() as s:
+        assert favorites.notify_gone(s) == 1
+
+
+def test_favourites_are_read_in_chunks(listings, monkeypatch):
+    monkeypatch.setattr(favorites, "_CHUNK", 1)
+    got = favorites._removed(["old", "sold", "up"], T0 - 40 * DAY)
+    assert sorted(got) == ["old", "sold"]
+    assert got["sold"]["removed_at"] == T0 - DAY
+    assert set(got["sold"]) == {"id", "title", "price", "city", "posted_at",
+                                "first_seen_at", "removed_at"}
+
+
+def test_favourite_ids_are_distinct(listings):
+    a, b = _user("a@x.fr"), _user("b@x.fr")
+    for uid in (a, b):
+        _fav(uid, "up", T0)
+    _fav(a, "sold", T0)
+    with db.session() as s:
+        assert sorted(favorites.favourite_ids(s)) == ["sold", "up"]

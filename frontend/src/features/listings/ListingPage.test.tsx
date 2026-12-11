@@ -120,8 +120,11 @@ describe('ListingPage', () => {
               mileage_km: 45000,
               url: 'javascript:alert(1)',
               dpe: null,
+              first_seen_at: 1_700_000_000,
             }),
             vehicle_type: 'Citadine',
+            // Still online, and no publication date from the site.
+            days_online: 3.2,
             market: { decote_pct: -8, market: { expected_price: 12000, n: 14 } },
           },
           comparables: [
@@ -142,6 +145,12 @@ describe('ListingPage', () => {
     expect(screen.queryByRole('link', { name: /Voir l’annonce/ })).not.toBeInTheDocument()
     expect(screen.getByText('Marque')).toBeInTheDocument()
     expect(screen.getByText('Type de véhicule').nextSibling).toHaveTextContent('Citadine')
+    expect(screen.getByText('Publiée ou vue pour la première fois').nextSibling).toHaveTextContent(
+      '2023',
+    )
+    expect(screen.queryByText('Publiée le')).not.toBeInTheDocument()
+    expect(screen.getByText('En ligne depuis').nextSibling).toHaveTextContent('3 jours')
+    expect(screen.queryByText('Restée en ligne')).not.toBeInTheDocument()
     // Schools and flood zones say nothing about a car: not even asked.
     expect(screen.queryByRole('region', { name: 'Risques (Géorisques)' })).not.toBeInTheDocument()
     expect(sent(spy).some((r) => r.includes('/environs'))).toBe(false)

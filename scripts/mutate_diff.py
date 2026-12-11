@@ -45,7 +45,8 @@ MUTANTS_DIR = "mutants-diff"
 # mutmut runs the suite inside a copy of the project that holds the package, the
 # tests and what it is told to copy. These are the other files the tests read;
 # when a test starts reading a new one, the run stops at once and names the test.
-ALSO_COPY = [".github/", ".devcontainer/", ".env.example", "deploy/", "docker/", "e2e/", "scripts/"]
+ALSO_COPY = [".github/", ".devcontainer/", ".env.example", "deploy/", "docker/", "e2e/", "scripts/",
+             "frontend/package.json"]
 # The schemathesis pass checks status codes against the schema and the
 # benchmarks time 20 000 listings: neither checks a result, and every mutant of
 # a function they reach would pay for them again (about a minute for the fuzz).
@@ -361,6 +362,9 @@ def main(argv: list[str] | None = None) -> int:
 
     configure_mutmut(sorted(targets))
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
+    for name in ALSO_COPY:  # mutmut copies a lone file without making its folder
+        if not name.endswith("/"):
+            (Path(MUTANTS_DIR) / name).parent.mkdir(parents=True, exist_ok=True)
     options = ["--max-children", str(args.max_children)] if args.max_children else []
     patterns = [mutant_pattern(path, f.key) for path, functions in targets.items() for f in functions]
     code = mutmut("run", *options, *patterns)

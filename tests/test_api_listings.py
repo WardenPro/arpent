@@ -1,11 +1,15 @@
 """`/api/v1/listings` and `/api/v1/img` through the FastAPI app."""
 from __future__ import annotations
 
+import sqlite3
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from arpent import duck
 from arpent.api import images, main
+from arpent.tools import cache_search
 
 from .test_cache_search import PHOTOS, explorer  # noqa: F401 — fixture re-export
 from .test_web import world  # noqa: F401 — explorer depends on it
@@ -288,3 +292,27 @@ def test_parse_endpoint_resolves_communes_from_dvf(api):
     assert {"field": "city", "label": "Nancy", "value": None} in body["chips"]
     # And the filters it returns are accepted as they are by the search.
     assert api.get("/api/v1/listings", params=body["filters"]).status_code == 200
+
+
+def test_detail_counts_from_the_publication_to_the_removal(explorer):  # noqa: F811
+    with sqlite3.connect(explorer / "listings.db") as conn:
+        conn.execute("UPDATE listings SET first_seen_at=?, posted_at=?, removed_at=? "
+                     "WHERE id='seaview'", (1_000_000, 1_000_000 - 5 * 86400,
+                                            1_000_000 + 30 * 86400))
+    duck.close()
+    full = cache_search.detail("seaview")["listing"]
+    assert (full["posted_at"], full["removed_at"]) == (1_000_000 - 5 * 86400,
+                                                       1_000_000 + 30 * 86400)
+    assert full["days_online"] == 35.0
+
+
+def test_detail_on_a_file_without_the_publication_date(explorer):  # noqa: F811
+    with sqlite3.connect(explorer / "listings.db") as conn:
+        conn.execute("ALTER TABLE listings DROP COLUMN posted_at")
+        conn.execute("UPDATE listings SET first_seen_at=?, removed_at=? WHERE id='seaview'",
+                     (1_000_000, 1_000_000 + 2 * 86400))
+    duck.close()
+    duck._columns_seen.clear()
+    full = cache_search.detail("seaview")["listing"]
+    assert full["posted_at"] is None
+    assert full["days_online"] == 2.0

@@ -68,3 +68,18 @@ def test_a_missing_column_is_asked_again_once_the_file_is_migrated(lbc, monkeypa
     assert duck.has_listing_column("posted_at") is False  # within the recheck delay
     monkeypatch.setattr(duck, "_RECHECK_S", 0.0)
     assert duck.has_listing_column("posted_at") is True
+
+
+def test_a_file_with_the_publication_date_starts_from_it(lbc):
+    assert duck.started_at_sql() == "coalesce(posted_at, first_seen_at)"
+    assert duck.has_listing_column("nope") is False
+
+
+def test_a_column_found_stays_found_for_that_file(lbc, monkeypatch, tmp_path):
+    monkeypatch.setattr(duck, "_RECHECK_S", 0.0)
+    assert duck.has_listing_column("posted_at") is True
+    lbc.execute("ALTER TABLE lbc.listings DROP COLUMN posted_at")
+    assert duck.has_listing_column("posted_at") is True  # never asked again
+    # Another listings.db is another question.
+    monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "other.db")
+    assert duck.has_listing_column("posted_at") is False

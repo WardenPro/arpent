@@ -512,7 +512,7 @@ def posted_at_seconds(value: Optional[str]) -> Optional[int]:
     if not value:
         return None
     try:
-        when = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        when = datetime.fromisoformat(str(value).strip())  # Z read since 3.11
     except ValueError:
         return None
     if when.tzinfo is None:
