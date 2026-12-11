@@ -247,6 +247,9 @@ def configure_mutmut(files: list[str]) -> None:
 
     mutmut_config._config_reader = lambda: reader
     mutmut_config.reset_config()
+    for name in ALSO_COPY:  # mutmut copies a lone file without making its folder
+        if not name.endswith("/"):
+            (Path(MUTANTS_DIR) / name).parent.mkdir(parents=True, exist_ok=True)
 
 
 def mutmut(*argv: str) -> int:
@@ -360,11 +363,8 @@ def main(argv: list[str] | None = None) -> int:
         _report(f"{TITLE}Aucune fonction que mutmut sait muter parmi les lignes modifiées : rien à muter.")
         return 0
 
-    configure_mutmut(sorted(targets))
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
-    for name in ALSO_COPY:  # mutmut copies a lone file without making its folder
-        if not name.endswith("/"):
-            (Path(MUTANTS_DIR) / name).parent.mkdir(parents=True, exist_ok=True)
+    configure_mutmut(sorted(targets))
     options = ["--max-children", str(args.max_children)] if args.max_children else []
     patterns = [mutant_pattern(path, f.key) for path, functions in targets.items() for f in functions]
     code = mutmut("run", *options, *patterns)
