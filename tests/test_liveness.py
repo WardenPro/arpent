@@ -562,6 +562,7 @@ def test_cli_help(capsys, monkeypatch):
         liveness.main(["--help"])
     out = capsys.readouterr().out
     assert out.startswith("usage: arpent.liveness ")
-    for text in (liveness.DESCRIPTION, "ads to check (ARPENT_LIVENESS_BATCH)",
-                 "the counts only, no request"):
-        assert text in out
+    lines = [line.strip() for line in out.splitlines()]
+    assert liveness.DESCRIPTION in lines
+    assert "--limit LIMIT  ads to check (ARPENT_LIVENESS_BATCH)" in lines
+    assert "--report       the counts only, no request" in lines
