@@ -2,7 +2,7 @@
 # which is the source of truth — `pip install -e ".[dev]"` also pulls the
 # test + lint tooling.
 # <2: mcp 2.0 removed `mcp.server.fastmcp`, which server.py imports.
-mcp[cli]>=1.2.0,<2
+mcp[cli]>=1.2.0,<3
 patchright>=1.48
 pydantic>=2.5
 anyio>=4.0

@@ -17,7 +17,7 @@ dependencies = [
     # resolving to 2.x fails at import time — every tool in server.py is
     # registered on a FastMCP instance. Lift the pin only together with the
     # migration to the 2.x server API.
-    "mcp[cli]>=1.2.0,<2",
+    "mcp[cli]>=1.2.0,<3",
     "patchright>=1.48",
     "pydantic>=2.5",
     "anyio>=4.0",
