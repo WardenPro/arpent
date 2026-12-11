@@ -7,24 +7,32 @@ import { MapPage } from './MapPage'
 
 // MapLibre needs WebGL; the page is tested against a stand-in that exposes
 // the props it receives and lets the test fire the map's callbacks.
-const seen = vi.hoisted(() => ({ props: {} as Record<string, unknown> }))
-vi.mock('./CommuneMap', () => ({
-  default: (props: {
-    onMove: (b: number[], z: number) => void
-    onSelect: (code: string) => void
-    onOpen: (id: string) => void
-  }) => {
-    seen.props = props
-    return (
-      <div>
-        <button onClick={() => props.onMove([6.1, 48.6, 6.3, 48.8], 11)}>bouger</button>
-        <button onClick={() => props.onMove([6.18, 48.69, 6.19, 48.7], 15)}>zoomer</button>
-        <button onClick={() => props.onSelect('54395')}>choisir Nancy</button>
-        <button onClick={() => props.onOpen('ad/1')}>ouvrir</button>
-      </div>
-    )
-  },
+// `pending`: the map's code still on the way, as Suspense sees a lazy chunk.
+const seen = vi.hoisted(() => ({
+  props: {} as Record<string, unknown>,
+  pending: undefined as Promise<never> | undefined,
 }))
+vi.mock('./CommuneMap', async () => {
+  const { use } = await import('react')
+  return {
+    default: function CommuneMapStub(props: {
+      onMove: (b: number[], z: number) => void
+      onSelect: (code: string) => void
+      onOpen: (id: string) => void
+    }) {
+      if (seen.pending) use(seen.pending)
+      seen.props = props
+      return (
+        <div>
+          <button onClick={() => props.onMove([6.1, 48.6, 6.3, 48.8], 11)}>bouger</button>
+          <button onClick={() => props.onMove([6.18, 48.69, 6.19, 48.7], 15)}>zoomer</button>
+          <button onClick={() => props.onSelect('54395')}>choisir Nancy</button>
+          <button onClick={() => props.onOpen('ad/1')}>ouvrir</button>
+        </div>
+      )
+    },
+  }
+})
 
 const PINS: MapListings = {
   listings: [
@@ -218,6 +226,26 @@ describe('MapPage', () => {
         'Les 2 annonces les plus récentes sur 412 sont épinglées : zoomez pour voir les autres.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('shows the picture of France while the map loads, and says so offline', async () => {
+    stubApi({ 'GET /api/v1/map/communes': () => ({ body: MAP }) })
+    seen.pending = new Promise<never>(() => {})
+    try {
+      const view = renderPage(<MapPage />)
+      expect(
+        await screen.findByRole('status', { name: 'Chargement de la carte' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByText('Carte indisponible hors connexion')).not.toBeInTheDocument()
+      view.unmount()
+
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+      renderPage(<MapPage />)
+      expect(await screen.findByText('Carte indisponible hors connexion')).toBeInTheDocument()
+    } finally {
+      seen.pending = undefined
+      vi.restoreAllMocks()
+    }
   })
 
   it('says when the map stops updating for want of a connection', () => {

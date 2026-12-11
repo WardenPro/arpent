@@ -49,6 +49,11 @@
   --series-3: #00b894;
   --series-4: #6a4ce2;
   --series-5: #ee7fac;
+  /* The basemap's own land, sea and borders (OpenFreeMap Liberty, and Dark
+     below): the Carte page's picture of France stands in for it while it loads. */
+  --map-land: #f8f4f0;
+  --map-water: #9ebdff;
+  --map-border: #68686a;
 }
 
 :root.dark {
@@ -65,6 +70,9 @@
   --series-3: #00a888;
   --series-4: #9887ef;
   --series-5: #e24d8b;
+  --map-land: #0c0c0c;
+  --map-water: #1b1b1d;
+  --map-border: #3b3b3b;
 }
 
 @theme inline {
@@ -76,6 +84,9 @@
   --color-muted: var(--muted);
   --color-accent-fg: var(--accent-text);
   --color-success-fg: var(--success-text);
+  --color-map-land: var(--map-land);
+  --color-map-water: var(--map-water);
+  --color-map-border: var(--map-border);
 }
 
 html,
