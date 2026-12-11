@@ -451,6 +451,10 @@ jobs:
           $cli sh -c 'cd ~ && arpent-serve demo'
           $cli sh -c 'curl -sf http://127.0.0.1:8010/healthz && arpent-serve status | grep -q "demo : en marche"'
           $cli arpent-serve stop
+          # What an agent runs to show its work (CLAUDE.md, « Fin de tâche »).
+          $cli sh -c 'cd ~ && ARPENT_DEMO_PORT=8020 arpent-serve demo'
+          $cli sh -c 'curl -sf http://127.0.0.1:8020/healthz && arpent-serve status | grep -q "port 8020"'
+          $cli arpent-serve stop
 
   security:
     name: Security audits

@@ -8,9 +8,11 @@
 #   arpent-serve status   what is running
 #   arpent-serve logs     the last lines of each log
 #   arpent-serve stop     stop everything
+#   ARPENT_DEMO_PORT=8020 arpent-serve demo   the demo on another port
 #
 # Everything listens on 127.0.0.1: Coder's port forward goes through the
 # workspace agent, and arpent-mcp refuses any other address without a token.
+# A port another server holds is refused, never taken for this one's.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 RUN=.cache/run
@@ -23,7 +25,7 @@ export ARPENT_COOKIE_SECURE="${ARPENT_COOKIE_SECURE:-0}"
 
 port_of() {
   case "$1" in
-    demo) echo 8010 ;;
+    demo) echo "${ARPENT_DEMO_PORT:-8010}" ;;
     mcp) echo 8000 ;;
     api) echo 8003 ;;
   esac
@@ -33,6 +35,29 @@ running() {
   local pid
   pid=$(cat "$RUN/$1.pid" 2>/dev/null) || return 1
   kill -0 "$pid" 2>/dev/null
+}
+
+# The port the service was started on, which may not be today's default.
+started_port() {
+  cat "$RUN/$1.port" 2>/dev/null || port_of "$1"
+}
+
+# Checked before anything else: a server another tree or session left on the
+# port would answer wait_http as if it were the one just started.
+free_port() {
+  local name=$1 port
+  port=$(port_of "$name")
+  if running "$name"; then
+    if [ "$(started_port "$name")" != "$port" ]; then
+      echo "$name tourne déjà sur le port $(started_port "$name") : arpent-serve stop d'abord" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo "$name : le port $port est déjà pris par un autre serveur" >&2
+    exit 1
+  fi
 }
 
 # Started in a session of its own (setsid), so the hang-up sent when the
@@ -45,6 +70,7 @@ launch() {
     echo "$name tourne déjà (pid $(cat "$RUN/$name.pid"))"
     return 0
   fi
+  port_of "$name" >"$RUN/$name.port"
   # shellcheck disable=SC2016 # expanded by the inner bash, on purpose
   setsid -f bash -c 'echo $$ > "$0"; exec "$@"' "$RUN/$name.pid" "$@" \
     >>"$LOGS/$name.log" 2>&1 </dev/null
@@ -90,13 +116,18 @@ load_env() {
 }
 
 serve_demo() {
+  local port
+  port=$(port_of demo)
+  free_port demo
   need_spa
-  launch demo .venv/bin/python e2e/server.py --port 8010
-  wait_http demo http://127.0.0.1:8010/healthz
+  launch demo .venv/bin/python e2e/server.py --port "$port"
+  wait_http demo "http://127.0.0.1:$port/healthz"
   echo "compte de démo : demo@arpent.test / demo password 2026"
 }
 
 serve_site() {
+  free_port mcp
+  free_port api
   need_spa
   load_env
   launch mcp env MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000 .venv/bin/arpent-mcp --http
@@ -110,7 +141,7 @@ status() {
   local name
   for name in $SERVICES; do
     if running "$name"; then
-      echo "$name : en marche (pid $(cat "$RUN/$name.pid"), port $(port_of "$name"))"
+      echo "$name : en marche (pid $(cat "$RUN/$name.pid"), port $(started_port "$name"))"
     else
       echo "$name : arrêté"
     fi
@@ -126,7 +157,7 @@ stop() {
       for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
       echo "$name arrêté"
     fi
-    rm -f "$RUN/$name.pid"
+    rm -f "$RUN/$name.pid" "$RUN/$name.port"
   done
 }
 
@@ -146,7 +177,7 @@ case "${1:-}" in
   logs) logs ;;
   stop) stop ;;
   *)
-    sed -n '6,10p' "$0" | sed 's/^# //' >&2
+    sed -n '6,11p' "$0" | sed 's/^# //' >&2
     exit 2
     ;;
 esac
