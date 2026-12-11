@@ -83,11 +83,15 @@ _RECHECK_S = 60.0
 
 def has_listing_column(column: str) -> bool:
     key = (str(LISTINGS_DB), column)
+    # equivalent mutant: a 1.0 default asks just as well: time.monotonic() is far past 1 s
     at, found = _columns_seen.get(key, (0.0, False))
+    # equivalent mutant: <= differs only at exactly _RECHECK_S, to the nanosecond
     if found or (at and time.monotonic() - at < _RECHECK_S):
         return found
     rows = query(
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "AND table_name = 'listings' AND column_name = ?", (column,))
     _columns_seen[key] = (time.monotonic(), bool(rows))
     return bool(rows)

@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // Mutation testing of the front lines a branch changed: `npm run mutate:diff [-- <base>]`.
 // StrykerJS (stryker.config.mjs) mutates only the ranges of scripts/changed-ranges.mjs;
-// every mutant left undetected (survived, or run by no test) fails the command.
+// every mutant left undetected (survived, or run by no test) fails the command, but one
+// whose equivalence the code explains (the same behaviour for every input), on the
+// line above it, with Stryker's own directive and a reason:
+//   // Stryker disable next-line StringLiteral: the header name is case-insensitive
+// Such a mutant is Ignored by Stryker, excused here and listed with its reason; a
+// directive without a reason excuses nothing.
 // Default base: the merge base with origin/main. Survivors go to the console (Stryker's
 // clear-text report) and, on GitHub, to the run's summary.
-// Exit codes: 0 nothing undetected (or nothing to mutate, as printed), 1 survivors,
+// Exit codes: 0 nothing undetected but excused mutants (or nothing to mutate, as
+// printed), 1 survivors,
 // 2 git or Stryker error.
 import { appendFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
@@ -13,10 +19,26 @@ import { changedRanges, git } from './changed-ranges.mjs'
 
 const TITLE = '### Mutation du diff (front)\n\n'
 
-// Stryker's undetected verdicts; Killed and Timeout are detected, compile and
-// runtime errors are invalid mutants.
+// Stryker's reason for a mutant a directive without a reason disables.
+export const NO_REASON = 'Ignored using a comment'
+
+// A mutant disabled by a directive that says why.
+const isExcused = (m) => m.status === 'Ignored' && !!m.statusReason && m.statusReason !== NO_REASON
+
+// Stryker's undetected verdicts, and the mutants a directive disabled without saying
+// why; Killed and Timeout are detected, compile and runtime errors are invalid mutants.
 export function undetected(results) {
-  return results.filter((m) => m.status === 'Survived' || m.status === 'NoCoverage')
+  return results.filter(
+    (m) =>
+      m.status === 'Survived' ||
+      m.status === 'NoCoverage' ||
+      (m.status === 'Ignored' && !isExcused(m)),
+  )
+}
+
+// The mutants a directive disabled, with its reason.
+export function excused(results) {
+  return results.filter(isExcused)
 }
 
 // A Markdown code span for any text, backticks included (a template literal).
@@ -29,18 +51,33 @@ export function code(text) {
 
 // Markdown for the run's summary on GitHub (in French, like the other ones).
 // Paths are made relative to `cwd`, the front folder.
-export function summary(survivors, { base, total, cwd = process.cwd() }) {
+// `excused`: the mutants a directive disabled with a reason, listed with it.
+export function summary(survivors, { base, total, cwd = process.cwd(), excused = [] }) {
   const head = `${TITLE}Base \`${base.slice(0, 12)}\` : ${total} mutants sur les lignes modifiées`
-  if (survivors.length === 0) return `${head}, tous détectés.\n`
-  const plural = survivors.length > 1 ? 's' : ''
-  const items = survivors.map((m) => {
+  const item = (m, tail) => {
     const file = isAbsolute(m.fileName) ? relative(cwd, m.fileName) : m.fileName
     const { line, column } = m.location.start
-    return `- \`${file}:${line}:${column}\` ${m.mutatorName} → ${code(m.replacement ?? '')} (${m.status})`
-  })
+    return `- \`${file}:${line}:${column}\` ${m.mutatorName} → ${code(m.replacement ?? '')} ${tail}`
+  }
+  const excusedPart =
+    excused.length === 0
+      ? ''
+      : `\n${excused.length} mutant${excused.length > 1 ? 's' : ''} ` +
+        `équivalent${excused.length > 1 ? 's' : ''}, justifié${excused.length > 1 ? 's' : ''} ` +
+        `dans le code :\n\n${excused.map((m) => item(m, `: ${m.statusReason}`)).join('\n')}\n`
+  if (survivors.length === 0) {
+    const verdict = excused.length === 0 ? 'tous détectés' : 'aucun survivant non justifié'
+    return `${head}, ${verdict}.\n${excusedPart}`
+  }
+  const plural = survivors.length > 1 ? 's' : ''
+  const items = survivors.map((m) =>
+    item(m, m.status === 'Ignored' ? '(Ignored, directive sans raison)' : `(${m.status})`),
+  )
   return (
     `${head}, **${survivors.length} survivant${plural}** ` +
-    `(à tuer par un test, ou à justifier comme équivalent dans la PR) :\n\n${items.join('\n')}\n`
+    "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : " +
+    `\`// Stryker disable next-line <Mutator>: <raison>\`) :\n\n${items.join('\n')}\n` +
+    excusedPart
   )
 }
 
@@ -68,7 +105,7 @@ export async function mutateDiff(
   }
   const results = await stryker(entries)
   const survivors = undetected(results)
-  say(summary(survivors, { base: from, total: results.length, cwd }))
+  say(summary(survivors, { base: from, total: results.length, cwd, excused: excused(results) }))
   return survivors.length > 0 ? 1 : 0
 }
 

@@ -216,11 +216,13 @@ def due(limit: int, *, now: Optional[float] = None,
     with store._connect(path or store._DEFAULT_PATH) as conn:
         rows = [dict(r) for r in conn.execute(_SUSPECTS_SQL, (*params, limit))]
         for i in range(0, len(prio), _CHUNK):
+            # equivalent mutant: with >, the next chunk asks with LIMIT 0 and adds nothing
             if len(rows) >= limit:
                 break
             chunk = prio[i:i + _CHUNK]
             sql = _PRIORITY_SQL.format(ph=",".join("?" * len(chunk)))
             rows += [dict(r) for r in conn.execute(sql, (*params, *chunk, limit - len(rows)))]
+        # equivalent mutant: with <=, the slice added is [:0]
         if len(rows) < limit:
             taken = {r["id"] for r in rows}
             more = conn.execute(_OLDEST_SQL, (*params, limit)).fetchall()
@@ -359,6 +361,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--report", action="store_true", help="the counts only, no request")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
+    # equivalent mutant: logs.setup upper-cases the level
     logs.setup("DEBUG" if args.verbose else None)
     if args.report:
         print(json.dumps(report(), indent=2))

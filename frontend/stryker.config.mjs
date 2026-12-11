@@ -5,7 +5,8 @@ export default {
   testRunner: 'vitest',
   plugins: ['@stryker-mutator/vitest-runner'],
   reporters: ['clear-text', 'progress'],
-  // Any undetected mutant fails the run: kill it with a test, or argue in the PR
-  // that it is equivalent.
+  // Any undetected mutant fails the run: kill it with a test or, when it is
+  // equivalent, disable it with a reason (`// Stryker disable next-line <Mutator>:
+  // <reason>`): Ignored mutants are out of the score.
   thresholds: { high: 100, low: 100, break: 100 },
 }

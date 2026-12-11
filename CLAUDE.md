@@ -66,7 +66,9 @@ avoir montré le résultat au propriétaire et obtenu son accord :
    dire. Tout doit être vert ; chaque étape `NOT RUN` du résumé est signalée.
    Puis la mutation des lignes changées, dans Coder (`python scripts/mutate_diff.py`
    et `npm run mutate:diff` dans `frontend/`) : chaque survivant est tué par un
-   test ou justifié comme équivalent dans la PR.
+   test ou, s'il est équivalent, justifié dans le code (`# equivalent mutant:
+   <raison>`, `// Stryker disable next-line <Mutator>: <raison>`, voir
+   docs/TESTING.md) ; seul un survivant non justifié fait échouer.
 3. **Montrer, puis demander** : le message de fin de tâche montre le changement
    (l'URL où le voir quand le site change, voir « Fin de tâche » ; sinon ce que
    fait le diff) et pose une seule question : ouvrir la PR ? Dans l'app de

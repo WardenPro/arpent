@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   cli,
   code,
+  excused,
   isEntryPoint,
+  NO_REASON,
   mutateDiff,
   report,
   runStryker,
@@ -26,14 +28,16 @@ vi.mock('@stryker-mutator/core', () => ({
   },
 }))
 
-const mutant = (status, line = 3) => ({
+const mutant = (status, line = 3, statusReason) => ({
   id: `${status}-${line}`,
   fileName: 'src/lib/format.ts',
   mutatorName: 'ConditionalExpression',
   replacement: 'true',
   status,
+  statusReason,
   location: { start: { line, column: 5 }, end: { line, column: 9 } },
 })
+const why = 'the header name is case-insensitive'
 
 describe('undetected', () => {
   it('keeps the survivors and the mutants no test runs', () => {
@@ -42,6 +46,28 @@ describe('undetected', () => {
       'Survived',
       'NoCoverage',
     ])
+  })
+
+  it('keeps a mutant a directive disabled without saying why', () => {
+    const results = [
+      mutant('Ignored', 3, NO_REASON),
+      mutant('Ignored', 4),
+      mutant('Ignored', 5, why),
+    ]
+    expect(undetected(results).map((m) => m.location.start.line)).toEqual([3, 4])
+  })
+})
+
+describe('excused', () => {
+  it('keeps the mutants a directive disabled with a reason', () => {
+    const results = [
+      mutant('Ignored', 3, why),
+      mutant('Ignored', 4, NO_REASON),
+      mutant('Ignored', 5, ''),
+      mutant('Survived', 6, why),
+      mutant('Killed', 7),
+    ]
+    expect(excused(results).map((m) => m.location.start.line)).toEqual([3])
   })
 })
 
@@ -64,7 +90,8 @@ describe('summary', () => {
     expect(text).toBe(
       '### Mutation du diff (front)\n\n' +
         'Base `0123456789ab` : 7 mutants sur les lignes modifiées, **1 survivant** ' +
-        '(à tuer par un test, ou à justifier comme équivalent dans la PR) :\n\n' +
+        "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : " +
+        '`// Stryker disable next-line <Mutator>: <raison>`) :\n\n' +
         '- `src/lib/format.ts:12:5` ConditionalExpression → `true` (Survived)\n',
     )
   })
@@ -87,6 +114,28 @@ describe('summary', () => {
     expect(summary([literal], { base, total: 1 })).toContain('StringLiteral → ``` `` ``` (')
     const none = { ...mutant('Survived'), replacement: undefined }
     expect(summary([none], { base, total: 1 })).toContain('ConditionalExpression → `` (')
+  })
+
+  it('lists the excused mutants with their reason', () => {
+    const text = summary([], { base, total: 7, excused: [mutant('Ignored', 12, why)] })
+    expect(text).toBe(
+      '### Mutation du diff (front)\n\n' +
+        'Base `0123456789ab` : 7 mutants sur les lignes modifiées, aucun survivant non justifié.\n' +
+        '\n1 mutant équivalent, justifié dans le code :\n\n' +
+        '- `src/lib/format.ts:12:5` ConditionalExpression → `true` : ' +
+        'the header name is case-insensitive\n',
+    )
+  })
+
+  it('lists the survivors, then the excused', () => {
+    const two = [mutant('Ignored', 1, why), mutant('Ignored', 2, why)]
+    const text = summary([mutant('Ignored', 9, NO_REASON)], { base, total: 3, excused: two })
+    expect(text).toContain('**1 survivant**')
+    expect(text).toContain(
+      '`src/lib/format.ts:9:5` ConditionalExpression → `true` (Ignored, directive sans raison)',
+    )
+    expect(text).toContain('\n2 mutants équivalents, justifiés dans le code :\n')
+    expect(text.indexOf(':9:5')).toBeLessThan(text.indexOf(':1:5'))
   })
 
   it('says so when nothing survives', () => {
@@ -153,6 +202,17 @@ describe('mutateDiff', () => {
     expect(await mutateDiff('abc123', deps)).toBe(1)
     expect(calls.stryker).toEqual([['src/lib/format.ts:3-3']])
     expect(calls.say.join('')).toContain('**1 survivant**')
+  })
+
+  it('passes when the only undetected mutants are excused', async () => {
+    const { calls, deps } = setup([mutant('Killed'), mutant('Ignored', 3, why)])
+    expect(await mutateDiff('abc123', deps)).toBe(0)
+    expect(calls.say.join('')).toContain('1 mutant équivalent, justifié dans le code')
+  })
+
+  it('fails on a directive without a reason', async () => {
+    const { deps } = setup([mutant('Ignored', 3, NO_REASON)])
+    expect(await mutateDiff('abc123', deps)).toBe(1)
   })
 
   it('passes when every mutant is detected', async () => {

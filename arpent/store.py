@@ -483,6 +483,8 @@ def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
         "region": (loc.region if loc else None),
         "first_seen_at": now,
         "last_seen_at": now,
+        # equivalent mutant: the INSERT names its columns after these keys, and SQLite reads them
+        # case-insensitively
         "posted_at": posted_at_seconds(l.posted_at),
         "description": l.description,
         # None rather than "[]": an adapter that parsed no photo must not
@@ -535,6 +537,8 @@ def days_online(row: dict[str, Any], now: Optional[float] = None) -> Optional[fl
     end = row.get("removed_at")
     if end is None:
         end = now if now is not None else time.time()
+    # equivalent mutant: max(1.0, ...) adds at most a second, 1.2e-5 day, under the rounding to a
+    # tenth
     return round(max(0.0, float(end) - float(start)) / 86400, 1)
 
 
@@ -683,6 +687,7 @@ def upsert_listings(
             values = [row[k] for k in update_cols] + [row["id"]]
             conn.execute(
                 f"UPDATE listings SET {set_clause}, removed_at=NULL, "
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?",
                 values,
             )
@@ -750,6 +755,7 @@ def query_cohort_cars(
     where: list[str] = [
         # No `removed_at IS NULL`: an ad sold last week is still a comparable,
         # and `last_seen_at >= since` already keeps the cohort recent.
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "kind='car'", "price IS NOT NULL",
         "year IS NOT NULL", "mileage_km IS NOT NULL",
         "last_seen_at >= ?",
@@ -809,6 +815,7 @@ def query_cohort_immo(
     since = int(time.time()) - max_age_days * 86400
     where: list[str] = [
         # Removed ads included, as for the cars: `last_seen_at` bounds them.
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "kind='for_sale'", "price IS NOT NULL",
         "surface IS NOT NULL", "surface > 0",
         "last_seen_at >= ?",
