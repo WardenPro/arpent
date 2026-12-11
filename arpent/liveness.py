@@ -164,7 +164,8 @@ async def check_ad(client: httpx.AsyncClient, urls: list[str]) -> str:
 # ------------------------------------------------------------------ the store
 #
 # The SQL lives here, as constants: values are always bound, and the statements
-# read the same in one place as the rules they apply.
+# read the same in one place as the rules they apply. B608: the f-strings only
+# join these fixed fragments.
 
 _COLUMNS = "id, images, last_seen_at, gone_votes, gone_since"
 _DUE = ("FROM listings WHERE removed_at IS NULL AND images LIKE '%img.leboncoin.fr%' "
@@ -173,19 +174,19 @@ _SUSPECTS_SQL = f"SELECT {_COLUMNS} {_DUE} AND gone_votes > 0 ORDER BY gone_sinc
 _PRIORITY_SQL = f"SELECT {_COLUMNS} {_DUE} AND gone_votes = 0 AND id IN ({{ph}}) LIMIT ?"
 _OLDEST_SQL = (f"SELECT {_COLUMNS} {_DUE} AND gone_votes = 0 "
                "ORDER BY checked_at IS NOT NULL, checked_at, last_seen_at LIMIT ?")
-_CANARIES_SQL = (f"SELECT {_COLUMNS} FROM listings WHERE removed_at IS NULL "
+_CANARIES_SQL = (f"SELECT {_COLUMNS} FROM listings WHERE removed_at IS NULL "  # nosec B608
                  "AND images LIKE '%img.leboncoin.fr%' AND last_seen_at >= ? "
                  "ORDER BY last_seen_at DESC LIMIT ?")
 # Every write is guarded on the `last_seen_at` read at selection: a search that
 # saw the ad meanwhile wins.
 _GUARD = "WHERE id=? AND last_seen_at=? AND removed_at IS NULL"
-_PRESENT_SQL = ("UPDATE listings SET checked_at=?, check_status=?, gone_votes=0, "
+_PRESENT_SQL = ("UPDATE listings SET checked_at=?, check_status=?, gone_votes=0, "  # nosec B608
                 f"gone_since=NULL {_GUARD}")
-_MISSING_SQL = ("UPDATE listings SET checked_at=?, check_status=?, "
+_MISSING_SQL = ("UPDATE listings SET checked_at=?, check_status=?, "  # nosec B608
                 f"gone_votes=gone_votes+1, gone_since=COALESCE(gone_since, ?) {_GUARD}")
 _REMOVE_SQL = ("UPDATE listings SET removed_at=gone_since WHERE id=? AND removed_at IS NULL "
                "AND gone_votes >= ? AND ? - gone_since >= ?")
-_UNKNOWN_SQL = f"UPDATE listings SET checked_at=?, check_status=? {_GUARD}"
+_UNKNOWN_SQL = f"UPDATE listings SET checked_at=?, check_status=? {_GUARD}"  # nosec B608
 _BY_STATUS_SQL = ("SELECT check_status s, COUNT(*) n FROM listings "
                   "WHERE removed_at IS NULL GROUP BY check_status")
 _SUSPECT_COUNT_SQL = "SELECT COUNT(*) FROM listings WHERE removed_at IS NULL AND gone_votes > 0"
