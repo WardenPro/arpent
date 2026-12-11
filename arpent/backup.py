@@ -119,7 +119,20 @@ def snapshot_sqlite(src: Path, dest_dir: Path, prefix: str, keep: int = KEEP) ->
 
 
 def _publish(dest: Path, latest: Path, pattern: str, keep: int) -> None:
-    shutil.copy2(dest, latest)
+    # Copied beside it, on disk, then renamed over it in one step. Written into
+    # it, a copy cut short (a full disk, a kill) would leave a truncated latest,
+    # restored as is, and fresh enough that `due` waits a day before retrying.
+    partial = latest.with_name(latest.name + ".partial")
+    try:
+        with open(dest, "rb") as src, open(partial, "wb") as out:
+            shutil.copyfileobj(src, out)
+            out.flush()
+            os.fsync(out.fileno())
+        shutil.copystat(dest, partial)
+        os.replace(partial, latest)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     # By mtime, not by name: the collision suffix ("…-2.db") sorts before
     # "….db". The run's own output is never a candidate. Named snapshots do
     # not match the pattern and are never touched.
