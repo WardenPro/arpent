@@ -10,6 +10,7 @@ network are out of scope.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from html import escape
@@ -1212,6 +1213,41 @@ def test_detail_from_next_data_then_inline_state():
 ])
 def test_detail_of_a_block_or_empty_page_is_none(html):
     assert _parse_detail_html(html, DETAIL_URL) is None
+
+
+# A page that holds the listing is read, whatever else it names: an anti-bot script
+# loaded on every page, a contact form behind a captcha, a description.
+NAMING_A_CAPTCHA = [
+    '<script src="https://static.geetest.com/v4/gt4.js"></script>',
+    '<form><div class="g-recaptcha" data-sitekey="k"></div></form>',
+    "<p>Visites sur rendez-vous, formulaire protégé par un Captcha.</p>",
+]
+DETAIL_PAGES = {  # each format the parser reads, and the id it reads there
+    "ufrn": (ufrn_detail_html(UFRN_BLOB), "501234567"),
+    "next_data": (padded(nd_script(NEXT_DATA_DETAIL)), "301234567"),
+    "inline_state": (padded(window_state(
+        "APP_STATE", {"props": {"pageProps": {"classifieds": [CARD_ALT_NAMES]}}})), "h-9f8e7d"),
+}
+
+
+@pytest.mark.parametrize("extra", NAMING_A_CAPTCHA)
+@pytest.mark.parametrize("page", DETAIL_PAGES)
+def test_detail_holding_the_listing_is_read_even_where_it_names_a_captcha(page, extra):
+    html, listing_id = DETAIL_PAGES[page]
+    l = _parse_detail_html(html.replace("</body>", extra + "</body>"), DETAIL_URL)
+    assert l is not None and l.id == listing_id
+    assert l == _parse_detail_html(html, DETAIL_URL)
+
+
+@pytest.mark.parametrize("block", ["<div>GeeTest</div>", "<div>Captcha</div>"])
+def test_detail_without_data_says_when_the_page_was_a_captcha(block, caplog):
+    caplog.set_level(logging.DEBUG, logger="arpent.adapters.seloger")
+    assert _parse_detail_html(padded(block), DETAIL_URL, source="proxy") is None
+    assert f"seloger detail: proxy returned captcha page for {DETAIL_URL}" in caplog.messages
+    caplog.clear()
+    assert _parse_detail_html(padded("<p>rien</p>"), DETAIL_URL, source="proxy") is None
+    assert "captcha" not in caplog.text
+    assert f"seloger detail: proxy returned no listing data for {DETAIL_URL}" in caplog.messages
 
 
 @pytest.mark.parametrize("blob", [
