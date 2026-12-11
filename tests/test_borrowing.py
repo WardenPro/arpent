@@ -12,6 +12,7 @@ from arpent.tools.borrowing import (
     default_rate,
     rent_capacity,
 )
+from tests.hypothesis_profiles import examples
 
 
 def test_a_worked_example_can_be_checked_by_hand():
@@ -95,7 +96,7 @@ rates = st.floats(min_value=0, max_value=10, allow_nan=False)
 
 
 @given(money, money, rates, st.integers(5, 30))
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=examples(200), deadline=None)
 def test_never_negative_and_monotone_in_income(income, extra, rate, years):
     terms = LoanTerms(years=years, rate_pct=rate)
     low = borrowing_capacity(Borrower(income), terms)
@@ -105,7 +106,7 @@ def test_never_negative_and_monotone_in_income(income, extra, rate, years):
 
 
 @given(money, rates, rates)
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=examples(200), deadline=None)
 def test_a_higher_rate_never_buys_more(income, r1, r2):
     lo, hi = sorted((r1, r2))
     cheap = borrowing_capacity(Borrower(income), LoanTerms(rate_pct=lo))
@@ -114,7 +115,7 @@ def test_a_higher_rate_never_buys_more(income, r1, r2):
 
 
 @given(money, money)
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=examples(100), deadline=None)
 def test_down_payment_only_adds(income, apport):
     terms = LoanTerms(rate_pct=3)
     assert (borrowing_capacity(Borrower(income, down_payment=apport), terms)["price_max"]

@@ -6,6 +6,7 @@ from hypothesis import given, settings, strategies as st
 
 from arpent.tools.cache_search import CacheQuery
 from arpent.tools.query_parse import parse
+from tests.hypothesis_profiles import examples
 
 COMMUNES = {"la ciotat": "La Ciotat", "paris": "Paris", "boulogne billancourt":
             "Boulogne-Billancourt", "nancy": "Nancy", "la": None}
@@ -65,7 +66,7 @@ def test_empty_text():
 
 
 @given(st.text(max_size=400))
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=examples(300), deadline=None)
 def test_any_text_parses_into_a_valid_query(text):
     """Property: whatever is typed, the result is a CacheQuery the API accepts,
     and every filter has a chip to remove it with."""

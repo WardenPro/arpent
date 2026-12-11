@@ -75,6 +75,17 @@ jobs:
         env:
           ARPENT_FUZZ_EXAMPLES: "500"
         run: pytest tests/test_api_fuzz.py -q -p no:randomly
+      # Every Hypothesis property (`-m hypothesis`, the marker its plugin puts on
+      # @given tests): SeLoger and leboncoin parsers, the SSRF guard, the query
+      # parser, the loan maths, PDF extraction… at 20x their PR budget with a
+      # new seed each night (profile in tests/hypothesis_profiles.py). The API
+      # fuzz has its own step above. A failure prints the blob that replays it.
+      - name: Hypothesis properties, nightly profile
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: >-
+          pytest tests -m hypothesis --ignore=tests/test_api_fuzz.py
+          --hypothesis-profile=nightly -q -p no:randomly
 
   benchmarks:
     name: Benchmark trend
