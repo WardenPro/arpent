@@ -472,7 +472,7 @@ describe('ResultsMap', () => {
     const map = screen.getByTestId('results-map')
     fire('load')
     fire('moveend')
-    expect(map).toHaveAttribute('data-bbox')
+    expect(map).toHaveAttribute('data-bbox', '6,48,7,49')
     // Moved, not framed: no box yet.
     expect(map).not.toHaveAttribute('data-framed')
     rerender({ frame: [6, 48, 6.2, 48.2] })

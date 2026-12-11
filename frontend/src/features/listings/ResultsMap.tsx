@@ -334,10 +334,9 @@ export default function ResultsMap(props: ResultsMapProps) {
   }, [mark, spread])
 
   useEffect(() => {
-    const el = container.current
-    if (!el) return
+    if (!container.current) return
     const map = new maplibregl.Map({
-      container: el,
+      container: container.current,
       style: styleFor(latest.current.base),
       bounds: FRANCE,
       maxZoom: 19,
@@ -350,11 +349,10 @@ export default function ResultsMap(props: ResultsMapProps) {
     map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), 'top-left')
     const moved = () => {
       const box = bounds(map)
-      // For the end-to-end tests: where a place of the map is on the screen,
-      // and whether the map has reached the search's box (or been stopped on
-      // its way there).
-      el.dataset.bbox = box.join(',')
-      if (flown.current) el.dataset.framed = 'true'
+      // For the end-to-end tests: where a place of the map is on the screen.
+      if (container.current) container.current.dataset.bbox = box.join(',')
+      // And whether the map has reached the search's box (or been stopped on its way).
+      if (flown.current && container.current) container.current.dataset.framed = 'true'
       latest.current.onMove(box, map.getZoom())
       layout()
     }
