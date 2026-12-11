@@ -121,6 +121,7 @@ export function imageUrl(url: string): string {
 }
 export type CommunesMap = Schemas['CommunesMap']
 export type Commune = Schemas['CommuneOut']
+export type Department = Schemas['DepartmentOut']
 export type MapListings = Schemas['MapListings']
 export type MapListing = Schemas['MapListing']
 export type MapPoi = Schemas['MapPoi']

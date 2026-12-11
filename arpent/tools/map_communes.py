@@ -159,12 +159,13 @@ def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, An
                    if d.bbox[0] <= e and d.bbox[2] >= w and d.bbox[1] <= n and d.bbox[3] >= s)
     prices = {r["code"]: r for r in query(_DEPARTMENT_PRICES_SQL)}
     ads = {r["code"]: int(r["ads"]) for r in _department_ads(kind)}
-    found = [{"code": code, "nom": outlines[code].nom,
-              "sales": int(prices[code]["sales"]) if code in prices else 0,
-              "median_ppsqm": _round(prices[code]["median_ppsqm"]) if code in prices else None,
-              "ads": ads.get(code, 0), "lng": outlines[code].label[0], "lat": outlines[code].label[1],
-              "bbox": list(outlines[code].bbox)}
-             for code in shown]
+    found: list[dict[str, Any]] = [
+        {"code": code, "nom": outlines[code].nom,
+         "sales": int(prices[code]["sales"]) if code in prices else 0,
+         "median_ppsqm": _round(prices[code]["median_ppsqm"]) if code in prices else None,
+         "ads": ads.get(code, 0), "lng": outlines[code].label[0], "lat": outlines[code].label[1],
+         "bbox": list(outlines[code].bbox)}
+        for code in shown]
     features = [{
         "type": "Feature", "id": f["code"], "geometry": outlines[f["code"]].geometry,
         "properties": {"departement": f["code"], "nom": f["nom"], "value": f["median_ppsqm"],
