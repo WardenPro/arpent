@@ -6,9 +6,10 @@ the full ad payloads at `props.pageProps.searchData.ads`). The runtime
 /finder/search XHR may return aggregate counts only, so we don't rely
 on it for listings.
 
-Defensive parsing: missing fields -> None. The adapter accepts the
-neutral `SearchFilters` schema; criteria the LBC URL doesn't expose
-cleanly are applied client-side (post-fetch) for accuracy.
+Defensive parsing: missing fields -> None, and so are fields of another
+type than the one read there (an ad is third-party input). The adapter
+accepts the neutral `SearchFilters` schema; criteria the LBC URL doesn't
+expose cleanly are applied client-side (post-fetch) for accuracy.
 """
 from __future__ import annotations
 
@@ -97,6 +98,23 @@ _OUTSIDE_ACCESS = {"garden", "terrace", "balcony"}
 
 
 # ---------- listing parsing ----------
+# A field whose value has another type than the one read there reads as absent:
+# the rest of the ad is still read.
+
+def _text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
+def _coordinate(value: Any) -> Optional[float]:
+    """A finite number, else None: text, a bool, NaN, an int past float range."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
 
 def _first_number(value: Any) -> Optional[float]:
     if value is None:
@@ -122,7 +140,7 @@ def _money(ad: dict | None) -> Optional[Money]:
     if not ad:
         return None
     amount = _first_number(ad.get("price"))
-    currency = ad.get("price_currency") or "EUR"
+    currency = _text(ad.get("price_currency")) or "EUR"
     # No ad costs a negative, NaN or infinite amount ("nan", "1e400" parse as floats).
     if amount is None or not math.isfinite(amount) or amount < 0:
         return None
@@ -132,45 +150,44 @@ def _money(ad: dict | None) -> Optional[Money]:
 def _location(ad: dict | None) -> Optional[Location]:
     if not ad:
         return None
-    loc = ad.get("location") or {}
-    if not loc:
+    loc = ad.get("location")
+    if not isinstance(loc, dict):
         return None
-    return Location(
-        city=loc.get("city_label") or loc.get("city"),
-        zipcode=loc.get("zipcode"),
-        region=loc.get("region_name"),
-        country=loc.get("country_id"),
-        lat=loc.get("lat"),
-        lng=loc.get("lng"),
+    location = Location(
+        city=_text(loc.get("city_label")) or _text(loc.get("city")),
+        zipcode=_text(loc.get("zipcode")),
+        region=_text(loc.get("region_name")),
+        country=_text(loc.get("country_id")),
+        lat=_coordinate(loc.get("lat")),
+        lng=_coordinate(loc.get("lng")),
     )
+    return location if location != Location() else None  # nothing read: as if absent
+
+
+def _texts(value: Any) -> list[str]:
+    """The text items of a list; nothing for anything else."""
+    return [u for u in value if isinstance(u, str)] if isinstance(value, list) else []
 
 
 def _images(ad: dict | None) -> list[str]:
     if not ad:
         return []
-    imgs = ad.get("images") or {}
-    if isinstance(imgs, list):
-        return [u for u in imgs if isinstance(u, str)]
-    urls = imgs.get("urls_large") or imgs.get("urls") or []
-    if isinstance(urls, list):
-        out = [u for u in urls if isinstance(u, str)]
-        if out:
-            return out
-    thumb = imgs.get("thumb_url")
-    return [thumb] if isinstance(thumb, str) else []
+    imgs = ad.get("images")
+    if not isinstance(imgs, dict):
+        return _texts(imgs)
+    urls = _texts(imgs.get("urls_large")) or _texts(imgs.get("urls"))
+    thumb = _text(imgs.get("thumb_url"))
+    return urls or ([thumb] if thumb is not None else [])
 
 
 def _seller(ad: dict | None) -> Optional[Seller]:
     if not ad:
         return None
     owner = ad.get("owner")
-    if not owner:
+    if not isinstance(owner, dict):
         return None
-    return Seller(
-        name=owner.get("name"),
-        kind=owner.get("type"),
-        url=None,
-    )
+    seller = Seller(name=_text(owner.get("name")), kind=_text(owner.get("type")))
+    return seller if seller != Seller() else None  # nothing read: as if absent
 
 
 def _attributes(ad: dict | None) -> dict[str, str]:
@@ -202,12 +219,12 @@ def _attributes(ad: dict | None) -> dict[str, str]:
 
 
 def _category(ad: dict) -> Optional[str]:
-    cat = ad.get("category_name")
+    cat = _text(ad.get("category_name"))
     if cat:
         return cat
     sub = ad.get("category")
     if isinstance(sub, dict):
-        return sub.get("name")
+        return _text(sub.get("name"))
     return None
 
 
@@ -228,14 +245,14 @@ def listing_from_ad(ad: dict) -> Optional[Listing]:
         site="leboncoin",
         id=str(list_id),
         url=_url(ad),
-        title=ad.get("subject") or ad.get("title") or "",
+        title=_text(ad.get("subject")) or _text(ad.get("title")) or "",
         price=_money(ad),
-        description=ad.get("body"),
+        description=_text(ad.get("body")),
         category=_category(ad),
         images=_images(ad),
         location=_location(ad),
         seller=_seller(ad),
-        posted_at=ad.get("first_publication_date") or ad.get("publication_date"),
+        posted_at=_text(ad.get("first_publication_date")) or _text(ad.get("publication_date")),
         attributes=_attributes(ad),
     )
 

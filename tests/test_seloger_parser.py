@@ -16,8 +16,7 @@ from html import escape
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from hypothesis import example, given, settings, strategies as st
-from pydantic import ValidationError
+from hypothesis import assume, example, given, settings, strategies as st
 
 from arpent.adapters import seloger as sl
 from arpent.adapters.seloger import (
@@ -40,6 +39,7 @@ from arpent.adapters.seloger import (
     _parse_price,
     _parse_seller,
     _parse_serp_html,
+    _parse_ufrn_detail,
     _parse_url,
     _serp_card_to_listing,
     _slugify,
@@ -71,7 +71,15 @@ from tests.seloger_fixtures import (
     serp_html,
     ufrn_detail_html,
 )
-from tests.strategies import french_integers, json_values
+from tests.strategies import (
+    a_wrong_type_somewhere,
+    changed_anywhere,
+    french_integers,
+    json_values,
+    node_paths,
+    removed,
+    replaced,
+)
 
 DETAIL_URL = "https://www.seloger.com/annonces/achat/appartement/annecy-74/501234567.htm"
 SELOGER_KEYS = [
@@ -235,14 +243,14 @@ def test_a_zipcode_with_url_syntax_cannot_swallow_the_filters():
     assert parse_qs(parts.query) == {"prix_max": ["1000"]}
 
 
-@pytest.mark.xfail(strict=True, raises=OverflowError, reason=(
-    "bug : filters.py:48 — SearchFilters accepte inf et nan (y compris le texte « inf ») ; "
-    "seloger.py:255 (_build_url) fait int(inf) et lève OverflowError au lieu d'ignorer la borne"))
 def test_an_infinite_price_bound_does_not_crash_the_url_builder():
-    _build_url(None, SearchFilters(price_min="inf"), 1)
+    # "inf" is no bound at all: the URL is the one without it.
+    url = _build_url(None, SearchFilters(price_min="inf", price_max=300000), 1)
+    assert url == _build_url(None, SearchFilters(price_max=300000), 1)
+    assert parse_qs(urlsplit(url).query) == {"prix_max": ["300000"]}
 
 
-finite = st.none() | st.floats(0, 1e9)
+bound = st.none() | st.floats()  # NaN and the infinities included: no bound at all
 counts = st.none() | st.integers(0, 50)
 
 
@@ -251,7 +259,7 @@ counts = st.none() | st.integers(0, 50)
     kind=SEARCH_KINDS, ptype=PROPERTY_TYPES,
     city=st.none() | st.text(max_size=30), zipcode=st.none() | st.text(max_size=8),
     department=st.none() | st.sampled_from(sorted(sl._DEPT_SLUG)) | st.text(max_size=4),
-    price_min=finite, price_max=finite, surface_min=finite, surface_max=finite,
+    price_min=bound, price_max=bound, surface_min=bound, surface_max=bound,
     rooms_min=counts, rooms_max=counts, bedrooms_min=counts, page=st.integers(-3, 1000),
 )
 # Always tried: the keywords go out as typed, spaces included.
@@ -277,7 +285,7 @@ def test_seo_url_stays_on_seloger_with_slug_segments_and_round_trips(
     assert qs.get("p") == ([str(page)] if page > 1 else None)
     for key, value in (("prix_min", price_min), ("prix_max", price_max),
                        ("surface_min", surface_min), ("surface_max", surface_max)):
-        assert qs.get(key) == ([str(int(value))] if value else None)
+        assert qs.get(key) == ([str(int(value))] if value and math.isfinite(value) else None)
 
 
 # ============================================================ search page (SSR)
@@ -850,18 +858,60 @@ def test_listing_from_a_card_without_id(card):
     assert listing_from_card(card) is None
 
 
-@pytest.mark.xfail(strict=True, raises=(TypeError, AttributeError, ValidationError), reason=(
-    "bug : seloger.py:798-936 — listing_from_card et ses _parse_* ne vérifient pas le type des "
-    "champs : photos/tags non itérables, profileType non texte, lat/title/city d'un autre type "
-    "lèvent au lieu d'être ignorés, et une seule fiche de ce genre fait échouer toute la page "
-    "(_search_with, seloger.py:1270, n'attrape rien)"))
 @pytest.mark.parametrize("card", [
     {"id": 1, "photos": 5}, {"id": 1, "tags": 5}, {"id": 1, "contact": {"profileType": 3}},
     {"id": 1, "localisation": {"latitude": "n/a"}}, {"id": 1, "title": 5},
     {"id": 1, "localisation": {"city": 74000}},
 ])
 def test_listing_from_card_ignores_fields_of_the_wrong_type(card):
-    assert isinstance(listing_from_card(card), Listing)
+    # The field of the wrong type reads as if it were absent...
+    assert listing_from_card(card) == listing_from_card({"id": 1})
+    # ...and the rest of a full card is still read.
+    full = {**CARD_FULL, **card}
+    l = listing_from_card(full)
+    assert l == listing_from_card({k: v for k, v in full.items() if k == "id" or k not in card})
+    assert l.price.amount == 425_000 and l.description == CARD_FULL["description"]
+
+
+# More of the same, found by the properties below: each card reads as the card without its
+# field of the wrong type, and an object where nothing is read leaves its place to the next one.
+@pytest.mark.parametrize("card,absent", [
+    ({"id": 1, "description": 5, "publicationDate": ["x"], "creationDate": "2026-05-28"},
+     {"id": 1, "creationDate": "2026-05-28"}),
+    ({"id": 1, "classifiedURL": 5, "url": "https://www.seloger.com/a.htm"},
+     {"id": 1, "url": "https://www.seloger.com/a.htm"}),
+    ({"id": 1, "pricing": {"price": True}, "price": 3}, {"id": 1, "price": 3}),
+    ({"id": 1, "pricing": {"price": [1]}, "price": 3}, {"id": 1, "price": 3}),
+    ({"id": 1, "price": False}, {"id": 1}),
+    ({"id": 1, "nature": True, "type": "Studio"}, {"id": 1, "type": "Studio"}),
+    ({"id": 1, "type": 3, "cardType": "Villa"}, {"id": 1, "cardType": "Villa"}),
+    ({"id": 1, "localisation": "Annecy", "location": {"city": "Sévrier"}},
+     {"id": 1, "location": {"city": "Sévrier"}}),
+    ({"id": 1, "localisation": {"city": 74000}, "location": {"city": "Sévrier"}},
+     {"id": 1, "location": {"city": "Sévrier"}}),
+    ({"id": 1, "localisation": {"city": "Annecy", "latitude": True, "lat": 10**400,
+                                "longitude": float("inf"), "lng": "6.1"}},
+     {"id": 1, "localisation": {"city": "Annecy"}}),
+    ({"id": 1, "contact": ["x"], "seller": {"name": "Nom Exemple"}},
+     {"id": 1, "seller": {"name": "Nom Exemple"}}),
+    ({"id": 1, "contact": {"name": 5}, "seller": {"type": "pro"}}, {"id": 1, "seller": {"type": "pro"}}),
+    ({"id": 1, "photos": [{"url": 5, "src": "https://v/1.jpg"}, 7, None, ["https://v/2.jpg"]]},
+     {"id": 1, "photos": [{"src": "https://v/1.jpg"}]}),
+    ({"id": 1, "photos": "https://v/1.jpg"}, {"id": 1}),
+    ({"id": 1, "photos": {"https://v/1.jpg": 1}}, {"id": 1}),
+    ({"id": 1, "tags": {"Terrasse": 1}}, {"id": 1}),
+])
+def test_more_card_fields_of_the_wrong_type_read_as_absent(card, absent):
+    assert listing_from_card(card) == listing_from_card(absent)
+
+
+async def test_a_card_of_the_wrong_shape_does_not_cost_the_rest_of_the_page(monkeypatch):
+    async def page(self, url):
+        return [{"id": 1, "photos": 5, "tags": 5, "title": 5}, CARD_FULL], 2
+
+    monkeypatch.setattr(SelogerAdapter, "_fetch_page_browser_json", page)
+    result = await SelogerAdapter()._search_with(None, SearchFilters(), 1, limit=2, max_pages=1)
+    assert [l.id for l in result.listings] == ["1", "301234567"]
 
 
 def test_find_detail_card():
@@ -941,6 +991,64 @@ price_value = (money_like | st.integers().map(str) | st.floats().map(str)
 def test_any_json_price_is_none_or_a_finite_non_negative_amount(pricing, price):
     money = _parse_price({"pricing": pricing, "price": price})
     assert money is None or (math.isfinite(money.amount) and money.amount >= 0)
+
+
+def place_named(city: str, zipcode: str, lat: float) -> dict:
+    return {"city": city, "cityLabel": f"{city} centre", "postalCode": zipcode,
+            "zipCode": zipcode[:3] + "99", "regionLabel": "Auvergne-Rhône-Alpes",
+            "departmentLabel": "Haute-Savoie", "latitude": lat, "lat": lat + 0.01,
+            "longitude": 6.12, "lng": 6.13}
+
+
+# Every field `listing_from_card` reads, each with a value of the type it reads.
+EVERY_CARD_FIELD = {
+    "id": 301234567, "hashID": "h-9f8e7d", "estateId": 401234567,
+    "title": "Appartement 3 pièces 68 m²", "description": "Proche du lac.",
+    "pricing": {"price": 425000, "pricePerMeter": 6250}, "price": 430000,
+    "localisation": place_named("Annecy", "74000", 45.9),
+    "location": place_named("Sévrier", "74320", 45.86),
+    "photos": ["https://v.seloger.com/1.jpg", {"url": "https://v.seloger.com/2.jpg",
+               "src": "https://v.seloger.com/2s.jpg", "href": "https://v.seloger.com/2h.jpg"}],
+    "contact": {"agencyName": "Agence Exemple", "name": "Nom Exemple",
+                "profileType": "AGENCY", "type": "particulier"},
+    "seller": {"agencyName": "Autre Agence", "name": "Autre Nom", "profileType": "private",
+               "type": "pro"},
+    "rooms": 3, "bedrooms": 2, "surface": 68, "energy": "c", "energyRate": "D", "dpe": "E",
+    "ges": "B", "gesRate": "A",
+    "tags": ["Terrasse", "Garage", "Cave", "3 pièces", "2 chambres", "68 m²"],
+    "nature": 1, "type": "Studio", "cardType": "Villa",
+    "classifiedURL": "https://www.seloger.com/annonces/achat/301234567.htm",
+    "url": "https://www.seloger.com/annonces/achat/h-9f8e7d.htm",
+    "publicationDate": "2026-05-28T10:00:00Z", "creationDate": "2026-05-01T08:30:00Z",
+}
+CARD_KEYS = sorted({k for path in node_paths(EVERY_CARD_FIELD) for k in path if isinstance(k, str)})
+
+
+@given(changed_anywhere(EVERY_CARD_FIELD, CARD_KEYS))
+def test_any_json_in_any_field_of_a_card_gives_a_valid_listing(card):
+    l = listing_from_card(card)
+    assert l is None or isinstance(l, Listing)
+    if isinstance(card, dict) and (card.get("id") or card.get("hashID")
+                                   or card.get("estateId")) is not None:
+        assert isinstance(l, Listing)
+    if l is not None:
+        assert l.url and all(isinstance(u, str) for u in l.images)
+        assert_valid_price(l)
+
+
+@given(a_wrong_type_somewhere(
+    EVERY_CARD_FIELD, keys=CARD_KEYS,
+    # Read through str(), whatever they hold.
+    skip=[("id",), ("hashID",), ("estateId",), ("rooms",), ("bedrooms",), ("surface",),
+          ("energy",), ("energyRate",), ("dpe",), ("ges",), ("gesRate",),
+          ("pricing", "pricePerMeter")],
+    accept={("pricing", "price"): {"number", "string"}, ("price",): {"number", "string"},
+            ("photos", "*"): {"string", "object"}, ("nature",): {"number", "string"}}))
+@settings(max_examples=examples(200))
+def test_a_card_field_of_the_wrong_type_reads_as_if_it_were_absent(change):
+    path, value = change
+    assert listing_from_card(replaced(EVERY_CARD_FIELD, path, value)) == listing_from_card(
+        removed(EVERY_CARD_FIELD, path))
 
 
 # ================================================================ detail page
@@ -1050,6 +1158,12 @@ def test_ufrn_hard_facts_keep_the_value_given_and_invent_none():
     assert attrs.get("Pièces", "") == "" and attrs["Terrain"] == "450"
 
 
+def test_ufrn_a_null_plot_value_falls_back_to_the_split_value():
+    attrs = ufrn_attributes(sections(hardFacts={"facts": [
+        {"type": "plotSpace", "value": None, "splitValue": "450"}]}))
+    assert attrs["Terrain"] == "450"
+
+
 def test_ufrn_legacy_id_stands_for_a_missing_id():
     assert _parse_detail_html(ufrn_detail_html(classified(id="")), DETAIL_URL).id == "501234567"
 
@@ -1100,10 +1214,6 @@ def test_detail_of_a_block_or_empty_page_is_none(html):
     assert _parse_detail_html(html, DETAIL_URL) is None
 
 
-@pytest.mark.xfail(strict=True, raises=(AttributeError, TypeError, ValidationError), reason=(
-    "bug : seloger.py:973-1123 — _parse_ufrn_detail enchaîne des .get() et des [0] sans "
-    "vérifier les types : un blob UFRN dont la racine, une section ou un élément n'a pas le "
-    "type attendu lève au lieu de rendre None (contrat de _parse_detail_html)"))
 @pytest.mark.parametrize("blob", [
     1, "texte", [1], {"app_cldp": []}, classified(sections=[]),
     sections(hardFacts={"facts": ["3 pièces"]}),
@@ -1112,7 +1222,57 @@ def test_detail_of_a_block_or_empty_page_is_none(html):
     sections(location={"address": {"city": 74000}}),
 ])
 def test_ufrn_detail_ignores_sections_of_the_wrong_type(blob):
-    _parse_detail_html(ufrn_detail_html(blob), DETAIL_URL)
+    l = _parse_detail_html(ufrn_detail_html(blob), DETAIL_URL)
+    if not isinstance(blob, dict) or not isinstance(blob.get("app_cldp"), dict):
+        assert l is None  # no classified to read: no listing, the contract of _parse_detail_html
+        return
+    # Each case holds nothing usable where it differs from UFRN_BLOB: the same listing as
+    # UFRN_BLOB without the sections that differ.
+    found = blob["app_cldp"]["data"]["classified"]
+    reference = json.loads(json.dumps(UFRN_BLOB))
+    kept = reference["app_cldp"]["data"]["classified"]
+    if not isinstance(found["sections"], dict):
+        del kept["sections"]
+    else:
+        kept["sections"] = {k: v for k, v in kept["sections"].items() if found["sections"][k] == v}
+    assert l == _parse_detail_html(ufrn_detail_html(reference), DETAIL_URL)
+    assert (l.id, l.category) == ("501234567", "Appartement")
+    if isinstance(found["sections"], dict):  # the other sections are still read
+        assert l.price.amount == 425_000 and l.title == "Appartement 3 pièces avec vue"
+
+
+# More of the same, found by the properties below: each blob reads as the blob without its
+# section or element of the wrong type.
+@pytest.mark.parametrize("blob,absent", [
+    (classified(metadata=["501234567"]), classified(metadata={})),
+    (classified(rawData="Appartement"), classified(rawData={})),
+    (classified(rawData={"propertyTypeLabel": 5}), classified(rawData={})),
+    (sections(description={"headline": 5, "description": ["x"]}), sections(description={})),
+    (sections(location="Annecy"), sections(location={})),
+    (sections(location={"address": "Annecy"}), sections(location={})),
+    (sections(hardFacts=[{"type": "numberOfRooms", "value": "3"}]), sections(hardFacts={})),
+    (sections(features={"preview": "Piscine"}), sections(features={})),
+    (sections(features={"preview": 3}), sections(features={})),
+    (sections(features={"preview": [{"value": "Terrasse"}, "Cave", 3]}),
+     sections(features={"preview": [{"value": "Terrasse"}]})),
+    (sections(features={"details": {"categories": {"Extérieur": [{"value": "Jardin"}]}}}),
+     sections(features={})),
+    (sections(features={"details": {"categories": ["Extérieur", {"elements": "Jardin"},
+                                                   {"elements": [{"value": "Cave"}]}]}}),
+     sections(features={"details": {"categories": [{"elements": [{"value": "Cave"}]}]}})),
+    (sections(energy={"certificates": ["C", {"features": {"type": "energyClassification"}}]}),
+     sections(energy={})),
+    (sections(energy={"certificates": [{"features": [
+        "C", {"type": "energyClassification", "value": ["A"]},
+        {"type": "greenhouseGasClassification", "value": "B"}]}]}),
+     sections(energy={"certificates": [{"features": [
+         {"type": "greenhouseGasClassification", "value": "B"}]}]})),
+    (sections(gallery={"images": [{"url": 5, "src": "https://v/2.jpg"}, "https://v/3.jpg"]}),
+     sections(gallery={"images": [{"src": "https://v/2.jpg"}]})),
+])
+def test_more_ufrn_fields_of_the_wrong_type_read_as_absent(blob, absent):
+    l = _parse_detail_html(ufrn_detail_html(blob), DETAIL_URL)
+    assert l is not None and l == _parse_detail_html(ufrn_detail_html(absent), DETAIL_URL)
 
 
 aria = text | st.builds(lambda c: f"Prix : {c[1]}{NBSP}€", french_integers())
@@ -1169,7 +1329,62 @@ def test_any_well_typed_ufrn_blob_gives_a_valid_listing(found):
         assert_valid_price(l)
 
 
-# An UFRN blob holding any JSON is not here: that is the pinned bug above.
+# Every field `_parse_ufrn_detail` reads, each with a value of the type it reads: UFRN_BLOB
+# without its element that is not an object, and the same with `details` in its older layout.
+UFRN_EVERY_FIELD = classified()
+UFRN_EVERY_FIELD["app_cldp"]["data"]["classified"]["sections"]["features"]["details"][
+    "categories"][0]["elements"] = [{"value": "Jardin"}, {"value": "Piscine", "icon": "pool"}]
+UFRN_OLDER_DETAILS = sections(features={"preview": [{"value": "Terrasse"}], "details": [
+    {"title": "Intérieur", "items": [{"value": "Cave"}, {"icon": "digicode"}]},
+    {"value": "Ascenseur"}]})
+UFRN_DOCS = [UFRN_EVERY_FIELD, UFRN_OLDER_DETAILS]
+UFRN_KEYS = sorted({k for doc in UFRN_DOCS for path in node_paths(doc) for k in path
+                    if isinstance(k, str)})
+CLASSIFIED = ("app_cldp", "data", "classified")
+FEATURES = (*CLASSIFIED, "sections", "features")
+
+
+def fits_in_the_page(blob: object) -> bool:
+    """`ufrn_detail_html` writes the blob as a JS string, which the parser reads up to the
+    first `");</script>`."""
+    return '");</script>' not in json.dumps(json.dumps(blob))[1:-1]
+
+
+@given(st.sampled_from(UFRN_DOCS).flatmap(lambda doc: changed_anywhere(doc, UFRN_KEYS))
+       | json_values(UFRN_KEYS))
+@settings(max_examples=examples(100))
+def test_any_json_in_any_field_of_an_ufrn_blob_gives_a_valid_listing(blob):
+    l = _parse_detail_html(ufrn_detail_html(blob), DETAIL_URL)
+    assert l is None or isinstance(l, Listing)
+    if l is not None:
+        assert l.id and l.url == DETAIL_URL and all(isinstance(u, str) for u in l.images)
+        assert_valid_price(l)
+
+
+# Read through str(), whatever they hold.
+UFRN_AS_TEXT = [
+    (*CLASSIFIED, "id"), (*CLASSIFIED, "metadata", "legacyId"),
+    *((*CLASSIFIED, "sections", "hardFacts", "facts", "*", k) for k in ("value", "splitValue")),
+    *((*FEATURES, "preview", "*", k) for k in ("value", "icon")),
+    *((*FEATURES, "details", "categories", "*", "elements", "*", k) for k in ("value", "icon")),
+    *((*FEATURES, "details", "*", k) for k in ("value", "icon")),
+    *((*FEATURES, "details", "*", "items", "*", k) for k in ("value", "icon")),
+]
+ufrn_wrong_types = st.sampled_from(UFRN_DOCS).flatmap(lambda doc: st.tuples(
+    st.just(doc), a_wrong_type_somewhere(doc, keys=UFRN_KEYS, skip=UFRN_AS_TEXT,
+                                         accept={(*FEATURES, "details"): {"object", "array"}})))
+
+
+@given(ufrn_wrong_types)
+@settings(max_examples=examples(200))
+def test_an_ufrn_field_of_the_wrong_type_reads_as_if_it_were_absent(change):
+    doc, (path, value) = change
+    with_it = replaced(doc, path, value)
+    assume(fits_in_the_page(with_it))
+    assert _parse_ufrn_detail(ufrn_detail_html(with_it), DETAIL_URL) == _parse_ufrn_detail(
+        ufrn_detail_html(removed(doc, path)), DETAIL_URL)
+
+
 @given(st.text(max_size=3000) | st.text().map(nd_wrapped))
 @settings(max_examples=examples(50))
 def test_detail_never_raises_on_any_page(body):
