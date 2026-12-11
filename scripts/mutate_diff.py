@@ -49,7 +49,10 @@ ALSO_COPY = [".github/", ".devcontainer/", ".env.example", "deploy/", "docker/",
 # The schemathesis pass checks status codes against the schema and the
 # benchmarks time 20 000 listings: neither checks a result, and every mutant of
 # a function they reach would pay for them again (about a minute for the fuzz).
-TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py"]
+# test_verify checks the CI's commands against the whole checkout, frontend/
+# included, which the copy does not hold: it tests no result of the package.
+TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py",
+         "--ignore=tests/test_verify.py"]
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests", "not checked"})
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name

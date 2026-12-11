@@ -150,7 +150,11 @@ async def dossier(
     - `dpe`            the commune's ADEME energy-label stock.
     - `market_stats`   the open-data price index for the commune.
     - `yield`          gross rental yield, when an INSEE code is known.
-    - `cached_listings` what the local cache already holds nearby.
+    - `cached_listings` what the local cache already holds nearby, and
+                       `asking_12m`: the asking prices of the last twelve
+                       months, ads removed since included (like a year of DVF,
+                       but what sellers asked), with how long the removed ones
+                       stayed online.
     - `parcel`         land only, and only with an exact lat/lng: the cadastral
                        parcel, its planning zone (PLU, carte communale, RNU) and
                        a check of `surface`. Otherwise `parcel.skipped` says why.

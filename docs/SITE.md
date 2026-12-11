@@ -94,6 +94,16 @@ cd frontend && npm ci && npm run build && cd ..   # compile la SPA dans arpent/a
 .venv/bin/arpent-worker      # alertes, toutes les ARPENT_WORKER_INTERVAL s (--once : une passe)
 ```
 
+À chaque passe, le worker vérifie aussi que les annonces en cache sont toujours
+en ligne, gratuitement : une requête `HEAD` sur leurs photos (`img.leboncoin.fr`,
+sans DataDome ni BrightData), les favoris d'abord. Une annonce dont toutes les
+photos ont disparu à deux vérifications espacées de 12 h est marquée retirée, et
+ceux qui l'avaient en favori reçoivent « Annonce retirée ». Elle quitte alors
+l'explorateur et la carte, mais reste un prix demandé pendant un an : cohortes
+de la décote, loyers du rendement, bloc `asking_12m` du dossier.
+`ARPENT_LIVENESS_BATCH` (500 par passe, 0 pour couper) ;
+`python -m arpent.liveness --report` donne les comptes sans rien demander.
+
 Pour l'assistant, lancez aussi le MCP en HTTP (`arpent-mcp --http`, écouté sur
 `ARPENT_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
 `~/.arpent/providers.yaml` (ou `ARPENT_PROVIDERS`).

@@ -22,8 +22,10 @@ import sqlite3
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from . import paths
 from .schemas import Listing
@@ -66,6 +68,18 @@ CREATE TABLE IF NOT EXISTS listings (
     first_seen_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
     removed_at INTEGER,
+    -- When the site says the ad was first published (v8), unix seconds. Older
+    -- than first_seen_at for an ad already online when we first read it, so
+    -- the time on market (`days_online`) starts here when it is known.
+    posted_at INTEGER,
+    -- The photo check (v8, liveness.py). `check_status` is what the last check
+    -- saw: present | missing | unknown. `gone_votes` counts checks in a row that
+    -- found every photo gone, `gone_since` is the first of them. A sighting by
+    -- a search resets all three: the ad is online, whatever the photos said.
+    checked_at INTEGER,
+    check_status TEXT,
+    gone_votes INTEGER NOT NULL DEFAULT 0,
+    gone_since INTEGER,
 
     -- Ad body. Replaces the former `raw_json` blob, which nothing ever read
     -- while accounting for 70% of the file. The description does have a
@@ -226,7 +240,8 @@ WHERE prev_price IS NOT NULL AND price <> prev_price;
 # v4: price_history.last_observed_at + unix-seconds timestamps + price_cuts view.
 # v6: area_sweeps + search_leases (freshness of an area, one live search per area).
 # v7: distances to the nearest station and schools (proximity.py).
-SCHEMA_VERSION = 7
+# v8: posted_at, and the photo check's columns (liveness.py).
+SCHEMA_VERSION = 8
 
 
 def _ensure_dir(path: Path) -> None:
@@ -262,6 +277,15 @@ def department_from_zipcode(zipcode: Optional[str]) -> Optional[str]:
 _initialized: set[str] = set()
 
 
+_V8_COLUMNS = {
+    "posted_at": "INTEGER",
+    "checked_at": "INTEGER",
+    "check_status": "TEXT",
+    "gone_votes": "INTEGER NOT NULL DEFAULT 0",
+    "gone_since": "INTEGER",
+}
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Bring an existing file up to SCHEMA_VERSION.
 
@@ -294,6 +318,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
             # Both from proximity's own constants, never caller input.
             conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {sql_type}")
             cols.add(col)
+
+    # v8: the publication date and the photo check (liveness.py). Every
+    # column NULL / 0 until the ad is next seen or checked.
+    for col, sql_type in _V8_COLUMNS.items():
+        if col not in cols:
+            # From `_V8_COLUMNS`, never caller input. Nothing below reads
+            # these columns from `cols`.
+            conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {sql_type}")
 
     # v3 replaced the write-only `raw_json` blob with `description`. Recover
     # the descriptions already captured inside those blobs before dropping
@@ -451,6 +483,7 @@ def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
         "region": (loc.region if loc else None),
         "first_seen_at": now,
         "last_seen_at": now,
+        "posted_at": posted_at_seconds(l.posted_at),
         "description": l.description,
         # None rather than "[]": an adapter that parsed no photo must not
         # erase the ones an earlier pass stored (merge goes through COALESCE).
@@ -467,6 +500,59 @@ def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
         if k in row and k != "department" and v is not None:
             row[k] = v
     return row
+
+
+# leboncoin writes `first_publication_date` as "2026-11-02 14:23:11", Paris
+# time without an offset; SeLoger writes ISO 8601, usually with one.
+_SITE_TZ = ZoneInfo("Europe/Paris")
+
+
+def posted_at_seconds(value: Optional[str]) -> Optional[int]:
+    """The site's publication date as unix seconds, or None when unreadable."""
+    if not value:
+        return None
+    try:
+        when = datetime.fromisoformat(str(value).strip())  # Z read since 3.11
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=_SITE_TZ)
+    return int(when.timestamp())
+
+
+def days_online(row: dict[str, Any], now: Optional[float] = None) -> Optional[float]:
+    """How long the ad has been (or was) on the market, in days.
+
+    From the site's publication date when known, else from our first sighting
+    (later than the real start: a floor, not the figure). To `removed_at` for a
+    removed ad, to now for an active one.
+    """
+    start = row.get("posted_at")
+    if start is None:
+        start = row.get("first_seen_at")
+    if start is None:
+        return None
+    end = row.get("removed_at")
+    if end is None:
+        end = now if now is not None else time.time()
+    return round(max(0.0, float(end) - float(start)) / 86400, 1)
+
+
+# An ad that left the site is still a price someone asked for. Kept out of
+# what is *for sale* (explorer, map, search), it stays in what measures the
+# *market* — the comparables of the décote, the rents of the yield, the asking
+# prices of the dossier — for this long after it left, like a year of DVF.
+MARKET_WINDOW_DAYS = 365
+
+
+def market_window_sql(now: Optional[float] = None) -> str:
+    """WHERE fragment: the active ads, plus those removed within the window.
+
+    The cutoff is an int computed here, never caller input, so it is inlined:
+    the fragment then drops into SQLite and DuckDB queries alike.
+    """
+    cutoff = int((now if now is not None else time.time()) - MARKET_WINDOW_DAYS * 86400)
+    return f"(removed_at IS NULL OR removed_at >= {cutoff})"
 
 
 def _normalize_dept(s: Optional[str]) -> Optional[str]:
@@ -579,7 +665,8 @@ def upsert_listings(
                     )
                 inserted += 1
                 continue
-            # UPDATE: preserve first_seen_at; clear removed_at since we just saw it.
+            # UPDATE: preserve first_seen_at; clear removed_at since we just saw it,
+            # and the photo check's votes with it (liveness.py).
             # Every other column goes through COALESCE(?, col) so a caller that
             # did not extract a field cannot erase one we already know — see
             # _ALWAYS_OVERWRITE and _KEEP_IF_BLANK.
@@ -595,7 +682,8 @@ def upsert_listings(
             set_clause = ",".join(_assign(k) for k in update_cols)
             values = [row[k] for k in update_cols] + [row["id"]]
             conn.execute(
-                f"UPDATE listings SET {set_clause}, removed_at=NULL WHERE id=?",
+                f"UPDATE listings SET {set_clause}, removed_at=NULL, "
+            "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?",
                 values,
             )
             updated += 1
@@ -660,7 +748,9 @@ def query_cohort_cars(
     """
     since = int(time.time()) - max_age_days * 86400
     where: list[str] = [
-        "kind='car'", "removed_at IS NULL", "price IS NOT NULL",
+        # No `removed_at IS NULL`: an ad sold last week is still a comparable,
+        # and `last_seen_at >= since` already keeps the cohort recent.
+        "kind='car'", "price IS NOT NULL",
         "year IS NOT NULL", "mileage_km IS NOT NULL",
         "last_seen_at >= ?",
         "fold(brand)=fold(?)",
@@ -718,7 +808,8 @@ def query_cohort_immo(
     """
     since = int(time.time()) - max_age_days * 86400
     where: list[str] = [
-        "kind='for_sale'", "removed_at IS NULL", "price IS NOT NULL",
+        # Removed ads included, as for the cars: `last_seen_at` bounds them.
+        "kind='for_sale'", "price IS NOT NULL",
         "surface IS NOT NULL", "surface > 0",
         "last_seen_at >= ?",
     ]

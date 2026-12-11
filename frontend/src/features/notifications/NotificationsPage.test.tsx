@@ -63,6 +63,28 @@ describe('NotificationsPage', () => {
     expect(sent(spy).filter((r) => r === 'POST /api/v1/notifications/read')).toHaveLength(2)
   })
 
+  it('names a removed favourite', async () => {
+    stubApi({
+      'GET /api/v1/notifications': () => ({
+        body: {
+          unread: 1,
+          items: [
+            note(1, {
+              kind: 'gone',
+              search_id: null,
+              search_name: 'Favoris',
+              detail: 'Retirée après 34 jours en ligne · Annecy',
+            }),
+          ],
+        },
+      }),
+    })
+    renderPage(<NotificationsPage />)
+    const list = await screen.findByRole('list', { name: 'Notifications' })
+    expect(within(list).getByText(/Annonce retirée · Favoris/)).toBeInTheDocument()
+    expect(within(list).getByText('Retirée après 34 jours en ligne · Annecy')).toBeInTheDocument()
+  })
+
   it('switches a saved search’s alerts', async () => {
     let search = SEARCH
     let patched: unknown = null

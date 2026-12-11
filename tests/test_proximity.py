@@ -223,7 +223,7 @@ def test_an_old_cache_gains_the_columns(tmp_path):
         cols = {r["name"] for r in c.execute("PRAGMA table_info(listings)")}
         version = c.execute("PRAGMA user_version").fetchone()[0]
     assert set(proximity.COLUMNS) <= cols
-    assert version == store.SCHEMA_VERSION == 7
+    assert version == store.SCHEMA_VERSION >= 7
     assert _row(db, "old")["station_m"] is None
 
 

@@ -624,9 +624,28 @@ def test_dossier_cache_block_filters_type_kind_and_limit(reg):
     assert {r["id"] for r in land["items"]} == {"plot-bargain", "plot-agricole"}
     rents = dossier._cached_listings(LAT, LNG, 1500, None, "for_rent", 100)
     assert {r["id"] for r in rents["items"]} == {"rent-small", "rent-big"} | WORLD_RENTS
-    assert dossier._cached_listings(LAT, LNG, 1500, None, None, 3)["n"] == 3
+    every_kind = dossier._cached_listings(LAT, LNG, 1500, None, None, 3)
+    assert every_kind["n"] == 3
+    # Sales and rents mixed: no asking price is one market's.
+    assert every_kind["asking_12m"] is None
     empty = dossier._cached_listings(10.0, 10.0, 500, None, "for_sale", 10)
-    assert empty == {"n": 0, "median_price": None, "items": []}
+    assert {k: empty[k] for k in ("n", "median_price", "items")} == \
+        {"n": 0, "median_price": None, "items": []}
+    assert (empty["asking_12m"]["n_active"], empty["asking_12m"]["n_removed"]) == (0, 0)
+    assert empty["asking_12m"]["median_ppsqm"] is None
+
+
+def test_a_removed_ad_leaves_the_dossier_items_but_stays_in_its_asking_prices(reg):
+    """« gone », retirée hier : plus à vendre, mais toujours un prix demandé cette année."""
+    from arpent import dossier
+
+    block = dossier._cached_listings(LAT, LNG, 1500, "apartment", "for_sale", 100)
+    assert "gone" not in {r["id"] for r in block["items"]}
+    asking = block["asking_12m"]
+    assert asking["n_removed"] == 1
+    assert asking["n_active"] == len([r for r in block["items"] if r.get("price")])
+    # Retirée hier, vue la première fois il y a vingt jours (pas de date de publication).
+    assert asking["removed_median_days"] == 19.0
 
 
 # ------------------------------------------------------------- location : la valeur de `kind`

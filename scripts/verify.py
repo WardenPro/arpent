@@ -54,6 +54,7 @@ WEB_PACKAGES = (
     "arpent/api", "arpent/tools", "arpent/appdb", "arpent/assistant", "arpent/documents",
     "arpent/worker", "arpent/backup.py", "arpent/mcp_auth.py", "arpent/logs.py",
     "arpent/brd_secrets.py", "arpent/freshness.py", "arpent/buildings.py", "arpent/proximity.py",
+    "arpent/liveness.py",
 )
 # Held to 90 % of lines covered; the whole of arpent to 60 % (pyproject's fail_under).
 STRICT_COVERAGE = ("arpent/api/*,arpent/tools/*,arpent/appdb/*,arpent/assistant/*,"

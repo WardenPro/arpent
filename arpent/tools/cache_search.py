@@ -31,8 +31,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from .. import market
-from ..duck import query
+from .. import market, store
+from ..duck import has_listing_column, query
 from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
 from . import keywords
@@ -377,10 +377,11 @@ def detail(listing_id: str) -> Optional[dict]:
         return None
     row = d.pop("listing")
     images = "images" if _has_images_column() else "NULL AS images"
-    # B608: `images` and the distances are fixed fragments (see above).
+    posted = "posted_at" if has_listing_column("posted_at") else "NULL AS posted_at"
+    # B608: `images`, `posted` and the distances are fixed fragments (see above).
     found = query(
-        f"SELECT {images}, {_proximity_select()}, department, region, removed_at "  # nosec B608
-        "FROM lbc.listings WHERE id = ?",
+        f"SELECT {images}, {posted}, {_proximity_select()}, department, region, "  # nosec B608
+        "removed_at FROM lbc.listings WHERE id = ?",
         (listing_id,),
     )
     extra = found[0] if found else {}
@@ -392,8 +393,11 @@ def detail(listing_id: str) -> Optional[dict]:
     # What only the detail page shows: where the ad sits administratively, the
     # vehicle's body type, and when it was last seen taken down.
     full["vehicle_type"] = row.get("vehicle_type")
-    for k in ("department", "region", "removed_at"):
+    for k in ("department", "region", "removed_at", "posted_at"):
         full[k] = extra.get(k)
+    # On the market since the site's publication date (our first sighting when
+    # unknown), to its removal or to now.
+    full["days_online"] = store.days_online({**row, **extra})
     return {"listing": full, **d}
 
 
