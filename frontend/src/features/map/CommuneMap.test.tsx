@@ -316,24 +316,24 @@ describe('CommuneMap', () => {
     expect(liveLabels()).toEqual(['40', '3'])
   })
 
-  it('covers the map with a skeleton until its style or its load event', () => {
+  it('covers the map with the picture of France until its first complete draw', () => {
     renderMap()
-    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBeInTheDocument()
+    const picture = screen.getByRole('status', { name: 'Chargement de la carte' })
+    // A style is not a map yet: its tiles are still on the way.
     fire('style.load')
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-  })
-
-  it('lifts the skeleton on the load event as well', () => {
-    renderMap()
+    expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBe(picture)
+    expect(picture).not.toHaveClass('invisible')
     fire('load')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // It fades out over the map rather than vanishing.
+    expect(picture).toHaveClass('invisible', 'opacity-0')
   })
 
-  it('says the map is unavailable offline, and does not pulse', () => {
+  it('says the map is unavailable offline, over the picture of France', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     renderMap()
     expect(screen.getByRole('status')).toHaveTextContent('Carte indisponible hors connexion')
-    expect(screen.getByRole('status')).not.toHaveClass('animate-pulse')
+    expect(screen.getByRole('status').querySelector('svg[viewBox]')).not.toBeNull()
   })
 
   it('follows the browser going offline, and back online', () => {

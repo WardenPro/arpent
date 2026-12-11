@@ -1,0 +1,55 @@
+import { WifiOff } from 'lucide-react'
+import { FRANCE } from './basemap'
+import { BORDERS, LAND } from './franceOutline'
+import { viewBox } from './mercator'
+
+type Props = {
+  /** No network link: the basemap will not come, say so. */
+  offline?: boolean
+  /** The map has drawn underneath: fade out, and stop announcing a load. */
+  leaving?: boolean
+}
+
+/**
+ * The Carte page's map before it can draw: its code, its style and its first
+ * tiles are still on the way. A picture of what it opens on (France, its
+ * neighbours, the sea), in the basemap's colours and projection, so the map
+ * lands on it without a jump; the prices then come on top as they do on the map.
+ * Its land reaches past France, for a screen wider or taller than the box.
+ */
+export function MapPlaceholder({ offline = false, leaving = false }: Props) {
+  const loading = !leaving && !offline
+  return (
+    <div
+      role={leaving ? undefined : 'status'}
+      aria-busy={loading || undefined}
+      aria-label={loading ? 'Chargement de la carte' : undefined}
+      aria-hidden={leaving || undefined}
+      className={`pointer-events-none absolute inset-0 z-10 overflow-hidden bg-map-water motion-safe:transition-[opacity,visibility] motion-safe:duration-300 ${leaving ? 'invisible opacity-0' : 'visible opacity-100'}`}
+    >
+      <svg
+        aria-hidden="true"
+        viewBox={viewBox(FRANCE)}
+        preserveAspectRatio="xMidYMid meet"
+        overflow="visible"
+        className="h-full w-full"
+      >
+        <path d={LAND} fillRule="evenodd" className="fill-map-land" />
+        <path
+          d={BORDERS}
+          vectorEffect="non-scaling-stroke"
+          strokeLinejoin="round"
+          className="fill-none stroke-map-border"
+        />
+      </svg>
+      {offline && (
+        <div className="absolute inset-0 grid place-items-center p-4">
+          <p className="flex items-center gap-2 rounded-md bg-bg/95 px-3 py-1.5 text-sm text-muted shadow">
+            <WifiOff size={16} aria-hidden="true" />
+            Carte indisponible hors connexion
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}

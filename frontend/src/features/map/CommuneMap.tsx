@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Commune, CommunesMap, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
-import { MapSkeleton } from '../../components/MapSkeleton'
 import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
+import { MapPlaceholder } from './MapPlaceholder'
 import { fillColor } from './palette'
 
 export type { Base } from './basemap'
@@ -146,13 +146,14 @@ export default function CommuneMap(props: Props) {
     let styled = false
     map.on('style.load', () => {
       styled = true
-      setReady(true)
       const now = latest.current
       addLayers(map, now.base)
       paint(map, now.data, now.selected)
       moved()
     })
-    // The skeleton comes down once a basemap, or the blank fallback below, is up.
+    // The picture of France fades out on the first complete draw: style and
+    // tiles, of the basemap or of the blank fallback below. Not on `style.load`,
+    // which comes before any tile and would bare an empty map.
     map.on('load', () => setReady(true))
     // Only a style that never came up: a tile failing mid-zoom also leaves
     // isStyleLoaded() false, and must not wipe a basemap that is on screen.
@@ -225,7 +226,7 @@ export default function CommuneMap(props: Props) {
         className="h-full w-full"
       />
       {/* A sibling, not a child: MapLibre owns what is drawn inside the container. */}
-      {!ready && <MapSkeleton className="absolute inset-0 z-10" offline={!online} />}
+      <MapPlaceholder offline={!online} leaving={ready} />
     </div>
   )
 }

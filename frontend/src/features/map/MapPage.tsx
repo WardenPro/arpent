@@ -11,11 +11,11 @@ import {
   type Bbox,
   type MapKind,
 } from '../../api/map'
-import { MapSkeleton } from '../../components/MapSkeleton'
 import { useOnline } from '../../lib/useOnline'
 import type { Base } from './CommuneMap'
 import { CommunePanel } from './CommunePanel'
 import { Legend } from './Legend'
+import { MapPlaceholder } from './MapPlaceholder'
 
 const CommuneMap = lazy(() => import('./CommuneMap'))
 
@@ -132,7 +132,7 @@ export function MapPage() {
   return (
     <div className="relative h-full min-h-[480px]">
       <h1 className="sr-only">Carte</h1>
-      <Suspense fallback={<MapSkeleton />}>
+      <Suspense fallback={<MapPlaceholder offline={!online} />}>
         <CommuneMap
           data={communes.data}
           listings={pins}
