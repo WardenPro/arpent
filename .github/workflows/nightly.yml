@@ -213,7 +213,9 @@ jobs:
         run: docker compose -f deploy/compose.yml up -d --wait --wait-timeout 180
       - name: Smoke
         run: deploy/smoke.sh https://localhost:8443
-      - name: Chaos (MCP server down, then back)
+      # MCP stopped then back, API and worker killed (SIGKILL) then
+      # restarted: acknowledged writes kept, SQLite files intact.
+      - name: Chaos (MCP down, API and worker killed)
         run: deploy/chaos.sh https://localhost:8443
       # A backup nobody restored is a hope: take one, restore it into an
       # empty data folder, start the stack on it and smoke-test it again.
