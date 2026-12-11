@@ -59,7 +59,10 @@ avoir montré le résultat au propriétaire et obtenu son accord :
    en commits petits et lisibles ; un lot du [plan web](docs/PLAN-WEB.md) = une PR.
    Rien n'est poussé avant l'accord de l'étape 3.
 2. **Vérifier** : ruff, mypy, bandit, pytest + couverture, et côté front
-   format/lint/typecheck/coverage/build + Playwright, tous verts en local.
+   format/lint/typecheck/coverage/build + Playwright, tous verts en local ;
+   puis la mutation des lignes changées, dans Coder (`python scripts/mutate_diff.py`
+   et `npm run mutate:diff` dans `frontend/`) : chaque survivant est tué par un
+   test ou justifié comme équivalent dans la PR.
 3. **Montrer, puis demander** : le message de fin de tâche montre le changement
    (l'URL où le voir quand le site change, voir « Fin de tâche » ; sinon ce que
    fait le diff) et pose une seule question : ouvrir la PR ? Dans l'app de

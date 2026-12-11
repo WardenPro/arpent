@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
+    "mutate:diff": "node scripts/mutate-diff.mjs",
     "gen:api": "openapi-typescript ../tests/contracts/openapi.json -o src/api/schema.d.ts && prettier --write src/api/schema.d.ts",
     "e2e": "npm run build && playwright test",
     "screenshots": "npm run build && playwright test -c playwright.screenshots.config.ts"
@@ -38,6 +39,8 @@
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.2",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

@@ -494,3 +494,46 @@ jobs:
           for f in deploy/Dockerfile .devcontainer/Dockerfile; do
             docker run --rm -i hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d hadolint - < "$f"
           done
+
+  # Not a required check: mutation of the lines the PR changes, Python with
+  # mutmut (scripts/mutate_diff.py), front with StrykerJS (npm run mutate:diff).
+  # Each half skips, and says so in the summary, when no file of its language
+  # changed. A mutant left undetected on a changed line fails the job and is
+  # listed in the summary: kill it with a test, or argue in the PR that it is
+  # equivalent. The whole-file nightly run of borrowing.py is in nightly.yml.
+  mutation-diff:
+    name: Mutation (diff)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - name: Python (mutmut)
+        run: python scripts/mutate_diff.py --base "$BASE_SHA"
+      # Runs even when the Python half failed, so that both lists of survivors
+      # reach the summary.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Front (StrykerJS)
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run mutate:diff -- "$BASE_SHA"
