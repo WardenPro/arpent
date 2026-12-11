@@ -83,7 +83,9 @@ async function nancy(page: Page) {
   await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await page.goto('/annonces?city=Nancy&vue=carte')
   const map = page.getByTestId('results-map')
-  await expect(map).toHaveAttribute('data-pinned', /^[1-9]/, { timeout: 15_000 })
+  // The first box is flown to once the map has drawn: wait for the end of the flight.
+  await expect(map).toHaveAttribute('data-framed', 'true', { timeout: 15_000 })
+  await expect(map).toHaveAttribute('data-pinned', /^[1-9]/)
   await page.getByRole('button', { name: 'Calques' }).click()
   await page.getByRole('checkbox', { name: 'Annonces' }).uncheck()
   await page.getByRole('button', { name: 'Calques' }).click()

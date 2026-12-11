@@ -467,6 +467,19 @@ describe('ResultsMap', () => {
     })
   })
 
+  it('says, for the end-to-end tests, once the map has reached the search', () => {
+    const { rerender } = setup()
+    const map = screen.getByTestId('results-map')
+    fire('load')
+    fire('moveend')
+    expect(map).toHaveAttribute('data-bbox')
+    // Moved, not framed: no box yet.
+    expect(map).not.toHaveAttribute('data-framed')
+    rerender({ frame: [6, 48, 6.2, 48.2] })
+    fire('moveend')
+    expect(map).toHaveAttribute('data-framed', 'true')
+  })
+
   it('flies to the first box after the wait for the tiles, should they never come', () => {
     vi.useFakeTimers()
     try {

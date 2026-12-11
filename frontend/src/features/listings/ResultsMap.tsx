@@ -218,6 +218,8 @@ export default function ResultsMap(props: ResultsMapProps) {
   // Ad id → the marker that shows it (its own pin, or its group).
   const shown = useRef(new Map<string, HTMLElement>())
   const applied = useRef(base)
+  // A first box has been framed (see the effect on `frame`).
+  const flown = useRef(false)
   const online = useOnline()
   const [ready, setReady] = useState(false)
   const [ruler, setRuler] = useState<LngLat[]>([])
@@ -347,8 +349,13 @@ export default function ResultsMap(props: ResultsMapProps) {
     map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), 'top-left')
     const moved = () => {
       const box = bounds(map)
-      // For the end-to-end tests: where a place of the map is on the screen.
-      if (container.current) container.current.dataset.bbox = box.join(',')
+      // For the end-to-end tests: where a place of the map is on the screen,
+      // and whether the map has reached the search's box (or been stopped on
+      // its way there).
+      if (container.current) {
+        container.current.dataset.bbox = box.join(',')
+        if (flown.current) container.current.dataset.framed = 'true'
+      }
       latest.current.onMove(box, map.getZoom())
       layout()
     }
@@ -482,7 +489,6 @@ export default function ResultsMap(props: ResultsMapProps) {
   // The first box waits for the first draw: the map draws France right under
   // the picture of France, which fades out without a jump, then flies to the
   // box. The boxes after it (a new search, a place) are framed at once.
-  const flown = useRef(false)
   useEffect(() => {
     if (!frame || !ready) return
     // Clear of the search bar and the buttons above, the legend below — when
