@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Request } from '@playwright/test'
 
 /** Capture 4 on the demo world: prices by commune, ads as bubbles, a way into the explorer. */
 
@@ -74,9 +74,7 @@ test('zoomed in on a town, its ads stay on the map, one pin each, and open', asy
   await expect(page).toHaveURL(/\/annonces\/demo\d{3}$/)
 })
 
-test('a drag redraws the map before the mouse is released, a few boxes at most', async ({
-  page,
-}) => {
+test('a drag redraws the map before the mouse is released, one box at a time', async ({ page }) => {
   await page.goto('/carte')
   const box = page.getByRole('textbox', { name: 'Décrire le bien' })
   await box.fill('appartement à Nancy')
@@ -86,11 +84,20 @@ test('a drag redraws the map before the mouse is released, a few boxes at most',
   const legend = page.getByRole('region', { name: 'Légende' })
   await expect(legend).toHaveAttribute('aria-busy', 'false')
 
+  // The boxes asked while the mouse is down, and how many were on their way at once.
   let held = false
-  const asked: string[] = []
+  let asked = 0
+  let most = 0
+  const loading = new Set<Request>()
   page.on('request', (r) => {
-    if (held && r.url().includes('/api/v1/map/communes')) asked.push(r.url())
+    if (!held || !r.url().includes('/api/v1/map/communes')) return
+    asked += 1
+    loading.add(r)
+    most = Math.max(most, loading.size)
   })
+  const done = (r: Request) => loading.delete(r)
+  page.on('requestfinished', done)
+  page.on('requestfailed', done)
   // Away from the bubble in the middle, the search bar and the legend.
   const area = await page.getByTestId('commune-map').boundingBox()
   if (!area) throw new Error('the map has no box')
@@ -99,17 +106,21 @@ test('a drag redraws the map before the mouse is released, a few boxes at most',
   await page.mouse.move(x, y)
   await page.mouse.down()
   held = true
+  const start = Date.now()
   await page.mouse.move(x - 120, y, { steps: 20 })
   // The mouse still down: the box it shows is asked for, and drawn.
-  await expect.poll(() => asked.length).toBeGreaterThan(0)
+  await expect.poll(() => asked).toBeGreaterThan(0)
   await expect(legend).toHaveAttribute('aria-busy', 'false')
   await page.mouse.move(x - 240, y + 40, { steps: 20 })
-  await expect.poll(() => asked.length).toBeGreaterThan(1)
+  await expect.poll(() => asked).toBeGreaterThan(1)
   await expect(legend).toHaveAttribute('aria-busy', 'false')
-  // Forty mouse moves, a box every quarter second at most.
-  expect(asked.length).toBeLessThan(10)
+  const elapsed = Date.now() - start
   held = false
   await page.mouse.up()
+  // Never two at once, and a box a quarter of a second at most
+  // (LIVE_MS in features/map/liveMove.ts), however slow the machine makes the drag.
+  expect(most).toBe(1)
+  expect(asked).toBeLessThanOrEqual(elapsed / 250 + 1)
 })
 
 test('market and basemap toggles, and the page is accessible', async ({ page }) => {
