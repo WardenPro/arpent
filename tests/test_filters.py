@@ -1,6 +1,8 @@
 """Offline tests for SearchFilters + post-fetch matching helpers."""
 from __future__ import annotations
 
+from typing import Optional
+
 import pytest
 
 from arpent.filters import (
@@ -166,6 +168,45 @@ def test_match_surface_range():
     l = make(price=300000, attrs={"Surface habitable": "60 m²"})
     assert matches(l, SearchFilters(surface_min=50, surface_max=80))
     assert not matches(l, SearchFilters(surface_min=70))
+
+
+# ---------- bounds that are not finite numbers ----------
+# pydantic reads "inf", "nan" and "1e400" as floats. Such a bound is no bound at all, not an
+# OverflowError in a URL builder or a filter that nothing passes.
+
+FLOAT_BOUNDS = [name for name, field in SearchFilters.model_fields.items()
+                if field.annotation == Optional[float]]
+NOT_FINITE = [float("inf"), float("-inf"), float("nan"), "inf", "-inf", "nan", "Infinity", "1e400"]
+
+
+def test_the_float_bounds_are_the_price_and_surface_ranges():
+    assert FLOAT_BOUNDS == ["price_min", "price_max", "surface_min", "surface_max"]
+
+
+@pytest.mark.parametrize("field", FLOAT_BOUNDS)
+@pytest.mark.parametrize("value", NOT_FINITE)
+def test_a_bound_that_is_not_a_finite_number_is_no_bound(field, value):
+    f = SearchFilters(**{field: value})
+    assert f == SearchFilters() and getattr(f, field) is None
+    assert matches(make(), f)
+
+
+@pytest.mark.parametrize("value,kept", [(0, 0.0), (-1, -1.0), ("250000", 250000.0),
+                                        (1e308, 1e308)])
+def test_a_finite_bound_is_kept(value, kept):
+    for field in FLOAT_BOUNDS:
+        assert getattr(SearchFilters(**{field: value}), field) == kept
+
+
+def test_url_builders_leave_out_a_bound_that_is_not_a_finite_number():
+    from arpent.adapters import leboncoin, seloger
+
+    place = {"city": "Metz", "zipcode": "57000", "price_max": 300000}
+    odd = SearchFilters(**place, price_min="nan", surface_min=float("-inf"), surface_max="inf")
+    plain = SearchFilters(**place)
+    assert leboncoin._build_url(None, odd, 1) == leboncoin._build_url(None, plain, 1)
+    assert leboncoin._build_api_body(None, odd, 0) == leboncoin._build_api_body(None, plain, 0)
+    assert seloger._build_url(None, odd, 1) == seloger._build_url(None, plain, 1)
 
 
 def test_match_dpe_set():

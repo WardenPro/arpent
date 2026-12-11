@@ -12,14 +12,27 @@ Why a normalized schema:
 """
 from __future__ import annotations
 
+import math
 import re
-from typing import Optional
+from typing import Annotated, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from .geo import haversine_m
 from .schemas import Listing
 from .text import fold
+
+
+def _finite_or_none(bound: Optional[float]) -> Optional[float]:
+    """No bound for inf, -inf and NaN, which pydantic reads from "inf", "nan" or "1e400".
+
+    Not a finite number, so not a constraint: a URL builder would raise on `int(inf)`, and
+    no listing passes a NaN bound."""
+    return bound if bound is None or math.isfinite(bound) else None
+
+
+# A float range bound: None, i.e. no constraint, unless it is a finite number.
+FloatBound = Annotated[Optional[float], AfterValidator(_finite_or_none)]
 
 
 class NearFilter(BaseModel):
@@ -45,10 +58,10 @@ class SearchFilters(BaseModel):
     property_type: Optional[str] = None  # "house" | "apartment" | "land" | "parking" | ...
 
     # Numeric ranges
-    price_min: Optional[float] = None
-    price_max: Optional[float] = None
-    surface_min: Optional[float] = None   # m²
-    surface_max: Optional[float] = None
+    price_min: FloatBound = None
+    price_max: FloatBound = None
+    surface_min: FloatBound = None   # m²
+    surface_max: FloatBound = None
     rooms_min: Optional[int] = None
     rooms_max: Optional[int] = None
     bedrooms_min: Optional[int] = None
