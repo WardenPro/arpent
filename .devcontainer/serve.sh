@@ -3,7 +3,7 @@
 # session that started it has gone, so it can be reached through a port
 # forward for testing. Installed as `arpent-serve` by post-create.sh.
 #
-#   arpent-serve demo     the demo site on 8010 (throwaway world, demo account)
+#   arpent-serve demo     the demo site on 8010 (throwaway world, opens signed in)
 #   arpent-serve site     the real site: arpent-mcp --http on 8000, arpent-api on 8003
 #   arpent-serve status   what is running
 #   arpent-serve logs     the last lines of each log
@@ -123,9 +123,11 @@ serve_demo() {
   port=$(port_of demo)
   free_port demo
   need_spa
-  launch demo .venv/bin/python e2e/server.py --port "$port"
+  # Signed in without the login page (e2e/autologin.py): the URL handed over
+  # at the end of a task opens on its screen. Dev only, like this script.
+  launch demo .venv/bin/python e2e/server.py --port "$port" --auto-login
   wait_http demo "http://127.0.0.1:$port/healthz"
-  echo "compte de démo : demo@arpent.test / demo password 2026"
+  echo "ouverte déjà connectée (compte de démo : demo@arpent.test / demo password 2026)"
 }
 
 serve_site() {

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Commune, CommunesMap, Department, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
-import { MapSkeleton } from '../../components/MapSkeleton'
 import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
+import { MapPlaceholder } from './MapPlaceholder'
 import { fillColor } from './palette'
 import { communeZoom } from './zoom'
 
@@ -16,6 +16,8 @@ const EMPTY = { type: 'FeatureCollection' as const, features: [] }
 // Bubbles are DOM nodes (focusable, readable); past this many the DOM is the
 // bottleneck, and the smallest towns are the ones that get dropped.
 const MAX_BUBBLES = 150
+// How long the picture of France waits for the tiles once the style is up.
+export const TILES_PATIENCE_MS = 3000
 
 type Props = {
   data?: CommunesMap
@@ -192,15 +194,23 @@ export default function CommuneMap(props: Props) {
     const moved = (live: boolean) => latest.current.onMove(bounds(map), map.getZoom(), live)
     // A style (re)load drops our layers: put them back and repaint.
     let styled = false
+    let patience: number | undefined
     map.on('style.load', () => {
       styled = true
-      setReady(true)
+      // A tile that never answers, or a worker that never starts, would hold
+      // the picture of France up for good: past this delay the basemap fills
+      // in under the eyes instead, as before the picture.
+      window.clearTimeout(patience)
+      patience = window.setTimeout(() => setReady(true), TILES_PATIENCE_MS)
       const now = latest.current
       addLayers(map, now.base)
       paint(map, now.data, now.selected)
       moved(false)
     })
-    // The skeleton comes down once a basemap, or the blank fallback below, is up.
+    // The picture of France fades out on the first complete draw: style and
+    // tiles, of the basemap or of the blank fallback below. Not on `style.load`,
+    // which comes before any tile and would bare an empty map; at the latest,
+    // TILES_PATIENCE_MS after it.
     map.on('load', () => setReady(true))
     // Only a style that never came up: a tile failing mid-zoom also leaves
     // isStyleLoaded() false, and must not wipe a basemap that is on screen.
@@ -239,6 +249,7 @@ export default function CommuneMap(props: Props) {
       if (d) flyInto(map, d)
     })
     return () => {
+      window.clearTimeout(patience)
       map.remove()
       mapRef.current = null
     }
@@ -299,7 +310,7 @@ export default function CommuneMap(props: Props) {
         className="h-full w-full"
       />
       {/* A sibling, not a child: MapLibre owns what is drawn inside the container. */}
-      {!ready && <MapSkeleton className="absolute inset-0 z-10" offline={!online} />}
+      <MapPlaceholder offline={!online} leaving={ready} />
     </div>
   )
 }
