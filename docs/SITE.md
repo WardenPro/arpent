@@ -222,7 +222,7 @@ les serveurs dans une session à part, journaux dans `.cache/logs/` :
 
 | Commande | Effet |
 |---|---|
-| `arpent-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement |
+| `arpent-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement, ouverte déjà connectée (`--auto-login`) |
 | `arpent-serve site` | le site réel : `arpent-mcp --http` sur 8000 et `arpent-api` sur 8003 |
 | `arpent-serve status` / `logs` / `stop` | ce qui tourne, les dernières lignes des journaux, tout arrêter |
 

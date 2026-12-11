@@ -85,7 +85,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python e2e/server.py --port 8010
 ```
 
-Puis http://127.0.0.1:8010, avec `demo@arpent.test` / `demo password 2026`.
+Puis http://127.0.0.1:8010, avec `demo@arpent.test` / `demo password 2026`,
+ou sans passer par la page de connexion avec `--auto-login` (démo seulement).
 
 Ou dans un **devcontainer** (VS Code, Coder, Codespaces) : tout s'installe
 à la création, et `arpent-serve demo` garde la démo en ligne pour un transfert
