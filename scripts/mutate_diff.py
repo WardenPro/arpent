@@ -45,12 +45,14 @@ MUTANTS_DIR = "mutants-diff"
 # mutmut runs the suite inside a copy of the project that holds the package, the
 # tests and what it is told to copy. These are the other files the tests read;
 # when a test starts reading a new one, the run stops at once and names the test.
-ALSO_COPY = [".github/", ".devcontainer/", ".env.example", "deploy/", "docker/", "e2e/", "scripts/",
-             "frontend/package.json"]
+ALSO_COPY = [".github/", ".devcontainer/", ".env.example", "deploy/", "docker/", "e2e/", "scripts/"]
 # The schemathesis pass checks status codes against the schema and the
 # benchmarks time 20 000 listings: neither checks a result, and every mutant of
 # a function they reach would pay for them again (about a minute for the fuzz).
-TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py"]
+# test_verify checks the CI's commands against the whole checkout, frontend/
+# included, which the copy does not hold: it tests no result of the package.
+TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py",
+         "--ignore=tests/test_verify.py"]
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests", "not checked"})
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name
@@ -247,9 +249,6 @@ def configure_mutmut(files: list[str]) -> None:
 
     mutmut_config._config_reader = lambda: reader
     mutmut_config.reset_config()
-    for name in ALSO_COPY:  # mutmut copies a lone file without making its folder
-        if not name.endswith("/"):
-            (Path(MUTANTS_DIR) / name).parent.mkdir(parents=True, exist_ok=True)
 
 
 def mutmut(*argv: str) -> int:
@@ -363,8 +362,8 @@ def main(argv: list[str] | None = None) -> int:
         _report(f"{TITLE}Aucune fonction que mutmut sait muter parmi les lignes modifiées : rien à muter.")
         return 0
 
-    shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
     configure_mutmut(sorted(targets))
+    shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
     options = ["--max-children", str(args.max_children)] if args.max_children else []
     patterns = [mutant_pattern(path, f.key) for path, functions in targets.items() for f in functions]
     code = mutmut("run", *options, *patterns)
