@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Commune, CommunesMap, MapListing, MapListings } from '../../api/client'
+import type { Commune, CommunesMap, Department, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
@@ -7,6 +7,7 @@ import { useOnline } from '../../lib/useOnline'
 import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
 import { MapPlaceholder, TILES_PATIENCE_MS } from './MapPlaceholder'
 import { fillColor } from './palette'
+import { communeZoom } from './zoom'
 
 export type { Base } from './basemap'
 
@@ -28,10 +29,16 @@ type Props = {
   onOpen?: (id: string) => void
 }
 
-/** The commune choropleth, its outlines, the selected commune and (in 3D) the buildings. */
+/** The outlines of the overview (arpent/departements.py): Licence Ouverte, credited. */
+const OUTLINES_CREDIT = 'Départements © IGN, Etalab'
+
+/**
+ * The commune choropleth, its outlines, the selected commune, the outlines
+ * of the overview's départements and (in 3D) the buildings.
+ */
 function addLayers(map: maplibregl.Map, base: Base) {
   if (map.getSource('communes')) return
-  map.addSource('communes', { type: 'geojson', data: EMPTY })
+  map.addSource('communes', { type: 'geojson', data: EMPTY, attribution: OUTLINES_CREDIT })
   map.addLayer({
     id: 'communes-fill',
     type: 'fill',
@@ -44,6 +51,14 @@ function addLayers(map: maplibregl.Map, base: Base) {
     source: 'communes',
     filter: ['==', ['get', 'code_commune'], ''],
     paint: { 'line-color': '#ffffff', 'line-width': 1.5 },
+  })
+  // Only the overview's features carry a département: the commune cells stay unlined.
+  map.addLayer({
+    id: 'departements-outline',
+    type: 'line',
+    source: 'communes',
+    filter: ['has', 'departement'],
+    paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.8 },
   })
   toggleBuildings(map, base === '3d')
 }
@@ -63,21 +78,51 @@ function paint(map: maplibregl.Map, data: CommunesMap | undefined, selected: str
   map.setFilter('communes-selected', ['==', ['get', 'code_commune'], selected ?? ''])
 }
 
-function bubble(c: Commune, onSelect: (code: string) => void): HTMLButtonElement {
+/** An orange bubble counting `ads`; `label` is what it says to a screen reader. */
+function bubble(ads: number, label: string, onClick: () => void): HTMLButtonElement {
   const el = document.createElement('button')
   el.type = 'button'
   // Grows with the log of the count: 1 ad and 300 ads both stay readable.
-  const size = Math.round(22 + 7 * Math.log10(c.ads))
+  const size = Math.round(22 + 7 * Math.log10(ads))
   el.style.width = el.style.height = `${size}px`
   el.className =
     'grid place-items-center rounded-full border-2 border-white bg-accent-strong text-[11px] font-semibold text-white shadow hover:bg-accent-hover'
-  el.textContent = String(c.ads)
-  el.setAttribute('aria-label', `${c.commune ?? c.code_commune} : ${c.ads} annonces`)
+  el.textContent = String(ads)
+  el.setAttribute('aria-label', label)
   el.addEventListener('click', (e) => {
     e.stopPropagation()
-    onSelect(c.code_commune)
+    onClick()
   })
   return el
+}
+
+function communeBubble(c: Commune, onSelect: (code: string) => void): HTMLButtonElement {
+  return bubble(c.ads, `${c.commune ?? c.code_commune} : ${c.ads} annonces`, () =>
+    onSelect(c.code_commune),
+  )
+}
+
+/** The count inside a département of the overview: a click zooms in on it. */
+function departmentBubble(d: Department, onZoom: () => void): HTMLButtonElement {
+  const el = bubble(d.ads, `${d.nom} (${d.code}) : ${d.ads} annonces, zoomer dessus`, onZoom)
+  el.title = `${d.nom} : cliquer pour zoomer`
+  return el
+}
+
+/** The least zoom where this map shows communes rather than the overview. */
+function leastCommuneZoom(map: maplibregl.Map, lat: number): number {
+  const c = map.getContainer()
+  return communeZoom(c.clientWidth, c.clientHeight, lat)
+}
+
+/**
+ * Into a département of the overview: the whole of it when it fits the
+ * communes' view, else as much as that view allows, on its middle.
+ */
+function flyInto(map: maplibregl.Map, d: Department) {
+  const least = leastCommuneZoom(map, d.lat)
+  const fit = map.cameraForBounds(d.bbox as Bbox, { padding: 40 })
+  map.flyTo({ center: fit?.center ?? [d.lng, d.lat], zoom: Math.max(fit?.zoom ?? least, least) })
 }
 
 /** One ad at street level: its price, a real link to its page. */
@@ -113,7 +158,9 @@ function bounds(map: maplibregl.Map): Bbox {
 /**
  * The Carte page's map (capture 4). Communes are drawn as the sales cells
  * they own, coloured by the commune's €/m²; orange bubbles count the active
- * ads. Loaded lazily: MapLibre is the biggest dependency of the app.
+ * ads. Wider than a region, the overview: the départements outlined, each
+ * coloured by its €/m² and counting its ads inside, a click away from their
+ * communes. Loaded lazily: MapLibre is the biggest dependency of the app.
  */
 export default function CommuneMap(props: Props) {
   const { data, listings, base, focus, selected, onMove, onSelect, onOpen } = props
@@ -179,8 +226,11 @@ export default function CommuneMap(props: Props) {
       container.current.dataset.drawnCells = String(drawn)
     })
     map.on('click', 'communes-fill', (e) => {
-      const code = e.features?.[0]?.properties?.code_commune
-      if (typeof code === 'string') latest.current.onSelect(code)
+      const props = e.features?.[0]?.properties
+      if (typeof props?.code_commune === 'string') latest.current.onSelect(props.code_commune)
+      // A département of the overview: down to its communes.
+      const d = latest.current.data?.departments.find((d) => d.code === props?.departement)
+      if (d) flyInto(map, d)
     })
     return () => {
       window.clearTimeout(patience)
@@ -212,11 +262,21 @@ export default function CommuneMap(props: Props) {
             .setLngLat([l.lng, l.lat])
             .addTo(map),
         )
-      : bubbleCommunes(data).map((c) =>
-          new maplibregl.Marker({ element: bubble(c, (code) => latest.current.onSelect(code)) })
-            .setLngLat([c.lng, c.lat])
-            .addTo(map),
-        )
+      : data?.too_wide
+        ? data.departments
+            .filter((d) => d.ads > 0)
+            .map((d) =>
+              new maplibregl.Marker({ element: departmentBubble(d, () => flyInto(map, d)) })
+                .setLngLat([d.lng, d.lat])
+                .addTo(map),
+            )
+        : bubbleCommunes(data).map((c) =>
+            new maplibregl.Marker({
+              element: communeBubble(c, (code) => latest.current.onSelect(code)),
+            })
+              .setLngLat([c.lng, c.lat])
+              .addTo(map),
+          )
     return () => markers.forEach((m) => m.remove())
   }, [data, listings])
 

@@ -57,11 +57,12 @@ const MAP: CommunesMap = {
   type: 'FeatureCollection',
   features: [],
   communes: [NANCY, { ...NANCY, code_commune: '54547', commune: 'Vandœuvre', ads: 0 }],
+  departments: [],
   breaks: [2000, 2200, 2400, 2600, 2800],
   too_wide: false,
   truncated: false,
   value_kind: 'weighted_cell_medians',
-  zone: { communes: 2, sales: 240, ads: 1, median_ppsqm: 2350 },
+  zone: { communes: 2, departments: 0, sales: 240, ads: 1, median_ppsqm: 2350 },
 }
 
 describe('MapPage', () => {
@@ -140,7 +141,7 @@ describe('MapPage', () => {
     })
     const first = renderPage(<MapPage />)
     await userEvent.click(await screen.findByRole('button', { name: 'bouger' }))
-    expect(await screen.findByText(/Zoomez sur une région/)).toBeInTheDocument()
+    expect(await screen.findByText(/^Vue par département/)).toBeInTheDocument()
     await userEvent.type(screen.getByRole('textbox', { name: 'Décrire le bien' }), 'Nulle{Enter}')
     expect(await screen.findByText('Aucune vente connue dans cette commune.')).toBeInTheDocument()
     first.unmount()

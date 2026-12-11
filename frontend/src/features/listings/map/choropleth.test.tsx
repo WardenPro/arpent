@@ -10,11 +10,12 @@ const COMMUNES: CommunesMap = {
   type: 'FeatureCollection',
   features: [{ type: 'Feature', id: 'c1', properties: { value: 3200 }, geometry: null }],
   communes: [],
+  departments: [],
   breaks: [2000, 2500, 3000, 3500, 4000],
   too_wide: false,
   truncated: true,
   value_kind: 'weighted_cell_medians',
-  zone: { communes: 7, sales: 1, ads: 3, median_ppsqm: 2950 },
+  zone: { communes: 7, departments: 0, sales: 1, ads: 3, median_ppsqm: 2950 },
 }
 
 describe('choropleth source', () => {
