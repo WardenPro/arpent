@@ -23,7 +23,8 @@ type Props = {
   base: Base
   focus: Bbox | null
   selected: string | null
-  onMove: (bbox: Bbox, zoom: number) => void
+  /** `live` while a hand still drags the map, its glide included; else where it came to rest. */
+  onMove: (bbox: Bbox, zoom: number, live: boolean) => void
   onSelect: (code: string) => void
   onOpen?: (id: string) => void
 }
@@ -141,8 +142,8 @@ export default function CommuneMap(props: Props) {
     // Bottom right: the top of the map belongs to the search bar and the toggles.
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }))
+    const moved = (live: boolean) => latest.current.onMove(bounds(map), map.getZoom(), live)
     // A style (re)load drops our layers: put them back and repaint.
-    const moved = () => latest.current.onMove(bounds(map), map.getZoom())
     let styled = false
     map.on('style.load', () => {
       styled = true
@@ -150,7 +151,7 @@ export default function CommuneMap(props: Props) {
       const now = latest.current
       addLayers(map, now.base)
       paint(map, now.data, now.selected)
-      moved()
+      moved(false)
     })
     // The skeleton comes down once a basemap, or the blank fallback below, is up.
     map.on('load', () => setReady(true))
@@ -162,7 +163,20 @@ export default function CommuneMap(props: Props) {
       fellBack = true
       map.setStyle(BLANK, { diff: false })
     })
-    map.on('moveend', moved)
+    // A drag (mouse or finger) and the glide after it: the box follows the
+    // hand, not only where it lets go. A zoom of the wheel or the buttons, a
+    // flight, ends within a moment: its box is asked once, where it ends.
+    let dragging = false
+    map.on('dragstart', () => {
+      dragging = true
+    })
+    map.on('move', () => {
+      if (dragging) moved(true)
+    })
+    map.on('moveend', () => {
+      dragging = false
+      moved(false)
+    })
     // What is actually drawn, for the end-to-end test: a layer MapLibre
     // rejected or a blocked worker leaves the map silently empty.
     map.on('idle', () => {

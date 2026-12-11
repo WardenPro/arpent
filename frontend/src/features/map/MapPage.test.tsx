@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { CommunesMap, MapListings } from '../../api/client'
-import { renderPage, sent, stubApi } from '../../test/utils'
+import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
 import { MapPage } from './MapPage'
 
 // MapLibre needs WebGL; the page is tested against a stand-in that exposes
@@ -10,7 +10,7 @@ import { MapPage } from './MapPage'
 const seen = vi.hoisted(() => ({ props: {} as Record<string, unknown> }))
 vi.mock('./CommuneMap', () => ({
   default: (props: {
-    onMove: (b: number[], z: number) => void
+    onMove: (b: number[], z: number, live?: boolean) => void
     onSelect: (code: string) => void
     onOpen: (id: string) => void
   }) => {
@@ -19,6 +19,10 @@ vi.mock('./CommuneMap', () => ({
       <div>
         <button onClick={() => props.onMove([6.1, 48.6, 6.3, 48.8], 11)}>bouger</button>
         <button onClick={() => props.onMove([6.18, 48.69, 6.19, 48.7], 15)}>zoomer</button>
+        <button onClick={() => props.onMove([6.2, 48.6, 6.4, 48.8], 11, true)}>glisser</button>
+        <button onClick={() => props.onMove([6.3, 48.6, 6.5, 48.8], 11, true)}>
+          glisser encore
+        </button>
         <button onClick={() => props.onSelect('54395')}>choisir Nancy</button>
         <button onClick={() => props.onOpen('ad/1')}>ouvrir</button>
       </div>
@@ -217,6 +221,63 @@ describe('MapPage', () => {
         'Les 2 annonces les plus récentes sur 412 sont épinglées : zoomez pour voir les autres.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('follows a drag before the release, one box at a time', async () => {
+    const hold = holdReplies()
+    let first = true
+    const spy = stubApi({
+      'GET /api/v1/map/communes': async () => {
+        if (!first) return { body: MAP }
+        first = false
+        return hold.reply(MAP)()
+      },
+    })
+    const asked = () => sent(spy).filter((r) => r.includes('/map/communes'))
+    renderPage(<MapPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'glisser' }))
+    // The drag's box goes after a moment, the hand still on the map.
+    expect(asked()).toEqual([])
+    await vi.waitFor(() =>
+      expect(asked()).toEqual([
+        'GET /api/v1/map/communes?bbox=6.200%2C48.600%2C6.400%2C48.800&kind=for_sale',
+      ]),
+    )
+    // The next one waits for that one's answer, however long the drag goes on.
+    await userEvent.click(screen.getByRole('button', { name: 'glisser encore' }))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(asked()).toHaveLength(1)
+    hold.release()
+    await vi.waitFor(() =>
+      expect(asked()).toEqual([
+        'GET /api/v1/map/communes?bbox=6.200%2C48.600%2C6.400%2C48.800&kind=for_sale',
+        'GET /api/v1/map/communes?bbox=6.300%2C48.600%2C6.500%2C48.800&kind=for_sale',
+      ]),
+    )
+  })
+
+  it('cancels the box the map has left, prices and ads alike', async () => {
+    const hold = holdReplies()
+    const signals = { communes: [] as AbortSignal[], listings: [] as AbortSignal[] }
+    stubApi({
+      'GET /api/v1/map/communes': async (_url, request) => {
+        signals.communes.push(request.signal)
+        return hold.reply(MAP)()
+      },
+      'GET /api/v1/map/listings': async (_url, request) => {
+        signals.listings.push(request.signal)
+        return hold.reply(PINS)()
+      },
+    })
+    renderPage(<MapPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'zoomer' }))
+    await vi.waitFor(() => expect(signals.listings).toHaveLength(1))
+    expect(signals.communes[0]?.aborted).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'bouger' }))
+    await vi.waitFor(() => expect(signals.communes[0]?.aborted).toBe(true))
+    expect(signals.listings[0]?.aborted).toBe(true)
+    expect(signals.communes[1]?.aborted).toBe(false)
+    hold.release()
   })
 
   it('says when the map stops updating for want of a connection', () => {

@@ -16,6 +16,7 @@ import { useOnline } from '../../lib/useOnline'
 import type { Base } from './CommuneMap'
 import { CommunePanel } from './CommunePanel'
 import { Legend } from './Legend'
+import { useLiveMove, type View } from './liveMove'
 
 const CommuneMap = lazy(() => import('./CommuneMap'))
 
@@ -98,8 +99,9 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
 export function MapPage() {
   const [kind, setKind] = useState<MapKind>('for_sale')
   const [base, setBase] = useState<Base>('plan')
-  const [bbox, setBbox] = useState<Bbox | null>(null)
-  const [zoom, setZoom] = useState(0)
+  const [view, setView] = useState<View | null>(null)
+  const bbox = view?.bbox ?? null
+  const zoom = view?.zoom ?? 0
   const [focus, setFocus] = useState<Bbox | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -114,10 +116,8 @@ export function MapPage() {
   // Pending covers the first box, before the map has moved, and a query paused while offline.
   const loading = communes.isPending || communes.isFetching
   const search = useMapSearch(setFocus)
-  const onMove = useCallback((b: Bbox, z: number) => {
-    setBbox(b)
-    setZoom(z)
-  }, [])
+  // Dragged, the map asks for its next box only once the last one has loaded.
+  const onMove = useLiveMove(setView, communes.isFetching || ads.isFetching)
   const onOpen = useCallback(
     (id: string) => navigate(`/annonces/${encodeURIComponent(id)}`),
     [navigate],
