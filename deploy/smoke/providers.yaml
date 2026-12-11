@@ -12,4 +12,12 @@ providers:
     timeout: 3
     models:
       muet: {label: Muet, cost_in: 3, cost_out: 15}
+  # deploy/chaos.sh: the same silent host, waited on long enough for the
+  # worker to be killed in the middle of an agent's answer.
+  stalled:
+    type: openai-compatible
+    baseURL: http://arpent-silent:8080/v1
+    timeout: 120
+    models:
+      attente: {label: Attente}
 default_model: smoke/rapide
