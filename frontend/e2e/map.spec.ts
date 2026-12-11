@@ -105,8 +105,14 @@ test('a drag redraws the map before the mouse is released, one box at a time', a
   const box = page.getByRole('textbox', { name: 'Décrire le bien' })
   await box.fill('appartement à Nancy')
   await box.press('Enter')
-  // The town's box has loaded: its bubble is up, nothing is on its way.
-  await expect(page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Carte centrée' })).toHaveText(
+    'Carte centrée sur Nancy.',
+  )
+  // The town's box has loaded: its bubble is up, nothing is on its way. The
+  // flight there from France takes seconds on a phone without a GPU.
+  await expect(page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })).toBeVisible({
+    timeout: 15_000,
+  })
   const legend = page.getByRole('region', { name: 'Légende' })
   await expect(legend).toHaveAttribute('aria-busy', 'false')
 
