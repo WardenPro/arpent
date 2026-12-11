@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Any
 
 from .duckdb_ext import load_extension
@@ -70,3 +71,30 @@ def close() -> None:
     if _con is not None:
         _con.close()
         _con = None
+
+
+# A column a newer build added to listings.db. The site opens the file
+# read-only and never migrates it, so a query naming the column must first ask
+# whether it is there. A miss is asked again after `_RECHECK_S` (the MCP server
+# or the worker migrates the file while the site runs); a hit stays.
+_columns_seen: dict[tuple[str, str], tuple[float, bool]] = {}
+_RECHECK_S = 60.0
+
+
+def has_listing_column(column: str) -> bool:
+    key = (str(LISTINGS_DB), column)
+    at, found = _columns_seen.get(key, (0.0, False))
+    if found or (at and time.monotonic() - at < _RECHECK_S):
+        return found
+    rows = query(
+        "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
+        "AND table_name = 'listings' AND column_name = ?", (column,))
+    _columns_seen[key] = (time.monotonic(), bool(rows))
+    return bool(rows)
+
+
+def started_at_sql() -> str:
+    """When an ad went on the market: its publication date once the file has
+    one (v8), else our first sighting."""
+    return "coalesce(posted_at, first_seen_at)" if has_listing_column("posted_at") \
+        else "first_seen_at"

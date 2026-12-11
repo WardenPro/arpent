@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from .. import market, yields
 from ..duck import query
+from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
     CAR_COHORT_MIN as CAR_COHORT_MIN,
@@ -648,7 +649,7 @@ def cell_rent(res: int, cell_id: str, stats: dict) -> Optional[dict]:
                    median(price) AS rent_median, median(surface) AS rent_surface,
                    mode(property_type) AS rent_type
             FROM lbc.listings
-            WHERE kind IN {yields.RENTAL_KINDS} AND removed_at IS NULL
+            WHERE kind IN {yields.RENTAL_KINDS} AND {market_window_sql()}
               AND price > 0 AND surface > 0
               AND price / surface BETWEEN {yields.RENT_PPSQM_MIN}
                                      AND {yields.RENT_PPSQM_MAX}

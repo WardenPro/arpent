@@ -208,7 +208,42 @@ def _cached_listings(
         "n": len(rows),
         "median_price": round(sorted(prices)[len(prices) // 2]) if prices else None,
         "items": rows,
+        # Only within one kind: a median over sales, rents and cars is no price.
+        "asking_12m": _asking_12m(where[1:], params) if kind else None,
     }
+
+
+def _asking_12m(where: list[str], params: list[Any]) -> dict:
+    """Asking prices over the last twelve months, the removed ads included.
+
+    The ads' answer to DVF: what sellers asked around here this year, active or
+    gone, where DVF says what buyers paid, a year or more ago. A removed ad's
+    last price is an asking price, not a sale; `removed_median_days` says how
+    fast they went, from the site's publication date when it is known.
+    """
+    from .duck import query, started_at_sql
+    from .store import market_window_sql
+
+    started = started_at_sql()
+    # B608: `where` is the fixed fragments of `_cached_listings`, the window and
+    # the start column come from module code; every value is bound.
+    row = query(
+        f"""SELECT count(*) FILTER (WHERE removed_at IS NULL) AS n_active,
+                   count(*) FILTER (WHERE removed_at IS NOT NULL) AS n_removed,
+                   median(price) AS median_price,
+                   median(price / surface) FILTER (WHERE surface > 0) AS median_ppsqm,
+                   median((removed_at - {started}) / 86400.0)
+                       FILTER (WHERE removed_at IS NOT NULL) AS removed_median_days
+            FROM lbc.listings
+            WHERE {market_window_sql()} AND price > 0 AND {' AND '.join(where)}""",  # nosec B608
+        tuple(params),
+    )[0]
+    for k in ("median_price", "median_ppsqm"):
+        row[k] = round(row[k]) if row.get(k) is not None else None
+    days = row.get("removed_median_days")
+    row["removed_median_days"] = round(days, 1) if days is not None else None
+    row["basis"] = "asking prices, active ads and ads removed within 12 months"
+    return row
 
 
 async def _resolve_place(

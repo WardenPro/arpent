@@ -30,6 +30,7 @@ import logging
 from typing import Any, Optional
 
 from .duck import query
+from .store import market_window_sql
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ _RENTS_CTE = f"""
            median(surface)                       AS rent_surface,
            mode(property_type)                   AS rent_type
     FROM lbc.listings
-    WHERE kind IN {RENTAL_KINDS} AND removed_at IS NULL
+    WHERE kind IN {RENTAL_KINDS} AND {{window}}
       AND price > 0 AND surface > 0
       AND price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}
       AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
@@ -85,7 +86,7 @@ def cell_yields(
     """
     w, s, e, n = bbox
     sql = f"""
-        WITH rents AS ({_RENTS_CTE.format(res=int(res), extra=filters_sql)}),
+        WITH rents AS ({_RENTS_CTE.format(res=int(res), extra=filters_sql, window=market_window_sql())}),
         sales AS (
             SELECT cell, n, median_ppsqm, median_ppsqm_appart, median_ppsqm_maison,
                    lat, lng, commune, code_commune
@@ -146,7 +147,9 @@ def commune_yield(
     if not insee and not city:
         raise ValueError("insee or city is required")
 
-    where = [f"kind IN {RENTAL_KINDS}", "removed_at IS NULL", "price > 0", "surface > 0",
+    # A rental let since last spring is still what the commune asks: removed
+    # ads count for a year (store.MARKET_WINDOW_DAYS), as they do in the CTE.
+    where = [f"kind IN {RENTAL_KINDS}", market_window_sql(), "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
     name = _commune_name(insee) if insee else None
