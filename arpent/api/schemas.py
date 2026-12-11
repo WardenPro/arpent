@@ -245,8 +245,23 @@ class CommuneOut(BaseModel):
     ads: int
 
 
+class DepartmentOut(BaseModel):
+    """A département of the overview: its €/m² and its active ads, all of
+    them, not only those in the box; `lat`/`lng` place its label inside its
+    outline, `bbox` (west, south, east, north) is the outline's extent."""
+    code: str
+    nom: str
+    sales: int
+    median_ppsqm: Optional[float] = None
+    ads: int
+    lat: float
+    lng: float
+    bbox: list[float]
+
+
 class MapZone(BaseModel):
     communes: int
+    departments: int = 0
     sales: int
     ads: int
     median_ppsqm: Optional[float] = None
@@ -254,10 +269,13 @@ class MapZone(BaseModel):
 
 class CommunesMap(BaseModel):
     """GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus
-    the commune list and the legend's six classes."""
+    the commune list and the legend's six classes. `too_wide`: wider than a
+    region, no commune is drawn; `features` are then the outlines of the
+    départements it touches, listed in `departments`."""
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[dict[str, Any]]
     communes: list[CommuneOut]
+    departments: list[DepartmentOut] = []
     breaks: list[float]
     too_wide: bool
     truncated: bool = False

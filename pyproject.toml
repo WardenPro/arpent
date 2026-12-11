@@ -111,6 +111,8 @@ arpent-worker = "arpent.worker.__main__:main"
 include = ["arpent*"]
 
 [tool.setuptools.package-data]
+# Etalab's outlines of the départements (arpent/departements.py).
+"arpent" = ["data/*.geojson.gz"]
 "arpent.web" = ["static/*"]
 # The React build (frontend/ → vite outDir). Absent from a source checkout
 # until `npm run build`; CI builds it before the wheel and asserts it's inside.

@@ -6,8 +6,9 @@ import { legendClasses } from './palette'
 const count = new Intl.NumberFormat('fr-FR')
 const short = (v: number) => count.format(Math.round(v))
 
-function range(from: number | null, to: number | null): string {
-  if (from == null && to == null) return 'Une seule commune avec un prix'
+/** `single`: the one class there is when a single unit (commune, département) is priced. */
+function range(from: number | null, to: number | null, single: string): string {
+  if (from == null && to == null) return single
   if (from == null) return `< ${short(to!)} €/m²`
   if (to == null) return `≥ ${short(from)} €/m²`
   return `${short(from)} – ${short(to)} €/m²`
@@ -17,9 +18,14 @@ const plural = (n: number, word: string) => `${count.format(n)} ${word}${n > 1 ?
 
 type Props = { data?: CommunesMap; pins?: MapListings; loading: boolean }
 
-/** « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE », the zone's totals and the six classes. */
+/**
+ * « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE », the zone's totals and the
+ * six classes. Zoomed out past a region, the same for the overview's
+ * départements, and how to get down to their communes.
+ */
 export function Legend({ data, pins, loading }: Props) {
   const zone = data?.zone
+  const overview = data?.too_wide === true
   return (
     <section
       aria-label="Légende"
@@ -29,15 +35,16 @@ export function Legend({ data, pins, loading }: Props) {
       <h2 className="font-semibold tracking-wide text-muted uppercase">
         Prix de vente (€/m², ventes) · zone affichée
       </h2>
-      {data?.too_wide ? (
-        <p className="mt-2">Zoomez sur une région pour afficher les prix par commune.</p>
-      ) : zone && zone.communes > 0 ? (
+      {zone && (overview ? zone.departments : zone.communes) > 0 ? (
         <>
           <p className="mt-2 text-sm">
             <strong className="text-base">{formatPpsqm(zone.median_ppsqm) ?? '—'}</strong>{' '}
             <span className="text-muted">
-              · {plural(zone.sales, 'vente')} · {plural(zone.communes, 'commune')} ·{' '}
-              {plural(zone.ads, 'annonce')}
+              · {plural(zone.sales, 'vente')} ·{' '}
+              {overview
+                ? plural(zone.departments, 'département')
+                : plural(zone.communes, 'commune')}{' '}
+              · {plural(zone.ads, 'annonce')}
             </span>
           </p>
           <ul className="mt-2 grid gap-1">
@@ -48,7 +55,11 @@ export function Legend({ data, pins, loading }: Props) {
                   className="h-3 w-6 rounded-sm"
                   style={{ background: c.color }}
                 />
-                {range(c.from, c.to)}
+                {range(
+                  c.from,
+                  c.to,
+                  overview ? 'Un seul département avec un prix' : 'Une seule commune avec un prix',
+                )}
               </li>
             ))}
           </ul>
@@ -56,7 +67,12 @@ export function Legend({ data, pins, loading }: Props) {
       ) : loading ? (
         <LegendSkeleton />
       ) : (
-        <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
+        !overview && <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
+      )}
+      {overview && (
+        <p className="mt-2">
+          Vue par département. Cliquez sur un département, ou zoomez, pour les prix par commune.
+        </p>
       )}
       {pins && (
         <p className="mt-2 text-muted">
