@@ -82,6 +82,7 @@ HOUR_S = 3600
 DAY_S = 86400
 TIMEOUT_S = 10.0
 USER_AGENT = "arpent-liveness/1.0 (+photo availability check)"
+_HEADERS = {"User-Agent": USER_AGENT}
 
 
 def _env_float(name: str, default: float) -> float:
@@ -143,7 +144,7 @@ def ad_verdict(photo_verdicts: Iterable[str]) -> str:
 
 async def _head(client: httpx.AsyncClient, url: str) -> Optional[int]:
     try:
-        r = await client.head(url, follow_redirects=False)
+        r = await client.head(url)  # httpx follows no redirect unless told to
     except httpx.HTTPError as e:
         log.debug("liveness: %s on %s", type(e).__name__, url)
         return None
@@ -223,7 +224,7 @@ def due(limit: int, *, now: Optional[float] = None,
         if len(rows) < limit:
             taken = {r["id"] for r in rows}
             more = conn.execute(_OLDEST_SQL, (*params, limit)).fetchall()
-            rows += [dict(r) for r in more if r["id"] not in taken][:limit - len(rows)]
+            rows += [d for d in map(dict, more) if d["id"] not in taken][:limit - len(rows)]
     return rows
 
 
@@ -315,7 +316,7 @@ async def run_once(limit: Optional[int] = None, *, priority: Iterable[str] = (),
 
     sem = asyncio.Semaphore(CONCURRENCY)
     async with httpx.AsyncClient(timeout=TIMEOUT_S, transport=transport,
-                                 headers={"User-Agent": USER_AGENT}) as client:
+                                 headers=_HEADERS) as client:
         async def one(ad_id: str, urls: list[str]) -> None:
             async with sem:
                 results[ad_id] = await check_ad(client, urls)
@@ -340,12 +341,11 @@ async def run_once(limit: Optional[int] = None, *, priority: Iterable[str] = (),
 def report(*, path: Optional[Path] = None) -> dict[str, Any]:
     """Counts over the whole cache, no request: what the checks have found."""
     with store._connect(path or store._DEFAULT_PATH) as conn:
-        by_status = {r["s"] or "never": r["n"] for r in conn.execute(_BY_STATUS_SQL)}
+        by_status = {s or "never": n for s, n in conn.execute(_BY_STATUS_SQL)}
         suspects = conn.execute(_SUSPECT_COUNT_SQL).fetchone()[0]
-        lag = conn.execute(_LAG_SQL).fetchone()
-    days = lag["d"]
+        removed, days = conn.execute(_LAG_SQL).fetchone()
     return {"active_by_last_check": by_status, "suspects": suspects,
-            "removed_by_photos": lag["n"],
+            "removed_by_photos": removed,
             "mean_days_last_seen_to_missing": None if days is None else round(days, 1)}
 
 
@@ -355,7 +355,7 @@ DESCRIPTION = "Is a cached ad still online? Asked of its photos, for free."
 def main(argv: Optional[list[str]] = None) -> int:
     """The CLI: one pass (exit 1 when a guard voided its votes), or `--report`."""
     p = argparse.ArgumentParser(prog="arpent.liveness", description=DESCRIPTION)
-    p.add_argument("--limit", type=int, default=None, help="ads to check (ARPENT_LIVENESS_BATCH)")
+    p.add_argument("--limit", type=int, help="ads to check (ARPENT_LIVENESS_BATCH)")
     p.add_argument("--report", action="store_true", help="the counts only, no request")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)

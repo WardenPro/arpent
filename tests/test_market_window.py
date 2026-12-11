@@ -83,3 +83,16 @@ def test_a_column_found_stays_found_for_that_file(lbc, monkeypatch, tmp_path):
     # Another listings.db is another question.
     monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "other.db")
     assert duck.has_listing_column("posted_at") is False
+
+
+def test_asking_prices_in_full(lbc):
+    # 30,1234 and 50 days on the market; a price and a surface that do not round.
+    lbc.execute("UPDATE lbc.listings SET removed_at = removed_at + 10662 WHERE id = 'sold'")
+    lbc.execute("UPDATE lbc.listings SET price = 250000.6, surface = 99 WHERE id = 'sold-2'")
+    got = dossier._asking_12m(["lat BETWEEN ? AND ?", "lng BETWEEN ? AND ?", "kind = ?"],
+                              [45.0, 46.0, 6.0, 7.0, "for_sale"])
+    assert got == {
+        "n_active": 1, "n_removed": 2, "median_price": 250001, "median_ppsqm": 2525,
+        "removed_median_days": 40.1,
+        "basis": "asking prices, active ads and ads removed within 12 months",
+    }

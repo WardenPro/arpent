@@ -42,8 +42,8 @@ def _removed(ids: list[str], since: int) -> dict[str, dict[str, Any]]:
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
             sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk)))
-            for r in conn.execute(sql, (since, *chunk)):
-                out[r["id"]] = dict(r)
+            for row in map(dict, conn.execute(sql, (since, *chunk))):
+                out[row["id"]] = row
     return out
 
 
@@ -83,8 +83,7 @@ def notify_gone(db: Session, now: Optional[int] = None) -> int:
         key = (f.user_id, f.listing_id, int(row["removed_at"]))
         if key in seen:
             continue
-        seen.add(key)
-        db.add(Notification(user_id=f.user_id, search_id=None, kind=KIND,
+        db.add(Notification(user_id=f.user_id, kind=KIND,
                             listing_id=f.listing_id, event_at=int(row["removed_at"]),
                             title=str(row.get("title") or "")[:200], detail=detail(row),
                             search_name=SEARCH_NAME))

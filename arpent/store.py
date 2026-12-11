@@ -323,9 +323,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # column NULL / 0 until the ad is next seen or checked.
     for col, sql_type in _V8_COLUMNS.items():
         if col not in cols:
-            # From the module constant below, never caller input.
+            # From `_V8_COLUMNS`, never caller input. Nothing below reads
+            # these columns from `cols`.
             conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {sql_type}")
-            cols.add(col)
 
     # v3 replaced the write-only `raw_json` blob with `description`. Recover
     # the descriptions already captured inside those blobs before dropping

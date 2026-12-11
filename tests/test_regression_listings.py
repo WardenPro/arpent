@@ -624,7 +624,10 @@ def test_dossier_cache_block_filters_type_kind_and_limit(reg):
     assert {r["id"] for r in land["items"]} == {"plot-bargain", "plot-agricole"}
     rents = dossier._cached_listings(LAT, LNG, 1500, None, "for_rent", 100)
     assert {r["id"] for r in rents["items"]} == {"rent-small", "rent-big"} | WORLD_RENTS
-    assert dossier._cached_listings(LAT, LNG, 1500, None, None, 3)["n"] == 3
+    every_kind = dossier._cached_listings(LAT, LNG, 1500, None, None, 3)
+    assert every_kind["n"] == 3
+    # Sales and rents mixed: no asking price is one market's.
+    assert every_kind["asking_12m"] is None
     empty = dossier._cached_listings(10.0, 10.0, 500, None, "for_sale", 10)
     assert {k: empty[k] for k in ("n", "median_price", "items")} == \
         {"n": 0, "median_price": None, "items": []}

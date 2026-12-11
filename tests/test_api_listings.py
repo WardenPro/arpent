@@ -296,11 +296,12 @@ def test_parse_endpoint_resolves_communes_from_dvf(api):
 
 def test_detail_counts_from_the_publication_to_the_removal(explorer):  # noqa: F811
     with sqlite3.connect(explorer / "listings.db") as conn:
-        conn.execute("UPDATE listings SET first_seen_at=?, posted_at=?, removed_at=? "
-                     "WHERE id='seaview'", (1_000_000, 1_000_000 - 5 * 86400,
-                                            1_000_000 + 30 * 86400))
+        conn.execute("UPDATE listings SET first_seen_at=?, posted_at=?, removed_at=?, "
+                     "department='54', region='Grand Est' WHERE id='seaview'",
+                     (1_000_000, 1_000_000 - 5 * 86400, 1_000_000 + 30 * 86400))
     duck.close()
     full = cache_search.detail("seaview")["listing"]
+    assert (full["department"], full["region"]) == ("54", "Grand Est")
     assert (full["posted_at"], full["removed_at"]) == (1_000_000 - 5 * 86400,
                                                        1_000_000 + 30 * 86400)
     assert full["days_online"] == 35.0

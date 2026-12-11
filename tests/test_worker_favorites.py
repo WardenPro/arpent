@@ -210,3 +210,28 @@ def test_favourite_ids_are_distinct(listings):
     _fav(a, "sold", T0)
     with db.session() as s:
         assert sorted(favorites.favourite_ids(s)) == ["sold", "up"]
+
+
+def test_only_a_gone_notification_counts_as_told(listings):
+    a, b = _user("a@x.fr"), _user("b@x.fr")
+    for uid in (a, b):
+        _fav(uid, "sold", T0 - 40 * DAY)
+    with db.session() as s:
+        # A price drop of the same ad, the same second: another piece of news.
+        s.add(Notification(user_id=a, kind="price_drop", listing_id="sold",
+                           event_at=T0 - DAY, title="t", detail="d", search_name="x"))
+        s.commit()
+    with db.session() as s:
+        assert favorites.notify_gone(s, now=T0) == 2
+
+
+def test_one_owner_skipped_does_not_stop_the_next(listings):
+    a, b, c = _user("a@x.fr"), _user("b@x.fr"), _user("c@x.fr")
+    _fav(a, "sold", T0 - 40 * DAY)
+    with db.session() as s:
+        assert favorites.notify_gone(s, now=T0) == 1      # a is told
+    _fav(b, "sold", T0)               # b kept it after it left: skipped
+    _fav(c, "sold", T0 - 40 * DAY)    # c is still to be told
+    with db.session() as s:
+        assert favorites.notify_gone(s, now=T0) == 1
+    assert sorted(uid for uid, *_ in _notes()) == sorted([a, c])

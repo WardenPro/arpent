@@ -511,3 +511,57 @@ def test_cli_pass(monkeypatch, capsys, root_logging):
 
     monkeypatch.setattr(liveness, "run_once", calm)
     assert liveness.main([]) == 0
+
+
+def test_favourites_fill_the_pass_in_whole_chunks_without_repeats(db, monkeypatch):
+    monkeypatch.setattr(liveness, "_CHUNK", 2)
+    for i in range(7):
+        add(db, f"ad{i}", seen=T0 - (10 - i) * DAY)
+    prio = ["ad6", "ad5", "ad4", "ad3", "ad2"]
+    got = [r["id"] for r in liveness.due(10, now=T0, priority=prio, path=db)]
+    assert sorted(got[:5]) == sorted(prio) and got[5:] == ["ad0", "ad1"]
+    # A limit reached on a chunk's edge stops there, with a list.
+    got = [r["id"] for r in liveness.due(2, now=T0, priority=prio, path=db)]
+    assert sorted(got) == ["ad5", "ad6"]
+    # Never more than the limit, whichever chunk fills it.
+    assert len(liveness.due(3, now=T0, priority=prio, path=db)) == 3
+
+
+def test_a_pass_checks_the_favourites_first(db):
+    add(db, "oldest", seen=T0 - 9 * DAY)
+    add(db, "favourite", seen=T0 - 3 * DAY)
+    cdn = Cdn()
+    asyncio.run(liveness.run_once(1, now=T0, priority=["favourite"], path=db,
+                                  transport=cdn.transport))
+    assert {url.split("/")[-2] for _, url in cdn.asked} == {"favourite"}
+
+
+def test_a_pass_bounds_each_request_and_times_itself(db):
+    add(db, "a", seen=T0 - 3 * DAY)
+    timeouts: list[dict] = []
+
+    def cdn(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"])
+        return httpx.Response(200)
+
+    result = asyncio.run(liveness.run_once(10, now=T0, path=db,
+                                           transport=httpx.MockTransport(cdn)))
+    assert timeouts == [dict.fromkeys(("connect", "read", "write", "pool"),
+                                      float(liveness.TIMEOUT_S))]
+    assert 0 <= result.elapsed_s < 60
+
+
+def test_elapsed_is_rounded_to_a_tenth():
+    assert liveness.Pass(elapsed_s=1.26).as_dict()["elapsed_s"] == 1.3
+    assert liveness.Pass(elapsed_s=1.24).as_dict()["elapsed_s"] == 1.2
+
+
+def test_cli_help(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit):
+        liveness.main(["--help"])
+    out = capsys.readouterr().out
+    assert out.startswith("usage: arpent.liveness ")
+    for text in (liveness.DESCRIPTION, "ads to check (ARPENT_LIVENESS_BATCH)",
+                 "the counts only, no request"):
+        assert text in out

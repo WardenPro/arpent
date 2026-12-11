@@ -436,6 +436,8 @@ def test_days_online():
     assert store.days_online({"posted_at": 0, "removed_at": 1.24 * day}) == 1.2
     assert store.days_online({"posted_at": 10 * day, "removed_at": 0}) == 0.0
     assert store.days_online({"posted_at": "0", "removed_at": "86400"}) == 1.0
+    # A day is 86 400 s exactly: 1000.05 days and a second round up.
+    assert store.days_online({"posted_at": 0, "removed_at": 86_404_321}) == 1000.1
 
 
 def test_days_online_reads_the_clock():
@@ -490,3 +492,20 @@ def test_a_v7_file_gains_the_v8_columns(tmp_path):
         assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 8
     assert r == {"posted_at": None, "checked_at": None, "check_status": None,
                  "gone_votes": 0, "gone_since": None}
+
+
+def test_a_removed_flat_stays_in_the_immo_cohort(db):
+    def flat(lid: str, price: float, surface: float | None) -> tuple[Listing, dict]:
+        return (Listing(site="leboncoin", id=lid, url=f"https://www.leboncoin.fr/ad/{lid}",
+                        title="Appartement", price=Money(amount=price),
+                        location=Location(city="Nancy", zipcode="54000")),
+                {"kind": "for_sale", "property_type": "apartment", "surface": surface})
+
+    store.upsert_listings([flat("sold", 150_000, 60), flat("up", 180_000, 70),
+                           flat("no-surface", 90_000, None)], path=db)
+    store.upsert_listings([(car("a-car"), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET removed_at=? WHERE id='sold'", (int(time.time()),))
+        conn.execute("UPDATE listings SET price=NULL WHERE id='up'")
+    got = {r["id"] for r in store.query_cohort_immo(zipcode="54000", path=db)}
+    assert got == {"sold"}
