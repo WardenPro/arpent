@@ -60,7 +60,10 @@ def _is_public(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
     `is_global` alone lets multicast (224.0.0.1, ff0e::1), the deprecated
     site-local fec0::/10 and the reserved ::/8 (IPv4-compatible ::127.0.0.1)
-    through, depending on the Python version.
+    through, depending on the Python version. Addresses that carry an IPv4 to
+    be translated are refused whatever it is: NAT64 (64:ff9b::/96, global to
+    `ipaddress`) falls in the reserved ::/8, as IPv4-translated ::ffff:0:0:0/96;
+    6to4 (2002::/16) and Teredo (2001::/32) are not global.
     """
     if isinstance(addr, ipaddress.IPv6Address):
         if addr.ipv4_mapped is not None:
