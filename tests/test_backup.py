@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import os
+import signal
 import sqlite3
+import subprocess
+import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -99,6 +104,93 @@ def test_missing_sources_are_skipped_but_failures_are_reported(tmp_path, monkeyp
     monkeypatch.setattr(backup.shutil, "which", lambda _name: None)
     with pytest.raises(backup.BackupError, match="pg_dump"):
         backup.backup_all(tmp_path / "b")
+
+
+@contextmanager
+def _disk_full_past(size: int) -> Iterator[None]:
+    """Within the block, writing a file past `size` bytes fails with EFBIG, as on a
+    full disk (RLIMIT_FSIZE; SIGXFSZ ignored, or it would kill the test run)."""
+    resource = pytest.importorskip("resource")
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    handler = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        signal.signal(signal.SIGXFSZ, handler)
+
+
+def test_a_publish_cut_short_leaves_the_previous_latest_whole_and_the_backup_due(tmp_path):
+    out = tmp_path / "b"
+    backup.snapshot_sqlite(_db(tmp_path / "app.db", 3), out, "app")
+    latest = out / "app-latest.db"
+    yesterday = latest.read_bytes()
+    os.utime(latest, (time.time() - 30 * 3600,) * 2)
+    snapshot = out / "app-20990101-000000.db"
+    snapshot.write_bytes(os.urandom(1 << 20))
+    files = sorted(out.iterdir())
+    with _disk_full_past(len(yesterday) + (1 << 18)), pytest.raises(OSError):
+        backup._publish(snapshot, latest, "app-20*.db", keep=14)
+    # What a restore would read is still yesterday's whole snapshot, nothing is
+    # left beside it, and the backup that did not happen is still due.
+    assert latest.read_bytes() == yesterday
+    assert sorted(out.iterdir()) == files
+    assert backup.due(out, 24)
+
+
+# Python ignores SIGXFSZ; left to its default, the signal kills the process at the
+# write past the limit, before any cleanup can run, as a kill -9 or the OOM killer.
+KILLED_MIDWAY = """
+import resource, signal, sys
+from pathlib import Path
+from arpent import backup
+size, snapshot, latest = int(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+resource.setrlimit(resource.RLIMIT_FSIZE, (size, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+backup._publish(snapshot, latest, "app-20*.db", keep=14)
+"""
+
+
+def test_a_publish_killed_midway_leaves_the_latest_whole_and_no_snapshot_behind(tmp_path):
+    pytest.importorskip("resource")
+    out = tmp_path / "b"
+    backup.snapshot_sqlite(_db(tmp_path / "app.db", 3), out, "app")
+    latest = out / "app-latest.db"
+    yesterday = latest.read_bytes()
+    snapshot = out / "app-20990101-000000.db"
+    snapshot.write_bytes(os.urandom(1 << 20))
+    snapshots = sorted(out.glob("app-20*.db"))
+    killed = subprocess.run([sys.executable, "-c", KILLED_MIDWAY, str(len(yesterday) + (1 << 18)),
+                             str(snapshot), str(latest)], cwd=tmp_path, check=False)
+    assert killed.returncode == -signal.SIGXFSZ
+    assert latest.read_bytes() == yesterday
+    assert sorted(out.glob("app-20*.db")) == snapshots  # what it left is no snapshot to rotate
+    # The next run publishes over what the killed one left, and leaves nothing beside.
+    backup._publish(snapshot, latest, "app-20*.db", keep=14)
+    assert latest.read_bytes() == snapshot.read_bytes()
+    assert sorted(out.iterdir()) == sorted([latest, *snapshots])
+
+
+def test_publishing_replaces_the_latest_without_writing_into_it(tmp_path):
+    latest = tmp_path / "app-latest.db"
+    latest.write_bytes(b"yesterday")
+    snapshot = tmp_path / "app-20990101-000000.db"
+    snapshot.write_bytes(b"today's snapshot")
+    with open(latest, "rb") as reader:  # a restore or a copy offsite, reading meanwhile
+        backup._publish(snapshot, latest, "app-20*.db", keep=14)
+        assert reader.read() == b"yesterday"
+    assert latest.read_bytes() == b"today's snapshot"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [snapshot.name, latest.name]
+
+
+def test_a_snapshot_gone_before_publishing_raises_its_own_error(tmp_path):
+    snapshot = tmp_path / "app-20990101-000000.db"
+    with pytest.raises(FileNotFoundError) as e:
+        backup._publish(snapshot, tmp_path / "app-latest.db", "app-20*.db", keep=14)
+    assert e.value.filename == str(snapshot)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_due(tmp_path):
