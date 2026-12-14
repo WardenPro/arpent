@@ -97,7 +97,7 @@ command.check(db.alembic_config(db.database_url()))
 GITLEAKS = "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 ACTIONLINT = "rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667"
 HADOLINT = "hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d"
-DOCKERFILES = ("deploy/Dockerfile", ".devcontainer/Dockerfile")
+DOCKERFILES = ("deploy/Dockerfile", ".devcontainer/Dockerfile", ".devcontainer/coder/Dockerfile")
 
 NODE_HINT = "install Node 22 (the version CI uses)"
 

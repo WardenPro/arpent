@@ -31,3 +31,7 @@ updates:
   - package-ecosystem: docker
     directory: /.devcontainer
     schedule: { interval: weekly }
+  # The bases of the Coder workspace that `projet run` checks in (Ubuntu as CI).
+  - package-ecosystem: docker
+    directory: /.devcontainer/coder
+    schedule: { interval: weekly }
