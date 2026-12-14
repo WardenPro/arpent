@@ -8,6 +8,7 @@ import { makeCard, makePage, renderPage, sent, stubApi } from '../../test/utils'
 import { ExplorerPage } from './ExplorerPage'
 import { MapExplorer, type MapExplorerProps } from './MapExplorer'
 import type { MapZone } from './map/slots'
+import { ListingOpener } from './opener'
 import type { ResultsMapProps } from './ResultsMap'
 
 /**
@@ -289,6 +290,21 @@ describe('Explorer — map view', () => {
     const { location } = await openMap()
     await userEvent.click(screen.getByRole('button', { name: 'ouvrir c' }))
     expect(location.current).toBe('/annonces/c')
+  })
+
+  it('hands the ad to the split view instead, which keeps the conversation', async () => {
+    world()
+    const open = vi.fn()
+    const { location } = renderPage(
+      <ListingOpener.Provider value={open}>
+        <ExplorerPage />
+      </ListingOpener.Provider>,
+      { path: '/annonces?city=Bordeaux&vue=carte' },
+    )
+    await screen.findByRole('list', { name: 'Annonces' })
+    await userEvent.click(screen.getByRole('button', { name: 'ouvrir c' }))
+    expect(open).toHaveBeenCalledExactlyOnceWith('c')
+    expect(location.current).toBe('/annonces?city=Bordeaux&vue=carte')
   })
 
   it('frames a new search on its ads, not a new page', async () => {

@@ -1,8 +1,10 @@
 import { ExternalLink, LayoutGrid, X } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 import type { ListingsBlock } from '../../api/chats'
 import { Explorer } from '../listings/ExplorerPage'
+import { ListingView } from '../listings/ListingPage'
+import { ListingOpener, listingIdOf } from '../listings/opener'
 import { explorerLink } from './links'
 
 /**
@@ -11,12 +13,26 @@ import { explorerLink } from './links'
  * l'assistant »), and « Voir toutes les annonces » shows the whole search they
  * came from, with its chips, filters, sort and map. Its state is its own, not
  * the URL's: searching here never takes the conversation away.
+ *
+ * Nor does opening an ad: it shows here, over the list, which keeps its place
+ * for « ← Annonces ». A click meant for a new tab (Ctrl, middle button) is the
+ * browser's.
  */
 export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: () => void }) {
   const [params, setParams] = useState(() => new URLSearchParams(explorerLink(block).split('?')[1]))
   const [picked, setPicked] = useState(true)
   const city = params.get('city')
   const query = params.toString()
+  const [opened, setOpened] = useState<string | null>(null)
+  const openHere = (e: MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    const href = (e.target as Element).closest('a')?.getAttribute('href')
+    const id = href ? listingIdOf(href) : null
+    if (id === null) return
+    // Before the link's own handler: React Router then leaves the URL alone.
+    e.preventDefault()
+    setOpened(id)
+  }
   return (
     <aside aria-label="Annonces choisies" className="flex h-full min-w-0 flex-col bg-bg">
       <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
@@ -26,7 +42,11 @@ export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: 
         </h2>
         <div className="flex items-center gap-1">
           <Link
-            to={`/annonces${query ? `?${query}` : ''}`}
+            to={
+              opened !== null
+                ? `/annonces/${encodeURIComponent(opened)}`
+                : `/annonces${query ? `?${query}` : ''}`
+            }
             aria-label="Ouvrir en plein écran"
             className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
           >
@@ -42,14 +62,28 @@ export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: 
           </button>
         </div>
       </header>
-      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-        <div className="mx-auto max-w-5xl">
-          <Explorer
-            params={params}
-            onParams={setParams}
-            selection={{ ids: block.listing_ids, picked, onPicked: setPicked }}
-          />
+      <div className="relative min-h-0 flex-1">
+        {/* Hidden, not unmounted, under an open ad: its search, its scroll and
+            its map are as they were on the way back. */}
+        <div
+          onClickCapture={openHere}
+          className={`absolute inset-0 overflow-y-auto px-4 py-5 sm:px-6 ${opened !== null ? 'invisible' : ''}`}
+        >
+          <div className="mx-auto max-w-5xl">
+            <ListingOpener.Provider value={setOpened}>
+              <Explorer
+                params={params}
+                onParams={setParams}
+                selection={{ ids: block.listing_ids, picked, onPicked: setPicked }}
+              />
+            </ListingOpener.Provider>
+          </div>
         </div>
+        {opened !== null && (
+          <div className="absolute inset-0 overflow-y-auto bg-bg">
+            <ListingView key={opened} id={opened} onBack={() => setOpened(null)} />
+          </div>
+        )}
       </div>
     </aside>
   )
