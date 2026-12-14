@@ -82,8 +82,9 @@ réelles nécessitent des accès et peuvent être facturées.
 
 Une seule image, `ghcr.io/wardenpro/arpent`, construite par
 `deploy/Dockerfile` (SPA compilée dans la roue, pas de Node en production) et
-publiée par `release.yml` à chaque fusion dont la CI de `main` passe (version
-patch suivante, taguée sur le commit testé) ou à chaque tag `v*` poussé à la
+publiée par `release.yml` à chaque fusion dont la CI de `main` passe et qui
+change le site (version patch suivante, taguée sur le commit testé ; docs,
+tests, CI ou skills seuls ne font pas de version : `scripts/release_scope.py`) ou à chaque tag `v*` poussé à la
 main : scan trivy avant tout push, SBOM et provenance attachés, puis staging et
 production via `deploy.yml`. Une seule image pour l'API, le serveur MCP et le
 worker : même code, mêmes migrations, couches stockées une fois sur l'hôte. Le
