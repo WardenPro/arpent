@@ -39,11 +39,12 @@ Thumbs.db
 .codegraph/
 # `.claude/*` rather than `.claude/`: git never descends into an excluded
 # directory, so the negations below would not be reachable. Everything in there
-# stays local except the shared harness config — without those committed, a
-# fresh clone (CI, Claude Code on the web) has no venv and every session
-# re-derives the bootstrap by hand.
+# stays local except the shared harness config and the project skills — without
+# those committed, a fresh clone (CI, Claude Code on the web) has no venv and
+# every session re-derives the bootstrap by hand.
 .claude/*
 !.claude/settings.json
+!.claude/skills/
 !.claude/hooks/
 .claude/hooks/*
 !.claude/hooks/session-start.sh
