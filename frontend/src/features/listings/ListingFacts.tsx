@@ -48,7 +48,7 @@ export function Facts({ listing }: { listing: ListingFull }) {
   return (
     <section>
       <h2 className="mb-2 text-lg font-semibold">Caractéristiques</h2>
-      <dl className="grid grid-cols-1 gap-x-8 gap-y-2 rounded-xl border border-line bg-panel p-4 text-sm sm:grid-cols-2">
+      <dl className="grid grid-cols-1 gap-x-8 gap-y-2 rounded-xl border border-line bg-panel p-4 text-sm sm:grid-cols-2 @7xl:grid-cols-3">
         {shown.map(([label, value]) => (
           <div key={label} className="flex justify-between gap-4">
             <dt className="text-muted">{label}</dt>

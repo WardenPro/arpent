@@ -1,8 +1,29 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeCard, makeEnvirons, renderPage, sent, stubApi } from '../../test/utils'
 import { ListingPage } from './ListingPage'
+import type { Near } from './location'
+
+// The map itself is MapLibre (see LocationMap.test): here, what it is given.
+vi.mock('./LocationMap', () => ({
+  default: (props: { lat: number; lng: number; places: Near[]; interactive: boolean }) => (
+    <div data-testid={props.interactive ? 'large-map' : 'small-map'}>
+      {[`${props.lat},${props.lng}`, ...props.places.map((p) => p.name)].join(' | ')}
+    </div>
+  ),
+}))
+
+const pois = {
+  available: true,
+  too_wide: false,
+  truncated: false,
+  places: [
+    { kind: 'station', name: 'Cassis', lat: 43.21, lng: 5.6, levels: [] },
+    { kind: 'station', name: 'La Ciotat', lat: 43.18, lng: 5.6, levels: [] },
+    { kind: 'school', name: 'Lycée Lumière', lat: 43.171, lng: 5.6, levels: ['lycee'] },
+  ],
+}
 
 const flat = {
   ...makeCard('a1', {
@@ -51,19 +72,71 @@ describe('ListingPage', () => {
         },
       }),
       '/api/v1/listings/a1/environs': () => ({ body: makeEnvirons('a1') }),
+      '/api/v1/map/pois': () => ({ body: pois }),
     })
     page()
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Appartement, 3 pièces, 63 m²' }),
     ).toBeInTheDocument()
+    // Beside the photos: the price, the link to the ad, the map, the verdict.
+    const aside = within(screen.getByRole('complementary', { name: 'Prix et localisation' }))
+    expect(aside.getByText('250 000 €')).toBeInTheDocument()
+    expect(aside.getByText('4 000 €/m²')).toBeInTheDocument()
+    expect(aside.getByText('DPE')).toBeInTheDocument()
+    expect(aside.getByRole('link', { name: /Voir l’annonce sur leboncoin/ })).toBeInTheDocument()
+    expect(aside.getByText('12 % sous')).toBeInTheDocument()
+    expect(aside.getByText('confiance haute')).toBeInTheDocument()
+    expect(
+      aside.getByRole('img', { name: /^Ce bien : 4.000 €\/m² ; médiane locale : 4.500 €\/m²$/ }),
+    ).toBeInTheDocument()
+    expect(aside.getByText(/de 4.000 à 5.100 €\/m²/)).toBeInTheDocument()
+    // The map: the ad, its nearest station (not the farther one) and school.
+    const location = within(aside.getByRole('region', { name: 'Localisation' }))
+    expect(await location.findByTestId('small-map')).toHaveTextContent(
+      '43.17,5.6 | La Ciotat | Lycée Lumière',
+    )
+    const near = within(location.getByRole('list', { name: 'Gare et écoles les plus proches' }))
+    expect(near.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Gare : La Ciotat1,1 km',
+      'Lycée Lumière (lycée)111 m',
+    ])
+    expect(sent(spy).filter((r) => r.includes('/map/pois'))).toEqual([
+      // About 8 km each way, widened by the query's own margin.
+      expect.stringMatching(/^GET \/api\/v1\/map\/pois\?bbox=5\.47/),
+    ])
+    expect(screen.queryByTestId('large-map')).not.toBeInTheDocument()
+    await userEvent.click(location.getByRole('button', { name: 'Agrandir la carte' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Localisation · La Ciotat (13600)' }))
+    expect(await dialog.findByTestId('large-map')).toHaveTextContent('La Ciotat | Lycée Lumière')
+    await userEvent.click(dialog.getByRole('button', { name: 'Fermer' }))
+    expect(screen.queryByTestId('large-map')).not.toBeInTheDocument()
     expect(screen.getByText('Opportunité, 12 % sous le marché')).toBeInTheDocument()
     expect(screen.getByText('12 % sous')).toBeInTheDocument()
     expect(screen.getByText(/37 références/)).toBeInTheDocument()
     expect(screen.getByText('Voisinage (~0,7 km²)')).toBeInTheDocument()
     expect(screen.getByText('H3 99')).toBeInTheDocument()
+    // The sales, each against the ad: its own line first, then the gap of each.
+    const sales = screen.getByRole('table', { name: 'Ventes comparables à proximité' })
+    const lines = within(sales)
+      .getAllByRole('row')
+      .map((r) =>
+        within(r)
+          .queryAllByRole('cell')
+          .map((c) => c.textContent.replace(/[\u202f\u00a0]/g, ' ')),
+      )
     expect(
-      screen.getByRole('table', { name: 'Ventes comparables à proximité' }),
-    ).toBeInTheDocument()
+      within(sales)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Vente', 'Distance', 'Surface', 'Prix', '€/m²', 'Écart avec ce bien'])
+    expect(lines.slice(1)).toEqual([
+      ['Ce bien · en vente', '—', '63 m²', '250 000 €', '4 000 €/m²', 'repère'],
+      ['mars 2024', '120 m', '60 m²', '240 000 €', '4 000 €/m²', '0 %'],
+      ['janv. 2023', '—', '—', 'Prix non communiqué', '—', '—'],
+    ])
+    expect(screen.getByText(/1 vente · médiane/)).toHaveTextContent(
+      '1 vente · médiane 4 000 €/m² · ce bien est au même niveau',
+    )
     expect(screen.getByText('Chambres').nextSibling).toHaveTextContent('2')
     // Stored with the ad, shown on its page only.
     expect(screen.getByText('Département').nextSibling).toHaveTextContent('13')
@@ -154,6 +227,86 @@ describe('ListingPage', () => {
     // Schools and flood zones say nothing about a car: not even asked.
     expect(screen.queryByRole('region', { name: 'Risques (Géorisques)' })).not.toBeInTheDocument()
     expect(sent(spy).some((r) => r.includes('/environs'))).toBe(false)
+    // Nor does a map of stations and schools.
+    expect(screen.queryByRole('region', { name: 'Localisation' })).not.toBeInTheDocument()
+    expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
+    // A car has no €/m² to place among sales.
+    expect(screen.queryByText('Où se situe ce prix')).not.toBeInTheDocument()
+  })
+
+  const gaps = () =>
+    within(screen.getByRole('table', { name: 'Ventes comparables à proximité' }))
+      .getAllByRole('row')
+      .slice(2)
+      .map((r) => within(r).getAllByRole('cell').at(-1)!.textContent)
+
+  it('says how far each sale is from the ad, above or below', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: flat,
+          sales: [{ ppsqm: 4400 }, { ppsqm: 4840 }, { ppsqm: 3600 }, { ppsqm: 5000 }],
+        },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    expect(gaps()).toEqual(['+10 %', '+21 %', '−10 %', '+25 %'])
+    // An even count: the median is the mean of the two middle sales.
+    expect(screen.getByText(/4 ventes · médiane/)).toHaveTextContent(
+      /^4 ventes · médiane 4.620 €\/m² · ce bien est 13 % en dessous$/,
+    )
+  })
+
+  it('says when the ad is priced above the sales around it', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: { listing: flat, sales: [{ ppsqm: 3000 }, { ppsqm: 3200 }, { ppsqm: 3900 }] },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.getByText(/3 ventes · médiane/)).toHaveTextContent(
+      /^3 ventes · médiane 3.200 €\/m² · ce bien est 25 % au-dessus$/,
+    )
+  })
+
+  it('lists the sales without comparing them to a rental, and maps nothing without a position', async () => {
+    const spy = stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: { ...flat, kind: 'for_rent', price: 900, lat: null, lng: null },
+          sales: [{ date: 'inconnue', ppsqm: 4400 }, {}],
+        },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    const sales = within(screen.getByRole('table', { name: 'Ventes comparables à proximité' }))
+    expect(sales.getAllByRole('columnheader')).toHaveLength(5)
+    expect(sales.queryByText(/Ce bien/)).not.toBeInTheDocument()
+    expect(sales.getByText('inconnue')).toBeInTheDocument()
+    expect(screen.getByText(/1 vente · médiane/)).toHaveTextContent(
+      /^1 vente · médiane 4.400 €\/m²$/,
+    )
+    expect(screen.queryByText('€/m² de ce bien')).not.toBeInTheDocument()
+    expect(screen.queryByText('Où se situe ce prix')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Localisation' })).not.toBeInTheDocument()
+    expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
+  })
+
+  it('shows the ad alone on its map when no station or school is known around it', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({ body: { listing: { ...flat, market: null } } }),
+      '/api/v1/map/pois': () => ({ body: { ...pois, places: [] } }),
+    })
+    page()
+    const location = within(await screen.findByRole('region', { name: 'Localisation' }))
+    expect(await location.findByTestId('small-map')).toHaveTextContent(/^43\.17,5\.6$/)
+    expect(location.queryByRole('list')).not.toBeInTheDocument()
+    // No market position: no verdict, and no « Marché » without sales to show.
+    expect(screen.queryByRole('region', { name: 'Position sur le marché' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Marché' })).not.toBeInTheDocument()
   })
 
   it('keeps the whole ad on screen when its surroundings fail to load', async () => {

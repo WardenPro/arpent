@@ -39,7 +39,8 @@ export function EnvironsBlocks({ listingId }: { listingId: string }) {
   const data = query.data
   const overpass = data.sources.find((s) => s.name === 'overpass')
   return (
-    <div className="flex flex-col gap-6">
+    // Side by side once the page is wide enough for two readable columns.
+    <div className="grid grid-cols-1 items-start gap-6 @6xl:grid-cols-2">
       <RisksBlock risks={data.risks} />
       <PlacesBlock
         id="transports"
@@ -60,7 +61,10 @@ export function EnvironsBlocks({ listingId }: { listingId: string }) {
         source={overpass}
       />
       {data.notes.length > 0 && (
-        <ul className="flex flex-col gap-1 text-xs text-muted" aria-label="À savoir">
+        <ul
+          className="flex flex-col gap-1 text-xs text-muted @6xl:col-span-2"
+          aria-label="À savoir"
+        >
           {data.notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
