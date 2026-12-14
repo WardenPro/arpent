@@ -90,7 +90,12 @@ Depuis la racine du dépôt (bash ; sous Windows, Git Bash).
 2. **Choisir la version** : par défaut la dernière `vX.Y.Z` du dépôt (le script
    fait `git fetch --tags`). Vérifier que sa release est passée au vert (image
    publiée) : `gh api repos/WardenPro/arpent/releases/tags/<tag>`.
-3. **Aperçu** : `$S --dry-run [vX.Y.Z]` affiche `en service → cible` et ce qui
+   **La production ne se met à jour que si la CI de `main` est verte** : la
+   dernière exécution de `ci.yml` sur `main`, terminée et réussie. Le script le
+   vérifie avec `gh` et refuse sinon (en cours, annulée ou rouge : attendre, ou
+   corriger `main`). Ne jamais le contourner.
+3. **Aperçu** : `$S --dry-run [vX.Y.Z]` affiche `en service → cible`, l'état
+   de la CI de `main` (sans refuser) et ce qui
    changera sur l'hôte : diff de la pile (`compose`), diff de la ligne d'image
    et, pour information, l'écart du fichier de l'hôte avec `deploy/compose.yml`
    de la version (`compose-manager`), diff du `<Repository>` des modèles
@@ -121,15 +126,39 @@ lancé par `bash smoke.sh`, le dossier pouvant être sur la clé USB d'Unraid
 `:latest`), les copies faites avant la mise à jour gardent l'ancienne
 référence (`*.before-<tag>`, chemin imprimé par le script).
 
-Si la version qu'on quitte a migré `app.db`, le code plus ancien peut ne pas la
-relire : restaurer alors l'instantané pris avant le déploiement, conteneurs
-arrêtés, **avec l'accord de l'utilisateur** (écrase les données écrites depuis) :
+Si la version qu'on quitte a migré la base du site, le code plus ancien peut ne
+pas la relire : restaurer alors l'instantané pris avant le déploiement, **avec
+l'accord de l'utilisateur** (écrase les données écrites depuis). L'instantané
+dit où est la base : `app-latest.dump` dans `/data/backups/pre-deploy` pour
+Postgres, `app-latest.db` pour SQLite (`ls` du dossier, sans rien lire d'autre).
+
+**Postgres** (`app-latest.dump`) : `arpent.backup restore` refuse cette base.
+Restaurer **avant** de revenir à l'ancienne image, depuis l'api encore en
+service : l'URL de la base est dans son environnement, la commande l'y lit sans
+l'afficher (ne jamais la sortir par `docker inspect`). Puis revenir en arrière
+aussitôt. Dans l'autre ordre, l'ancienne api démarrerait sur un schéma plus
+récent que le sien et pourrait refuser de partir.
+
+```bash
+# sur l'hôte ; compose, compose-manager : `docker compose -f <fichier> exec -T api` au lieu de `docker exec <api>`
+docker exec <api> sh -c 'pg_restore --clean --if-exists --no-owner --single-transaction \
+  --dbname="$(printf %s "$ARPENT_APP_DB_URL" | sed s/+psycopg//)" /data/backups/pre-deploy/app-latest.dump'
+# puis, depuis le poste
+$S --yes <tag précédent>
+```
+
+`--single-transaction` : tout ou rien. Ce que le site écrit entre les deux
+commandes reste dans la base restaurée.
+
+**SQLite** (`app-latest.db`) : conteneurs arrêtés, puis `arpent.backup restore`,
+qui remet aussi `listings.db`, les documents et le secret BrightData :
 
 ```bash
 # compose, compose-manager (dans le dossier de la pile, ARPENT_IMAGE sur l'ancienne image)
 docker compose -f <fichier> stop api mcp worker
 docker compose -f <fichier> run --rm api python -m arpent.backup restore /data/backups/pre-deploy --force
-# unraid-templates (modèles déjà revenus à l'ancienne image)
+# unraid-templates (modèles déjà revenus à l'ancienne image ; le conteneur jetable
+# n'a pas les variables du modèle : les chemins par défaut de l'image, sous /data)
 docker stop <worker> <mcp> <api>
 docker run --rm --volumes-from <api> <ancienne image> python -m arpent.backup restore /data/backups/pre-deploy --force
 docker start <mcp> <api> <worker>
