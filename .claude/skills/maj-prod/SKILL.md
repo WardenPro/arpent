@@ -90,7 +90,12 @@ Depuis la racine du dépôt (bash ; sous Windows, Git Bash).
 2. **Choisir la version** : par défaut la dernière `vX.Y.Z` du dépôt (le script
    fait `git fetch --tags`). Vérifier que sa release est passée au vert (image
    publiée) : `gh api repos/WardenPro/arpent/releases/tags/<tag>`.
-3. **Aperçu** : `$S --dry-run [vX.Y.Z]` affiche `en service → cible` et ce qui
+   **La production ne se met à jour que si la CI de `main` est verte** : la
+   dernière exécution de `ci.yml` sur `main`, terminée et réussie. Le script le
+   vérifie avec `gh` et refuse sinon (en cours, annulée ou rouge : attendre, ou
+   corriger `main`). Ne jamais le contourner.
+3. **Aperçu** : `$S --dry-run [vX.Y.Z]` affiche `en service → cible`, l'état
+   de la CI de `main` (sans refuser) et ce qui
    changera sur l'hôte : diff de la pile (`compose`), diff de la ligne d'image
    et, pour information, l'écart du fichier de l'hôte avec `deploy/compose.yml`
    de la version (`compose-manager`), diff du `<Repository>` des modèles

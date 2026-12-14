@@ -7,6 +7,9 @@
 #   update.sh [--dry-run] [--yes] [vX.Y.Z]   (défaut : la dernière version v*)
 #   update.sh --status                        version en service, rien ne change
 #
+# Refuse de mettre à jour tant que la dernière CI de main (ci.yml) n'est pas
+# terminée et verte ; --dry-run le dit sans refuser. Lu par gh, connecté.
+#
 # Rien de la production n'est dans ce dépôt. Les réglages viennent de
 # l'environnement ou d'un fichier local, hors dépôt (mode 600) :
 #   ${ARPENT_PROD_CONFIG:-~/.config/arpent/prod.env}
@@ -40,6 +43,7 @@
 set -euo pipefail
 
 IMAGE_REPO=ghcr.io/wardenpro/arpent
+GH_REPO=WardenPro/arpent
 SERVICES=(api mcp worker)
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 
@@ -276,6 +280,24 @@ deploy_templates() {
   done
 }
 
+ci_green() {
+  # La production ne prend une version que si la dernière CI de main est
+  # terminée et verte : en cours, annulée ou rouge, on attend.
+  local run status conclusion sha url
+  command -v gh >/dev/null || die "gh absent : impossible de lire la CI de main"
+  run=$(gh run list --repo "$GH_REPO" --workflow ci.yml --branch main --limit 1 \
+    --json status,conclusion,headSha,url --jq '.[0] | "\(.status)|\(.conclusion)|\(.headSha[0:7])|\(.url)"') ||
+    die "gh run list a échoué (gh auth status ?)"
+  [ -n "$run" ] || die "aucune CI sur main"
+  IFS='|' read -r status conclusion sha url <<<"$run"
+  if [ "$status" = completed ] && [ "$conclusion" = success ]; then
+    echo "  CI de main verte ($sha)"
+    return 0
+  fi
+  echo "  CI de main pas verte : ${conclusion:-$status} ($sha) $url"
+  return 1
+}
+
 smoke_usable() {
   # deploy/smoke.sh pilote la pile par `docker compose -f compose.yml exec api`
   # et vérifie l'adresse vue derrière le service caddy.
@@ -308,6 +330,12 @@ echo "  $CURRENT  →  $IMAGE"
 if [ "$CURRENT" = "$IMAGE" ]; then
   echo "  déjà en service : rien à faire (relancer quand même avec un autre tag pour revenir en arrière)"
   exit 0
+fi
+
+step "CI de main"
+if ! ci_green; then
+  [ "$DRY" = 1 ] || die "mise à jour refusée tant que la CI de main n'est pas verte"
+  echo "  (--dry-run : la mise à jour sera refusée tant qu'elle ne l'est pas)"
 fi
 
 # Les fichiers de la pile tels qu'ils sont dans la version, pas dans la copie
