@@ -2,7 +2,7 @@
 # Python 3.12 as in production, Node for the SPA, a sudo-capable user.
 # Same pinned bases as deploy/Dockerfile, moved by Dependabot: a tag can be
 # re-pointed under us, a digest cannot.
-FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node
 
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
