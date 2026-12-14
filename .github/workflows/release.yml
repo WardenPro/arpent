@@ -1,9 +1,11 @@
 name: Release
 
-# Every merge whose CI on main is green becomes a release: the next patch
-# version is tagged on the commit CI tested, then the image goes to GHCR with
-# its SBOM, is scanned, and is deployed to staging and, after approval, to
-# production (deploy.yml). A version tag pushed by hand (a minor or major
+# Every merge whose CI on main is green and that changes what a version ships
+# (the image or the files a deploy runs from: scripts/release_scope.py)
+# becomes a release: the next patch version is tagged on the commit CI tested,
+# then the image goes to GHCR with its SBOM, is scanned, and is deployed to
+# staging and, after approval, to production (deploy.yml). A merge of docs,
+# tests, CI or skills alone makes no version. A version tag pushed by hand (a minor or major
 # bump) is released the same way. A rollback is deploy.yml run by hand with
 # the previous tag.
 
@@ -58,12 +60,25 @@ jobs:
             echo "::notice::$sha est déjà publié en $tag"
           else
             last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1)
-            IFS=. read -r major minor patch <<< "${last#v}"
-            tag="v${major:-0}.${minor:-0}.$(( ${patch:-0} + 1 ))"
-            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
-              tag -a "$tag" -m "$tag" "$sha"
-            git push origin "refs/tags/$tag"
-            echo "::notice::$sha publié en $tag (après $last)"
+            # Measured from the last version, not the parent commit: a site
+            # change whose release failed still goes out with the next merge.
+            scope=0
+            if [ -n "$last" ]; then
+              python3 scripts/release_scope.py "$last" "$sha" || scope=$?
+            fi
+            if [ "$scope" = 1 ]; then
+              tag=""
+              echo "::notice::$sha ne change pas le site depuis $last : pas de nouvelle version"
+            elif [ "$scope" != 0 ]; then
+              exit "$scope"
+            else
+              IFS=. read -r major minor patch <<< "${last#v}"
+              tag="v${major:-0}.${minor:-0}.$(( ${patch:-0} + 1 ))"
+              git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+                tag -a "$tag" -m "$tag" "$sha"
+              git push origin "refs/tags/$tag"
+              echo "::notice::$sha publié en $tag (après $last)"
+            fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -71,6 +86,9 @@ jobs:
   image:
     name: Image (GHCR, SBOM, trivy)
     needs: version
+    # No tag: the merge changed nothing a version ships. Staging and
+    # production need this job, so they are skipped with it.
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the SBOM is attached to the GitHub release
