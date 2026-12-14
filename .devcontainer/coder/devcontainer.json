@@ -1,0 +1,9 @@
+{
+  // The Coder workspace that `projet run` builds for the checks (scripts/verify.py,
+  // mutation). Read before ../devcontainer.json, which uses containerEnv and
+  // postCreateCommand, both refused there. No setup step: the project's
+  // dependencies go into each copy (.venv, frontend/node_modules, Chromium),
+  // see docs/TESTING.md, « Lancer en local ».
+  "name": "arpent-coder",
+  "build": { "dockerfile": "Dockerfile" }
+}
