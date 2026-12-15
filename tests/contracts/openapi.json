@@ -2331,6 +2331,14 @@
           "listing": {
             "$ref": "#/components/schemas/ListingFull"
           },
+          "price_history": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PriceLevel"
+            },
+            "title": "Price History",
+            "type": "array"
+          },
           "sales": {
             "default": [],
             "items": {
@@ -3667,6 +3675,38 @@
           "lng"
         ],
         "title": "Place",
+        "type": "object"
+      },
+      "PriceLevel": {
+        "description": "One asking price of an ad, and how long we saw it stand.",
+        "properties": {
+          "last_observed_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dernière observation de ce prix (secondes Unix)",
+            "title": "Last Observed At"
+          },
+          "observed_at": {
+            "description": "Première observation de ce prix (secondes Unix)",
+            "title": "Observed At",
+            "type": "integer"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          }
+        },
+        "required": [
+          "observed_at",
+          "price"
+        ],
+        "title": "PriceLevel",
         "type": "object"
       },
       "ProviderStatus": {
