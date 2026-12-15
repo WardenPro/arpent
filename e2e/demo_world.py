@@ -243,11 +243,25 @@ def build_listings(path: Path, now: int) -> int:
         # One price drop, for the alerts (lot 9): demo002, a La Ciotat sale,
         # asked 10 % more until two days ago.
         old = next(r for r in rows if r["id"] == "demo002")
+        # Two drops in three months, for the detail page's « Historique du
+        # prix »: demo011, the ad of the captures.
+        cut = next(r for r in rows if r["id"] == "demo011")
+        day = 86400
+        moved = {
+            "demo002": [(now - 30 * day, round(old["price"] * 1.1), now - 3 * day),
+                        (now - 2 * day, old["price"], now)],
+            "demo011": [(now - 91 * day, round(cut["price"] * 1.07, -2), now - 56 * day),
+                        (now - 55 * day, round(cut["price"] * 1.03, -2), now - 17 * day),
+                        (now - 16 * day, cut["price"], now)],
+        }
+        # Every other ad has the one level `store.upsert_listings` writes at
+        # first sight: a price that never moved.
+        levels = [(lid, *level) for lid, history in moved.items() for level in history]
+        levels += [(r["id"], r["first_seen_at"], r["price"], now)
+                   for r in rows if r["id"] not in moved]
         conn.executemany(
             "INSERT INTO price_history (listing_id, observed_at, price, last_observed_at) "
-            "VALUES (?, ?, ?, ?)",
-            [("demo002", now - 30 * 86400, round(old["price"] * 1.1), now - 3 * 86400),
-             ("demo002", now - 2 * 86400, old["price"], now)])
+            "VALUES (?, ?, ?, ?)", levels)
     return len(rows)
 
 

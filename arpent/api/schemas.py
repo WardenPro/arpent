@@ -122,12 +122,23 @@ class PriceTrend(BaseModel):
         None, description="La valeur de l'annonce sur la même base")
 
 
+class PriceLevel(BaseModel):
+    """One asking price of an ad, and how long we saw it stand."""
+
+    observed_at: int = Field(description="Première observation de ce prix (secondes Unix)")
+    price: float
+    last_observed_at: Optional[int] = Field(
+        None, description="Dernière observation de ce prix (secondes Unix)")
+
+
 class ListingDetail(BaseModel):
     """The detail page: the listing and the market evidence behind its score."""
 
     model_config = ConfigDict(extra="allow")
 
     listing: ListingFull
+    # Oldest first; a single level is a price that never moved under our watch.
+    price_history: list[PriceLevel] = []
     sales: list[dict[str, Any]] = []
     cells: list[dict[str, Any]] = []
     trend: Optional[PriceTrend] = None

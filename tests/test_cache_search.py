@@ -255,3 +255,32 @@ def test_playbook_routes_to_the_free_search_first():
     from arpent import playbook
     text = playbook.INSTRUCTIONS
     assert text.index("search_cache") < text.index("`search` (payant)")
+
+
+def _levels(directory, rows):
+    conn = sqlite3.connect(directory / "listings.db")
+    conn.executemany("INSERT INTO price_history VALUES (?, ?, ?, ?)", rows)
+    conn.commit()
+    conn.close()
+
+
+def test_detail_lists_the_prices_the_ad_went_through_oldest_first(explorer):
+    _levels(explorer, [
+        # Written out of order, and two levels in the same second: the order
+        # is the one they were observed in, then the one they were written in.
+        ("seaview", NOW - 100, 95_000.0, NOW - 50),
+        ("seaview", NOW - 100, 90_000.0, NOW),
+        ("seaview", NOW - 900, 99_000.0, NOW - 200),
+        ("commerce", NOW - 500, 95_000.0, None),
+    ])
+    assert cache_search.detail("seaview")["price_history"] == [
+        {"observed_at": NOW - 900, "price": 99_000.0, "last_observed_at": NOW - 200},
+        {"observed_at": NOW - 100, "price": 95_000.0, "last_observed_at": NOW - 50},
+        {"observed_at": NOW - 100, "price": 90_000.0, "last_observed_at": NOW},
+    ]
+    assert cache_search.detail("commerce")["price_history"] == [
+        {"observed_at": NOW - 500, "price": 95_000.0, "last_observed_at": None}]
+
+
+def test_detail_of_an_ad_never_priced_has_an_empty_price_history(explorer):
+    assert cache_search.detail("pro-flat")["price_history"] == []

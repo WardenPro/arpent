@@ -1982,6 +1982,11 @@ export interface components {
       comparables?: unknown | null
       listing: components['schemas']['ListingFull']
       /**
+       * Price History
+       * @default []
+       */
+      price_history: components['schemas']['PriceLevel'][]
+      /**
        * Sales
        * @default []
        */
@@ -2413,6 +2418,24 @@ export interface components {
       lng: number
       /** Name */
       name: string
+    }
+    /**
+     * PriceLevel
+     * @description One asking price of an ad, and how long we saw it stand.
+     */
+    PriceLevel: {
+      /**
+       * Last Observed At
+       * @description Dernière observation de ce prix (secondes Unix)
+       */
+      last_observed_at?: number | null
+      /**
+       * Observed At
+       * @description Première observation de ce prix (secondes Unix)
+       */
+      observed_at: number
+      /** Price */
+      price: number
     }
     /**
      * PriceTrend

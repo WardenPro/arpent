@@ -52,6 +52,19 @@ def test_detail_and_404(api):
     assert api.get("/api/v1/listings/bad%20id").status_code == 422
 
 
+def test_detail_carries_the_price_history(api, explorer):  # noqa: F811
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.executemany("INSERT INTO price_history VALUES ('seaview', ?, ?, ?)",
+                     [(1_700_000_000, 99_000, 1_700_500_000), (1_701_000_000, 90_000, None)])
+    conn.commit()
+    conn.close()
+    assert api.get("/api/v1/listings/seaview").json()["price_history"] == [
+        {"observed_at": 1_700_000_000, "price": 99_000.0, "last_observed_at": 1_700_500_000},
+        {"observed_at": 1_701_000_000, "price": 90_000.0, "last_observed_at": None},
+    ]
+    assert api.get("/api/v1/listings/commerce").json()["price_history"] == []
+
+
 def test_detail_carries_what_only_the_page_shows(api):
     full = api.get("/api/v1/listings/seaview").json()["listing"]
     assert full["department"] == "54"
