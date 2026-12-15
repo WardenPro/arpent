@@ -8,10 +8,10 @@ export const ListingOpener = createContext<((id: string) => void) | null>(null)
 
 /** The ad an in-app link opens (« /annonces/a1 » → « a1 »), or null for any other link. */
 export function listingIdOf(href: string): string | null {
-  const match = /^\/annonces\/([^/?#]+)$/.exec(href)
-  if (!match) return null
+  const id = /^\/annonces\/([^/?#]+)$/.exec(href)?.[1]
+  if (id === undefined) return null
   try {
-    return decodeURIComponent(match[1]!)
+    return decodeURIComponent(id)
   } catch {
     return null
   }

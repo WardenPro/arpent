@@ -110,8 +110,12 @@ describe('LocationMap', () => {
       // The ad last: its pin is drawn over the others.
       ['Ce bien', 'Ce bien', [5.6, 43.17], true],
     ])
-    expect(calls.markers[2]!.el.className).toContain('bg-accent-strong')
-    expect(calls.markers[0]!.el.className).toContain('bg-bg')
+    expect(calls.markers[2]!.el.className).toBe(
+      'rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap shadow bg-accent-strong text-white',
+    )
+    expect(calls.markers[0]!.el.className).toBe(
+      'rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap shadow border border-line bg-bg text-fg',
+    )
     expect(calls.boxes).toEqual([
       [
         [5.6, 43.17],

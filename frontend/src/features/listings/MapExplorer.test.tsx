@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MapListing } from '../../api/client'
 import type { SectionsMap } from '../../api/map'
@@ -295,15 +296,25 @@ describe('Explorer — map view', () => {
   it('hands the ad to the split view instead, which keeps the conversation', async () => {
     world()
     const open = vi.fn()
-    const { location } = renderPage(
-      <ListingOpener.Provider value={open}>
-        <ExplorerPage />
-      </ListingOpener.Provider>,
-      { path: '/annonces?city=Bordeaux&vue=carte' },
-    )
+    const later = vi.fn()
+    function Panel() {
+      const [opener, setOpener] = useState(() => open)
+      return (
+        <ListingOpener.Provider value={opener}>
+          <button onClick={() => setOpener(() => later)}>autre panneau</button>
+          <ExplorerPage />
+        </ListingOpener.Provider>
+      )
+    }
+    const { location } = renderPage(<Panel />, { path: '/annonces?city=Bordeaux&vue=carte' })
     await screen.findByRole('list', { name: 'Annonces' })
     await userEvent.click(screen.getByRole('button', { name: 'ouvrir c' }))
     expect(open).toHaveBeenCalledExactlyOnceWith('c')
+    // The opener of the moment, not the first one it was given.
+    await userEvent.click(screen.getByRole('button', { name: 'autre panneau' }))
+    await userEvent.click(screen.getByRole('button', { name: 'ouvrir c' }))
+    expect(later).toHaveBeenCalledExactlyOnceWith('c')
+    expect(open).toHaveBeenCalledTimes(1)
     expect(location.current).toBe('/annonces?city=Bordeaux&vue=carte')
   })
 

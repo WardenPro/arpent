@@ -41,9 +41,10 @@ export default function LocationMap({
   const mapRef = useRef<maplibregl.Map | null>(null)
 
   useEffect(() => {
-    if (!container.current) return
     const map = new maplibregl.Map({
-      container: container.current,
+      // Set by React before any effect runs.
+      container: container.current!,
+      // Stryker disable next-line StringLiteral: styleFor answers the plan for anything but 'satellite'
       style: styleFor('plan'),
       center: [lng, lat],
       zoom: STREETS,
@@ -71,8 +72,8 @@ export default function LocationMap({
   }, [lat, lng, interactive])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
+    // The effect above has built it: effects run in order.
+    const map = mapRef.current!
     const box = new maplibregl.LngLatBounds([lng, lat], [lng, lat])
     const markers = places.map((p) => {
       box.extend([p.lng, p.lat])

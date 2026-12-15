@@ -15,8 +15,8 @@ import { explorerLink } from './links'
  * the URL's: searching here never takes the conversation away.
  *
  * Nor does opening an ad: it shows here, over the list, which keeps its place
- * for « ← Annonces ». A click meant for a new tab (Ctrl, middle button) is the
- * browser's.
+ * for « ← Annonces ». A click meant for a new tab or a new window (Ctrl, Maj)
+ * is the browser's.
  */
 export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: () => void }) {
   const [params, setParams] = useState(() => new URLSearchParams(explorerLink(block).split('?')[1]))
@@ -25,7 +25,8 @@ export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: 
   const query = params.toString()
   const [opened, setOpened] = useState<string | null>(null)
   const openHere = (e: MouseEvent) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    // React hands over the main button's clicks only.
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     const href = (e.target as Element).closest('a')?.getAttribute('href')
     const id = href ? listingIdOf(href) : null
     if (id === null) return

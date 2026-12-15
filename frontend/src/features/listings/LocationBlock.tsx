@@ -16,19 +16,19 @@ const LocationMap = lazy(() => import('./LocationMap'))
  */
 export function LocationBlock({ listing }: { listing: ListingFull }) {
   const { lat, lng } = listing
-  const [open, setOpen] = useState(false)
-  const box = useMemo(() => (lat != null && lng != null ? boxAround(lat, lng) : null), [lat, lng])
-  const pois = useMapPois(box, true)
-  const found = pois.data?.places
-  const near = useMemo(
-    () => (found && lat != null && lng != null ? nearest(found, lat, lng) : null),
-    [found, lat, lng],
-  )
-  const places = useMemo(
-    () => (near ? [...(near.station ? [near.station] : []), ...near.schools] : []),
-    [near],
-  )
   if (lat == null || lng == null) return null
+  return <Located listing={listing} lat={lat} lng={lng} />
+}
+
+function Located({ listing, lat, lng }: { listing: ListingFull; lat: number; lng: number }) {
+  const [open, setOpen] = useState(false)
+  const found = useMapPois(boxAround(lat, lng), true).data?.places
+  // The same list from one render to the next: the map redraws its pins only for a new one.
+  const places = useMemo(() => {
+    // Stryker disable next-line ArrayDeclaration: nearest keeps stations and schools only, a stand-in entry is neither
+    const { station, schools } = nearest(found ?? [], lat, lng)
+    return station ? [station, ...schools] : schools
+  }, [found, lat, lng])
   const map = (interactive: boolean) => (
     <Suspense fallback={<Skeleton className="h-full w-full" />}>
       <LocationMap lat={lat} lng={lng} places={places} interactive={interactive} />
@@ -54,8 +54,8 @@ export function LocationBlock({ listing }: { listing: ListingFull }) {
       </div>
       {places.length > 0 && (
         <ul aria-label="Gare et écoles les plus proches" className="flex flex-col gap-1 text-xs">
-          {places.map((p) => (
-            <li key={`${p.kind}-${p.name}-${p.lat}`} className="flex justify-between gap-4">
+          {places.map((p, i) => (
+            <li key={i} className="flex justify-between gap-4">
               <span className="truncate text-fg/85">{poiLabel(p)}</span>
               <span className="shrink-0 text-muted">{formatDistance(p.distance_m)}</span>
             </li>

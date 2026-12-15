@@ -35,6 +35,6 @@ export function nearest(
 /** What a pin says on the map: « Gare », « Collège », « Lycée », « École ». */
 export function pinName(p: Pick<MapPoi, 'kind' | 'levels'>): string {
   if (p.kind === 'station') return 'Gare'
-  const level = p.levels?.[0]
+  const level = p.levels[0]
   return level === 'college' ? 'Collège' : level === 'lycee' ? 'Lycée' : 'École'
 }

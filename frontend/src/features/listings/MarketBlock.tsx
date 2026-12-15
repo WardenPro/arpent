@@ -47,45 +47,58 @@ export function MarketVerdict({ listing }: { listing: ListingFull }) {
   const position = listing.market
   if (!position) return null
   const reference = (position.market ?? {}) as Row
-  const decote = position.decote_pct
-  const confidence = position.confidence
+  const own = listing.kind === 'for_sale' ? num(listing.price_per_sqm) : null
+  const strip = [own, reference.median_ppsqm, reference.p25_ppsqm, reference.p75_ppsqm].map(num)
+  return (
+    <section aria-label="Position sur le marché" className="flex flex-col gap-4">
+      <Verdict
+        decote={position.decote_pct}
+        confidence={position.confidence}
+        reference={reference}
+      />
+      {strip.every((v) => v !== null) && <PricePosition values={strip} />}
+    </section>
+  )
+}
+
+function Verdict({
+  decote,
+  confidence,
+  reference,
+}: {
+  decote?: number | null
+  confidence?: string | null
+  reference: Row
+}) {
   const median = num(reference.median_ppsqm)
   const expected = num(reference.expected_price)
   const sample = num(reference.n_sales) ?? num(reference.n)
-  const p25 = num(reference.p25_ppsqm)
-  const p75 = num(reference.p75_ppsqm)
-  const own = listing.kind === 'for_sale' ? num(listing.price_per_sqm) : null
   return (
-    <section aria-label="Position sur le marché" className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 text-sm">
-        <Stat label="Écart au marché">
-          {decote == null ? (
-            '—'
-          ) : (
-            <span className={decote >= 0 ? 'text-success-fg' : 'text-accent-fg'}>
-              {Math.abs(Math.round(decote))} % {decote >= 0 ? 'sous' : 'au-dessus'}
-            </span>
-          )}
-        </Stat>
-        <Stat label={median != null ? 'Médiane locale' : 'Prix attendu'}>
-          {median != null ? formatPpsqm(median) : expected != null ? formatPrice(expected) : '—'}
-        </Stat>
-        <Stat label="Fourchette (p25–p75)">
-          {num(reference.p25_ppsqm) != null && num(reference.p75_ppsqm) != null
-            ? `${n.format(num(reference.p25_ppsqm)!)} – ${n.format(num(reference.p75_ppsqm)!)} €/m²`
-            : '—'}
-        </Stat>
-        <Stat label="Base">
-          {sample != null ? `${n.format(sample)} références` : '—'}
-          {confidence ? (
-            <span className="block text-xs text-muted">confiance {confidence}</span>
-          ) : null}
-        </Stat>
-      </div>
-      {own != null && median != null && p25 != null && p75 != null && (
-        <PricePosition own={own} median={median} p25={p25} p75={p75} />
-      )}
-    </section>
+    <div className="grid grid-cols-2 gap-3 text-sm">
+      <Stat label="Écart au marché">
+        {decote == null ? (
+          '—'
+        ) : (
+          <span className={decote >= 0 ? 'text-success-fg' : 'text-accent-fg'}>
+            {Math.abs(Math.round(decote))} % {decote >= 0 ? 'sous' : 'au-dessus'}
+          </span>
+        )}
+      </Stat>
+      <Stat label={median != null ? 'Médiane locale' : 'Prix attendu'}>
+        {median != null ? formatPpsqm(median) : expected != null ? formatPrice(expected) : '—'}
+      </Stat>
+      <Stat label="Fourchette (p25–p75)">
+        {num(reference.p25_ppsqm) != null && num(reference.p75_ppsqm) != null
+          ? `${n.format(num(reference.p25_ppsqm)!)} – ${n.format(num(reference.p75_ppsqm)!)} €/m²`
+          : '—'}
+      </Stat>
+      <Stat label="Base">
+        {sample != null ? `${n.format(sample)} références` : '—'}
+        {confidence ? (
+          <span className="block text-xs text-muted">confiance {confidence}</span>
+        ) : null}
+      </Stat>
+    </div>
   )
 }
 
@@ -100,9 +113,9 @@ function scaleOf(values: number[]): (v: number) => number {
  * The ad's €/m² on the local market's strip: the band holds half of the
  * sales (p25 to p75), the tick is their median, the dot is the ad.
  */
-function PricePosition(props: { own: number; median: number; p25: number; p75: number }) {
-  const { own, median, p25, p75 } = props
-  const at = scaleOf([own, median, p25, p75])
+function PricePosition({ values }: { values: number[] }) {
+  const [own, median, p25, p75] = values as [number, number, number, number]
+  const at = scaleOf(values)
   return (
     <div className="text-xs">
       <p className="font-medium">Où se situe ce prix</p>
@@ -167,12 +180,36 @@ function Scales({ cells }: { cells: Row[] }) {
   )
 }
 
+/** A sale against the ad: a dot on a strip where the tick is the ad, and the gap in figures. */
+function Gap({ value, own, values }: { value: number | null; own: number; values: number[] }) {
+  const at = scaleOf([...values, own])
+  return (
+    <td>
+      <span className="flex items-center gap-3">
+        <span aria-hidden className="relative h-3 min-w-20 flex-1">
+          <span className="absolute inset-x-0 top-1.5 h-px bg-line" />
+          <span className="absolute top-0 h-3 w-0.5 bg-accent" style={{ left: `${at(own)}%` }} />
+          {value != null && (
+            <span
+              className="absolute top-0.5 -ml-1 size-2 rounded-full bg-(--series-2)"
+              style={{ left: `${at(value)}%` }}
+            />
+          )}
+        </span>
+        <span className="w-12 text-right tabular-nums">
+          {value != null ? gap(value, own) : '—'}
+        </span>
+      </span>
+    </td>
+  )
+}
+
 const month = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 
 /** « mars 2024 » for a DVF date (« 2024-03-01 »); anything else as it came. */
 function saleMonth(date: string): string {
-  const at = /^\d{4}-\d{2}-\d{2}/.test(date) ? new Date(`${date.slice(0, 10)}T00:00:00Z`) : null
-  return at && !Number.isNaN(at.getTime()) ? month.format(at) : date
+  const at = new Date(date)
+  return Number.isNaN(at.getTime()) ? date : month.format(at)
 }
 
 function median(values: number[]): number | null {
@@ -188,6 +225,13 @@ function gap(value: number, own: number): string {
   return pct > 0 ? `+${pct} %` : pct < 0 ? `−${-pct} %` : '0 %'
 }
 
+/** « 13 % en dessous », « au même niveau »: the ad's €/m² against the sales' median. */
+function versus(own: number, mid: number): string {
+  const pct = Math.round((own / mid - 1) * 100)
+  const side = ['en dessous', 'au même niveau', 'au-dessus'][Math.sign(pct) + 1]!
+  return pct === 0 ? side : `${Math.abs(pct)} % ${side}`
+}
+
 /**
  * The sales the ad compares with. For an ad on sale its own line comes first,
  * and each sale says how far its €/m² is from the ad's: a figure, and a dot
@@ -198,28 +242,6 @@ function Sales({ sales, listing }: { sales: Row[]; listing: ListingFull }) {
   const own = listing.kind === 'for_sale' ? num(listing.price_per_sqm) : null
   const values = shown.map((s) => num(s.ppsqm)).filter((v) => v != null)
   const mid = median(values)
-  const at = own != null ? scaleOf([...values, own]) : null
-  const strip = (value: number | null) =>
-    own != null &&
-    at && (
-      <td>
-        <span className="flex items-center gap-3">
-          <span aria-hidden className="relative h-3 min-w-20 flex-1">
-            <span className="absolute inset-x-0 top-1.5 h-px bg-line" />
-            <span className="absolute top-0 h-3 w-0.5 bg-accent" style={{ left: `${at(own)}%` }} />
-            {value != null && (
-              <span
-                className="absolute top-0.5 -ml-1 size-2 rounded-full bg-(--series-2)"
-                style={{ left: `${at(value)}%` }}
-              />
-            )}
-          </span>
-          <span className="w-12 text-right tabular-nums">
-            {value != null ? gap(value, own) : '—'}
-          </span>
-        </span>
-      </td>
-    )
   const head = ['Vente', 'Distance', 'Surface', 'Prix', '€/m²']
   return (
     <div className="flex flex-col gap-2">
@@ -230,12 +252,7 @@ function Sales({ sales, listing }: { sales: Row[]; listing: ListingFull }) {
           {own != null && (
             <>
               {' '}
-              · ce bien est{' '}
-              <span className="font-medium text-fg">
-                {Math.round(own) === Math.round(mid)
-                  ? 'au même niveau'
-                  : `${Math.abs(Math.round((own / mid - 1) * 100))} % ${own < mid ? 'en dessous' : 'au-dessus'}`}
-              </span>
+              · ce bien est <span className="font-medium text-fg">{versus(own, mid)}</span>
             </>
           )}
         </p>
@@ -260,7 +277,7 @@ function Sales({ sales, listing }: { sales: Row[]; listing: ListingFull }) {
           </tr>
         )}
         {shown.map((s, i) => (
-          <tr key={`${str(s.date)}-${i}`}>
+          <tr key={i}>
             <td>{saleMonth(str(s.date))}</td>
             <td className="text-right text-muted tabular-nums">
               {num(s.dist_m) != null ? `${n.format(num(s.dist_m)!)} m` : '—'}
@@ -272,7 +289,7 @@ function Sales({ sales, listing }: { sales: Row[]; listing: ListingFull }) {
             <td className="text-right font-medium tabular-nums">
               {formatPpsqm(num(s.ppsqm)) ?? '—'}
             </td>
-            {strip(num(s.ppsqm))}
+            {own != null && <Gap value={num(s.ppsqm)} own={own} values={values} />}
           </tr>
         ))}
       </Table>
@@ -308,7 +325,7 @@ function Comparables({ cars }: { cars: Row[] }) {
 function Table({
   caption,
   head,
-  right = [],
+  right,
   children,
 }: {
   caption: string
@@ -335,7 +352,7 @@ function Table({
               <th
                 key={h}
                 scope="col"
-                className={`font-normal ${right.includes(i) ? 'text-right' : ''}`}
+                className={`font-normal ${right?.includes(i) ? 'text-right' : ''}`}
               >
                 {h}
               </th>

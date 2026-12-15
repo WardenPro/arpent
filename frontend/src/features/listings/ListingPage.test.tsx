@@ -69,6 +69,7 @@ describe('ListingPage', () => {
             { date: '2024-03-01', price: 240000, surface: 60, ppsqm: 4000, dist_m: 120 },
             { date: '2023-01-01' },
           ],
+          comparables: 'aucun',
         },
       }),
       '/api/v1/listings/a1/environs': () => ({ body: makeEnvirons('a1') }),
@@ -78,6 +79,20 @@ describe('ListingPage', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Appartement, 3 pièces, 63 m²' }),
     ).toBeInTheDocument()
+    // Laid out by the room the page has; on its own page, clear of the phone's menu button.
+    expect(screen.getByRole('article')).toHaveProperty(
+      'className',
+      '@container mx-auto flex max-w-[1600px] flex-col gap-6 px-4 sm:px-8 pb-6 pt-14 md:pt-6',
+    )
+    const columns = screen.getByRole('complementary', { name: 'Prix et localisation' })
+    expect(columns.parentElement).toHaveProperty(
+      'className',
+      'grid grid-cols-1 gap-6 @5xl:grid-cols-[minmax(0,1fr)_380px] @5xl:grid-rows-[auto_auto_1fr] @5xl:gap-x-8 @7xl:grid-cols-[minmax(0,1fr)_440px]',
+    )
+    expect(screen.getByRole('link', { name: 'Annonces' })).toHaveProperty(
+      'className',
+      '-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg',
+    )
     // Beside the photos: the price, the link to the ad, the map, the verdict.
     const aside = within(screen.getByRole('complementary', { name: 'Prix et localisation' }))
     expect(aside.getByText('250 000 €')).toBeInTheDocument()
@@ -90,6 +105,19 @@ describe('ListingPage', () => {
       aside.getByRole('img', { name: /^Ce bien : 4.000 €\/m² ; médiane locale : 4.500 €\/m²$/ }),
     ).toBeInTheDocument()
     expect(aside.getByText(/de 4.000 à 5.100 €\/m²/)).toBeInTheDocument()
+    // The band from p25 to p75, the median's tick, the ad's dot, and their two labels.
+    const marks = [
+      ...aside.getByRole('img', { name: /^Ce bien : / }).querySelectorAll<HTMLElement>('span'),
+    ].map((m) => m.getAttribute('style'))
+    expect(marks).toEqual([
+      null,
+      'left: 8%; width: 84%;',
+      expect.stringMatching(/^left: 46\.18\d*%;$/),
+      'left: 8%;',
+      'left: clamp(3.5rem, 8%, 100% - 3.5rem);',
+      expect.stringMatching(/^left: clamp\(3\.5rem, 46\.18\d*%, 100% - 3\.5rem\);$/),
+    ])
+    expect(aside.getByText('Opportunité, 12 % sous le marché').tagName).toBe('P')
     // The map: the ad, its nearest station (not the farther one) and school.
     const location = within(aside.getByRole('region', { name: 'Localisation' }))
     expect(await location.findByTestId('small-map')).toHaveTextContent(
@@ -129,6 +157,21 @@ describe('ListingPage', () => {
         .getAllByRole('columnheader')
         .map((h) => h.textContent),
     ).toEqual(['Vente', 'Distance', 'Surface', 'Prix', '€/m²', 'Écart avec ce bien'])
+    expect(
+      within(sales)
+        .getAllByRole('columnheader')
+        .map((h) => h.className),
+    ).toEqual([
+      'font-normal ',
+      'font-normal text-right',
+      'font-normal text-right',
+      'font-normal text-right',
+      'font-normal text-right',
+      'font-normal ',
+    ])
+    // A lone figure sits mid-strip; a sale without a €/m² has the ad's tick and no dot.
+    expect(strips()).toEqual([['left: 50%;', 'left: 50%;'], ['left: 50%;']])
+    expect(screen.getByText(/€\/m² de ce bien/)).toBeInTheDocument()
     expect(lines.slice(1)).toEqual([
       ['Ce bien · en vente', '—', '63 m²', '250 000 €', '4 000 €/m²', 'repère'],
       ['mars 2024', '120 m', '60 m²', '240 000 €', '4 000 €/m²', '0 %'],
@@ -216,6 +259,9 @@ describe('ListingPage', () => {
     const table = screen.getByRole('table', { name: 'Véhicules comparables' })
     expect(within(table).getByText('208 Allure')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Voir l’annonce/ })).not.toBeInTheDocument()
+    // Neither a DPE nor a deal to announce: no line for them under the price.
+    const aside = screen.getByRole('complementary', { name: 'Prix et localisation' })
+    expect([...aside.children].map((c) => c.tagName)).toEqual(['DIV', 'SECTION'])
     expect(screen.getByText('Marque')).toBeInTheDocument()
     expect(screen.getByText('Type de véhicule').nextSibling).toHaveTextContent('Citadine')
     expect(screen.getByText('Publiée ou vue pour la première fois').nextSibling).toHaveTextContent(
@@ -233,6 +279,15 @@ describe('ListingPage', () => {
     // A car has no €/m² to place among sales.
     expect(screen.queryByText('Où se situe ce prix')).not.toBeInTheDocument()
   })
+
+  /** Of each sale's strip: where the ad's tick is, then the sale's dot. */
+  function strips() {
+    const table = screen.getByRole('table', { name: 'Ventes comparables à proximité' })
+    return within(table)
+      .getAllByRole('row')
+      .slice(2)
+      .map((r) => [...r.querySelectorAll('[style]')].map((m) => m.getAttribute('style')))
+  }
 
   const gaps = () =>
     within(screen.getByRole('table', { name: 'Ventes comparables à proximité' }))
@@ -252,6 +307,13 @@ describe('ListingPage', () => {
     page()
     await screen.findByRole('heading', { level: 1 })
     expect(gaps()).toEqual(['+10 %', '+21 %', '−10 %', '+25 %'])
+    // One scale for the table, from the cheapest sale to the dearest.
+    expect(strips()).toEqual([
+      ['left: 32%;', 'left: 56%;'],
+      ['left: 32%;', expect.stringMatching(/^left: 82\.4\d*%;$/)],
+      ['left: 32%;', 'left: 8%;'],
+      ['left: 32%;', 'left: 92%;'],
+    ])
     // An even count: the median is the mean of the two middle sales.
     expect(screen.getByText(/4 ventes · médiane/)).toHaveTextContent(
       /^4 ventes · médiane 4.620 €\/m² · ce bien est 13 % en dessous$/,
@@ -269,6 +331,90 @@ describe('ListingPage', () => {
     expect(screen.getByText(/3 ventes · médiane/)).toHaveTextContent(
       /^3 ventes · médiane 3.200 €\/m² · ce bien est 25 % au-dessus$/,
     )
+    // The ad is on the scale too: dearer than every sale, it is the far end.
+    expect(strips().map((s) => s[0])).toEqual(['left: 92%;', 'left: 92%;', 'left: 92%;'])
+  })
+
+  it('shows fifteen sales at most, and no median when none has a €/m²', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: { ...flat, surface: null },
+          sales: Array.from({ length: 16 }, () => ({ date: '2024-05-17T00:00:00' })),
+        },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    const rows = within(
+      screen.getByRole('table', { name: 'Ventes comparables à proximité' }),
+    ).getAllByRole('row')
+    expect(rows).toHaveLength(17)
+    expect(within(rows[1]!).getAllByRole('cell')[2]).toHaveTextContent(/^—$/)
+    expect(within(rows[2]!).getAllByRole('cell')[0]).toHaveTextContent(/^mai 2024$/)
+    expect(screen.queryByText(/ventes? · médiane/)).not.toBeInTheDocument()
+  })
+
+  it('shows the price at every scale when no sale is known around the ad', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: { ...flat, description: null, market: null },
+          cells: [{ res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 }],
+        },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.getByRole('heading', { name: 'Marché' })).toBeInTheDocument()
+    const scales = screen.getByRole('table', { name: /^Prix de vente au m²/ })
+    expect(
+      within(scales)
+        .getAllByRole('columnheader')
+        .map((h) => h.className),
+    ).toEqual(['font-normal ', 'font-normal ', 'font-normal '])
+    expect(
+      screen.queryByRole('table', { name: 'Ventes comparables à proximité' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Description' })).not.toBeInTheDocument()
+    // A DPE alone still shows, with no deal announced beside it.
+    const aside = screen.getByRole('complementary', { name: 'Prix et localisation' })
+    expect(within(aside).getByText('DPE')).toBeInTheDocument()
+    expect(aside.querySelector('p.text-success-fg')).toBeNull()
+  })
+
+  it('announces a deal on an ad without a DPE', async () => {
+    stubApi({ '/api/v1/listings/a1': () => ({ body: { listing: { ...flat, dpe: null } } }) })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    const aside = within(screen.getByRole('complementary', { name: 'Prix et localisation' }))
+    expect(aside.getByText('Opportunité, 12 % sous le marché')).toBeInTheDocument()
+    expect(aside.queryByText('DPE')).not.toBeInTheDocument()
+  })
+
+  it.each(['median_ppsqm', 'p25_ppsqm', 'p75_ppsqm'])(
+    'places the price among the sales only with all three marks: without %s, none',
+    async (missing) => {
+      const market = { ...flat.market!, market: { ...flat.market!.market, [missing]: null } }
+      stubApi({ '/api/v1/listings/a1': () => ({ body: { listing: { ...flat, market } } }) })
+      page()
+      await screen.findByRole('heading', { level: 1 })
+      expect(screen.getByRole('region', { name: 'Position sur le marché' })).toBeInTheDocument()
+      expect(screen.queryByText('Où se situe ce prix')).not.toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    ['latitude', { lat: null }],
+    ['longitude', { lng: null }],
+  ])('maps nothing for an ad without a %s', async (_name, gone) => {
+    const spy = stubApi({
+      '/api/v1/listings/a1': () => ({ body: { listing: { ...flat, ...gone } } }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.queryByRole('region', { name: 'Localisation' })).not.toBeInTheDocument()
+    expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
   })
 
   it('lists the sales without comparing them to a rental, and maps nothing without a position', async () => {
@@ -284,12 +430,18 @@ describe('ListingPage', () => {
     await screen.findByRole('heading', { level: 1 })
     const sales = within(screen.getByRole('table', { name: 'Ventes comparables à proximité' }))
     expect(sales.getAllByRole('columnheader')).toHaveLength(5)
+    expect(sales.getAllByRole('row').map((r) => within(r).queryAllByRole('cell').length)).toEqual([
+      0, 5, 5,
+    ])
     expect(sales.queryByText(/Ce bien/)).not.toBeInTheDocument()
     expect(sales.getByText('inconnue')).toBeInTheDocument()
     expect(screen.getByText(/1 vente · médiane/)).toHaveTextContent(
       /^1 vente · médiane 4.400 €\/m²$/,
     )
-    expect(screen.queryByText('€/m² de ce bien')).not.toBeInTheDocument()
+    expect(screen.queryByText(/€\/m² de ce bien/)).not.toBeInTheDocument()
+    // A rent is not a price per m² to set against sales.
+    const price = screen.getByText(/^900 €/)
+    expect(price.parentElement).toHaveTextContent(/^900 € \/mois$/)
     expect(screen.queryByText('Où se situe ce prix')).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Localisation' })).not.toBeInTheDocument()
     expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
@@ -343,6 +495,9 @@ describe('ListingPage', () => {
       'true',
     )
     expect(screen.getByRole('link', { name: 'Annonces' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('status', { name: 'Chargement de l’annonce' }).parentElement,
+    ).toHaveProperty('className', 'mx-auto flex max-w-[1600px] flex-col gap-6 px-4 sm:px-8 py-6')
   })
 
   it('shows a stand-in in the hero when the ad has no photo', async () => {
