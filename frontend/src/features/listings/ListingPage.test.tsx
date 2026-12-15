@@ -475,6 +475,32 @@ describe('ListingPage', () => {
     expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
   })
 
+  it('puts the budget with the content, between the facts and the market', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: { listing: flat, cells: [{ res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 }] },
+      }),
+      '/api/v1/listings/a1/budget': () => ({
+        body: {
+          listing_id: 'a1',
+          kind: 'rent',
+          rent: { rent: 250000, income_multiple: 3, income_required: 750000 },
+        },
+      }),
+    })
+    page()
+    const budget = await screen.findByRole('region', { name: 'Budget' })
+    // Not in the price column: a form there would scroll inside a pinned panel.
+    expect(screen.getByRole('complementary')).not.toContainElement(budget)
+    const order = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(order.slice(order.indexOf('Description'), order.indexOf('Marché') + 1)).toEqual([
+      'Description',
+      'Caractéristiques',
+      'Budget',
+      'Marché',
+    ])
+  })
+
   it('says when the ad is gone or the data is down', async () => {
     stubApi({
       '/api/v1/listings/zz': () => ({ status: 404, body: { detail: 'annonce introuvable' } }),
