@@ -534,4 +534,29 @@ describe('ListingPage', () => {
     expect(photos()).toHaveLength(1)
     expect(screen.getByRole('img', { name: 'Appartement a1' })).toBeInTheDocument()
   })
+
+  it('shows the price history above the market, for a car as for a flat', async () => {
+    const price_history = [
+      { observed_at: 1_700_000_000, price: 260000, last_observed_at: 1_700_400_000 },
+      { observed_at: 1_700_432_000, price: 250000, last_observed_at: 1_700_864_000 },
+    ]
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: { ...flat, kind: 'car' },
+          price_history,
+          comparables: [{ id: 'c1', title: 'Clio', price: 9000, year: 2019, mileage_km: 40000 }],
+        },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.getByText(/1 baisse en 10 jours/)).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Description',
+      'Caractéristiques',
+      'Historique du prix',
+      'Marché',
+    ])
+  })
 })
