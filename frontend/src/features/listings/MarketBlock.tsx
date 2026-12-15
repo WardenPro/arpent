@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ListingDetail, ListingFull } from '../../api/client'
 import { formatCount, formatPpsqm, formatPrice } from '../../lib/format'
+import { NeighbourhoodTrend } from './NeighbourhoodTrend'
 
 const n = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 
@@ -27,10 +28,12 @@ export function MarketBlock({ detail }: { detail: ListingDetail }) {
   const cells = (detail.cells ?? []) as Row[]
   const sales = (detail.sales ?? []) as Row[]
   const comparables = Array.isArray(detail.comparables) ? (detail.comparables as Row[]) : []
-  if (cells.length === 0 && sales.length === 0 && comparables.length === 0) return null
+  const trend = detail.trend
+  if (!trend && cells.length === 0 && sales.length === 0 && comparables.length === 0) return null
   return (
     <section className="flex flex-col gap-4">
       <h2 className="text-lg font-semibold">Marché</h2>
+      {trend && <NeighbourhoodTrend trend={trend} />}
       {sales.length > 0 && <Sales sales={sales} listing={detail.listing} />}
       {cells.length > 0 && <Scales cells={cells} />}
       {comparables.length > 0 && <Comparables cars={comparables} />}

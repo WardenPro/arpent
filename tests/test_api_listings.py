@@ -12,6 +12,7 @@ from arpent.api import images, main
 from arpent.tools import cache_search
 
 from .test_cache_search import PHOTOS, explorer  # noqa: F401 — fixture re-export
+from .test_market_trend import _older_sales
 from .test_web import world  # noqa: F401 — explorer depends on it
 
 
@@ -72,6 +73,19 @@ def test_detail_carries_what_only_the_page_shows(api):
     # Online since our first sighting (the world has no publication date), to now.
     assert full["posted_at"] is None
     assert isinstance(full["days_online"], float) and full["days_online"] >= 0
+
+
+def test_detail_has_no_trend_on_a_single_year_of_sales(api):
+    # No curve to draw, and the page is told so.
+    assert api.get("/api/v1/listings/seaview").json()["trend"] is None
+
+
+def test_detail_carries_the_neighbourhood_trend_when_dvf_has_one(api, explorer):  # noqa: F811
+    _older_sales(explorer)
+    trend = api.get("/api/v1/listings/seaview").json()["trend"]
+    assert trend["radius_m"] == 1000 and trend["min_sales"] == 8
+    assert trend["years"][0] == {"year": 2021, "n": 8, "median": 1700.0}
+    assert trend["change_pct"] > 0 and trend["listing_value"] > 0
 
 
 # ---------------------------------------------------------------- environs

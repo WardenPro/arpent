@@ -37,7 +37,10 @@ port_of() {
 running() {
   local pid
   pid=$(cat "$RUN/$1.pid" 2>/dev/null) || return 1
-  tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -Fxq "ARPENT_SERVE=$1@$PWD"
+  # grep reads the NUL-separated entries itself (-z). Behind a pipe, it left at
+  # the first match while tr was still writing a large environment: tr died of
+  # SIGPIPE and, under pipefail, a running service was reported stopped.
+  grep -Fxqz -- "ARPENT_SERVE=$1@$PWD" "/proc/$pid/environ" 2>/dev/null
 }
 
 # The port the service was started on, which may not be today's default.

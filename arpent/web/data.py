@@ -554,7 +554,31 @@ def listing(listing_id: str) -> Optional[dict]:
             surface=row.get("surface"), property_type=row.get("property_type"),
         )
         detail["cells"] = cell_stack(row["lat"], row["lng"])
+        # DVF records sales: the curve of a rental's neighbourhood would be read
+        # as the trend of rents, which nothing here measures.
+        if row.get("kind") == "for_sale":
+            trend = neighbourhood_trend(row)
+            if trend:
+                detail["trend"] = trend
     return detail
+
+
+def neighbourhood_trend(row: dict) -> Optional[dict]:
+    """The yearly price of sales like this listing around it (`market.price_trend`),
+    with the listing's own value on the same basis: its €/m² of floor or of
+    terrain, or its whole price for a parking."""
+    ptype = row.get("property_type")
+    trend = market.price_trend(row["lat"], row["lng"], property_type=ptype,
+                               surface=row.get("surface"))
+    if trend is None:
+        return None
+    price, surface = row.get("price"), row.get("surface")
+    if trend["basis"] == market.UNIT:
+        own = price
+    else:
+        own = price / surface if price and surface else None
+    return {**trend, "property_type": ptype,
+            "listing_value": round(own, 2) if own else None}
 
 
 def cell_stack(lat: float, lng: float) -> list[dict]:
