@@ -5,11 +5,16 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from arpent.tools.borrowing import (
+    W_FEES,
+    W_LONG,
     Borrower,
     LoanTerms,
     annuity_factor,
     borrowing_capacity,
     default_rate,
+    financing,
+    purchase_budget,
+    rent_budget,
     rent_capacity,
 )
 from tests.hypothesis_profiles import examples
@@ -270,3 +275,154 @@ def test_a_typo_in_the_rates_skips_that_pair_only(monkeypatch):
 def test_the_debt_ratio_is_shown_as_a_rounded_percentage():
     out = borrowing_capacity(Borrower(3000), LoanTerms(debt_ratio=0.333))
     assert any(a.startswith("Endettement maximal 33 %") for a in out["assumptions"])
+
+
+# ------------------------------------------------- the other way: price → payment
+
+def test_financing_a_price_can_be_checked_by_hand():
+    out = financing(200_000, 20_000, LoanTerms(years=25, rate_pct=3.5, insurance_pct=0.3))
+    assert out["notary_fees"] == 15_000  # 7.5 % in the old
+    # (200 000 + 15 000 − 20 000) / 0.99 : the guarantee is 1 % of the loan
+    assert out["loan_amount"] == 196_970
+    assert out["guarantee_fees"] == 1_970
+    # 196 970 × 0.0050062 (25 y @ 3.5 %) = 986, + 196 970 × 0.3 % / 12 = 49
+    assert out["monthly_credit"] == 986
+    assert out["monthly_insurance"] == 49
+    assert out["monthly_payment"] == 1035
+    assert out["interest_total"] == 98_853  # 300 payments of capital and interest − loan
+    assert out["insurance_total"] == 14_773
+    assert out["credit_cost"] == 113_626  # 98 853.3 + 14 772.7
+    assert out["income_required"] == 2959  # 1 035.32 / 35 % = 2 958.05, rounded up
+    assert out["price"] == 200_000 and out["down_payment"] == 20_000
+
+
+def test_financing_rounds_what_it_shows():
+    out = financing(100_000.4, 999.6, LoanTerms(rate_pct=3))
+    assert out["price"] == 100_000 and out["down_payment"] == 1000
+    assert all(isinstance(v, int) for v in out.values())
+    assert out["monthly_credit"] + out["monthly_insurance"] == out["monthly_payment"]
+
+
+@pytest.mark.parametrize("price, apport", [
+    (0, 0), (-1, 0), (float("nan"), 0), (float("inf"), 0),
+    (100_000, -1), (100_000, float("nan")), (100_000, float("inf")),
+])
+def test_financing_refuses_amounts_that_are_not_amounts(price, apport):
+    with pytest.raises(ValueError, match="doit être un montant positif"):
+        financing(price, apport, LoanTerms())
+
+
+def test_financing_names_the_amount_it_refuses():
+    with pytest.raises(ValueError, match="^price doit"):
+        financing(0, 0, LoanTerms())
+    with pytest.raises(ValueError, match="^down_payment doit"):
+        financing(1, -1, LoanTerms())
+    with pytest.raises(ValueError, match="^price doit"):
+        financing(-1, 0, LoanTerms())
+    with pytest.raises(ValueError, match="^rent doit"):
+        rent_budget(0)
+    with pytest.raises(ValueError, match="^rent doit"):
+        rent_budget(float("nan"))
+    with pytest.raises(ValueError, match="^price doit"):
+        purchase_budget(float("nan"), None, LoanTerms())
+    assert financing(1, 0, LoanTerms())["price"] == 1
+    with pytest.raises(ValueError, match="^price doit"):
+        purchase_budget(0, None, LoanTerms())
+
+
+def test_a_new_build_and_a_longer_loan_change_the_payment():
+    old = financing(300_000, 0, LoanTerms(years=20, rate_pct=3))
+    new = financing(300_000, 0, LoanTerms(years=20, rate_pct=3, new_build=True))
+    assert new["notary_fees"] == 7_500 and old["notary_fees"] == 22_500
+    assert new["monthly_payment"] < old["monthly_payment"]
+    longer = financing(300_000, 0, LoanTerms(years=25, rate_pct=3))
+    assert longer["monthly_payment"] < old["monthly_payment"]
+    assert longer["interest_total"] > old["interest_total"]
+
+
+def test_a_free_loan_costs_its_capital_and_its_insurance():
+    out = financing(120_000, 0, LoanTerms(years=10, rate_pct=0, insurance_pct=0, guarantee_pct=0))
+    assert out["loan_amount"] == 129_000
+    assert out["monthly_payment"] == 1075 and out["monthly_insurance"] == 0
+    assert out["interest_total"] == 0 and out["insurance_total"] == 0
+    assert out["credit_cost"] == 0
+    assert out["guarantee_fees"] == 0
+
+
+def test_purchase_budget_assumes_a_tenth_of_the_price_and_says_so():
+    out = purchase_budget(389_000, None, LoanTerms(years=20))
+    assert out["down_payment"] == 38_900 and out["down_payment_assumed"] is True
+    assert out == {
+        **financing(389_000, 38_900, LoanTerms(years=20)),
+        "years": 20, "rate_pct": 3.3, "rate_indicative": True, "insurance_pct": 0.3,
+        "notary_pct": 7.5, "guarantee_pct": 1.0, "debt_ratio_pct": 35.0,
+        "new_build": False, "down_payment_assumed": True, "warnings": [],
+    }
+
+
+def test_purchase_budget_keeps_the_readers_settings():
+    out = purchase_budget(389_000, 0, LoanTerms(years=27, rate_pct=2.955, new_build=True,
+                                                debt_ratio=0.33333))
+    assert out["down_payment"] == 0 and out["down_payment_assumed"] is False
+    assert out["rate_pct"] == 2.96 and out["rate_indicative"] is False
+    assert out["notary_pct"] == 2.5 and out["new_build"] is True
+    assert out["debt_ratio_pct"] == 33.33
+    assert out["warnings"] == [W_LONG, W_FEES]
+
+
+def test_purchase_budget_warnings_follow_the_down_payment():
+    terms = LoanTerms(years=25, rate_pct=3)
+    fees = financing(100_000, 0, terms)
+    assert fees["notary_fees"] == 7_500
+    # 8 500 covers the notary and the guarantee of the loan that is left (≈ 1 000) …
+    assert purchase_budget(100_000, 8_500, terms)["warnings"] == []
+    # … 8 400 does not.
+    assert purchase_budget(100_000, 8_400, terms)["warnings"] == [W_FEES]
+    assert purchase_budget(100_000, 0, terms)["warnings"] == [W_FEES]
+    paid = purchase_budget(100_000, 107_500, terms)
+    assert paid["loan_amount"] == 0 and paid["monthly_payment"] == 0
+    assert paid["income_required"] == 0
+    assert paid["warnings"] == [
+        "L'apport couvre le prix et les frais : aucun prêt n'est nécessaire."]
+    assert purchase_budget(100_000, 500_000, terms)["loan_amount"] == 0
+    assert purchase_budget(100_000, 8_500, LoanTerms(years=25))["warnings"] == []
+    assert purchase_budget(100_000, 8_500, LoanTerms(years=26))["warnings"] == [W_LONG]
+
+
+def test_the_warnings_are_the_assistants():
+    out = borrowing_capacity(Borrower(3000), LoanTerms(years=27))
+    assert out["warnings"] == [W_LONG, W_FEES]
+    assert "25 ans" in W_LONG and "notaire et garantie" in W_FEES
+
+
+def test_rent_budget_is_three_times_the_rent():
+    assert rent_budget(850) == {"rent": 850, "income_multiple": 3, "income_required": 2550}
+    assert rent_budget(850.4)["income_required"] == 2552  # rounded up: 2 551 is not enough
+    assert rent_budget(850.4)["rent"] == 850
+
+
+@given(
+    income=st.floats(1500, 20_000),
+    apport=st.floats(0, 200_000),
+    years=st.integers(5, 30),
+    rate=st.floats(0.5, 8),
+    new=st.booleans(),
+)
+@settings(max_examples=examples(100))
+def test_financing_undoes_capacity(income, apport, years, rate, new):
+    """The price a buyer can afford costs them, to finance, what they can pay."""
+    who = Borrower(income, down_payment=apport)
+    terms = LoanTerms(years=years, rate_pct=rate, new_build=new)
+    cap = borrowing_capacity(who, terms)
+    out = financing(cap["price_max"], apport, terms)
+    # `price_max` is rounded down to 100 €: the payment is a few euros under.
+    assert cap["monthly_payment"] - 3 <= out["monthly_payment"] <= cap["monthly_payment"] + 1
+    assert out["income_required"] <= round(income) + 3
+
+
+@given(income=st.floats(900, 20_000))
+@settings(max_examples=examples(100))
+def test_rent_budget_undoes_rent_capacity(income):
+    rent = rent_capacity(Borrower(income))["rent_max"]
+    assert rent_budget(rent)["income_required"] <= income
+    assert rent_budget(rent + 10)["income_required"] > income

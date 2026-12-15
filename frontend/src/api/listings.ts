@@ -1,4 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import type { BudgetSettings } from '../lib/budget'
 import { api, unwrap, type SearchFilters } from './client'
 
 const PAGE_SIZE = 20
@@ -62,6 +63,33 @@ export function useEnvirons(id: string) {
         }),
       ),
     staleTime: 60 * 60_000,
+  })
+}
+
+/**
+ * What the ad costs to finance, computed by the server with the assistant's
+ * own rules. A setting left `null` is not sent: the server then uses its
+ * default and says which. While new settings load, the figures of the same ad
+ * stay on screen; never those of another ad. A rental has no settings.
+ */
+export function useListingBudget(id: string, settings?: BudgetSettings, newBuild = false) {
+  return useQuery({
+    queryKey: ['listing', id, 'budget', settings, newBuild],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/listings/{listing_id}/budget', {
+          params: {
+            path: { listing_id: id },
+            query: {
+              down_payment: settings?.downPayment ?? undefined,
+              years: settings?.years ?? undefined,
+              rate_pct: settings?.ratePct ?? undefined,
+              new_build: newBuild || undefined,
+            },
+          },
+        }),
+      ),
+    placeholderData: (previous) => (previous?.listing_id === id ? previous : undefined),
   })
 }
 

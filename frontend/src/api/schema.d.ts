@@ -648,6 +648,31 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/listings/{listing_id}/budget': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Budget
+     * @description Ce que l'annonce coûte à financer : la mensualité d'un prêt pour une
+     *     vente, le revenu qu'il faut pour une location.
+     *
+     *     Le calcul est celui des outils `borrowing_capacity` et `rent_capacity` de
+     *     l'assistant, dans l'autre sens. Sans `down_payment`, 10 % du prix ; sans
+     *     `rate_pct`, le taux indicatif de la durée.
+     */
+    get: operations['get_budget_api_v1_listings__listing_id__budget_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/listings/{listing_id}/environs': {
     parameters: {
       query?: never
@@ -1901,6 +1926,21 @@ export interface components {
       /** Expires At */
       expires_at: number
     }
+    /**
+     * ListingBudget
+     * @description What an ad costs to finance; `purchase` or `rent` is set, as `kind` says.
+     */
+    ListingBudget: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'purchase' | 'rent'
+      /** Listing Id */
+      listing_id: string
+      purchase?: components['schemas']['PurchaseBudget'] | null
+      rent?: components['schemas']['RentBudget'] | null
+    }
     /** ListingCard */
     ListingCard: {
       /** Bedrooms */
@@ -2541,6 +2581,74 @@ export interface components {
       /** Station Name */
       station_name?: string | null
     }
+    /**
+     * PurchaseBudget
+     * @description Financing an ad on sale: the payment, and each assumption as a figure.
+     */
+    PurchaseBudget: {
+      /**
+       * Credit Cost
+       * @description Intérêts et assurance sur la durée
+       */
+      credit_cost: number
+      /** Debt Ratio Pct */
+      debt_ratio_pct: number
+      /** Down Payment */
+      down_payment: number
+      /**
+       * Down Payment Assumed
+       * @description Aucun apport donné : 10 % du prix
+       */
+      down_payment_assumed: boolean
+      /** Guarantee Fees */
+      guarantee_fees: number
+      /** Guarantee Pct */
+      guarantee_pct: number
+      /**
+       * Income Required
+       * @description Revenu net mensuel avant impôt
+       */
+      income_required: number
+      /** Insurance Pct */
+      insurance_pct: number
+      /** Insurance Total */
+      insurance_total: number
+      /** Interest Total */
+      interest_total: number
+      /** Loan Amount */
+      loan_amount: number
+      /** Monthly Credit */
+      monthly_credit: number
+      /** Monthly Insurance */
+      monthly_insurance: number
+      /**
+       * Monthly Payment
+       * @description Crédit et assurance, par mois
+       */
+      monthly_payment: number
+      /** New Build */
+      new_build: boolean
+      /** Notary Fees */
+      notary_fees: number
+      /** Notary Pct */
+      notary_pct: number
+      /** Price */
+      price: number
+      /**
+       * Rate Indicative
+       * @description Taux par défaut du serveur, pas celui d'une banque
+       */
+      rate_indicative: boolean
+      /** Rate Pct */
+      rate_pct: number
+      /**
+       * Warnings
+       * @default []
+       */
+      warnings: string[]
+      /** Years */
+      years: number
+    }
     /** PushKeyOut */
     PushKeyOut: {
       /** Public Key */
@@ -2580,6 +2688,21 @@ export interface components {
       password: string
       /** Token */
       token: string
+    }
+    /**
+     * RentBudget
+     * @description The income a rent asks for (income ≥ `income_multiple` × rent).
+     */
+    RentBudget: {
+      /** Income Multiple */
+      income_multiple: number
+      /**
+       * Income Required
+       * @description Revenu net mensuel avant impôt
+       */
+      income_required: number
+      /** Rent */
+      rent: number
     }
     /** ResetCreated */
     ResetCreated: {
@@ -5506,6 +5629,60 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ListingDetail']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  get_budget_api_v1_listings__listing_id__budget_get: {
+    parameters: {
+      query?: {
+        down_payment?: number | null
+        years?: number
+        rate_pct?: number | null
+        new_build?: boolean
+      }
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ListingBudget']
         }
       }
       /** @description Not Found */

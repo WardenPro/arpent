@@ -7,6 +7,7 @@ import { useListing } from '../../api/listings'
 import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { describe, formatPpsqm, formatPrice, opportunity, place } from '../../lib/format'
+import { BudgetBlock } from './BudgetBlock'
 import { DpeBadge } from './DpeBadge'
 import { EnvironsBlocks } from './EnvironsBlocks'
 import { FavoriteButton } from './FavoriteButton'
@@ -109,6 +110,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
           )}
           <Facts listing={listing} />
           <PriceHistoryBlock detail={query.data} />
+          <BudgetBlock listing={listing} />
           {!car && <ProfileBlock listing={listing} />}
           <MarketBlock detail={query.data} />
           {/* Schools and flood zones say nothing about a used car. */}

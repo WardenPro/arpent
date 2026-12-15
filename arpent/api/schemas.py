@@ -207,6 +207,50 @@ class Environs(BaseModel):
     notes: list[str] = []
 
 
+class PurchaseBudget(BaseModel):
+    """Financing an ad on sale: the payment, and each assumption as a figure."""
+
+    price: int
+    down_payment: int
+    down_payment_assumed: bool = Field(description="Aucun apport donné : 10 % du prix")
+    loan_amount: int
+    monthly_payment: int = Field(description="Crédit et assurance, par mois")
+    monthly_credit: int
+    monthly_insurance: int
+    interest_total: int
+    insurance_total: int
+    credit_cost: int = Field(description="Intérêts et assurance sur la durée")
+    notary_fees: int
+    guarantee_fees: int
+    income_required: int = Field(description="Revenu net mensuel avant impôt")
+    years: int
+    rate_pct: float
+    rate_indicative: bool = Field(description="Taux par défaut du serveur, pas celui d'une banque")
+    insurance_pct: float
+    notary_pct: float
+    guarantee_pct: float
+    debt_ratio_pct: float
+    new_build: bool
+    warnings: list[str] = []
+
+
+class RentBudget(BaseModel):
+    """The income a rent asks for (income ≥ `income_multiple` × rent)."""
+
+    rent: int
+    income_multiple: int
+    income_required: int = Field(description="Revenu net mensuel avant impôt")
+
+
+class ListingBudget(BaseModel):
+    """What an ad costs to finance; `purchase` or `rent` is set, as `kind` says."""
+
+    listing_id: str
+    kind: Literal["purchase", "rent"]
+    purchase: Optional[PurchaseBudget] = None
+    rent: Optional[RentBudget] = None
+
+
 class ApiError(BaseModel):
     detail: str
 
