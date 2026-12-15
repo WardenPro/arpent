@@ -70,9 +70,9 @@ export function useEnvirons(id: string) {
  * What the ad costs to finance, computed by the server with the assistant's
  * own rules. A setting left `null` is not sent: the server then uses its
  * default and says which. While new settings load, the figures of the same ad
- * stay on screen; never those of another ad.
+ * stay on screen; never those of another ad. A rental has no settings.
  */
-export function useListingBudget(id: string, settings: BudgetSettings, newBuild: boolean) {
+export function useListingBudget(id: string, settings?: BudgetSettings, newBuild = false) {
   return useQuery({
     queryKey: ['listing', id, 'budget', settings, newBuild],
     queryFn: () =>
@@ -81,9 +81,9 @@ export function useListingBudget(id: string, settings: BudgetSettings, newBuild:
           params: {
             path: { listing_id: id },
             query: {
-              down_payment: settings.downPayment ?? undefined,
-              years: settings.years ?? undefined,
-              rate_pct: settings.ratePct ?? undefined,
+              down_payment: settings?.downPayment ?? undefined,
+              years: settings?.years ?? undefined,
+              rate_pct: settings?.ratePct ?? undefined,
               new_build: newBuild || undefined,
             },
           },

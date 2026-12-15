@@ -14,8 +14,9 @@ import {
 } from '../../lib/budget'
 import { useDebounced } from '../../lib/useDebounced'
 
-const eur = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
-const pct = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+// The server rounds: amounts to the euro, rates to two decimals.
+const eur = new Intl.NumberFormat('fr-FR')
+const pct = eur
 
 /** What the reader typed, as typed: an empty field leaves the server's default. */
 interface Draft {
@@ -26,8 +27,8 @@ interface Draft {
 
 const text = (v: number | null): string => (v == null ? '' : String(v))
 
-/** A field's figure; `null` when empty, `NaN` when it is not a figure. */
-const figure = (typed: string): number | null => (typed.trim() === '' ? null : Number(typed))
+/** A field's figure; `null` when empty. A number field holds nothing else than a figure. */
+const figure = (typed: string): number | null => (typed === '' ? null : Number(typed))
 
 /**
  * The settings a draft stands for. A field out of range keeps its last value
@@ -51,7 +52,7 @@ function settingsOf(draft: Draft, last: BudgetSettings): BudgetSettings {
  * assumptions. Nothing for a car, or an ad without a price.
  */
 export function BudgetBlock({ listing }: { listing: ListingFull }) {
-  if (!listing.price || listing.price <= 0) return null
+  if ((listing.price ?? 0) <= 0) return null
   if (listing.kind === 'for_sale') return <Purchase key={listing.id} id={listing.id} />
   if (listing.kind === 'for_rent') return <Rent id={listing.id} />
   return null
@@ -120,9 +121,7 @@ function Purchase({ id }: { id: string }) {
           label="Apport (€)"
           error={
             badDownPayment && (
-              <p id={`${errors}-apport`} className={ERROR}>
-                Apport : un montant positif, en euros.
-              </p>
+              <Refusal id={`${errors}-apport`}>Apport : un montant positif, en euros.</Refusal>
             )
           }
         >
@@ -160,9 +159,7 @@ function Purchase({ id }: { id: string }) {
           className="max-@3xl:col-span-2"
           error={
             badRate && (
-              <p id={`${errors}-taux`} className={ERROR}>
-                Taux : entre 0 et {MAX_RATE} % par an.
-              </p>
+              <Refusal id={`${errors}-taux`}>Taux : entre 0 et {MAX_RATE} % par an.</Refusal>
             )
           }
         >
@@ -199,7 +196,14 @@ function Purchase({ id }: { id: string }) {
 
 const INPUT = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
 
-const ERROR = 'mt-1 text-xs text-accent-fg'
+/** Why a field is refused, named by its `aria-describedby`. */
+function Refusal({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <p id={id} className="mt-1 text-xs text-accent-fg">
+      {children}
+    </p>
+  )
+}
 
 function Field({
   label,
@@ -266,7 +270,7 @@ function PurchaseDetails({ budget }: { budget: PurchaseBudget }) {
           ))}
         </ul>
       )}
-      <ul aria-label="Hypothèses du calcul" className={NOTES}>
+      <Notes>
         <li>
           Apport de {eur.format(budget.down_payment)} €
           {budget.down_payment_assumed && ' (par défaut, 10 % du prix)'}.
@@ -286,15 +290,25 @@ function PurchaseDetails({ budget }: { budget: PurchaseBudget }) {
           revenu net avant impôt, assurance comprise (règle HCSF).
         </li>
         <li>Estimation, pas une offre de prêt.</li>
-      </ul>
+      </Notes>
     </>
   )
 }
 
-const NOTES = 'flex list-disc flex-col gap-1 pl-4 text-xs text-muted'
+/** What the figures rest on: always on screen, under them. */
+function Notes({ children }: { children: ReactNode }) {
+  return (
+    <ul
+      aria-label="Hypothèses du calcul"
+      className="flex list-disc flex-col gap-1 pl-4 text-xs text-muted"
+    >
+      {children}
+    </ul>
+  )
+}
 
 function Rent({ id }: { id: string }) {
-  const query = useListingBudget(id, NO_SETTINGS, false)
+  const query = useListingBudget(id)
   const budget = query.data?.rent
   return (
     <Frame>
@@ -302,8 +316,6 @@ function Rent({ id }: { id: string }) {
     </Frame>
   )
 }
-
-const NO_SETTINGS: BudgetSettings = { downPayment: null, years: null, ratePct: null }
 
 function Income({ budget }: { budget: RentBudget }) {
   return (
@@ -317,7 +329,7 @@ function Income({ budget }: { budget: RentBudget }) {
           {budget.income_multiple} fois le loyer de {eur.format(budget.rent)} €
         </span>
       </p>
-      <ul aria-label="Hypothèses du calcul" className={NOTES}>
+      <Notes>
         <li>
           Règle usuelle des bailleurs et des assurances loyers impayés : des revenus nets, avant
           impôt, d’au moins {budget.income_multiple} fois le loyer charges comprises.
@@ -325,7 +337,7 @@ function Income({ budget }: { budget: RentBudget }) {
         <li>Si le loyer affiché ne comprend pas les charges, comptez-les en plus.</li>
         <li>Avec un garant (ou la garantie Visale), un bailleur peut accepter davantage.</li>
         <li>Estimation : chaque bailleur fixe ses propres critères.</li>
-      </ul>
+      </Notes>
     </>
   )
 }

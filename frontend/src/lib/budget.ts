@@ -29,17 +29,17 @@ export function validRate(v: unknown): v is number {
 
 /** The stored settings; anything missing, unreadable or out of range is `null`. */
 export function readBudget(storage: Pick<Storage, 'getItem'> = localStorage): BudgetSettings {
-  let kept: Record<string, unknown> = {}
+  let kept: Partial<Record<keyof BudgetSettings, unknown>> | null = null
   try {
-    const parsed: unknown = JSON.parse(storage.getItem(KEY) ?? '{}')
-    if (parsed && typeof parsed === 'object') kept = parsed as Record<string, unknown>
+    // Stryker disable next-line StringLiteral: no text at all is not JSON either, and ends in the same catch
+    kept = JSON.parse(storage.getItem(KEY) ?? 'null')
   } catch {
     // Storage blocked or not JSON: the defaults.
   }
   return {
-    downPayment: validDownPayment(kept.downPayment) ? kept.downPayment : null,
-    years: DURATIONS.find((d) => d === kept.years) ?? null,
-    ratePct: validRate(kept.ratePct) ? kept.ratePct : null,
+    downPayment: validDownPayment(kept?.downPayment) ? kept.downPayment : null,
+    years: DURATIONS.find((d) => d === kept?.years) ?? null,
+    ratePct: validRate(kept?.ratePct) ? kept.ratePct : null,
   }
 }
 

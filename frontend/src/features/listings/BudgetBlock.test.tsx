@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -117,6 +118,9 @@ describe('BudgetBlock', () => {
     const region = screen.getByRole('region', { name: 'Budget' })
     const stat = (label: string) => within(region).getByText(label).nextElementSibling
     expect(stat('Montant emprunté')).toHaveTextContent(/^246\s212 €$/)
+    // A figure without a note carries no empty line under it.
+    expect(stat('Montant emprunté')?.children).toHaveLength(0)
+    expect(stat('Frais de notaire')?.children).toHaveLength(1)
     expect(stat('Frais de notaire')).toHaveTextContent(/^≈ 18\s750 €ancien, 7,5 %$/)
     expect(stat('Coût du crédit')).toHaveTextContent(/^140\s118 €intérêts et assurance$/)
     expect(stat('Revenu net nécessaire')).toHaveTextContent(
@@ -156,6 +160,13 @@ describe('BudgetBlock', () => {
     expect(years).toHaveDisplayValue('25 ans')
     expect(screen.getByLabelText('Logement neuf (frais de notaire réduits)')).not.toBeChecked()
     expect(localStorage.getItem('arpent.budget')).toBeNull()
+    // The three fields look alike, and like the filters' own.
+    for (const field of [apport, years, rate]) {
+      expect(field).toHaveProperty(
+        'className',
+        'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm',
+      )
+    }
   })
 
   it('words a new build, the reader’s own figures and the warnings', async () => {
@@ -215,6 +226,33 @@ describe('BudgetBlock', () => {
     })
     // The figures stayed on screen meanwhile: no skeleton came back.
     expect(screen.queryByRole('status', { name: 'Chargement du budget' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the figures on screen while new settings load', async () => {
+    const spy = stubApi({
+      [BUDGET]: (url) => (url.search ? new Promise<never>(() => {}) : { body: purchase() }),
+    })
+    block()
+    await ready()
+    await userEvent.type(screen.getByLabelText('Apport (€)'), '40000')
+    await waitFor(() => expect(asked(spy)).toHaveLength(2))
+    expect(screen.getByRole('status')).toHaveTextContent(/1\s288 €\/mois/)
+    expect(screen.getByRole('status')).not.toHaveAttribute('aria-busy')
+    expect(screen.getByRole('list', { name: 'Hypothèses du calcul' })).toBeInTheDocument()
+  })
+
+  it('keeps the budget under its ad in the cache, as the rest of what is known of it', async () => {
+    stubApi({ [BUDGET]: () => ({ body: rent() }) })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <BudgetBlock listing={sale({ kind: 'for_rent', price: 850 })} />
+      </QueryClientProvider>,
+    )
+    await ready('Revenu net nécessaire')
+    expect(client.getQueriesData({ queryKey: ['listing', 'a1', 'budget'] })).toEqual([
+      [['listing', 'a1', 'budget', undefined, false], rent()],
+    ])
   })
 
   it('sends the duration, the rate and the new build with the request', async () => {

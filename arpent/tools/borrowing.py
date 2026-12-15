@@ -228,6 +228,7 @@ def rent_capacity(who: Borrower) -> dict[str, Any]:
     """Maximal rent, charges included, under the usual « revenus ≥ 3 × loyer »
     rule landlords and rent-guarantee insurers apply."""
     income = who.retained_income - who.charges_monthly
+    # equivalent mutant: the rent is rounded down to 10 €, so a floor of 0 or of 1 € both give 0
     rent = math.floor(max(0.0, income / RENT_INCOME_MULTIPLE) / 10) * 10
     return {
         "rent_max": rent,
@@ -242,17 +243,24 @@ def rent_capacity(who: Borrower) -> dict[str, Any]:
     }
 
 
-def _amount(name: str, value: float, *, zero: bool) -> float:
-    if not math.isfinite(value) or value < 0 or (value == 0 and not zero):
+def _amount(name: str, value: float) -> None:
+    """Zero or more: a down payment."""
+    if not math.isfinite(value) or value < 0:
         raise ValueError(f"{name} doit être un montant positif")
-    return value
+
+
+def _price(name: str, value: float) -> None:
+    """More than zero: a price or a rent, where nothing is not an amount."""
+    _amount(name, value)
+    if value == 0:
+        raise ValueError(f"{name} doit être un montant positif")
 
 
 def financing(price: float, down_payment: float, terms: LoanTerms) -> dict[str, Any]:
     """`capacity` the other way round: the loan and the monthly payment a
     price asks for, with the same fees, insurance and debt ratio."""
-    _amount("price", price, zero=False)
-    _amount("down_payment", down_payment, zero=True)
+    _price("price", price)
+    _amount("down_payment", down_payment)
     months = terms.years * 12
     notary = price * terms.notary_pct
     # Same balance as `capacity`: price + notary + guarantee = loan + apport,
@@ -284,19 +292,19 @@ def purchase_budget(price: float, down_payment: Optional[float],
                     terms: LoanTerms) -> dict[str, Any]:
     """What an ad on sale costs to finance, and every assumption as a figure
     the page words itself. No down payment given: a tenth of the price."""
-    assumed = down_payment is None
-    apport = _amount("price", price, zero=False) * DOWN_PAYMENT_SHARE if assumed else down_payment
+    apport = price * DOWN_PAYMENT_SHARE if down_payment is None else down_payment
     out = financing(price, apport, terms)
     out.update(
         years=terms.years,
         rate_pct=round(terms.rate, 2),
         rate_indicative=terms.rate_pct is None,
         insurance_pct=terms.insurance_pct,
+        # equivalent mutant: the notary share is 7.5 % or 2.5 %, the same at two or three decimals
         notary_pct=round(terms.notary_pct * 100, 2),
         guarantee_pct=terms.guarantee_pct,
         debt_ratio_pct=round(terms.debt_ratio * 100, 2),
         new_build=terms.new_build,
-        down_payment_assumed=assumed,
+        down_payment_assumed=down_payment is None,
     )
     warn = []
     if terms.years > HCSF_MAX_YEARS:
@@ -311,7 +319,7 @@ def purchase_budget(price: float, down_payment: Optional[float],
 
 def rent_budget(rent: float) -> dict[str, Any]:
     """`rent_capacity` the other way round: the income a rent asks for."""
-    _amount("rent", rent, zero=False)
+    _price("rent", rent)
     return {
         "rent": round(rent),
         "income_multiple": RENT_INCOME_MULTIPLE,

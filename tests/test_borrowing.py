@@ -317,8 +317,15 @@ def test_financing_names_the_amount_it_refuses():
         financing(0, 0, LoanTerms())
     with pytest.raises(ValueError, match="^down_payment doit"):
         financing(1, -1, LoanTerms())
+    with pytest.raises(ValueError, match="^price doit"):
+        financing(-1, 0, LoanTerms())
     with pytest.raises(ValueError, match="^rent doit"):
         rent_budget(0)
+    with pytest.raises(ValueError, match="^rent doit"):
+        rent_budget(float("nan"))
+    with pytest.raises(ValueError, match="^price doit"):
+        purchase_budget(float("nan"), None, LoanTerms())
+    assert financing(1, 0, LoanTerms())["price"] == 1
     with pytest.raises(ValueError, match="^price doit"):
         purchase_budget(0, None, LoanTerms())
 
@@ -355,7 +362,7 @@ def test_purchase_budget_assumes_a_tenth_of_the_price_and_says_so():
 
 def test_purchase_budget_keeps_the_readers_settings():
     out = purchase_budget(389_000, 0, LoanTerms(years=27, rate_pct=2.955, new_build=True,
-                                                debt_ratio=0.3333))
+                                                debt_ratio=0.33333))
     assert out["down_payment"] == 0 and out["down_payment_assumed"] is False
     assert out["rate_pct"] == 2.96 and out["rate_indicative"] is False
     assert out["notary_pct"] == 2.5 and out["new_build"] is True

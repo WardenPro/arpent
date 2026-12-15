@@ -251,6 +251,9 @@ def test_budget_build_ignores_what_is_not_a_price():
     sale = listing_budget.build({"id": "x", "kind": "for_sale", "price": 90_000}, 5_000, terms)
     assert sale == {"listing_id": "x", "kind": "purchase",
                     "purchase": borrowing.purchase_budget(90_000, 5_000, terms)}
+    # One euro is a price: only nothing, or less, is not.
+    assert listing_budget.build({"id": "y", "kind": "for_rent", "price": 1}, None, terms) == {
+        "listing_id": "y", "kind": "rent", "rent": borrowing.rent_budget(1)}
     rent = listing_budget.build({"id": "y", "kind": "for_rent", "price": 700.0}, None, terms)
     assert rent == {"listing_id": "y", "kind": "rent", "rent": borrowing.rent_budget(700)}
 

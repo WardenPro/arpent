@@ -16,6 +16,7 @@ from . import borrowing
 
 def locate(listing_id: str) -> Optional[dict]:
     """The listing's kind and price, or None when it is not cached."""
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     rows = query("SELECT id, kind, price FROM lbc.listings WHERE id = ?", (listing_id,))
     return rows[0] if rows else None
 
