@@ -428,6 +428,161 @@ def zone_prices(
     }
 
 
+# ------------------------------------------------------------------ trend
+#
+# The price around an address year by year: the listing page's « Tendance du
+# quartier ». Same rules as the verdict on who is comparable (basis, DVF type,
+# multi-lot exclusion, surface band), read over a disc instead of the k nearest
+# sales: sixty sales spread over ten years are six a year, too few for a median.
+
+# The discs tried, smallest first: the neighbourhood, then wider where sales are
+# rare. Never past the reach of the verdict (`DEFAULT_MAX_RADIUS_M`): beyond it
+# the curve would describe a market the listing is not judged against.
+TREND_RADII_M = (1_000.0, 2_000.0, DEFAULT_MAX_RADIUS_M)
+
+# Two years make a difference, not a trend: a curve needs three points.
+TREND_MIN_YEARS = 3
+
+BUILDING_PLOTS, BARE_LAND = "terrain à bâtir", "terrain nu, tous usages"
+
+
+def yearly_prices(
+    lat: float,
+    lng: float,
+    *,
+    property_type: Optional[str] = None,
+    bounds: Optional[tuple[float, float]] = None,
+    radii: Sequence[float] = TREND_RADII_M,
+) -> list[dict]:
+    """The DVF sales around a point, counted and summed up per year and per disc.
+
+    One row per (radius, year) holding at least one sale: `n` and `median` over
+    the basis's population, `n_f` and `median_f` over its flagged subset (the
+    building plots of a land basis, empty otherwise). `bounds` keeps the sales
+    whose dimension (habitable m² for a dwelling, terrain m² for a plot) falls
+    inside it; a parking has none, and must not be given any.
+    """
+    from .opendata import _open_duckdb
+
+    basis = basis_for(property_type)
+    b = _BASIS_SQL[basis]
+    reach = max(radii)
+    dlat, dlng = _bbox_degrees(lat, reach)
+    # equivalent mutant: no made-up key is in DVF_TYPE_LOCAL, "" no more than another
+    type_local = DVF_TYPE_LOCAL.get(property_type or "")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    type_filter = "AND d.type_local = ?" if type_local and basis == BUILT else ""
+    band_filter = f"AND {b['dim']} BETWEEN ? AND ?" if bounds else ""
+    discs = ", ".join(f"({float(r)})" for r in radii)
+    sql = f"""
+        WITH near AS (
+            SELECT {b['value']} AS value, {b['flag']} AS flagged, d.year,
+                   {_distance_sql('?', '?')} AS dist_m,
+                   count(*) OVER (PARTITION BY {_MUTATION_KEY}) AS lots
+            FROM dvf d
+            WHERE d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?
+              {b['where']}
+              {type_filter}
+              {band_filter}
+        ), clean AS (SELECT * FROM near WHERE lots = 1)
+        SELECT r.radius, c.year, count(*) AS n, median(c.value) AS median,
+               count(*) FILTER (WHERE c.flagged) AS n_f,
+               median(c.value) FILTER (WHERE c.flagged) AS median_f
+        FROM clean c JOIN (VALUES {discs}) AS r(radius) ON c.dist_m <= r.radius
+        WHERE c.year IS NOT NULL
+        GROUP BY r.radius, c.year
+        ORDER BY r.radius, c.year
+    """
+    # The distance's three `?` sit in the SELECT list, before the WHERE's.
+    params: list = [lat, lng, lat, lat - dlat, lat + dlat, lng - dlng, lng + dlng]
+    if type_filter:
+        params.append(type_local)
+    if bounds:
+        params += bounds
+    con = _open_duckdb()
+    try:
+        rows = con.execute(sql, params).fetchall()
+    finally:
+        con.close()
+    return [
+        {"radius": radius, "year": year, "n": n, "median": median, "n_f": n_f, "median_f": median_f}
+        for radius, year, n, median, n_f, median_f in rows
+    ]
+
+
+def _year_series(by_year: dict[int, tuple[int, Optional[float]]], floor: int) -> list[dict]:
+    """Every year from the first sale to the last, in order. A year under `floor`
+    sales keeps its count and loses its median: the median of three sales is
+    three sellers' prices, not a market's."""
+    if not by_year:
+        return []
+    out = []
+    for year in range(min(by_year), max(by_year) + 1):
+        n, median = by_year.get(year, (0, None))
+        out.append({
+            "year": year, "n": n,
+            "median": round(median, 2) if median is not None and n >= floor else None,
+        })
+    return out
+
+
+def price_trend(
+    lat: float,
+    lng: float,
+    *,
+    property_type: Optional[str] = None,
+    surface: Optional[float] = None,
+    surface_band: float = DEFAULT_SURFACE_BAND,
+) -> Optional[dict]:
+    """How the price around a point moved, year by year, or None without enough
+    sales to say.
+
+    The smallest disc of `TREND_RADII_M` whose years hold a median at least
+    `TREND_MIN_YEARS` times answers; a year counts once it holds the sales the
+    verdict itself asks of a cohort (`MIN_SALES_BY_BASIS`). For land the
+    building plots are tried at every radius before bare land of any use, for
+    the reason `_choose_cohort` gives: the two differ by ~100x in €/m², a wider
+    disc by far less. `change_pct` runs from the first year with a median to
+    the last.
+    """
+    basis = basis_for(property_type)
+    floor = MIN_SALES_BY_BASIS[basis]
+    # Bounded like the verdict's cohort: ±`surface_band` of the listing's own
+    # dimension. A parking is priced whole, so it has nothing to bound.
+    bounds = (
+        surface_bounds(surface, surface_band)
+        if (surface or 0) > 0 and basis != UNIT else None
+    )
+    rows = yearly_prices(lat, lng, property_type=property_type, bounds=bounds)
+    cohorts: list[tuple[str, Optional[str]]] = (
+        [("_f", BUILDING_PLOTS), ("", BARE_LAND)] if basis == LAND else [("", None)]
+    )
+    for suffix, scope in cohorts:
+        for radius in TREND_RADII_M:
+            years = _year_series(
+                {int(r["year"]): (int(r[f"n{suffix}"]), r[f"median{suffix}"])
+                 for r in rows if r["radius"] == radius and r[f"n{suffix}"]},
+                floor,
+            )
+            known = [y for y in years if y["median"] is not None]
+            if len(known) < TREND_MIN_YEARS:
+                continue
+            first, last = known[0], known[-1]
+            return {
+                "basis": basis,
+                "unit": UNIT_LABEL[basis],
+                "scope": scope,
+                "radius_m": round(radius),
+                "min_sales": floor,
+                "surface_band": [round(v, 1) for v in bounds] if bounds else None,
+                "years": years,
+                "from_year": first["year"],
+                "to_year": last["year"],
+                "change_pct": round((last["median"] / first["median"] - 1) * 100, 1),
+            }
+    return None
+
+
 def population_sql(basis: str) -> dict[str, str]:
     """The value, dimension and population filter of a basis, for callers that
     need to list the same sales this module scores against.

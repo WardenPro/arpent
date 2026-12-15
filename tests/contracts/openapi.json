@@ -2304,6 +2304,16 @@
             },
             "title": "Sales",
             "type": "array"
+          },
+          "trend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceTrend"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3664,6 +3674,117 @@
           "price"
         ],
         "title": "PriceLevel",
+        "type": "object"
+      },
+      "PriceTrend": {
+        "description": "« Tendance du quartier » : la médiane annuelle des ventes DVF comparables.",
+        "properties": {
+          "basis": {
+            "enum": [
+              "built",
+              "land",
+              "unit"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "change_pct": {
+            "description": "Évolution de la médiane de `from_year` à `to_year`",
+            "title": "Change Pct",
+            "type": "number"
+          },
+          "from_year": {
+            "title": "From Year",
+            "type": "integer"
+          },
+          "listing_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La valeur de l'annonce sur la même base",
+            "title": "Listing Value"
+          },
+          "min_sales": {
+            "description": "Ventes qu'une année doit compter pour avoir une médiane",
+            "title": "Min Sales",
+            "type": "integer"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Type"
+          },
+          "radius_m": {
+            "description": "Rayon du disque de ventes autour de l'annonce",
+            "title": "Radius M",
+            "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pour un terrain : à bâtir, ou tous usages",
+            "title": "Scope"
+          },
+          "surface_band": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bornes de surface des ventes retenues, en m²",
+            "title": "Surface Band"
+          },
+          "to_year": {
+            "title": "To Year",
+            "type": "integer"
+          },
+          "unit": {
+            "description": "€/m², €/m² de terrain, ou € pour un parking",
+            "title": "Unit",
+            "type": "string"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/TrendYear"
+            },
+            "title": "Years",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "unit",
+          "radius_m",
+          "min_sales",
+          "years",
+          "from_year",
+          "to_year",
+          "change_pct"
+        ],
+        "title": "PriceTrend",
         "type": "object"
       },
       "ProviderStatus": {
@@ -5089,6 +5210,37 @@
           "duration_ms"
         ],
         "title": "ToolUse",
+        "type": "object"
+      },
+      "TrendYear": {
+        "properties": {
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Médiane de l'année, absente sous `min_sales` ventes",
+            "title": "Median"
+          },
+          "n": {
+            "description": "Ventes de l'année dans le périmètre",
+            "title": "N",
+            "type": "integer"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "n"
+        ],
+        "title": "TrendYear",
         "type": "object"
       },
       "UserOut": {
