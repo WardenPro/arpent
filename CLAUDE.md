@@ -105,6 +105,27 @@ machine puis lance `python scripts/verify.py <son id>` ; `STEPS` dans
 sur `ci.yml`. Renommer un job impose de mettre à jour la protection de branche et
 `STEPS` dans la même PR.
 
+## Un problème vu est un problème traité
+
+Aucun problème connu n'est laissé de côté. Dès qu'un problème est détecté,
+même hors du sujet de la tâche (un bug, un test instable, un rendu fautif, une
+doc fausse, un contrôle qui ne peut pas tourner), un sous-agent est envoyé le
+résoudre sans attendre, pendant que la tâche continue.
+
+- **Tout de suite** : le sous-agent part à la détection, pas en fin de tâche.
+  « Vu en passant, pas touché » n'est pas une issue.
+- **Un problème, un sous-agent**, avec un brief qui tient seul : ce qui a été
+  vu, où, comment le reproduire, ce que « résolu » veut dire. Il suit les
+  mêmes consignes que la session (ce fichier, tests, mutation).
+- **Dans la PR en cours** quand le correctif touche les mêmes écrans ou les
+  mêmes fichiers ; sinon sur sa propre branche `claude/<sujet>`, avec sa PR,
+  selon le flux de travail ci-dessus.
+- **Seul un blocage réel arrête** : une décision qui revient au propriétaire
+  (périmètre, coût, secret, accès refusé). Le dire aussitôt, avec ce qu'il
+  faut pour débloquer ; le problème reste ouvert et nommé, jamais oublié.
+- **Le message de fin de tâche liste** chaque problème rencontré et son état :
+  résolu (où), en cours (par quel sous-agent), ou bloqué (par quoi).
+
 ## Fin de tâche : une URL pour voir le changement
 
 Quand une tâche change ce que le site montre ou ce qu'il fait (un écran, un
