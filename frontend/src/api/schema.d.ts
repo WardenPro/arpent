@@ -1993,6 +1993,7 @@ export interface components {
       sales: {
         [key: string]: unknown
       }[]
+      trend?: components['schemas']['PriceTrend'] | null
     } & {
       [key: string]: unknown
     }
@@ -2435,6 +2436,60 @@ export interface components {
       observed_at: number
       /** Price */
       price: number
+    }
+    /**
+     * PriceTrend
+     * @description « Tendance du quartier » : la médiane annuelle des ventes DVF comparables.
+     */
+    PriceTrend: {
+      /**
+       * Basis
+       * @enum {string}
+       */
+      basis: 'built' | 'land' | 'unit'
+      /**
+       * Change Pct
+       * @description Évolution de la médiane de `from_year` à `to_year`
+       */
+      change_pct: number
+      /** From Year */
+      from_year: number
+      /**
+       * Listing Value
+       * @description La valeur de l'annonce sur la même base
+       */
+      listing_value?: number | null
+      /**
+       * Min Sales
+       * @description Ventes qu'une année doit compter pour avoir une médiane
+       */
+      min_sales: number
+      /** Property Type */
+      property_type?: string | null
+      /**
+       * Radius M
+       * @description Rayon du disque de ventes autour de l'annonce
+       */
+      radius_m: number
+      /**
+       * Scope
+       * @description Pour un terrain : à bâtir, ou tous usages
+       */
+      scope?: string | null
+      /**
+       * Surface Band
+       * @description Bornes de surface des ventes retenues, en m²
+       */
+      surface_band?: number[] | null
+      /** To Year */
+      to_year: number
+      /**
+       * Unit
+       * @description €/m², €/m² de terrain, ou € pour un parking
+       */
+      unit: string
+      /** Years */
+      years: components['schemas']['TrendYear'][]
     }
     /** ProviderStatus */
     ProviderStatus: {
@@ -2930,6 +2985,21 @@ export interface components {
       name: string
       /** Ok */
       ok: boolean
+    }
+    /** TrendYear */
+    TrendYear: {
+      /**
+       * Median
+       * @description Médiane de l'année, absente sous `min_sales` ventes
+       */
+      median?: number | null
+      /**
+       * N
+       * @description Ventes de l'année dans le périmètre
+       */
+      n: number
+      /** Year */
+      year: number
     }
     /** UserOut */
     UserOut: {

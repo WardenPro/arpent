@@ -47,6 +47,7 @@ TOWNS = [
 ]
 
 NANCY = "54395"
+LA_CIOTAT = "13028"
 
 DVF_DDL = """
 CREATE TABLE dvf (
@@ -90,8 +91,12 @@ def _sales(rng: random.Random) -> list[tuple]:
                 p = ppsqm * (1 + (i - 5) * 0.01) * rng.uniform(0.95, 1.05)
                 surface = 35.0 + (i * 10 + j) % 60
                 # Nancy's sales spread over four years, so its price curve has
-                # points; the other towns keep their single year.
-                year = 2021 + i % 4 if insee == NANCY else 2024
+                # points. La Ciotat's over five, two rows a year going north:
+                # the rows already rise 1 % each, so the ads there (demo011)
+                # show a « Tendance du quartier » that climbs. The other towns
+                # keep their single year.
+                year = (2021 + i % 4 if insee == NANCY
+                        else 2020 + i // 2 if insee == LA_CIOTAT else 2024)
                 rows.append((
                     f"{year}-06-01", year, "Vente", round(p * surface), insee, commune,
                     "RUE DEMO", str(len(rows) + 1), "Appartement", surface, None,

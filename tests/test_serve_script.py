@@ -76,6 +76,28 @@ def test_a_running_demo_is_not_taken_for_one_on_another_port(tmp_path: Path) -> 
         demo.wait()
 
 
+def test_a_demo_with_a_large_environment_is_seen_running(tmp_path: Path) -> None:
+    """The mark is looked up among everything the service inherited. Read
+    through a pipe, a large environment was still being written when the mark
+    was found: the writer died of SIGPIPE and the service read as stopped."""
+    tree = tmp_path.resolve()
+    run = tree / ".cache" / "run"
+    run.mkdir(parents=True)
+    # The mark first, then far more than a pipe holds (64 KiB).
+    filler = {f"ARPENT_TEST_FILLER_{k}": "x" * 100_000 for k in range(8)}
+    demo = subprocess.Popen(  # noqa: S603, S607
+        ["sleep", "60"], cwd=tree, env={"ARPENT_SERVE": f"demo@{tree}", **filler, **os.environ})
+    try:
+        (run / "demo.pid").write_text(f"{demo.pid}\n")
+        (run / "demo.port").write_text("8021\n")
+        for _ in range(5):
+            status = _serve(tree, "status", port=_free_port())
+            assert f"demo : en marche (pid {demo.pid}, port 8021)" in status.stdout
+    finally:
+        demo.kill()
+        demo.wait()
+
+
 def test_stop_leaves_alone_a_process_that_got_the_old_pid(tmp_path: Path) -> None:
     """A pid file outlives a restart of the workspace, and its number then
     belongs to whatever started since: here, in the same tree, the demo of
