@@ -113,7 +113,22 @@ def test_the_visual_snapshots_workflow_renders_like_the_e2e_job():
     # is the job's, to push the files.
     assert workflow[True] == {"workflow_dispatch": None}
     assert workflow["permissions"] == {"contents": "read"}
-    assert job["permissions"] == {"contents": "write"}
+    assert job["permissions"] == {"contents": "write", "actions": "write"}
+    # A push made with GITHUB_TOKEN starts no workflow: the job starts ci.yml
+    # on the branch itself, only when it pushed, and ci.yml can be started so.
+    (start,) = [step for step in job["steps"] if "dispatches" in step.get("run", "")]
+    assert job["steps"][-1] is start
+    assert 'gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f "ref=$GITHUB_REF_NAME"' in start["run"]
+    assert start["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert start["if"] == "steps.commit.outputs.pushed == 'true'"
+    (commit,) = [step for step in job["steps"] if step.get("id") == "commit"]
+    assert commit["run"].rstrip().endswith('echo "pushed=true" >> "$GITHUB_OUTPUT"')
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    assert "workflow_dispatch" in ci[True]
+    # Outside a pull request, no job may read the pull request's payload.
+    for job_id, ci_job in ci["jobs"].items():
+        if "github.event.pull_request" in yaml.safe_dump(ci_job):
+            assert ci_job.get("if") == "github.event_name == 'pull_request'", job_id
     # `main` is refused before anything is checked out.
     assert "Refuse main" == job["steps"][0]["name"]
     assert '[ "$GITHUB_REF_NAME" = main ]' in job["steps"][0]["run"]

@@ -102,13 +102,18 @@ cette même branche. Rien à télécharger : aucun artefact n'entre en jeu. Sans
 - `gh api` lit le workflow sur la branche par défaut : il doit donc être sur
   `main` pour être lancé, et c'est la version de la branche visée qui tourne.
 - Récupérer le commit avant de continuer : `git pull` sur la branche.
-- **Ce push ne relance pas la CI** : un push fait avec le `GITHUB_TOKEN` ne
-  déclenche aucun workflow. Le commit suivant poussé sur la branche la lance.
-  S'il n'y en a pas, fermer puis rouvrir la PR
-  (`gh api -X PATCH repos/WardenPro/arpent/pulls/<n> -f state=closed`, puis
-  `-f state=open`) : la réouverture lance la CI sur le sommet de la branche.
-  Relancer les jobs en échec ne suffit pas, ils rejouent l'ancien commit.
-  Jamais de commit vide pour cela.
+- **La CI est relancée par le workflow lui-même.** Un push fait avec le
+  `GITHUB_TOKEN` ne déclenche aucun workflow ; après son push, le workflow
+  lance donc `ci.yml` sur la branche (`workflow_dispatch`, le seul événement
+  que ce jeton peut déclencher). Les contrôles de ce run s'attachent au
+  nouveau sommet de la branche, donc aux contrôles requis de la PR. Le job de
+  mutation du diff, réservé aux `pull_request`, n'en fait pas partie : il
+  tournera au prochain commit poussé sur la PR. Sans capture modifiée, rien
+  n'est poussé et la CI n'est pas relancée.
+- Le `ci.yml` lu est celui de la branche : une branche partie de `main` avant
+  l'ajout de son déclencheur `workflow_dispatch` doit d'abord reprendre `main`,
+  sinon les captures sont poussées mais le lancement de la CI échoue, et le
+  run le dit.
 - Relire les nouvelles images dans le diff de la PR avant de fusionner : le
   workflow enregistre ce que le site rend, voulu ou non.
 

@@ -3,10 +3,16 @@ name: CI
 # The per-PR half of the test battery (docs/TESTING.md). Nightly-only checks —
 # mutation, long fuzzing, load/soak, ZAP, Lighthouse — live in nightly.yml.
 
+# `workflow_dispatch`: visual-snapshots.yml starts this workflow on the branch
+# it has just pushed new baselines to, since a push made with GITHUB_TOKEN
+# starts none. The check runs land on the branch's head commit, so they count
+# as the pull request's required checks. `mutation-diff` needs a pull request
+# and is skipped in such a run.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
