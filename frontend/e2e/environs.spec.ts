@@ -49,3 +49,26 @@ test('a listing shows its risks, transport, schools and services', async ({ page
   const axe = await new AxeBuilder({ page }).analyze()
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
 })
+
+test('a listing sums itself up in a profile of eight notes', async ({ page }) => {
+  await page.goto('/annonces/demo011')
+  const profile = page.getByRole('region', { name: 'Profil du bien' })
+  await expect(profile).toBeVisible()
+  // The drawing names every note; the list under it gives the fact behind each.
+  await expect(profile.getByRole('img')).toHaveAttribute(
+    'aria-label',
+    /^Profil du bien, 8 axes notés sur 8 : Prix 100 sur 100, .*Risques 67 sur 100, Transports 52 sur 100, Écoles 50 sur 100, Commerces 61 sur 100, Santé 67 sur 100$/,
+  )
+  const notes = profile
+    .getByRole('list', { name: 'Les huit notes du profil' })
+    .getByRole('listitem')
+  await expect(notes).toHaveCount(8)
+  await expect(notes.filter({ hasText: 'Fiabilité' })).toContainText('confiance haute')
+  await expect(notes.filter({ hasText: 'Risques' })).toContainText(
+    '2 à regarder sur 6 familles : retrait-gonflement des argiles, arrêtés de catastrophe naturelle',
+  )
+  await expect(notes.filter({ hasText: 'Transports' })).toContainText(/gare à 1,5\skm/)
+  await expect(profile).toContainText('pas de note globale')
+  await profile.getByText('Comment ces notes sont calculées').click()
+  await expect(profile).toContainText('L’étiquette DPE de l’annonce, à pas égaux')
+})

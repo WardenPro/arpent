@@ -11,6 +11,7 @@ import {
   formatPpsqm,
   formatPrice,
   headline,
+  confidenceLabel,
   opportunity,
   pinLabel,
   place,
@@ -103,6 +104,14 @@ group('format — bornes', () => {
     expect(formatPpsqm(undefined)).toBeNull()
     expect(nbsp(formatPpsqm(12.49) ?? '')).toBe('12 €/m²')
     expect(nbsp(formatPpsqm(10500) ?? '')).toBe('10 500 €/m²')
+  })
+
+  it('confidenceLabel: the scoring’s labels in French, anything else as it came', () => {
+    expect(confidenceLabel('high')).toBe('haute')
+    expect(confidenceLabel('medium')).toBe('moyenne')
+    expect(confidenceLabel('low')).toBe('faible')
+    expect(confidenceLabel('haute')).toBe('haute')
+    expect(confidenceLabel('constructor')).toBe('constructor')
   })
 
   it('opportunity: nothing under 5 %, rounded from 5 % up', () => {

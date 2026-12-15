@@ -30,7 +30,7 @@ const flat = {
     images: ['https://img.leboncoin.fr/1.jpg', 'https://img.leboncoin.fr/2.jpg'],
     market: {
       decote_pct: 12.4,
-      confidence: 'haute',
+      confidence: 'high',
       market: { median_ppsqm: 4500, p25_ppsqm: 4000, p75_ppsqm: 5100, n_sales: 37 },
     },
     bedrooms: 2,
@@ -93,6 +93,15 @@ describe('ListingPage', () => {
       'className',
       '-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg',
     )
+    // The profile sits between what the ad states and the market's evidence.
+    const profile = await screen.findByRole('region', { name: 'Profil du bien' })
+    const facts = screen.getByRole('heading', { name: 'Caractéristiques' })
+    const marketHeading = screen.getByRole('heading', { name: 'Marché' })
+    expect(facts.compareDocumentPosition(profile)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(profile.compareDocumentPosition(marketHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(
+      within(profile).getByRole('img', { name: /^Profil du bien, 8 axes notés sur 8/ }),
+    ).toBeVisible()
     // Beside the photos: the price, the link to the ad, the map, the verdict.
     const aside = within(screen.getByRole('complementary', { name: 'Prix et localisation' }))
     expect(aside.getByText('250 000 €')).toBeInTheDocument()
@@ -140,7 +149,7 @@ describe('ListingPage', () => {
     expect(screen.queryByTestId('large-map')).not.toBeInTheDocument()
     expect(screen.getByText('Opportunité, 12 % sous le marché')).toBeInTheDocument()
     expect(screen.getByText('12 % sous')).toBeInTheDocument()
-    expect(screen.getByText(/37 références/)).toBeInTheDocument()
+    expect(aside.getByText(/37 références/)).toBeInTheDocument()
     expect(screen.getByText('Voisinage (~0,7 km²)')).toBeInTheDocument()
     expect(screen.getByText('H3 99')).toBeInTheDocument()
     // The sales, each against the ad: its own line first, then the gap of each.
@@ -273,6 +282,8 @@ describe('ListingPage', () => {
     // Schools and flood zones say nothing about a car: not even asked.
     expect(screen.queryByRole('region', { name: 'Risques (Géorisques)' })).not.toBeInTheDocument()
     expect(sent(spy).some((r) => r.includes('/environs'))).toBe(false)
+    // Nor does a profile whose axes are mostly the surroundings.
+    expect(screen.queryByRole('region', { name: 'Profil du bien' })).not.toBeInTheDocument()
     // Nor does a map of stations and schools.
     expect(screen.queryByRole('region', { name: 'Localisation' })).not.toBeInTheDocument()
     expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
@@ -497,6 +508,7 @@ describe('ListingPage', () => {
       'Description',
       'Caractéristiques',
       'Budget',
+      'Profil du bien',
       'Marché',
     ])
   })
