@@ -17,6 +17,9 @@ const on = (seconds: number): string => date.format(seconds * 1000)
 const days = (from: number, to: number): number => Math.round((to - from) / DAY)
 const span = (n: number): string => formatCount(n, 'jour', 'jours')
 
+/** A drop from a level to the next: two in a row never have the same price (see the block). */
+const fell = (from: Level, to: Level): boolean => Math.sign(from.price - to.price) === 1
+
 /** « −3,9 % », « +2 % », « 0 % »: a price against an earlier one. */
 function change(from: number, to: number): string {
   const moved = (to / from - 1) * 100
@@ -30,6 +33,7 @@ function change(from: number, to: number): string {
  * of one point shows nothing); an ad never priced has no block.
  */
 export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
+  // Stryker disable next-line ArrayDeclaration: a stand-in entry has no price, and the filter below drops it
   const seen = detail.price_history ?? []
   // A level at the price of the one before it is the same price, seen again.
   const levels = seen.filter((l, i) => l.price !== seen[i - 1]?.price)
@@ -65,14 +69,13 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
           <ol className="flex flex-col gap-1 text-sm">
             {levels.map((level, i) => {
               const before = levels[i - 1]
+              const drop = before && fell(before, level)
               return (
                 <li key={i} className="flex flex-wrap gap-x-4 tabular-nums">
                   <span className="w-28 text-muted">{on(level.observed_at)}</span>
                   <span className="font-medium">{price(level)}</span>
                   {before && (
-                    <span
-                      className={level.price < before.price ? 'text-success-fg' : 'text-accent-fg'}
-                    >
+                    <span className={drop ? 'text-success-fg' : 'text-accent-fg'}>
                       {change(before.price, level.price)}
                     </span>
                   )}
@@ -88,7 +91,7 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
 
 /** « 2 baisses », « 1 baisse et 1 hausse »: how the price moved, level to level. */
 function moves(levels: Level[]): string {
-  const drops = levels.filter((l, i) => i > 0 && l.price < levels[i - 1]!.price).length
+  const drops = levels.filter((l, i) => i > 0 && fell(levels[i - 1]!, l)).length
   const raises = levels.length - 1 - drops
   return [
     drops > 0 && formatCount(drops, 'baisse', 'baisses'),

@@ -409,8 +409,11 @@ def price_levels(listing_id: str) -> list[dict]:
     first and the last time we saw it stand (unix seconds). One level is an
     ad whose price never moved under our watch; none, an ad never priced."""
     return query(
+        # equivalent mutant: SQL keywords and column names are case-insensitive; a column reference
+        # keeps its stored name
         "SELECT observed_at, price, last_observed_at FROM lbc.price_history "
         # rowid: two levels can share a second (see the `price_cuts` view).
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "WHERE listing_id = ? ORDER BY observed_at, rowid",
         (listing_id,),
     )
