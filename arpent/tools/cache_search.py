@@ -401,7 +401,19 @@ def detail(listing_id: str) -> Optional[dict]:
     # On the market since the site's publication date (our first sighting when
     # unknown), to its removal or to now.
     full["days_online"] = store.days_online({**row, **extra})
-    return {"listing": full, **d}
+    return {"listing": full, "price_history": price_levels(listing_id), **d}
+
+
+def price_levels(listing_id: str) -> list[dict]:
+    """The asking prices the ad went through, oldest first: each with the
+    first and the last time we saw it stand (unix seconds). One level is an
+    ad whose price never moved under our watch; none, an ad never priced."""
+    return query(
+        "SELECT observed_at, price, last_observed_at FROM lbc.price_history "
+        # rowid: two levels can share a second (see the `price_cuts` view).
+        "WHERE listing_id = ? ORDER BY observed_at, rowid",
+        (listing_id,),
+    )
 
 
 MAX_CARDS = 20
