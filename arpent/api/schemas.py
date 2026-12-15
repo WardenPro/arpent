@@ -96,6 +96,32 @@ class ListingFull(ListingCard):
     days_online: Optional[float] = None
 
 
+class TrendYear(BaseModel):
+    year: int
+    n: int = Field(description="Ventes de l'année dans le périmètre")
+    median: Optional[float] = Field(
+        None, description="Médiane de l'année, absente sous `min_sales` ventes")
+
+
+class PriceTrend(BaseModel):
+    """« Tendance du quartier » : la médiane annuelle des ventes DVF comparables."""
+
+    basis: Literal["built", "land", "unit"]
+    unit: str = Field(description="€/m², €/m² de terrain, ou € pour un parking")
+    scope: Optional[str] = Field(None, description="Pour un terrain : à bâtir, ou tous usages")
+    property_type: Optional[str] = None
+    radius_m: int = Field(description="Rayon du disque de ventes autour de l'annonce")
+    min_sales: int = Field(description="Ventes qu'une année doit compter pour avoir une médiane")
+    surface_band: Optional[list[float]] = Field(
+        None, description="Bornes de surface des ventes retenues, en m²")
+    years: list[TrendYear]
+    from_year: int
+    to_year: int
+    change_pct: float = Field(description="Évolution de la médiane de `from_year` à `to_year`")
+    listing_value: Optional[float] = Field(
+        None, description="La valeur de l'annonce sur la même base")
+
+
 class ListingDetail(BaseModel):
     """The detail page: the listing and the market evidence behind its score."""
 
@@ -104,6 +130,7 @@ class ListingDetail(BaseModel):
     listing: ListingFull
     sales: list[dict[str, Any]] = []
     cells: list[dict[str, Any]] = []
+    trend: Optional[PriceTrend] = None
     comparables: Optional[Any] = None
 
 
