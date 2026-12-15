@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { formatDistance, poiLabel } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
-import { BLANK, styleFor } from '../map/basemap'
+import { blank, styleFor } from '../map/basemap'
 import { pinName, type Near } from './location'
 
 const PIN = 'rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap shadow'
@@ -63,7 +63,7 @@ export default function LocationMap({
     map.on('error', () => {
       if (fellBack || styled) return
       fellBack = true
-      map.setStyle(BLANK, { diff: false })
+      map.setStyle(blank(), { diff: false })
     })
     return () => {
       mapRef.current = null

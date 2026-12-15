@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BLANK } from '../map/basemap'
+import { blank } from '../map/basemap'
 import type { Near } from './location'
 import LocationMap from './LocationMap'
 
@@ -160,7 +160,7 @@ describe('LocationMap', () => {
     calls.handlers.error!()
     calls.handlers.error!()
     expect(calls.setStyle).toHaveBeenCalledTimes(1)
-    expect(calls.setStyle).toHaveBeenCalledWith(BLANK, { diff: false })
+    expect(calls.setStyle).toHaveBeenCalledWith(blank(), { diff: false })
   })
 
   it('keeps the basemap when a tile fails after the style has loaded', () => {

@@ -264,6 +264,8 @@ describe('CommuneMap', () => {
     fake.state.handlers['error']?.()
     expect(called('setStyle')).toHaveLength(1)
     expect(JSON.stringify(called('setStyle')[0]?.[1])).toContain('background')
+    // A whole new style, not a patch of the one that never came.
+    expect(called('setStyle')[0]?.[2]).toEqual({ diff: false })
     // Once a style is up, a tile error is not ours to handle.
     fake.state.styleLoaded = true
     fake.state.handlers['error']?.()
