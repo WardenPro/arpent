@@ -117,18 +117,13 @@ describe('PriceHistoryBlock', () => {
     expect(texts(screen.getAllByRole('listitem')[2]!.children)).toContain('850 € /mois')
   })
 
-  it('draws a flat line for levels seen in the same second, or at the same price', () => {
-    const { container, unmount } = show([level(0, 200_000, null), level(0, 100_000, null)])
+  it('draws levels seen in the same second without dividing by zero', () => {
+    const { container } = show([level(0, 200_000, null), level(0, 100_000, null)])
     expect(container.querySelector('polyline')!.getAttribute('points')).toBe(
       '0,0 0,0 0,100 100,100',
     )
     expect(screen.getByText(/1 baisse en/).textContent).toContain(
       '1 baisse en 0 jour : −50 % depuis la première observation. Dernier prix observé pendant 0 jour.',
-    )
-    unmount()
-    const again = show([level(0, 100_000, 4), level(5, 100_000, 10)])
-    expect(again.container.querySelector('polyline')!.getAttribute('points')).toBe(
-      '0,0 50,0 50,0 100,0',
     )
   })
 
@@ -143,6 +138,14 @@ describe('PriceHistoryBlock', () => {
     expect(flat(line.querySelector('span')!.textContent)).toBe('250 000 €')
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.queryByRole('list')).toBeNull()
+  })
+
+  it('takes a level at the price of the one before for the same price, seen again', () => {
+    show([level(0, 100_000, 4), level(5, 100_000, 10)])
+    expect(flat(screen.getByText(/Prix inchangé/).textContent)).toBe(
+      'Prix inchangé depuis la première observation, le 14 sept. 2026 : 100 000 € sur 10 jours.',
+    )
+    expect(screen.queryByRole('img')).toBeNull()
   })
 
   it('counts no day for a price seen once', () => {

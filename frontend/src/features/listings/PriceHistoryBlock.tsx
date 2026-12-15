@@ -30,12 +30,15 @@ function change(from: number, to: number): string {
  * of one point shows nothing); an ad never priced has no block.
  */
 export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
-  const levels = detail.price_history ?? []
+  const seen = detail.price_history ?? []
+  // A level at the price of the one before it is the same price, seen again.
+  const levels = seen.filter((l, i) => l.price !== seen[i - 1]?.price)
   if (levels.length === 0) return null
   const first = levels[0]!
   const last = levels[levels.length - 1]!
   // The last time the current price was seen: where what we know stops.
-  const end = last.last_observed_at ?? last.observed_at
+  const latest = seen[seen.length - 1]!
+  const end = latest.last_observed_at ?? latest.observed_at
   const kind = detail.listing.kind
   const price = (level: Level): string => formatPrice(level.price, kind)
   return (
@@ -104,10 +107,10 @@ function Curve({ levels, end, label }: { levels: Level[]; end: number; label: st
   const start = levels[0]!.observed_at
   const prices = levels.map((l) => l.price)
   const top = Math.max(...prices)
-  // Two levels in the same second, or a history back at the same price: a
-  // flat line, not a division by zero.
+  // Two levels seen in the same second and never since: no division by zero.
   const x = (t: number) => ((t - start) / (end - start || 1)) * 100
-  const y = (p: number) => ((top - p) / (top - Math.min(...prices) || 1)) * 100
+  // Two levels differ in price (see above): the range is never empty.
+  const y = (p: number) => ((top - p) / (top - Math.min(...prices))) * 100
   const points = levels.flatMap((l, i) => {
     const next = levels[i + 1]
     return [
