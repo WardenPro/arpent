@@ -521,6 +521,7 @@ describe('NeighbourhoodTrend', () => {
 describe('MarketBlock', () => {
   const detail = (over: Partial<ListingDetail>): ListingDetail => ({
     listing: { ...makeCard('a1'), description: null },
+    price_history: [],
     sales: [],
     cells: [],
     ...over,
