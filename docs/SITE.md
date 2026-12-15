@@ -17,8 +17,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   tiroir de filtres, Vente/Location, tri (récentes, décote, prix, €/m²),
   vue liste ou carte, cartes avec mosaïque de photos, DPE et badge
   « Opportunité, x % sous le marché » ; et sur `/annonces/:id` la fiche
-  (photos, caractéristiques, médiane locale, prix au m² à chaque échelle,
-  ventes DVF comparables). L'état de la recherche est dans l'URL : une
+  (photos, caractéristiques, historique du prix relevé à chaque passage,
+  médiane locale, prix au m² à chaque échelle, ventes DVF comparables). L'état de la recherche est dans l'URL : une
   recherche se partage par son lien ;
 - des **comptes sur invitation** : favoris, recherches sauvegardées et vues
   récentes par personne, dans la barre latérale. Sans session, toutes les
