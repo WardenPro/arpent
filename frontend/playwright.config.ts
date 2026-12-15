@@ -20,8 +20,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
-  // One platform renders the reference snapshots; other OSes would differ by
-  // font hinting alone. Regenerate with `npm run e2e -- --update-snapshots`.
+  // One platform renders the reference snapshots, the GitHub runner; other
+  // machines would differ by font hinting alone. Regenerate there, with the
+  // workflow that commits them to the branch (visual-snapshots.yml):
+  // `gh api -X POST repos/WardenPro/arpent/actions/workflows/visual-snapshots.yml/dispatches -f ref=<branch>`
   snapshotPathTemplate: '{testDir}/__snapshots__/{testFilePath}/{projectName}/{arg}{ext}',
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.01, animations: 'disabled' } },
   use: {

@@ -80,6 +80,45 @@ def test_ci_runs_verify_only_for_the_jobs_own_step():
     assert sum(map(len, calls.values())) == len(verify.STEPS)
 
 
+def test_the_visual_snapshots_workflow_renders_like_the_e2e_job():
+    # visual-snapshots.yml commits the baselines the e2e job compares against:
+    # same machine, same workers, or the files it writes fail that job.
+    text = (ROOT / ".github" / "workflows" / "visual-snapshots.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    (job,) = workflow["jobs"].values()
+    e2e = _ci_jobs()["e2e"]
+
+    def setup(steps: list[dict]) -> list[dict]:
+        """How the machine is prepared: the actions and the installs, as written."""
+        kept = []
+        for step in steps:
+            action = step.get("uses", "").split("@")[0]
+            if action in {"actions/setup-python", "actions/setup-node"}:
+                kept.append({"uses": step["uses"], "with": step["with"]})
+            elif "pip install" in step.get("run", "") or step.get("run", "").startswith(("npm ci", "npx playwright install")):
+                kept.append({"run": step["run"], "working-directory": step.get("working-directory")})
+        return kept
+
+    assert len(setup(e2e["steps"])) == 5
+    assert setup(job["steps"]) == setup(e2e["steps"])
+    assert job["runs-on"] == e2e["runs-on"]
+    # The build the e2e job downloads (frontend-dist) is made here.
+    assert {"name": "Build the front", "working-directory": "frontend", "run": "npm run build"} in job["steps"]
+    (playwright,) = [step for step in job["steps"] if "playwright test" in step.get("run", "")]
+    assert playwright["run"] == ("npx playwright test e2e/visual.spec.ts --update-snapshots=changed "
+                                 f"--workers={verify.E2E_WORKERS}")
+    assert (ROOT / "frontend" / "e2e" / "visual.spec.ts").is_file()
+    assert playwright["env"] == {"ARPENT_E2E_PYTHON": "python"}
+    # Started by hand only (`on` is YAML's True), and the one write permission
+    # is the job's, to push the files.
+    assert workflow[True] == {"workflow_dispatch": None}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert job["permissions"] == {"contents": "write"}
+    # `main` is refused before anything is checked out.
+    assert "Refuse main" == job["steps"][0]["name"]
+    assert '[ "$GITHUB_REF_NAME" = main ]' in job["steps"][0]["run"]
+
+
 def test_a_step_comes_after_the_steps_whose_output_it_uses():
     jobs, order = _ci_jobs(), list(verify.STEPS)
     needed = 0
