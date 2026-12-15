@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ListingDetail, ListingFull } from '../../api/client'
-import { formatCount, formatPpsqm, formatPrice } from '../../lib/format'
+import { confidenceLabel, formatCount, formatPpsqm, formatPrice } from '../../lib/format'
 import { NeighbourhoodTrend } from './NeighbourhoodTrend'
 
 const n = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
@@ -98,7 +98,7 @@ function Verdict({
       <Stat label="Base">
         {sample != null ? `${n.format(sample)} références` : '—'}
         {confidence ? (
-          <span className="block text-xs text-muted">confiance {confidence}</span>
+          <span className="block text-xs text-muted">confiance {confidenceLabel(confidence)}</span>
         ) : null}
       </Stat>
     </div>

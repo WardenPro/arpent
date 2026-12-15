@@ -14,6 +14,7 @@ import { Facts } from './ListingFacts'
 import { LocationBlock } from './LocationBlock'
 import { MarketBlock, MarketVerdict } from './MarketBlock'
 import { PriceHistoryBlock } from './PriceHistoryBlock'
+import { ProfileBlock } from './ProfileBlock'
 
 /** `/annonces/:id` — the detail page: photos, facts, and the market behind the score. */
 export function ListingPage() {
@@ -108,6 +109,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
           )}
           <Facts listing={listing} />
           <PriceHistoryBlock detail={query.data} />
+          {!car && <ProfileBlock listing={listing} />}
           <MarketBlock detail={query.data} />
           {/* Schools and flood zones say nothing about a used car. */}
           {!car && <EnvironsBlocks listingId={listing.id} />}

@@ -88,6 +88,18 @@ export function opportunity(decote: number | null | undefined): string | null {
   return `Opportunité, ${Math.round(decote)} % sous le marché`
 }
 
+// The estimate's confidence (arpent/scoring.py `confidence_label`) in French.
+const CONFIDENCE = new Map([
+  ['high', 'haute'],
+  ['medium', 'moyenne'],
+  ['low', 'faible'],
+])
+
+/** « haute », « moyenne », « faible »; a label the scoring does not know reads as it came. */
+export function confidenceLabel(confidence: string): string {
+  return CONFIDENCE.get(confidence) ?? confidence
+}
+
 export function formatDate(epochSeconds: number | null | undefined): string {
   if (!epochSeconds) return ''
   return new Date(epochSeconds * 1000).toLocaleDateString('fr-FR', {
