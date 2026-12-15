@@ -8,15 +8,23 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 
 import duckdb
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import StringConstraints
 
-from ...tools import cache_search, environs, query_parse
+from ...tools import borrowing, cache_search, environs, listing_budget, query_parse
 from ...tools.cache_search import CacheQuery
-from ..schemas import ApiError, Environs, ListingCard, ListingDetail, ParsedQuery, SearchPage
+from ..schemas import (
+    ApiError,
+    Environs,
+    ListingBudget,
+    ListingCard,
+    ListingDetail,
+    ParsedQuery,
+    SearchPage,
+)
 
 log = logging.getLogger(__name__)
 
@@ -87,3 +95,32 @@ async def get_environs(listing_id: ListingId) -> Any:
     if row is None:
         raise HTTPException(status_code=404, detail="annonce introuvable")
     return await environs.build(row)
+
+
+@router.get(
+    "/{listing_id}/budget",
+    response_model=ListingBudget,
+    responses={404: {"model": ApiError}, **_UNAVAILABLE},
+)
+async def get_budget(
+    listing_id: ListingId,
+    down_payment: Annotated[Optional[float], Query(ge=0, le=1e9)] = None,
+    years: Annotated[int, Query(ge=5, le=30)] = 25,
+    rate_pct: Annotated[Optional[float], Query(ge=0, le=15)] = None,
+    new_build: bool = False,
+) -> Any:
+    """Ce que l'annonce coûte à financer : la mensualité d'un prêt pour une
+    vente, le revenu qu'il faut pour une location.
+
+    Le calcul est celui des outils `borrowing_capacity` et `rent_capacity` de
+    l'assistant, dans l'autre sens. Sans `down_payment`, 10 % du prix ; sans
+    `rate_pct`, le taux indicatif de la durée.
+    """
+    row = await _run(listing_budget.locate, listing_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="annonce introuvable")
+    terms = borrowing.LoanTerms(years, rate_pct, new_build=new_build)
+    found = listing_budget.build(row, down_payment, terms)
+    if found is None:
+        raise HTTPException(status_code=404, detail="pas de budget pour cette annonce")
+    return found

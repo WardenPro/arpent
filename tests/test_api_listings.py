@@ -162,6 +162,99 @@ def test_environs_missing_database_is_a_503(tmp_path, monkeypatch):
     assert r.status_code == 503
 
 
+# ------------------------------------------------------------------ budget
+
+def _edit(explorer, sql):  # noqa: F811
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute(sql)
+    conn.commit()
+    conn.close()
+    duck.close()
+
+
+def test_budget_of_a_sale_is_the_borrowing_tools_arithmetic(api):
+    from arpent.tools import borrowing
+
+    r = api.get("/api/v1/listings/seaview/budget")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["listing_id"] == "seaview" and body["kind"] == "purchase"
+    assert body["rent"] is None
+    # 90 000 €, a tenth as down payment, 25 years at the indicative rate.
+    assert body["purchase"] == borrowing.purchase_budget(90_000, None, borrowing.LoanTerms())
+    assert body["purchase"]["down_payment"] == 9_000
+    assert body["purchase"]["years"] == 25 and body["purchase"]["rate_indicative"] is True
+
+
+def test_budget_follows_the_readers_settings(api):
+    from arpent.tools import borrowing
+
+    r = api.get("/api/v1/listings/seaview/budget",
+                params={"down_payment": 0, "years": 15, "rate_pct": 2.9, "new_build": "true"})
+    assert r.status_code == 200
+    terms = borrowing.LoanTerms(15, 2.9, new_build=True)
+    assert r.json()["purchase"] == borrowing.purchase_budget(90_000, 0, terms)
+    assert r.json()["purchase"]["down_payment_assumed"] is False
+    assert r.json()["purchase"]["notary_pct"] == 2.5
+
+
+def test_budget_of_a_rental_is_the_income_it_asks_for(api, explorer):  # noqa: F811
+    _edit(explorer, "UPDATE listings SET kind = 'for_rent', price = 850 WHERE id = 'commerce'")
+    r = api.get("/api/v1/listings/commerce/budget", params={"years": 10})
+    assert r.status_code == 200
+    assert r.json() == {"listing_id": "commerce", "kind": "rent", "purchase": None,
+                        "rent": {"rent": 850, "income_multiple": 3, "income_required": 2550}}
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE listings SET kind = 'car' WHERE id = 'commerce'",
+    "UPDATE listings SET price = NULL WHERE id = 'commerce'",
+    "UPDATE listings SET price = 0 WHERE id = 'commerce'",
+])
+def test_no_budget_for_a_car_or_an_ad_without_a_price(api, explorer, sql):  # noqa: F811
+    _edit(explorer, sql)
+    r = api.get("/api/v1/listings/commerce/budget")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "pas de budget pour cette annonce"
+
+
+def test_budget_unknown_id_or_invalid_settings(api):
+    r = api.get("/api/v1/listings/nope/budget")
+    assert r.status_code == 404 and r.json()["detail"] == "annonce introuvable"
+    assert api.get("/api/v1/listings/bad%20id/budget").status_code == 422
+    for bad in ({"years": 4}, {"years": 31}, {"rate_pct": -0.1}, {"rate_pct": 15.1},
+                {"down_payment": -1}, {"down_payment": 1e9 + 1}, {"down_payment": "nan"}):
+        assert api.get("/api/v1/listings/seaview/budget", params=bad).status_code == 422, bad
+    for edge in ({"years": 5}, {"years": 30}, {"rate_pct": 0}, {"rate_pct": 15},
+                 {"down_payment": 1e9}):
+        assert api.get("/api/v1/listings/seaview/budget", params=edge).status_code == 200, edge
+
+
+def test_budget_missing_database_is_a_503(tmp_path, monkeypatch):
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(tmp_path / "missing" / "dvf.duckdb"))
+    monkeypatch.setattr(duck, "_con", None)
+    with TestClient(main.create_app(require_auth=False), raise_server_exceptions=False) as c:
+        r = c.get("/api/v1/listings/seaview/budget")
+    duck.close()
+    assert r.status_code == 503
+
+
+def test_budget_build_ignores_what_is_not_a_price():
+    from arpent.tools import borrowing, listing_budget
+
+    terms = borrowing.LoanTerms()
+    for price in (None, "90000", float("nan"), float("inf"), -5, 0):
+        assert listing_budget.build({"id": "x", "kind": "for_sale", "price": price}, None, terms) is None
+    assert listing_budget.build({"id": "x", "kind": "for_sale"}, None, terms) is None
+    assert listing_budget.build({"id": "x", "kind": "car", "price": 9000}, None, terms) is None
+    assert listing_budget.build({"id": "x", "price": 9000}, None, terms) is None
+    sale = listing_budget.build({"id": "x", "kind": "for_sale", "price": 90_000}, 5_000, terms)
+    assert sale == {"listing_id": "x", "kind": "purchase",
+                    "purchase": borrowing.purchase_budget(90_000, 5_000, terms)}
+    rent = listing_budget.build({"id": "y", "kind": "for_rent", "price": 700.0}, None, terms)
+    assert rent == {"listing_id": "y", "kind": "rent", "rent": borrowing.rent_budget(700)}
+
+
 def test_cards_keep_the_requested_order_and_skip_unknown_ids(api):
     r = api.get("/api/v1/listings/cards", params=[("ids", "seaview"), ("ids", "nope"), ("ids", "pro-flat"),
                                                   ("ids", "seaview")])

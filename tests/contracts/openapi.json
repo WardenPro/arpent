@@ -1932,6 +1932,49 @@
         "title": "InviteInfo",
         "type": "object"
       },
+      "ListingBudget": {
+        "description": "What an ad costs to finance; `purchase` or `rent` is set, as `kind` says.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "purchase",
+              "rent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "purchase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseBudget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RentBudget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "listing_id",
+          "kind"
+        ],
+        "title": "ListingBudget",
+        "type": "object"
+      },
       "ListingCard": {
         "properties": {
           "bedrooms": {
@@ -3786,6 +3829,133 @@
         "title": "Proximity",
         "type": "object"
       },
+      "PurchaseBudget": {
+        "description": "Financing an ad on sale: the payment, and each assumption as a figure.",
+        "properties": {
+          "credit_cost": {
+            "description": "Intérêts et assurance sur la durée",
+            "title": "Credit Cost",
+            "type": "integer"
+          },
+          "debt_ratio_pct": {
+            "title": "Debt Ratio Pct",
+            "type": "number"
+          },
+          "down_payment": {
+            "title": "Down Payment",
+            "type": "integer"
+          },
+          "down_payment_assumed": {
+            "description": "Aucun apport donné : 10 % du prix",
+            "title": "Down Payment Assumed",
+            "type": "boolean"
+          },
+          "guarantee_fees": {
+            "title": "Guarantee Fees",
+            "type": "integer"
+          },
+          "guarantee_pct": {
+            "title": "Guarantee Pct",
+            "type": "number"
+          },
+          "income_required": {
+            "description": "Revenu net mensuel avant impôt",
+            "title": "Income Required",
+            "type": "integer"
+          },
+          "insurance_pct": {
+            "title": "Insurance Pct",
+            "type": "number"
+          },
+          "insurance_total": {
+            "title": "Insurance Total",
+            "type": "integer"
+          },
+          "interest_total": {
+            "title": "Interest Total",
+            "type": "integer"
+          },
+          "loan_amount": {
+            "title": "Loan Amount",
+            "type": "integer"
+          },
+          "monthly_credit": {
+            "title": "Monthly Credit",
+            "type": "integer"
+          },
+          "monthly_insurance": {
+            "title": "Monthly Insurance",
+            "type": "integer"
+          },
+          "monthly_payment": {
+            "description": "Crédit et assurance, par mois",
+            "title": "Monthly Payment",
+            "type": "integer"
+          },
+          "new_build": {
+            "title": "New Build",
+            "type": "boolean"
+          },
+          "notary_fees": {
+            "title": "Notary Fees",
+            "type": "integer"
+          },
+          "notary_pct": {
+            "title": "Notary Pct",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "integer"
+          },
+          "rate_indicative": {
+            "description": "Taux par défaut du serveur, pas celui d'une banque",
+            "title": "Rate Indicative",
+            "type": "boolean"
+          },
+          "rate_pct": {
+            "title": "Rate Pct",
+            "type": "number"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "years": {
+            "title": "Years",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "price",
+          "down_payment",
+          "down_payment_assumed",
+          "loan_amount",
+          "monthly_payment",
+          "monthly_credit",
+          "monthly_insurance",
+          "interest_total",
+          "insurance_total",
+          "credit_cost",
+          "notary_fees",
+          "guarantee_fees",
+          "income_required",
+          "years",
+          "rate_pct",
+          "rate_indicative",
+          "insurance_pct",
+          "notary_pct",
+          "guarantee_pct",
+          "debt_ratio_pct",
+          "new_build"
+        ],
+        "title": "PurchaseBudget",
+        "type": "object"
+      },
       "PushKeyOut": {
         "properties": {
           "public_key": {
@@ -3890,6 +4060,31 @@
           "password"
         ],
         "title": "RegisterIn",
+        "type": "object"
+      },
+      "RentBudget": {
+        "description": "The income a rent asks for (income ≥ `income_multiple` × rent).",
+        "properties": {
+          "income_multiple": {
+            "title": "Income Multiple",
+            "type": "integer"
+          },
+          "income_required": {
+            "description": "Revenu net mensuel avant impôt",
+            "title": "Income Required",
+            "type": "integer"
+          },
+          "rent": {
+            "title": "Rent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rent",
+          "income_multiple",
+          "income_required"
+        ],
+        "title": "RentBudget",
         "type": "object"
       },
       "ResetCreated": {
@@ -9043,6 +9238,129 @@
           }
         },
         "summary": "Get Listing",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
+    "/api/v1/listings/{listing_id}/budget": {
+      "get": {
+        "description": "Ce que l'annonce coûte à financer : la mensualité d'un prêt pour une\nvente, le revenu qu'il faut pour une location.\n\nLe calcul est celui des outils `borrowing_capacity` et `rent_capacity` de\nl'assistant, dans l'autre sens. Sans `down_payment`, 10 % du prix ; sans\n`rate_pct`, le taux indicatif de la durée.",
+        "operationId": "get_budget_api_v1_listings__listing_id__budget_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Listing Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "down_payment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000.0,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Down Payment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "years",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 30,
+              "minimum": 5,
+              "title": "Years",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rate_pct",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 15,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rate Pct"
+            }
+          },
+          {
+            "in": "query",
+            "name": "new_build",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "New Build",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Get Budget",
         "tags": [
           "listings"
         ]

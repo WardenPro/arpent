@@ -16,6 +16,10 @@ Rules used (French market, as banks apply them):
 - Purchase costs come out of the budget: notary fees (≈ 7.5 % in the old,
   ≈ 2.5 % in the new) and the loan guarantee (≈ 1 % of the loan).
 
+The same rules run the other way for the page of one ad: `purchase_budget`
+gives the monthly payment for a price, `rent_budget` the income a rent asks
+for. One formula each way, so the assistant and the page cannot disagree.
+
 Rates move every month, so the defaults are indicative and every one of them
 is a parameter; the server-wide defaults can be overridden with `ARPENT_RATES`
 (« 15:3.1,20:3.25,25:3.4 », years:annual %).
@@ -42,6 +46,15 @@ HCSF_DEBT_RATIO = 0.35
 HCSF_MAX_YEARS = 25
 RENTAL_HAIRCUT = 0.70
 NOTARY_OLD, NOTARY_NEW = 0.075, 0.025
+# Landlords and rent-guarantee insurers: income of at least three times the rent.
+RENT_INCOME_MULTIPLE = 3
+# The down payment assumed for an ad when the reader gave none: a tenth of the
+# price, about what the purchase costs come to in the old.
+DOWN_PAYMENT_SHARE = 0.10
+W_LONG = ("Au-delà de 25 ans, les banques ne prêtent qu'en neuf avec un différé "
+          "(27 ans maximum) : durée hors norme HCSF.")
+W_FEES = ("L'apport ne couvre pas les frais (notaire et garantie) : beaucoup de "
+          "banques l'exigent.")
 
 
 def default_rate(years: int) -> float:
@@ -187,13 +200,11 @@ def _assumptions(who: Borrower, terms: LoanTerms) -> list[str]:
 def _warnings(who: Borrower, terms: LoanTerms, out: dict[str, Any]) -> list[str]:
     warn = []
     if terms.years > HCSF_MAX_YEARS:
-        warn.append("Au-delà de 25 ans, les banques ne prêtent qu'en neuf avec un différé "
-                    "(27 ans maximum) : durée hors norme HCSF.")
+        warn.append(W_LONG)
     if terms.debt_ratio > HCSF_DEBT_RATIO:
         warn.append("Taux d'endettement au-dessus de 35 % : dérogation bancaire nécessaire.")
     if who.down_payment < out["notary_fees"] + out["guarantee_fees"]:
-        warn.append("L'apport ne couvre pas les frais (notaire et garantie) : beaucoup de "
-                    "banques l'exigent.")
+        warn.append(W_FEES)
     if out["monthly_payment"] == 0:
         warn.append("Les charges actuelles absorbent toute la capacité d'endettement.")
     return warn
@@ -217,7 +228,7 @@ def rent_capacity(who: Borrower) -> dict[str, Any]:
     """Maximal rent, charges included, under the usual « revenus ≥ 3 × loyer »
     rule landlords and rent-guarantee insurers apply."""
     income = who.retained_income - who.charges_monthly
-    rent = math.floor(max(0.0, income / 3) / 10) * 10
+    rent = math.floor(max(0.0, income / RENT_INCOME_MULTIPLE) / 10) * 10
     return {
         "rent_max": rent,
         "net_income_monthly": round(who.salary_net),
@@ -228,6 +239,83 @@ def rent_capacity(who: Borrower) -> dict[str, Any]:
             "Avec un garant (ou la garantie Visale), un bailleur peut accepter davantage.",
         ],
         "summary": f"Loyer maximal conseillé : {_eur(rent)} par mois charges comprises.",
+    }
+
+
+def _amount(name: str, value: float, *, zero: bool) -> float:
+    if not math.isfinite(value) or value < 0 or (value == 0 and not zero):
+        raise ValueError(f"{name} doit être un montant positif")
+    return value
+
+
+def financing(price: float, down_payment: float, terms: LoanTerms) -> dict[str, Any]:
+    """`capacity` the other way round: the loan and the monthly payment a
+    price asks for, with the same fees, insurance and debt ratio."""
+    _amount("price", price, zero=False)
+    _amount("down_payment", down_payment, zero=True)
+    months = terms.years * 12
+    notary = price * terms.notary_pct
+    # Same balance as `capacity`: price + notary + guarantee = loan + apport,
+    # and the guarantee is a share of the loan it secures.
+    loan = max(0.0, price + notary - down_payment) / (1 - terms.guarantee_pct / 100)
+    guarantee = loan * terms.guarantee_pct / 100
+    credit_part = loan * annuity_factor(terms.rate, months)
+    insurance = loan * terms.insurance_pct / 100 / 12
+    payment = credit_part + insurance
+    return {
+        "price": round(price),
+        "down_payment": round(down_payment),
+        "loan_amount": round(loan),
+        "monthly_payment": round(payment),
+        "monthly_credit": round(credit_part),
+        "monthly_insurance": round(payment) - round(credit_part),
+        "interest_total": round(credit_part * months - loan),
+        "insurance_total": round(insurance * months),
+        # What the loan costs over the price of the home: interest and insurance.
+        "credit_cost": round(credit_part * months - loan + insurance * months),
+        "notary_fees": round(notary),
+        "guarantee_fees": round(guarantee),
+        # The income under which a bank refuses: payment ≤ debt ratio × income.
+        "income_required": math.ceil(payment / terms.debt_ratio),
+    }
+
+
+def purchase_budget(price: float, down_payment: Optional[float],
+                    terms: LoanTerms) -> dict[str, Any]:
+    """What an ad on sale costs to finance, and every assumption as a figure
+    the page words itself. No down payment given: a tenth of the price."""
+    assumed = down_payment is None
+    apport = _amount("price", price, zero=False) * DOWN_PAYMENT_SHARE if assumed else down_payment
+    out = financing(price, apport, terms)
+    out.update(
+        years=terms.years,
+        rate_pct=round(terms.rate, 2),
+        rate_indicative=terms.rate_pct is None,
+        insurance_pct=terms.insurance_pct,
+        notary_pct=round(terms.notary_pct * 100, 2),
+        guarantee_pct=terms.guarantee_pct,
+        debt_ratio_pct=round(terms.debt_ratio * 100, 2),
+        new_build=terms.new_build,
+        down_payment_assumed=assumed,
+    )
+    warn = []
+    if terms.years > HCSF_MAX_YEARS:
+        warn.append(W_LONG)
+    if out["loan_amount"] == 0:
+        warn.append("L'apport couvre le prix et les frais : aucun prêt n'est nécessaire.")
+    elif apport < out["notary_fees"] + out["guarantee_fees"]:
+        warn.append(W_FEES)
+    out["warnings"] = warn
+    return out
+
+
+def rent_budget(rent: float) -> dict[str, Any]:
+    """`rent_capacity` the other way round: the income a rent asks for."""
+    _amount("rent", rent, zero=False)
+    return {
+        "rent": round(rent),
+        "income_multiple": RENT_INCOME_MULTIPLE,
+        "income_required": math.ceil(rent * RENT_INCOME_MULTIPLE),
     }
 
 
