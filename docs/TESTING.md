@@ -80,6 +80,43 @@ serveur de démo neuf qui ne sert qu'à elles. Le workflow manuel
 *README screenshots* les refait sur un runner GitHub, où les fonds de carte se
 chargent ; l'artefact `screenshots` contient les fichiers à committer.
 
+### Refaire les captures de référence
+
+Les références de `visual.spec.ts` (`frontend/e2e/__snapshots__/`) sont rendues
+sur le runner GitHub : le poste local et l'espace Coder rendent les polices
+autrement. Après un changement visuel voulu, le job E2E échoue sur l'écart, et
+son rapport (artefact `playwright-report`) montre l'attendu, l'obtenu et la
+différence. Pour mettre les références à jour, lancer le workflow manuel
+*Visual snapshots* (`.github/workflows/visual-snapshots.yml`) sur la branche :
+
+```bash
+gh api -X POST repos/WardenPro/arpent/actions/workflows/visual-snapshots.yml/dispatches -f ref=<branche>
+```
+
+Il prépare la machine comme le job E2E, lance `visual.spec.ts` seul en
+`--update-snapshots=changed` (seules les captures hors tolérance, ou
+manquantes, sont réécrites), puis committe les PNG modifiés et les pousse sur
+cette même branche. Rien à télécharger : aucun artefact n'entre en jeu. Sans
+écart, il ne committe rien ; sur `main`, protégée, il refuse de tourner.
+
+- `gh api` lit le workflow sur la branche par défaut : il doit donc être sur
+  `main` pour être lancé, et c'est la version de la branche visée qui tourne.
+- Récupérer le commit avant de continuer : `git pull` sur la branche.
+- **La CI est relancée par le workflow lui-même.** Un push fait avec le
+  `GITHUB_TOKEN` ne déclenche aucun workflow ; après son push, le workflow
+  lance donc `ci.yml` sur la branche (`workflow_dispatch`, le seul événement
+  que ce jeton peut déclencher). Les contrôles de ce run s'attachent au
+  nouveau sommet de la branche, donc aux contrôles requis de la PR. Le job de
+  mutation du diff, réservé aux `pull_request`, n'en fait pas partie : il
+  tournera au prochain commit poussé sur la PR. Sans capture modifiée, rien
+  n'est poussé et la CI n'est pas relancée.
+- Le `ci.yml` lu est celui de la branche : une branche partie de `main` avant
+  l'ajout de son déclencheur `workflow_dispatch` doit d'abord reprendre `main`,
+  sinon les captures sont poussées mais le lancement de la CI échoue, et le
+  run le dit.
+- Relire les nouvelles images dans le diff de la PR avant de fusionner : le
+  workflow enregistre ce que le site rend, voulu ou non.
+
 `e2e/server.py` construit à chaque lancement un petit monde déterministe
 (`e2e/demo_world.py` : La Ciotat, Boulogne-Billancourt, Paris 15e, Nancy,
 ventes DVF et 64 annonces avec photos générées) et sert l'API réelle dessus.
@@ -183,7 +220,7 @@ même, avec son diff et sa raison.
 | Mutation tests (diff) | job `mutation-diff` (*Mutation (diff)*, non requis), base = commit de base de la PR : mutmut sur les fonctions de `arpent/` qui contiennent une ligne modifiée (`scripts/mutate_diff.py`), StrykerJS sur les plages modifiées de `frontend/src` (`npm run mutate:diff`) ; tout mutant non détecté sur une ligne modifiée fait échouer le job, sauf un équivalent justifié dans le code, et chacun figure dans le résumé du run ; chaque moitié est sautée, en le disant dans le résumé, quand aucun fichier de son langage n'a changé (voir « Mutation des lignes modifiées ») | ✅ |
 | Contract tests | instantanés de `list_tools` du MCP et de l'OpenAPI (`tests/contracts/`, `tests/test_contracts.py`), et des agents fournis (rôle, outils : `agents.json`) ; client TS `frontend/src/api/schema.d.ts` régénéré depuis l'OpenAPI figée, tout diff casse la CI ; adaptateurs LLM (compatible OpenAI, Anthropic) contre des flux SSE enregistrés via `httpx.MockTransport` (`tests/test_assistant_providers.py`) | ✅ |
 | Acceptance tests | Playwright (`frontend/e2e/explorer.spec.ts`) : recherche « appartements vus mer à la Ciotat » → puces → résultats, Vente/Location, tri par décote, tiroir de filtres, liste ↔ carte, fiche + favori + vues récentes ; desktop et mobile ; `chat.spec.ts` : la capture La Ciotat jouée par le modèle scripté de `e2e/server.py`, qui appelle les vrais outils MCP (transport mémoire) sur le monde de démo → carte « Annonces à La Ciotat », rechargement, vue scindée, axe ; `map.spec.ts` : « appartement 3 pièces à Nancy » → carte centrée → bulle → panneau → explorateur pré-filtré, bascules Marché/Fond, axe, fonds de carte coupés, mailles réellement rendues ; `agents.spec.ts` : agents fournis, création d'un agent, conversation avec lui (outil hors liste refusé par le serveur), suppression, axe ; `documents.spec.ts` : envoi d'un PDF (texte extrait par l'API), « Analyser » → conversation avec le document joint, suppression, faux PDF refusé, axe ; `notifications.spec.ts` : alertes produites par le vrai worker sur le monde de démo (nouvelle annonce, baisse de prix), badge, marquer comme lu, interrupteurs d'une recherche, axe ; `accounts.spec.ts` : invitation, changement de mot de passe qui ferme l'autre session, lien de réinitialisation créé depuis l'administration, axe ; `home.spec.ts` : accueil (question posée à l'assistant, nouveautés des alertes), Tarifs, administration (comptes, invitation créée puis révoquée, état du service), axe | ✅ |
-| Regression tests | captures visuelles Playwright (`visual.spec.ts`) de l'explorateur et de la fiche, sombre et clair, desktop et mobile. Les références, dans `frontend/e2e/__snapshots__/`, ont été rendues sur le runner GitHub (le poste local rend les polices autrement) ; la CI tourne en `--update-snapshots=none` : une référence manquante ou un écart au-delà de 1 % des pixels fait échouer le run. Après un changement visuel voulu, le rapport Playwright (artefact `playwright-report`) montre l'attendu, l'obtenu et l'écart ; un run de branche en `--update-snapshots=changed` donne les fichiers à committer | ✅ |
+| Regression tests | captures visuelles Playwright (`visual.spec.ts`) de l'explorateur et de la fiche, sombre et clair, desktop et mobile. Les références, dans `frontend/e2e/__snapshots__/`, ont été rendues sur le runner GitHub (le poste local rend les polices autrement) ; la CI tourne en `--update-snapshots=none` : une référence manquante ou un écart au-delà de 1 % des pixels fait échouer le run. Après un changement visuel voulu, le workflow manuel *Visual snapshots* refait les références sur le runner et les committe sur la branche (voir « Refaire les captures de référence ») | ✅ |
 | Usability / UI-UX | axe-core (`@axe-core/playwright`) sans aucune violation sur l'explorateur et la fiche, en desktop et en Pixel 7 ; contrastes AA (orange foncé `accent-strong` pour le texte blanc) | ✅ |
 | Threat modeling | [THREAT_MODEL.md](THREAT_MODEL.md), un test par mesure | ✅ v1, revu à chaque lot |
 | Config tests | Alembic `check` (aucun changement de modèle sans migration) sur Postgres en CI, et modèles comparés aux migrations sur SQLite (`tests/test_appdb.py`) ; `providers.yaml` validé au chargement (`tests/test_assistant_config.py`) ; toute variable lue par le code figure dans `.env.example`, toute action GitHub est épinglée par SHA et toute image (Dockerfiles de `deploy/`, `.devcontainer/` et `.devcontainer/coder/`, compose, workflows) par digest (`tests/test_config_files.py`) ; `docker compose config` (job `docker`) | ✅ |

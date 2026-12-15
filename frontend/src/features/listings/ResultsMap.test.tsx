@@ -610,6 +610,8 @@ describe('ResultsMap', () => {
     fire('error')
     expect(calls.setStyle).toHaveBeenCalledOnce()
     expect(calls.setStyle.mock.calls[0]?.[0]).toMatchObject({ layers: [{ type: 'background' }] })
+    // A whole new style, not a patch of the one that never came.
+    expect(calls.setStyle.mock.calls[0]?.[1]).toEqual({ diff: false })
     // A style is not a map yet: its tiles are still on the way.
     fire('style.load')
     expect(screen.getByRole('status', { name: 'Chargement de la carte' })).toBe(picture)

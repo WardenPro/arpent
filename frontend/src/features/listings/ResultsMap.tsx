@@ -7,7 +7,7 @@ import { formatDistance, formatPrice, pinLabel, poiLabel } from '../../lib/forma
 import { maplibregl } from '../../lib/maplibre'
 import { reducedMotion } from '../../lib/screen'
 import { useOnline } from '../../lib/useOnline'
-import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
+import { blank, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
 import { MapPlaceholder, TILES_PATIENCE_MS } from '../map/MapPlaceholder'
 import { fillColor } from '../map/palette'
 import { sectionFill } from '../map/sections'
@@ -380,7 +380,7 @@ export default function ResultsMap(props: ResultsMapProps) {
     map.on('error', () => {
       if (fellBack || styled) return
       fellBack = true
-      map.setStyle(BLANK, { diff: false })
+      map.setStyle(blank(), { diff: false })
     })
     map.on('moveend', moved)
     map.on('resize', layout)

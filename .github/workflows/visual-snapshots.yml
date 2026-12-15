@@ -1,0 +1,124 @@
+# The visual baselines (frontend/e2e/__snapshots__/visual.spec.ts/), rendered
+# again on a GitHub runner and committed to the branch the run was started on.
+# Run by hand after a wanted visual change, when the E2E job of ci.yml fails
+# on the snapshots:
+#
+#   gh api -X POST repos/WardenPro/arpent/actions/workflows/visual-snapshots.yml/dispatches -f ref=<branch>
+#
+# Nothing to download: the runner that renders the files commits them. The
+# machine is prepared like the E2E job of ci.yml (same Python, Node, browser,
+# server and number of workers), so that the files are the ones that job
+# compares against.
+#
+# A push made with GITHUB_TOKEN starts no workflow, so CI would not run on the
+# commit this workflow pushes: after the push, it starts ci.yml on the branch
+# itself (a workflow_dispatch is the one event GITHUB_TOKEN may trigger). The
+# checks of that run land on the new head of the branch, hence on its pull
+# request; only `mutation-diff`, which needs a pull request, is not in it.
+name: Visual snapshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per branch: two would push over each other.
+concurrency:
+  group: visual-snapshots-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update the visual snapshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # pushes the new snapshots to the branch
+      actions: write    # starts ci.yml on the pushed commit (workflow_dispatch)
+    steps:
+      # `main` is protected (no direct push), and a tag is not a branch.
+      - name: Refuse main
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != branch ]; then
+            echo "::error::Ce workflow se lance sur une branche, pas sur un tag ($GITHUB_REF_NAME)."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_NAME" = main ] || [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            echo "::error::Refusé sur $GITHUB_REF_NAME : la branche est protégée. Lancer le workflow sur la branche de la PR (-f ref=<branche>)."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true   # the snapshots are pushed with this job's token
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install the API
+        run: |
+          pip install -r requirements-dev.lock
+          pip install -e . --no-deps
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      # In ci.yml the build comes from the test-front job (frontend-dist).
+      - name: Build the front
+        working-directory: frontend
+        run: npm run build
+      - name: Browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      # The visual spec alone, on the server and with the workers of the e2e
+      # step of scripts/verify.py. `--update-snapshots=changed` rewrites only
+      # the files outside the tolerance (and writes the missing ones); a test
+      # that fails for another reason fails the run, and nothing is pushed.
+      - name: Playwright (visual.spec.ts)
+        working-directory: frontend
+        env:
+          ARPENT_E2E_PYTHON: python
+        run: npx playwright test e2e/visual.spec.ts --update-snapshots=changed --workers=2
+      - name: Commit and push
+        id: commit
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          snapshots=frontend/e2e/__snapshots__/visual.spec.ts
+          git add -- "$snapshots"
+          if git diff --cached --quiet; then
+            echo "::notice::Aucune capture hors tolérance sur $GITHUB_REF_NAME : rien à committer."
+            echo "Aucune capture hors tolérance : rien à committer." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Captures régénérées sur \`$GITHUB_REF_NAME\`"
+            echo
+            git diff --cached --name-status | sed 's/^/- /'
+            echo
+            echo "La CI est lancée sur ce commit par l'étape suivante (sans le job de mutation du diff, réservé aux pull requests)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -m "Captures visuelles : références régénérées sur le runner GitHub" \
+            -m "Rendues par le workflow Visual snapshots (--update-snapshots=changed) : $RUN_URL"
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+      # The push above starts no workflow (GITHUB_TOKEN); a workflow_dispatch
+      # made with the same token does. ci.yml is read on the branch: one that
+      # predates its `workflow_dispatch` trigger must take main in first.
+      - name: Start CI on the pushed commit
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f "ref=$GITHUB_REF_NAME"; then
+            echo "::error::Les captures sont poussées sur $GITHUB_REF_NAME, mais la CI n'a pas pu être lancée : le ci.yml de la branche a-t-il le déclencheur workflow_dispatch (branche à jour de main) ?"
+            exit 1
+          fi
+          echo "::notice::CI lancée sur $GITHUB_REF_NAME (workflow CI, événement workflow_dispatch)."

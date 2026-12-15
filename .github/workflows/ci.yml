@@ -3,10 +3,16 @@ name: CI
 # The per-PR half of the test battery (docs/TESTING.md). Nightly-only checks —
 # mutation, long fuzzing, load/soak, ZAP, Lighthouse — live in nightly.yml.
 
+# `workflow_dispatch`: visual-snapshots.yml starts this workflow on the branch
+# it has just pushed new baselines to, since a push made with GITHUB_TOKEN
+# starts none. The check runs land on the branch's head commit, so they count
+# as the pull request's required checks. `mutation-diff` needs a pull request
+# and is skipped in such a run.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -211,10 +217,11 @@ jobs:
       # real SQL, photos generated locally — nothing leaves the runner.
       # `--update-snapshots=none`: a missing visual baseline fails the run
       # instead of being written quietly. They were rendered on this runner
-      # (fonts differ elsewhere); after a wanted visual change, the new
-      # renders are in `playwright-report` (expected / actual / diff), and
-      # `npx playwright test --update-snapshots=changed` in a branch's run
-      # gives the files.
+      # (fonts differ elsewhere); after a wanted visual change, look at the
+      # renders in `playwright-report` (expected / actual / diff), then have
+      # the runner render and commit the new files on the branch
+      # (visual-snapshots.yml):
+      # `gh api -X POST repos/WardenPro/arpent/actions/workflows/visual-snapshots.yml/dispatches -f ref=<branch>`
       - name: Playwright
         run: python scripts/verify.py e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -33,10 +33,16 @@ export const SATELLITE: StyleSpecification = {
 // When the basemap host is unreachable (ad blocker, corporate proxy), the
 // style never loads and neither would our layers: fall back to a plain
 // background so the prices still draw, on no map rather than not at all.
-export const BLANK: StyleSpecification = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'blank', type: 'background', paint: { 'background-color': '#202020' } }],
+// In the theme's own shade: a dark slab in a light page reads as a fault.
+const GROUND = { dark: '#202020', light: '#f8f4f0' }
+
+export function blank(): StyleSpecification {
+  const color = GROUND[readTheme()]
+  return {
+    version: 8,
+    sources: {},
+    layers: [{ id: 'blank', type: 'background', paint: { 'background-color': color } }],
+  }
 }
 
 export const FRANCE: Bbox = [-5.2, 41.3, 9.6, 51.1]

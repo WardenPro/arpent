@@ -11,11 +11,20 @@ import { DpeBadge } from './DpeBadge'
 import { EnvironsBlocks } from './EnvironsBlocks'
 import { FavoriteButton } from './FavoriteButton'
 import { Facts } from './ListingFacts'
-import { MarketBlock } from './MarketBlock'
+import { LocationBlock } from './LocationBlock'
+import { MarketBlock, MarketVerdict } from './MarketBlock'
 
 /** `/annonces/:id` — the detail page: photos, facts, and the market behind the score. */
 export function ListingPage() {
   const { id = '' } = useParams()
+  return <ListingView id={id} />
+}
+
+/**
+ * An ad, on its page or in the split view's panel. There `onBack` returns to
+ * the list it was opened from, and the conversation stays beside it.
+ */
+export function ListingView({ id, onBack }: { id: string; onBack?: () => void }) {
   const query = useListing(id)
   const listing = query.data?.listing
   const { mutate: recordView } = useRecordView()
@@ -29,64 +38,96 @@ export function ListingPage() {
     }
   }, [listing, recordView])
 
-  if (query.isPending) return <ListingSkeleton />
+  if (query.isPending) return <ListingSkeleton onBack={onBack} />
 
   if (query.isError || !listing) {
     const missing = query.error instanceof ApiError && query.error.status === 404
     return (
-      <div className="mx-auto max-w-5xl px-8 py-16">
+      <div className="mx-auto max-w-[1600px] px-8 py-16">
         <h1 className="text-2xl font-semibold">
           {missing ? 'Annonce introuvable' : 'Annonce indisponible'}
         </h1>
-        <BackLink />
+        <BackLink onBack={onBack} />
       </div>
     )
   }
   const deal = listing.kind === 'for_sale' ? opportunity(listing.market?.decote_pct) : null
+  const car = listing.kind === 'car'
   return (
-    <article className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pt-14 pb-6 sm:px-8 md:pt-6">
-      <TopRow />
-      <Gallery listing={listing} />
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
+    // The page is laid out by the room it really has (a container query), not
+    // by the screen: the rail open or folded, it takes two columns only when
+    // both stay readable.
+    // On its page, room at the top for the phone's menu button; the panel has its own bar.
+    <article className={`@container ${FRAME} pb-6 ${onBack ? 'pt-5' : 'pt-14 md:pt-6'}`}>
+      <TopRow onBack={onBack} />
+      <div className={COLUMNS}>
+        <div className="@5xl:col-start-1">
+          <Gallery listing={listing} />
+        </div>
+        <header className="flex flex-col gap-1 @5xl:col-start-1">
           <h1 className="text-2xl font-semibold tracking-tight">{describe(listing)}</h1>
           <p className="text-muted">{place(listing)}</p>
           {listing.title && <p className="text-sm text-fg/75">{listing.title}</p>}
-          {deal && <p className="font-medium text-success-fg">{deal}</p>}
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <p className="text-2xl font-semibold">{formatPrice(listing.price, listing.kind)}</p>
-          {listing.kind !== 'for_rent' && (
-            <p className="text-sm text-muted">{formatPpsqm(listing.price_per_sqm)}</p>
-          )}
-          <div className="flex items-center gap-2">
-            <DpeBadge value={listing.dpe} />
-            <FavoriteButton card={listing} className="bg-panel-hover text-fg" />
+        </header>
+        {/* Beside the content on a wide page, and in view while it scrolls;
+            under the title on a narrow one. Taller than the window, it scrolls
+            by itself. */}
+        <aside
+          aria-label="Prix et localisation"
+          className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5 @5xl:sticky @5xl:top-6 @5xl:col-start-2 @5xl:row-span-3 @5xl:row-start-1 @5xl:max-h-[calc(100dvh-3rem)] @5xl:self-start @5xl:overflow-y-auto"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-3xl font-semibold">{formatPrice(listing.price, listing.kind)}</p>
+              {listing.kind !== 'for_rent' && (
+                <p className="text-sm text-muted">{formatPpsqm(listing.price_per_sqm)}</p>
+              )}
+            </div>
+            <FavoriteButton card={listing} className="bg-panel-hover p-2.5 text-fg" />
           </div>
+          {(listing.dpe || deal) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <DpeBadge value={listing.dpe} />
+              {deal && <p className="font-medium text-success-fg">{deal}</p>}
+            </div>
+          )}
+          <SourceLink listing={listing} />
+          {/* A map of schools and stations says nothing about a used car. */}
+          {!car && <LocationBlock listing={listing} />}
+          <MarketVerdict listing={listing} />
+        </aside>
+        <div className="flex min-w-0 flex-col gap-6 @5xl:col-start-1">
+          {listing.description && (
+            <section>
+              <h2 className="mb-2 text-lg font-semibold">Description</h2>
+              <p className="max-w-[75ch] text-sm leading-relaxed whitespace-pre-line text-fg/85">
+                {listing.description}
+              </p>
+            </section>
+          )}
+          <Facts listing={listing} />
+          <MarketBlock detail={query.data} />
+          {/* Schools and flood zones say nothing about a used car. */}
+          {!car && <EnvironsBlocks listingId={listing.id} />}
         </div>
-      </header>
-      <SourceLink listing={listing} />
-      <Facts listing={listing} />
-      <MarketBlock detail={query.data} />
-      {/* Schools and flood zones say nothing about a used car. */}
-      {listing.kind !== 'car' && <EnvironsBlocks listingId={listing.id} />}
-      {listing.description && (
-        <section>
-          <h2 className="mb-2 text-lg font-semibold">Description</h2>
-          <p className="text-sm leading-relaxed whitespace-pre-line text-fg/85">
-            {listing.description}
-          </p>
-        </section>
-      )}
+      </div>
     </article>
   )
 }
 
+// Wide enough for two columns on a large screen, and never edge to edge.
+const FRAME = 'mx-auto flex max-w-[1600px] flex-col gap-6 px-4 sm:px-8'
+// One column, then the content and a fixed column for the price beside it.
+// The last row takes what is left, so a tall price column never spreads the
+// photos and the title apart.
+const COLUMNS =
+  'grid grid-cols-1 gap-6 @5xl:grid-cols-[minmax(0,1fr)_380px] @5xl:grid-rows-[auto_auto_1fr] @5xl:gap-x-8 @7xl:grid-cols-[minmax(0,1fr)_440px]'
+
 /** The page as it will be, while the ad loads: the layout holds still when it arrives. */
-function ListingSkeleton() {
+function ListingSkeleton({ onBack }: { onBack?: () => void }) {
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6 sm:px-8">
-      <TopRow />
+    <div className={`${FRAME} py-6`}>
+      <TopRow onBack={onBack} />
       <SkeletonGroup label="Chargement de l’annonce" className="flex flex-col gap-6">
         <Skeleton className="aspect-[4/3] max-h-[480px] w-full rounded-xl" />
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -121,23 +162,32 @@ function ListingSkeleton() {
  * there the rail that carries the name is folded away, and the line would
  * otherwise read as empty. A wide screen has it in the rail already.
  */
-function TopRow() {
+function TopRow({ onBack }: { onBack?: () => void }) {
   return (
     <div className="flex items-center justify-between">
-      <BackLink />
-      <Link to="/" aria-label="Arpent, accueil" className="-my-2 -mr-1 rounded-md p-1 md:hidden">
-        <img src="/favicon.svg" alt="" width={24} height={24} className="size-6" />
-      </Link>
+      <BackLink onBack={onBack} />
+      {!onBack && (
+        <Link to="/" aria-label="Arpent, accueil" className="-my-2 -mr-1 rounded-md p-1 md:hidden">
+          <img src="/favicon.svg" alt="" width={24} height={24} className="size-6" />
+        </Link>
+      )}
     </div>
   )
 }
 
-function BackLink() {
+const BACK = '-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg'
+
+/** « ← Annonces »: the explorer, or in the split view the list the ad came from. */
+function BackLink({ onBack }: { onBack?: () => void }) {
+  if (onBack) {
+    return (
+      <button type="button" onClick={onBack} className={BACK}>
+        <ArrowLeft size={15} /> Annonces
+      </button>
+    )
+  }
   return (
-    <Link
-      to="/annonces"
-      className="-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg"
-    >
+    <Link to="/annonces" className={BACK}>
       <ArrowLeft size={15} /> Annonces
     </Link>
   )
@@ -153,15 +203,15 @@ function Gallery({ listing }: { listing: ListingFull }) {
   const shown = Math.min(index, images.length - 1)
   const current = images[shown] ?? ''
   return (
-    <section aria-label="Photos" className="flex flex-col gap-2">
+    <section aria-label="Photos" className="flex flex-col gap-2 @7xl:flex-row">
       <SafePhoto
         src={imageUrl(current)}
         alt={listing.title ?? ''}
         seed={`${listing.id}-${shown}`}
-        className="max-h-[480px] w-full rounded-xl bg-panel object-cover"
+        className="max-h-[480px] w-full rounded-xl bg-panel object-cover @7xl:h-[480px] @7xl:min-w-0 @7xl:flex-1"
       />
       {images.length > 1 && (
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div className="flex gap-2 overflow-x-auto pb-1 @7xl:grid @7xl:max-h-[480px] @7xl:w-64 @7xl:shrink-0 @7xl:grid-cols-2 @7xl:content-start @7xl:overflow-x-visible @7xl:overflow-y-auto @7xl:pb-0">
           {images.map((url, i) => (
             <button
               key={url}
@@ -176,7 +226,7 @@ function Gallery({ listing }: { listing: ListingFull }) {
                 alt=""
                 seed={`${listing.id}-${i}`}
                 loading="lazy"
-                className="h-16 w-24 object-cover"
+                className="h-16 w-24 object-cover @7xl:aspect-[3/2] @7xl:h-auto @7xl:w-full"
               />
             </button>
           ))}
@@ -196,7 +246,7 @@ function SourceLink({ listing }: { listing: ListingFull }) {
       href={listing.url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex w-fit items-center gap-1.5 rounded-md bg-accent-strong px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
+      className="flex items-center justify-center gap-1.5 rounded-md bg-accent-strong px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
     >
       Voir l’annonce sur {SITES[listing.site] ?? listing.site}
       <ExternalLink size={14} />

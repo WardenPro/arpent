@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
 import { ApiError, type Chip, type SearchFilters } from '../../api/client'
@@ -36,6 +36,7 @@ import { useAutoSource, useChoropleth, type ChoroplethSource } from './map/choro
 import { boundsOf } from './map/geo'
 import { PriceRamp } from './map/PriceRamp'
 import type { MapClick, MapContext, MapSlots, MapTool } from './map/slots'
+import { ListingOpener } from './opener'
 import { ResultsColumn } from './ResultsColumn'
 import { SearchBox } from './SearchBox'
 
@@ -142,9 +143,11 @@ export function MapExplorer(p: MapExplorerProps) {
     // On a phone the rows are in the drawer: pull it up to show the ad.
     if (ids.length && narrowScreen()) setDrawerOpen(true)
   }, [])
+  // In the split view the ad opens in the panel, beside the conversation.
+  const opener = useContext(ListingOpener)
   const onOpen = useCallback(
-    (id: string) => navigate(`/annonces/${encodeURIComponent(id)}`),
-    [navigate],
+    (id: string) => (opener ? opener(id) : navigate(`/annonces/${encodeURIComponent(id)}`)),
+    [navigate, opener],
   )
   const onMapClick = useCallback(
     (at: MapClick) => {

@@ -4,7 +4,7 @@ import type { Bbox } from '../../api/map'
 import { formatPrice } from '../../lib/format'
 import { maplibregl } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
-import { BLANK, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
+import { blank, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
 import { MapPlaceholder, TILES_PATIENCE_MS } from './MapPlaceholder'
 import { fillColor } from './palette'
 import { communeZoom } from './zoom'
@@ -216,7 +216,7 @@ export default function CommuneMap(props: Props) {
     map.on('error', () => {
       if (fellBack || styled) return
       fellBack = true
-      map.setStyle(BLANK, { diff: false })
+      map.setStyle(blank(), { diff: false })
     })
     // A drag (mouse or finger) and the glide after it: the box follows the
     // hand, not only where it lets go. A zoom of the wheel or the buttons, a
