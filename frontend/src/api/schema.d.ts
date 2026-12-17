@@ -1328,6 +1328,11 @@ export interface components {
       created_at: number
       /** Description */
       description: string
+      /**
+       * Examples
+       * @default []
+       */
+      examples: string[]
       /** Id */
       id: string
       /** Initials */

@@ -165,6 +165,7 @@ export function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     model: null,
     system: true,
     consults: false,
+    examples: [],
     created_at: 1,
     ...extra,
   }

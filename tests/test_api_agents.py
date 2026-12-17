@@ -36,6 +36,16 @@ def test_provided_agents_are_listed_in_order_and_read_only():
     assert c.get(f"/api/v1/agents/{foncier['id']}").json()["name"] == "L'Analyste foncier"
 
 
+def test_provided_agents_offer_questions_to_try_and_personal_ones_none():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    by_name = {a["name"]: a["examples"] for a in _provided(c)}
+    assert by_name == {s.name: list(s.examples) for s in agents.PROVIDED}
+    assert all(1 <= len(e) <= 3 and all(q.strip() for q in e) for e in by_name.values())
+    mine = c.post("/api/v1/agents", json={"name": "Le mien"}).json()
+    assert mine["examples"] == []
+
+
 def test_every_provided_tool_exists_and_none_is_paid_or_dangerous():
     import asyncio
 

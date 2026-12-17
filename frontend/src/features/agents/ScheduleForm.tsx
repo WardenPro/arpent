@@ -16,12 +16,14 @@ export interface ScheduleDraft {
 /** Agent, question, weekdays and time of a schedule. */
 export function ScheduleForm(props: {
   agents: Agent[]
+  /** The agent chosen on opening; the first one otherwise. */
+  agentId?: string
   busy: boolean
   error?: string
   onSubmit: (draft: ScheduleDraft) => void
 }) {
   const [draft, setDraft] = useState<ScheduleDraft>({
-    agentId: props.agents[0]?.id ?? '',
+    agentId: props.agentId ?? props.agents[0]?.id ?? '',
     question: '',
     days: [1],
     time: '08:00',
