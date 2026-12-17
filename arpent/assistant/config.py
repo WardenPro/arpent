@@ -230,7 +230,7 @@ def rename_model(text: str, provider: str, old: str, new: str) -> str:
     key = _child(models, old)[0]
     if key is None:
         raise ValueError("modèle introuvable dans le fichier")
-    if _child(models, new)[0] is not None:
+    if any(k.value == new for k, _ in models.value):
         raise ValueError(f"{provider}/{new} existe déjà")
     edits = [(key, new)] + [
         (ref, f"{provider}/{new}") for name in ("default_model", "council_model")
