@@ -59,6 +59,7 @@ function ModelTest({ model }: { model: string }) {
   const result = test.data
 
   function save(e: FormEvent) {
+    // Stryker disable next-line CallExpression: jsdom does not navigate on a submit; a browser would reload the page
     e.preventDefault()
     const next = name.trim()
     rename.mutate(
@@ -158,6 +159,7 @@ function Providers({ status }: { status: ServiceStatus }) {
       <ul className="mt-2 space-y-1">
         {status.providers.flatMap((p) =>
           // Keyed by place, not name: a renamed model keeps its row and its test.
+          // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
           p.models.map((m, i) => <ModelTest key={`${p.name}#${i}`} model={m} />),
         )}
       </ul>

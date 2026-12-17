@@ -202,10 +202,17 @@ describe('AdminPage', () => {
 
   it('renames a model, then tests it under its new name', async () => {
     const tested: unknown[] = []
-    const spy = stubAdmin({
-      'PUT /api/v1/admin/providers/model': () => ({
-        body: { ...STATUS, providers: [{ ...STATUS.providers[0], models: ['local/rapide-2'] }] },
-      }),
+    const renamed: unknown[] = []
+    const hold = holdReplies()
+    const reply = hold.reply({
+      ...STATUS,
+      providers: [{ ...STATUS.providers[0], models: ['local/rapide-2'] }],
+    })
+    stubAdmin({
+      'PUT /api/v1/admin/providers/model': async (_url: URL, req: Request) => {
+        renamed.push(await req.json())
+        return reply()
+      },
       'POST /api/v1/admin/providers/test': async (_url: URL, req: Request) => {
         tested.push(await req.json())
         return { body: { ok: true, duration_ms: 12 } }
@@ -218,13 +225,28 @@ describe('AdminPage', () => {
     const field = screen.getByLabelText('Nouveau nom du modèle')
     expect(field).toHaveValue('rapide')
     await userEvent.clear(field)
-    await userEvent.type(field, 'rapide-2')
+    await userEvent.type(field, '   ')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await userEvent.type(field, 'rapide-2 ')
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('button', { name: 'Enregistrement…' })).toBeDisabled()
 
+    hold.release()
     expect(await screen.findByText('local/rapide-2')).toBeInTheDocument()
     expect(await screen.findByRole('status')).toHaveTextContent('répond (12 ms)')
-    expect(sent(spy)).toContain('PUT /api/v1/admin/providers/model')
+    expect(renamed).toEqual([{ model: 'local/rapide', name: 'rapide-2' }])
     expect(tested).toEqual([{ model: 'local/rapide-2' }])
+  })
+
+  it('opens the field without the last test result, and drops it on cancel', async () => {
+    stubAdmin()
+    renderPage(<AdminPage me={ADMIN} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Tester la connexion' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('répond (87 ms)')
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.getByRole('button', { name: 'Tester la connexion' })).toBeInTheDocument()
+    expect(screen.queryByText(/répond/)).not.toBeInTheDocument()
   })
 
   it('keeps the field open and says why when a rename is refused, or drops it', async () => {
@@ -247,8 +269,8 @@ describe('AdminPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
     expect(screen.queryByLabelText('Nouveau nom du modèle')).not.toBeInTheDocument()
-    expect(screen.queryByText('local/x existe déjà')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
     expect(screen.getByLabelText('Nouveau nom du modèle')).toHaveValue('rapide')
+    expect(screen.queryByText('local/x existe déjà')).not.toBeInTheDocument()
   })
 })
