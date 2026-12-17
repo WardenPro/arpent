@@ -285,6 +285,8 @@ class AgentOut(BaseModel):
     system: bool  # provided with the site: read-only
     # The general agent: it consults specialists, and its conversations choose their model.
     consults: bool = False
+    # Questions to try, for the provided agents; a personal agent has none.
+    examples: list[str] = []
     created_at: int
 
 

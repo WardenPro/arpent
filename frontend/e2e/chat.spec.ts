@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { openAgent } from './agents'
 
 /**
  * The La Ciotat capture, end to end: the scripted model (e2e/server.py) calls
@@ -148,6 +149,7 @@ test('a message being typed is kept when the page is left and found again', asyn
 
 test('the zone analyst answers with the DVF price chart', async ({ page }) => {
   await page.goto('/agents')
+  await openAgent(page, "L'Analyste de zone")
   await page.getByRole('link', { name: "Discuter avec L'Analyste de zone" }).click()
   await page.getByLabel('Votre message').fill('Les prix à Bordeaux ?')
   await page.getByRole('button', { name: 'Envoyer' }).click()

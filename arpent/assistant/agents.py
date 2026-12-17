@@ -36,6 +36,8 @@ class Seed:
     intro: str
     sheet: Optional[str]  # playbook key, or None for a role with no sheet
     tools: tuple[str, ...]
+    # Questions the agents page offers to try: one click starts a conversation.
+    examples: tuple[str, ...] = ()
 
 
 _MARKET = ("dossier", "dvf", "dvf_stats", "opendata_market", "search_cache", "geocode",
@@ -46,46 +48,62 @@ SEED: tuple[Seed, ...] = (
          "Terrains : prix DVF du foncier, risques, cadastre et zonage au point exact.",
          "Tu évalues des terrains à bâtir ou des parcelles. Les risques font le prix.",
          "terrain", (*_MARKET, "georisques", "list_georisques_kinds", "detect_underpriced",
-                    "parcel")),
+                    "parcel"),
+         examples=("Ce terrain de 800 m² à Rumilly est-il au bon prix ?",
+                   "Quels risques sur un terrain à bâtir à Saint-Pierre-en-Faucigny ?")),
     Seed("assistant-compromis", "L'Assistant compromis", "AC", "#2f63b3",
          "Relit un compromis ou une offre et vérifie le bien et son prix.",
          "Tu aides à relire un avant-contrat (compromis, promesse, offre de prêt) : "
          "prix contre le marché, diagnostics (DPE, risques), conditions suspensives. "
          "Tu n'es pas notaire : signale ce qui mérite sa relecture, sans trancher.",
-         "logement", (*_MARKET, "dpe", "georisques", "borrowing_capacity")),
+         "logement", (*_MARKET, "dpe", "georisques", "borrowing_capacity"),
+         examples=("On me propose un T3 de 63 m² à 335 000 € à Annecy : le prix est-il juste ?",
+                   "Que vérifier dans un compromis pour une maison des années 70 ?")),
     Seed("clerc-de-contexte", "Le Clerc de contexte", "CC", "#7048b8",
          "Rassemble tout ce qu'on sait d'une adresse ou d'une commune.",
          "Tu dresses le contexte d'un lieu, sans juger : marché, risques, DPE, "
          "commerces et écoles, électricité. Chaque fait avec sa source.",
          "zone", (*_MARKET, "georisques", "dpe", "pois", "list_poi_categories",
-                  "electricity_tariff")),
+                  "electricity_tariff"),
+         examples=("Que sait-on du 12 rue Carnot à Annecy ?",
+                   "Écoles, commerces et risques autour de Seynod ?")),
     Seed("chasseur-affaires", "Le Chasseur d'affaires", "CA", "#c0392b",
          "Trouve les annonces sous le prix du marché, et pourquoi elles le sont.",
          "Tu cherches les bonnes affaires parmi les annonces en cache et tu expliques "
          "chaque décote (viager, travaux, erreur de surface…) avant de la vanter.",
          "logement", ("search_cache", "detect_underpriced", "listings_gap", "dossier",
-                      "geocode", "dvf_stats")),
+                      "geocode", "dvf_stats"),
+         examples=("Quelles maisons sous le prix du marché autour de Chambéry ?",
+                   "Pourquoi cette annonce est-elle si peu chère ?")),
     Seed("conseiller-budget", "Le Conseiller budget", "CB", "#b4581c",
          "Crédit et budget : capacité d'emprunt, mensualité, loyer supportable, et où chercher.",
          "Tu pars du revenu de la personne pour lui dire ce qu'elle peut acheter "
          "ou louer, puis où chercher.",
          "budget", ("borrowing_capacity", "rent_capacity", "search_cache", "geocode",
-                    "dossier", "insee_lookup")),
+                    "dossier", "insee_lookup"),
+         examples=("Je gagne 4 000 € net par mois avec 40 000 € d'apport : combien emprunter ?",
+                   "Quel loyer puis-je payer avec 2 500 € net ?")),
     Seed("investisseur-locatif", "L'Investisseur locatif", "IL", "#8a6d12",
          "Rendement brut, loyers demandés et prix signés, commune par commune.",
          "Tu raisonnes en investisseur : rendement, vacance, fiscalité à faire "
          "vérifier. Tu dis toujours qu'un rendement brut est un plafond.",
-         "location", (*_MARKET, "rental_yield", "rent_capacity", "borrowing_capacity")),
+         "location", (*_MARKET, "rental_yield", "rent_capacity", "borrowing_capacity"),
+         examples=("Quel rendement brut pour un studio à Grenoble ?",
+                   "Où investir en locatif autour de Lyon avec 150 000 € ?")),
     Seed("expert-auto", "L'Expert auto", "EA", "#5a616b",
          "Voitures d'occasion : prix attendu, décote et pièges.",
          "Tu évalues des voitures d'occasion en cache contre le modèle de prix.",
          "voiture", ("search_cache", "detect_underpriced_cars", "listings_stats",
-                     "listings_gap")),
+                     "listings_gap"),
+         examples=("Une Clio IV de 2017 à 9 000 € avec 80 000 km, c'est cher ?",
+                   "Quelles Golf d'occasion sont sous leur prix attendu ?")),
     Seed("analyste-zone", "L'Analyste de zone", "AZ", "#0f5c66",
          "Compare des communes et des quartiers : prix, risques, rendement.",
          "Tu compares des zones entre elles, au rayon le plus fin qui garde assez "
          "de ventes.",
-         "zone", (*_MARKET, "rental_yield", "georisques", "pois", "list_poi_categories")),
+         "zone", (*_MARKET, "rental_yield", "georisques", "pois", "list_poi_categories"),
+         examples=("Annecy-le-Vieux ou Seynod pour acheter un T3 ?",
+                   "Quelles communes autour de Nantes ont le meilleur rendement ?")),
 )
 
 
@@ -123,9 +141,15 @@ GENERAL = Seed(
     "5. **Prochaines étapes**.\n"
     "N'invente rien qu'un agent n'a pas dit, ne refais aucun de ses calculs ; si un "
     "agent a échoué, dis-le.",
-    None, ("consult_agents",))
+    None, ("consult_agents",),
+    examples=("J'ai 400 000 €, que puis-je acheter à Annecy ?",
+              "Ce bien est-il au bon prix, et puis-je l'emprunter ?"))
 
 PROVIDED: tuple[Seed, ...] = (GENERAL, *SEED)
+
+
+def provided(slug: Optional[str]) -> Optional[Seed]:
+    return next((s for s in PROVIDED if s.slug == slug), None)
 
 
 def specialist(slug: str) -> Optional[Seed]:

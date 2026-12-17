@@ -153,12 +153,22 @@ function ScheduleCardSkeleton() {
   )
 }
 
-function CreateDialog({ agents, onClose }: { agents: Agent[]; onClose: () => void }) {
+/** A new schedule, for the agent given or one picked in the form. */
+export function ScheduleDialog({
+  agents,
+  agentId,
+  onClose,
+}: {
+  agents: Agent[]
+  agentId?: string
+  onClose: () => void
+}) {
   const create = useCreateSchedule()
   return (
     <Modal title="Nouvelle planification" onClose={onClose}>
       <ScheduleForm
         agents={agents}
+        agentId={agentId}
         busy={create.isPending}
         error={create.error ? create.error.message : undefined}
         onSubmit={(d) => create.mutate(toBody(d), { onSuccess: onClose })}
@@ -205,7 +215,7 @@ export function SchedulesSection({ agents }: { agents: Agent[] }) {
           ? Array.from({ length: 2 }, (_, i) => <ScheduleCardSkeleton key={i} />)
           : list.map((s) => <ScheduleCard key={s.id} schedule={s} />)}
       </ul>
-      {creating && <CreateDialog agents={agents} onClose={() => setCreating(false)} />}
+      {creating && <ScheduleDialog agents={agents} onClose={() => setCreating(false)} />}
     </section>
   )
 }
