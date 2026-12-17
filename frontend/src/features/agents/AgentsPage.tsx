@@ -226,7 +226,10 @@ function AgentDetail({
     ? (models.find((m) => m.id === agent.model)?.label ?? agent.model)
     : 'celui du site, par défaut'
   return (
-    <article aria-labelledby="agent-name" className="rounded-xl border border-line bg-panel p-5">
+    <article
+      aria-labelledby="agent-name"
+      className="mosaic-warm rounded-xl border border-line p-5 md:p-7"
+    >
       <button
         type="button"
         onClick={onBack}
@@ -237,7 +240,7 @@ function AgentDetail({
       <div className="flex items-start gap-3">
         <AgentAvatar agent={agent} size="lg" />
         <div className="min-w-0">
-          <h2 id="agent-name" className="text-lg font-semibold">
+          <h2 id="agent-name" className="mb-1 text-2xl font-semibold tracking-tight">
             {agent.name}
           </h2>
           <p className="text-sm text-muted">{agent.description || 'Sans description.'}</p>
@@ -330,7 +333,7 @@ export function AgentsPage() {
       <AgentRow key={a.id} agent={a} selected={a.id === selected?.id} onPick={() => pick(a.id)} />
     ))
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+    <div className="workspace-page agents-page">
       {/* A phone stacks the text over the button: side by side, the text
           shrank to a column of two words a line. */}
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -354,7 +357,7 @@ export function AgentsPage() {
           Les agents ne se chargent pas.
         </p>
       )}
-      <div className="mt-6 grid items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <nav
           aria-label="Liste des agents"
           className={`overflow-hidden rounded-xl border border-line bg-panel pb-2 ${asked ? 'hidden lg:block' : NO_CLASS}`}

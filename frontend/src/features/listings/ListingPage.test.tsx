@@ -87,7 +87,7 @@ describe('ListingPage', () => {
     const columns = screen.getByRole('complementary', { name: 'Prix et localisation' })
     expect(columns.parentElement).toHaveProperty(
       'className',
-      'grid grid-cols-1 gap-6 @5xl:grid-cols-[minmax(0,1fr)_380px] @5xl:grid-rows-[auto_auto_1fr] @5xl:gap-x-8 @7xl:grid-cols-[minmax(0,1fr)_440px]',
+      'grid grid-cols-1 gap-6 @5xl:grid-cols-[minmax(0,1fr)_minmax(400px,40%)] @5xl:grid-rows-[auto_auto_1fr] @5xl:gap-x-8 @7xl:grid-cols-[minmax(0,1fr)_minmax(480px,39%)]',
     )
     expect(screen.getByRole('link', { name: 'Annonces' })).toHaveProperty(
       'className',

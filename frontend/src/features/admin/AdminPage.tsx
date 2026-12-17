@@ -233,7 +233,7 @@ function Invites() {
 /** `/admin` : accounts, quotas, invitations, the site's health and BrightData. */
 export function AdminPage({ me }: { me: Me }) {
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+    <div className="workspace-page admin-page">
       <h1 className="text-2xl font-semibold tracking-tight">Administration</h1>
       <Users me={me} />
       <Invites />

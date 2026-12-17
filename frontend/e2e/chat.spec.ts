@@ -18,6 +18,16 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await expect(page.getByText('2 appels d’outil')).toBeVisible()
   const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
   await expect(card.getByRole('article')).toHaveCount(1)
+  // The composer has its own row and never covers the bottom of the deck.
+  await card.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+  const composer = page.getByLabel('Votre message').locator('xpath=ancestor::form')
+  await expect
+    .poll(async () => {
+      const deck = await card.boundingBox()
+      const input = await composer.boundingBox()
+      return deck && input && deck.y + deck.height <= input.y + 1
+    })
+    .toBe(true)
   // A stacked deck, the best ad on top: the arrow brings the next one forward.
   await expect(card.getByText('Le meilleur choix')).toBeVisible()
   await card.getByRole('button', { name: 'Annonce suivante' }).click()

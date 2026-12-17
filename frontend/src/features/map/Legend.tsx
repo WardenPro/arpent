@@ -30,7 +30,7 @@ export function Legend({ data, pins, loading }: Props) {
     <section
       aria-label="Légende"
       aria-busy={loading}
-      className="w-72 max-w-full rounded-xl border border-line bg-bg/95 p-3 text-xs shadow-lg backdrop-blur"
+      className="mosaic-warm w-72 max-w-full rounded-2xl border border-line p-3 md:w-80 md:p-5 text-xs shadow-lg backdrop-blur"
     >
       <h2 className="font-semibold tracking-wide text-muted uppercase">
         Prix de vente (€/m², ventes) · zone affichée

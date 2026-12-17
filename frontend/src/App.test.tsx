@@ -103,6 +103,7 @@ describe('App', () => {
   it('keeps the rail open on a wide screen when one of its links is followed', async () => {
     stubApi()
     renderAt('/')
+    await userEvent.click(await screen.findByRole('button', { name: 'Déplier la barre latérale' }))
     await userEvent.click(await screen.findByRole('link', { name: 'Documents' }))
     expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: MAIN })).toBeInTheDocument()
@@ -132,7 +133,10 @@ describe('App', () => {
     await userEvent.type(screen.getByLabelText('Mot de passe'), 'correct horse battery')
     await userEvent.click(screen.getByRole('button', { name: 'Se connecter' }))
     expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
-    expect(screen.getByText('Camille')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Mon compte (Camille)' })).toHaveAttribute(
+      'href',
+      '/compte',
+    )
     expect(sent(spy).filter((r) => r === 'POST /api/v1/auth/login')).toHaveLength(2)
   })
 

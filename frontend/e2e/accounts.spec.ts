@@ -45,6 +45,7 @@ test('the admin invites a friend, who registers and has an empty space of their 
   expect(put.status()).toBe(204)
   const forged = await page.request.put('/api/v1/me/favorites/demo000', { data: fav })
   expect(forged.status()).toBe(403)
+  await page.getByRole('button', { name: 'Déplier la barre latérale' }).click()
   await page.getByRole('button', { name: 'Inviter un proche' }).click()
   await page.getByRole('button', { name: 'Créer le lien' }).click()
   const link = await page.getByLabel('Lien d’invitation').inputValue()
@@ -59,8 +60,10 @@ test('the admin invites a friend, who registers and has an empty space of their 
   await tab.getByRole('button', { name: 'Créer mon compte' }).click()
   await expect(tab.getByRole('heading', { name: 'Explorer les annonces' })).toBeVisible()
   // The admin's favourite is not the friend's.
+  await tab.getByRole('button', { name: 'Déplier la barre latérale' }).click()
   await expect(tab.getByText('Aucun favori.')).toBeVisible()
   await tab.goto(path)
+  await tab.getByRole('button', { name: 'Déplier la barre latérale' }).click()
   await tab.getByRole('button', { name: 'Se déconnecter' }).click()
   // Wait for the logout to land: navigating sooner can beat the request, and
   // a live session sends the used invite link on to /annonces.

@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './mosaic.css';
 
 /* Dark is the default (the reference captures); `.light` on <html> flips it.
    Colours sampled from the captures — see docs/PLAN-WEB.md. */

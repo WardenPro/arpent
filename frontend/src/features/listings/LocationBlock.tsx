@@ -39,7 +39,7 @@ function Located({ listing, lat, lng }: { listing: ListingFull; lat: number; lng
       <h2 id="localisation" className="text-lg font-semibold">
         Localisation
       </h2>
-      <div className="relative h-56 overflow-hidden rounded-xl border border-line bg-panel-hover">
+      <div className="relative h-72 @5xl:h-[clamp(320px,40dvh,460px)] overflow-hidden rounded-xl border border-line bg-panel-hover">
         {map(false)}
         <button
           type="button"
