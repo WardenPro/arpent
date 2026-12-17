@@ -25,6 +25,7 @@ whole assistant down. The browser only ever sees `public_models()`.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -208,51 +209,33 @@ def _first_line(e: Exception) -> str:
 MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$")
 
 
+def _child(node: Any, key: str) -> tuple[Any, Any]:
+    """The key and value nodes of `key` in a composed YAML mapping, or Nones."""
+    for k, v in node.value if isinstance(node, yaml.MappingNode) else ():
+        if k.value == key:
+            return k, v
+    return None, None
+
+
 def rename_model(text: str, provider: str, old: str, new: str) -> str:
     """`text` with model `old` of `provider` renamed `new`, its settings kept.
 
-    Only that model's key line changes, plus `default_model` and `council_model`
-    when they name it: the file keeps its comments and its layout. The result is
-    validated before it is returned; ValueError says why it cannot be done."""
+    Only that model's key changes, plus `default_model` and `council_model` when
+    they name it: the parser says where each one stands, so the file keeps its
+    comments and its layout. ValueError says why it cannot be done."""
     if not MODEL_NAME.match(new):
         raise ValueError("nom de modèle invalide")
-    current = (yaml.safe_load(text) or {}).get("providers", {}).get(provider, {})
-    if new in (current.get("models") or {}):
-        raise ValueError(f"{provider}/{new} existe déjà")
-    lines = text.splitlines(keepends=True)
-    provider_key = re.compile(rf"^(\s*)[\"']?{re.escape(provider)}[\"']?\s*:")
-    model_key = re.compile(rf"^(\s*)([\"']?){re.escape(old)}\2(\s*:)")
-    inside: Optional[int] = None  # the provider key's indentation, once inside its block
-    done = False
-    for i, line in enumerate(lines):
-        indent = len(line) - len(line.lstrip())
-        if inside is not None and line.strip() and not line.lstrip().startswith("#") \
-                and indent <= inside:
-            inside = None
-        if inside is None:
-            m = provider_key.match(line)
-            if m and indent > 0:
-                inside = indent
-            continue
-        m = model_key.match(line)
-        if m:
-            lines[i] = f'{m.group(1)}"{new}"{m.group(3)}{line[m.end():]}'
-            done = True
-            break
-    if not done:
+    root = yaml.compose(text)
+    models = _child(_child(_child(root, "providers")[1], provider)[1], "models")[1]
+    key = _child(models, old)[0]
+    if key is None:
         raise ValueError("modèle introuvable dans le fichier")
-    ref = re.compile(rf"^((?:default|council)_model\s*:\s*)([\"']?){re.escape(f'{provider}/{old}')}\2(\s*(?:#.*)?)$")
-    for i, line in enumerate(lines):
-        body, eol = line.rstrip("\r\n"), line[len(line.rstrip("\r\n")):]
-        m = ref.match(body)
-        if m:
-            lines[i] = f'{m.group(1)}"{provider}/{new}"{m.group(3)}{eol}'
-    renamed = "".join(lines)
-    raw = yaml.safe_load(renamed) or {}
-    try:
-        models = Config.model_validate(raw).providers[provider].models
-    except (ValidationError, KeyError) as e:
-        raise ValueError("le fichier ne serait plus valide") from e
-    if new not in models or old in models:
-        raise ValueError("le fichier ne serait plus valide")
-    return renamed
+    if _child(models, new)[0] is not None:
+        raise ValueError(f"{provider}/{new} existe déjà")
+    edits = [(key, new)] + [
+        (ref, f"{provider}/{new}") for name in ("default_model", "council_model")
+        if (ref := _child(root, name)[1]) is not None and ref.value == f"{provider}/{old}"]
+    # From the end, so the positions of the edits still to make stay right.
+    for node, value in sorted(edits, key=lambda e: -e[0].start_mark.index):
+        text = text[:node.start_mark.index] + json.dumps(value) + text[node.end_mark.index:]
+    return text
