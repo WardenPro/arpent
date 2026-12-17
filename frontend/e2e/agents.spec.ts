@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { openAgent } from './agents'
 
 /**
  * Lot 7: the provided agents, a personal one, and a chat with it. The
@@ -18,6 +19,7 @@ test('provided agents are listed and the page is accessible', async ({ page }) =
 
 test('the general agent consults specialists and says who said what', async ({ page }) => {
   await page.goto('/agents')
+  await openAgent(page, "L'Agent général")
   await page.getByRole('link', { name: "Discuter avec L'Agent général" }).click()
   await expect(page.getByText("avec L'Agent général")).toBeVisible()
   await page.getByLabel('Votre message').fill('Un appartement vue mer à La Ciotat ?')
@@ -39,6 +41,8 @@ test('create an agent, chat with it, its tool list holds, delete it', async ({ p
   await dialog.getByRole('button', { name: 'Enregistrer' }).click()
   await expect(dialog).toBeHidden()
 
+  await openAgent(page, name)
+  await expect(page.getByRole('article', { name })).toContainText('Dossier d’un lieu')
   await page.getByRole('link', { name: `Discuter avec ${name}` }).click()
   await expect(page).toHaveURL(/\/chat\?agent=[a-f0-9]{32}$/)
   await expect(page.getByText(`avec ${name}`)).toBeVisible()
@@ -52,7 +56,8 @@ test('create an agent, chat with it, its tool list holds, delete it', async ({ p
   await expect(page.getByText(`avec ${name}`)).toBeVisible()
 
   await page.goto('/agents')
+  await openAgent(page, name)
   page.once('dialog', (d) => void d.accept())
   await page.getByRole('button', { name: `Supprimer ${name}` }).click()
-  await expect(page.getByRole('button', { name: `Supprimer ${name}` })).toHaveCount(0)
+  await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
 })
