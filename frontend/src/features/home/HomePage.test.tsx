@@ -85,6 +85,30 @@ describe('HomePage', () => {
     expect(screen.queryByRole('status', { name: /^Chargement/ })).not.toBeInTheDocument()
   })
 
+  it('keeps the draft and sends the question to the selected agent', async () => {
+    const agent = makeAgent('budget')
+    let body: unknown
+    stubApi({
+      'GET /api/v1/agents': () => ({ body: [agent] }),
+      'POST /api/v1/chats': async (_url, req) => {
+        body = await req.json()
+        return { status: 201, body: CHAT }
+      },
+    })
+    renderPage(<HomePage me={ME} />)
+    const user = userEvent.setup()
+    await user.selectOptions(
+      screen.getByLabelText('Choisir un agent'),
+      await screen.findByRole('option', { name: agent.name }),
+    )
+    const question = screen.getByLabelText('Votre question')
+    await user.type(question, 'Mon apport suffit-il ?')
+    await user.click(screen.getByRole('button', { name: 'Estimer mon budget' }))
+    expect(question).toHaveValue('Mon apport suffit-il ?')
+    await user.click(screen.getByRole('button', { name: 'Demander à l’assistant' }))
+    await waitFor(() => expect(body).toEqual({ agent_id: agent.id }))
+  })
+
   it('starts a conversation from the question box', async () => {
     const spy = stubApi({
       'GET /api/v1/chats': () => ({ body: [] }),
