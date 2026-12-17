@@ -132,25 +132,27 @@ export function MapPage() {
   }
 
   return (
-    <div className="relative h-full min-h-[480px]">
+    <div className="relative flex h-full min-h-[480px] flex-col gap-3">
       <h1 className="sr-only">Carte</h1>
-      <Suspense fallback={<MapPlaceholder offline={!online} />}>
-        <CommuneMap
-          data={communes.data}
-          listings={pins}
-          base={base}
-          focus={focus}
-          selected={selected}
-          onMove={onMove}
-          onSelect={setSelected}
-          onOpen={onOpen}
-        />
-      </Suspense>
-      <div className="pointer-events-none absolute top-3 right-3 left-12 z-10 md:left-3 flex flex-wrap items-start gap-2">
+      <div className="absolute inset-0">
+        <Suspense fallback={<MapPlaceholder offline={!online} />}>
+          <CommuneMap
+            data={communes.data}
+            listings={pins}
+            base={base}
+            focus={focus}
+            selected={selected}
+            onMove={onMove}
+            onSelect={setSelected}
+            onOpen={onOpen}
+          />
+        </Suspense>
+      </div>
+      <div className="pointer-events-none relative z-10 mt-3 mr-3 ml-12 flex shrink-0 flex-wrap items-center gap-2 md:mx-6 md:mt-6">
         <form
           role="search"
           onSubmit={submit}
-          className="pointer-events-auto flex min-w-0 flex-1 basis-80 items-center gap-2 rounded-xl border border-line bg-bg/95 px-3 py-2 shadow"
+          className="pointer-events-auto flex min-w-0 flex-1 basis-80 items-center gap-2 rounded-2xl border border-line bg-panel px-4 py-3 shadow-lg md:py-4"
         >
           <Search size={16} aria-hidden="true" className="shrink-0 text-muted" />
           <input
@@ -161,7 +163,7 @@ export function MapPage() {
             className="-my-2.5 min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-muted"
           />
         </form>
-        <div className="pointer-events-auto flex flex-wrap gap-2">
+        <div className="pointer-events-auto flex flex-wrap gap-2 md:rounded-2xl md:border md:border-line md:bg-panel md:p-2">
           <Toggle label="Marché" options={KINDS} value={kind} onChange={setKind} />
           <Toggle label="Fond de carte" options={BASES} value={base} onChange={setBase} />
         </div>
@@ -178,7 +180,9 @@ export function MapPage() {
           )}
         </p>
       </div>
-      <div className="absolute bottom-8 left-3 z-10 max-w-[calc(100%-4.5rem)]">
+      <div
+        className={`absolute bottom-8 left-3 z-10 max-w-[calc(100%-4.5rem)] md:left-6 ${commune ? 'hidden @3xl/workspace:block' : ''}`}
+      >
         {communes.isError ? (
           <p role="alert" className="rounded-xl border border-line bg-bg/95 p-3 text-sm shadow">
             Données de prix indisponibles.
@@ -188,7 +192,7 @@ export function MapPage() {
         )}
       </div>
       {commune && (
-        <div className="absolute top-28 right-3 z-10 max-w-[calc(100%-1.5rem)]">
+        <div className="relative z-10 mr-3 mb-8 max-w-[calc(100%-1.5rem)] self-end overflow-y-auto md:mr-6">
           <CommunePanel
             commune={commune}
             kind={kind}

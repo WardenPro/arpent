@@ -214,17 +214,21 @@ function Conversation({
   const [list, composer] = children
   const { scroller, content, onScroll, atBottom, toBottom } = useStickToBottom(followKey)
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div className={`flex h-full min-w-0 flex-col ${empty ? 'empty-chat' : ''}`}>
       {/* pl-12: room for the rail's floating button on a phone. */}
-      <header className="flex items-center justify-between border-b border-line py-2.5 pr-4 pl-12 md:pl-4">
+      <header className="flex items-center shrink-0 justify-between border-b border-line py-3 pr-4 pl-12 md:py-5 md:pl-6">
         <div className="flex min-w-0 items-center gap-2">
           {agent && <AgentAvatar agent={agent} size="sm" />}
           {loading ? (
             <Skeleton className="h-3.5 w-40" />
           ) : (
-            <h1 className="truncate text-sm font-semibold">{title}</h1>
+            <h1 className="truncate font-semibold tracking-tight md:text-xl">{title}</h1>
           )}
-          {agent && <span className="shrink-0 text-xs text-muted">avec {agent.name}</span>}
+          {agent && (
+            <span className="max-w-[35%] shrink-0 truncate text-xs text-muted">
+              avec {agent.name}
+            </span>
+          )}
         </div>
         <Link
           to="/chat"
@@ -237,12 +241,13 @@ function Conversation({
       <div
         ref={scroller}
         onScroll={onScroll}
-        className="relative flex-1 overflow-x-hidden overflow-y-auto"
+        className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
         <div ref={content} className="mx-auto w-full max-w-3xl px-4 py-6">
           {empty ? (
-            <div className="pt-[18vh] text-center">
-              <p className="text-2xl font-semibold tracking-tight">
+            <div className="pt-[10dvh] text-center">
+              <img src="/favicon.svg" alt="" className="mx-auto mb-6 size-14" />
+              <p className="text-3xl font-semibold tracking-tight md:text-4xl">
                 {agent ? agent.name : 'Que cherchez-vous ?'}
               </p>
               <p className="mt-2 text-sm text-muted">
@@ -270,7 +275,7 @@ function Conversation({
           </button>
         )}
       </div>
-      <div className="mx-auto w-full max-w-3xl px-4 pb-4">{composer}</div>
+      <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-3 pb-4">{composer}</div>
     </div>
   )
 }

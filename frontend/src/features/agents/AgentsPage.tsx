@@ -133,7 +133,7 @@ export function AgentsPage() {
   const provided = agents.data?.filter((a) => a.system) ?? []
   const mine = agents.data?.filter((a) => !a.system) ?? []
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+    <div className="workspace-page agents-page">
       {/* A phone stacks the text over the button: side by side, the text
           shrank to a column of two words a line. */}
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -165,7 +165,7 @@ export function AgentsPage() {
           <p className="mt-2 text-sm text-muted">Vous n’avez pas encore créé d’agent.</p>
         ) : (
           <ul
-            className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            className="mt-3 grid gap-3 @2xl/workspace:grid-cols-2 @5xl/workspace:grid-cols-1"
             aria-busy={agents.isPending}
           >
             {agents.isPending

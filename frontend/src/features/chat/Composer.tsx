@@ -76,7 +76,7 @@ export function Composer(props: Props) {
   return (
     <form
       onSubmit={submit}
-      className="rounded-2xl border border-line bg-panel p-2 focus-within:border-muted"
+      className="mosaic-warm rounded-2xl border border-line p-2 focus-within:border-accent md:p-3"
     >
       {attached.length > 0 && (
         <ul aria-label="Documents joints" className="flex flex-wrap gap-1.5 px-1 pb-1">

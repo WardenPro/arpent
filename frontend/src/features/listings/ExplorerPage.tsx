@@ -32,7 +32,7 @@ export function ExplorerPage() {
   // The map view takes the whole page; the list keeps the page's margins.
   if (params.get('vue') === 'carte') return <Explorer params={params} onParams={setParams} />
   return (
-    <div className="mx-auto max-w-7xl px-4 pt-14 pb-6 sm:px-8 md:pt-6">
+    <div className="workspace-page listings-page">
       <Explorer params={params} onParams={setParams} />
     </div>
   )
@@ -314,7 +314,8 @@ function Results({ state: search, more, listings, rows, onClear, schoolLevel }: 
   )
 }
 
-const GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 [&>li>article]:w-full'
+const GRID =
+  'grid grid-cols-1 gap-5 @2xl/workspace:grid-cols-2 @6xl/workspace:grid-cols-3 [&>li>article]:w-full'
 /** The split view: one ad per row, laid out by the panel's width, not the screen's. */
 const ROWS = '@container flex flex-col gap-6 [&>li>article]:w-full'
 

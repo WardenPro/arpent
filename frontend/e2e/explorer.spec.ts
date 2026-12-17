@@ -125,6 +125,7 @@ test('detail page, favourite and recent view in the sidebar', async ({ page }) =
     '_blank',
   )
   // Favourite and recent view, kept server-side: still there after a reload.
+  await page.getByRole('button', { name: 'Déplier la barre latérale' }).click()
   const rail = page.getByRole('complementary', { name: 'Navigation principale' })
   await expect(
     rail
@@ -133,6 +134,7 @@ test('detail page, favourite and recent view in the sidebar', async ({ page }) =
       .first(),
   ).toBeVisible()
   await page.reload()
+  await page.getByRole('button', { name: 'Déplier la barre latérale' }).click()
   await expect(rail.getByText('Aucune annonce consultée.')).toHaveCount(0)
   await expect(rail.getByText('Aucun favori.')).toHaveCount(0)
 })

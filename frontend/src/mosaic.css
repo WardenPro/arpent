@@ -1,0 +1,306 @@
+/* The workspace container excludes the drawer. Embedded views (chat picks,
+   the split explorer and map popovers) keep their own card dimensions. */
+:root {
+  --mosaic-wash: radial-gradient(ellipse at top right, rgb(240 97 45 / 14%), transparent 72%);
+}
+.dark {
+  --mosaic-wash: radial-gradient(ellipse at top right, rgb(240 97 45 / 25%), transparent 72%);
+}
+.workspace-page {
+  max-width: 1340px;
+  margin-inline: auto;
+  padding: 3.75rem 1rem 2rem;
+}
+.workspace-page h1,
+.auth-page h1 {
+  font-size: clamp(1.875rem, 3vw, 2.625rem);
+  line-height: 1.15;
+  letter-spacing: -0.05em;
+  margin-bottom: 0.625rem;
+}
+.workspace-page h1:not(.sr-only)::after,
+.auth-page h1::after {
+  content: '';
+  display: inline-block;
+  margin-left: 0.06em;
+  width: 0.13em;
+  height: 0.13em;
+  border-radius: 100%;
+  background: var(--color-accent);
+}
+.workspace-page > p,
+.notifications-page > div:first-child p {
+  max-width: 85ch;
+  line-height: 1.6;
+}
+.workspace-page section > h2,
+.workspace-page section > div > h2,
+#schedules {
+  font-size: 1.1rem;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin-bottom: 0.6rem;
+}
+.workspace-page .rounded-xl.border {
+  border-radius: 1.125rem;
+}
+.workspace-page :is(a, button).bg-accent-strong,
+.auth-page button.bg-accent-strong,
+main > article aside a.bg-accent-strong {
+  padding: 0.65rem 1rem;
+  background: var(--color-accent);
+  color: #160c07;
+  font-weight: 600;
+  border-radius: 0.7rem;
+}
+.workspace-page :is(a, button).bg-accent-strong:hover,
+.auth-page button.bg-accent-strong:hover,
+main > article aside a.bg-accent-strong:hover {
+  background: #ff8251;
+}
+.workspace-page :is(input, textarea).border,
+.auth-page input {
+  border-radius: 0.7rem;
+  padding: 0.75rem;
+}
+.account-page > section,
+.admin-page > section,
+.pricing-page > section,
+.agents-page > section:not([aria-labelledby='provided']),
+.notification-columns section {
+  border: 1px solid var(--border);
+  background-color: var(--panel);
+  border-radius: 1.25rem;
+  padding: clamp(1rem, 2vw, 1.625rem);
+}
+.mosaic-warm,
+.account-page > section:last-child,
+.admin-page > [aria-labelledby='admin-invites'],
+.pricing-page [aria-labelledby='your-month'],
+.agents-page > [aria-labelledby='mine'],
+.agents-page #provided + ul > li:first-child,
+.notification-columns [aria-labelledby='device-push'],
+.documents-page > .border-dashed,
+.documents-page > p.inline-flex,
+.listings-page form[role='search'] {
+  background-color: var(--panel);
+  background-image: var(--mosaic-wash);
+}
+.account-page section form,
+.account-page section ul,
+.admin-page section > .border {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.account-page section li {
+  padding: 1.25rem 0;
+}
+.pricing-page {
+  max-width: 1160px;
+}
+.pricing-page #your-month + p {
+  font-size: 3.25rem;
+  line-height: 1.1;
+  margin: 1.25rem 0;
+}
+.pricing-page dl > div {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+.pricing-page section li {
+  margin-top: 1.25rem;
+  font-size: 1rem;
+}
+.documents-page > .border-dashed {
+  padding-block: 3rem;
+  gap: 1rem;
+  border-color: var(--accent-text);
+}
+.documents-page > .border-dashed.border-accent {
+  border-style: solid;
+  background-color: var(--panel-hover);
+}
+.documents-page section li {
+  padding: 1rem;
+}
+.documents-page section li > div:first-of-type {
+  flex-basis: 60%;
+}
+.notification-columns section {
+  margin-top: 1.5rem;
+}
+.notification-columns [role='group'] > button[aria-pressed='true'] {
+  border-radius: 2rem;
+  background: var(--panel-hover);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+  padding: 0.5rem 1rem;
+}
+.agents-page #provided + ul {
+  gap: 1.125rem;
+}
+.agents-page #provided + ul > li {
+  padding: 1.375rem;
+  gap: 1.25rem;
+}
+.agents-page #provided + ul > li > div:first-child {
+  flex-direction: column;
+}
+.agents-page #provided + ul span.rounded-full {
+  border-radius: 14px;
+  width: 46px;
+  height: 46px;
+  font-size: 15px;
+}
+.agents-page #provided + ul h3 {
+  font-size: 1.25rem;
+  letter-spacing: -0.025em;
+  margin-bottom: 0.5rem;
+}
+.agents-page #provided + ul a {
+  padding: 0.55rem 0.95rem;
+  border-radius: 0.75rem;
+}
+.agents-page [aria-labelledby='schedules'] ul {
+  grid-template-columns: minmax(0, 1fr);
+}
+.agents-page dialog {
+  border-radius: 1.25rem;
+  background-image: var(--mosaic-wash);
+}
+.listings-page form[role='search'] {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+}
+.listings-page form[role='search'] > div:first-child {
+  background: var(--bg);
+  border-radius: 0.875rem;
+}
+.listings-page article [data-part='photo'] {
+  height: 11rem;
+  margin: 0.55rem;
+  border-radius: 0.8rem;
+  overflow: hidden;
+}
+.listings-page article [data-part='body'] {
+  padding: 0.625rem 1.25rem 1.25rem;
+  gap: 0.375rem;
+}
+.listings-page article [data-part='body'] > div:first-child {
+  flex-wrap: wrap;
+}
+.listings-page article [data-part='body'] > div:first-child > span:first-child {
+  font-size: 1.5rem;
+  letter-spacing: -0.035em;
+  font-weight: 580;
+}
+.listings-page article h2 a {
+  font-size: 1rem;
+  font-weight: 550;
+}
+.empty-chat {
+  background: radial-gradient(ellipse at 50% 30%, rgb(240 97 45 / 16%), transparent 44%);
+}
+.empty-chat > div.relative {
+  flex: 0 1 48%;
+}
+.missing-page h1:before {
+  content: '404';
+  display: block;
+  font-size: 5rem;
+  margin-bottom: 1.5rem;
+  color: var(--accent-text);
+}
+.auth-page > div {
+  max-width: 425px;
+}
+.auth-page > div > p:first-child {
+  font-size: 1.3rem;
+  margin-bottom: 3rem;
+}
+.auth-page img {
+  width: 32px;
+  height: 32px;
+}
+@media (min-width: 768px) {
+  .workspace-page {
+    padding: 2.5rem clamp(1.5rem, 3vw, 2.75rem);
+  }
+  .auth-page {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    padding: 2rem;
+    gap: 4vw;
+  }
+  .auth-page::before {
+    content: '';
+    height: calc(100dvh - 4rem);
+    border-radius: 1.7rem;
+    background: url('/mosaique.svg') center/cover;
+  }
+  .auth-page > div {
+    justify-self: center;
+  }
+}
+@container workspace (min-width: 62rem) {
+  .workspace-page:is(.documents-page, .account-page, .agents-page, .admin-page),
+  .notification-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    align-items: start;
+  }
+  .workspace-page:is(.documents-page, .account-page, .agents-page, .admin-page) > * {
+    margin: 0;
+    min-width: 0;
+    grid-column: 1/-1;
+  }
+  .workspace-page.account-page > section,
+  .workspace-page.admin-page
+    > :is([aria-labelledby='admin-users'], [aria-labelledby='admin-invites']),
+  .workspace-page.agents-page > [aria-labelledby='mine'] {
+    grid-column: auto;
+    align-self: stretch;
+  }
+  .workspace-page.admin-page,
+  .notification-columns {
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  }
+  .workspace-page.agents-page {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+  .workspace-page.agents-page > [aria-labelledby='schedules'] {
+    grid-area: 2/2;
+    align-self: stretch;
+  }
+  .workspace-page.documents-page > :is(section, p.inline-flex) {
+    grid-column: 2;
+  }
+  .workspace-page.documents-page > div.border-dashed {
+    grid-column: 1;
+    grid-row: 3/6;
+    padding-block: 6rem;
+  }
+  .workspace-page.documents-page > p[role='status'] {
+    grid-column: 1;
+    grid-row: 6;
+  }
+  .notification-columns > div {
+    min-width: 0;
+  }
+  .notification-columns > div > ul > li {
+    padding: 1.1rem 1.375rem;
+  }
+  .missing-page {
+    margin: 12vh auto;
+    padding: 6rem 4rem;
+    max-width: 1100px;
+    background:
+      linear-gradient(90deg, var(--panel) 40%, transparent),
+      url('/mosaique.svg') right center/60% auto no-repeat;
+    border-radius: 1.5rem;
+    border: 1px solid var(--border);
+  }
+}

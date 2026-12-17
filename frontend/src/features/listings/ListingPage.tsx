@@ -68,7 +68,9 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
           <Gallery listing={listing} />
         </div>
         <header className="flex flex-col gap-1 @5xl:col-start-1">
-          <h1 className="text-2xl font-semibold tracking-tight">{describe(listing)}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight @5xl:text-3xl">
+            {describe(listing)}
+          </h1>
           <p className="text-muted">{place(listing)}</p>
           {listing.title && <p className="text-sm text-fg/75">{listing.title}</p>}
         </header>
@@ -77,11 +79,13 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
             by itself. */}
         <aside
           aria-label="Prix et localisation"
-          className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5 @5xl:sticky @5xl:top-6 @5xl:col-start-2 @5xl:row-span-3 @5xl:row-start-1 @5xl:max-h-[calc(100dvh-3rem)] @5xl:self-start @5xl:overflow-y-auto"
+          className="mosaic-warm flex flex-col gap-5 rounded-3xl border border-line p-4 @5xl:p-5 @5xl:sticky @5xl:top-6 @5xl:col-start-2 @5xl:row-span-3 @5xl:row-start-1 @5xl:max-h-[calc(100dvh-3rem)] @5xl:self-start @5xl:overflow-y-auto"
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-3xl font-semibold">{formatPrice(listing.price, listing.kind)}</p>
+              <p className="text-3xl font-semibold tracking-tight">
+                {formatPrice(listing.price, listing.kind)}
+              </p>
               {listing.kind !== 'for_rent' && (
                 <p className="text-sm text-muted">{formatPpsqm(listing.price_per_sqm)}</p>
               )}
@@ -127,7 +131,7 @@ const FRAME = 'mx-auto flex max-w-[1600px] flex-col gap-6 px-4 sm:px-8'
 // The last row takes what is left, so a tall price column never spreads the
 // photos and the title apart.
 const COLUMNS =
-  'grid grid-cols-1 gap-6 @5xl:grid-cols-[minmax(0,1fr)_380px] @5xl:grid-rows-[auto_auto_1fr] @5xl:gap-x-8 @7xl:grid-cols-[minmax(0,1fr)_440px]'
+  'grid grid-cols-1 gap-6 @5xl:grid-cols-[minmax(0,1fr)_minmax(400px,40%)] @5xl:grid-rows-[auto_auto_1fr] @5xl:gap-x-8 @7xl:grid-cols-[minmax(0,1fr)_minmax(480px,39%)]'
 
 /** The page as it will be, while the ad loads: the layout holds still when it arrives. */
 function ListingSkeleton({ onBack }: { onBack?: () => void }) {

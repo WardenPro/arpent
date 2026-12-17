@@ -135,7 +135,7 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
   return (
     <aside
       aria-label="Raccourcis"
-      className="fixed top-2 left-2 z-30 md:static md:flex md:w-14 md:shrink-0 md:flex-col md:items-center md:border-r md:border-line md:bg-panel md:py-3"
+      className="fixed top-2 left-2 z-30 md:static md:flex md:w-[76px] md:shrink-0 md:flex-col md:items-center md:overflow-y-auto md:border-r md:border-line md:bg-panel md:py-5"
     >
       <Link to="/" aria-label="Arpent" className="mb-3 hidden md:block">
         <img src="/favicon.svg" width={26} height={26} alt="" />
@@ -149,7 +149,10 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
       >
         <PanelLeft size={18} />
       </button>
-      <nav aria-label="Navigation" className="mt-4 hidden flex-col items-center gap-1 md:flex">
+      <nav
+        aria-label="Navigation"
+        className="mt-4 hidden shrink-0 flex-col items-center gap-1.5 md:flex"
+      >
         {EXPLORER.slice(0, 1).map((item) => (
           <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} />
         ))}
@@ -167,7 +170,7 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
           dot={unread > 0}
         />
       </nav>
-      <div className="mt-auto hidden flex-col items-center gap-2 md:flex">
+      <div className="mt-auto hidden shrink-0 flex-col items-center gap-2 md:flex">
         <RailLink to={PRICING.to} label={PRICING.label} icon={PRICING.icon} />
         <Link
           to="/compte"
@@ -183,7 +186,7 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
 }
 
 const RAIL_ITEM =
-  'relative flex h-9 w-9 items-center justify-center rounded-md text-muted hover:bg-panel-hover hover:text-fg'
+  'relative flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-panel-hover hover:text-fg'
 
 function RailLink({
   to,
@@ -202,9 +205,7 @@ function RailLink({
       end={to === '/' || to === '/chat'}
       aria-label={label}
       title={label}
-      className={({ isActive }) =>
-        `${RAIL_ITEM} ${isActive ? 'bg-panel-hover text-accent-fg' : ''}`
-      }
+      className={({ isActive }) => `${RAIL_ITEM} ${isActive ? 'bg-accent/10 text-accent-fg' : ''}`}
     >
       <Icon size={18} />
       {dot && (

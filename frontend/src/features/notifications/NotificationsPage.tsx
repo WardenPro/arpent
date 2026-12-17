@@ -110,7 +110,7 @@ export function NotificationsPage() {
   const items = (notes.data?.items ?? []).filter((n) => !unreadOnly || !n.read)
   const unread = notes.data?.unread ?? 0
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+    <div className="workspace-page notifications-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
@@ -130,94 +130,100 @@ export function NotificationsPage() {
           <CheckCheck size={15} aria-hidden="true" /> Tout marquer comme lu
         </button>
       </div>
-      <DevicePush />
-      <div role="group" aria-label="Filtre" className="mt-6 flex gap-1 text-sm">
-        {[
-          [false, 'Toutes'],
-          [true, `Non lues (${unread})`],
-        ].map(([value, label]) => (
-          <button
-            key={String(value)}
-            type="button"
-            aria-pressed={unreadOnly === value}
-            onClick={() => setUnreadOnly(value as boolean)}
-            className="rounded-md px-3 py-1 aria-pressed:bg-panel-hover aria-pressed:font-medium"
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {notes.isPending && (
-        <SkeletonGroup
-          label="Chargement des notifications…"
-          className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
-        >
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex items-start gap-3 px-4 py-3">
-              <Skeleton className="mt-0.5 size-4 shrink-0" />
-              <div className="min-w-0 flex-1 space-y-2">
-                <Skeleton className="h-3 w-2/5" />
-                <Skeleton className="h-3.5 w-3/4" />
-                <Skeleton className="h-3 w-1/2" />
-              </div>
-            </div>
-          ))}
-        </SkeletonGroup>
-      )}
-      {notes.isError && (
-        <p role="alert" className="mt-4 text-sm">
-          Les notifications ne se chargent pas.
-        </p>
-      )}
-      {notes.isSuccess && items.length === 0 && (
-        <p className="mt-4 text-sm text-muted">
-          {unreadOnly ? 'Rien de non lu.' : 'Aucune notification pour l’instant.'}
-        </p>
-      )}
-      {items.length > 0 && (
-        <ul
-          aria-label="Notifications"
-          className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
-        >
-          {items.map((n) => (
-            <Item key={n.id} n={n} onOpen={() => !n.read && read.mutate([n.id])} />
-          ))}
-        </ul>
-      )}
-      <section aria-labelledby="alerts" className="mt-10">
-        <h2 id="alerts" className="text-sm font-semibold text-muted">
-          Vos alertes
-        </h2>
-        {searchQuery.isPending ? (
-          <SkeletonGroup
-            label="Chargement de vos alertes…"
-            className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel"
-          >
-            {[0, 1].map((i) => (
-              <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                <Skeleton className="h-3.5 w-40" />
-                {[0, 1, 2].map((j) => (
-                  <Skeleton key={j} className="h-3.5 w-20" />
+      <div className="notification-columns">
+        <div>
+          <div role="group" aria-label="Filtre" className="mt-6 flex gap-1 text-sm">
+            {[
+              [false, 'Toutes'],
+              [true, `Non lues (${unread})`],
+            ].map(([value, label]) => (
+              <button
+                key={String(value)}
+                type="button"
+                aria-pressed={unreadOnly === value}
+                onClick={() => setUnreadOnly(value as boolean)}
+                className="rounded-md px-3 py-1 aria-pressed:bg-panel-hover aria-pressed:font-medium"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {notes.isPending && (
+            <SkeletonGroup
+              label="Chargement des notifications…"
+              className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
+            >
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-start gap-3 px-4 py-3">
+                  <Skeleton className="mt-0.5 size-4 shrink-0" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-3 w-2/5" />
+                    <Skeleton className="h-3.5 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                </div>
+              ))}
+            </SkeletonGroup>
+          )}
+          {notes.isError && (
+            <p role="alert" className="mt-4 text-sm">
+              Les notifications ne se chargent pas.
+            </p>
+          )}
+          {notes.isSuccess && items.length === 0 && (
+            <p className="mt-4 text-sm text-muted">
+              {unreadOnly ? 'Rien de non lu.' : 'Aucune notification pour l’instant.'}
+            </p>
+          )}
+          {items.length > 0 && (
+            <ul
+              aria-label="Notifications"
+              className="mt-4 divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel"
+            >
+              {items.map((n) => (
+                <Item key={n.id} n={n} onOpen={() => !n.read && read.mutate([n.id])} />
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <DevicePush />
+          <section aria-labelledby="alerts" className="mt-10">
+            <h2 id="alerts" className="text-sm font-semibold text-muted">
+              Vos alertes
+            </h2>
+            {searchQuery.isPending ? (
+              <SkeletonGroup
+                label="Chargement de vos alertes…"
+                className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel"
+              >
+                {[0, 1].map((i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                    <Skeleton className="h-3.5 w-40" />
+                    {[0, 1, 2].map((j) => (
+                      <Skeleton key={j} className="h-3.5 w-20" />
+                    ))}
+                  </div>
                 ))}
-              </div>
-            ))}
-          </SkeletonGroup>
-        ) : searches.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">
-            Sauvegardez une recherche depuis{' '}
-            <Link to="/annonces" className="text-accent-fg hover:underline">
-              les annonces
-            </Link>{' '}
-            pour être prévenu de ses nouveautés.
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
-            {searches.map((s) => (
-              <SearchAlerts key={s.id} search={s} />
-            ))}
-          </ul>
-        )}
-      </section>
+              </SkeletonGroup>
+            ) : searches.length === 0 ? (
+              <p className="mt-2 text-sm text-muted">
+                Sauvegardez une recherche depuis{' '}
+                <Link to="/annonces" className="text-accent-fg hover:underline">
+                  les annonces
+                </Link>{' '}
+                pour être prévenu de ses nouveautés.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
+                {searches.map((s) => (
+                  <SearchAlerts key={s.id} search={s} />
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
     </div>
   )
 }

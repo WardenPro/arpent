@@ -87,11 +87,9 @@ function ShellSkeleton() {
 
 function Shell({ me }: { me: Me }) {
   useKeepPushKey()
-  // The home mosaic starts with icons. Keep an explicit choice across pages.
-  const [railChoice, setCollapsed] = useState<boolean | null>(() => (narrowScreen() ? true : null))
-  // There the open rail covers the page: following one of its links folds it.
+  const [collapsed, setCollapsed] = useState(true)
+  // On phones, close the drawer after navigation.
   const location = useLocation()
-  const collapsed = railChoice ?? location.pathname === '/'
   const [seen, setSeen] = useState(location.key)
   if (seen !== location.key) {
     setSeen(location.key)
@@ -101,7 +99,7 @@ function Shell({ me }: { me: Me }) {
   return (
     <div className="flex h-full">
       <Sidebar me={me} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main className="@container/workspace min-w-0 flex-1 overflow-y-auto">
         <ShellContext.Provider value={controls}>
           <Routes>
             <Route path="/" element={<HomePage me={me} />} />
