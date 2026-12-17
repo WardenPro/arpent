@@ -8,12 +8,14 @@ export function AgentAvatar({
   agent: Pick<Agent, 'initials' | 'color'>
   size?: 'sm' | 'list' | 'md' | 'lg'
 }) {
+  // Stryker disable ObjectLiteral,StringLiteral: sizes are the look only, no behaviour hangs on them
   const box = {
     sm: 'h-5 w-5 text-[9px]',
     list: 'h-7 w-7 text-[10px]',
     md: 'h-9 w-9 text-xs',
     lg: 'h-11 w-11 text-sm',
   }[size]
+  // Stryker restore ObjectLiteral,StringLiteral
   return (
     <span
       aria-hidden="true"

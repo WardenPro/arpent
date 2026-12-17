@@ -23,6 +23,7 @@ export function ScheduleForm(props: {
   onSubmit: (draft: ScheduleDraft) => void
 }) {
   const [draft, setDraft] = useState<ScheduleDraft>({
+    // Stryker disable next-line OptionalChaining,StringLiteral: the form only opens with at least one agent
     agentId: props.agentId ?? props.agents[0]?.id ?? '',
     question: '',
     days: [1],

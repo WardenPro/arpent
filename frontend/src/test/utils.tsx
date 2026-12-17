@@ -8,10 +8,11 @@ import type { Agent, DocumentOut, Environs, ListingCard, SearchPage } from '../a
 /** Renders `ui` at `path` with a fresh query cache (no retries, no sharing between tests). */
 export function renderPage(ui: ReactElement, { path = '/', route = '*' } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const location = { current: '' }
+  const location: { current: string; state: unknown } = { current: '', state: null }
   function Spy() {
     const loc = useLocation()
     location.current = loc.pathname + loc.search
+    location.state = loc.state
     return null
   }
   const utils = render(

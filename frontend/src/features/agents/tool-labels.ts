@@ -1,6 +1,6 @@
 /** What an agent consults, said in a few words: the agents page lists these
  *  instead of raw tool names. A tool missing here shows under its own name. */
-const LABELS: Record<string, string> = {
+export const LABELS: Record<string, string> = {
   borrowing_capacity: 'Capacité d’emprunt',
   cache_stats: 'État du cache',
   detect_underpriced: 'Biens sous le marché',

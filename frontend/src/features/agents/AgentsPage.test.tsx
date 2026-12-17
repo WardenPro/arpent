@@ -8,6 +8,7 @@ const FONCIER = makeAgent('af', {
   name: 'L’Analyste foncier',
   initials: 'AF',
   tools: ['dossier', 'list_poi_categories', 'search_cache', 'outil_inconnu'],
+  instructions: 'Consignes du site.',
 })
 const GENERAL = makeAgent('ag', {
   name: 'L’Agent général',
@@ -28,7 +29,10 @@ const TOOLS = [
   { name: 'search_cache', description: 'Annonces en cache' },
 ]
 const MODELS = {
-  models: [{ id: 'local/rapide', label: 'Rapide', provider: 'local', tools: true, default: true }],
+  models: [
+    { id: 'local/lent', label: 'Lent', provider: 'local', tools: true, default: false },
+    { id: 'local/rapide', label: 'Rapide', provider: 'local', tools: true, default: true },
+  ],
   problems: [],
 }
 
@@ -56,8 +60,13 @@ describe('AgentsPage', () => {
     )
     const general = within(provided).getByRole('button', { name: 'L’Agent général' })
     expect(general).toHaveAttribute('aria-current', 'true')
+    expect(
+      within(provided).getByRole('button', { name: 'L’Analyste foncier' }),
+    ).not.toHaveAttribute('aria-current')
 
     const detail = screen.getByRole('article', { name: 'L’Agent général' })
+    expect(within(detail).getByRole('heading', { name: 'Qui il consulte' })).toBeInTheDocument()
+    expect(within(detail).getByRole('heading', { name: 'Essayer' })).toBeInTheDocument()
     const consulted = within(detail).getByRole('list', { name: 'Spécialistes consultés' })
     expect(
       within(consulted)
@@ -80,6 +89,9 @@ describe('AgentsPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'L’Analyste foncier' }))
     expect(location.current).toBe(`/?agent=${FONCIER.id}`)
     const detail = screen.getByRole('article', { name: 'L’Analyste foncier' })
+    expect(within(detail).getByRole('heading', { name: 'Ce qu’il consulte' })).toBeInTheDocument()
+    // A provided agent's instructions are the site's, not shown.
+    expect(within(detail).queryByText('Consignes du site.')).not.toBeInTheDocument()
     const sources = within(detail).getByRole('list', { name: 'Sources consultées' })
     // `list_*` helpers say nothing to a reader; an unknown tool keeps its name.
     expect(
@@ -103,11 +115,17 @@ describe('AgentsPage', () => {
   it('opens on the agent the address names, with a way back on a phone', async () => {
     stub()
     const { location } = renderPage(<AgentsPage />, { path: `/?agent=${MINE.id}` })
-    expect(await screen.findByRole('article', { name: 'Mon chasseur' })).toBeInTheDocument()
+    const article = await screen.findByRole('article', { name: 'Mon chasseur' })
+    // A phone shows the agent named, not the list beside it.
+    const list = screen.getByRole('navigation', { name: 'Liste des agents', hidden: true })
+    expect(list).toHaveClass('hidden', 'lg:block', 'rounded-xl')
+    expect(article.parentElement).not.toHaveClass('hidden')
     await userEvent.click(screen.getByRole('button', { name: 'Tous les agents' }))
     expect(location.current).toBe('/')
-    // Nothing named: the first agent stands in.
-    expect(screen.getByRole('article', { name: 'L’Agent général' })).toBeInTheDocument()
+    // Nothing named: the first agent stands in, which a phone keeps for a tap in the list.
+    const first = screen.getByRole('article', { name: 'L’Agent général' })
+    expect(first.parentElement).toHaveClass('hidden', 'lg:block')
+    expect(screen.getByRole('navigation', { name: 'Liste des agents' })).not.toHaveClass('hidden')
   })
 
   it('sends a question to try in a new conversation with the agent', async () => {
@@ -124,6 +142,31 @@ describe('AgentsPage', () => {
     )
     expect(body).toEqual({ agent_id: GENERAL.id })
     await vi.waitFor(() => expect(location.current).toBe('/chat/c1'))
+    expect(location.state).toEqual({ send: 'Que puis-je acheter ?' })
+  })
+
+  it('says when a question to try cannot open a conversation', async () => {
+    stub({ 'POST /api/v1/chats': () => ({ status: 503, body: {} }) })
+    renderPage(<AgentsPage />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Demander : Que puis-je acheter ?' }),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('La conversation ne s’ouvre pas.')
+  })
+
+  it('says when an agent has nothing to consult, and hides blank instructions', async () => {
+    const BARE = makeAgent('bare', {
+      name: 'Sans outil',
+      system: false,
+      tools: ['list_sites'],
+      instructions: '  ',
+    })
+    stub({ 'GET /api/v1/agents': () => ({ body: [GENERAL, BARE] }) })
+    renderPage(<AgentsPage />, { path: `/?agent=${BARE.id}` })
+    const detail = await screen.findByRole('article', { name: 'Sans outil' })
+    expect(within(detail).getByText('Aucun outil : il répond seul.')).toBeInTheDocument()
+    expect(within(detail).queryByRole('heading', { name: 'Ses consignes' })).not.toBeInTheDocument()
   })
 
   it('schedules a question for the agent shown', async () => {
@@ -132,6 +175,30 @@ describe('AgentsPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Planifier' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle planification' })
     expect(within(dialog).getByLabelText('Agent')).toHaveValue(FONCIER.id)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Fermer' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('saves a chosen tool list, and holds the button while it saves', async () => {
+    const hold = holdReplies()
+    let patch: unknown = null
+    stub({
+      [`PATCH /api/v1/agents/${MINE.id}`]: async (_u, req) => {
+        patch = await req.json()
+        return hold.reply(MINE)()
+      },
+    })
+    renderPage(<AgentsPage />, { path: `/?agent=${MINE.id}` })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier Mon chasseur' }))
+    const dialog = screen.getByRole('dialog', { name: 'Modifier Mon chasseur' })
+    await userEvent.click(within(dialog).getByLabelText('Tous les outils gratuits'))
+    await userEvent.click(await within(dialog).findByLabelText('dossier'))
+    const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
+    await userEvent.click(save)
+    expect(save).toBeDisabled()
+    expect(patch).toMatchObject({ all_tools: false, tools: ['dossier'] })
+    hold.release()
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('offers to create an agent when the person has none', async () => {

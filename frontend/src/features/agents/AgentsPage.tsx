@@ -21,7 +21,14 @@ import { shownTools, toolLabel } from './tool-labels'
 type Editing = { agent?: Agent } | null
 
 const quiet =
+  // Stryker disable next-line StringLiteral: the buttons' look only, no behaviour hangs on it
   'inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover'
+
+// Stryker disable next-line ObjectLiteral,BooleanLiteral: history and scroll only — the address and the agent shown are the same
+const IN_PLACE = { replace: true, preventScrollReset: true }
+
+// Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
+const NO_CLASS = ''
 
 function toBody(d: AgentDraft) {
   return {
@@ -79,9 +86,7 @@ function AgentRow({
         type="button"
         onClick={onPick}
         aria-current={selected ? 'true' : undefined}
-        className={`flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-panel-hover ${
-          selected ? 'bg-panel-hover shadow-[inset_2px_0_0_var(--color-accent)]' : ''
-        }`}
+        className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-panel-hover aria-[current=true]:bg-panel-hover aria-[current=true]:shadow-[inset_2px_0_0_var(--color-accent)]"
       >
         <AgentAvatar agent={agent} size="list" />
         <span className="min-w-0 truncate text-sm font-medium">{agent.name}</span>
@@ -124,6 +129,7 @@ function Heading({ children }: { children: ReactNode }) {
 
 /** What the agent consults: the specialists for the general agent, else its tools. */
 function Consults({ agent, all }: { agent: Agent; all: Agent[] }) {
+  // Stryker disable next-line ArrayDeclaration: the catalogue only titles the chips; a stand-in entry names no tool
   const catalogue = useAgentTools().data ?? []
   if (agent.consults) {
     const specialists = all.filter((a) => a.system && !a.consults)
@@ -214,6 +220,7 @@ function AgentDetail({
   onSchedule: () => void
 }) {
   const remove = useDeleteAgent()
+  // Stryker disable next-line ArrayDeclaration: a stand-in entry has no id, so it never matches the agent's model
   const models = useModels().data?.models ?? []
   const model = agent.model
     ? (models.find((m) => m.id === agent.model)?.label ?? agent.model)
@@ -316,10 +323,10 @@ export function AgentsPage() {
   const mine = all.filter((a) => !a.system)
   const asked = params.get('agent')
   const selected = all.find((a) => a.id === asked) ?? all[0]
-  const pick = (id: string | null) =>
-    setParams(id ? { agent: id } : {}, { replace: true, preventScrollReset: true })
+  const pick = (id: string | null) => setParams(id ? { agent: id } : {}, IN_PLACE)
   const rows = (list: Agent[]) =>
     list.map((a) => (
+      // Stryker disable next-line OptionalChaining: rows exist only when agents do, so one is selected
       <AgentRow key={a.id} agent={a} selected={a.id === selected?.id} onPick={() => pick(a.id)} />
     ))
   return (
@@ -334,7 +341,11 @@ export function AgentsPage() {
             recherche payante.
           </p>
         </div>
-        <button type="button" onClick={() => setEditing({})} className={`${quiet} shrink-0`}>
+        <button
+          type="button"
+          onClick={() => setEditing({})}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
+        >
           <Plus size={15} aria-hidden="true" /> Nouvel agent
         </button>
       </div>
@@ -346,7 +357,7 @@ export function AgentsPage() {
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
         <nav
           aria-label="Liste des agents"
-          className={`overflow-hidden rounded-xl border border-line bg-panel pb-2 ${asked ? 'hidden lg:block' : ''}`}
+          className={`overflow-hidden rounded-xl border border-line bg-panel pb-2 ${asked ? 'hidden lg:block' : NO_CLASS}`}
         >
           <Group id="provided" title="Fournis avec le site">
             <ul aria-busy={agents.isPending}>
@@ -373,7 +384,7 @@ export function AgentsPage() {
             )}
           </Group>
         </nav>
-        <div className={asked ? '' : 'hidden lg:block'}>
+        <div className={asked ? NO_CLASS : 'hidden lg:block'}>
           {agents.isPending ? (
             <DetailSkeleton />
           ) : (
