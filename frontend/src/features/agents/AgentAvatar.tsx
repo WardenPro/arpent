@@ -6,9 +6,16 @@ export function AgentAvatar({
   size = 'md',
 }: {
   agent: Pick<Agent, 'initials' | 'color'>
-  size?: 'sm' | 'md'
+  size?: 'sm' | 'list' | 'md' | 'lg'
 }) {
-  const box = size === 'sm' ? 'h-5 w-5 text-[9px]' : 'h-9 w-9 text-xs'
+  // Stryker disable ObjectLiteral,StringLiteral: sizes are the look only, no behaviour hangs on them
+  const box = {
+    sm: 'h-5 w-5 text-[9px]',
+    list: 'h-7 w-7 text-[10px]',
+    md: 'h-9 w-9 text-xs',
+    lg: 'h-11 w-11 text-sm',
+  }[size]
+  // Stryker restore ObjectLiteral,StringLiteral
   return (
     <span
       aria-hidden="true"

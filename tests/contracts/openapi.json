@@ -87,6 +87,14 @@
             "title": "Description",
             "type": "string"
           },
+          "examples": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"

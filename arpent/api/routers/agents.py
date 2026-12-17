@@ -35,11 +35,12 @@ PALETTE = ("#1f7a6f", "#2f63b3", "#7048b8", "#c0392b", "#b4581c", "#8a6d12", "#0
 
 
 def out(agent: Agent) -> AgentOut:
+    seed = agents.provided(agent.slug)  # a personal agent has no slug: no seed
     return AgentOut(id=agent.id, name=agent.name, initials=agent.initials, color=agent.color,
                     description=agent.description, instructions=agent.instructions,
                     tools=agents.tool_names(agent), model=agent.model,
                     system=agent.owner_id is None, consults=agents.is_general(agent),
-                    created_at=agent.created_at)
+                    examples=list(seed.examples) if seed else [], created_at=agent.created_at)
 
 
 async def _checked_tools(tools: Optional[list[str]]) -> Optional[str]:
