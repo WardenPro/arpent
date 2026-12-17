@@ -87,10 +87,11 @@ function ShellSkeleton() {
 
 function Shell({ me }: { me: Me }) {
   useKeepPushKey()
-  // On a phone the rail would take two thirds of the screen: start folded.
-  const [collapsed, setCollapsed] = useState(() => narrowScreen())
+  // The home mosaic starts with icons. Keep an explicit choice across pages.
+  const [railChoice, setCollapsed] = useState<boolean | null>(() => (narrowScreen() ? true : null))
   // There the open rail covers the page: following one of its links folds it.
   const location = useLocation()
+  const collapsed = railChoice ?? location.pathname === '/'
   const [seen, setSeen] = useState(location.key)
   if (seen !== location.key) {
     setSeen(location.key)
