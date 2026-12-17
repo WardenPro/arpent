@@ -69,6 +69,16 @@ export function useServiceStatus() {
   })
 }
 
+/** Give a configured model its provider's new slug; the status comes back fresh. */
+export function useRenameModel() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { model: string; name: string }) =>
+      unwrap(api.PUT('/api/v1/admin/providers/model', { body })),
+    onSuccess: (status) => client.setQueryData(['admin', 'status'], status),
+  })
+}
+
 export function useTestProvider() {
   return useMutation({
     mutationFn: (model: string) =>

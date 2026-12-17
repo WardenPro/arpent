@@ -199,4 +199,56 @@ describe('AdminPage', () => {
       'échec : le fournisseur a répondu 401',
     )
   })
+
+  it('renames a model, then tests it under its new name', async () => {
+    const tested: unknown[] = []
+    const spy = stubAdmin({
+      'PUT /api/v1/admin/providers/model': () => ({
+        body: { ...STATUS, providers: [{ ...STATUS.providers[0], models: ['local/rapide-2'] }] },
+      }),
+      'POST /api/v1/admin/providers/test': async (_url: URL, req: Request) => {
+        tested.push(await req.json())
+        return { body: { ok: true, duration_ms: 12 } }
+      },
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Changer le modèle local/rapide' }),
+    )
+    const field = screen.getByLabelText('Nouveau nom du modèle')
+    expect(field).toHaveValue('rapide')
+    await userEvent.clear(field)
+    await userEvent.type(field, 'rapide-2')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+
+    expect(await screen.findByText('local/rapide-2')).toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent('répond (12 ms)')
+    expect(sent(spy)).toContain('PUT /api/v1/admin/providers/model')
+    expect(tested).toEqual([{ model: 'local/rapide-2' }])
+  })
+
+  it('keeps the field open and says why when a rename is refused, or drops it', async () => {
+    stubAdmin({
+      'PUT /api/v1/admin/providers/model': () => ({
+        status: 400,
+        body: { detail: 'local/x existe déjà' },
+      }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Changer le modèle local/rapide' }),
+    )
+    const field = screen.getByLabelText('Nouveau nom du modèle')
+    await userEvent.clear(field)
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await userEvent.type(field, 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('local/x existe déjà')).toHaveAttribute('role', 'alert')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByLabelText('Nouveau nom du modèle')).not.toBeInTheDocument()
+    expect(screen.queryByText('local/x existe déjà')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByLabelText('Nouveau nom du modèle')).toHaveValue('rapide')
+  })
 })

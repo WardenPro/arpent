@@ -203,3 +203,56 @@ def _first_line(e: Exception) -> str:
         return f"{where} : {err['msg']}"[:300]
     text = str(e).strip()
     return text.splitlines()[0][:300] if text else type(e).__name__
+
+
+MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$")
+
+
+def rename_model(text: str, provider: str, old: str, new: str) -> str:
+    """`text` with model `old` of `provider` renamed `new`, its settings kept.
+
+    Only that model's key line changes, plus `default_model` and `council_model`
+    when they name it: the file keeps its comments and its layout. The result is
+    validated before it is returned; ValueError says why it cannot be done."""
+    if not MODEL_NAME.match(new):
+        raise ValueError("nom de modèle invalide")
+    current = (yaml.safe_load(text) or {}).get("providers", {}).get(provider, {})
+    if new in (current.get("models") or {}):
+        raise ValueError(f"{provider}/{new} existe déjà")
+    lines = text.splitlines(keepends=True)
+    provider_key = re.compile(rf"^(\s*)[\"']?{re.escape(provider)}[\"']?\s*:")
+    model_key = re.compile(rf"^(\s*)([\"']?){re.escape(old)}\2(\s*:)")
+    inside: Optional[int] = None  # the provider key's indentation, once inside its block
+    done = False
+    for i, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip())
+        if inside is not None and line.strip() and not line.lstrip().startswith("#") \
+                and indent <= inside:
+            inside = None
+        if inside is None:
+            m = provider_key.match(line)
+            if m and indent > 0:
+                inside = indent
+            continue
+        m = model_key.match(line)
+        if m:
+            lines[i] = f'{m.group(1)}"{new}"{m.group(3)}{line[m.end():]}'
+            done = True
+            break
+    if not done:
+        raise ValueError("modèle introuvable dans le fichier")
+    ref = re.compile(rf"^((?:default|council)_model\s*:\s*)([\"']?){re.escape(f'{provider}/{old}')}\2(\s*(?:#.*)?)$")
+    for i, line in enumerate(lines):
+        body, eol = line.rstrip("\r\n"), line[len(line.rstrip("\r\n")):]
+        m = ref.match(body)
+        if m:
+            lines[i] = f'{m.group(1)}"{provider}/{new}"{m.group(3)}{eol}'
+    renamed = "".join(lines)
+    raw = yaml.safe_load(renamed) or {}
+    try:
+        models = Config.model_validate(raw).providers[provider].models
+    except (ValidationError, KeyError) as e:
+        raise ValueError("le fichier ne serait plus valide") from e
+    if new not in models or old in models:
+        raise ValueError("le fichier ne serait plus valide")
+    return renamed

@@ -87,3 +87,60 @@ def test_the_example_file_is_valid(monkeypatch):
         monkeypatch.setenv(var, "x")
     c = config.load(Path(__file__).parent.parent / "deploy" / "providers.example.yaml")
     assert c.problems == [] and c.default_model in c.model_ids()
+
+
+RENAMABLE = """\
+# Les modèles du site
+providers:
+  openrouter:
+    type: fake
+    models:
+      meta/muse-ember-1.1:free: {label: Muse, context: 64000}   # gratuit
+      "other:free": {label: Autre}
+  local:
+    type: fake
+    models:
+      meta/muse-ember-1.1:free: {label: Local}
+default_model: openrouter/meta/muse-ember-1.1:free
+council_model: 'openrouter/meta/muse-ember-1.1:free'  # spécialistes
+"""
+
+
+def test_renaming_a_model_keeps_its_settings_and_the_comments():
+    text = config.rename_model(RENAMABLE, "openrouter", "meta/muse-ember-1.1:free",
+                               "meta/muse-ember-1.1")
+    assert text.startswith("# Les modèles du site\n")
+    assert '"meta/muse-ember-1.1": {label: Muse, context: 64000}   # gratuit' in text
+    assert "council_model: \"openrouter/meta/muse-ember-1.1\"  # spécialistes" in text
+    cfg = config.parse(text)
+    assert cfg.model_ids() == ["openrouter/meta/muse-ember-1.1", "openrouter/other:free",
+                               "local/meta/muse-ember-1.1:free"]  # the other provider's is kept
+    assert cfg.providers["openrouter"].models["meta/muse-ember-1.1"].context == 64000
+    assert cfg.default_model == cfg.council_model == "openrouter/meta/muse-ember-1.1"
+
+
+def test_renaming_a_quoted_model_of_the_second_provider():
+    text = config.rename_model(RENAMABLE, "openrouter", "other:free", "other")
+    assert '      "other": {label: Autre}\n' in text
+    text = config.rename_model(RENAMABLE, "local", "meta/muse-ember-1.1:free", "x")
+    assert config.parse(text).model_ids()[-1] == "local/x"
+    assert "default_model: openrouter/meta/muse-ember-1.1:free" in text
+
+
+@pytest.mark.parametrize("provider, old, new, why", [
+    ("openrouter", "nope", "x", "introuvable"),
+    ("ollama", "meta/muse-ember-1.1:free", "x", "introuvable"),
+    ("openrouter", "meta/muse-ember-1.1:free", "bad name", "invalide"),
+    ("openrouter", "meta/muse-ember-1.1:free", "-x", "invalide"),
+    ("openrouter", "meta/muse-ember-1.1:free", "other:free", "existe déjà"),
+])
+def test_a_rename_that_cannot_be_done_says_why(provider, old, new, why):
+    with pytest.raises(ValueError, match=why):
+        config.rename_model(RENAMABLE, provider, old, new)
+
+
+def test_a_rename_that_would_break_the_file_is_refused():
+    # A model named like a provider setting: its key line is not the first match.
+    text = "providers:\n  p:\n    type: fake\n    models:\n      type: {}\n"
+    with pytest.raises(ValueError, match="plus valide"):
+        config.rename_model(text, "p", "type", "other")
