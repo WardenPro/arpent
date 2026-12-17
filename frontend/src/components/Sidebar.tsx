@@ -137,6 +137,9 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
       aria-label="Raccourcis"
       className="fixed top-2 left-2 z-30 md:static md:flex md:w-14 md:shrink-0 md:flex-col md:items-center md:border-r md:border-line md:bg-panel md:py-3"
     >
+      <Link to="/" aria-label="Arpent" className="mb-3 hidden md:block">
+        <img src="/favicon.svg" width={26} height={26} alt="" />
+      </Link>
       <button
         type="button"
         onClick={onToggle}
@@ -199,7 +202,9 @@ function RailLink({
       end={to === '/' || to === '/chat'}
       aria-label={label}
       title={label}
-      className={({ isActive }) => `${RAIL_ITEM} ${isActive ? 'bg-panel-hover text-fg' : ''}`}
+      className={({ isActive }) =>
+        `${RAIL_ITEM} ${isActive ? 'bg-panel-hover text-accent-fg' : ''}`
+      }
     >
       <Icon size={18} />
       {dot && (

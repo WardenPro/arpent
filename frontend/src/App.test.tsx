@@ -63,6 +63,7 @@ describe('App', () => {
   it('collapses and expands the sidebar', async () => {
     stubApi()
     renderAt('/')
+    await userEvent.click(await screen.findByRole('button', { name: 'Déplier la barre latérale' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Replier la barre latérale' }))
     expect(screen.queryByRole('complementary', { name: MAIN })).not.toBeInTheDocument()
     // Folded, the rail keeps its destinations as icons.
