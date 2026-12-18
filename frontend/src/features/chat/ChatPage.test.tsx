@@ -361,7 +361,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(body).not.toBeNull())
     expect(body).toEqual({
       text: 'Relis',
-      model: 'local/rapide',
+      model: null,
       document_ids: ids(['compromis', 'dpe']),
     })
     const bubble = await screen.findByText('Relis')
@@ -510,6 +510,46 @@ describe('ChatPage', () => {
     page()
     await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('network error')
+  })
+
+  it('shows the new question while it is answered in a conversation that already has some', async () => {
+    const hold = holdReplies()
+    const earlier = [
+      { id: 1, role: 'user', content: 'Budget ?', tools: [], blocks: [], created_at: 1 },
+      { id: 2, role: 'assistant', content: 'Voici.', tools: [], blocks: [], created_at: 2 },
+    ]
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: earlier } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async () => {
+        await hold.reply(null)()
+        return { sse: [['done', { text: '' }]] }
+      },
+    })
+    page()
+    expect(await screen.findByText('Voici.')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Et ensuite ?{Enter}')
+    // Counted from the two stored messages: the new question is not taken for a stored one.
+    expect(await screen.findByText('Et ensuite ?')).toBeInTheDocument()
+    expect(screen.getByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
+    hold.release()
+  })
+
+  it('sends a message typed while the conversation still loads', async () => {
+    const hold = holdReplies()
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: hold.reply({ chat: CHAT, messages: [] }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        bodies.push(await req.json())
+        return { sse: [['done', { text: 'OK' }]] }
+      },
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Vite{Enter}')
+    await waitFor(() => expect(bodies).toEqual([{ text: 'Vite', model: null, document_ids: [] }]))
+    hold.release()
   })
 
   it('draws the conversation as placeholders while it loads, then shows it', async () => {
@@ -768,7 +808,7 @@ describe('the specialists’ model of the general agent', () => {
     await waitFor(() =>
       expect(body).toEqual({
         text: 'Ce terrain ?',
-        model: 'local/rapide',
+        model: null,
         document_ids: [],
         council_model: 'ant/deep',
       }),
@@ -801,6 +841,67 @@ describe('the specialists’ model of the general agent', () => {
     page()
     await waitFor(() => expect(sent(spy)).toContain(`GET /api/v1/agents/${FONCIER.id}`))
     expect(await screen.findByLabelText('Modèle')).toHaveValue('local/rapide')
+  })
+
+  // Sent, the agent's model or the file's default would become the conversation's own,
+  // and a later change of the agent's settings or of the file would never reach it.
+  it('shows the agent’s model but sends only a model picked on the page', async () => {
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/agents/${FONCIER.id}`]: () => ({ body: { ...FONCIER, model: 'ant/deep' } }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: { chat: { ...CHAT, agent_id: FONCIER.id }, messages: [] },
+      }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        bodies.push(await req.json())
+        return { sse: [['done', { text: 'OK' }]] }
+      },
+    })
+    page()
+    await waitFor(() => expect(screen.getByLabelText('Modèle')).toHaveValue('ant/deep'))
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Un{Enter}')
+    await waitFor(() => expect(bodies).toEqual([{ text: 'Un', model: null, document_ids: [] }]))
+    await userEvent.selectOptions(screen.getByLabelText('Modèle'), 'local/rapide')
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Deux{Enter}')
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies[1]).toEqual({ text: 'Deux', model: 'local/rapide', document_ids: [] })
+  })
+
+  it('sends the model picked before a new conversation exists, and only that one', async () => {
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      'POST /api/v1/chats': () => ({ status: 201, body: CHAT }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        bodies.push(await req.json())
+        return { sse: [['done', { text: 'OK' }]] }
+      },
+    })
+    renderPage(<ChatPage />, { path: '/chat', route: '/chat/:id?' })
+    await userEvent.selectOptions(await screen.findByLabelText('Modèle'), 'ant/deep')
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Salut{Enter}')
+    await waitFor(() =>
+      expect(bodies).toEqual([{ text: 'Salut', model: 'ant/deep', document_ids: [] }]),
+    )
+  })
+
+  it('sends no model for a new conversation when none was picked', async () => {
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      'POST /api/v1/chats': () => ({ status: 201, body: CHAT }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        bodies.push(await req.json())
+        return { sse: [['done', { text: 'OK' }]] }
+      },
+    })
+    renderPage(<ChatPage />, { path: '/chat', route: '/chat/:id?' })
+    expect(await screen.findByLabelText('Modèle')).toHaveValue('local/rapide')
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Salut{Enter}')
+    await waitFor(() => expect(bodies).toEqual([{ text: 'Salut', model: null, document_ids: [] }]))
   })
 
   it('falls back to the default when the stored choice is not offered any more', async () => {

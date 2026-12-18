@@ -9388,7 +9388,7 @@
                 "pattern": "^[A-Za-z0-9_.:-]+$",
                 "type": "string"
               },
-              "maxItems": 20,
+              "maxItems": 50,
               "minItems": 1,
               "title": "Ids",
               "type": "array"

@@ -210,6 +210,19 @@ body {
 .deck [data-part='photo'] {
   overflow: hidden;
 }
+/* On a phone the deck is one screen at most: a lower photo, and neither the
+   ad's excerpt nor its seller. The deck is as tall as its tallest card, so one
+   long excerpt would stretch every card, and the active one says it all again
+   on its page (« Ouvrir à droite »). */
+@media (width < 40rem) {
+  .deck [data-part='photo'] {
+    height: 9rem;
+  }
+  .deck [data-part='excerpt'],
+  .deck [data-part='seller'] {
+    display: none;
+  }
+}
 /* What a card shows while it is not the active one: its band's colour and,
    top and bottom, a summary strip (« price · kind » above the active card,
    « price · town » below it). */

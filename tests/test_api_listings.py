@@ -293,7 +293,12 @@ def test_cards_keep_the_requested_order_and_skip_unknown_ids(api):
     assert r.json()[0]["images"] == PHOTOS
     assert api.get("/api/v1/listings/cards").status_code == 422
     assert api.get("/api/v1/listings/cards", params={"ids": "bad id"}).status_code == 422
-    assert api.get("/api/v1/listings/cards", params=[("ids", str(i)) for i in range(21)]).status_code == 422
+    from arpent.tools.cache_search import MAX_CARDS
+
+    many = [("ids", str(i)) for i in range(MAX_CARDS + 1)]
+    assert api.get("/api/v1/listings/cards", params=many).status_code == 422
+    # The assistant's whole deck loads in one request (`ui_tools.MAX_IDS`).
+    assert api.get("/api/v1/listings/cards", params=many[:MAX_CARDS]).status_code == 200
 
 
 def test_existing_ids(explorer):  # noqa: F811

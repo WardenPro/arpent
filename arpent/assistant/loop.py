@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -46,10 +47,29 @@ OUT_OF_TIME = ("temps de réponse épuisé : réponds maintenant avec les résul
 # nothing, the model writes its answer from what the tools already returned.
 OUT_OF_CALLS = ("[Note du site, pas de la personne] Dernier appel au modèle pour cette "
                 "question : réponds maintenant avec les résultats déjà obtenus, sans "
-                "appeler d'autre outil. Dis ce qui reste à vérifier : la personne pourra "
-                "te demander de continuer.")
+                "appeler d'autre outil. N'annonce aucun calcul ni aucune recherche à "
+                "venir : ils ne seraient pas faits. Dis ce qui reste à vérifier : la "
+                "personne pourra te demander de continuer.")
 NOT_RUN = ('{"error": "non exécuté : plus d\'appel au modèle disponible pour cette '
            'question"}')
+# Sent (not stored) after a reply that only announced work (« Je vais calculer… »)
+# without calling a tool: such a reply would otherwise end the turn on a promise.
+ANNOUNCED = ("[Note du site, pas de la personne] Tu as annoncé une action sans appeler "
+             "d'outil, et une réponse sans appel d'outil termine ta réponse : fais-la "
+             "maintenant en appelant les outils, ou donne ta réponse finale.")
+# Under this much of the turn's tool budget left, a nudged model could not run
+# the tools it announced: its announcement stands as the answer.
+NUDGE_MIN_LEFT_S = 10.0
+# The last sentence of a reply that promises work instead of doing it. A
+# question (« Veux-tu que je calcule… ? ») or an offer (« si tu veux, je
+# vais… ») is an answer, not an announcement.
+_ANNOUNCE = re.compile(
+    r"^\W*(?:(?:bon|ok|d['’]accord|maintenant|ensuite|alors|à présent|puis)\W+)*"
+    r"(?:je vais|laisse[- ]moi|laissez[- ]moi|je m['’](?:en )?occupe|"
+    r"je (?:lance|reprends|calcule|vérifie|cherche|regarde|récupère|compare|consulte"
+    r"|commence|continue|poursuis|passe à|procède))\b",
+    re.IGNORECASE)
+_OFFER = re.compile(r"\bsi (?:tu|vous)\b|\b(?:veux|voulez|souhaites|souhaitez)[- ]", re.IGNORECASE)
 
 SYSTEM = """\
 Tu es l'assistant de recherche immobilière et automobile du site. Réponds en
@@ -68,9 +88,14 @@ Règles :
   l'opération, risques, négociation, alternatives), appuyé sur ces chiffres.
 - Dès que tu parles d'annonces précises, appelle present_listings avec leurs id
   (ceux de search_cache ou search) : la carte montre photos, prix et décote.
+  Un seul appel par réponse, avec TOUTES les annonces dont tu parles (jusqu'à
+  {max_ids}), pas une sélection de cinq : la carte les fait défiler.
   Ordre : la meilleure d'abord — la plus forte décote, puis la plus proche de
   la demande. Jamais de lien vers une annonce ni de fiche en liste à puces :
   dans le texte, nomme-les en une ligne et dis pourquoi cet ordre.
+- N'annonce pas une action (« je vais calculer… ») : fais-la, en appelant
+  l'outil dans la même réponse. Une réponse sans appel d'outil termine ta
+  réponse : ce que tu y annonces ne sera pas fait.
 - Prix d'une ville (niveau, évolution) : present_price_chart. Autres
   chiffres déjà obtenus à comparer : present_chart.
 - Un cache vide veut dire « pas encore indexé ici », pas « rien sur le marché ».
@@ -148,7 +173,8 @@ def system_prompt(paid: bool = False, delegate: bool = False) -> str:
     text = SYSTEM.format(
         budget="consulte conseiller-budget" if delegate
         else "borrowing_capacity / rent_capacity / rental_cashflow",
-        instructions=DELEGATE if delegate else playbook.INSTRUCTIONS)
+        instructions=DELEGATE if delegate else playbook.INSTRUCTIONS,
+        max_ids=ui_tools.MAX_IDS)
     if not paid:
         return text
     rules_end = text.index("\n\n", text.index("Règles :"))
@@ -163,16 +189,41 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
              *([turn.consult[0]] if turn.consult else [])]
     shown = False  # a listings card went out during this turn
     presented: list[str] = []  # the ads the consulted specialists showed
+    # A reply that only announced work, sent back once with `ANNOUNCED`. It is
+    # not in `history`: the next reply continues it, as one message, so the
+    # stored conversation has no two assistant messages in a row and the
+    # stored answer reads as it was streamed.
+    announced: Optional[Message] = None
+    nudged = False  # equivalent mutant: None, only ever read as `not nudged`
     for n in range(turn.max_calls):
         last = n > 0 and n == turn.max_calls - 1
-        sent = [*history, Message("user", OUT_OF_CALLS)] if last else history
+        sent = history
+        if announced is not None:
+            sent = [*history, announced, Message("user", ANNOUNCED)]
+        if last:
+            sent = [*sent, Message("user", OUT_OF_CALLS)]
         reply = Message("assistant")
+        # The announcement this reply continues.
+        # equivalent mutant: None, only ever read as a truth value
+        said = ""
+        if announced is not None:
+            said, announced = announced.content, None
+            reply.content = said + "\n\n"
+            yield LoopEvent("token", {"text": "\n\n"})
         try:
             async for ev in _model(turn, sent, tools, reply):
                 yield ev
         except ProviderError as e:
+            if said:  # a whole reply, already shown: kept as it was
+                history.append(Message("assistant", said))
             yield LoopEvent("error", {"message": str(e)})
             return
+        reply.content = reply.content.rstrip() if said else reply.content
+        if not reply.tool_calls and not nudged and _may_nudge(turn, n) \
+                and announces(reply.content):
+            nudged = True
+            announced = reply
+            continue
         history.append(reply)
         if not reply.tool_calls:
             # An ad is shown as a card, never only as a link (`ui_tools.auto_block`).
@@ -188,13 +239,37 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                            for c in reply.tool_calls)
             break
         for call in reply.tool_calls:
-            async for ev in _tool(turn, call, history):
+            async for ev in _tool(turn, call, history, listed=shown):
                 shown = shown or (ev.type == "ui_block" and ev.data.get("type") == "listings")
                 yield ev
             if turn.consult and call.name == turn.consult[0].name:
                 presented.extend(_presented(history[-1].content))
     yield LoopEvent("error", {"message": f"arrêt après {turn.max_calls} appels au modèle : "
                                          "demande-lui de continuer"})
+
+
+def announces(text: str) -> bool:
+    """Whether a reply ends on work announced, not done (« J'ai les prix. Je
+    vais calculer le cash-flow de chacune… »): its last sentence says what the
+    model is about to do, and is neither a question nor an offer."""
+    paragraphs = [p for p in text.strip().split("\n\n") if p.strip()]
+    if not paragraphs:
+        return False
+    sentence = re.split(r"(?<=[.!?…])\s+", paragraphs[-1].strip())[-1]
+    # equivalent mutant: "XX *_.…XX" differs only on a result made of capital X alone
+    if sentence.partition(":")[2].strip(" *_.…"):
+        return False  # « Je regarde : voici le dossier. » — the result follows the colon
+    # equivalent mutant: "XX *_XX" differs only on a sentence ending in a capital X
+    return (not sentence.rstrip(" *_").endswith("?") and not _OFFER.search(sentence)
+            and _ANNOUNCE.match(sentence) is not None)
+
+
+def _may_nudge(turn: Turn, n: int) -> bool:
+    """A nudged model must still be able to call a tool and then answer: the
+    next call is not the last one, and the turn's tool budget is not spent."""
+    left = turn.time_left()
+    # equivalent mutant: `>=` differs only on a float left exactly equal to the margin
+    return n + 2 < turn.max_calls and (left is None or left > NUDGE_MIN_LEFT_S)
 
 
 def _presented(consultation: str) -> list[str]:
@@ -228,12 +303,18 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
             break
 
 
-async def _tool(turn: Turn, call: ToolCall, history: list[Message]) -> AsyncIterator[LoopEvent]:
+async def _tool(turn: Turn, call: ToolCall, history: list[Message],
+                listed: bool) -> AsyncIterator[LoopEvent]:
+    """Run one call; `listed`: a listings card already went out during this turn."""
     yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments})
     started = time.monotonic()
     block: Optional[dict[str, Any]] = None
     if call.invalid is not None:
         text, failed = '{"error": "arguments JSON invalides, renvoie un objet JSON"}', True
+    elif listed and call.name == ui_tools.PRESENT_LISTINGS.name:
+        # One card per answer: a second one repeats or splits the first, and on a
+        # phone two decks of ads one under the other are a wall to scroll through.
+        text, failed = json.dumps({"error": SECOND_CARD}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
     elif call.name in ui_tools.UI_NAMES:
         # Off the event loop: the cache lookup and the DVF chart both read a database.
         text, block = await asyncio.to_thread(ui_tools.handle, call.name, call.arguments,
@@ -259,6 +340,10 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message]) -> AsyncIter
     })
     if block:
         yield LoopEvent("ui_block", block)
+
+
+SECOND_CARD = ("une carte d'annonces est déjà affichée dans cette réponse : une seule par "
+               "réponse. Ne la refais pas ; dis dans le texte l'ordre ou le classement.")
 
 
 def _out_of_time(name: str) -> str:

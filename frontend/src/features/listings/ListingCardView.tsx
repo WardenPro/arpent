@@ -78,12 +78,17 @@ export function ListingCardView({
         )}
         {card.excerpt && (
           <p
+            data-part="excerpt"
             className={`mt-1 text-sm text-fg/75 ${row ? 'line-clamp-4 @xl:mt-3' : 'line-clamp-3'}`}
           >
             {card.excerpt}
           </p>
         )}
-        {seller && <p className="mt-auto pt-2 text-xs text-muted">{seller}</p>}
+        {seller && (
+          <p data-part="seller" className="mt-auto pt-2 text-xs text-muted">
+            {seller}
+          </p>
+        )}
       </div>
     </article>
   )

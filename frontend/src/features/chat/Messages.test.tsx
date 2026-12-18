@@ -65,6 +65,24 @@ describe('Messages', () => {
   it('keeps the live answer if the refetch after the stream missed it', () => {
     draw(STORED.slice(0, 1), LIVE)
     expect(screen.getByText('Votre budget')).toBeInTheDocument()
+    // Finished: nothing says the agent is still at work.
+    expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
+  })
+
+  it('still says the agent is at work once its first words are written', () => {
+    draw(STORED.slice(0, 1), {
+      ...LIVE,
+      finished: false,
+      text: 'Je vais calculer le cash-flow.',
+      tools: [{ id: 't1', name: 'rental_cashflow' }],
+    })
+    expect(screen.getByText('Je vais calculer le cash-flow.')).toBeInTheDocument()
+    expect(screen.getByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
+  })
+
+  it('says nothing is at work once the answer failed', () => {
+    draw(STORED.slice(0, 1), { ...LIVE, finished: false, error: 'le fournisseur a répondu 401' })
+    expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
   })
 
   it('keeps a failure visible once the question is stored', () => {

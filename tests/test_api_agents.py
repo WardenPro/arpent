@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from arpent import playbook
 from arpent.appdb import db
-from arpent.appdb.models import Agent, Chat, ToolCallLog
+from arpent.appdb.models import Agent, Chat, ToolCallLog, Usage
 from arpent.assistant import agents, mcp_bridge, ui_tools
 
 from .test_api_chats import app_with, events, login
@@ -138,7 +138,11 @@ def test_a_chat_with_an_agent_gets_its_role_tools_and_model():
     end = next(d for e, d in evs if e == "tool_end")
     assert end["name"] == "dossier" and not end["ok"]
     with db.session() as s:
-        assert s.scalar(select(Chat).where(Chat.id == chat["id"])).model == "local/rapide"
+        # The agent's model answered, and stays the agent's: the conversation keeps
+        # none of its own, so a later change of the agent's settings reaches it.
+        assert {u.model for u in s.scalars(select(Usage).where(Usage.chat_id == chat["id"]))} \
+            == {"local/rapide"}
+        assert s.scalar(select(Chat).where(Chat.id == chat["id"])).model is None
         assert not s.scalar(select(ToolCallLog).where(ToolCallLog.chat_id == chat["id"])).ok
 
 
