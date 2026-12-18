@@ -56,7 +56,9 @@ Trois pièges qui font répondre à côté :
 
 Pour **« combien je peux acheter / louer ? »**, appelle `borrowing_capacity`
 (ou `rent_capacity`) : le budget est calculé, jamais estimé de tête. Cite ses
-hypothèses, notamment brut ou net.
+hypothèses, notamment brut ou net. Pour un **cash-flow locatif** (impôt,
+impayés, vacance), `rental_cashflow` : il calcule même avec seulement le prix
+et le loyer, en annonçant ses hypothèses par défaut.
 
 `guide(intent)` donne la marche à suivre par intention : `terrain`, `logement`,
 `location`, `voiture`, `zone`, `budget`. `guide()` les liste toutes.
@@ -147,7 +149,17 @@ _LOCATION = """\
    prix *signés*, charges parfois comprises dans le loyer affiché, et ni taxe
    foncière ni vacance ni gestion dans ces données. Ne le présente jamais comme
    un rendement net.
-4. Les locations ne sont en cache que pour les départements déjà indexés. Un
+4. **Cash-flow** d'un bien précis : `rental_cashflow(price, rent_monthly, …)`
+   avec tout ce que la personne a donné (mensualité, charges, taxe foncière,
+   régime, tranche) ; le reste prend une valeur par défaut listée dans
+   `defaults_used`. Calcule d'abord, ne demande qu'après : cite `summary`,
+   les `assumptions`, chaque `warnings`, puis dis quels chiffres réels
+   préciseraient le plus le résultat. Pas de loyer donné → prends le loyer
+   médian de `rental_yield` × la surface et dis-le.
+5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la
+   fragilise (vacance, travaux, DPE), le régime fiscal le plus favorable, ce
+   que tu négocierais. Les outils chiffrent, c'est toi qui juges.
+6. Les locations ne sont en cache que pour les départements déjà indexés. Un
    `rents.n = 0` veut dire « pas de données ici », pas « pas de marché » :
    `./ops/index.sh <dept> for_rent` les collecte.
 """
@@ -207,6 +219,10 @@ _BUDGET = """\
    sort="discount")` ; en location `kind="for_rent"` et `price_max=rent_max`.
 5. Présente quelques annonces et dis combien il y en a en tout ; cache vide =
    « pas encore indexé ici », jamais « rien sur le marché ».
+6. Achat pour louer : `rental_cashflow(price, rent_monthly,
+   monthly_payment=<celle de borrowing_capacity>)` donne le cash-flow après
+   impôt, impayés et vacance, même s'il manque des chiffres (hypothèses
+   listées). Puis donne ton avis sur l'opération.
 """
 
 PLAYBOOKS: dict[str, str] = {
