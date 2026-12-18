@@ -1,11 +1,17 @@
 """Child process: PDF bytes on stdin → JSON `{pages, text, truncated}` on stdout.
 
-`store.extract` runs it as `python -I -m arpent.documents.extract`. A PDF
+`store.extract` runs this very file as `python -I <path>/extract.py`. A PDF
 is a container of compressed streams written by whoever sent it: a few
 kilobytes can inflate to gigabytes, and a crafted file can loop a parser. So
 the parsing happens here, in a process that caps its own memory and CPU time
 before it reads a byte; the worst a file can do is kill this child. The API
 also keeps a wall-clock timeout, the only limit on Windows (no `resource`).
+
+macOS refuses an address-space cap below what a Python process has already
+reserved (`setrlimit(RLIMIT_AS)` raises `ValueError`): there, and only there,
+the child goes on with its CPU cap and the parent's timeout, and says so in
+its answer (`memory_capped: false`) for the API to log. Linux, where the
+server runs, keeps the cap or fails loudly.
 """
 from __future__ import annotations
 
@@ -21,13 +27,21 @@ MEMORY_BYTES = 768 * 1024 * 1024
 CPU_SECONDS = 20
 
 
-def _limit_self() -> None:
+def _limit_self() -> bool:
+    """Cap this process; True when the memory cap is in force."""
     try:
         import resource
     except ImportError:  # Windows: only the parent's timeout applies
-        return
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+        return False
+    capped = True
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
+    except (ValueError, OSError):
+        if sys.platform != "darwin":
+            raise
+        capped = False  # macOS: see the module docstring
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
+    return capped
 
 
 def _clean(text: str) -> str:
@@ -60,7 +74,7 @@ def extract(data: bytes) -> dict[str, Any]:
 
 
 def main() -> int:
-    _limit_self()
+    capped = _limit_self()
     data = sys.stdin.buffer.read()
     try:
         result = extract(data)
@@ -68,6 +82,8 @@ def main() -> int:
         result = {"error": "PDF trop lourd à lire"}
     except Exception as e:  # noqa: BLE001 — a malformed file is an answer, not a crash
         result = {"error": f"PDF illisible ({type(e).__name__})"}
+    if not capped:
+        result["memory_capped"] = False
     sys.stdout.write(json.dumps(result, ensure_ascii=False))
     return 0
 

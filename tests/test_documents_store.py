@@ -32,13 +32,96 @@ def test_a_decompression_bomb_is_contained():
     assert got.error and got.text == ""
 
 
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"),
+                    reason="RLIMIT_AS refused by macOS, absent on Windows: the timeout "
+                           "(and the CPU cap on macOS) bound the child there")
 def test_the_child_cannot_take_more_memory_than_its_cap():
-    if sys.platform == "win32":
-        pytest.skip("no RLIMIT_AS on Windows: the wall-clock timeout is the limit there")
-    code = ("from arpent.documents.extract import _limit_self\n_limit_self()\n"
+    # The same file the API runs (`store._CHILD`), not whatever copy `-I` would import.
+    code = ("import runpy, sys\n"
+            "assert runpy.run_path(sys.argv[1])['_limit_self']() is True\n"
             "x = bytearray(2 * 1024 ** 3)")
-    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, check=False)
+    done = subprocess.run([sys.executable, "-I", "-c", code, str(store._CHILD)],
+                          capture_output=True, check=False)
     assert done.returncode != 0 and b"MemoryError" in done.stderr
+
+
+def test_the_child_ignores_the_environment_s_python_path(tmp_path, monkeypatch):
+    # `-I`: a module planted on PYTHONPATH (here a pypdf that fails) is never imported.
+    (tmp_path / "pypdf").mkdir()
+    (tmp_path / "pypdf" / "__init__.py").write_text("raise RuntimeError('planted')\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    assert store.extract(make_pdf(["Un", "Deux"])).pages == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no `resource` module on Windows")
+def test_both_caps_are_asked_for(monkeypatch):
+    import resource
+
+    from arpent.documents import extract
+
+    asked: list[tuple[int, tuple[int, int]]] = []
+    monkeypatch.setattr(resource, "setrlimit", lambda which, limits: asked.append((which, limits)))
+    assert extract._limit_self() is True
+    assert asked == [(resource.RLIMIT_AS, (extract.MEMORY_BYTES, extract.MEMORY_BYTES)),
+                     (resource.RLIMIT_CPU, (extract.CPU_SECONDS, extract.CPU_SECONDS))]
+
+
+def test_without_resource_only_the_timeout_bounds_the_child(monkeypatch):
+    from arpent.documents import extract
+
+    monkeypatch.setitem(sys.modules, "resource", None)  # as on Windows: the import fails
+    assert extract._limit_self() is False
+
+
+class _Rlimits:
+    """`resource.setrlimit` as macOS answers it: the address-space cap refused."""
+
+    def __init__(self) -> None:
+        self.set: list[int] = []
+
+    def __call__(self, which: int, limits: tuple[int, int]) -> None:
+        import resource
+        if which == resource.RLIMIT_AS:
+            raise ValueError("current limit exceeds maximum limit")
+        self.set.append(which)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no `resource` module on Windows")
+def test_a_refused_memory_cap_is_tolerated_on_macos_only(monkeypatch):
+    import resource
+
+    from arpent.documents import extract
+
+    rlimits = _Rlimits()
+    monkeypatch.setattr(resource, "setrlimit", rlimits)
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(ValueError):
+        extract._limit_self()  # where the server runs, no cap means no extraction
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert extract._limit_self() is False
+    assert rlimits.set == [resource.RLIMIT_CPU]  # the CPU cap still holds
+
+
+def test_an_uncapped_child_is_logged_once(monkeypatch, caplog):
+    import json
+    import logging
+
+    answer = {"pages": 1, "text": "x", "truncated": False, "memory_capped": False}
+    done = subprocess.CompletedProcess([], 0, stdout=json.dumps(answer).encode(), stderr=b"")
+    monkeypatch.setattr(store.subprocess, "run", lambda *a, **k: done)
+    monkeypatch.setattr(store, "_warned_uncapped", False)
+    with caplog.at_level(logging.WARNING, logger=store.__name__):
+        assert store.extract(b"%PDF-") == store.Extracted(pages=1, text="x")
+        assert store.extract(b"%PDF-").pages == 1
+    assert [r.getMessage() for r in caplog.records if "memory cap" in r.getMessage()] == [
+        "documents: this system refuses the extraction child's memory cap (macOS, Windows); "
+        "the 30 s timeout and, where it exists, the CPU cap remain"]
+    answer.pop("memory_capped")
+    done = subprocess.CompletedProcess([], 0, stdout=json.dumps(answer).encode(), stderr=b"")
+    monkeypatch.setattr(store, "_warned_uncapped", False)
+    caplog.clear()
+    assert store.extract(b"%PDF-").text == "x"
+    assert not caplog.records
 
 
 def test_a_slow_file_times_out():
@@ -116,8 +199,12 @@ def test_the_child_in_process(monkeypatch, capsys):
     many = make_pdf(["page"] * 3)
     monkeypatch.setattr(extract, "MAX_PAGES", 2)
     assert extract.extract(many)["truncated"] is True
-    monkeypatch.setattr(extract, "_limit_self", lambda: None)
-    for data, key in ((make_pdf(["ok"]), "text"), (b"%PDF-1.4 junk", "error")):
-        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(data)))
-        assert extract.main() == 0
-        assert key in json.loads(capsys.readouterr().out)
+    for capped in (True, False):
+        monkeypatch.setattr(extract, "_limit_self", lambda capped=capped: capped)
+        for data, key in ((make_pdf(["ok"]), "text"), (b"%PDF-1.4 junk", "error")):
+            monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(data)))
+            assert extract.main() == 0
+            out = json.loads(capsys.readouterr().out)
+            assert key in out
+            # Only an uncapped child says so; a capped one answers as before.
+            assert out.get("memory_capped", "absent") == ("absent" if capped else False)

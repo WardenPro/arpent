@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess  # nosec B404 — fixed argv, our own module, no shell
@@ -35,6 +36,12 @@ _HTML = re.compile(rb"<\s*(html|script|body|svg|iframe|!doctype)", re.IGNORECASE
 _ZIP_END = b"PK\x05\x06"
 # Extraction is CPU-bound: two at a time, whoever sends them.
 _slots = threading.BoundedSemaphore(2)
+# The child is run by path, not `-m`: `-I` ignores PYTHONPATH and the current
+# directory, so `-m` could import another installed copy of the package than
+# the one running here (a worktree, an editable install elsewhere).
+_CHILD = Path(__file__).with_name("extract.py")
+_log = logging.getLogger(__name__)
+_warned_uncapped = False
 
 
 class Rejected(ValueError):
@@ -112,7 +119,7 @@ def extract(data: bytes, timeout: float = EXTRACT_TIMEOUT_S) -> Extracted:
     with _slots:
         try:
             done = subprocess.run(  # nosec B603 — argv is ours, the PDF goes in on stdin
-                [sys.executable, "-I", "-m", "arpent.documents.extract"],
+                [sys.executable, "-I", str(_CHILD)],
                 input=data, capture_output=True, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             return Extracted(error="PDF trop long à lire")
@@ -122,10 +129,21 @@ def extract(data: bytes, timeout: float = EXTRACT_TIMEOUT_S) -> Extracted:
         out = json.loads(done.stdout)
     except ValueError:
         return Extracted(error="PDF illisible")
+    if out.get("memory_capped") is False:
+        _warn_uncapped()
     if out.get("error"):
         return Extracted(error=str(out["error"])[:120])
     return Extracted(pages=int(out["pages"]), text=str(out["text"]),
                      truncated=bool(out["truncated"]))
+
+
+def _warn_uncapped() -> None:
+    global _warned_uncapped
+    if not _warned_uncapped:
+        _warned_uncapped = True
+        _log.warning("documents: this system refuses the extraction child's memory cap "
+                     "(macOS, Windows); the %.0f s timeout and, where it exists, the CPU cap remain",
+                     EXTRACT_TIMEOUT_S)
 
 
 def remove_folder(user_id: str) -> None:
