@@ -28,7 +28,9 @@ describe('ListingCardView', () => {
     expect(article.getByText('Opportunité, 28 % sous le marché')).toBeInTheDocument()
     expect(article.getByText('Nouvelle annonce')).toBeInTheDocument()
     expect(article.getByText('Bel appartement vue mer.')).toBeInTheDocument()
-    expect(article.getByText('Professionnel')).toBeInTheDocument()
+    // Tagged, so the chat's deck can leave them out on a phone (styles.css).
+    expect(article.getByText('Bel appartement vue mer.')).toHaveAttribute('data-part', 'excerpt')
+    expect(article.getByText('Professionnel')).toHaveAttribute('data-part', 'seller')
     expect(article.getByTitle('Diagnostic de performance énergétique : C')).toHaveTextContent(
       'DPE C',
     )
@@ -41,11 +43,18 @@ describe('ListingCardView', () => {
 
   it('a rental: monthly price, no €/m², no opportunity even under the market', () => {
     const { article } = show(
-      makeCard('r1', { kind: 'for_rent', price: 900, market: { decote_pct: 40 } }),
+      makeCard('r1', {
+        kind: 'for_rent',
+        price: 900,
+        market: { decote_pct: 40 },
+        seller_kind: null,
+      }),
     )
     expect(nbsp(article.getByText(/€ \/mois|€\s\/mois/).textContent)).toBe('900 € /mois')
     expect(article.queryByText(/€\/m²/)).not.toBeInTheDocument()
     expect(article.queryByText(/Opportunité/)).not.toBeInTheDocument()
+    // No seller known: no empty line for it.
+    expect(screen.getByRole('article').querySelector("[data-part='seller']")).toBeNull()
   })
 
   it('a car: described by make, model, year and mileage, never an opportunity', () => {

@@ -500,6 +500,46 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('network error')
   })
 
+  it('shows the new question while it is answered in a conversation that already has some', async () => {
+    const hold = holdReplies()
+    const earlier = [
+      { id: 1, role: 'user', content: 'Budget ?', tools: [], blocks: [], created_at: 1 },
+      { id: 2, role: 'assistant', content: 'Voici.', tools: [], blocks: [], created_at: 2 },
+    ]
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: earlier } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async () => {
+        await hold.reply(null)()
+        return { sse: [['done', { text: '' }]] }
+      },
+    })
+    page()
+    expect(await screen.findByText('Voici.')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Et ensuite ?{Enter}')
+    // Counted from the two stored messages: the new question is not taken for a stored one.
+    expect(await screen.findByText('Et ensuite ?')).toBeInTheDocument()
+    expect(screen.getByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
+    hold.release()
+  })
+
+  it('sends a message typed while the conversation still loads', async () => {
+    const hold = holdReplies()
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: hold.reply({ chat: CHAT, messages: [] }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
+        bodies.push(await req.json())
+        return { sse: [['done', { text: 'OK' }]] }
+      },
+    })
+    page()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Vite{Enter}')
+    await waitFor(() => expect(bodies).toEqual([{ text: 'Vite', model: null, document_ids: [] }]))
+    hold.release()
+  })
+
   it('draws the conversation as placeholders while it loads, then shows it', async () => {
     const hold = holdReplies()
     stubApi({

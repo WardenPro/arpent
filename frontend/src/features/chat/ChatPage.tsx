@@ -120,6 +120,7 @@ export function ChatPage() {
   useEffect(() => {
     if (id && pending) {
       void navigate(location.pathname, { replace: true, state: null })
+      // Stryker disable next-line OptionalChaining,ArrayDeclaration: `pending` is `state.send`, so `state` is set here, always by this page and always with its documents
       void send(pending, state?.model ?? null, state?.documents ?? [], 0, state?.council)
     }
   }, [id, pending]) // eslint-disable-line react-hooks/exhaustive-deps
