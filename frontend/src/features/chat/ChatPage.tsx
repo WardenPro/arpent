@@ -62,7 +62,6 @@ export function ChatPage() {
   const stored = chat.data?.chat
   const offered = (value: string | null | undefined) => models.some((m) => m.id === value)
   const defaultModel = models.find((m) => m.default)?.id ?? null
-  const chosen = pick.model ?? (offered(stored?.model) ? stored?.model : null) ?? defaultModel
   // '' is the default: the file's council_model, else the conversation's own model.
   const storedCouncil = offered(stored?.council_model) ? (stored?.council_model ?? '') : ''
   const councilChosen = pick.council ?? storedCouncil
@@ -90,6 +89,13 @@ export function ChatPage() {
   const [params] = useSearchParams()
   const agentId = id ? chat.data?.chat.agent_id : params.get('agent')
   const agent = useAgent(agentId).data
+  // As the server picks it: this page's pick, the conversation's, the agent's
+  // (its settings), then the file's default.
+  const chosen =
+    pick.model ??
+    (offered(stored?.model) ? stored?.model : null) ??
+    (offered(agent?.model) ? agent?.model : null) ??
+    defaultModel
   // Only the general agent consults specialists, so only its conversations choose their model.
   const consults = !!agent?.consults
   const councilName = models.find((m) => m.id === modelList?.council_default)?.label
