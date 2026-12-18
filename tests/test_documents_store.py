@@ -45,6 +45,34 @@ def test_the_child_cannot_take_more_memory_than_its_cap():
     assert done.returncode != 0 and b"MemoryError" in done.stderr
 
 
+def test_the_child_ignores_the_environment_s_python_path(tmp_path, monkeypatch):
+    # `-I`: a module planted on PYTHONPATH (here a pypdf that fails) is never imported.
+    (tmp_path / "pypdf").mkdir()
+    (tmp_path / "pypdf" / "__init__.py").write_text("raise RuntimeError('planted')\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    assert store.extract(make_pdf(["Un", "Deux"])).pages == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no `resource` module on Windows")
+def test_both_caps_are_asked_for(monkeypatch):
+    import resource
+
+    from arpent.documents import extract
+
+    asked: list[tuple[int, tuple[int, int]]] = []
+    monkeypatch.setattr(resource, "setrlimit", lambda which, limits: asked.append((which, limits)))
+    assert extract._limit_self() is True
+    assert asked == [(resource.RLIMIT_AS, (extract.MEMORY_BYTES, extract.MEMORY_BYTES)),
+                     (resource.RLIMIT_CPU, (extract.CPU_SECONDS, extract.CPU_SECONDS))]
+
+
+def test_without_resource_only_the_timeout_bounds_the_child(monkeypatch):
+    from arpent.documents import extract
+
+    monkeypatch.setitem(sys.modules, "resource", None)  # as on Windows: the import fails
+    assert extract._limit_self() is False
+
+
 class _Rlimits:
     """`resource.setrlimit` as macOS answers it: the address-space cap refused."""
 
