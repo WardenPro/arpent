@@ -250,8 +250,8 @@ def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optiona
     the model computed, and its ads are checked like `present_listings`'."""
     from ..tools import borrowing, cashflow
     title = str(args.get("title") or "").strip()[:80]
-    raw = args.get("rentals") if isinstance(args.get("rentals"), list) else []
-    rentals = [r for r in raw[:MAX_RENTALS] if isinstance(r, dict)]
+    raw = args.get("rentals")
+    rentals = [r for r in raw[:MAX_RENTALS] if isinstance(r, dict)] if isinstance(raw, list) else []
     if not title or not rentals:
         return _error("title et rentals sont obligatoires"), None
     ids = [str(r["listing_id"]) for r in rentals if r.get("listing_id")]
