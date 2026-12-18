@@ -8,6 +8,7 @@ import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton
 import { elapsed } from '../../lib/elapsed'
 import { formatFullDate, formatMessageTime } from '../../lib/format'
 import { answerTimes } from './answerTimes'
+import { CashflowBlockView } from './CashflowBlockView'
 import { ChartBlockView } from './ChartBlockView'
 import { ChatImage } from './ChatImage'
 import { joinAnswers } from './joinAnswers'
@@ -211,6 +212,8 @@ function Answer({
           />
         ) : b.type === 'chart' ? (
           <ChartBlockView key={i} block={b} />
+        ) : b.type === 'cashflow' ? (
+          <CashflowBlockView key={i} block={b} />
         ) : null,
       )}
       {/* Under what is already written: the turn may go on with more tools

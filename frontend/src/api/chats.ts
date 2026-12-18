@@ -118,7 +118,49 @@ export interface ChartBlock {
   caveat?: string
 }
 
-export type UiBlock = ListingsBlock | ChartBlock
+/** One property of a cash-flow card, as `tools.cashflow` computed it (euros). */
+export interface CashflowItem {
+  label: string
+  listing_id: string | null
+  price: number
+  rent_note?: string
+  monthly: {
+    rent: number
+    rent_collected: number
+    owner_costs: number
+    loan_payment: number
+    cashflow_before_tax: number
+    income_tax: number
+    cashflow_after_tax: number
+  }
+  annual: { cashflow_before_tax: number; cashflow_after_tax: number; income_tax: number }
+  owner_costs_detail: {
+    property_tax: number
+    co_ownership: number
+    insurance: number
+    management: number
+    maintenance: number
+  }
+  loan: { amount: number; monthly_payment: number; rate_pct: number; years: number }
+  yields: { gross_pct: number; net_pct: number; net_after_tax_pct: number }
+  /** What only this property assumed; the shared lines are the block's. */
+  assumptions: string[]
+  warnings: string[]
+}
+
+/** The cash-flow of one or more rentals, computed by the site (`present_cashflow`). */
+export interface CashflowBlock {
+  type: 'cashflow'
+  title: string
+  subtitle?: string
+  /** « location nue, micro-foncier (abattement 30 %) » */
+  regime: string
+  items: CashflowItem[]
+  assumptions: string[]
+  warnings: string[]
+}
+
+export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock
 
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(

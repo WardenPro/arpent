@@ -243,28 +243,28 @@ def _assumptions(terms: borrowing.LoanTerms, out: dict[str, Any],
     costs = out["annual"]["owner_costs_detail"]
     loan = out["loan"]
     lines = [
-        f"Vacance {vacancy:g} mois par an et provision d'impayés {unpaid:g} % des loyers"
+        f"Vacance {_num(vacancy)} mois par an et provision d'impayés {_num(unpaid)} % des loyers"
         f"{tag('vacancy_months', 'unpaid_pct')}.",
         f"Taxe foncière {_eur(costs['property_tax'])} par an{tag('property_tax_annual')}.",
         f"Charges de copropriété non récupérables {_eur(costs['co_ownership'])} par an"
         f"{tag('co_ownership_annual')}.",
         f"Assurance propriétaire non occupant {_eur(costs['insurance'])} par an"
         f"{tag('insurance_annual')}.",
-        f"Entretien {maintenance:g} % des loyers, gestion {management:g} %"
+        f"Entretien {_num(maintenance)} % des loyers, gestion {_num(management)} %"
         f"{tag('maintenance_pct', 'management_pct')}.",
     ]
     if loan["source"] == "given":
         lines.append(f"Mensualité donnée : {_eur(loan['monthly_payment'])}, soit un prêt "
-                     f"d'environ {_eur(loan['amount'])} à {loan['rate_pct']:.2f} % sur "
+                     f"d'environ {_eur(loan['amount'])} à {_num(loan['rate_pct'], 2)} % sur "
                      f"{loan['years']} ans.")
     else:
         lines.append(f"Prêt de {_eur(loan['amount'])} sur {loan['years']} ans à "
-                     f"{loan['rate_pct']:.2f} %, frais de notaire {_eur(notary)} financés"
+                     f"{_num(loan['rate_pct'], 2)} %, frais de notaire {_eur(notary)} financés"
                      f"{', apport de 10 % du prix (hypothèse par défaut)' if 'down_payment' in used else ''}.")
     if terms.rate_pct is None:
         lines.append("Taux indicatif : à remplacer par celui d'une banque ou d'un courtier.")
     lines.append(f"Fiscalité : {REGIMES[regime]}{tag('tax_regime')}, tranche {bracket} %"
-                 f"{tag('tax_bracket_pct')} + prélèvements sociaux {social:g} %.")
+                 f"{tag('tax_bracket_pct')} + prélèvements sociaux {_num(social)} %.")
     lines.append("Première année de détention : les intérêts baissent ensuite, "
                  "l'impôt au réel monte.")
     return lines
@@ -289,6 +289,12 @@ def _warnings(regime: str, collected: float, deficit: float, before_tax: float,
     if "tax_bracket_pct" in used:
         warn.append("Tranche d'imposition non donnée : 30 % retenue, à confirmer.")
     return warn
+
+
+def _num(v: float, decimals: Optional[int] = None) -> str:
+    """« 17,2 », « 3,45 », « 1 » : a French decimal comma, never « 17.2 »."""
+    text = f"{v:.{decimals}f}" if decimals is not None else f"{v:g}"
+    return text.replace(".", ",")
 
 
 def _eur(v: float) -> str:

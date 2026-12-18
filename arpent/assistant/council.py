@@ -120,6 +120,7 @@ class Council:
         shown: list[str] = []  # the ads it presented: the general agent may show them
         events: list[loop.LoopEvent] = []
         result: dict[str, Any] = {"ok": False, "answer": "pas de réponse"}
+        result_cashflow = False
         async with self.tools(policy) as box:
             turn = loop.Turn(self.provider, box, self.exists, max_tokens=self.max_tokens,
                              max_calls=SUB_MAX_CALLS, model=self.model)
@@ -131,6 +132,11 @@ class Council:
                     used.append(ev.data["name"])
                 elif ev.type == "ui_block" and ev.data.get("type") == "listings":
                     shown.extend(ev.data["listing_ids"])
+                elif ev.type == "ui_block" and ev.data.get("type") == "cashflow":
+                    # Computed by the site from the specialist's figures: shown as is,
+                    # and the general agent is told so (`loop.SECOND_CASHFLOW`).
+                    events.append(ev)
+                    result_cashflow = True
                 elif ev.type == "done":
                     result = {"ok": True, "answer": mcp_bridge.clip(ev.data["text"],
                                                                     MAX_ANSWER_CHARS)}
@@ -138,6 +144,8 @@ class Council:
                     result = {"ok": False, "answer": f"échec : {ev.data['message']}"}
         if shown:
             result["presented"] = list(dict.fromkeys(shown))
+        if result_cashflow:
+            result["cashflow_shown"] = "carte de cash-flow affichée à l'utilisateur"
         return {**result, "tools": used}, events
 
 

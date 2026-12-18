@@ -142,6 +142,24 @@ ZONE_SCRIPT = [
 ]
 
 
+# « Le Conseiller budget » asked for the cash-flow of two flats: the calculator
+# runs, then the site draws the card from the same figures (`present_cashflow`).
+_F2 = {"label": "F2 31 m², La Ciotat", "listing_id": "demo000", "price": 44500,
+       "rent_monthly": 460, "rent_note": "annonce : « loué 460 € charges comprises »"}
+_F2_BIS = {"label": "F2 31 m², centre", "listing_id": "demo002", "price": 44500,
+           "rent_monthly": 440, "rent_note": "annonce : « loué 440 € charges comprises »"}
+CASHFLOW_SCRIPT = [
+    {"tool_calls": [
+        {"name": "rental_cashflow", "arguments": {"price": 44500, "rent_monthly": 460}},
+        {"name": "rental_cashflow", "arguments": {"price": 44500, "rent_monthly": 440}}]},
+    {"tool_calls": [{"name": "present_cashflow", "arguments": {
+        "title": "Cash-flow des deux F2", "rentals": [_F2, _F2_BIS]}}]},
+    {"text": "**Mon avis** : malgré la décote, aucun des deux ne dégage de trésorerie après "
+             "impôt. Le premier s'en approche le plus.\n\nÀ obtenir avant d'aller plus loin : "
+             "le loyer **hors charges**, la taxe foncière réelle et les charges de copropriété."},
+]
+
+
 def _assistant(workdir: Path) -> object:
     """The scripted model, with the real MCP server in memory instead of HTTP."""
     from contextlib import asynccontextmanager
@@ -161,6 +179,7 @@ def _assistant(workdir: Path) -> object:
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,
         "roles": {"L'Agent général": GENERAL_SCRIPT, "L'Analyste de zone": ZONE_SCRIPT,
+                  "Le Conseiller budget": CASHFLOW_SCRIPT,
                   **SPECIALIST_SCRIPTS}}))
     os.environ["ARPENT_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
     # As in production: the admin page renames a model in this very file.
