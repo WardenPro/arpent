@@ -12,3 +12,19 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 maplibregl.setWorkerUrl(workerUrl)
 
 export { maplibregl }
+
+/**
+ * A map, or null when MapLibre cannot start in this browser. Its constructor
+ * throws at once (a `GPUInitializationError` without WebGL2), before any
+ * `error` listener can be attached: left alone, the exception escapes the
+ * effect and takes the page down with it. The caller shows
+ * `MapUnavailable` in its place instead.
+ */
+export function startMap(options: maplibregl.MapOptions): maplibregl.Map | null {
+  try {
+    return new maplibregl.Map(options)
+  } catch (error) {
+    console.warn('MapLibre ne démarre pas :', error)
+    return null
+  }
+}

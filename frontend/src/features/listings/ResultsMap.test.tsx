@@ -27,12 +27,15 @@ const calls = vi.hoisted(() => ({
   // Pixels per degree: zooming in spreads the pins apart.
   scale: 1000,
   camera: undefined as undefined | { zoom: number },
+  // A browser without WebGL2: MapLibre's constructor throws.
+  broken: false,
 }))
 
 vi.mock('maplibre-gl', () => {
   class Map {
     canvas = document.createElement('canvas')
     constructor(opts: Record<string, unknown>) {
+      if (calls.broken) throw new Error('WebGL2 is required to display this map')
       calls.options = opts
       calls.built++
     }
@@ -201,11 +204,26 @@ describe('ResultsMap', () => {
     calls.scale = 1000
     calls.camera = undefined
     calls.under = []
+    calls.broken = false
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     document.body.innerHTML = ''
+  })
+
+  it('says why over the picture of France when MapLibre cannot start, and pins nothing', () => {
+    calls.broken = true
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { rerender } = setup()
+    // The effects that follow the props find no map, and do nothing.
+    rerender({ selected: ['a'], highlighted: 'a', base: 'satellite', tool: 'measure' })
+    expect(calls.built).toBe(0)
+    expect(markers()).toEqual([])
+    expect(
+      screen.getByText("Cette carte demande WebGL2, que ce navigateur n'offre pas."),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Chargement de la carte')).not.toBeInTheDocument()
   })
 
   it('pins every ad as a price pill, and groups the ones that overlap in a square', () => {
