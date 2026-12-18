@@ -59,6 +59,10 @@ def wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
                 out.append({"role": "user", "content": [block]})
         elif m.role == "assistant":
             out.append({"role": "assistant", "content": _blocks(m)})
+        elif out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+            # Text after tool results (a note, or the next question after a turn
+            # that ended on them) joins their turn: never two user turns in a row.
+            out[-1]["content"].append({"type": "text", "text": m.content})
         else:
             out.append({"role": "user", "content": m.content})
     return out
