@@ -28,5 +28,5 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # as `coder` without it. The browser itself is downloaded into each copy by
 # `npx playwright install chromium`, at the version frontend/package-lock.json
 # holds. This one is that version's list of libraries, and moves with it.
-RUN npx --yes playwright@1.65.2 install-deps chromium \
+RUN npx --yes playwright@1.66.0 install-deps chromium \
  && rm -rf /var/lib/apt/lists/* /root/.npm
