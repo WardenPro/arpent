@@ -19,6 +19,7 @@ vi.mock('./CommuneMap', async () => {
       onMove: (b: number[], z: number, live?: boolean) => void
       onSelect: (code: string) => void
       onOpen: (id: string) => void
+      onUnavailable: () => void
     }) {
       if (seen.pending) use(seen.pending)
       seen.props = props
@@ -32,6 +33,7 @@ vi.mock('./CommuneMap', async () => {
           </button>
           <button onClick={() => props.onSelect('54395')}>choisir Nancy</button>
           <button onClick={() => props.onOpen('ad/1')}>ouvrir</button>
+          <button onClick={() => props.onUnavailable()}>sans WebGL</button>
         </div>
       )
     },
@@ -97,6 +99,14 @@ describe('MapPage', () => {
     await userEvent.click(within(panel).getByRole('button', { name: 'Fermer' }))
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     expect(box).not.toHaveClass('hidden')
+  })
+
+  it('drops the legend when the map cannot start: no box will ever load', async () => {
+    stubApi({ 'GET /api/v1/map/communes': () => ({ body: MAP }) })
+    renderPage(<MapPage />)
+    expect(await screen.findByRole('region', { name: 'Légende' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'sans WebGL' }))
+    expect(screen.queryByRole('region', { name: 'Légende' })).not.toBeInTheDocument()
   })
 
   it('switches market and basemap', async () => {
