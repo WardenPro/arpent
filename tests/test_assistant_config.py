@@ -158,3 +158,62 @@ def test_only_the_model_key_is_renamed_whatever_its_style():
                     "default_model: q/a\r\ncouncil_model: \"p/other\"\r\n")
     text = config.rename_model(text, "q", "a", "b")
     assert '  q: {type: fake, models: {"b": {label: A}}}\r\ndefault_model: "q/b"\r\n' in text
+
+
+LABELLED = """\
+providers:
+  p:
+    type: fake
+    models:
+      flow: {label: Muse, context: 64000}   # gratuit
+      bare: {context: 4096}
+      empty: {}
+      block:
+        context: 8192
+      "quoted": {label: 'Vieux'}
+default_model: p/flow
+"""
+
+
+@pytest.mark.parametrize("model, line", [
+    ("flow", '      flow: {label: "Gemma 3", context: 64000}   # gratuit\n'),
+    ("bare", '      bare: {label: "Gemma 3", context: 4096}\n'),
+    ("empty", '      empty: {label: "Gemma 3"}\n'),
+    ("block", '      block:\n        label: "Gemma 3"\n        context: 8192\n'),
+    ("quoted", '      "quoted": {label: "Gemma 3"}\n'),
+])
+def test_setting_the_label_of_each_kind_of_model(model, line):
+    text = config.set_label(LABELLED, "p", model, " Gemma 3 ")
+    assert line in text
+    cfg = config.parse(text)
+    assert cfg.providers["p"].models[model].label == "Gemma 3"
+    others = {m: s for m, s in config.parse(LABELLED).providers["p"].models.items() if m != model}
+    assert all(cfg.providers["p"].models[m] == s for m, s in others.items())
+    assert text.count("\n") == LABELLED.count("\n") + (model == "block")
+
+
+def test_a_label_keeps_its_accents_and_quotes():
+    text = config.set_label(LABELLED, "p", "flow", 'Modèle "rapide"')
+    assert 'flow: {label: "Modèle \\"rapide\\"", context: 64000}' in text
+    assert config.parse(text).providers["p"].models["flow"].label == 'Modèle "rapide"'
+
+
+@pytest.mark.parametrize("model, label, why", [
+    ("flow", "  ", "le nom affiché doit faire de 1 à 40 caractères"),
+    ("flow", "x" * 41, "le nom affiché doit faire de 1 à 40 caractères"),
+    ("nope", "X", "modèle introuvable dans le fichier"),
+])
+def test_a_label_that_cannot_be_set(model, label, why):
+    with pytest.raises(ValueError) as e:
+        config.set_label(LABELLED, "p", model, label)
+    assert str(e.value) == why
+
+
+def test_a_label_of_forty_characters_is_taken():
+    text = config.set_label(LABELLED, "p", "flow", "x" * 40)
+    assert config.parse(text).providers["p"].models["flow"].label == "x" * 40
+
+
+def test_a_model_whose_settings_are_not_a_mapping_is_refused():
+    with pytest.raises(ValueError, match="^réglages du modèle illisibles$"):
+        config.set_label("providers:\n  p:\n    models:\n      m: ~\n", "p", "m", "X")

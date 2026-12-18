@@ -142,7 +142,7 @@ def test_status_shows_providers_mcp_and_databases_without_secrets(monkeypatch):
     app, _ = app_with([{"text": "OK"}])
     admin = login(app, "boss@x.fr", admin=True)
     body = admin.get("/api/v1/admin/status").json()
-    assert body["providers"] == [{"name": "local", "type": "fake", "models": ["local/rapide"],
+    assert body["providers"] == [{"name": "local", "type": "fake", "models": ["local/rapide"], "labels": ["Rapide"],
                                   "key_set": True}]
     assert body["mcp"]["ok"] and body["mcp"]["tools"] > 10
     assert set(body["databases"]) >= {"listings_db", "dvf_db"}
@@ -235,3 +235,44 @@ def test_every_admin_route_refuses_members():
     ]:
         kwargs = {"json": body} if body is not None else {}
         assert getattr(c, method)(path, **kwargs).status_code == 403, path
+
+
+def test_changing_the_name_the_picker_shows(tmp_path, monkeypatch):
+    path = tmp_path / "providers.yaml"
+    path.write_text("providers:\n  local:\n    type: fake\n    models:\n"
+                    "      rapide:free: {label: Muse, context: 64000}  # gratuit\n"
+                    "      autre: {}\n"
+                    "default_model: local/rapide:free\n", encoding="utf-8")
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(path))
+    app, _ = app_with([{"text": "OK"}])
+    app.state.assistant.config = config.load(path)
+    admin = login(app, "boss@x.fr", admin=True)
+    assert admin.get("/api/v1/admin/status").json()["providers"][0]["labels"] == ["Muse", "autre"]
+
+    # The slug and the label in one go: the rename, then the label on the new key.
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/rapide:free", "name": "gemma", "label": " Gemma "})
+    assert r.status_code == 200
+    assert r.json()["providers"][0]["models"] == ["local/gemma", "local/autre"]
+    assert r.json()["providers"][0]["labels"] == ["Gemma", "autre"]
+    assert '      "gemma": {label: "Gemma", context: 64000}  # gratuit\n' in path.read_text(encoding="utf-8")
+    assert app.state.assistant.config.public_models()[0]["label"] == "Gemma"
+
+    # The label alone: the slug stays, the conversations are not touched.
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/autre", "name": "autre", "label": "Autre"})
+    assert r.json()["providers"][0]["labels"] == ["Gemma", "Autre"]
+    with db.session() as s:
+        actions = [a.action for a in s.scalars(select(AuditLog).order_by(AuditLog.id))]
+    assert actions.count("model_renamed") == 1 and actions.count("model_relabeled") == 2
+
+    unchanged = path.read_text(encoding="utf-8")
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/autre", "name": "autre", "label": "Autre"})
+    assert r.status_code == 200 and path.read_text(encoding="utf-8") == unchanged
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/autre", "name": "autre", "label": "   "})
+    assert r.status_code == 400 and "nom affiché" in r.json()["detail"]
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/autre", "name": "autre", "label": "x" * 41})
+    assert r.status_code == 422

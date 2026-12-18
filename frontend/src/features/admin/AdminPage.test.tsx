@@ -19,7 +19,9 @@ const user = (id: string, extra: Partial<AdminUser> = {}): AdminUser => ({
   ...extra,
 })
 const STATUS = {
-  providers: [{ name: 'local', type: 'fake', models: ['local/rapide'], key_set: true }],
+  providers: [
+    { name: 'local', type: 'fake', models: ['local/rapide'], labels: ['Rapide'], key_set: true },
+  ],
   problems: ['anthropic : variable ANTHROPIC_API_KEY absente, fournisseur ignoré'],
   default_model: 'local/rapide',
   mcp: { ok: true, tools: 28 },
@@ -236,6 +238,50 @@ describe('AdminPage', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('répond (12 ms)')
     expect(renamed).toEqual([{ model: 'local/rapide', name: 'rapide-2' }])
     expect(tested).toEqual([{ model: 'local/rapide-2' }])
+  })
+
+  it('changes the name the picker shows, and only sends it when it changed', async () => {
+    const sent: unknown[] = []
+    stubAdmin({
+      'PUT /api/v1/admin/providers/model': async (_url: URL, req: Request) => {
+        sent.push(await req.json())
+        return {
+          body: { ...STATUS, providers: [{ ...STATUS.providers[0], labels: ['Gemma 3'] }] },
+        }
+      },
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('Rapide')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    const shown = screen.getByLabelText('Nom affiché')
+    expect(shown).toHaveValue('Rapide')
+    expect(shown).toHaveAttribute('maxlength', '40')
+    await userEvent.clear(shown)
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await userEvent.type(shown, '  ')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await userEvent.type(shown, 'Gemma 3 ')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('Gemma 3')).toBeInTheDocument()
+    expect(sent).toEqual([{ model: 'local/rapide', name: 'rapide', label: 'Gemma 3' }])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByLabelText('Nom affiché')).toHaveValue('Gemma 3')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toEqual({ model: 'local/rapide', name: 'rapide' })
+  })
+
+  it('puts back the shown name on cancel', async () => {
+    stubAdmin()
+    renderPage(<AdminPage me={ADMIN} />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Changer le modèle local/rapide' }),
+    )
+    await userEvent.type(screen.getByLabelText('Nom affiché'), ' bis')
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByLabelText('Nom affiché')).toHaveValue('Rapide')
   })
 
   it('opens the field without the last test result, and drops it on cancel', async () => {

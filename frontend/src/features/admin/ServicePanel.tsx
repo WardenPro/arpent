@@ -49,21 +49,24 @@ function State({ ok, children }: { ok: boolean; children: ReactNode }) {
 
 /** « Tester » sends one tiny real request to that model; the result shows inline.
  *  « Changer » gives the model its provider's new name (a free variant withdrawn,
- *  a newer version): same settings, and the new model is tested right away. */
-function ModelTest({ model }: { model: string }) {
+ *  a newer version) and/or the name the picker shows: same settings otherwise,
+ *  and the model is tested right away. */
+function ModelTest({ model, label }: { model: string; label: string }) {
   const test = useTestProvider()
   const rename = useRenameModel()
   const [editing, setEditing] = useState(false)
   const provider = model.slice(0, model.indexOf('/') + 1)
   const [name, setName] = useState(model.slice(provider.length))
+  const [shown, setShown] = useState(label)
   const result = test.data
 
   function save(e: FormEvent) {
     // Stryker disable next-line CallExpression: jsdom does not navigate on a submit; a browser would reload the page
     e.preventDefault()
     const next = name.trim()
+    const nextLabel = shown.trim()
     rename.mutate(
-      { model, name: next },
+      { model, name: next, ...(nextLabel !== label && { label: nextLabel }) },
       {
         onSuccess: () => {
           setEditing(false)
@@ -90,9 +93,20 @@ function ModelTest({ model }: { model: string }) {
             autoFocus
             className="min-w-48 flex-1 rounded-md border border-line bg-transparent px-2 py-1 font-mono text-xs"
           />
+          <label htmlFor={`label-${model}`} className="text-xs text-muted">
+            Nom affiché
+          </label>
+          <input
+            id={`label-${model}`}
+            value={shown}
+            onChange={(e) => setShown(e.target.value)}
+            required
+            maxLength={40}
+            className="w-40 rounded-md border border-line bg-transparent px-2 py-1 text-xs"
+          />
           <button
             type="submit"
-            disabled={rename.isPending || !name.trim()}
+            disabled={rename.isPending || !name.trim() || !shown.trim()}
             className="rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover disabled:opacity-50"
           >
             {rename.isPending ? 'Enregistrement…' : 'Enregistrer'}
@@ -101,7 +115,6 @@ function ModelTest({ model }: { model: string }) {
             type="button"
             onClick={() => {
               setEditing(false)
-              setName(model.slice(provider.length))
               rename.reset()
             }}
             className="rounded-md px-2 py-1.5 text-xs text-muted hover:bg-panel-hover"
@@ -120,7 +133,8 @@ function ModelTest({ model }: { model: string }) {
 
   return (
     <li className="flex flex-wrap items-center gap-2 text-sm">
-      <code className="text-xs">{model}</code>
+      <span>{label}</span>
+      <code className="text-xs text-muted">{model}</code>
       <button
         type="button"
         onClick={() => test.mutate(model)}
@@ -133,6 +147,8 @@ function ModelTest({ model }: { model: string }) {
         type="button"
         onClick={() => {
           test.reset()
+          setName(model.slice(provider.length))
+          setShown(label)
           setEditing(true)
         }}
         aria-label={`Changer le modèle ${model}`}
@@ -159,8 +175,10 @@ function Providers({ status }: { status: ServiceStatus }) {
       <ul className="mt-2 space-y-1">
         {status.providers.flatMap((p) =>
           // Keyed by place, not name: a renamed model keeps its row and its test.
-          // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
-          p.models.map((m, i) => <ModelTest key={`${p.name}#${i}`} model={m} />),
+          p.models.map((m, i) => (
+            // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
+            <ModelTest key={`${p.name}#${i}`} model={m} label={p.labels[i] ?? m} />
+          )),
         )}
       </ul>
       {status.problems.length > 0 && (
