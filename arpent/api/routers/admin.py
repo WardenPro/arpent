@@ -187,6 +187,7 @@ def _brightdata() -> tuple[float, float | None]:
 async def status(request: Request, admin: Admin) -> Any:
     config = assistant(request).config
     providers = [ProviderStatus(name=name, type=spec.type, models=[f"{name}/{m}" for m in spec.models],
+                                labels=[ms.label or m for m, ms in spec.models.items()],
                                 key_set=spec.env_var is None or spec.key() is not None)
                  for name, spec in config.providers.items()]
     spent, ceiling = _brightdata()
@@ -199,19 +200,26 @@ async def status(request: Request, admin: Admin) -> Any:
 @router.put("/providers/model", response_model=ServiceStatus, responses=_400)
 async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: DB) -> Any:
     """Give a configured model its provider's new slug, e.g. when a free variant
-    is withdrawn. `providers.yaml` is rewritten on that one line (and the default
-    or specialists' model if they named it), then read again; the conversations,
-    agents, runs and schedules that used the old name move to the new one."""
+    is withdrawn, and/or the name the picker shows (`label`). `providers.yaml` is
+    rewritten on those lines (and the default or specialists' model if they named
+    it), then read again; the conversations, agents, runs and schedules that used
+    the old name move to the new one."""
     helper = assistant(request)
     provider, _, old = body.model.partition("/")
     if provider not in helper.config.providers or old not in helper.config.providers[provider].models:
         raise HTTPException(status_code=400, detail="modèle inconnu")
     new = body.name.strip()
-    if new == old:
+    label = body.label.strip() if body.label is not None else None
+    relabel = label is not None and label != helper.config.providers[provider].models[old].label
+    if new == old and not relabel:
         return await status(request, admin)
     path = cfg.config_path()
     try:
-        text = cfg.rename_model(path.read_text(encoding="utf-8"), provider, old, new)
+        text = path.read_text(encoding="utf-8")
+        if new != old:
+            text = cfg.rename_model(text, provider, old, new)
+        if relabel:
+            text = cfg.set_label(text, provider, new, label)
         path.write_text(text, encoding="utf-8")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -220,11 +228,15 @@ async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: 
                             detail=f"{path.name} n'a pas pu être réécrit ({type(e).__name__})") from e
     helper.config = cfg.load(path)
     before, after = body.model, f"{provider}/{new}"
-    for table in (Chat, Agent, AgentRun, AgentSchedule):
-        db.execute(update(table).where(table.model == before).values(model=after))
-    db.execute(update(Chat).where(Chat.council_model == before).values(council_model=after))
-    accounts.audit(db, "model_renamed", user_id=admin.id, ip=client_ip(request),
-                   before=before, after=after)
+    if new != old:
+        for table in (Chat, Agent, AgentRun, AgentSchedule):
+            db.execute(update(table).where(table.model == before).values(model=after))
+        db.execute(update(Chat).where(Chat.council_model == before).values(council_model=after))
+        accounts.audit(db, "model_renamed", user_id=admin.id, ip=client_ip(request),
+                       before=before, after=after)
+    if relabel:
+        accounts.audit(db, "model_relabeled", user_id=admin.id, ip=client_ip(request),
+                       model=after, label=label)
     db.commit()
     return await status(request, admin)
 

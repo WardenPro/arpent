@@ -734,6 +734,8 @@ class ProviderStatus(BaseModel):
     name: str
     type: str
     models: list[str]
+    # What the picker shows for each of `models`, in the same order.
+    labels: list[str]
     # Whether the variable its apiKey names is set; never the key itself (T7).
     key_set: bool
 
@@ -847,6 +849,8 @@ class ModelRenameIn(BaseModel):
 
     model: str = Field(min_length=1, max_length=200)
     name: str = Field(min_length=1, max_length=100)
+    # The name the picker shows; omitted, the model keeps the one it had.
+    label: Optional[str] = Field(None, min_length=1, max_length=40)
 
 
 class ProviderTestOut(BaseModel):

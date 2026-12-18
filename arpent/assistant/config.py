@@ -242,3 +242,31 @@ def rename_model(text: str, provider: str, old: str, new: str) -> str:
     for node, value in sorted(edits, key=lambda e: -e[0].start_mark.index):
         text = text[:node.start_mark.index] + json.dumps(value) + text[node.end_mark.index:]
     return text
+
+
+def set_label(text: str, provider: str, model: str, label: str) -> str:
+    """`text` with model `model` of `provider` shown as `label` in the picker.
+
+    Only that model's `label` changes (added when it has none); its other
+    settings, the comments and the layout stay. ValueError says why not."""
+    label = label.strip()
+    if not 0 < len(label) <= 40:
+        raise ValueError("le nom affiché doit faire de 1 à 40 caractères")
+    quoted = json.dumps(label, ensure_ascii=False)
+    root = yaml.compose(text)
+    models = _child(_child(_child(root, "providers")[1], provider)[1], "models")[1]
+    key, spec = _child(models, model)
+    if key is None:
+        raise ValueError("modèle introuvable dans le fichier")
+    if not isinstance(spec, yaml.MappingNode):
+        raise ValueError("réglages du modèle illisibles")
+    elif (current := _child(spec, "label")[1]) is not None:
+        start, end, new = current.start_mark.index, current.end_mark.index, quoted
+    elif spec.flow_style:  # {context: 4} → {label: "X", context: 4}
+        start = end = spec.start_mark.index + 1
+        new = f"label: {quoted}" + (", " if spec.value else "")
+    else:  # a block mapping: a line of its own, before the first setting
+        first = spec.value[0][0]
+        start = end = first.start_mark.index
+        new = f"label: {quoted}\n" + " " * first.start_mark.column
+    return text[:start] + new + text[end:]

@@ -73,7 +73,7 @@ export function useServiceStatus() {
 export function useRenameModel() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (body: { model: string; name: string }) =>
+    mutationFn: (body: { model: string; name: string; label?: string }) =>
       unwrap(api.PUT('/api/v1/admin/providers/model', { body })),
     onSuccess: (status) => client.setQueryData(['admin', 'status'], status),
   })
