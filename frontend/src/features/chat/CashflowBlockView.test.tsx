@@ -122,9 +122,7 @@ describe('CashflowBlockView', () => {
     expect(row(table, /^Vacance et impayés$/)).toHaveTextContent('−51 €')
     const costs = within(table).getByText(/^par an :/)
     expect(costs.tagName).toBe('SPAN')
-    expect(flat(costs)).toBe(
-      'par an : taxe foncière 460 €, assurance PNO 150 €, entretien 276 €',
-    )
+    expect(flat(costs)).toBe('par an : taxe foncière 460 €, assurance PNO 150 €, entretien 276 €')
     expect(row(table, /^Charges du propriétaire/)).toHaveTextContent('−74 €')
     expect(row(table, /^Mensualité du crédit/)).toHaveTextContent('−229 €')
     expect(within(table).getByText('43 826 € sur 25 ans à 3,45 %')).toBeInTheDocument()
@@ -153,7 +151,9 @@ describe('CashflowBlockView', () => {
     )
     const empty = article('Rien')
     expect(within(empty).queryByText(/^par an :/)).toBeNull()
-    expect(within(empty).getByRole('rowheader', { name: 'Charges du propriétaire' })).toBeInTheDocument()
+    expect(
+      within(empty).getByRole('rowheader', { name: 'Charges du propriétaire' }),
+    ).toBeInTheDocument()
     // Nothing assumed for it alone: no list under its table. A break-even is not a loss.
     expect(within(empty).queryByRole('list')).toBeNull()
     expect(within(empty).getByText('0 €', { selector: 'p' })).toHaveClass('text-success-fg')
@@ -177,13 +177,16 @@ describe('CashflowBlockView', () => {
     expect(screen.queryByText('Meilleur cash-flow')).toBeNull()
   })
 
-  it('is drawn in the answer', () => {
+  it.each([
+    ['is drawn in the answer', BLOCK, 1],
+    ['is not drawn for a block of a kind the page does not know', { type: 'map' }, 0],
+  ])('%s', (_, block, cards) => {
     const answer: ChatMessage = {
       id: 2,
       role: 'assistant',
       content: 'Mon avis',
       tools: [],
-      blocks: [BLOCK] as unknown as ChatMessage['blocks'],
+      blocks: [block] as unknown as ChatMessage['blocks'],
       documents: [],
       stopped: false,
       created_at: 2,
@@ -193,6 +196,6 @@ describe('CashflowBlockView', () => {
         <Messages messages={[answer]} live={null} onOpenRight={vi.fn()} />
       </MemoryRouter>,
     )
-    expect(screen.getByRole('region', { name: 'Cash-flow des F2' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('region', { name: 'Cash-flow des F2' })).toHaveLength(cards)
   })
 })
