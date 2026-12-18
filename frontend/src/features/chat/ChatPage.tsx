@@ -194,6 +194,9 @@ export function ChatPage() {
   )
 }
 
+// Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
+const NO_CLASS = ''
+
 function Conversation({
   title,
   loading,
@@ -214,7 +217,7 @@ function Conversation({
   const [list, composer] = children
   const { scroller, content, onScroll, atBottom, toBottom } = useStickToBottom(followKey)
   return (
-    <div className={`flex h-full min-w-0 flex-col ${empty ? 'empty-chat' : ''}`}>
+    <div className={`flex h-full min-w-0 flex-col ${empty ? 'empty-chat' : NO_CLASS}`}>
       {/* pl-12: room for the rail's floating button on a phone. */}
       <header className="flex items-center shrink-0 justify-between border-b border-line py-3 pr-4 pl-12 md:py-5 md:pl-6">
         <div className="flex min-w-0 items-center gap-2">

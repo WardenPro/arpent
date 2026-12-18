@@ -315,6 +315,7 @@ function Results({ state: search, more, listings, rows, onClear, schoolLevel }: 
 }
 
 const GRID =
+  // Stryker disable next-line StringLiteral: layout classes only, the cards and their links stay the same
   'grid grid-cols-1 gap-5 @2xl/workspace:grid-cols-2 @6xl/workspace:grid-cols-3 [&>li>article]:w-full'
 /** The split view: one ad per row, laid out by the panel's width, not the screen's. */
 const ROWS = '@container flex flex-col gap-6 [&>li>article]:w-full'
