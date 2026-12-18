@@ -175,8 +175,8 @@ function Providers({ status }: { status: ServiceStatus }) {
       <ul className="mt-2 space-y-1">
         {status.providers.flatMap((p) =>
           // Keyed by place, not name: a renamed model keeps its row and its test.
-          // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
           p.models.map((m, i) => (
+            // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
             <ModelTest key={`${p.name}#${i}`} model={m} label={p.labels[i] ?? m} />
           )),
         )}
