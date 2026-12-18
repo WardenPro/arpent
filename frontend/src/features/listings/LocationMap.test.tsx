@@ -112,6 +112,7 @@ describe('LocationMap', () => {
   it('pins the ad, its station and its school, and frames them together', () => {
     render(<LocationMap lat={43.17} lng={5.6} places={[station, school]} interactive={false} />)
     expect(calls.options).toHaveLength(1)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument() // the map started
     expect(calls.options[0]).toMatchObject({
       center: [5.6, 43.17],
       zoom: 15,
