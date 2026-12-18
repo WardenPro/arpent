@@ -6,7 +6,7 @@ services:
     image: arpent/dvf-builder:latest
     container_name: mcp-dvf-builder
     environment:
-      DVF_YEARS: "${DVF_YEARS:-2023,2024,2025}"
+      DVF_YEARS: "${DVF_YEARS:-auto}"
       DVF_DB_PATH: /data/dvf.duckdb
       DVF_KEEP_CSV: "0"
     volumes:
