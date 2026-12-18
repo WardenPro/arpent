@@ -17,8 +17,8 @@ from arpent.assistant.providers.anthropic import wire_messages
 from .test_api_chats import login
 
 
-def _chat() -> str:
-    c = login(main.create_app(), "a@x.fr")
+def _chat(email: str = "a@x.fr") -> str:
+    c = login(main.create_app(), email)
     return c.post("/api/v1/chats", json={}).json()["id"]
 
 
@@ -40,7 +40,7 @@ def _long_turn(question: str, rounds: int) -> list[tuple[str, str, str | None, s
 
 
 def test_a_turn_longer_than_the_limit_keeps_its_question():
-    chat_id, other = _chat(), _chat()
+    chat_id, other = _chat(), _chat("b@x.fr")
     _store(chat_id, [("user", "vieille question", None, None), ("assistant", "vieille réponse",
                                                                   None, None)])
     turn = _long_turn("cash-flow des immeubles de Nancy ?", service.HISTORY_LIMIT)
