@@ -1,6 +1,8 @@
 """borrowing_capacity / rent_capacity (tools/borrowing.py)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings, strategies as st
 
@@ -166,8 +168,8 @@ def test_full_answer_gross_cadre_new_build_with_rent_and_charges():
             "Revenu retenu : 3\u202f800 € brut converti en 2\u202f850 € net par mois (cadre : 75 % du brut), "
             "avant impôt sur le revenu.",
             "Endettement maximal 35 %, assurance comprise (règle HCSF).",
-            "Prêt sur 20 ans à 3.46 %, assurance 0.25 % par an du capital emprunté.",
-            "Frais de notaire 2.5 % (neuf) et garantie 0.8 % du prêt, inclus dans le budget.",
+            "Prêt sur 20 ans à 3,46 %, assurance 0,25 % par an du capital emprunté.",
+            "Frais de notaire 2,5 % (neuf) et garantie 0,8 % du prêt, inclus dans le budget.",
             "Loyers perçus comptés à 70 %.",
             "Crédits en cours déduits : 200 € par mois.",
         ],
@@ -182,8 +184,8 @@ def test_full_answer_with_the_defaults():
     assert out["assumptions"] == [
         "Revenu retenu : 2\u202f500 € net par mois, avant impôt sur le revenu.",
         "Endettement maximal 35 %, assurance comprise (règle HCSF).",
-        "Prêt sur 25 ans à 3.45 %, assurance 0.30 % par an du capital emprunté.",
-        "Frais de notaire 7.5 % (ancien) et garantie 1.0 % du prêt, inclus dans le budget.",
+        "Prêt sur 25 ans à 3,45 %, assurance 0,30 % par an du capital emprunté.",
+        "Frais de notaire 7,5 % (ancien) et garantie 1,0 % du prêt, inclus dans le budget.",
         "Taux indicatif : à remplacer par celui d'une banque ou d'un courtier.",
     ]
     assert out["warnings"] == [
@@ -426,3 +428,16 @@ def test_rent_budget_undoes_rent_capacity(income):
     rent = rent_capacity(Borrower(income))["rent_max"]
     assert rent_budget(rent)["income_required"] <= income
     assert rent_budget(rent + 10)["income_required"] > income
+
+
+@given(rate=st.floats(0.5, 9.9), insurance=st.floats(0.05, 0.95),
+       guarantee=st.floats(0.1, 2.9), new=st.booleans())
+@settings(max_examples=examples(50))
+def test_the_assumptions_write_decimals_the_french_way(rate, insurance, guarantee, new):
+    """« 3,45 % », never « 3.45 % »: the lines are read by a French user."""
+    out = borrowing_capacity(
+        Borrower(3800, income_basis="gross", status="cadre", rental_income_monthly=500),
+        LoanTerms(rate_pct=rate, insurance_pct=insurance, guarantee_pct=guarantee, new_build=new))
+    for line in out["assumptions"]:
+        assert not re.search(r"\d\.\d", line), line
+    assert re.search(r"à \d,\d\d %, assurance \d,\d\d % par an", out["assumptions"][2])

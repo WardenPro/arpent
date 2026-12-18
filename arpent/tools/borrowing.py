@@ -180,16 +180,16 @@ def _assumptions(who: Borrower, terms: LoanTerms) -> list[str]:
                   f"({STATUS_LABELS[who.status]} : {share} % du brut)")
     lines = [
         f"Revenu retenu : {salary}, avant impôt sur le revenu.",
-        f"Endettement maximal {terms.debt_ratio * 100:.0f} %, assurance comprise "
+        f"Endettement maximal {_num(terms.debt_ratio * 100, 0)} %, assurance comprise "
         "(règle HCSF).",
-        f"Prêt sur {terms.years} ans à {terms.rate:.2f} %, assurance "
-        f"{terms.insurance_pct:.2f} % par an du capital emprunté.",
-        f"Frais de notaire {terms.notary_pct * 100:.1f} % "
+        f"Prêt sur {terms.years} ans à {_num(terms.rate, 2)} %, assurance "
+        f"{_num(terms.insurance_pct, 2)} % par an du capital emprunté.",
+        f"Frais de notaire {_num(terms.notary_pct * 100, 1)} % "
         f"({'neuf' if terms.new_build else 'ancien'}) et garantie "
-        f"{terms.guarantee_pct:.1f} % du prêt, inclus dans le budget.",
+        f"{_num(terms.guarantee_pct, 1)} % du prêt, inclus dans le budget.",
     ]
     if who.rental_income_monthly:
-        lines.append(f"Loyers perçus comptés à {RENTAL_HAIRCUT * 100:.0f} %.")
+        lines.append(f"Loyers perçus comptés à {_num(RENTAL_HAIRCUT * 100, 0)} %.")
     if who.charges_monthly:
         lines.append(f"Crédits en cours déduits : {_eur(who.charges_monthly)} par mois.")
     if terms.rate_pct is None:
@@ -329,3 +329,8 @@ def rent_budget(rent: float) -> dict[str, Any]:
 
 def _eur(v: float) -> str:
     return f"{v:,.0f} €".replace(",", " ")
+
+
+def _num(v: float, decimals: int) -> str:
+    """« 3,45 », « 7,5 », « 35 » : a French decimal comma, never « 3.45 »."""
+    return f"{v:.{decimals}f}".replace(".", ",")
