@@ -88,7 +88,9 @@ def test_a_conversation_streams_and_is_stored():
 
     detail = c.get(f"/api/v1/chats/{chat['id']}").json()
     assert detail["chat"]["title"] == "Mon budget avec 3000 net ?"
-    assert detail["chat"]["model"] == "local/rapide"
+    # Nothing was picked: the conversation keeps no model of its own (the usage
+    # below says which one answered).
+    assert detail["chat"]["model"] is None
     msgs = detail["messages"]
     assert [m["role"] for m in msgs] == ["user", "assistant", "assistant"]
     final = msgs[-1]
@@ -209,3 +211,45 @@ def test_a_link_to_an_unknown_ad_makes_no_card():
     chat = c.post("/api/v1/chats", json={}).json()
     evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "?"}))
     assert "ui_block" not in [t for t, _ in evs]
+
+
+TWO = """
+providers:
+  local:
+    type: fake
+    models: {rapide: {label: Rapide}, nano: {label: Nano}}
+default_model: local/rapide
+"""
+
+
+def _turn_models(c, chat_id, **body):
+    events(c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": "Bonjour", **body}))
+    with db.session() as s:
+        return [u.model for u in s.scalars(select(Usage).where(Usage.chat_id == chat_id)
+                                           .order_by(Usage.id))]
+
+
+def test_a_new_default_reaches_a_conversation_that_picked_none():
+    app, _ = app_with([{"text": "Oui."}] * 4)
+    app.state.assistant.config = config.parse(TWO)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    assert _turn_models(c, chat["id"]) == ["local/rapide"]
+    # The file's default changes: the next turn runs on it, not on the old one.
+    app.state.assistant.config = config.parse(TWO.replace("local/rapide", "local/nano"))
+    assert _turn_models(c, chat["id"]) == ["local/rapide", "local/nano"]
+    assert c.get(f"/api/v1/chats/{chat['id']}").json()["chat"]["model"] is None
+
+
+def test_a_picked_model_stays_the_conversations_own():
+    app, _ = app_with([{"text": "Oui."}] * 4)
+    app.state.assistant.config = config.parse(TWO)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    assert _turn_models(c, chat["id"], model="local/nano") == ["local/nano"]
+    assert c.get(f"/api/v1/chats/{chat['id']}").json()["chat"]["model"] == "local/nano"
+    # Sent without a model, the next turn keeps the one picked, not the default.
+    assert _turn_models(c, chat["id"]) == ["local/nano", "local/nano"]
+    # A picked model the file no longer offers gives way to the default.
+    app.state.assistant.config = config.parse(TWO.replace("nano: {label: Nano}", "autre: {}"))
+    assert _turn_models(c, chat["id"])[-1] == "local/rapide"

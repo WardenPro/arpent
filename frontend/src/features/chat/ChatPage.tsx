@@ -94,6 +94,10 @@ export function ChatPage() {
   // As the server picks it: this page's pick, the conversation's, the agent's
   // (its settings), then the file's default.
   const chosen = pick.model ?? ifOffered(stored?.model) ?? ifOffered(agent?.model) ?? defaultModel
+  // Only a model picked here is sent: the server keeps it as the conversation's own.
+  // Sending the agent's or the default would freeze it on the conversation, which
+  // would then miss a later change of the agent's settings or of the file's default.
+  const explicitModel = pick.model ?? null
   // Only the general agent consults specialists, so only its conversations choose their model.
   const consults = !!agent?.consults
   const councilName = models.find((m) => m.id === modelList?.council_default)?.label
@@ -116,7 +120,7 @@ export function ChatPage() {
   useEffect(() => {
     if (id && pending) {
       void navigate(location.pathname, { replace: true, state: null })
-      void send(pending, state?.model ?? chosen, state?.documents ?? [], 0, state?.council)
+      void send(pending, state?.model ?? null, state?.documents ?? [], 0, state?.council)
     }
   }, [id, pending]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -124,11 +128,12 @@ export function ChatPage() {
     const documents = attached
     const council = consults ? councilChosen : undefined
     setPicked([])
-    if (id) return void send(text, chosen, documents, chat.data?.messages.length ?? 0, council)
+    if (id)
+      return void send(text, explicitModel, documents, chat.data?.messages.length ?? 0, council)
     create.mutate(agentId, {
       onSuccess: (c) =>
         void navigate(`/chat/${c.id}`, {
-          state: { send: text, documents, model: chosen, council },
+          state: { send: text, documents, model: explicitModel, council },
         }),
     })
   }

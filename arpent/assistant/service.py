@@ -383,9 +383,14 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     `budget`: seconds the turn's tools may take in all (`loop.Turn.deadline`)."""
     deadline = None if budget is None else time.monotonic() + budget
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
+    own = chat.model if chat.model in assistant.config.model_ids() else None
     model_name, provider, spec = assistant.provider(
-        model_id or chat.model or _agent_model(assistant, agent))
-    chat.model = model_name
+        model_id or own or _agent_model(assistant, agent))
+    # Only a model asked for is kept as the conversation's own: keeping the agent's
+    # or the file's default would freeze it, and a later change of either would
+    # never reach this conversation.
+    if model_id:
+        chat.model = model_name
     if chat.title == "Nouvelle conversation":
         chat.title = " ".join(text.split())[:60] or chat.title
     chosen = _specialists_model(assistant, chat) if agents.is_general(agent) else None
