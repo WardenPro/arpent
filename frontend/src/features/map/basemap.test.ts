@@ -20,6 +20,161 @@ describe('blank', () => {
   })
 })
 
+describe('DARK_CONTRAST', () => {
+  it('pins the palette of the dark plan: a change of tone is a choice, seen in review', () => {
+    expect(DARK_CONTRAST).toMatchInlineSnapshot(`
+      {
+        "boundary_country_z0-4": {
+          "line-color": "#6a6a6a",
+        },
+        "boundary_country_z5-": {
+          "line-color": "#6a6a6a",
+        },
+        "boundary_state": {
+          "line-color": "#5a5a5a",
+        },
+        "building": {
+          "fill-color": "#1c1c1c",
+          "fill-outline-color": "#2c2c2c",
+        },
+        "highway_major_casing": {
+          "line-color": "#5c5c5c",
+        },
+        "highway_major_inner": {
+          "line-color": "#464646",
+        },
+        "highway_major_subtle": {
+          "line-color": "#4a4a4a",
+        },
+        "highway_minor": {
+          "line-color": "#3a3a3a",
+          "line-opacity": 1,
+        },
+        "highway_motorway_casing": {
+          "line-color": "#7a7a7a",
+        },
+        "highway_motorway_inner": {
+          "line-color": [
+            "interpolate",
+            [
+              "linear",
+            ],
+            [
+              "zoom",
+            ],
+            5.8,
+            "hsla(0,0%,85%,0.53)",
+            6,
+            "#585858",
+          ],
+        },
+        "highway_motorway_subtle": {
+          "line-color": "#4a4a4a",
+        },
+        "highway_name_motorway": {
+          "text-color": "#c4c4c4",
+        },
+        "highway_name_other": {
+          "text-color": "#b4b4b4",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "highway_path": {
+          "line-color": "#3d3d42",
+        },
+        "landcover_wood": {
+          "fill-color": "#172219",
+        },
+        "landuse_park": {
+          "fill-color": "#172219",
+        },
+        "place_city": {
+          "text-color": "#ececec",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_city_large": {
+          "text-color": "#ececec",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_country_major": {
+          "text-color": "#ececec",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_country_minor": {
+          "text-color": "#d6d6d6",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_country_other": {
+          "text-color": "#d6d6d6",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_other": {
+          "text-color": "#b8b8b8",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_state": {
+          "text-color": "#d6d6d6",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_suburb": {
+          "text-color": "#b8b8b8",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_town": {
+          "text-color": "#d6d6d6",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "place_village": {
+          "text-color": "#d6d6d6",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "railway": {
+          "line-color": "#555555",
+        },
+        "railway_minor": {
+          "line-color": "#555555",
+        },
+        "railway_transit": {
+          "line-color": "#555555",
+        },
+        "water": {
+          "fill-color": "#1c2a3d",
+        },
+        "water_name": {
+          "text-color": "#8fb0d8",
+          "text-halo-blur": 0.5,
+          "text-halo-color": "rgba(0,0,0,0.9)",
+          "text-halo-width": 1.5,
+        },
+        "waterway": {
+          "line-color": "#1c2a3d",
+        },
+      }
+    `)
+  })
+})
+
 describe('liftDark', () => {
   const fakeMap = (ids: string[]) => {
     const setPaintProperty = vi.fn()
