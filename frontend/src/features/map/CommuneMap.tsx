@@ -28,6 +28,8 @@ type Props = {
   onMove: (bbox: Bbox, zoom: number, live: boolean) => void
   onSelect: (code: string) => void
   onOpen?: (id: string) => void
+  /** MapLibre could not start (no WebGL2): the page drops what only a map can fill. */
+  onUnavailable?: () => void
 }
 
 /** The outlines of the overview (arpent/departements.py): Licence Ouverte, credited. */
@@ -164,7 +166,7 @@ function bounds(map: maplibregl.Map): Bbox {
  * communes. Loaded lazily: MapLibre is the biggest dependency of the app.
  */
 export default function CommuneMap(props: Props) {
-  const { data, listings, base, focus, selected, onMove, onSelect, onOpen } = props
+  const { data, listings, base, focus, selected, onMove, onSelect, onOpen, onUnavailable } = props
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const applied = useRef(base)
@@ -172,10 +174,11 @@ export default function CommuneMap(props: Props) {
   const [unavailable, setUnavailable] = useState(false)
   const online = useOnline()
   // Read by the map's own listeners, which are attached once.
-  const latest = useRef({ data, selected, onMove, onSelect, onOpen, base })
+  // Stryker disable next-line ObjectLiteral: the effect just below fills it before any effect reads it
+  const latest = useRef({ data, selected, onMove, onSelect, onOpen, onUnavailable, base })
   // Declared first, so it runs before the effects below that read it.
   useEffect(() => {
-    latest.current = { data, selected, onMove, onSelect, onOpen, base }
+    latest.current = { data, selected, onMove, onSelect, onOpen, onUnavailable, base }
   })
 
   useEffect(() => {
@@ -188,6 +191,7 @@ export default function CommuneMap(props: Props) {
     })
     if (!map) {
       setUnavailable(true)
+      latest.current.onUnavailable?.()
       return
     }
     mapRef.current = map

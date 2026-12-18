@@ -560,8 +560,19 @@ describe('CommuneMap', () => {
     fake.state.calls = []
     fake.state.markers = []
     vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onUnavailable = vi.fn()
     try {
-      renderMap()
+      render(
+        <CommuneMap
+          base="plan"
+          focus={null}
+          selected={null}
+          onMove={vi.fn()}
+          onSelect={vi.fn()}
+          onUnavailable={onUnavailable}
+        />,
+      )
+      expect(onUnavailable).toHaveBeenCalledOnce()
       expect(called('new')).toEqual([])
       expect(screen.getByRole('status')).toHaveTextContent(
         "Cette carte demande WebGL2, que ce navigateur n'offre pas.",
@@ -570,6 +581,9 @@ describe('CommuneMap', () => {
       expect(document.querySelector('svg[viewBox]')).not.toBeNull()
       expect(screen.queryByLabelText('Chargement de la carte')).not.toBeInTheDocument()
       expect(fake.state.markers).toEqual([])
+      // A page that does not listen for it gets the message all the same.
+      renderMap()
+      expect(screen.getAllByRole('status')).toHaveLength(2)
     } finally {
       fake.state.broken = false
     }

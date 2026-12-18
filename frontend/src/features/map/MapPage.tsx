@@ -110,6 +110,8 @@ export function MapPage() {
   const [focus, setFocus] = useState<Bbox | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [text, setText] = useState('')
+  // No WebGL2: no map, so no box will ever load and the legend has nothing to show.
+  const [noMap, setNoMap] = useState(false)
   const communes = useCommunes(bbox, kind)
   const street = zoom >= LISTINGS_ZOOM
   const ads = useMapListings(bbox, kind, street)
@@ -149,6 +151,7 @@ export function MapPage() {
             onMove={onMove}
             onSelect={setSelected}
             onOpen={onOpen}
+            onUnavailable={() => setNoMap(true)}
           />
         </Suspense>
       </div>
@@ -184,15 +187,17 @@ export function MapPage() {
           )}
         </p>
       </div>
-      <div className={legendBox}>
-        {communes.isError ? (
-          <p role="alert" className="rounded-xl border border-line bg-bg/95 p-3 text-sm shadow">
-            Données de prix indisponibles.
-          </p>
-        ) : (
-          <Legend data={communes.data} pins={pins} loading={loading} />
-        )}
-      </div>
+      {!noMap && (
+        <div className={legendBox}>
+          {communes.isError ? (
+            <p role="alert" className="rounded-xl border border-line bg-bg/95 p-3 text-sm shadow">
+              Données de prix indisponibles.
+            </p>
+          ) : (
+            <Legend data={communes.data} pins={pins} loading={loading} />
+          )}
+        </div>
+      )}
       {commune && (
         <div className="relative z-10 mr-3 mb-8 max-w-[calc(100%-1.5rem)] self-end overflow-y-auto md:mr-6">
           <CommunePanel
