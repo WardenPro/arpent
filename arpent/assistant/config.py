@@ -252,6 +252,7 @@ def set_label(text: str, provider: str, model: str, label: str) -> str:
     label = label.strip()
     if not 0 < len(label) <= 40:
         raise ValueError("le nom affiché doit faire de 1 à 40 caractères")
+    # equivalent mutant: ensure_ascii=None is falsy too, the accents stay as they are
     quoted = json.dumps(label, ensure_ascii=False)
     root = yaml.compose(text)
     models = _child(_child(_child(root, "providers")[1], provider)[1], "models")[1]

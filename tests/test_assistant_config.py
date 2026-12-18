@@ -199,13 +199,21 @@ def test_a_label_keeps_its_accents_and_quotes():
 
 
 @pytest.mark.parametrize("model, label, why", [
-    ("flow", "  ", "1 à 40"), ("flow", "x" * 41, "1 à 40"), ("nope", "X", "introuvable"),
+    ("flow", "  ", "le nom affiché doit faire de 1 à 40 caractères"),
+    ("flow", "x" * 41, "le nom affiché doit faire de 1 à 40 caractères"),
+    ("nope", "X", "modèle introuvable dans le fichier"),
 ])
 def test_a_label_that_cannot_be_set(model, label, why):
-    with pytest.raises(ValueError, match=why):
+    with pytest.raises(ValueError) as e:
         config.set_label(LABELLED, "p", model, label)
+    assert str(e.value) == why
+
+
+def test_a_label_of_forty_characters_is_taken():
+    text = config.set_label(LABELLED, "p", "flow", "x" * 40)
+    assert config.parse(text).providers["p"].models["flow"].label == "x" * 40
 
 
 def test_a_model_whose_settings_are_not_a_mapping_is_refused():
-    with pytest.raises(ValueError, match="illisibles"):
+    with pytest.raises(ValueError, match="^réglages du modèle illisibles$"):
         config.set_label("providers:\n  p:\n    models:\n      m: ~\n", "p", "m", "X")
