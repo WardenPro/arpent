@@ -194,7 +194,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     # stored conversation has no two assistant messages in a row and the
     # stored answer reads as it was streamed.
     announced: Optional[Message] = None
-    nudged = False
+    nudged = False  # equivalent mutant: None, only ever read as `not nudged`
     for n in range(turn.max_calls):
         last = n > 0 and n == turn.max_calls - 1
         sent = history
@@ -203,7 +203,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         if last:
             sent = [*sent, Message("user", OUT_OF_CALLS)]
         reply = Message("assistant")
-        said = ""  # the announcement this reply continues
+        said = ""  # the announcement this reply continues; equivalent mutant: None, only read as a truth value
         if announced is not None:
             said, announced = announced.content, None
             reply.content = said + "\n\n"
@@ -254,8 +254,10 @@ def announces(text: str) -> bool:
     if not paragraphs:
         return False
     sentence = re.split(r"(?<=[.!?…])\s+", paragraphs[-1].strip())[-1]
+    # equivalent mutant: "XX *_.…XX" differs only on a result made of capital X alone
     if sentence.partition(":")[2].strip(" *_.…"):
         return False  # « Je regarde : voici le dossier. » — the result follows the colon
+    # equivalent mutant: "XX *_XX" differs only on a sentence ending in a capital X
     return (not sentence.rstrip(" *_").endswith("?") and not _OFFER.search(sentence)
             and _ANNOUNCE.match(sentence) is not None)
 
@@ -264,6 +266,7 @@ def _may_nudge(turn: Turn, n: int) -> bool:
     """A nudged model must still be able to call a tool and then answer: the
     next call is not the last one, and the turn's tool budget is not spent."""
     left = turn.time_left()
+    # equivalent mutant: `>=` differs only on a float left exactly equal to the margin
     return n + 2 < turn.max_calls and (left is None or left > NUDGE_MIN_LEFT_S)
 
 
@@ -299,7 +302,7 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
 
 
 async def _tool(turn: Turn, call: ToolCall, history: list[Message],
-                listed: bool = False) -> AsyncIterator[LoopEvent]:
+                listed: bool) -> AsyncIterator[LoopEvent]:
     """Run one call; `listed`: a listings card already went out during this turn."""
     yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments})
     started = time.monotonic()
@@ -309,7 +312,7 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
     elif listed and call.name == ui_tools.PRESENT_LISTINGS.name:
         # One card per answer: a second one repeats or splits the first, and on a
         # phone two decks of ads one under the other are a wall to scroll through.
-        text, failed = json.dumps({"error": SECOND_CARD}, ensure_ascii=False), True
+        text, failed = json.dumps({"error": SECOND_CARD}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
     elif call.name in ui_tools.UI_NAMES:
         # Off the event loop: the cache lookup and the DVF chart both read a database.
         text, block = await asyncio.to_thread(ui_tools.handle, call.name, call.arguments,

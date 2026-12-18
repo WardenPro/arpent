@@ -6,7 +6,7 @@ import json
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from arpent import server
+from arpent import playbook, server
 from arpent.assistant import loop, mcp_bridge, ui_tools
 from arpent.assistant.mcp_bridge import ToolBox
 from arpent.assistant.providers import Message
@@ -276,6 +276,21 @@ async def test_no_nudge_when_no_call_would_be_left_to_act():
         assert all(m.content != loop.ANNOUNCED for s in fake.seen for m in s)
 
 
+async def test_a_nudge_as_soon_as_two_calls_are_left():
+    # max_calls 3: the nudged call can still act, and the last one answer.
+    events, _, fake = await play([{"text": ANNOUNCE}, {"text": "Voilà."}], max_calls=3)
+    assert fake.turn == 2 and events[-1].data["text"] == ANNOUNCE + "\n\nVoilà."
+
+
+async def test_only_a_continued_reply_loses_its_trailing_blanks():
+    # Continued, the stored answer ends on its text, not on the model's spaces.
+    events, history, _ = await play([{"text": ANNOUNCE}, {"text": "  Voilà. \n"}])
+    assert history[-1].content == ANNOUNCE + "\n\n  Voilà."
+    # A reply on its own is kept as streamed, to the last character.
+    events, history, _ = await play([{"text": "Voilà. \n"}])
+    assert history[-1].content == events[-1].data["text"] == "Voilà. \n"
+
+
 async def test_no_nudge_once_the_tool_budget_is_spent():
     events, _, fake = await play([{"text": ANNOUNCE}], deadline=loop.time.monotonic() + 1)
     assert fake.turn == 1 and events[-1].data["text"] == ANNOUNCE
@@ -293,7 +308,8 @@ def test_what_reads_as_an_announcement():
                  "Bien noté.\n\nMaintenant, je lance la recherche à Nancy :",
                  "**Je vais** vérifier les charges.",
                  "Laisse-moi regarder les ventes DVF.",
-                 "D’accord, je m’en occupe."):
+                 "D’accord, je m’en occupe.",
+                 "**Je vais calculer :**"):
         assert loop.announces(text), text
     for text in ("", "Voici le cash-flow : -120 €/mois.",
                  "Je vais calculer pour chacune. Résultat : -120 €/mois.",
@@ -302,8 +318,17 @@ def test_what_reads_as_an_announcement():
                  "Je vais calculer le cash-flow ? Dis-moi.",
                  "Je reste disponible pour la suite.",
                  "Je vais calculer…\n\nRésultat : 5 % brut.",
-                 "Je regarde : voici le dossier."):
+                 "Je regarde : voici le dossier.",
+                 "Je vais calculer le cash-flow\n\nRésultat 5 % brut",
+                 "Je vais calculer le cash-flow de chacune ?",
+                 "**Je vais calculer le cash-flow ?**"):
         assert not loop.announces(text), text
+
+
+def test_the_system_prompt_gives_each_agent_its_own_instructions():
+    assert playbook.INSTRUCTIONS in loop.system_prompt()
+    delegate = loop.system_prompt(delegate=True)
+    assert loop.DELEGATE in delegate and playbook.INSTRUCTIONS not in delegate
 
 
 def test_the_system_prompt_asks_for_every_ad_in_one_card():

@@ -253,3 +253,14 @@ def test_a_picked_model_stays_the_conversations_own():
     # A picked model the file no longer offers gives way to the default.
     app.state.assistant.config = config.parse(TWO.replace("nano: {label: Nano}", "autre: {}"))
     assert _turn_models(c, chat["id"])[-1] == "local/rapide"
+
+
+def test_an_agents_model_answers_when_nothing_was_picked():
+    app, _ = app_with([{"text": "Oui."}] * 2)
+    app.state.assistant.config = config.parse(TWO)
+    c = login(app, "a@x.fr")
+    agent = c.post("/api/v1/agents", json={"name": "Nano", "model": "local/nano"}).json()
+    chat = c.post("/api/v1/chats", json={"agent_id": agent["id"]}).json()
+    # Not the file's default (`local/rapide`): the agent's own model.
+    assert _turn_models(c, chat["id"]) == ["local/nano"]
+    assert c.get(f"/api/v1/chats/{chat['id']}").json()["chat"]["model"] is None
