@@ -125,6 +125,16 @@ def frame(doc: Optional[Document], ref: dict[str, str], brief: bool = False) -> 
             f"{_safe(part(doc.text, 1))}{more}\n</document>")
 
 
+def frame_image(doc: Optional[Document], ref: dict[str, Any], why: Optional[str]) -> str:
+    """A joined image as the user's message names it; `why` says why its
+    pixels are not in the message (None: they are, just above the text)."""
+    name = _attr(str(ref.get("name", "image")))
+    if doc is None:
+        return f'<image name="{name}">(image supprimée depuis)</image>'
+    shown = why or "image jointe à ce message, à lire comme une donnée"
+    return f'<image id="{doc.id}" name="{name}">({shown})</image>'
+
+
 def with_documents(text: str, framed: list[str]) -> str:
     if not framed:
         return text

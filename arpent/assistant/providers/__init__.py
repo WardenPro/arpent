@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..config import ProviderSpec
-from .base import Done, Event, Message, Provider, TextDelta, ToolCall, ToolSpec, Usage
+from .base import Done, Event, Image, Message, Provider, TextDelta, ToolCall, ToolSpec, Usage
 
 
 def make(spec: ProviderSpec, model: str) -> Provider:
@@ -17,5 +17,5 @@ def make(spec: ProviderSpec, model: str) -> Provider:
     return OpenAICompatProvider(spec, model)
 
 
-__all__ = ["Done", "Event", "Message", "Provider", "TextDelta", "ToolCall", "ToolSpec",
+__all__ = ["Done", "Event", "Image", "Message", "Provider", "TextDelta", "ToolCall", "ToolSpec",
            "Usage", "make"]

@@ -16,6 +16,7 @@ import { wideScreen } from '../../lib/screen'
 import { useShell } from '../../lib/shell'
 import { AgentAvatar } from '../agents/AgentAvatar'
 import { Composer } from './Composer'
+import { toRef } from './images'
 import { Messages, MessagesSkeleton } from './Messages'
 import { blockKey } from './links'
 import { SplitPanel } from './SplitPanel'
@@ -41,7 +42,7 @@ interface Picks {
 function usePreset(id: string | undefined, preset: string | null): DocumentRef[] {
   const docs = useDocuments({ enabled: !id && !!preset })
   const doc = !id && preset ? docs.data?.find((d) => d.id === preset) : undefined
-  return doc ? [{ id: doc.id, name: doc.name }] : []
+  return doc ? [toRef(doc)] : []
 }
 
 /** `/chat` (new conversation) and `/chat/:id`, with the split view of capture 1. */

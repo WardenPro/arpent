@@ -29,12 +29,20 @@ class ToolCall:
     invalid: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class Image:
+    """An image joined to a user message, for a model with vision."""
+    media_type: str  # image/png, image/jpeg, image/gif, image/webp
+    data: str  # base64
+
+
 @dataclass
 class Message:
     role: Role
     content: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_call_id: Optional[str] = None  # role == "tool": which call this answers
+    images: list[Image] = field(default_factory=list)  # role == "user" only
 
 
 @dataclass(frozen=True)

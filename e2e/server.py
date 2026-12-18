@@ -152,10 +152,11 @@ def _assistant(workdir: Path) -> object:
     from arpent.assistant import config, mcp_bridge, service
 
     # Two models of one fake provider: the picker shows both, priced relatively (« $ », « $$$ »),
-    # and the general agent's specialists may run on the other one.
+    # and the general agent's specialists may run on the other one. Only the first
+    # reads images: a pasted image reaches it, the other says it cannot.
     (workdir / "providers.yaml").write_text(
         "providers:\n  demo:\n    type: fake\n    models:\n"
-        "      rapide: {label: Rapide, cost_in: 1, cost_out: 5}\n"
+        "      rapide: {label: Rapide, cost_in: 1, cost_out: 5, vision: true}\n"
         "      approfondi: {label: Approfondi, cost_in: 15, cost_out: 75}\n")
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,

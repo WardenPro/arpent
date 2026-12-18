@@ -7,6 +7,7 @@ swap the provider and the tool box without patching modules.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import time
@@ -20,11 +21,18 @@ from sqlalchemy.orm import Session
 
 from .. import brd_secrets
 from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usage, User, now
+from ..documents import store as doc_store
 from . import agents, attachments, compact, config as cfg, council, loop, mcp_bridge, memory
-from .providers import Message, Provider, ToolCall, make
+from .providers import Image, Message, Provider, ToolCall, make
 
 log = logging.getLogger(__name__)
 HISTORY_LIMIT = 60  # messages replayed to the model; older ones are dropped
+# Images sent again with the history, the most recent first: older ones are
+# only named, so a long conversation does not resend every screenshot.
+MAX_IMAGES = 8
+NO_VISION = "image non transmise : le modèle choisi ne lit pas les images"
+TOO_OLD = "image d'un tour plus ancien, plus transmise : demande-la de nouveau si besoin"
+GONE = "fichier de l'image introuvable"
 
 ToolsFactory = Callable[[mcp_bridge.ToolPolicy], AbstractAsyncContextManager[Optional[mcp_bridge.ToolBox]]]
 
@@ -66,20 +74,63 @@ class Assistant:
 
 
 def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
-               brief: bool = False) -> Message:
+               brief: bool = False, vision: bool = False,
+               sent: Optional[set[int]] = None) -> Message:
+    """`vision`: the model reads images; `sent`: the ids of the messages
+    whose images still travel (`MAX_IMAGES`), None for all of them."""
     calls = [ToolCall(c["id"], c["name"], c.get("arguments") or {})
              for c in json.loads(row.tool_calls or "[]")]
     content = row.content
+    images: list[Image] = []
     if row.role == "user" and row.meta:
         # Joined documents are re-read at every turn: one deleted since is
         # said to be gone rather than replayed from an old copy.
         refs = json.loads(row.meta).get("documents", [])
-        content = attachments.with_documents(
-            content, [attachments.frame((docs or {}).get(r["id"]), r, brief) for r in refs])
+        framed: list[str] = []
+        for r in refs:
+            doc = (docs or {}).get(r["id"])
+            if not r.get("image"):
+                framed.append(attachments.frame(doc, r, brief))
+                continue
+            why = _image(doc, vision, sent is None or row.id in sent, images)
+            framed.append(attachments.frame_image(doc, r, why))
+        content = attachments.with_documents(content, framed)
     if row.role == "assistant" and row.meta and json.loads(row.meta).get("stopped"):
         # Never empty (providers refuse it), and the model knows it was cut short.
         content = f"{content}\n\n{STOPPED_NOTE}" if content else STOPPED_NOTE
-    return Message(row.role, content, calls, row.tool_call_id)  # type: ignore[arg-type]
+    return Message(row.role, content, calls, row.tool_call_id, images)  # type: ignore[arg-type]
+
+
+def _image(doc: Optional[Document], vision: bool, recent: bool,
+           images: list[Image]) -> Optional[str]:
+    """Adds the image's pixels to `images`, or says why they stay out."""
+    if doc is None:
+        return None  # its frame says it was deleted
+    if not vision:
+        return NO_VISION
+    if not recent:
+        return TOO_OLD
+    data = doc_store.load(doc.user_id, doc.id, doc.media_type)
+    if data is None:
+        return GONE
+    images.append(Image(doc.media_type, base64.b64encode(data).decode("ascii")))
+    return None
+
+
+def _with_images(rows: list[ChatMessage]) -> set[int]:
+    """The most recent user messages whose images, MAX_IMAGES in all, are sent again."""
+    kept: set[int] = set()
+    count = 0
+    for row in reversed(rows):
+        if row.role != "user" or not row.meta:
+            continue
+        n = sum(1 for r in json.loads(row.meta).get("documents", []) if r.get("image"))
+        if n and count + n > MAX_IMAGES:
+            break
+        if n:
+            kept.add(row.id)
+            count += n
+    return kept
 
 
 def joined_documents(db: Session, chat: Chat) -> dict[str, Document]:
@@ -108,7 +159,7 @@ def system_prompt(agent: Optional[Agent], paid: bool = False) -> str:
 
 def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
             docs: Optional[dict[str, Document]] = None, paid: bool = False,
-            remembered: Optional[list[Document]] = None) -> list[Message]:
+            remembered: Optional[list[Document]] = None, vision: bool = False) -> list[Message]:
     rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id)
                       .order_by(ChatMessage.id.desc()).limit(HISTORY_LIMIT)).all()
     docs = joined_documents(db, chat) if docs is None else docs
@@ -116,7 +167,9 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     # A document joined to an earlier message was read then: only its
     # reference is replayed, not its first part again (`attachments.frame`).
     last_user = max((i for i, r in enumerate(rows) if r.role == "user"), default=-1)
-    msgs = [to_message(r, docs, brief=i < last_user) for i, r in enumerate(rows)]
+    sent = _with_images(rows)
+    msgs = [to_message(r, docs, brief=i < last_user, vision=vision, sent=sent)
+            for i, r in enumerate(rows)]
     # Never start on an orphan tool result: providers reject it.
     while msgs and msgs[0].role != "user":
         msgs.pop(0)
@@ -126,7 +179,7 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     if kept and msgs:
         first = msgs[0]
         msgs[0] = Message(first.role, f"{kept}\n\n{first.content}", first.tool_calls,
-                          first.tool_call_id)
+                          first.tool_call_id, first.images)
     return [Message("system", system_prompt(agent, paid)), *msgs]
 
 
@@ -162,7 +215,8 @@ class Recorder:
         self.db.commit()
 
     def save_user(self, text: str, documents: list[Document]) -> None:
-        refs = [{"id": d.id, "name": d.name} for d in documents]
+        refs = [{"id": d.id, "name": d.name, **({"image": True} if doc_store.is_image(d.media_type)
+                                                else {})} for d in documents]
         self.db.add(ChatMessage(chat_id=self.chat.id, role="user", content=text,
                                 meta=json.dumps({"documents": refs}, ensure_ascii=False)
                                 if refs else None))
@@ -334,7 +388,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
         policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=policy.allowlist | {"search"},
                                        max_chars=policy.max_chars)
     prompt = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
-                     remembered)
+                     remembered, vision=spec.vision)
     if routine is not None:
         prompt[0] = Message("system", prompt[0].content + routine_rule(
             routine, live, agents.is_general(agent)))

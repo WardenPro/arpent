@@ -54,6 +54,8 @@ class ModelSpec(BaseModel):
 
     label: Optional[str] = Field(None, max_length=40)
     tools: bool = True
+    # It reads images: a pasted image is sent to it, not only named.
+    vision: bool = False
     context: int = Field(32_768, ge=2_048, le=10_000_000)
     max_output: int = Field(4_096, ge=256, le=200_000)
     # Prices in $ per million tokens, for the « Votre mois » gauge (lot 10) and the
@@ -156,6 +158,7 @@ class Config(BaseModel):
         levels = self.price_levels()
         return [
             {"id": f"{p}/{m}", "label": ms.label or m, "provider": p, "tools": ms.tools,
+             "vision": ms.vision,
              "default": f"{p}/{m}" == default, "price_level": levels[f"{p}/{m}"]}
             for p, spec in self.providers.items() for m, ms in spec.models.items()
         ]

@@ -8,8 +8,11 @@ export function formatSize(bytes: number): string {
   return `${SIZE.format(bytes / 1024 / 1024)} Mo`
 }
 
+export const isImage = (doc: DocumentOut) => doc.media_type.startsWith('image/')
+
 /** What the assistant can do with it, in a few words. */
 export function readability(doc: DocumentOut): { ok: boolean; text: string } {
+  if (isImage(doc)) return { ok: true, text: 'Image' }
   if (doc.error) return { ok: false, text: doc.error }
   if (doc.chars === 0) return { ok: false, text: 'Aucun texte lisible (document scanné ?)' }
   const pages = `${doc.pages} page${doc.pages > 1 ? 's' : ''}`

@@ -258,7 +258,7 @@ class Usage(Base):
 
 
 class Document(Base):
-    """A PDF a person sent (lot 8). The file lives on disk outside the web
+    """A PDF or an image a person sent (lot 8). The file lives on disk outside the web
     root (`documents/store.py`); its extracted text lives here, because that
     is what the assistant reads."""
 
@@ -283,6 +283,10 @@ class Document(Base):
     category: Mapped[str] = mapped_column(String(20), default="autre", server_default="autre")
     # What the person says it is (« bulletin de mars, Julie »): read by the assistant.
     note: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # What the file is, sniffed from its bytes (`documents/store.sniff`): a PDF,
+    # whose text the assistant reads, or an image, which a model with vision sees.
+    media_type: Mapped[str] = mapped_column(String(40), default="application/pdf",
+                                            server_default="application/pdf")
 
 
 class Notification(Base):

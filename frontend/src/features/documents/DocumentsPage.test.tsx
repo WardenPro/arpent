@@ -166,5 +166,30 @@ describe('DocumentsPage', () => {
       '1 page, texte tronqué',
     )
     expect(memorySummary([makeDocument('a')])).toBe('Aucun document en mémoire pour l’instant.')
+    // An image has no text: the assistant sees it, as an image.
+    const image = makeDocument('capture', { media_type: 'image/png', chars: 0, pages: 0 })
+    expect(readability(image)).toEqual({ ok: true, text: 'Image' })
+  })
+
+  it('lists a pasted image, which never goes into memory', async () => {
+    stubApi({
+      'GET /api/v1/documents': () => ({
+        body: [
+          makeDocument('capture', { name: 'capture.png', media_type: 'image/png', chars: 0 }),
+          makeDocument('paie'),
+        ],
+      }),
+    })
+    renderPage(<DocumentsPage />)
+    const keep = await screen.findByRole('switch', { name: /^En mémoire ?: capture\.png$/ })
+    expect(keep).toBeDisabled()
+    expect(keep).toHaveAttribute(
+      'title',
+      'Une image ne se met pas en mémoire : seuls les PDF y vont',
+    )
+    expect(screen.getByText(/^Image ·/)).toBeInTheDocument()
+    const pdf = screen.getByRole('switch', { name: /^En mémoire ?: paie\.pdf$/ })
+    expect(pdf).toBeEnabled()
+    expect(pdf.getAttribute('title')).toMatch(/^En mémoire : /)
   })
 })

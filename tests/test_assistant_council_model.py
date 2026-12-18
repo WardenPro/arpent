@@ -100,7 +100,8 @@ providers:
     assert cfg.price_levels() == {"p/gratuit": 0, "p/petit": 1, "p/moyen": 2, "p/cher": 3}
     public = cfg.public_models()
     assert {m["id"]: m["price_level"] for m in public} == cfg.price_levels()
-    assert all(set(m) == {"id", "label", "provider", "tools", "default", "price_level"}
+    assert all(set(m) == {"id", "label", "provider", "tools", "vision", "default",
+                         "price_level"}
                for m in public)
 
 

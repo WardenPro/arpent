@@ -59,6 +59,12 @@ def wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
                 out.append({"role": "user", "content": [block]})
         elif m.role == "assistant":
             out.append({"role": "assistant", "content": _blocks(m)})
+        elif m.images:
+            # The images first, then the words that speak of them.
+            out.append({"role": "user", "content": [
+                *({"type": "image", "source": {"type": "base64", "media_type": i.media_type,
+                                               "data": i.data}} for i in m.images),
+                {"type": "text", "text": m.content}]})
         else:
             out.append({"role": "user", "content": m.content})
     return out

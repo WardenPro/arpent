@@ -933,6 +933,8 @@ class ModelOut(BaseModel):
     label: str
     provider: str
     tools: bool
+    # It reads images: a pasted image reaches it, not only its name.
+    vision: bool = False
     default: bool
     price_level: int
 
@@ -976,6 +978,8 @@ class DocumentRef(BaseModel):
 
     id: str
     name: str
+    # A pasted image: the page shows it, not just its name.
+    image: bool = False
 
 
 class ChatMessageOut(BaseModel):
@@ -1035,6 +1039,8 @@ class DocumentOut(BaseModel):
     memory: bool = False
     category: DocumentCategory = "autre"
     note: str = ""
+    # application/pdf, or image/png, image/jpeg, image/gif, image/webp.
+    media_type: str = "application/pdf"
 
 
 class DocumentPatch(BaseModel):

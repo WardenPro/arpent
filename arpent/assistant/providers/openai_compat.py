@@ -100,6 +100,12 @@ def wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
                 {"id": c.id, "type": "function",
                  "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
                 for c in m.tool_calls]})
+        elif m.images:
+            out.append({"role": m.role, "content": [
+                *({"type": "image_url",
+                   "image_url": {"url": f"data:{i.media_type};base64,{i.data}"}}
+                  for i in m.images),
+                {"type": "text", "text": m.content}]})
         else:
             out.append({"role": m.role, "content": m.content})
     return out
