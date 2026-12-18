@@ -40,10 +40,15 @@ def _long_turn(question: str, rounds: int) -> list[tuple[str, str, str | None, s
 
 
 def test_a_turn_longer_than_the_limit_keeps_its_question():
-    chat_id = _chat()
+    chat_id, other = _chat(), _chat()
     _store(chat_id, [("user", "vieille question", None, None), ("assistant", "vieille réponse",
                                                                   None, None)])
-    _store(chat_id, _long_turn("cash-flow des immeubles de Nancy ?", service.HISTORY_LIMIT))
+    turn = _long_turn("cash-flow des immeubles de Nancy ?", service.HISTORY_LIMIT)
+    _store(chat_id, turn[:1])
+    # Another conversation's question, stored in the middle of this turn: never ours.
+    _store(other, [("user", "question d'une autre conversation", None, None)])
+    _store(chat_id, turn[1:])
+    _store(other, [("user", "autre question, plus tard", None, None)])
     _store(chat_id, [("user", "continue", None, None)])
     with db.session() as s:
         msgs = service.history(s, s.get(Chat, chat_id))
@@ -60,6 +65,14 @@ def test_a_window_already_on_a_question_is_not_widened():
     with db.session() as s:
         msgs = service.history(s, s.get(Chat, chat_id))
     assert len(msgs) == 1 + service.HISTORY_LIMIT and msgs[1].content == "q1"
+
+
+def test_a_window_with_no_question_starts_on_its_oldest_message():
+    chat_id = _chat()
+    _store(chat_id, [("assistant", "réponse orpheline", None, None)])
+    with db.session() as s:
+        rows = service.window(s, s.get(Chat, chat_id))
+    assert [r.content for r in rows] == ["réponse orpheline"]
 
 
 def test_an_empty_conversation_has_only_the_rules():

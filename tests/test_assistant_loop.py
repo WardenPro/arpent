@@ -181,6 +181,7 @@ async def test_the_last_call_answers_with_what_the_tools_found():
     # Only the last call carries the note, and it is not kept in the conversation.
     assert [m.content == loop.OUT_OF_CALLS for m in (s[-1] for s in fake.seen)] == [
         False, False, True]
+    assert fake.seen[-1][-1].role == "user"
     assert all(m.content != loop.OUT_OF_CALLS for m in history)
 
 
@@ -188,7 +189,7 @@ async def test_tools_asked_on_the_last_call_are_closed_not_run():
     events, history, fake = await play(
         [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]}], SlowBox(), max_calls=2)
     assert fake.turn == 2 and events[-1].type == "error"
-    assert "continuer" in events[-1].data["message"]
+    assert events[-1].data["message"] == "arrêt après 2 appels au modèle : demande-lui de continuer"
     # One tool ran (the first call's); the second call's got an answer without running.
     assert len([e for e in events if e.type == "tool_start"]) == 1
     assert history[-1].role == "tool" and history[-1].content == loop.NOT_RUN

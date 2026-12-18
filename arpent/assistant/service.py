@@ -123,6 +123,8 @@ def window(db: Session, chat: Chat) -> list[ChatMessage]:
         mine, ChatMessage.role == "user", ChatMessage.id <= oldest))
     start = oldest if opened is None else opened
     return list(db.scalars(select(ChatMessage).where(mine, ChatMessage.id >= start)
+                           # equivalent mutant: SQLite (the tests' database) returns rows by
+                           # primary key without ORDER BY; Postgres does not promise it.
                            .order_by(ChatMessage.id)))
 
 
