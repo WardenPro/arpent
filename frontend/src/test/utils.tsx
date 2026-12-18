@@ -237,6 +237,13 @@ export function stubApi(routes: Record<string, Handler> = {}) {
   const all = { ...DEFAULTS, ...routes }
   const spy = vi.fn(async (input: Request | string, init?: RequestInit) => {
     const request = typeof input === 'string' ? new Request(input, init) : input
+    if (init?.body instanceof FormData) {
+      // A multipart body is handed back as sent. Re-parsing it goes through
+      // Node's undici, which builds the parts with the global `File` (jsdom's
+      // here) and, since Node 24, rejects them: "webidl.is.File" fails.
+      const form = init.body
+      Object.defineProperty(request, 'formData', { value: () => Promise.resolve(form) })
+    }
     const url = new URL(request.url)
     const handler =
       find(routes, request.method, url.pathname) ?? find(all, request.method, url.pathname)
