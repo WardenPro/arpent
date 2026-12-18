@@ -757,6 +757,26 @@ describe('the specialists’ model of the general agent', () => {
     expect(await screen.findByLabelText('Modèle des spécialistes')).toHaveValue('ant/deep')
   })
 
+  it('shows the model set in the agent’s settings, not the file’s default', async () => {
+    conversation({ ...FONCIER, model: 'ant/deep' })
+    page()
+    await waitFor(() => expect(screen.getByLabelText('Modèle')).toHaveValue('ant/deep'))
+  })
+
+  it('puts the conversation’s own model before the agent’s', async () => {
+    const agent = makeAgent('perso', { model: 'local/rapide' })
+    conversation(agent, { model: 'ant/deep' })
+    page()
+    expect(await screen.findByLabelText('Modèle')).toHaveValue('ant/deep')
+  })
+
+  it('ignores an agent model the file no longer offers', async () => {
+    const spy = conversation({ ...FONCIER, model: 'gone/x' })
+    page()
+    await waitFor(() => expect(sent(spy)).toContain(`GET /api/v1/agents/${FONCIER.id}`))
+    expect(await screen.findByLabelText('Modèle')).toHaveValue('local/rapide')
+  })
+
   it('falls back to the default when the stored choice is not offered any more', async () => {
     conversation(GENERAL, { council_model: 'gone/x' })
     page()
