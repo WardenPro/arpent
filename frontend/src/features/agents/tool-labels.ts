@@ -24,6 +24,7 @@ export const LABELS: Record<string, string> = {
   parcel: 'Cadastre et zonage',
   pois: 'Écoles et commerces',
   rent_capacity: 'Loyer supportable',
+  rental_cashflow: 'Cash-flow locatif',
   rental_yield: 'Rendement locatif',
   search_cache: 'Annonces en cache',
 }

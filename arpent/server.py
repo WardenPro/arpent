@@ -1292,6 +1292,61 @@ async def rent_capacity(
 
 
 @mcp.tool()
+async def rental_cashflow(
+    price: float,
+    rent_monthly: float,
+    monthly_payment: Optional[float] = None,
+    down_payment: Optional[float] = None,
+    co_ownership_annual: Optional[float] = None,
+    property_tax_annual: Optional[float] = None,
+    insurance_annual: Optional[float] = None,
+    management_pct: Optional[float] = None,
+    maintenance_pct: Optional[float] = None,
+    vacancy_months: Optional[float] = None,
+    unpaid_pct: Optional[float] = None,
+    tax_regime: Optional[str] = None,
+    tax_bracket_pct: Optional[int] = None,
+    furniture_cost: float = 0.0,
+    years: int = 25,
+    rate_pct: Optional[float] = None,
+    insurance_pct: float = 0.30,
+    new_build: bool = False,
+) -> dict:
+    """Cash-flow of a rental investment, first year, before and after tax:
+    rent minus vacancy and unpaid rent, owner's costs, loan and income tax.
+
+    Only `price` and `rent_monthly` (excluding charges) are required: pass
+    every other figure the person gave and leave out the rest — each missing
+    one gets a stated default (`defaults_used`, `assumptions`). Compute first,
+    then ask for the figures that would move the result most; never hold the
+    estimate back for want of a detail.
+
+    - monthly_payment: the loan payment if known (e.g. from
+      `borrowing_capacity`); otherwise it is computed from the price,
+      `down_payment` (default 10 % of the price), years, rate_pct, new_build
+    - tax_regime: micro_foncier (default) | reel | lmnp_micro | lmnp_reel
+    - tax_bracket_pct: 0 | 11 | 30 | 41 | 45 (default 30, said as assumed)
+    - vacancy_months (default 1), unpaid_pct (default 3), maintenance_pct
+      (default 5), management_pct (default 0, self-managed)
+
+    Quote `summary`, the `assumptions` and every `warnings`. The numbers are a
+    calculation, not an opinion: give yours as well (`next`).
+    """
+    from .tools import borrowing, cashflow
+
+    try:
+        home = cashflow.Rental(
+            price, rent_monthly, co_ownership_annual, property_tax_annual,
+            insurance_annual, management_pct, maintenance_pct, vacancy_months,
+            unpaid_pct, furniture_cost)
+        tax = cashflow.Tax(tax_regime, tax_bracket_pct)
+        terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
+        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment)
+    except ValueError as e:
+        return {"error": f"invalid input: {e}"}
+
+
+@mcp.tool()
 async def cache_stats() -> dict:
     """Return the local listings cache summary.
 
