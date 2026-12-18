@@ -166,6 +166,7 @@ export function CashflowBlockView({ block }: { block: CashflowBlock }) {
       <div className="mt-3 flex flex-col gap-2">
         {items.map((item, i) => (
           <Rental
+            // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
             key={`${item.label}-${i}`}
             item={item}
             best={

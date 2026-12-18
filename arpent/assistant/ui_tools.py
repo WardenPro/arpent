@@ -279,7 +279,7 @@ def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optiona
              "subtitle": str(args.get("subtitle") or "")[:120],
              "regime": cashflow.REGIMES[items[0]["tax_regime"]],
              "items": items, "assumptions": common, "warnings": warnings}
-    return json.dumps(answer, ensure_ascii=False), block
+    return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
 
 
 def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
@@ -295,13 +295,10 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
     price, rent = _number(r.get("price")), _number(r.get("rent_monthly"))
     if price is None or rent is None:
         raise ValueError(f"bien {n} : price et rent_monthly sont obligatoires")
-    given = {f: _number(r.get(f)) for f in RENTAL_FIELDS}
-    home = cashflow.Rental(
-        price, rent, given["co_ownership_annual"], given["property_tax_annual"],
-        given["insurance_annual"], given["management_pct"], given["maintenance_pct"],
-        given["vacancy_months"], given["unpaid_pct"], given["furniture_cost"] or 0.0)
-    out = cashflow.rental_cashflow(home, tax, terms, given["down_payment"],
-                                   given["monthly_payment"])
+    given = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
+    loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
+    out = cashflow.rental_cashflow(cashflow.Rental(price, rent, **given), tax, terms,
+                                   loan["down_payment"], loan["monthly_payment"])
     return {
         "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
         "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,

@@ -1,6 +1,8 @@
 """rental_cashflow (tools/cashflow.py)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings, strategies as st
 
@@ -79,6 +81,7 @@ def test_given_figures_are_not_called_defaults():
     text = " ".join(run()["assumptions"])
     assert "hypothèse par défaut" not in text and "Taux indicatif" not in text
     assert "Mensualité donnée : 400 €" in text
+    assert re.search(r"soit un prêt d'environ [\d\u202f]+ € à \d,\d\d % sur 25 ans", text)
     assert "location nue, micro-foncier (abattement 30 %), tranche 11 %" in text
     assert "prélèvements sociaux 17,2 %" in text
 

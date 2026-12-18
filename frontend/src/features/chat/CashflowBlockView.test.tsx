@@ -1,10 +1,12 @@
 import { screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { MemoryRouter } from 'react-router'
+import { render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { CashflowBlock, CashflowItem } from '../../api/chats'
-import { renderPage } from '../../test/utils'
+import type { ChatMessage } from '../../api/client'
 import { CashflowBlockView } from './CashflowBlockView'
-import { eur, signed } from './money'
+import { Messages } from './Messages'
+import { eur, PCT, RATE, signed } from './money'
 
 function item(label: string, after: number, extra: Partial<CashflowItem> = {}): CashflowItem {
   return {
@@ -29,7 +31,7 @@ function item(label: string, after: number, extra: Partial<CashflowItem> = {}): 
       maintenance: 276,
     },
     loan: { amount: 43826, monthly_payment: 229, rate_pct: 3.45, years: 25 },
-    yields: { gross_pct: 12.4, net_pct: 8.41, net_after_tax_pct: 5.02 },
+    yields: { gross_pct: 12.4, net_pct: 8.41, net_after_tax_pct: 5 },
     assumptions: ['Taxe foncière 460 € par an (hypothèse par défaut).'],
     warnings: [],
     ...extra,
@@ -48,50 +50,149 @@ const BLOCK: CashflowBlock = {
   warnings: ['Tranche d’imposition non donnée : 30 % retenue, à confirmer.'],
 }
 
-describe('CashflowBlockView', () => {
-  it('formats amounts by their sign', () => {
+function draw(block: CashflowBlock) {
+  render(
+    <MemoryRouter>
+      <CashflowBlockView block={block} />
+    </MemoryRouter>,
+  )
+  return screen.getByRole('region', { name: block.title })
+}
+
+/** Text with its non-breaking spaces read as spaces. */
+const flat = (el: HTMLElement) => el.textContent?.replace(/\s+/g, ' ')
+
+const article = (name: string) => screen.getByRole('article', { name })
+
+/** A row of the month's table: its label, then its amount. */
+function row(table: HTMLElement, label: RegExp) {
+  const header = within(table).getByRole('rowheader', { name: label })
+  return header.closest('tr')!.querySelector('td')!
+}
+
+/** The figure under a label of the three tiles. */
+function tile(card: HTMLElement, label: string) {
+  return within(card).getByText(label, { selector: 'dt' }).nextElementSibling as HTMLElement
+}
+
+describe('money', () => {
+  it('writes amounts whole, a true minus first, and rates the French way', () => {
     expect(eur(-1274)).toBe('−1\u202f274\u00a0€')
+    expect(eur(1.6)).toBe('2\u00a0€')
     expect(signed(106)).toBe('+106\u00a0€')
     expect(signed(0)).toBe('0\u00a0€')
+    expect(PCT.format(5)).toBe('5,0')
+    expect(PCT.format(8.46)).toBe('8,5')
+    expect(RATE.format(3.456)).toBe('3,46')
   })
+})
 
-  it('leads each property with its cash-flow after tax, the best one marked', () => {
-    renderPage(<CashflowBlockView block={BLOCK} />)
-    const card = screen.getByRole('region', { name: 'Cash-flow des F2' })
-    expect(within(card).getByText(/Première année, location nue/)).toBeInTheDocument()
-    const [first, second] = within(card).getAllByRole('article')
-    expect(within(first!).getAllByText('−29 €')[0]).toHaveClass('text-red-500')
-    expect(within(first!).getByRole('link', { name: 'F2 rue Danseuse' })).toHaveAttribute(
+describe('CashflowBlockView', () => {
+  it('leads each property with its cash-flow after tax, then what makes it', () => {
+    const card = draw(BLOCK)
+    expect(within(card).getByText(/^Première année, location nue/)).toBeInTheDocument()
+    const first = article('F2 rue Danseuse')
+    expect(within(first).getByText('−29 €', { selector: 'p' })).toHaveClass('text-red-500')
+    expect(within(first).getByText(/après impôt · −348 €\/an/)).toBeInTheDocument()
+    expect(within(first).getByRole('link', { name: 'F2 rue Danseuse' })).toHaveAttribute(
       'href',
       '/annonces/lbc%3A1',
     )
-    expect(within(first!).getByText('annonce : 460 € CC')).toBeInTheDocument()
-    expect(within(first!).queryByText('Meilleur cash-flow')).toBeNull()
-    expect(within(second!).getAllByText('+12 €')[0]).toHaveClass('text-success-fg')
-    expect(within(second!).getByText('Meilleur cash-flow')).toBeInTheDocument()
+    expect(within(first).getByText('annonce : 460 € CC')).toHaveClass('block')
+    expect(tile(first, 'Avant impôt')).toHaveTextContent('+106 €')
+    expect(tile(first, 'Avant impôt')).toHaveClass('text-success-fg')
+    expect(tile(first, 'Impôt')).toHaveTextContent('−135 €')
+    expect(tile(first, 'Crédit')).toHaveTextContent('−229 €')
+    expect(within(first).getByText(/^Rendement brut/).textContent).toBe(
+      'Rendement brut 12,4 % · net 8,4 % · après impôt 5,0 %',
+    )
+    const second = article('F2 Langevin')
+    expect(within(second).queryByRole('link')).toBeNull()
+    expect(within(second).getByText('+12 €', { selector: 'p' })).toHaveClass('text-success-fg')
     expect(within(card).getByText(/Tranche d’imposition non donnée/)).toBeInTheDocument()
+    expect(within(card).getByText('Hypothèses (1)')).toBeInTheDocument()
+    expect(within(card).getByText('Vacance 1 mois par an.')).toBeInTheDocument()
   })
 
-  it('keeps the detail and the assumptions one click away', async () => {
-    renderPage(<CashflowBlockView block={BLOCK} />)
-    const [first] = screen.getAllByRole('article')
-    await userEvent.click(within(first!).getByText('Détail du mois'))
-    const table = within(first!).getByRole('table')
-    expect(within(table).getByRole('rowheader', { name: /Vacance et impayés/ })).toBeVisible()
-    expect(within(table).getByText('−51 €')).toBeInTheDocument()
-    expect(within(table).getByText(/taxe foncière 460/)).toBeInTheDocument()
-    expect(within(table).getByText(/sur 25 ans à 3,45 %/)).toBeInTheDocument()
-    expect(within(first!).getByText(/Taxe foncière 460 € par an/)).toBeInTheDocument()
-    await userEvent.click(screen.getByText('Hypothèses (1)'))
-    expect(screen.getByText('Vacance 1 mois par an.')).toBeVisible()
+  it('details the month from the rent to the cash-flow after tax', () => {
+    draw(BLOCK)
+    const first = article('F2 rue Danseuse')
+    const table = within(first).getByRole('table')
+    expect(row(table, /^Loyer$/)).toHaveTextContent('+460 €')
+    expect(row(table, /^Vacance et impayés$/)).toHaveTextContent('−51 €')
+    const costs = within(table).getByText(/^par an :/)
+    expect(costs.tagName).toBe('SPAN')
+    expect(flat(costs)).toBe(
+      'par an : taxe foncière 460 €, assurance PNO 150 €, entretien 276 €',
+    )
+    expect(row(table, /^Charges du propriétaire/)).toHaveTextContent('−74 €')
+    expect(row(table, /^Mensualité du crédit/)).toHaveTextContent('−229 €')
+    expect(within(table).getByText('43 826 € sur 25 ans à 3,45 %')).toBeInTheDocument()
+    expect(row(table, /^Avant impôt$/)).toHaveTextContent('+106 €')
+    expect(row(table, /^Avant impôt$/)).toHaveClass('text-success-fg')
+    expect(row(table, /^Impôt et prélèvements sociaux$/)).toHaveTextContent('−135 €')
+    expect(row(table, /^Après impôt$/)).toHaveTextContent('−29 €')
+    expect(row(table, /^Après impôt$/)).toHaveClass('text-red-500')
+    expect(within(first).getByText(/Taxe foncière 460 € par an/).tagName).toBe('LI')
+  })
+
+  it('names every owner cost, and says nothing of costs there are none of', () => {
+    const all = { property_tax: 1, co_ownership: 2, insurance: 3, maintenance: 4, management: 5 }
+    const none = { property_tax: 0, co_ownership: 0, insurance: 0, maintenance: 0, management: 0 }
+    draw({
+      ...BLOCK,
+      items: [
+        item('Tout', 1, { owner_costs_detail: all }),
+        item('Rien', 0, { owner_costs_detail: none, assumptions: [] }),
+      ],
+      warnings: [],
+      assumptions: [],
+    })
+    expect(flat(within(article('Tout')).getByText(/^par an :/))).toBe(
+      'par an : taxe foncière 1 €, copropriété 2 €, assurance PNO 3 €, entretien 4 €, gestion 5 €',
+    )
+    const empty = article('Rien')
+    expect(within(empty).queryByText(/^par an :/)).toBeNull()
+    expect(within(empty).getByRole('rowheader', { name: 'Charges du propriétaire' })).toBeInTheDocument()
+    // Nothing assumed for it alone: no list under its table. A break-even is not a loss.
+    expect(within(empty).queryByRole('list')).toBeNull()
+    expect(within(empty).getByText('0 €', { selector: 'p' })).toHaveClass('text-success-fg')
+    // And nothing shared: neither the alerts nor the assumptions.
+    expect(screen.queryByText(/Hypothèses/)).toBeNull()
+    expect(screen.getByRole('region').querySelectorAll(':scope > ul')).toHaveLength(0)
+  })
+
+  it('marks the best one only when it is alone at the top and earns money', () => {
+    draw({ ...BLOCK, items: [item('A', 12), item('B', 5), item('C', 5)] })
+    expect(within(article('A')).getByText('Meilleur cash-flow')).toBeInTheDocument()
+    expect(screen.getAllByText('Meilleur cash-flow')).toHaveLength(1)
   })
 
   it.each([
     ['a tie', [item('A', 5), item('B', 5)]],
     ['a single property', [item('A', 5)]],
-    ['no property that earns', [item('A', -29), item('B', -38)]],
+    ['no property that earns', [item('A', 0), item('B', -38)]],
   ])('marks no best one when there is %s', (_, items) => {
-    renderPage(<CashflowBlockView block={{ ...BLOCK, items }} />)
+    draw({ ...BLOCK, items })
     expect(screen.queryByText('Meilleur cash-flow')).toBeNull()
+  })
+
+  it('is drawn in the answer', () => {
+    const answer: ChatMessage = {
+      id: 2,
+      role: 'assistant',
+      content: 'Mon avis',
+      tools: [],
+      blocks: [BLOCK] as unknown as ChatMessage['blocks'],
+      documents: [],
+      stopped: false,
+      created_at: 2,
+    }
+    render(
+      <MemoryRouter>
+        <Messages messages={[answer]} live={null} onOpenRight={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('region', { name: 'Cash-flow des F2' })).toBeInTheDocument()
   })
 })

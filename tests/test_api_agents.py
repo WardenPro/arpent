@@ -316,6 +316,10 @@ def test_the_ads_a_specialist_presented_reach_the_general_agents_card():
                 {"text": "Synthèse : une affaire."},  # and no present_listings
             ],
             "Le Chasseur d'affaires": [
+                # A chart stays inside the consultation: only ads and a cash-flow go out.
+                {"tool_calls": [{"name": "present_chart", "arguments": {
+                    "title": "Prix", "kind": "bar", "labels": ["a1"],
+                    "series": [{"name": "Prix", "values": [1]}], "source": "cache"}}]},
                 {"tool_calls": [{"name": "present_listings", "arguments": {
                     "title": "Affaires", "listing_ids": ["a1"]}}]},
                 {"text": "a1, décote de 20 %."},
@@ -328,6 +332,7 @@ def test_the_ads_a_specialist_presented_reach_the_general_agents_card():
     evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Nancy ?"}))
     result = json.loads(next(m for m in fake.seen[-1] if m.role == "tool").content)
     assert result["answers"][0]["presented"] == ["a1"]
+    assert "cashflow_shown" not in result["answers"][0]
     # The specialist's own card stays inside the consultation; the general agent's goes out.
     blocks = [d for t, d in evs if t == "ui_block"]
     assert [b["listing_ids"] for b in blocks] == [["a1"]]
@@ -356,7 +361,7 @@ def test_the_cashflow_a_specialist_computed_reaches_the_person():
     chat = _general_chat(c)
     evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Cash-flow ?"}))
     result = json.loads(next(m for m in fake.seen[-1] if m.role == "tool").content)
-    assert "cashflow_shown" in result["answers"][0]
+    assert result["answers"][0]["cashflow_shown"] == "carte de cash-flow affichée à l'utilisateur"
     blocks = [d for t, d in evs if t == "ui_block"]
     assert [(b["type"], b["title"]) for b in blocks] == [("cashflow", "Cash-flow du F2")]
     stored = c.get(f"/api/v1/chats/{chat['id']}").json()

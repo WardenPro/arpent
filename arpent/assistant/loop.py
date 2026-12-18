@@ -193,8 +193,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
              *(turn.documents.tools if turn.documents else []),
              *(turn.shelf.tools if turn.shelf and turn.shelf.results else []),
              *([turn.consult[0]] if turn.consult else [])]
-    shown = False  # a listings card went out during this turn
-    cashflow_shown = False  # and a cash-flow card
+    cards: set[str] = set()  # the kinds of card that went out during this turn
     presented: list[str] = []  # the ads the consulted specialists showed
     # A reply that only announced work, sent back once with `ANNOUNCED`. It is
     # not in `history`: the next reply continues it, as one message, so the
@@ -234,7 +233,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         history.append(reply)
         if not reply.tool_calls:
             # An ad is shown as a card, never only as a link (`ui_tools.auto_block`).
-            block = None if shown else ui_tools.auto_block(reply.content, presented, turn.exists)
+            block = None if "listings" in cards else ui_tools.auto_block(reply.content, presented, turn.exists)
             if block:
                 yield LoopEvent("ui_block", block)
             yield LoopEvent("done", {"text": reply.content})
@@ -246,10 +245,10 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                            for c in reply.tool_calls)
             break
         for call in reply.tool_calls:
-            async for ev in _tool(turn, call, history, listed=shown, cashflow=cashflow_shown):
-                kind = ev.data.get("type") if ev.type == "ui_block" else None
-                shown = shown or kind == "listings"
-                cashflow_shown = cashflow_shown or kind == "cashflow"
+            async for ev in _tool(turn, call, history, listed="listings" in cards,
+                                  cashflow="cashflow" in cards):
+                if ev.type == "ui_block":
+                    cards.add(ev.data["type"])
                 yield ev
             if turn.consult and call.name == turn.consult[0].name:
                 presented.extend(_presented(history[-1].content))
@@ -313,7 +312,7 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
 
 
 async def _tool(turn: Turn, call: ToolCall, history: list[Message],
-                listed: bool, cashflow: bool = False) -> AsyncIterator[LoopEvent]:
+                listed: bool, cashflow: bool) -> AsyncIterator[LoopEvent]:
     """Run one call; `listed`, `cashflow`: a listings card, a cash-flow card
     already went out during this turn (a consulted specialist's included)."""
     yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments})
@@ -326,7 +325,7 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
         # phone two decks of ads one under the other are a wall to scroll through.
         text, failed = json.dumps({"error": SECOND_CARD}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
     elif cashflow and call.name == ui_tools.PRESENT_CASHFLOW.name:
-        text, failed = json.dumps({"error": SECOND_CASHFLOW}, ensure_ascii=False), True
+        text, failed = json.dumps({"error": SECOND_CASHFLOW}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
     elif call.name in ui_tools.UI_NAMES:
         # Off the event loop: the cache lookup and the DVF chart both read a database.
         text, block = await asyncio.to_thread(ui_tools.handle, call.name, call.arguments,
