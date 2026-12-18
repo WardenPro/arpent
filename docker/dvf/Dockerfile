@@ -14,7 +14,7 @@ COPY build_pois.py /app/build_pois.py
 VOLUME ["/data"]
 
 # Defaults — overridable at `docker run` / compose time.
-ENV DVF_YEARS=2023,2024,2025 \
+ENV DVF_YEARS=auto \
     DVF_DB_PATH=/data/dvf.duckdb \
     DVF_KEEP_CSV=0
 

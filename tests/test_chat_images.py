@@ -234,3 +234,15 @@ async def test_the_fake_counts_the_images_outside_its_script():
     assert "".join(texts) == "Je vois 2 images (modèle factice)."
     texts = [e.text async for e in fake.stream([Message("user", "b")], []) if hasattr(e, "text")]
     assert "".join(texts) == "Scripté." and fake.turn == 1
+
+
+def test_an_image_after_tool_results_joins_their_turn():
+    from arpent.assistant.providers import ToolCall
+
+    msgs = [Message("user", "Cherche"),
+            Message("assistant", "", [ToolCall("c1", "search_cache", {})]),
+            Message("tool", "{}", tool_call_id="c1"),
+            Message("user", "Et ceci ?", images=[IMG])]
+    wired = anthropic.wire_messages(msgs)
+    assert [m["role"] for m in wired] == ["user", "assistant", "user"]
+    assert [b["type"] for b in wired[-1]["content"]] == ["tool_result", "image", "text"]

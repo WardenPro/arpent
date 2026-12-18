@@ -59,14 +59,18 @@ def wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
                 out.append({"role": "user", "content": [block]})
         elif m.role == "assistant":
             out.append({"role": "assistant", "content": _blocks(m)})
-        elif m.images:
+        else:
             # The images first, then the words that speak of them.
-            out.append({"role": "user", "content": [
+            blocks: list[dict[str, Any]] = [
                 *({"type": "image", "source": {"type": "base64", "media_type": i.media_type,
                                                "data": i.data}} for i in m.images),
-                {"type": "text", "text": m.content}]})
-        else:
-            out.append({"role": "user", "content": m.content})
+                {"type": "text", "text": m.content}]
+            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+                # Text after tool results (a note, or the next question after a turn
+                # that ended on them) joins their turn: never two user turns in a row.
+                out[-1]["content"].extend(blocks)
+            else:
+                out.append({"role": "user", "content": blocks if m.images else m.content})
     return out
 
 

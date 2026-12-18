@@ -3,11 +3,13 @@
 DVF is a rolling window: Etalab drops the oldest year each spring. The
 shipped DB ended up holding a single year because the builder had the
 years hardcoded and a failed download was only a scrolled-off warning.
+Then the file tree it probed was archived at 2025 while data.gouv.fr went on
+publishing 2026: the years and their URLs now come from the dataset's API.
 """
 from __future__ import annotations
 
-import datetime
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -23,76 +25,100 @@ sys.modules["build_dvf"] = build_dvf
 _SPEC.loader.exec_module(build_dvf)
 
 
+API = "https://static.data.gouv.fr/resources/demandes-de-valeurs-foncieres-geolocalisees"
+
+
+def resource(name: str, title: str = "DVF") -> dict:
+    return {"title": title, "url": f"{API}/20261020-114825/{name}"}
+
+
+# The dataset as data.gouv.fr listed it in December 2026.
+RELEASE = [
+    resource("full-2021-s2.csv.gz"),
+    resource("full-2022.csv.gz"),
+    resource("full-2023.csv.gz"),
+    resource("full-2024.csv.gz"),
+    resource("full-2025.csv.gz"),
+    resource("full-2026-s1.csv.gz"),
+    resource("dvf.csv.gz", "DVF juillet 2021 - juin 2026 - fichier unique"),
+    {"title": "Documentation", "url": "https://www.data.gouv.fr/fr/datasets/x/#/resources/y"},
+    {"title": "[ARCHIVE] CSV", "url": "https://files.data.gouv.fr/geo-dvf/latest/csv/"},
+]
+
+
+def test_every_published_year_is_found_including_a_half_year():
+    files = build_dvf.published_files(RELEASE)
+    assert list(files) == [2021, 2022, 2023, 2024, 2025, 2026]
+    assert files[2026].endswith("/full-2026-s1.csv.gz")
+    assert files[2021].endswith("/full-2021-s2.csv.gz")
+
+
+def test_the_single_file_export_and_other_resources_are_ignored():
+    files = build_dvf.published_files(RELEASE)
+    assert not any(url.endswith("/dvf.csv.gz") for url in files.values())
+    assert all("/full-" in url for url in files.values())
+
+
+def test_years_come_out_oldest_first_whatever_the_listing_order():
+    files = build_dvf.published_files(list(reversed(RELEASE)))
+    assert list(files) == sorted(files)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_whole_year_wins_over_its_half_year(order):
+    both = [resource("full-2026-s1.csv.gz"), resource("full-2026.csv.gz")][::order]
+    assert build_dvf.published_files(both)[2026].endswith("/full-2026.csv.gz")
+
+
+def test_a_resource_without_url_is_skipped():
+    assert build_dvf.published_files([{"title": "x"}, {"url": None}]) == {}
+
+
 class FakeResponse:
-    def __init__(self, status: int):
-        self.status = status
+    def __init__(self, payload: dict):
+        self.payload = json.dumps(payload).encode()
+
+    def read(self, *args):
+        return self.payload
 
     def __enter__(self):
-        if self.status != 200:
-            raise OSError(f"HTTP {self.status}")
         return self
 
     def __exit__(self, *exc):
         return False
 
 
-def stub_urlopen(monkeypatch, available: set[int]):
+def test_discover_reads_the_dataset_api(monkeypatch):
     seen: list[str] = []
 
-    def fake(req, timeout=None):
-        url = req.full_url if hasattr(req, "full_url") else str(req)
+    def fake(url, timeout=None):
         seen.append(url)
-        year = int(url.rstrip("/").split("/")[-2])
-        return FakeResponse(200 if year in available else 404)
+        return FakeResponse({"resources": RELEASE})
 
     monkeypatch.setattr(build_dvf.urllib.request, "urlopen", fake)
-    return seen
+    assert build_dvf.discover_years() == [2021, 2022, 2023, 2024, 2025, 2026]
+    assert seen == [build_dvf.DATASET_API]
 
 
-def test_discover_returns_only_published_years(monkeypatch):
-    current = datetime.date.today().year
-    window = {current - 4, current - 3, current - 2, current - 1, current}
-    stub_urlopen(monkeypatch, window)
-    assert build_dvf.discover_years() == sorted(window)
+def test_discover_returns_empty_when_the_api_is_unreachable(monkeypatch, capsys):
+    def fake(url, timeout=None):
+        raise OSError("network down")
 
-
-def test_discover_is_sorted_oldest_first(monkeypatch):
-    current = datetime.date.today().year
-    stub_urlopen(monkeypatch, {current, current - 3})
-    assert build_dvf.discover_years() == [current - 3, current]
-
-
-def test_discover_tracks_a_shifted_window(monkeypatch):
-    """When Etalab drops the oldest year, no code change should be needed."""
-    current = datetime.date.today().year
-    stub_urlopen(monkeypatch, {current - 3, current - 2, current - 1, current})
-    years = build_dvf.discover_years()
-    assert current - 4 not in years
-    assert years[0] == current - 3
+    monkeypatch.setattr(build_dvf.urllib.request, "urlopen", fake)
+    assert build_dvf.discover_years() == []
+    assert "listing failed" in capsys.readouterr().out
 
 
 def test_discover_returns_empty_when_nothing_is_published(monkeypatch):
-    stub_urlopen(monkeypatch, set())
+    monkeypatch.setattr(build_dvf.urllib.request, "urlopen",
+                        lambda url, timeout=None: FakeResponse({"resources": []}))
     assert build_dvf.discover_years() == []
 
 
-def test_discover_uses_head_requests(monkeypatch):
-    """A GET would pull ~100 MB per probe."""
-    methods: list[str] = []
-
-    def fake(req, timeout=None):
-        methods.append(req.get_method())
-        return FakeResponse(404)
-
-    monkeypatch.setattr(build_dvf.urllib.request, "urlopen", fake)
-    build_dvf.discover_years()
-    assert methods and set(methods) == {"HEAD"}
-
-
-def test_discover_probes_a_bounded_range(monkeypatch):
-    seen = stub_urlopen(monkeypatch, set())
-    build_dvf.discover_years()
-    assert len(seen) == build_dvf.PROBE_BACK_YEARS + 1
+def test_the_archived_tree_is_no_longer_the_source():
+    """files.data.gouv.fr/geo-dvf/latest is frozen at 2025 and due to go."""
+    assert "files.data.gouv.fr/geo-dvf" not in build_dvf.DATASET_API
+    assert not hasattr(build_dvf, "BASE")
 
 
 def test_default_is_auto_discovery():
@@ -166,3 +192,23 @@ def test_the_grid_loads_h3_from_a_shallow_path_like_the_image(monkeypatch):
 
     build_h3._load_h3(object())
     assert loaded == [("h3", True)]
+
+
+def test_a_requested_year_that_is_not_published_is_reported(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(build_dvf, "fetch_published_files", lambda: {2025: f"{API}/full-2025.csv.gz"})
+    monkeypatch.setattr(build_dvf, "_download", lambda *a: pytest.fail("nothing to download"))
+    monkeypatch.setenv("DVF_YEARS", "1999")
+    monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
+    for step in ("H3", "SECTIONS", "POIS"):
+        monkeypatch.setenv(f"DVF_SKIP_{step}", "1")
+    assert build_dvf.main() == 1
+    out = capsys.readouterr().out
+    assert "1999: not published on data.gouv.fr" in out
+    assert "requested but absent: [1999]" in out
+
+
+def test_the_build_aborts_when_the_listing_is_empty(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_dvf, "fetch_published_files", dict)
+    monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
+    assert build_dvf.main() == 1
+    assert not (tmp_path / "dvf.duckdb").exists()

@@ -16,7 +16,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontext
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import brd_secrets
@@ -157,13 +157,33 @@ def system_prompt(agent: Optional[Agent], paid: bool = False) -> str:
     return f"{base}\n\n# Ton rôle : {agent.name}\n\n{agent.instructions}"
 
 
+def window(db: Session, chat: Chat) -> list[ChatMessage]:
+    """The stored messages replayed to the model, oldest first: the last
+    `HISTORY_LIMIT`, widened back to the question that opened the earliest of
+    them. One turn of many tool calls fills the limit by itself; cut there, the
+    window would start on a tool result, and `history` drops everything before
+    the next question: « continue » would then reach a model that has no idea
+    what to continue."""
+    mine = ChatMessage.chat_id == chat.id
+    ids = db.scalars(select(ChatMessage.id).where(mine)
+                     .order_by(ChatMessage.id.desc()).limit(HISTORY_LIMIT)).all()
+    if not ids:
+        return []
+    oldest = min(ids)
+    opened = db.scalar(select(func.max(ChatMessage.id)).where(
+        mine, ChatMessage.role == "user", ChatMessage.id <= oldest))
+    start = oldest if opened is None else opened
+    return list(db.scalars(select(ChatMessage).where(mine, ChatMessage.id >= start)
+                           # equivalent mutant: SQLite (the tests' database) returns rows by
+                           # primary key without ORDER BY; Postgres does not promise it.
+                           .order_by(ChatMessage.id)))
+
+
 def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
             docs: Optional[dict[str, Document]] = None, paid: bool = False,
             remembered: Optional[list[Document]] = None, vision: bool = False) -> list[Message]:
-    rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id)
-                      .order_by(ChatMessage.id.desc()).limit(HISTORY_LIMIT)).all()
+    rows = window(db, chat)
     docs = joined_documents(db, chat) if docs is None else docs
-    rows = list(reversed(rows))
     # A document joined to an earlier message was read then: only its
     # reference is replayed, not its first part again (`attachments.frame`).
     last_user = max((i for i, r in enumerate(rows) if r.role == "user"), default=-1)
