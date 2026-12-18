@@ -134,6 +134,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
+        # equivalent mutant: the default is one month, and × 1 and ÷ 1 are the same
         property_tax = home.rent_monthly * DEFAULTS["property_tax_months"]
     else:
         property_tax = home.property_tax_annual
@@ -166,7 +167,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             down_payment = home.price * borrowing.DOWN_PAYMENT_SHARE
         fin = borrowing.financing(home.price, down_payment, terms)
         payment, loan, source = fin["monthly_payment"], fin["loan_amount"], "computed"
-    interest = _first_year_interest(loan, terms.rate, months) if loan else 0.0
+    interest = _first_year_interest(loan, terms.rate, months)
     loan_insurance = loan * terms.insurance_pct / 100
 
     if regime in ALLOWANCE:
@@ -218,7 +219,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         "tax_regime": regime,
         "defaults_used": used,
     }
-    out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
+    out["assumptions"] = _assumptions(terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(regime, collected, deficit, before_tax, used)
     sign = "positif" if after_tax >= 0 else "négatif"
@@ -232,7 +233,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     return out
 
 
-def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
+def _assumptions(terms: borrowing.LoanTerms, out: dict[str, Any],
                  used: list[str], vacancy: float, unpaid: float, maintenance: float,
                  management: float, regime: str, bracket: int, social: float,
                  notary: float) -> list[str]:

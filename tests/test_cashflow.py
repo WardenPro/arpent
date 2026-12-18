@@ -233,3 +233,91 @@ async def test_mcp_tool_wraps_the_calculation_and_refuses_bad_input():
                 {"down_payment": -1}):
         args = {"price": 180_000, "rent_monthly": 900, **bad}
         assert (await server.rental_cashflow(**args))["error"].startswith("invalid input")
+
+
+def test_every_line_of_a_default_answer_is_worded():
+    out = rental_cashflow(Rental(100_000, 600), Tax(), borrowing.LoanTerms(), None, None)
+    loan = out["loan"]["amount"]
+    assert out["assumptions"] == [
+        "Vacance 1 mois par an et provision d'impayés 3 % des loyers (hypothèse par défaut).",
+        "Taxe foncière 600 € par an (hypothèse par défaut).",
+        "Charges de copropriété non récupérables 0 € par an (hypothèse par défaut).",
+        "Assurance propriétaire non occupant 150 € par an (hypothèse par défaut).",
+        "Entretien 5 % des loyers, gestion 0 % (hypothèse par défaut).",
+        f"Prêt de {borrowing._eur(loan)} sur 25 ans à 3.45 %, frais de notaire 7\u202f500 € "
+        "financés, apport de 10 % du prix (hypothèse par défaut).",
+        "Taux indicatif : à remplacer par celui d'une banque ou d'un courtier.",
+        "Fiscalité : location nue, micro-foncier (abattement 30 %) (hypothèse par défaut), "
+        "tranche 30 % (hypothèse par défaut) + prélèvements sociaux 17.2 %.",
+        "Première année de détention : les intérêts baissent ensuite, l'impôt au réel monte.",
+    ]
+    assert out["warnings"] == [
+        "Effort d'épargne : le loyer ne couvre pas le crédit et les charges.",
+        "Tranche d'imposition non donnée : 30 % retenue, à confirmer.",
+    ]
+    assert out["next"] == (
+        "Ces chiffres sont un calcul, pas un avis : dis ce que tu en penses (le bien vaut-il "
+        "le coup, quoi négocier, quel régime choisir) et quels chiffres réels changeraient le "
+        "plus le résultat.")
+
+
+@pytest.mark.parametrize("left_out,line", [
+    ("vacancy_months", 0), ("unpaid_pct", 0), ("maintenance_pct", 4), ("management_pct", 4)])
+def test_one_default_is_enough_to_tag_its_line(left_out, line):
+    out = run(**{left_out: None})
+    assert out["defaults_used"] == [left_out]
+    assert out["assumptions"][line].endswith(" (hypothèse par défaut).")
+
+
+def test_warnings_are_worded():
+    reel = run(regime="reel", payment=0, property_tax_annual=9000)
+    assert reel["warnings"][0] == (
+        "Résultat fiscal négatif (−1\u202f800 €) : impôt nul, et ce déficit est reportable "
+        "(en location nue, imputable sur le revenu global jusqu'à 10 700 € par an hors "
+        "intérêts) — gain non compté ici.")
+    lmnp = run(regime="lmnp_reel", payment=0)
+    assert lmnp["warnings"] == ["LMNP au réel : depuis 2025, les amortissements déduits sont "
+                                "réintégrés dans la plus-value à la revente."]
+
+
+def test_rounding_of_rate_and_yield():
+    out = run(price=70_000, terms=borrowing.LoanTerms(rate_pct=3.456))
+    assert out["loan"]["rate_pct"] == 3.46
+    assert out["yields"]["gross_pct"] == 10.29
+
+
+def test_a_break_even_is_not_called_negative():
+    def after(payment):
+        return rental_cashflow(Rental(100_000, 600, **BARE),
+                               Tax("micro_foncier", 0, social_pct=0),
+                               borrowing.LoanTerms(rate_pct=3.5), None, payment)
+    assert after(550)["annual"]["cashflow_after_tax"] == 0
+    assert after(550)["summary"].startswith("Cash-flow positif de 0 €")
+    assert after(549.99)["summary"].startswith("Cash-flow positif de 0 €")
+    assert after(550.01)["summary"].startswith("Cash-flow négatif de 0 €")
+
+
+def test_a_price_under_one_euro_is_still_a_price():
+    assert run(price=0.5, payment=0)["yields"]["gross_pct"] > 0
+
+
+@pytest.mark.parametrize("kwargs,message", [
+    ({"price": 0}, "price doit être un montant positif"),
+    ({"property_tax_annual": -1}, "property_tax_annual doit être un montant positif ou nul"),
+    ({"unpaid_pct": 51}, "unpaid_pct entre 0 et 50 %"),
+    ({"vacancy_months": 13}, "vacancy_months entre 0 et 12"),
+    ({"regime": "sci"},
+     "régime inconnu : sci (micro_foncier, reel, lmnp_micro, lmnp_reel)"),
+    ({"bracket": 20}, "tranche d'imposition : 0, 11, 30, 41 ou 45"),
+    ({"payment": -1}, "monthly_payment doit être un montant positif ou nul"),
+])
+def test_refusals_say_why(kwargs, message):
+    with pytest.raises(ValueError) as e:
+        run(**kwargs)
+    assert str(e.value) == message
+
+
+def test_social_levies_refusal_says_why():
+    with pytest.raises(ValueError) as e:
+        Tax(social_pct=31)
+    assert str(e.value) == "prélèvements sociaux entre 0 et 30 %"
