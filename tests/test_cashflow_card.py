@@ -1,0 +1,166 @@
+"""The cash-flow card (`ui_tools.present_cashflow`): the site does the sums, the
+model only passes the figures; one card per answer, a specialist's included."""
+from __future__ import annotations
+
+import json
+
+from arpent.assistant import loop, ui_tools
+from arpent.assistant.providers import Message
+from arpent.assistant.providers.fake import FakeProvider
+from arpent.tools import borrowing, cashflow
+
+F2 = {"label": "F2 rue Danseuse", "listing_id": "a1", "price": 44500, "rent_monthly": 460,
+      "rent_note": "annonce : 460 € CC"}
+F2_BIS = {"label": "F2 Langevin", "price": 44500, "rent_monthly": 440}
+
+
+def exists(ids):
+    assert ids, "the cache is asked about no ad"
+    return {i for i in ids if i in {"a1", "a2"}}
+
+
+def show(args):
+    return ui_tools.handle("present_cashflow", args, exists)
+
+
+def test_the_card_holds_the_calculators_own_figures():
+    text, block = show({"title": "Cash-flow des F2", "rentals": [F2, F2_BIS]})
+    own = cashflow.rental_cashflow(cashflow.Rental(44500, 460), cashflow.Tax(),
+                                   borrowing.LoanTerms())
+    first = block["items"][0]
+    assert block["type"] == "cashflow" and first["monthly"] == own["monthly"]
+    assert first["yields"] == own["yields"] and first["loan"] == own["loan"]
+    assert first["annual"]["cashflow_after_tax"] == own["annual"]["cashflow_after_tax"]
+    assert first["listing_id"] == "a1" and block["items"][1]["listing_id"] is None
+    assert first["rent_note"] == "annonce : 460 € CC" and "summary" not in first
+    assert block["regime"] == cashflow.REGIMES["micro_foncier"]
+    # What both share is said once; the taxe foncière differs, so stays with each.
+    assert any(a.startswith("Vacance 1 mois") for a in block["assumptions"])
+    assert first["assumptions"] == ["Taxe foncière 460 € par an (hypothèse par défaut)."]
+    assert block["warnings"] == ["Tranche d'imposition non donnée : 30 % retenue, à confirmer."]
+    assert first["warnings"] == []
+    assert first["price"] == 44500 and block["subtitle"] == ""
+    assert "ne les répète pas" in text  # written as is, not as \u escapes
+    second = block["items"][1]
+    assert json.loads(text) == {
+        "shown": "Cash-flow des F2",
+        "biens": [{"bien": i["label"], "resume": r["summary"], "rendements": i["yields"],
+                   "alertes": []} for i, r in ((first, own), (second, _own(440)))],
+        "hypotheses": block["assumptions"], "alertes": block["warnings"],
+        "consigne": "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le "
+                    "texte, ton avis, le bien à retenir et les chiffres réels à obtenir."}
+
+
+def _own(rent, **kw):
+    return cashflow.rental_cashflow(cashflow.Rental(44500, rent), cashflow.Tax(),
+                                    borrowing.LoanTerms(**kw))
+
+
+def test_texts_are_cut_to_their_length():
+    _, block = show({"title": "T" * 90, "subtitle": "S" * 130,
+                     "rentals": [{**F2, "label": "L" * 70, "rent_note": "N" * 90}]})
+    assert block["title"] == "T" * 80 and block["subtitle"] == "S" * 120
+    item = block["items"][0]
+    assert item["label"] == "L" * 60 and item["rent_note"] == "N" * 80
+    _, block = show({"title": "T", "rentals": [F2_BIS]})
+    assert block["items"][0]["rent_note"] == ""
+
+
+def test_every_figure_given_for_a_property_is_used():
+    figures = {"co_ownership_annual": 300, "property_tax_annual": 700, "insurance_annual": 90,
+               "management_pct": 7, "maintenance_pct": 2, "vacancy_months": 0.5,
+               "unpaid_pct": 1, "furniture_cost": 3000}
+    _, block = show({"title": "T", "tax_regime": "lmnp_reel",
+                     "rentals": [{**F2_BIS, **figures, "down_payment": 9000}]})
+    own = cashflow.rental_cashflow(cashflow.Rental(44500, 440, **figures),
+                                   cashflow.Tax("lmnp_reel"), borrowing.LoanTerms(), 9000)
+    item = block["items"][0]
+    assert (item["monthly"], item["owner_costs_detail"], item["loan"], item["yields"]) == (
+        own["monthly"], own["annual"]["owner_costs_detail"], own["loan"], own["yields"])
+
+
+def test_the_loan_terms_are_the_persons():
+    _, block = show({"title": "T", "rate_pct": 2.5, "new_build": True, "rentals": [F2_BIS]})
+    assert block["items"][0]["loan"] == _own(440, rate_pct=2.5, new_build=True)["loan"]
+    _, block = show({"title": "T", "new_build": False, "rentals": [F2_BIS]})
+    assert block["items"][0]["loan"] == _own(440)["loan"]
+
+
+def test_the_persons_figures_and_terms_are_used():
+    _, block = show({"title": "T", "tax_regime": "reel", "tax_bracket_pct": 11, "years": 20,
+                     "rate_pct": 3, "rentals": [{**F2_BIS, "monthly_payment": 300,
+                                                 "property_tax_annual": 600}]})
+    item = block["items"][0]
+    assert item["loan"]["monthly_payment"] == 300 and item["loan"]["years"] == 20
+    assert item["owner_costs_detail"]["property_tax"] == 600
+    assert item["tax_regime"] == "reel" and block["warnings"] == []
+
+
+def test_refusals_say_why():
+    needed = {"error": "title et rentals sont obligatoires"}
+    assert show({"rentals": [F2]}) == (json.dumps(needed, ensure_ascii=False), None)
+    assert show({"title": "T", "rentals": {"a": F2}})[1] is None
+    unknown = [{**F2, "listing_id": f"z{n}"} for n in range(6)]
+    text, block = show({"title": "T", "rentals": unknown})
+    assert block is None and json.loads(text)["error"] == (
+        "annonces inconnues : z0, z1, z2, z3, z4 — reprends les id renvoyés par "
+        "search_cache, ou ne passe pas listing_id")
+    text, block = show({"title": "T", "rentals": [{"label": "x", "price": 1000}]})
+    assert block is None and "rent_monthly" in text
+    text, block = show({"title": "T", "tax_bracket_pct": 12, "rentals": [F2]})
+    assert block is None and "chiffres invalides" in text
+    _, block = show({"title": "T", "rentals": [{**F2, "label": ""}, 3]})
+    assert [i["label"] for i in block["items"]] == ["Bien 1"]
+
+
+async def run(script, consult=None):
+    history = [Message("system", loop.system_prompt()), Message("user", "cash-flow ?")]
+    turn = loop.Turn(FakeProvider(script), None, exists, consult=consult)
+    events = [e async for e in loop.run(turn, history)]
+    return events, history
+
+
+async def test_one_cashflow_card_per_answer():
+    card = {"name": "present_cashflow", "arguments": {"title": "Un", "rentals": [F2]}}
+    script = [{"tool_calls": [card]},
+              {"tool_calls": [{**card, "arguments": {"title": "Deux", "rentals": [F2_BIS]}}]},
+              {"text": "Le premier."}]
+    events, history = await run(script)
+    assert [e.data["title"] for e in events if e.type == "ui_block"] == ["Un"]
+    assert [e.data["ok"] for e in events if e.type == "tool_end"] == [True, False]
+    assert history[-2].content == json.dumps({"error": loop.SECOND_CASHFLOW}, ensure_ascii=False)
+
+
+async def test_a_listings_card_leaves_room_for_the_cashflow_card():
+    script = [{"tool_calls": [{"name": "present_listings",
+                               "arguments": {"title": "Annonces", "listing_ids": ["a1"]}}]},
+              {"tool_calls": [{"name": "present_cashflow",
+                               "arguments": {"title": "Cash-flow", "rentals": [F2]}}]},
+              {"text": "Les deux."}]
+    events, _ = await run(script)
+    assert [e.data["title"] for e in events if e.type == "ui_block"] == ["Annonces", "Cash-flow"]
+
+
+async def test_a_specialists_card_is_shown_once_and_not_redone():
+    shown = loop.LoopEvent("ui_block", show({"title": "Spécialiste", "rentals": [F2]})[1])
+
+    listed = loop.LoopEvent("ui_block", {"type": "listings", "title": "Annonces",
+                                         "listing_ids": ["a1"]})
+    usage = loop.LoopEvent("usage", {"input_tokens": 1, "output_tokens": 1})
+
+    async def consult(args):
+        return json.dumps({"answers": []}), [listed, shown, shown, usage]
+
+    spec = loop.ToolSpec("consult_agents", "", {"type": "object"})
+    script = [{"tool_calls": [{"name": "consult_agents", "arguments": {}}]},
+              {"tool_calls": [{"name": "present_cashflow",
+                               "arguments": {"title": "Général", "rentals": [F2]}}]},
+              {"text": "Avis."}]
+    events, _ = await run(script, consult=(spec, consult))
+    assert [e.data["title"] for e in events if e.type == "ui_block"] == ["Annonces", "Spécialiste"]
+    assert [e.type for e in events].count("usage") == 1 + 3  # the specialist's, then 3 calls
+
+
+def test_the_prompts_ask_for_the_card_and_not_a_list():
+    assert "present_cashflow" in loop.system_prompt()
+    assert "cashflow_shown" in loop.system_prompt(delegate=True)

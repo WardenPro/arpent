@@ -88,7 +88,52 @@ PRESENT_CHART = ToolSpec(
     },
 )
 
-UI_TOOLS = [PRESENT_LISTINGS, PRESENT_PRICE_CHART, PRESENT_CHART]
+MAX_RENTALS = 8
+_AMOUNT = {"type": "number", "minimum": 0}
+# The figures of `rental_cashflow` that belong to one property; the tax and the
+# loan terms are the person's, shared by every property of the card.
+RENTAL_FIELDS = ("monthly_payment", "down_payment", "co_ownership_annual",
+                 "property_tax_annual", "insurance_annual", "management_pct",
+                 "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost")
+
+PRESENT_CASHFLOW = ToolSpec(
+    "present_cashflow",
+    "Affiche le cash-flow locatif d'un ou plusieurs biens en une carte comparative "
+    "(cash-flow mensuel avant et après impôt, détail, rendements, hypothèses). Le site "
+    "le calcule lui-même, comme rental_cashflow : passe les mêmes chiffres (prix, loyer "
+    "hors charges, et ceux que la personne a donnés), jamais un chiffre inventé. "
+    "Un seul appel par réponse, avec tous les biens calculés.",
+    {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "maxLength": 80,
+                      "description": "ex. « Cash-flow des deux F2 de Saint-Étienne-du-Rouvray »"},
+            "subtitle": {"type": "string", "maxLength": 120},
+            "rentals": {
+                "type": "array", "minItems": 1, "maxItems": MAX_RENTALS,
+                "items": {"type": "object", "properties": {
+                    "label": {"type": "string", "maxLength": 60,
+                              "description": "ex. « F2 31 m², rue Danseuse »"},
+                    "listing_id": {"type": "string", "description": "id de l'annonce, si c'en est une"},
+                    "price": {"type": "number", "exclusiveMinimum": 0},
+                    "rent_monthly": {"type": "number", "exclusiveMinimum": 0},
+                    "rent_note": {"type": "string", "maxLength": 80,
+                                  "description": "d'où vient le loyer (« annonce : 460 € CC »)"},
+                    **dict.fromkeys(RENTAL_FIELDS, _AMOUNT),
+                }, "required": ["label", "price", "rent_monthly"]},
+            },
+            "tax_regime": {"type": "string",
+                           "enum": ["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]},
+            "tax_bracket_pct": {"type": "integer", "enum": [0, 11, 30, 41, 45]},
+            "years": {"type": "integer", "minimum": 5, "maximum": 30},
+            "rate_pct": {"type": "number", "minimum": 0, "maximum": 15},
+            "new_build": {"type": "boolean"},
+        },
+        "required": ["title", "rentals"],
+    },
+)
+
+UI_TOOLS = [PRESENT_LISTINGS, PRESENT_PRICE_CHART, PRESENT_CHART, PRESENT_CASHFLOW]
 UI_NAMES = frozenset(t.name for t in UI_TOOLS)
 
 # ids → those that exist in the cache (the API passes a real lookup).
@@ -200,6 +245,75 @@ def _number(v: Any) -> Optional[float]:
     return float(v) if v == v and abs(v) < 1e12 else None  # NaN and absurd values out
 
 
+def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optional[dict[str, Any]]]:
+    """The site does the sums (`tools.cashflow`): the card never shows a figure
+    the model computed, and its ads are checked like `present_listings`'."""
+    from ..tools import borrowing, cashflow
+    title = str(args.get("title") or "").strip()[:80]
+    raw = args.get("rentals")
+    rentals = [r for r in raw[:MAX_RENTALS] if isinstance(r, dict)] if isinstance(raw, list) else []
+    if not title or not rentals:
+        return _error("title et rentals sont obligatoires"), None
+    ids = [str(r["listing_id"]) for r in rentals if r.get("listing_id")]
+    known = exists(ids) if ids else set()  # one lookup, none for figures alone
+    missing = [i for i in ids if i not in known]
+    if missing:
+        return _error(f"annonces inconnues : {', '.join(missing[:5])} — reprends les id "
+                      "renvoyés par search_cache, ou ne passe pas listing_id"), None
+    try:
+        tax = cashflow.Tax(args.get("tax_regime"), args.get("tax_bracket_pct"))
+        terms = borrowing.LoanTerms(int(args.get("years") or 25), _number(args.get("rate_pct")),
+                                    new_build=args.get("new_build") is True)
+        items = [_rental(r, n, tax, terms) for n, r in enumerate(rentals, 1)]
+    except (ValueError, TypeError) as e:
+        return _error(f"chiffres invalides : {e}"), None
+    # What every property shares is said once, under the card; the rest per property.
+    common = _shared(items, "assumptions")
+    warnings = _shared(items, "warnings")
+    answer = {"shown": title, "biens": [
+        {"bien": i["label"], "resume": i.pop("summary"), "rendements": i["yields"],
+         "alertes": i["warnings"]} for i in items],
+        "hypotheses": common, "alertes": warnings, "consigne": (
+            "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le texte, "
+            "ton avis, le bien à retenir et les chiffres réels à obtenir.")}
+    block = {"type": "cashflow", "title": title,
+             "subtitle": str(args.get("subtitle") or "")[:120],
+             "regime": cashflow.REGIMES[items[0]["tax_regime"]],
+             "items": items, "assumptions": common, "warnings": warnings}
+    return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
+
+
+def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
+    """The lines every property has, taken out of each: said once, under the card."""
+    common = [a for a in items[0][key] if all(a in i[key] for i in items)]
+    for i in items:
+        i[key] = [a for a in i[key] if a not in common]
+    return common
+
+
+def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
+    from ..tools import cashflow
+    price, rent = _number(r.get("price")), _number(r.get("rent_monthly"))
+    if price is None or rent is None:
+        raise ValueError(f"bien {n} : price et rent_monthly sont obligatoires")
+    given = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
+    loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
+    out = cashflow.rental_cashflow(cashflow.Rental(price, rent, **given), tax, terms,
+                                   loan["down_payment"], loan["monthly_payment"])
+    return {
+        "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
+        "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,
+        "price": round(price), "rent_note": str(r.get("rent_note") or "").strip()[:80],
+        "monthly": out["monthly"],
+        "annual": {k: out["annual"][k] for k in
+                   ("cashflow_before_tax", "cashflow_after_tax", "income_tax")},
+        "owner_costs_detail": out["annual"]["owner_costs_detail"],
+        "loan": out["loan"], "yields": out["yields"], "tax_regime": out["tax_regime"],
+        "summary": out["summary"], "assumptions": out["assumptions"],
+        "warnings": out["warnings"],
+    }
+
+
 def handle(name: str, args: dict[str, Any], exists: Exists,
            history: History = _price_history) -> tuple[str, Optional[dict[str, Any]]]:
     if name == "present_listings":
@@ -208,6 +322,8 @@ def handle(name: str, args: dict[str, Any], exists: Exists,
         return present_price_chart(args, history)
     if name == "present_chart":
         return present_chart(args)
+    if name == "present_cashflow":
+        return present_cashflow(args, exists)
     return _error(f"outil d'interface inconnu : {name}"), None
 
 

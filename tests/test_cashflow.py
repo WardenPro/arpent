@@ -1,6 +1,8 @@
 """rental_cashflow (tools/cashflow.py)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings, strategies as st
 
@@ -79,8 +81,9 @@ def test_given_figures_are_not_called_defaults():
     text = " ".join(run()["assumptions"])
     assert "hypothèse par défaut" not in text and "Taux indicatif" not in text
     assert "Mensualité donnée : 400 €" in text
+    assert re.search(r"soit un prêt d'environ [\d\u202f]+ € à \d,\d\d % sur 25 ans", text)
     assert "location nue, micro-foncier (abattement 30 %), tranche 11 %" in text
-    assert "prélèvements sociaux 17.2 %" in text
+    assert "prélèvements sociaux 17,2 %" in text
 
 
 def test_a_given_payment_gives_back_its_loan():
@@ -244,11 +247,11 @@ def test_every_line_of_a_default_answer_is_worded():
         "Charges de copropriété non récupérables 0 € par an (hypothèse par défaut).",
         "Assurance propriétaire non occupant 150 € par an (hypothèse par défaut).",
         "Entretien 5 % des loyers, gestion 0 % (hypothèse par défaut).",
-        f"Prêt de {borrowing._eur(loan)} sur 25 ans à 3.45 %, frais de notaire 7\u202f500 € "
+        f"Prêt de {borrowing._eur(loan)} sur 25 ans à 3,45 %, frais de notaire 7\u202f500 € "
         "financés, apport de 10 % du prix (hypothèse par défaut).",
         "Taux indicatif : à remplacer par celui d'une banque ou d'un courtier.",
         "Fiscalité : location nue, micro-foncier (abattement 30 %) (hypothèse par défaut), "
-        "tranche 30 % (hypothèse par défaut) + prélèvements sociaux 17.2 %.",
+        "tranche 30 % (hypothèse par défaut) + prélèvements sociaux 17,2 %.",
         "Première année de détention : les intérêts baissent ensuite, l'impôt au réel monte.",
     ]
     assert out["warnings"] == [
@@ -321,3 +324,10 @@ def test_social_levies_refusal_says_why():
     with pytest.raises(ValueError) as e:
         Tax(social_pct=31)
     assert str(e.value) == "prélèvements sociaux entre 0 et 30 %"
+
+
+def test_assumptions_write_french_decimals():
+    home = Rental(150_000, 800, vacancy_months=1.5, unpaid_pct=2.5)
+    text = " ".join(rental_cashflow(home, Tax(), borrowing.LoanTerms(rate_pct=3.2))["assumptions"])
+    assert "Vacance 1,5 mois" in text and "impayés 2,5 %" in text
+    assert "à 3,20 %" in text and "17,2 %" in text

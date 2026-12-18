@@ -131,6 +131,10 @@ class Council:
                     used.append(ev.data["name"])
                 elif ev.type == "ui_block" and ev.data.get("type") == "listings":
                     shown.extend(ev.data["listing_ids"])
+                elif ev.type == "ui_block" and ev.data.get("type") == "cashflow":
+                    # Computed by the site from the specialist's figures: shown as is,
+                    # and the general agent is told so (`loop.SECOND_CASHFLOW`).
+                    events.append(ev)
                 elif ev.type == "done":
                     result = {"ok": True, "answer": mcp_bridge.clip(ev.data["text"],
                                                                     MAX_ANSWER_CHARS)}
@@ -138,6 +142,8 @@ class Council:
                     result = {"ok": False, "answer": f"échec : {ev.data['message']}"}
         if shown:
             result["presented"] = list(dict.fromkeys(shown))
+        if any(ev.type == "ui_block" for ev in events):
+            result["cashflow_shown"] = "carte de cash-flow affichée à l'utilisateur"
         return {**result, "tools": used}, events
 
 
