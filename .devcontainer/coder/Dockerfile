@@ -5,7 +5,7 @@
 # Pinned by digest, moved by Dependabot.
 FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node
 
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ubuntu:24.10@sha256:cdf755952ed117f6126ff4e65810bf93767d4c38f5c7185b50ec1f1078b464cc
 
 # Python (3.12 on 24.04) with venv for .venv, git for the front's contract check, curl
 # for the Coder agent and the demo's health check. Versions not pinned: the
