@@ -131,6 +131,8 @@ export function MapPage() {
     if (text.trim()) void search.run(text.trim())
   }
 
+  // Stryker disable next-line StringLiteral: the look only: CSS folds the legend under an open commune on a narrow panel, which jsdom does not lay out
+  const legendBox = `absolute bottom-8 left-3 z-10 max-w-[calc(100%-4.5rem)] md:left-6 ${commune ? 'hidden @3xl/workspace:block' : ''}`
   return (
     <div className="relative flex h-full min-h-[480px] flex-col gap-3">
       <h1 className="sr-only">Carte</h1>
@@ -180,9 +182,7 @@ export function MapPage() {
           )}
         </p>
       </div>
-      <div
-        className={`absolute bottom-8 left-3 z-10 max-w-[calc(100%-4.5rem)] md:left-6 ${commune ? 'hidden @3xl/workspace:block' : ''}`}
-      >
+      <div className={legendBox}>
         {communes.isError ? (
           <p role="alert" className="rounded-xl border border-line bg-bg/95 p-3 text-sm shadow">
             Données de prix indisponibles.
