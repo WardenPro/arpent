@@ -39,9 +39,9 @@ const withSuffix = (name: string, type: string) =>
  * draw it sends it as it is, and the server says whether it takes it.
  */
 export async function shrinkImage(file: File, name = file.name): Promise<File> {
-  if (typeof createImageBitmap !== 'function') return new File([file], name, { type: file.type })
   let bitmap: ImageBitmap
   try {
+    // Throws too where the browser has no createImageBitmap.
     bitmap = await createImageBitmap(file)
   } catch {
     return new File([file], name, { type: file.type })

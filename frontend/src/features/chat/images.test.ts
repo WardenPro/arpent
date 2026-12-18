@@ -1,6 +1,17 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeDocument } from '../../test/utils'
-import { KEEP_BYTES, MAX_SIDE, pastedName, shrinkImage, toRef, uploadForChat } from './images'
+import {
+  KEEP_BYTES,
+  MAX_SIDE,
+  pastedName,
+  shrinkImage,
+  toRef,
+  uploadForChat,
+  useUploadForChat,
+} from './images'
 
 const png = (size = 10, name = 'image.png', type = 'image/png') =>
   new File([new Uint8Array(size)], name, { type })
@@ -62,10 +73,11 @@ describe('shrinkImage', () => {
 
   it('redraws a large screenshot at MAX_SIDE as a sharp PNG', async () => {
     const { drawImage, asked, close } = drawing(MAX_SIDE * 2, MAX_SIDE)
-    const out = await shrinkImage(png(), 'tableau.webp')
+    const out = await shrinkImage(png(), 'tableau.v2.webp')
+    expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d')
     expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, MAX_SIDE, MAX_SIDE / 2)
     expect(asked).toEqual([['image/png', 0.9]])
-    expect([out.name, out.type, out.size]).toEqual(['tableau.png', 'image/png', 100])
+    expect([out.name, out.type, out.size]).toEqual(['tableau.v2.png', 'image/png', 100])
     expect(close).toHaveBeenCalled()
   })
 
@@ -111,14 +123,14 @@ describe('shrinkImage', () => {
     vi.restoreAllMocks()
     drawing(4000, 3000, [null, null])
     const out = await shrinkImage(png(), 'b.png')
-    expect([out.name, out.size]).toEqual(['b.png', 10])
+    expect([out.name, out.type, out.size]).toEqual(['b.png', 'image/png', 10])
   })
 
   it('sends the file as it is without a 2D context', async () => {
     drawing(4000, 3000)
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     const out = await shrinkImage(png(), 'c.png')
-    expect([out.name, out.size]).toEqual(['c.png', 10])
+    expect([out.name, out.type, out.size]).toEqual(['c.png', 'image/png', 10])
   })
 })
 
@@ -156,5 +168,23 @@ describe('toRef and uploadForChat', () => {
     await uploadForChat(new File(['%PDF'], 'offre.pdf', { type: 'application/pdf' }))
     expect(names[0]).toMatch(/^Image collée \d\dh\d\d\.png$/)
     expect(names[1]).toBe('offre.pdf')
+  })
+})
+
+describe('useUploadForChat', () => {
+  it('has the Documents page list the new file', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify(makeDocument('x')), { status: 201 })),
+      ),
+    )
+    const client = new QueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children)
+    const { result } = renderHook(() => useUploadForChat(), { wrapper })
+    result.current.mutate(new File(['%PDF'], 'a.pdf', { type: 'application/pdf' }))
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['documents'] }))
   })
 })

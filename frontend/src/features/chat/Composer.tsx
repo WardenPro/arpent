@@ -49,7 +49,6 @@ function useDroppedFiles(attached: DocumentRef[], onAttached: (docs: DocumentRef
   const [error, setError] = useState<string | null>(null)
   const take = async (files: File[]) => {
     const wanted = files.filter((f) => isImageFile(f) || f.type === 'application/pdf')
-    if (!wanted.length) return false
     const room = MAX_ATTACHED - attached.length
     setError(room < wanted.length ? `${MAX_ATTACHED} documents au plus par message` : null)
     const joined: DocumentRef[] = []
@@ -63,8 +62,7 @@ function useDroppedFiles(attached: DocumentRef[], onAttached: (docs: DocumentRef
         setError(e instanceof Error ? e.message : String(e))
       }
     }
-    if (joined.length) onAttached([...attached, ...joined])
-    return true
+    onAttached([...attached, ...joined])
   }
   return { take, sending: upload.isPending, error }
 }

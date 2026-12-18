@@ -358,16 +358,30 @@ describe('ChatPage', () => {
 
   it('sends a new PDF from the composer and joins it', async () => {
     const fresh = makeDocument('nouveau')
-    stubApi({
+    const { release, reply } = holdReplies()
+    const spy = stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),
       [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
-      'POST /api/v1/documents': () => ({ status: 201, body: fresh }),
+      'POST /api/v1/documents': reply(fresh),
     })
     page()
     await userEvent.click(await screen.findByRole('button', { name: 'Joindre un document' }))
     expect(await screen.findByText('Aucun autre document lisible.')).toBeInTheDocument()
+    const input = screen.getByLabelText('Choisir un PDF ou une image à joindre')
+    expect(input).toHaveAttribute(
+      'accept',
+      'application/pdf,.pdf,image/png,image/jpeg,image/gif,image/webp',
+    )
+    // A change without a file (the dialog cancelled) sends nothing.
+    fireEvent.change(input, { target: { files: [] } })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(sent(spy)).not.toContain('POST /api/v1/documents')
+    expect(screen.getByRole('button', { name: 'Envoyer un PDF ou une image…' })).toBeEnabled()
     const file = new File(['%PDF-1.4'], 'nouveau.pdf', { type: 'application/pdf' })
-    await userEvent.upload(screen.getByLabelText('Choisir un PDF ou une image à joindre'), file)
+    await userEvent.upload(input, file)
+    expect(await screen.findByRole('button', { name: 'Envoi du fichier…' })).toBeDisabled()
+    release()
     const joined = await screen.findByRole('list', { name: 'Documents joints' })
     expect(within(joined).getByText('nouveau.pdf')).toBeInTheDocument()
   })
@@ -831,7 +845,8 @@ describe('images pasted or dropped in the composer', () => {
     const field = await screen.findByLabelText('Votre message')
     const text = new File(['x'], 'a.txt', { type: 'text/plain' })
     expect(fireEvent.paste(field, { clipboardData: { files: [text] } })).toBe(true)
-    expect(fireEvent.paste(field, { clipboardData: { files: [shot()] } })).toBe(false)
+    // Text and an image copied together: the image joins.
+    expect(fireEvent.paste(field, { clipboardData: { files: [text, shot()] } })).toBe(false)
     await screen.findByRole('list', { name: 'Documents joints' })
     expect(sent(spy).filter((r) => r === 'POST /api/v1/documents')).toHaveLength(1)
   })
@@ -841,18 +856,23 @@ describe('images pasted or dropped in the composer', () => {
     let n = 0
     const spy = composer(() => ({ status: 201, body: n++ ? pdf : IMAGE }))
     const form = (await screen.findByLabelText('Votre message')).closest('form')!
-    fireEvent.dragOver(form, { dataTransfer: { types: ['Files'], files: [] } })
+    expect(form.className).not.toMatch(/ border-accent( |$)/)
+    expect(fireEvent.dragOver(form, { dataTransfer: { types: ['Files'], files: [] } })).toBe(false)
     expect(form.className).toMatch(/ border-accent( |$)/)
     fireEvent.dragLeave(form)
     expect(form.className).not.toMatch(/ border-accent( |$)/)
-    fireEvent.dragOver(form, { dataTransfer: { types: ['text/plain'], files: [] } })
+    expect(fireEvent.dragOver(form, { dataTransfer: { types: ['text/plain'], files: [] } })).toBe(
+      true,
+    )
     expect(form.className).toContain('border-line')
+    fireEvent.dragOver(form, { dataTransfer: { types: ['Files'], files: [] } })
     const files = [
       shot('a.png'),
       new File(['%PDF'], 'offre.pdf', { type: 'application/pdf' }),
       new File(['x'], 'note.txt', { type: 'text/plain' }),
     ]
-    fireEvent.drop(form, { dataTransfer: { types: ['Files'], files } })
+    // Taken by the page: the browser does not open the file instead.
+    expect(fireEvent.drop(form, { dataTransfer: { types: ['Files'], files } })).toBe(false)
     const joined = await screen.findByRole('list', { name: 'Documents joints' })
     await waitFor(() => expect(within(joined).getAllByRole('listitem')).toHaveLength(2))
     expect(within(joined).getByText('offre.pdf')).toBeInTheDocument()
@@ -867,6 +887,16 @@ describe('images pasted or dropped in the composer', () => {
     fireEvent.drop(form, { dataTransfer: { types: ['Files'], files } })
     await new Promise((r) => setTimeout(r, 20))
     expect(sent(spy)).not.toContain('POST /api/v1/documents')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('joins as many as there is room for, without a word', async () => {
+    let n = 0
+    composer(() => ({ status: 201, body: makeDocument(`i${n++}`, { media_type: 'image/png' }) }))
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot(), shot(), shot()] } })
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    await waitFor(() => expect(within(joined).getAllByRole('listitem')).toHaveLength(3))
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
