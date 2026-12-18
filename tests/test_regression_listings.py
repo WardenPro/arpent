@@ -477,7 +477,7 @@ def test_cards_collapse_duplicates_keeping_the_first_position(reg):
 
 
 def test_cards_are_capped(reg):
-    asked = [f"x{i}" for i in range(30)] + ["seaview"]
+    asked = [f"x{i}" for i in range(cache_search.MAX_CARDS)] + ["seaview"]
     assert cache_search.cards(asked) == []      # « seaview » est au-delà du plafond
     assert cache_search.cards([]) == []
 
