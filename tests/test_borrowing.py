@@ -1,6 +1,8 @@
 """borrowing_capacity / rent_capacity (tools/borrowing.py)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings, strategies as st
 
@@ -426,3 +428,16 @@ def test_rent_budget_undoes_rent_capacity(income):
     rent = rent_capacity(Borrower(income))["rent_max"]
     assert rent_budget(rent)["income_required"] <= income
     assert rent_budget(rent + 10)["income_required"] > income
+
+
+@given(rate=st.floats(0.5, 9.9), insurance=st.floats(0.05, 0.95),
+       guarantee=st.floats(0.1, 2.9), new=st.booleans())
+@settings(max_examples=examples(50))
+def test_the_assumptions_write_decimals_the_french_way(rate, insurance, guarantee, new):
+    """« 3,45 % », never « 3.45 % »: the lines are read by a French user."""
+    out = borrowing_capacity(
+        Borrower(3800, income_basis="gross", status="cadre", rental_income_monthly=500),
+        LoanTerms(rate_pct=rate, insurance_pct=insurance, guarantee_pct=guarantee, new_build=new))
+    for line in out["assumptions"]:
+        assert not re.search(r"\d\.\d", line), line
+    assert re.search(r"à \d,\d\d %, assurance \d,\d\d % par an", out["assumptions"][2])
