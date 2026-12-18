@@ -203,7 +203,9 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         if last:
             sent = [*sent, Message("user", OUT_OF_CALLS)]
         reply = Message("assistant")
-        said = ""  # the announcement this reply continues; equivalent mutant: None, only read as a truth value
+        # The announcement this reply continues.
+        # equivalent mutant: None, only ever read as a truth value
+        said = ""
         if announced is not None:
             said, announced = announced.content, None
             reply.content = said + "\n\n"
