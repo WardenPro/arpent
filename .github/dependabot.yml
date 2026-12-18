@@ -21,6 +21,11 @@ updates:
       # major fails npm ci until it supports the new one.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # jsdom 31.3 changed how it stores a Blob's bytes: Vitest 5.1.2 can no
+      # longer read them ("cannot read the bytes of a jsdom Blob"), and every
+      # upload test fails. The next jsdom (or a Vitest with the fix) is tried.
+      - dependency-name: jsdom
+        versions: ["31.3.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
@@ -37,6 +42,12 @@ updates:
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule: { interval: weekly }
+    ignore:
+      # A Postgres major does not start on the previous major's data volume
+      # (pg_upgrade or dump/restore first), and the image's pg_dump (Debian's
+      # client) cannot back up a newer server: a planned migration, not a bump.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   # The devcontainer's bases (same digests as deploy/Dockerfile).
   - package-ecosystem: docker
     directory: /.devcontainer
@@ -48,7 +59,8 @@ updates:
     ignore:
       # Ubuntu and Node follow CI's runner (ubuntu-latest) and setup-node
       # (22), not their own latest major: the workspace reproduces CI.
+      # Minor too: 24.10 is an interim release, not the runner's LTS.
       - dependency-name: ubuntu
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: node
         update-types: ["version-update:semver-major"]
