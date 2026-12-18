@@ -49,7 +49,7 @@ describe('DocumentsPage', () => {
       'POST /api/v1/documents': async (_u, req) => {
         expect(req.headers.get('X-CSRF-Token')).not.toBeNull()
         const form = await req.formData()
-        expect(form.has('file')).toBe(true)
+        expect((form.get('file') as File).name).toBe(calls === 0 ? 'compromis.pdf' : 'image.png')
         // Kept in memory unless the box is unticked.
         expect(form.get('memory')).toBe(calls === 0 ? 'true' : 'false')
         calls += 1
