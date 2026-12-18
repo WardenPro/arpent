@@ -1,7 +1,8 @@
-"""Checking, storing and reading the PDFs people send (THREAT_MODEL T11).
+"""Checking, storing and reading the PDFs and images people send (THREAT_MODEL T11).
 
 - **Type by content, never by name or declared type**: a file is a PDF when
-  it starts with `%PDF-`. Files that are also something else (an HTML page,
+  it starts with `%PDF-`, an image when it starts with the signature of a PNG,
+  JPEG, GIF or WebP (the four the models read). Files that are also something else (an HTML page,
   a ZIP archive glued behind the PDF: « polyglots ») are refused, so a stored
   document can never be served back as a page or an archive.
 - **Stored outside the web root**, one directory per person, under a name
@@ -27,6 +28,14 @@ from typing import Optional
 from .. import paths
 
 MAX_BYTES = 10 * 1024 * 1024
+# What a provider takes in one image: 5 MB (Anthropic), 8000 px a side. The
+# page shrinks a pasted image well below that before sending it.
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_SIDE = 8000
+PDF = "application/pdf"
+# Media type -> the file's suffix on disk.
+SUFFIXES = {PDF: ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+            "image/webp": ".webp"}
 MAX_DOCUMENTS = 100  # per person
 EXTRACT_TIMEOUT_S = 30.0
 _ID = re.compile(r"^[a-f0-9]{32}$")
@@ -56,15 +65,101 @@ class Extracted:
     error: Optional[str] = None
 
 
-def check(data: bytes) -> None:
+def is_image(media_type: str) -> bool:
+    return media_type.startswith("image/")
+
+
+def sniff(data: bytes) -> Optional[str]:
+    """The media type the bytes say, among those the site keeps; None otherwise."""
+    if data.startswith(b"%PDF-"):
+        return PDF
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def check(data: bytes) -> str:
+    """The file's media type, or Rejected with why."""
     if not data:
         raise Rejected("fichier vide")
     if len(data) > MAX_BYTES:
         raise Rejected("fichier trop gros (10 Mo au plus)")
-    if not data.startswith(b"%PDF-"):
-        raise Rejected("ce fichier n'est pas un PDF")
+    kind = sniff(data)
+    if kind is None:
+        raise Rejected("ce fichier n'est ni un PDF ni une image (PNG, JPEG, GIF, WebP)")
     if _HTML.search(data[:4096]) or _ZIP_END in data[-65_557:]:
-        raise Rejected("fichier refusé : il contient autre chose qu'un PDF")
+        what = "un PDF" if kind == PDF else "une image"
+        raise Rejected(f"fichier refusé : il contient autre chose qu'{what}")
+    if kind != PDF:
+        _check_image(data, kind)
+    return kind
+
+
+def _check_image(data: bytes, kind: str) -> None:
+    if len(data) > MAX_IMAGE_BYTES:
+        raise Rejected("image trop lourde (5 Mo au plus)")
+    size = image_size(data, kind)
+    if size is None:
+        raise Rejected("image illisible")
+    if max(size) > MAX_IMAGE_SIDE or min(size) < 1:
+        raise Rejected(f"image trop grande ({MAX_IMAGE_SIDE} pixels de côté au plus)")
+
+
+def image_size(data: bytes, kind: str) -> Optional[tuple[int, int]]:
+    """Width and height read from the image's header, without decoding it;
+    None when the header is not there."""
+    if kind == "image/png":
+        if data[12:16] != b"IHDR" or len(data) < 24:
+            return None
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if kind == "image/gif":
+        if len(data) < 10:
+            return None
+        return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+    if kind == "image/webp":
+        return _webp_size(data)
+    return _jpeg_size(data)
+
+
+def _webp_size(data: bytes) -> Optional[tuple[int, int]]:
+    chunk = data[12:16]
+    if len(data) < (25 if chunk == b"VP8L" else 30):
+        return None
+    if chunk == b"VP8 ":
+        return (int.from_bytes(data[26:28], "little") & 0x3FFF,
+                int.from_bytes(data[28:30], "little") & 0x3FFF)
+    if chunk == b"VP8L":
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8X":
+        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    return None
+
+
+# JPEG start-of-frame markers: they carry the size (not DHT 0xC4, JPG 0xC8, DAC 0xCC).
+_SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+
+
+def _jpeg_size(data: bytes) -> Optional[tuple[int, int]]:
+    i = 2
+    while i + 9 < len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # padding
+            i += 1
+            continue
+        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if marker in _SOF:
+            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+        i += 2 + length
+    return None
 
 
 def sha256(data: bytes) -> str:
@@ -94,15 +189,15 @@ def root() -> Path:
     return Path(os.getenv("ARPENT_DOCUMENTS_DIR") or paths.data_home() / "documents")
 
 
-def path_for(user_id: str, doc_id: str) -> Path:
+def path_for(user_id: str, doc_id: str, media_type: str = PDF) -> Path:
     # Both ids are server-made hex; checked anyway, since they make a path.
     if not (_ID.match(user_id) and _ID.match(doc_id)):
         raise ValueError("identifiant invalide")
-    return root() / user_id / f"{doc_id}.pdf"
+    return root() / user_id / f"{doc_id}{SUFFIXES[media_type]}"
 
 
-def save(user_id: str, doc_id: str, data: bytes) -> None:
-    target = path_for(user_id, doc_id)
+def save(user_id: str, doc_id: str, data: bytes, media_type: str = PDF) -> None:
+    target = path_for(user_id, doc_id, media_type)
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = target.with_suffix(".part")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -112,7 +207,17 @@ def save(user_id: str, doc_id: str, data: bytes) -> None:
 
 
 def remove(user_id: str, doc_id: str) -> None:
-    path_for(user_id, doc_id).unlink(missing_ok=True)
+    """The file, whatever its type."""
+    for media_type in SUFFIXES:
+        path_for(user_id, doc_id, media_type).unlink(missing_ok=True)
+
+
+def load(user_id: str, doc_id: str, media_type: str) -> Optional[bytes]:
+    """The stored bytes, or None when the file is gone."""
+    try:
+        return path_for(user_id, doc_id, media_type).read_bytes()
+    except FileNotFoundError:
+        return None
 
 
 def extract(data: bytes, timeout: float = EXTRACT_TIMEOUT_S) -> Extracted:

@@ -182,6 +182,7 @@ export function makeDocument(id: string, extra: Partial<DocumentOut> = {}): Docu
     truncated: false,
     error: null,
     created_at: 1_700_000_000,
+    media_type: 'application/pdf',
     memory: false,
     category: 'autre',
     note: '',

@@ -1,8 +1,9 @@
-import { FileText, Plus, Upload } from 'lucide-react'
+import { FileText, Image as ImageIcon, Plus, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { DocumentRef } from '../../api/client'
-import { useDocuments, useUploadDocument } from '../../api/documents'
-import { readability } from '../documents/format'
+import { useDocuments } from '../../api/documents'
+import { isImage, readability } from '../documents/format'
+import { IMAGE_TYPES, toRef, useUploadForChat } from './images'
 
 export const MAX_ATTACHED = 3
 
@@ -11,11 +12,11 @@ interface Props {
   onAttach: (doc: DocumentRef) => void
 }
 
-/** The composer's « + »: join one of your documents, or send a new PDF. */
+/** The composer's « + »: join one of your documents, or send a new PDF or image. */
 export function DocumentPicker({ attached, onAttach }: Props) {
   const [open, setOpen] = useState(false)
   const docs = useDocuments({ enabled: open })
-  const upload = useUploadDocument()
+  const upload = useUploadForChat()
   const input = useRef<HTMLInputElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -24,7 +25,7 @@ export function DocumentPicker({ attached, onAttach }: Props) {
     (d) => readability(d).ok && !attached.some((a) => a.id === d.id),
   )
   const pick = (doc: DocumentRef) => {
-    onAttach({ id: doc.id, name: doc.name })
+    onAttach(doc)
     setOpen(false)
   }
   // The menu closes as soon as you press or focus anywhere else (the message
@@ -49,7 +50,7 @@ export function DocumentPicker({ attached, onAttach }: Props) {
     }
   }, [open])
   const send = (file: File | undefined) => {
-    if (file) upload.mutate(file, { onSuccess: (doc) => readability(doc).ok && pick(doc) })
+    if (file) upload.mutate(file, { onSuccess: (doc) => readability(doc).ok && pick(toRef(doc)) })
   }
 
   return (
@@ -70,18 +71,21 @@ export function DocumentPicker({ attached, onAttach }: Props) {
         <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-line bg-panel p-1.5 shadow-lg">
           <p className="px-2 py-1 text-xs font-semibold text-muted">Joindre un document</p>
           <ul aria-label="Vos documents">
-            {choices.map((d) => (
-              <li key={d.id}>
-                <button
-                  type="button"
-                  onClick={() => pick(d)}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-panel-hover"
-                >
-                  <FileText size={14} aria-hidden="true" className="shrink-0 text-muted" />
-                  <span className="truncate">{d.name}</span>
-                </button>
-              </li>
-            ))}
+            {choices.map((d) => {
+              const Icon = isImage(d) ? ImageIcon : FileText
+              return (
+                <li key={d.id}>
+                  <button
+                    type="button"
+                    onClick={() => pick(toRef(d))}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-panel-hover"
+                  >
+                    <Icon size={14} aria-hidden="true" className="shrink-0 text-muted" />
+                    <span className="truncate">{d.name}</span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
           {docs.isSuccess && choices.length === 0 && (
             <p className="px-2 py-1 text-xs text-muted">Aucun autre document lisible.</p>
@@ -93,7 +97,7 @@ export function DocumentPicker({ attached, onAttach }: Props) {
             className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-line px-2 py-1.5 text-left text-sm hover:bg-panel-hover"
           >
             <Upload size={14} aria-hidden="true" className="text-muted" />
-            {upload.isPending ? 'Lecture du PDF…' : 'Envoyer un PDF…'}
+            {upload.isPending ? 'Envoi du fichier…' : 'Envoyer un PDF ou une image…'}
           </button>
           {upload.data && !readability(upload.data).ok && (
             <p role="alert" className="px-2 py-1 text-xs text-accent-fg">
@@ -108,9 +112,9 @@ export function DocumentPicker({ attached, onAttach }: Props) {
           <input
             ref={input}
             type="file"
-            accept="application/pdf,.pdf"
+            accept={['application/pdf', '.pdf', ...IMAGE_TYPES].join(',')}
             hidden
-            aria-label="Choisir un PDF à joindre"
+            aria-label="Choisir un PDF ou une image à joindre"
             onChange={(e) => {
               send(e.target.files?.[0])
               e.target.value = ''

@@ -136,7 +136,7 @@ def test_a_joined_document_reaches_the_model_framed_as_data():
 
     shown = c.get(f"/api/v1/chats/{chat}").json()["messages"][0]
     assert shown["content"] == "Relis ce compromis"  # the page shows what was typed
-    assert shown["documents"] == [{"id": doc["id"], "name": "compromis.pdf"}]
+    assert shown["documents"] == [{"id": doc["id"], "name": "compromis.pdf", "image": False}]
 
 
 def test_a_deleted_document_is_said_gone_on_the_next_turn():

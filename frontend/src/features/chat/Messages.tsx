@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock, UiBlock } from '../../api/chats'
 import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
+import { fileUrl } from '../../api/documents'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { elapsed } from '../../lib/elapsed'
 import { formatFullDate, formatMessageTime } from '../../lib/format'
@@ -126,14 +127,26 @@ function UserBubble({
     <li className="flex max-w-[85%] flex-col items-end gap-1 self-end">
       {documents.length > 0 && (
         <ul aria-label="Documents joints" className="flex flex-wrap justify-end gap-1.5">
-          {documents.map((d) => (
-            <li
-              key={d.id}
-              className="flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-muted"
-            >
-              <FileText size={12} aria-hidden="true" /> {d.name}
-            </li>
-          ))}
+          {documents.map((d) =>
+            d.image ? (
+              <li key={d.id}>
+                <a href={fileUrl(d.id)} title={`Télécharger ${d.name}`}>
+                  <img
+                    src={fileUrl(d.id)}
+                    alt={d.name}
+                    className="max-h-48 max-w-full rounded-lg border border-line object-contain"
+                  />
+                </a>
+              </li>
+            ) : (
+              <li
+                key={d.id}
+                className="flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-muted"
+              >
+                <FileText size={12} aria-hidden="true" /> {d.name}
+              </li>
+            ),
+          )}
         </ul>
       )}
       <p className="rounded-2xl bg-panel-hover px-4 py-2 text-sm whitespace-pre-wrap">{text}</p>

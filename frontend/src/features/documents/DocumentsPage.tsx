@@ -1,4 +1,13 @@
-import { Brain, Download, FileText, MessageSquare, Pencil, Trash2, Upload } from 'lucide-react'
+import {
+  Brain,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  MessageSquare,
+  Pencil,
+  Trash2,
+  Upload,
+} from 'lucide-react'
 import { useRef, useState, type DragEvent } from 'react'
 import { Link } from 'react-router'
 import type { DocumentCategory, DocumentOut } from '../../api/client'
@@ -10,7 +19,7 @@ import {
   useUploadDocument,
 } from '../../api/documents'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
-import { CATEGORIES, formatSize, memorySummary, readability } from './format'
+import { CATEGORIES, formatSize, isImage, memorySummary, readability } from './format'
 
 const DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
 const icon = 'rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg'
@@ -46,9 +55,11 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
   const update = useUpdateDocument()
   const [editing, setEditing] = useState(false)
   const state = readability(doc)
+  const image = isImage(doc)
+  const Icon = image ? ImageIcon : FileText
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <FileText size={18} aria-hidden="true" className="shrink-0 text-muted" />
+      <Icon size={18} aria-hidden="true" className="shrink-0 text-muted" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{doc.name}</p>
         <p className={`text-xs ${state.ok ? 'text-muted' : 'text-accent-fg'}`}>
@@ -65,9 +76,13 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
           type="button"
           role="switch"
           aria-checked={doc.memory}
-          disabled={!state.ok && !doc.memory}
+          disabled={image || (!state.ok && !doc.memory)}
           onClick={() => update.mutate({ id: doc.id, memory: !doc.memory })}
-          title="En mémoire : l’assistant le connaît dans toutes vos conversations"
+          title={
+            image
+              ? 'Une image ne se met pas en mémoire : seuls les PDF y vont'
+              : 'En mémoire : l’assistant le connaît dans toutes vos conversations'
+          }
           className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-panel-hover disabled:opacity-40 aria-checked:text-fg"
         >
           <span

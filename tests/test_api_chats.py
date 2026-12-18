@@ -69,7 +69,8 @@ def test_models_hide_everything_but_labels():
     c = login(app, "a@x.fr")
     body = c.get("/api/v1/assistant/models").json()
     assert body == {"models": [{"id": "local/rapide", "label": "Rapide", "provider": "local",
-                                "tools": True, "default": True, "price_level": 3}],
+                                "tools": True, "vision": False, "default": True,
+                                "price_level": 3}],
                     "council_default": None, "problems": []}
 
 

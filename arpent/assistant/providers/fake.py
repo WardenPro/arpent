@@ -10,6 +10,9 @@ A script may also be `{"default": [...], "roles": {"<agent name>": [...]}}`:
 a call whose system prompt says « # Ton rôle : <agent name> » plays that
 role's own turns. That is how the demo scripts the general agent and the
 specialists it consults in parallel, each on its own counter.
+
+A question that carries images gets, outside the script, a reply that counts
+them: the demo shows that a pasted image reached the model.
 """
 from __future__ import annotations
 
@@ -57,7 +60,10 @@ class FakeProvider:
                      max_tokens: int = 4096) -> AsyncIterator[Event]:
         self.seen.append(list(messages))
         self.offered.append([t.name for t in tools])
-        step = self._step(messages)
+        last = messages[-1] if messages else None
+        seen = len(last.images) if last is not None and last.role == "user" else 0
+        step: dict[str, Any] = ({"text": f"Je vois {seen} image{'s' if seen > 1 else ''} (modèle factice)."}
+                if seen else self._step(messages))
         if "error" in step:
             raise ProviderError(step["error"])
         text = step.get("text", "")

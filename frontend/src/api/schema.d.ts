@@ -520,7 +520,8 @@ export interface paths {
     put?: never
     /**
      * Upload Document
-     * @description Envoie un PDF ; son texte est extrait pour l'assistant, et sa catégorie devinée.
+     * @description Envoie un PDF, dont le texte est extrait pour l'assistant et la catégorie
+     *     devinée, ou une image, que voit un modèle qui lit les images.
      */
     post: operations['upload_document_api_v1_documents_post']
     delete?: never
@@ -563,7 +564,8 @@ export interface paths {
     }
     /**
      * Download Document
-     * @description Le PDF tel qu'envoyé, en téléchargement.
+     * @description Le fichier tel qu'envoyé, en téléchargement ; une image s'affiche aussi
+     *     dans la conversation (`<img>` ne regarde pas `attachment`).
      */
     get: operations['download_document_api_v1_documents__doc_id__file_get']
     put?: never
@@ -1408,7 +1410,7 @@ export interface components {
       /**
        * File
        * Format: binary
-       * @description un PDF, 10 Mo au plus
+       * @description un PDF (10 Mo au plus) ou une image PNG, JPEG, GIF ou WebP (5 Mo au plus)
        */
       file: string
       /**
@@ -1822,6 +1824,11 @@ export interface components {
       /** Id */
       id: string
       /**
+       * Media Type
+       * @default application/pdf
+       */
+      media_type: string
+      /**
        * Memory
        * @default false
        */
@@ -1859,6 +1866,11 @@ export interface components {
     DocumentRef: {
       /** Id */
       id: string
+      /**
+       * Image
+       * @default false
+       */
+      image: boolean
       /** Name */
       name: string
     }
@@ -2336,6 +2348,11 @@ export interface components {
       provider: string
       /** Tools */
       tools: boolean
+      /**
+       * Vision
+       * @default false
+       */
+      vision: boolean
     }
     /**
      * ModelRenameIn
@@ -5464,13 +5481,17 @@ export interface operations {
     }
     requestBody?: never
     responses: {
-      /** @description Le PDF envoyé */
+      /** @description Le fichier envoyé */
       200: {
         headers: {
           [name: string]: unknown
         }
         content: {
           'application/pdf': unknown
+          'image/gif': unknown
+          'image/jpeg': unknown
+          'image/png': unknown
+          'image/webp': unknown
         }
       }
       /** @description Unauthorized */

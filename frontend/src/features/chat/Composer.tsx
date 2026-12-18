@@ -1,9 +1,20 @@
 import { ArrowUp, FileText, Mic, Square, X } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react'
+import { fileUrl } from '../../api/documents'
 import type { DocumentRef, ModelOut } from '../../api/client'
 import { readDraft, writeDraft } from '../../lib/drafts'
 import { listen, speechSupported } from '../../lib/speech'
-import { DocumentPicker } from './DocumentPicker'
+import { readability } from '../documents/format'
+import { DocumentPicker, MAX_ATTACHED } from './DocumentPicker'
+import { isImageFile, toRef, useUploadForChat } from './images'
 import { optionLabel } from './prices'
 
 /** The specialists' model of a conversation whose agent consults them (the general agent). */
@@ -32,6 +43,30 @@ interface Props {
   placeholder?: string
 }
 
+/** Pasted or dropped files: images and PDFs, joined as « + » would. */
+function useDroppedFiles(attached: DocumentRef[], onAttached: (docs: DocumentRef[]) => void) {
+  const upload = useUploadForChat()
+  const [error, setError] = useState<string | null>(null)
+  const take = async (files: File[]) => {
+    const wanted = files.filter((f) => isImageFile(f) || f.type === 'application/pdf')
+    const room = MAX_ATTACHED - attached.length
+    setError(room < wanted.length ? `${MAX_ATTACHED} documents au plus par message` : null)
+    const joined: DocumentRef[] = []
+    for (const file of wanted.slice(0, Math.max(room, 0))) {
+      try {
+        const doc = await upload.mutateAsync(file)
+        const state = readability(doc)
+        if (state.ok) joined.push(toRef(doc))
+        else setError(`${doc.name} : ${state.text}`)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    }
+    onAttached([...attached, ...joined])
+  }
+  return { take, sending: upload.isPending, error }
+}
+
 /** « Répondre à Assistant… » with the model picker (« Rapide ») and the mic. */
 export function Composer(props: Props) {
   const { onSend, busy, models, model, onModel, placeholder, attached, onAttached } = props
@@ -47,6 +82,28 @@ export function Composer(props: Props) {
     setShown(value)
     writeDraft(draftKey, value)
   }
+  const dropped = useDroppedFiles(attached, onAttached)
+  const [dragging, setDragging] = useState(false)
+  // A screenshot pasted from the clipboard joins the message, like « + ».
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files)
+    if (files.some(isImageFile)) {
+      e.preventDefault()
+      void dropped.take(files)
+    }
+  }
+  const onDrop = (e: DragEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setDragging(false)
+    void dropped.take(Array.from(e.dataTransfer.files))
+  }
+  const onDragOver = (e: DragEvent<HTMLFormElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    setDragging(true)
+  }
+  const chosen = models.find((m) => m.id === model)
+  const unseen = attached.some((d) => d.image) && chosen && !chosen.vision ? chosen : null
   const [listening, setListening] = useState(false)
   const stop = useRef<(() => void) | null>(null)
   useEffect(() => () => stop.current?.(), [])
@@ -76,7 +133,12 @@ export function Composer(props: Props) {
   return (
     <form
       onSubmit={submit}
-      className="mosaic-warm rounded-2xl border border-line p-2 focus-within:border-accent md:p-3"
+      onDrop={onDrop}
+      onDragOver={onDragOver}
+      onDragLeave={() => setDragging(false)}
+      className={`mosaic-warm rounded-2xl border p-2 focus-within:border-accent md:p-3 ${
+        dragging ? 'border-accent' : 'border-line'
+      }`}
     >
       {attached.length > 0 && (
         <ul aria-label="Documents joints" className="flex flex-wrap gap-1.5 px-1 pb-1">
@@ -85,7 +147,16 @@ export function Composer(props: Props) {
               key={d.id}
               className="flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs"
             >
-              <FileText size={12} aria-hidden="true" className="text-muted" />
+              {d.image ? (
+                <img
+                  src={fileUrl(d.id)}
+                  alt=""
+                  className="size-8 rounded object-cover"
+                  data-testid="vignette"
+                />
+              ) : (
+                <FileText size={12} aria-hidden="true" className="text-muted" />
+              )}
               <span className="max-w-48 truncate">{d.name}</span>
               <button
                 type="button"
@@ -99,8 +170,25 @@ export function Composer(props: Props) {
           ))}
         </ul>
       )}
+      {dropped.sending && (
+        <p role="status" className="px-2 pb-1 text-xs text-muted">
+          Envoi du fichier…
+        </p>
+      )}
+      {dropped.error && (
+        <p role="alert" className="px-2 pb-1 text-xs text-accent-fg">
+          {dropped.error}
+        </p>
+      )}
+      {unseen && (
+        <p role="note" className="px-2 pb-1 text-xs text-accent-fg">
+          « {unseen.label} » ne lit pas les images : choisissez un modèle qui les lit, ou elle ne
+          lui sera pas transmise.
+        </p>
+      )}
       <textarea
         value={text}
+        onPaste={onPaste}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
         rows={2}

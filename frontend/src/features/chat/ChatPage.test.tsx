@@ -358,16 +358,30 @@ describe('ChatPage', () => {
 
   it('sends a new PDF from the composer and joins it', async () => {
     const fresh = makeDocument('nouveau')
-    stubApi({
+    const { release, reply } = holdReplies()
+    const spy = stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),
       [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
-      'POST /api/v1/documents': () => ({ status: 201, body: fresh }),
+      'POST /api/v1/documents': reply(fresh),
     })
     page()
     await userEvent.click(await screen.findByRole('button', { name: 'Joindre un document' }))
     expect(await screen.findByText('Aucun autre document lisible.')).toBeInTheDocument()
+    const input = screen.getByLabelText('Choisir un PDF ou une image à joindre')
+    expect(input).toHaveAttribute(
+      'accept',
+      'application/pdf,.pdf,image/png,image/jpeg,image/gif,image/webp',
+    )
+    // A change without a file (the dialog cancelled) sends nothing.
+    fireEvent.change(input, { target: { files: [] } })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(sent(spy)).not.toContain('POST /api/v1/documents')
+    expect(screen.getByRole('button', { name: 'Envoyer un PDF ou une image…' })).toBeEnabled()
     const file = new File(['%PDF-1.4'], 'nouveau.pdf', { type: 'application/pdf' })
-    await userEvent.upload(screen.getByLabelText('Choisir un PDF à joindre'), file)
+    await userEvent.upload(input, file)
+    expect(await screen.findByRole('button', { name: 'Envoi du fichier…' })).toBeDisabled()
+    release()
     const joined = await screen.findByRole('list', { name: 'Documents joints' })
     expect(within(joined).getByText('nouveau.pdf')).toBeInTheDocument()
   })
@@ -781,5 +795,193 @@ describe('the specialists’ model of the general agent', () => {
     conversation(GENERAL, { council_model: 'gone/x' })
     page()
     expect(await screen.findByLabelText('Modèle des spécialistes')).toHaveValue('')
+  })
+})
+
+type Upload = NonNullable<Parameters<typeof stubApi>[0]>[string]
+
+describe('images pasted or dropped in the composer', () => {
+  const VISION = {
+    ...MODELS,
+    models: [
+      { ...MODELS.models[0], vision: true },
+      { ...MODELS.models[1], vision: false },
+    ],
+  }
+  const IMAGE = makeDocument('capture', { name: 'Image collée.png', media_type: 'image/png' })
+  const shot = (name = 'image.png') => new File(['png'], name, { type: 'image/png' })
+
+  function composer(
+    upload: Upload = () => ({
+      status: 201,
+      body: IMAGE,
+    }),
+  ) {
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: VISION }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      'POST /api/v1/documents': upload,
+    })
+    page()
+    return spy
+  }
+
+  it('joins a pasted screenshot, shown as a thumbnail', async () => {
+    const spy = composer()
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot()] } })
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    expect(within(joined).getByText('Image collée.png')).toBeInTheDocument()
+    expect(within(joined).getByTestId('vignette')).toHaveAttribute(
+      'src',
+      `/api/v1/documents/${IMAGE.id}/file`,
+    )
+    expect(sent(spy)).toContain('POST /api/v1/documents')
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
+  it('leaves a paste without an image to the field', async () => {
+    const spy = composer()
+    const field = await screen.findByLabelText('Votre message')
+    const text = new File(['x'], 'a.txt', { type: 'text/plain' })
+    expect(fireEvent.paste(field, { clipboardData: { files: [text] } })).toBe(true)
+    // Text and an image copied together: the image joins.
+    expect(fireEvent.paste(field, { clipboardData: { files: [text, shot()] } })).toBe(false)
+    await screen.findByRole('list', { name: 'Documents joints' })
+    expect(sent(spy).filter((r) => r === 'POST /api/v1/documents')).toHaveLength(1)
+  })
+
+  it('joins dropped images and PDFs, and ignores other files', async () => {
+    const pdf = makeDocument('offre')
+    let n = 0
+    const spy = composer(() => ({ status: 201, body: n++ ? pdf : IMAGE }))
+    const form = (await screen.findByLabelText('Votre message')).closest('form')!
+    expect(form.className).not.toMatch(/ border-accent( |$)/)
+    expect(fireEvent.dragOver(form, { dataTransfer: { types: ['Files'], files: [] } })).toBe(false)
+    expect(form.className).toMatch(/ border-accent( |$)/)
+    fireEvent.dragLeave(form)
+    expect(form.className).not.toMatch(/ border-accent( |$)/)
+    expect(fireEvent.dragOver(form, { dataTransfer: { types: ['text/plain'], files: [] } })).toBe(
+      true,
+    )
+    expect(form.className).toContain('border-line')
+    fireEvent.dragOver(form, { dataTransfer: { types: ['Files'], files: [] } })
+    const files = [
+      shot('a.png'),
+      new File(['%PDF'], 'offre.pdf', { type: 'application/pdf' }),
+      new File(['x'], 'note.txt', { type: 'text/plain' }),
+    ]
+    // Taken by the page: the browser does not open the file instead.
+    expect(fireEvent.drop(form, { dataTransfer: { types: ['Files'], files } })).toBe(false)
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    await waitFor(() => expect(within(joined).getAllByRole('listitem')).toHaveLength(2))
+    expect(within(joined).getByText('offre.pdf')).toBeInTheDocument()
+    expect(sent(spy).filter((r) => r === 'POST /api/v1/documents')).toHaveLength(2)
+    expect(form.className).toContain('border-line')
+  })
+
+  it('drops nothing when no file is a PDF or an image', async () => {
+    const spy = composer()
+    const form = (await screen.findByLabelText('Votre message')).closest('form')!
+    const files = [new File(['x'], 'note.txt', { type: 'text/plain' })]
+    fireEvent.drop(form, { dataTransfer: { types: ['Files'], files } })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent(spy)).not.toContain('POST /api/v1/documents')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('joins as many as there is room for, without a word', async () => {
+    let n = 0
+    composer(() => ({ status: 201, body: makeDocument(`i${n++}`, { media_type: 'image/png' }) }))
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot(), shot(), shot()] } })
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    await waitFor(() => expect(within(joined).getAllByRole('listitem')).toHaveLength(3))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('joins three at most, and says so', async () => {
+    let n = 0
+    const spy = composer(() => ({
+      status: 201,
+      body: makeDocument(`img${n++}`, { media_type: 'image/png' }),
+    }))
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot(), shot(), shot(), shot()] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('3 documents au plus par message')
+    const joined = await screen.findByRole('list', { name: 'Documents joints' })
+    await waitFor(() => expect(within(joined).getAllByRole('listitem')).toHaveLength(3))
+    expect(sent(spy).filter((r) => r === 'POST /api/v1/documents')).toHaveLength(3)
+    fireEvent.paste(field, { clipboardData: { files: [shot()] } })
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('3 documents au plus par message'),
+    )
+    expect(sent(spy).filter((r) => r === 'POST /api/v1/documents')).toHaveLength(3)
+  })
+
+  it('says why the server refused the image, or why a PDF cannot be read', async () => {
+    let n = 0
+    composer(() =>
+      n++
+        ? { status: 201, body: makeDocument('scan', { name: 'scan.pdf', chars: 0 }) }
+        : { status: 400, body: { detail: 'image trop grande (8000 pixels de côté au plus)' } },
+    )
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot()] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('image trop grande')
+    fireEvent.paste(field, { clipboardData: { files: [shot()] } })
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('scan.pdf : Aucun'))
+    expect(screen.queryByRole('list', { name: 'Documents joints' })).toBeNull()
+  })
+
+  it('shows that the file is on its way', async () => {
+    const { release, reply } = holdReplies()
+    composer(reply(IMAGE))
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot()] } })
+    expect(await screen.findByText('Envoi du fichier…')).toHaveAttribute('role', 'status')
+    release()
+    await screen.findByRole('list', { name: 'Documents joints' })
+    expect(screen.queryByText('Envoi du fichier…')).toBeNull()
+  })
+
+  it('warns when the chosen model does not read images', async () => {
+    composer()
+    const field = await screen.findByLabelText('Votre message')
+    fireEvent.paste(field, { clipboardData: { files: [shot()] } })
+    await screen.findByRole('list', { name: 'Documents joints' })
+    expect(screen.queryByRole('note')).toBeNull()
+    await userEvent.selectOptions(screen.getByLabelText('Modèle'), 'ant/deep')
+    expect(screen.getByRole('note')).toHaveTextContent('« Approfondi » ne lit pas les images')
+    await userEvent.click(screen.getByRole('button', { name: `Retirer ${IMAGE.name}` }))
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
+  it('shows a sent image in the conversation', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: VISION }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: {
+          chat: CHAT,
+          messages: [
+            {
+              id: 1,
+              role: 'user',
+              content: 'Mes dépenses',
+              documents: [
+                { id: IMAGE.id, name: 'dépenses.png', image: true },
+                { id: 'p'.repeat(32), name: 'offre.pdf', image: false },
+              ],
+              created_at: 1,
+            },
+          ],
+        },
+      }),
+    })
+    page()
+    const img = await screen.findByRole('img', { name: 'dépenses.png' })
+    expect(img).toHaveAttribute('src', `/api/v1/documents/${IMAGE.id}/file`)
+    expect(img.closest('a')).toHaveAttribute('title', 'Télécharger dépenses.png')
+    expect(screen.getByText('offre.pdf')).toBeInTheDocument()
   })
 })

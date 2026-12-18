@@ -7,6 +7,7 @@ const RAPIDE: ModelOut = {
   label: 'Rapide',
   provider: 'local',
   tools: true,
+  vision: false,
   default: true,
   price_level: 1,
 }

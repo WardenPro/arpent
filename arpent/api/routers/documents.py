@@ -1,5 +1,6 @@
 """`/api/v1/documents` — the PDFs a person sends, for the assistant to read (lot 8),
-and keeps « en mémoire » for every conversation (knowledge base, lot 16).
+and keeps « en mémoire » for every conversation (knowledge base, lot 16); and
+the images pasted in a chat, which a model with vision sees (never in memory).
 
 Each person sees only their own (another's id answers 404). The upload is
 checked by content (`documents/store.check`), its text is extracted in a
@@ -37,11 +38,15 @@ _UPLOAD: dict[int | str, dict[str, Any]] = {
 }
 
 
+_NO_IMAGE_MEMORY = "une image ne se met pas en mémoire : seuls les PDF y vont"
+
+
 def out(doc: Document) -> DocumentOut:
     return DocumentOut(id=doc.id, name=doc.name, size=doc.size, pages=doc.pages,
                        chars=len(doc.text), truncated=doc.truncated, error=doc.error,
                        created_at=doc.created_at, memory=doc.memory,
-                       category=cast(DocumentCategory, doc.category), note=doc.note)
+                       category=cast(DocumentCategory, doc.category), note=doc.note,
+                       media_type=doc.media_type)
 
 
 def _own(db: Session, user: User, doc_id: str) -> Document:
@@ -61,32 +66,39 @@ def list_documents(db: DB, user: CurrentUser) -> Any:
 
 @router.post("", response_model=DocumentOut, status_code=201, responses=_UPLOAD)
 async def upload_document(db: DB, user: CurrentUser,
-                          file: Annotated[UploadFile, File(description="un PDF, 10 Mo au plus")],
+                          file: Annotated[UploadFile, File(
+                              description="un PDF (10 Mo au plus) ou une image PNG, JPEG, "
+                                          "GIF ou WebP (5 Mo au plus)")],
                           memory: Annotated[bool, Form(
                               description="le garder en mémoire pour toutes les conversations")
                           ] = False,
                           ) -> Any:
-    """Envoie un PDF ; son texte est extrait pour l'assistant, et sa catégorie devinée."""
+    """Envoie un PDF, dont le texte est extrait pour l'assistant et la catégorie
+    devinée, ou une image, que voit un modèle qui lit les images."""
     data = await file.read(store.MAX_BYTES + 1)
     if len(data) > store.MAX_BYTES:
         raise HTTPException(status_code=413, detail="fichier trop gros (10 Mo au plus)")
     try:
-        store.check(data)
+        kind = store.check(data)
     except store.Rejected as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    if memory and store.is_image(kind):
+        raise HTTPException(status_code=400, detail=_NO_IMAGE_MEMORY)
     count = db.scalar(select(func.count()).select_from(Document)
                       .where(Document.user_id == user.id)) or 0
     if count >= store.MAX_DOCUMENTS:
         raise HTTPException(status_code=400, detail="trop de documents : supprimez-en un d'abord")
-    text = await run_in_threadpool(store.extract, data)
+    image = store.is_image(kind)
+    text = store.Extracted() if image else await run_in_threadpool(store.extract, data)
     name = store.clean_name(file.filename)
     doc = Document(user_id=user.id, name=name, size=len(data),
                    sha256=store.sha256(data), pages=text.pages, text=text.text,
                    truncated=text.truncated, error=text.error, memory=memory,
-                   category=categories.guess(name, text.text))
+                   category="autre" if image else categories.guess(name, text.text),
+                   media_type=kind)
     db.add(doc)
     db.flush()  # the id names the file
-    store.save(user.id, doc.id, data)
+    store.save(user.id, doc.id, data, kind)
     db.commit()
     return out(doc)
 
@@ -101,6 +113,8 @@ def get_document(doc_id: DocId, db: DB, user: CurrentUser) -> Any:
 def update_document(doc_id: DocId, body: DocumentPatch, db: DB, user: CurrentUser) -> Any:
     """Met un document en mémoire (ou l'en retire), change sa catégorie ou sa note."""
     doc = _own(db, user, doc_id)
+    if body.memory and store.is_image(doc.media_type):
+        raise HTTPException(status_code=400, detail=_NO_IMAGE_MEMORY)
     if body.memory is not None:
         doc.memory = body.memory
     if body.category is not None:
@@ -112,15 +126,17 @@ def update_document(doc_id: DocId, body: DocumentPatch, db: DB, user: CurrentUse
 
 
 @router.get("/{doc_id}/file", response_class=FileResponse, responses={
-    **_404, 200: {"content": {"application/pdf": {}}, "description": "Le PDF envoyé"}})
+    **_404, 200: {"content": {t: {} for t in store.SUFFIXES},
+                  "description": "Le fichier envoyé"}})
 def download_document(doc_id: DocId, db: DB, user: CurrentUser) -> FileResponse:
-    """Le PDF tel qu'envoyé, en téléchargement."""
+    """Le fichier tel qu'envoyé, en téléchargement ; une image s'affiche aussi
+    dans la conversation (`<img>` ne regarde pas `attachment`)."""
     doc = _own(db, user, doc_id)
-    path = store.path_for(user.id, doc.id)
+    path = store.path_for(user.id, doc.id, doc.media_type)
     if not path.exists():
         raise HTTPException(status_code=404, detail="fichier introuvable")
     # Never rendered as a page of this origin, whatever the bytes are.
-    return FileResponse(path, media_type="application/pdf", filename=doc.name,
+    return FileResponse(path, media_type=doc.media_type, filename=doc.name,
                         content_disposition_type="attachment",
                         headers={"Content-Security-Policy": "sandbox; default-src 'none'",
                                  "Cache-Control": "private, no-store"})

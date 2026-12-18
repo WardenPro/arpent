@@ -6,7 +6,9 @@
 #
 # type: openai-compatible (any /v1/chat/completions server), openai, anthropic.
 # Models: `label` is what the picker shows; `tools: false` for a model that
-# cannot call tools (it then answers without searching). Prices are in $ per
+# cannot call tools (it then answers without searching); `vision: true` for a
+# model that reads images: an image pasted in a chat is then sent to it (without
+# it, the model only learns its name). Prices are in $ per
 # million tokens; they feed the monthly usage gauge and the admin's cost figures
 # (0, the default, for self-hosted). Copy them from the provider's price page:
 #   cost_in / cost_out               input and output price
@@ -34,14 +36,14 @@ providers:
     baseURL: https://openrouter.ai/api/v1
     apiKey: "{env:OPENROUTER_API_KEY}"
     models:
-      mistralai/mistral-medium-3: {label: Mistral, context: 128000}
+      mistralai/mistral-medium-3: {label: Mistral, context: 128000, vision: true}
 
   anthropic:
     type: anthropic
     apiKey: "{env:ANTHROPIC_API_KEY}"
     models:
       # Prix du 09/12/2026 ; à vérifier sur la page des tarifs avant de s'y fier.
-      claude-sonnet-5-5: {label: Approfondi, context: 200000, cost_in: 2, cost_out: 10,
+      claude-sonnet-5-5: {label: Approfondi, context: 200000, vision: true, cost_in: 2, cost_out: 10,
                           cache_read_in: 0.10}
 
   openai:
