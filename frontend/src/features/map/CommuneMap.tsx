@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Commune, CommunesMap, Department, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { formatPrice } from '../../lib/format'
-import { maplibregl } from '../../lib/maplibre'
+import { maplibregl, startMap } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
 import { blank, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
 import { MapPlaceholder, TILES_PATIENCE_MS } from './MapPlaceholder'
@@ -169,6 +169,7 @@ export default function CommuneMap(props: Props) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   const applied = useRef(base)
   const [ready, setReady] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
   const online = useOnline()
   // Read by the map's own listeners, which are attached once.
   const latest = useRef({ data, selected, onMove, onSelect, onOpen, base })
@@ -179,12 +180,16 @@ export default function CommuneMap(props: Props) {
 
   useEffect(() => {
     if (!container.current) return
-    const map = new maplibregl.Map({
+    const map = startMap({
       container: container.current,
       style: styleFor(latest.current.base),
       bounds: FRANCE,
       attributionControl: { compact: true },
     })
+    if (!map) {
+      setUnavailable(true)
+      return
+    }
     mapRef.current = map
     // Bottom right: the top of the map belongs to the search bar and the toggles.
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
@@ -308,7 +313,7 @@ export default function CommuneMap(props: Props) {
         className="h-full w-full"
       />
       {/* A sibling, not a child: MapLibre owns what is drawn inside the container. */}
-      <MapPlaceholder offline={!online} leaving={ready} />
+      <MapPlaceholder offline={!online} leaving={ready} unavailable={unavailable} />
     </div>
   )
 }

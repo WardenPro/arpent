@@ -39,6 +39,19 @@ describe('MapPlaceholder', () => {
     expect(picture.querySelector('p svg')).toHaveAttribute('aria-hidden', 'true')
   })
 
+  it('says why when MapLibre cannot start, offline or not, without announcing a load', () => {
+    const { container } = render(<MapPlaceholder unavailable offline />)
+    const picture = container.firstElementChild!
+    expect(picture).not.toHaveAttribute('role')
+    expect(picture).not.toHaveAttribute('aria-busy')
+    expect(picture).not.toHaveAttribute('aria-label')
+    expect(picture).toHaveClass('visible', 'opacity-100')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Cette carte demande WebGL2, que ce navigateur n'offre pas.",
+    )
+    expect(screen.queryByText('Carte indisponible hors connexion')).not.toBeInTheDocument()
+  })
+
   it('fades out once the map has drawn, hidden from assistive technology', () => {
     const { container } = render(<MapPlaceholder leaving />)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()

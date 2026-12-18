@@ -19,9 +19,12 @@ const fake = vi.hoisted(() => {
     specs: {} as Record<string, unknown>,
     // What cameraForBounds answers: the view that fits the box asked.
     camera: undefined as { center: [number, number]; zoom: number } | undefined,
+    // A browser without WebGL2: MapLibre's constructor throws.
+    broken: false,
   }
   class Map {
     constructor(opts: { style: unknown }) {
+      if (state.broken) throw new Error('WebGL2 is required to display this map')
       state.calls.push(['new', opts.style])
     }
     addControl() {}
@@ -549,6 +552,26 @@ describe('CommuneMap', () => {
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('says why over the picture of France when MapLibre cannot start', () => {
+    fake.state.broken = true
+    fake.state.calls = []
+    fake.state.markers = []
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      renderMap()
+      expect(called('new')).toEqual([])
+      expect(screen.getByRole('status')).toHaveTextContent(
+        "Cette carte demande WebGL2, que ce navigateur n'offre pas.",
+      )
+      // The picture stays, no longer announcing a load that will never end.
+      expect(document.querySelector('svg[viewBox]')).not.toBeNull()
+      expect(screen.queryByLabelText('Chargement de la carte')).not.toBeInTheDocument()
+      expect(fake.state.markers).toEqual([])
+    } finally {
+      fake.state.broken = false
     }
   })
 

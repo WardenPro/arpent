@@ -50,7 +50,20 @@ describe('NotificationsPage', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(3)
     expect(within(list).getByText(/Baisse de prix · Nancy/)).toBeInTheDocument()
     expect(within(list).getByText('−10 % : 200 000 € → 180 000 €')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Non lues (2)' }))
+    expect(screen.queryByText('Aucune notification pour l’instant.')).not.toBeInTheDocument()
+    const filter = screen.getByRole('group', { name: 'Filtre' })
+    const all = within(filter).getByRole('button', { name: 'Toutes' })
+    const unread = within(filter).getByRole('button', { name: 'Non lues (2)' })
+    expect(within(filter).getAllByRole('button')).toHaveLength(2)
+    expect(all).toHaveAttribute('aria-pressed', 'true')
+    expect(unread).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(unread)
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(all).toHaveAttribute('aria-pressed', 'false')
+    expect(unread).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(all)
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+    await userEvent.click(unread)
     expect(within(list).getAllByRole('listitem')).toHaveLength(2)
 
     await userEvent.click(screen.getByRole('link', { name: 'Annonce 1' }))
@@ -148,11 +161,14 @@ describe('NotificationsPage', () => {
       'GET /api/v1/me/searches': hold.reply([SEARCH]),
     })
     renderPage(<NotificationsPage />)
-    expect(screen.getByRole('status', { name: 'Chargement des notifications…' })).toHaveAttribute(
-      'aria-busy',
-      'true',
-    )
-    expect(screen.getByRole('status', { name: 'Chargement de vos alertes…' })).toBeInTheDocument()
+    const notes = screen.getByRole('status', { name: 'Chargement des notifications…' })
+    expect(notes).toHaveAttribute('aria-busy', 'true')
+    // Three notifications of three lines and an icon, two alerts of a name and three switches.
+    expect(notes.children).toHaveLength(3)
+    expect(notes.querySelectorAll('[aria-hidden]')).toHaveLength(3 * 4)
+    const alerts = screen.getByRole('status', { name: 'Chargement de vos alertes…' })
+    expect(alerts.children).toHaveLength(2)
+    expect(alerts.querySelectorAll('[aria-hidden]')).toHaveLength(2 * 4)
     expect(screen.queryByText('Aucune notification pour l’instant.')).not.toBeInTheDocument()
     expect(screen.queryByText(/Sauvegardez une recherche/)).not.toBeInTheDocument()
 
@@ -166,6 +182,10 @@ describe('NotificationsPage', () => {
     stubApi({ 'GET /api/v1/notifications': () => ({ status: 500, body: {} }) })
     renderPage(<NotificationsPage />)
     expect(await screen.findByRole('alert')).toHaveTextContent('ne se chargent pas')
-    expect(screen.getByRole('link', { name: 'les annonces' })).toHaveAttribute('href', '/annonces')
+    const explorer = screen.getByRole('link', { name: 'les annonces' })
+    expect(explorer).toHaveAttribute('href', '/annonces')
+    expect(explorer.parentElement!.textContent).toBe(
+      'Sauvegardez une recherche depuis les annonces pour être prévenu de ses nouveautés.',
+    )
   })
 })
