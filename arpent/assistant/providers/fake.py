@@ -62,7 +62,7 @@ class FakeProvider:
         self.offered.append([t.name for t in tools])
         last = messages[-1] if messages else None
         seen = len(last.images) if last is not None and last.role == "user" else 0
-        step = ({"text": f"Je vois {seen} image{'s' if seen > 1 else ''} (modèle factice)."}
+        step: dict[str, Any] = ({"text": f"Je vois {seen} image{'s' if seen > 1 else ''} (modèle factice)."}
                 if seen else self._step(messages))
         if "error" in step:
             raise ProviderError(step["error"])
