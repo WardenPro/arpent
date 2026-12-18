@@ -72,7 +72,8 @@
   --series-4: #9887ef;
   --series-5: #e24d8b;
   --map-land: #0c0c0c;
-  --map-water: #1b1b1d;
+  /* The water of DARK_CONTRAST (features/map/basemap.ts), not Dark's own. */
+  --map-water: #1c2a3d;
   --map-border: #3b3b3b;
 }
 
