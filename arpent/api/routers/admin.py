@@ -210,15 +210,16 @@ async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: 
         raise HTTPException(status_code=400, detail="modèle inconnu")
     new = body.name.strip()
     label = body.label.strip() if body.label is not None else None
-    relabel = label is not None and label != helper.config.providers[provider].models[old].label
-    if new == old and not relabel:
+    if label == helper.config.providers[provider].models[old].label:
+        label = None  # unchanged
+    if new == old and label is None:
         return await status(request, admin)
     path = cfg.config_path()
     try:
         text = path.read_text(encoding="utf-8")
         if new != old:
             text = cfg.rename_model(text, provider, old, new)
-        if relabel:
+        if label is not None:
             text = cfg.set_label(text, provider, new, label)
         path.write_text(text, encoding="utf-8")
     except ValueError as e:
@@ -234,7 +235,7 @@ async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: 
         db.execute(update(Chat).where(Chat.council_model == before).values(council_model=after))
         accounts.audit(db, "model_renamed", user_id=admin.id, ip=client_ip(request),
                        before=before, after=after)
-    if relabel:
+    if label is not None:
         accounts.audit(db, "model_relabeled", user_id=admin.id, ip=client_ip(request),
                        model=after, label=label)
     db.commit()
