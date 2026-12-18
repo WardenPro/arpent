@@ -1,12 +1,14 @@
 """Build a DuckDB database of DVF (Demandes Valeurs Foncières) from
-Etalab's official geo-dvf yearly archives.
+Etalab's official geo-dvf yearly files.
 
-Downloads `full.csv.gz` for the requested years and ingests them into
-a single `dvf` table indexed for fast lookups by postal code, INSEE
-code, type_local, and year.
+Lists the yearly `full-<year>.csv.gz` files of the data.gouv.fr dataset
+« Demandes de valeurs foncières géolocalisées », downloads the requested
+years and ingests them into a single `dvf` table indexed for fast lookups by
+postal code, INSEE code, type_local, and year.
 
-Re-running with the same year refreshes that year (Etalab updates the
-current year's file monthly).
+Re-running with the same year refreshes that year: Etalab republishes the
+files twice a year, and the most recent year is first published for its
+first half only (`full-2026-s1.csv.gz`), then replaced by the whole year.
 
 Env vars:
     DVF_YEARS      comma-separated years, or "auto" (default) to ingest
@@ -17,8 +19,9 @@ Env vars:
 """
 from __future__ import annotations
 
-import datetime
+import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -26,32 +29,60 @@ from pathlib import Path
 
 import duckdb
 
-BASE = "https://files.data.gouv.fr/geo-dvf/latest/csv"
+# The dataset's resource list, not a file tree: the former tree
+# (files.data.gouv.fr/geo-dvf/latest/csv/<year>/full.csv.gz) is an archive
+# frozen at the spring 2026 release, which stops at 2025 and is due to be
+# deleted. Each release now lands as a new resource URL, so the URLs are read
+# from the API rather than built.
+DATASET_API = (
+    "https://www.data.gouv.fr/api/1/datasets/"
+    "demandes-de-valeurs-foncieres-geolocalisees/"
+)
+# `full-2025.csv.gz`, `full-2026-s1.csv.gz`, `full-2021-s2.csv.gz`. The
+# single-file export (`dvf.csv.gz`, every year in one) does not match.
+_YEAR_FILE = re.compile(r"/full-(\d{4})(-s[12])?\.csv\.gz$")
 # DVF is a rolling window: Etalab keeps ~5 years online and drops the
 # oldest one each spring. Hardcoding years silently under-builds the DB the
-# moment the window moves, so probe instead — that is how the shipped DB
-# ended up holding a single year.
+# moment the window moves, so list what is published instead — that is how
+# the shipped DB ended up holding a single year.
 DEFAULT_YEARS = "auto"
-PROBE_BACK_YEARS = 8
+
+
+def published_files(resources: list[dict]) -> dict[int, str]:
+    """Year → download URL of its yearly file, from the dataset's resources.
+
+    A whole-year file wins over a half-year one for the same year, should a
+    release carry both.
+    """
+    found: dict[int, tuple[bool, str]] = {}
+    for resource in resources:
+        url = resource.get("url") or ""
+        match = _YEAR_FILE.search(url)
+        if not match:
+            continue
+        year, partial = int(match.group(1)), match.group(2) is not None
+        if year not in found or (found[year][0] and not partial):
+            found[year] = (partial, url)
+    return {year: url for year, (_, url) in sorted(found.items())}
+
+
+def fetch_published_files() -> dict[int, str]:
+    """The yearly files data.gouv.fr publishes today; empty when unreachable."""
+    try:
+        with urllib.request.urlopen(DATASET_API, timeout=30) as r:
+            payload = json.load(r)
+    except Exception as e:
+        print(f"[dvf] data.gouv.fr listing failed: {e}", flush=True)
+        return {}
+    return published_files(payload.get("resources") or [])
 
 
 def discover_years() -> list[int]:
-    """Years currently published upstream, oldest first (HEAD probes)."""
-    current = datetime.date.today().year
-    found: list[int] = []
-    for year in range(current - PROBE_BACK_YEARS, current + 1):
-        req = urllib.request.Request(f"{BASE}/{year}/full.csv.gz", method="HEAD")
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                if r.status == 200:
-                    found.append(year)
-        except Exception:
-            continue
-    return found
+    """Years currently published upstream, oldest first."""
+    return list(fetch_published_files())
 
 
-def _download(year: int, dest: Path) -> bool:
-    url = f"{BASE}/{year}/full.csv.gz"
+def _download(year: int, url: str, dest: Path) -> bool:
     print(f"[dvf] download {url}", flush=True)
     try:
         with urllib.request.urlopen(url, timeout=60) as r:
@@ -148,12 +179,13 @@ def _init_schema(con: duckdb.DuckDBPyConnection) -> None:
 
 def main() -> int:
     raw_years = os.getenv("DVF_YEARS", DEFAULT_YEARS).strip()
+    files = fetch_published_files()
+    if not files:
+        print("[dvf] no year available upstream — aborting", flush=True)
+        return 1
+    print(f"[dvf] published years: {list(files)}", flush=True)
     if raw_years.lower() == "auto":
-        years = discover_years()
-        if not years:
-            print("[dvf] no year available upstream — aborting", flush=True)
-            return 1
-        print(f"[dvf] discovered years: {years}", flush=True)
+        years = list(files)
     else:
         years = [int(y) for y in raw_years.split(",") if y.strip()]
     db_path = Path(os.getenv("DVF_DB_PATH", "/data/dvf.duckdb"))
@@ -172,8 +204,12 @@ def main() -> int:
     total = 0
     for y in years:
         csv_gz = tmpdir / f"dvf-{y}.csv.gz"
-        if not csv_gz.exists() and not _download(y, csv_gz):
-            continue
+        if not csv_gz.exists():
+            if y not in files:
+                print(f"[dvf] {y}: not published on data.gouv.fr, skip", flush=True)
+                continue
+            if not _download(y, files[y], csv_gz):
+                continue
         t0 = time.time()
         n = _ingest(con, y, csv_gz)
         dt = time.time() - t0

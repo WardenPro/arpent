@@ -374,9 +374,14 @@ Ou directement, sans Docker :
 DVF_DB_PATH=~/arpent/.cache/dvf/dvf.duckdb .venv/bin/python docker/dvf/build_dvf.py
 ```
 
-Par défaut (`DVF_YEARS=auto`) le builder sonde data.gouv.fr et ingère **toutes
+Par défaut (`DVF_YEARS=auto`) le builder lit la liste des fichiers du jeu
+data.gouv.fr « Demandes de valeurs foncières géolocalisées » et ingère **toutes
 les années publiées** — DVF est une fenêtre glissante d'environ 5 ans, Etalab
-retire l'année la plus ancienne chaque année. Compter ~3,5M lignes et ~250 Mo
+retire l'année la plus ancienne chaque année. L'année en cours arrive d'abord
+pour son premier semestre (`full-2026-s1.csv.gz`), puis entière à la livraison
+suivante : relancer le build la remplace. L'ancienne arborescence
+`files.data.gouv.fr/geo-dvf/latest/csv/` est une archive arrêtée à 2025 ; le
+builder ne la lit plus. Compter ~3,5M lignes et ~250 Mo
 de base par année (~1,5 Go pour la fenêtre complète), plus ~100 Mo de
 téléchargement temporaire par année.
 
