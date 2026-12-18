@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatDistance, poiLabel } from '../../lib/format'
-import { maplibregl } from '../../lib/maplibre'
+import { maplibregl, startMap } from '../../lib/maplibre'
 import { blank, styleFor } from '../map/basemap'
+import { MapUnavailable } from '../map/MapUnavailable'
 import { pinName, type Near } from './location'
 
 const PIN = 'rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap shadow'
@@ -39,9 +40,10 @@ export default function LocationMap({
 }) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
+  const [unavailable, setUnavailable] = useState(false)
 
   useEffect(() => {
-    const map = new maplibregl.Map({
+    const map = startMap({
       // Set by React before any effect runs.
       container: container.current!,
       // Stryker disable next-line StringLiteral: styleFor answers the plan for anything but 'satellite'
@@ -51,6 +53,10 @@ export default function LocationMap({
       interactive,
       attributionControl: { compact: true },
     })
+    if (!map) {
+      setUnavailable(true)
+      return
+    }
     mapRef.current = map
     if (interactive) map.addControl(new maplibregl.NavigationControl({ showCompass: false }))
     // The style of an unreachable basemap never loads: the pins still draw,
@@ -72,8 +78,9 @@ export default function LocationMap({
   }, [lat, lng, interactive])
 
   useEffect(() => {
-    // The effect above has built it: effects run in order.
-    const map = mapRef.current!
+    // The effect above has built it, effects run in order; unless it could not.
+    const map = mapRef.current
+    if (!map) return
     const box = new maplibregl.LngLatBounds([lng, lat], [lng, lat])
     const markers = places.map((p) => {
       box.extend([p.lng, p.lat])
@@ -89,5 +96,10 @@ export default function LocationMap({
     }
   }, [lat, lng, places, interactive])
 
-  return <div ref={container} className="h-full w-full" />
+  return (
+    <div className="relative h-full w-full">
+      <div ref={container} className="h-full w-full" />
+      {unavailable && <MapUnavailable />}
+    </div>
+  )
 }

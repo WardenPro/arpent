@@ -100,11 +100,13 @@ describe('ChatPage', () => {
         }
       },
     })
-    page()
+    const { container } = page()
     expect(await screen.findByRole('heading', { name: 'Budget Nancy' })).toBeInTheDocument()
     await userEvent.selectOptions(await screen.findByLabelText('Modèle'), 'ant/deep')
     await userEvent.type(screen.getByLabelText('Votre message'), 'Budget ?{Enter}')
     expect(await screen.findByText('182 600 €')).toBeInTheDocument()
+    // A conversation under way no longer wears the empty chat's backdrop.
+    expect(container.querySelector('.empty-chat')).toBeNull()
     expect(screen.getByText('1 appel d’outil')).toBeInTheDocument()
     const card = await screen.findByRole('region', { name: 'Annonces à Nancy' })
     expect(within(card).getByRole('link', { name: 'Voir les 12 annonces' })).toHaveAttribute(
@@ -245,8 +247,14 @@ describe('ChatPage', () => {
         ],
       }),
     })
-    const { location } = renderPage(<ChatPage />, { path: '/chat', route: '/chat/:id?' })
+    const { location, container } = renderPage(<ChatPage />, {
+      path: '/chat',
+      route: '/chat/:id?',
+    })
     expect(await screen.findByText('Que cherchez-vous ?')).toBeInTheDocument()
+    // The empty chat wears the mosaic backdrop (mosaic.css), the conversation does not.
+    const column = container.querySelector('.empty-chat')
+    expect(column).toHaveClass('flex', 'h-full', 'flex-col')
     expect(await screen.findByText('Rapide')).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Votre message'), 'Salut')
     await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))

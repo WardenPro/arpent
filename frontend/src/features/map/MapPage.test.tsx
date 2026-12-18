@@ -83,7 +83,12 @@ describe('MapPage', () => {
     expect(sent(spy)).toContain(
       'GET /api/v1/map/communes?bbox=6.100%2C48.600%2C6.300%2C48.800&kind=for_sale',
     )
+    // On a narrow panel the open commune covers the legend: CSS folds it then.
+    const box = legend.parentElement as HTMLElement
+    expect(box).toHaveClass('absolute', 'bottom-8')
+    expect(box).not.toHaveClass('hidden')
     await userEvent.click(screen.getByRole('button', { name: 'choisir Nancy' }))
+    expect(box).toHaveClass('hidden', '@3xl/workspace:block')
     const panel = screen.getByRole('complementary', { name: 'Commune : Nancy' })
     expect(within(panel).getByRole('link', { name: 'Voir les 12 annonces' })).toHaveAttribute(
       'href',
@@ -91,6 +96,7 @@ describe('MapPage', () => {
     )
     await userEvent.click(within(panel).getByRole('button', { name: 'Fermer' }))
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(box).not.toHaveClass('hidden')
   })
 
   it('switches market and basemap', async () => {

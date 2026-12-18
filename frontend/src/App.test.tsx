@@ -98,6 +98,15 @@ describe('App', () => {
       expect(screen.queryByRole('complementary', { name: MAIN })).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Déplier la barre latérale' })).toBeInTheDocument()
     })
+
+    it('starts folded on any page, not just the home page', async () => {
+      phone()
+      stubApi()
+      renderAt('/documents')
+      expect(await screen.findByRole('heading', { name: 'Documents' })).toBeInTheDocument()
+      expect(screen.queryByRole('complementary', { name: MAIN })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Déplier la barre latérale' })).toBeInTheDocument()
+    })
   })
 
   it('keeps the rail open on a wide screen when one of its links is followed', async () => {

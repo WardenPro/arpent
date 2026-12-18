@@ -95,6 +95,11 @@ describe('Sidebar', () => {
       '/agents',
       '/notifications',
     ])
+    // The current page stands out in the accent colour; the others stay muted.
+    expect(links[0]).toHaveAttribute('aria-current', 'page')
+    expect(links[0]).toHaveClass('bg-accent/10', 'text-accent-fg')
+    expect(links[4]).not.toHaveClass('text-accent-fg')
+    expect(links[4]).toHaveClass('text-muted')
     // Each icon is named, for a screen reader and as a tooltip.
     expect(within(rail).getByRole('link', { name: 'Carte' })).toHaveAttribute('title', 'Carte')
     expect(
