@@ -512,6 +512,13 @@ describe('Explorer — map view', () => {
     expect(within(tools).getByRole('button', { name: '0 zone comparée' })).toBeDisabled()
   })
 
+  it('drops the price legend when the map cannot start: no box will ever load', async () => {
+    await openMap()
+    expect(await screen.findByRole('region', { name: 'Légende des prix' })).toBeInTheDocument()
+    act(() => seen.props!.onUnavailable!())
+    expect(screen.queryByRole('region', { name: 'Légende des prix' })).not.toBeInTheDocument()
+  })
+
   it('draws the legend from the choropleth source: the ramp, its cut points, the zone', async () => {
     await openMap()
     const legend = await screen.findByRole('region', { name: 'Légende des prix' })

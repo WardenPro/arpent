@@ -61,6 +61,8 @@ export interface ResultsMapProps {
   onMapClick?: (click: MapClick) => void
   /** A right click, or a long press on a touch screen, whatever the tool. */
   onMapInspect?: (click: MapClick) => void
+  /** MapLibre could not start (no WebGL2): the page drops what only a map can fill. */
+  onUnavailable?: () => void
   /** Zones being compared (section codes): outlined on the map. */
   compared?: string[]
 }
@@ -346,6 +348,7 @@ export default function ResultsMap(props: ResultsMapProps) {
     })
     if (!map) {
       setUnavailable(true)
+      latest.current.onUnavailable?.()
       return
     }
     mapRef.current = map

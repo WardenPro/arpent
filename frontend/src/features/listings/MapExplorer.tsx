@@ -97,6 +97,8 @@ export function MapExplorer(p: MapExplorerProps) {
   const online = useOnline()
   const kind: MapKind = filters.kind === 'for_rent' ? 'for_rent' : 'for_sale'
   const [bbox, setBbox] = useState<Bbox | null>(null)
+  // No WebGL2: no map, so no box will ever load and the legend has nothing to show.
+  const [noMap, setNoMap] = useState(false)
   const [zoom, setZoom] = useState(0)
   const [base, setBase] = useState<Base>('plan')
   const [layers, setLayers] = useState<Layers>({ prices: true, pins: true, pois: false })
@@ -213,6 +215,7 @@ export function MapExplorer(p: MapExplorerProps) {
             onOpen={onOpen}
             onMapClick={onMapClick}
             onMapInspect={onMapInspect}
+            onUnavailable={() => setNoMap(true)}
             compared={slots?.compared}
           />
         </Suspense>
@@ -390,14 +393,16 @@ export function MapExplorer(p: MapExplorerProps) {
         </div>
 
         <div className="pointer-events-none absolute inset-x-3 bottom-8 z-10 flex flex-col items-start gap-2 max-md:bottom-[5rem] md:flex-row md:items-end md:justify-between">
-          <div className="pointer-events-auto flex max-w-full flex-col gap-1.5">
-            <PriceRamp
-              data={choropleth.data}
-              loading={choropleth.loading}
-              error={choropleth.error}
-            />
-            <PinsNote data={pinData} />
-          </div>
+          {!noMap && (
+            <div className="pointer-events-auto flex max-w-full flex-col gap-1.5">
+              <PriceRamp
+                data={choropleth.data}
+                loading={choropleth.loading}
+                error={choropleth.error}
+              />
+              <PinsNote data={pinData} />
+            </div>
+          )}
           <div
             role="group"
             aria-label="Fond de carte"

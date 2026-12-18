@@ -215,7 +215,9 @@ describe('ResultsMap', () => {
   it('says why over the picture of France when MapLibre cannot start, and pins nothing', () => {
     calls.broken = true
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { rerender } = setup()
+    const onUnavailable = vi.fn()
+    const { rerender } = setup({ onUnavailable })
+    expect(onUnavailable).toHaveBeenCalledOnce()
     // The effects that follow the props find no map, and do nothing.
     rerender({ selected: ['a'], highlighted: 'a', base: 'satellite', tool: 'measure' })
     expect(calls.built).toBe(0)
@@ -224,6 +226,15 @@ describe('ResultsMap', () => {
       screen.getByText("Cette carte demande WebGL2, que ce navigateur n'offre pas."),
     ).toBeInTheDocument()
     expect(screen.queryByLabelText('Chargement de la carte')).not.toBeInTheDocument()
+  })
+
+  it('says why all the same to a page that does not listen for it', () => {
+    calls.broken = true
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    setup()
+    expect(
+      screen.getByText("Cette carte demande WebGL2, que ce navigateur n'offre pas."),
+    ).toBeInTheDocument()
   })
 
   it('pins every ad as a price pill, and groups the ones that overlap in a square', () => {
