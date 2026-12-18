@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { blank } from '../map/basemap'
 import type { Near } from './location'
@@ -13,11 +13,14 @@ const calls = vi.hoisted(() => ({
   setStyle: vi.fn(),
   removed: vi.fn(),
   handlers: {} as Record<string, () => void>,
+  // A browser without WebGL2: MapLibre's constructor throws.
+  broken: false,
 }))
 
 vi.mock('maplibre-gl', () => {
   class Map {
     constructor(opts: Record<string, unknown>) {
+      if (calls.broken) throw new Error('WebGL2 is required to display this map')
       calls.options.push(opts)
     }
     addControl(control: unknown) {
@@ -88,10 +91,24 @@ beforeEach(() => {
   calls.markers = []
   calls.boxes = []
   calls.handlers = {}
+  calls.broken = false
   vi.clearAllMocks()
 })
 
 describe('LocationMap', () => {
+  it('says why in place of the map when MapLibre cannot start, and pins nothing', () => {
+    calls.broken = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    render(<LocationMap lat={43.17} lng={5.6} places={[station]} interactive />)
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Cette carte demande WebGL2, que ce navigateur n'offre pas.",
+    )
+    expect(calls.markers).toEqual([])
+    expect(calls.controls).toEqual([])
+    expect(warn).toHaveBeenCalledWith('MapLibre ne démarre pas :', expect.any(Error))
+    warn.mockRestore()
+  })
+
   it('pins the ad, its station and its school, and frames them together', () => {
     render(<LocationMap lat={43.17} lng={5.6} places={[station, school]} interactive={false} />)
     expect(calls.options).toHaveLength(1)

@@ -1,6 +1,7 @@
 import { WifiOff } from 'lucide-react'
 import { FRANCE } from './basemap'
 import { BORDERS, LAND } from './franceOutline'
+import { MapUnavailable } from './MapUnavailable'
 import { viewBox } from './mercator'
 
 // How long the picture of France waits for the tiles once the style is up.
@@ -11,6 +12,8 @@ type Props = {
   offline?: boolean
   /** The map has drawn underneath: fade out, and stop announcing a load. */
   leaving?: boolean
+  /** MapLibre could not start (no WebGL2): the picture stays, with why. */
+  unavailable?: boolean
 }
 
 /**
@@ -22,11 +25,11 @@ type Props = {
  * first draw (Annonces) lands on its own ads: the picture fades into them.
  * Its land reaches past France, for a screen wider or taller than the box.
  */
-export function MapPlaceholder({ offline = false, leaving = false }: Props) {
-  const loading = !leaving && !offline
+export function MapPlaceholder({ offline = false, leaving = false, unavailable = false }: Props) {
+  const loading = !leaving && !offline && !unavailable
   return (
     <div
-      role={leaving ? undefined : 'status'}
+      role={leaving || unavailable ? undefined : 'status'}
       aria-busy={loading || undefined}
       aria-label={loading ? 'Chargement de la carte' : undefined}
       aria-hidden={leaving || undefined}
@@ -47,13 +50,17 @@ export function MapPlaceholder({ offline = false, leaving = false }: Props) {
           className="fill-none stroke-map-border"
         />
       </svg>
-      {offline && (
-        <div className="absolute inset-0 grid place-items-center p-4">
-          <p className="flex items-center gap-2 rounded-md bg-bg/95 px-3 py-1.5 text-sm text-muted shadow">
-            <WifiOff size={16} aria-hidden="true" />
-            Carte indisponible hors connexion
-          </p>
-        </div>
+      {unavailable ? (
+        <MapUnavailable />
+      ) : (
+        offline && (
+          <div className="absolute inset-0 grid place-items-center p-4">
+            <p className="flex items-center gap-2 rounded-md bg-bg/95 px-3 py-1.5 text-sm text-muted shadow">
+              <WifiOff size={16} aria-hidden="true" />
+              Carte indisponible hors connexion
+            </p>
+          </div>
+        )
       )}
     </div>
   )

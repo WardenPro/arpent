@@ -4,7 +4,7 @@ import type { MapListing, MapPoi } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { MapOfflineNotice } from '../../components/MapOfflineNotice'
 import { formatDistance, formatPrice, pinLabel, poiLabel } from '../../lib/format'
-import { maplibregl } from '../../lib/maplibre'
+import { maplibregl, startMap } from '../../lib/maplibre'
 import { reducedMotion } from '../../lib/screen'
 import { useOnline } from '../../lib/useOnline'
 import { blank, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
@@ -222,6 +222,7 @@ export default function ResultsMap(props: ResultsMapProps) {
   const flown = useRef(false)
   const online = useOnline()
   const [ready, setReady] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
   const [ruler, setRuler] = useState<LngLat[]>([])
   const [rulerTool, setRulerTool] = useState(tool)
   // Leaving the ruler (or coming back to it) starts a new measure.
@@ -335,7 +336,7 @@ export default function ResultsMap(props: ResultsMapProps) {
 
   useEffect(() => {
     if (!container.current) return
-    const map = new maplibregl.Map({
+    const map = startMap({
       container: container.current,
       style: styleFor(latest.current.base),
       bounds: FRANCE,
@@ -343,6 +344,10 @@ export default function ResultsMap(props: ResultsMapProps) {
       locale: LOCALE,
       attributionControl: { compact: true },
     })
+    if (!map) {
+      setUnavailable(true)
+      return
+    }
     mapRef.current = map
     // Top left, as on the mockup: zoom, compass, then « me localiser ».
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left')
@@ -545,7 +550,7 @@ export default function ResultsMap(props: ResultsMapProps) {
         </div>
       )}
       {ready && !online && <MapOfflineNotice className="absolute top-3 left-14 z-10" />}
-      <MapPlaceholder offline={!online} leaving={ready} />
+      <MapPlaceholder offline={!online} leaving={ready} unavailable={unavailable} />
     </div>
   )
 }
