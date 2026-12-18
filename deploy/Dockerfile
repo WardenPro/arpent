@@ -19,7 +19,7 @@ COPY frontend/ ./
 RUN mkdir -p /src/arpent/api && npm run build
 
 # --- The wheel, with the compiled SPA inside.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS wheel
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS wheel
 WORKDIR /src
 COPY pyproject.toml README.md ./
 COPY arpent/ arpent/
@@ -29,7 +29,7 @@ RUN --mount=type=secret,id=ca \
     pip wheel --no-cache-dir --no-deps -w /dist .
 
 # --- Runtime.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 # The map's SQL needs DuckDB's h3 and sqlite extensions; they are fetched at
 # build time so the containers run without outbound access. 0 only for a
 # local build on a network that cannot reach extensions.duckdb.org.
