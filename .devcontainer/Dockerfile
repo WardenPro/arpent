@@ -4,7 +4,7 @@
 # re-pointed under us, a digest cannot.
 FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 # git and ssh for the repository, curl for the Coder agent, libatomic1 and
 # libstdc++6 for the node binary copied below, sudo so that
