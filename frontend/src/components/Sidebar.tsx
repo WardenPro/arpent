@@ -205,7 +205,9 @@ function RailLink({
       end={to === '/' || to === '/chat'}
       aria-label={label}
       title={label}
-      className={({ isActive }) => `${RAIL_ITEM} ${isActive ? 'bg-accent/10 text-accent-fg' : ''}`}
+      className={({ isActive }) =>
+        isActive ? `${RAIL_ITEM} bg-accent/10 text-accent-fg` : RAIL_ITEM
+      }
     >
       <Icon size={18} />
       {dot && (

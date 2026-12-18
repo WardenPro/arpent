@@ -43,6 +43,7 @@ function Card({ title, more, children }: { title: string; more?: ReactNode; chil
 
 // Padded beyond its text, margins giving it back: a finger-sized target, same layout.
 const MORE = '-my-2 py-2 text-xs text-muted hover:text-fg'
+// Stryker disable next-line StringLiteral: layout classes only, the rows' links and names stay the same
 const ROW = 'flex items-center gap-3 rounded-lg px-1 py-3 text-sm hover:bg-panel-hover'
 
 /** Three rows of a card's list while it loads, drawn as the list draws them. */
@@ -165,6 +166,7 @@ function Ask() {
           onClick={() => {
             if (!text.trim())
               setText('Quel est mon budget pour acheter avec un revenu mensuel net de ')
+            // Stryker disable next-line OptionalChaining: the ref is set while its button is on screen
             input.current?.focus()
           }}
         >
