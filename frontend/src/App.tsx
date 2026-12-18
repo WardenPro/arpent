@@ -98,7 +98,9 @@ function Shell({ me }: { me: Me }) {
   const controls = useMemo(() => ({ foldRail: () => setCollapsed(true) }), [])
   return (
     <div className="flex h-full">
-      <Sidebar me={me} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      <div className="sidebar-frame" data-collapsed={collapsed}>
+        <Sidebar me={me} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      </div>
       <main className="@container/workspace min-w-0 flex-1 overflow-y-auto">
         <ShellContext.Provider value={controls}>
           <Routes>

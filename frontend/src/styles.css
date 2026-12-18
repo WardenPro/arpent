@@ -303,3 +303,80 @@ body {
     translate var(--deck-step, 520ms) var(--deck-ease),
     opacity 0.25s;
 }
+
+/* The phone drawer keeps its own fixed positioning and swipe gesture. */
+.sidebar-frame {
+  display: contents;
+}
+
+@media (width >= 48rem) {
+  .sidebar-frame {
+    display: block;
+    flex: none;
+    width: 15rem;
+    overflow: clip;
+  }
+
+  .sidebar-frame[data-collapsed='true'] {
+    width: 76px;
+  }
+
+  .sidebar-frame > aside {
+    height: 100%;
+  }
+}
+
+@keyframes sidebar-enter {
+  from {
+    opacity: 0;
+    transform: translate(-18px, -6px);
+  }
+}
+
+@media (width >= 48rem) and (prefers-reduced-motion: no-preference) {
+  .sidebar-frame {
+    transition: width 340ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+
+  .sidebar-frame[data-collapsed='true'] {
+    transition-duration: 272ms;
+  }
+
+  .sidebar-lists nav > a,
+  .sidebar-lists > section:not(:first-child),
+  .sidebar-lists + div {
+    animation: sidebar-enter 175ms cubic-bezier(0.33, 1, 0.68, 1) backwards;
+    animation-delay: var(--cascade-delay, 0ms);
+  }
+
+  .sidebar-lists nav > a:nth-child(2) {
+    --cascade-delay: 15ms;
+  }
+  .sidebar-lists nav > a:nth-child(3) {
+    --cascade-delay: 30ms;
+  }
+  .sidebar-lists nav > a:nth-child(4) {
+    --cascade-delay: 45ms;
+  }
+  .sidebar-lists nav > a:nth-child(5) {
+    --cascade-delay: 60ms;
+  }
+  .sidebar-lists > section:nth-child(2) {
+    --cascade-delay: 80ms;
+  }
+  .sidebar-lists > section:nth-child(3) {
+    --cascade-delay: 95ms;
+  }
+  .sidebar-lists > section:nth-child(4) {
+    --cascade-delay: 110ms;
+  }
+  .sidebar-lists > section:nth-child(5) {
+    --cascade-delay: 125ms;
+  }
+  .sidebar-lists > section:nth-child(6) {
+    --cascade-delay: 140ms;
+  }
+  .sidebar-lists + div {
+    --cascade-delay: 165ms;
+  }
+}
