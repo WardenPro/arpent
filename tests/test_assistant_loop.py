@@ -7,7 +7,7 @@ import json
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from arpent import server
-from arpent.assistant import loop, mcp_bridge
+from arpent.assistant import loop, mcp_bridge, ui_tools
 from arpent.assistant.mcp_bridge import ToolBox
 from arpent.assistant.providers import Message
 from arpent.assistant.providers.fake import FakeProvider
@@ -59,6 +59,31 @@ async def test_budget_then_listings_card():
     # The model saw the tool result on its second call.
     assert json.loads(fake.seen[1][-1].content)["price_max"] > 0
     assert [m.role for m in history][-5:] == ["assistant", "tool", "assistant", "tool", "assistant"]
+
+
+async def test_one_listings_card_per_answer():
+    card = {"name": "present_listings", "arguments": {"title": "Annonces", "listing_ids": ["a1"]}}
+    script = [
+        {"tool_calls": [card]},
+        {"tool_calls": [{**card, "arguments": {"title": "Scénarios", "listing_ids": ["a2", "a1"]}}]},
+        {"text": "Classées par décote."},
+    ]
+    events, history, _ = await play(script)
+    assert [e.data["title"] for e in events if e.type == "ui_block"] == ["Annonces"]
+    ends = [e.data for e in events if e.type == "tool_end"]
+    assert [e["ok"] for e in ends] == [True, False]
+    assert "une seule par réponse" in json.loads(history[-2].content)["error"]
+    assert events[-1].data["text"] == "Classées par décote."
+
+
+async def test_a_failed_card_does_not_use_up_the_answers_card():
+    script = [
+        {"tool_calls": [{"name": "present_listings", "arguments": {"title": "x", "listing_ids": ["zz"]}}]},
+        {"tool_calls": [{"name": "present_listings", "arguments": {"title": "y", "listing_ids": ["a1"]}}]},
+        {"text": "Voilà."},
+    ]
+    events, _, _ = await play(script)
+    assert [e.data["title"] for e in events if e.type == "ui_block"] == ["y"]
 
 
 async def test_invented_ids_invalid_json_and_no_toolbox():
@@ -199,3 +224,94 @@ async def test_tools_asked_on_the_last_call_are_closed_not_run():
 async def test_one_call_allowed_gets_no_note():
     _, _, fake = await play([{"text": "ok"}], max_calls=1)
     assert fake.seen[0][-1].content != loop.OUT_OF_CALLS
+
+
+ANNOUNCE = ("J'ai maintenant les prix et surfaces des annonces. Je vais calculer un "
+            "cash-flow estimatif pour chacune…")
+
+
+async def test_an_announcement_without_a_tool_call_is_sent_back_once():
+    """A weak model wrote « Je vais calculer… » with no tool call: the turn
+    ended on the promise. It is now told to do it, and does."""
+    script = [{"text": ANNOUNCE},
+              {"text": "Je lance le calcul.", "tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"text": "Cash-flow : -120 €/mois."}]
+    events, history, fake = await play(script)
+    assert fake.turn == 3 and events[-1].type == "done"
+    # The second call saw the announcement and the note, neither stored as such.
+    assert [m.role for m in fake.seen[1][-2:]] == ["assistant", "user"]
+    assert fake.seen[1][-2].content == ANNOUNCE and fake.seen[1][-1].content == loop.ANNOUNCED
+    assert all(m.content != loop.ANNOUNCED for m in history)
+    # One assistant message: the announcement continued by the tool call, as streamed.
+    assert history[-3].content == ANNOUNCE + "\n\nJe lance le calcul."
+    assert history[-3].tool_calls and [m.role for m in history][-3:] == ["assistant", "tool", "assistant"]
+    streamed = "".join(e.data["text"] for e in events if e.type == "token")
+    assert streamed == ANNOUNCE + "\n\nJe lance le calcul." + "Cash-flow : -120 €/mois."
+    assert events[-1].data["text"] == "Cash-flow : -120 €/mois."
+
+
+async def test_a_nudged_final_answer_keeps_both_parts():
+    script = [{"text": ANNOUNCE}, {"text": "Sans outil de calcul ici, je ne peux pas."}]
+    events, history, fake = await play(script)
+    text = ANNOUNCE + "\n\nSans outil de calcul ici, je ne peux pas."
+    assert fake.turn == 2 and events[-1].data["text"] == text
+    assert history[-1].role == "assistant" and history[-1].content == text
+    assert history[-2].role == "user"  # no two assistant messages in a row
+
+
+async def test_the_nudge_is_given_once_per_turn():
+    events, history, fake = await play([{"text": ANNOUNCE}])  # the script repeats
+    assert fake.turn == 2 and events[-1].type == "done"
+    assert sum(m.content == loop.ANNOUNCED for s in fake.seen for m in s) == 1
+    assert history[-1].content == ANNOUNCE + "\n\n" + ANNOUNCE
+
+
+async def test_no_nudge_when_no_call_would_be_left_to_act():
+    # On the last call, or when the next one is the last: the announcement stands.
+    for max_calls, turns in ((1, 1), (2, 1), (3, 2)):
+        script = [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]}] * (turns - 1) + [
+            {"text": ANNOUNCE}]
+        events, _, fake = await play(script, max_calls=max_calls)
+        assert fake.turn == turns and events[-1].data["text"] == ANNOUNCE
+        assert all(m.content != loop.ANNOUNCED for s in fake.seen for m in s)
+
+
+async def test_no_nudge_once_the_tool_budget_is_spent():
+    events, _, fake = await play([{"text": ANNOUNCE}], deadline=loop.time.monotonic() + 1)
+    assert fake.turn == 1 and events[-1].data["text"] == ANNOUNCE
+
+
+async def test_a_provider_failure_after_the_nudge_keeps_the_announcement():
+    events, history, _ = await play([{"text": ANNOUNCE}, {"error": "503"}])
+    assert events[-1].type == "error"
+    assert history[-1].role == "assistant" and history[-1].content == ANNOUNCE
+
+
+def test_what_reads_as_an_announcement():
+    for text in (ANNOUNCE,
+                 "Je vais reprendre les annonces du fil, puis calculer chacune avec le cash-flow locatif…",
+                 "Bien noté.\n\nMaintenant, je lance la recherche à Nancy :",
+                 "**Je vais** vérifier les charges.",
+                 "Laisse-moi regarder les ventes DVF.",
+                 "D’accord, je m’en occupe."):
+        assert loop.announces(text), text
+    for text in ("", "Voici le cash-flow : -120 €/mois.",
+                 "Je vais calculer pour chacune. Résultat : -120 €/mois.",
+                 "Veux-tu que je calcule le cash-flow ?",
+                 "Si tu veux, je vais calculer le cash-flow de chacune.",
+                 "Je vais calculer le cash-flow ? Dis-moi.",
+                 "Je reste disponible pour la suite.",
+                 "Je vais calculer…\n\nRésultat : 5 % brut.",
+                 "Je regarde : voici le dossier."):
+        assert not loop.announces(text), text
+
+
+def test_the_system_prompt_asks_for_every_ad_in_one_card():
+    prompt = loop.system_prompt()
+    assert "Un seul appel par réponse" in prompt
+    assert f"jusqu'à\n  {ui_tools.MAX_IDS})" in prompt
+
+
+def test_the_system_prompt_says_to_act_not_announce():
+    assert "N'annonce pas une action" in loop.system_prompt()
+    assert "N'annonce pas une action" in loop.system_prompt(delegate=True)

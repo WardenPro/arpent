@@ -419,7 +419,8 @@ def price_levels(listing_id: str) -> list[dict]:
     )
 
 
-MAX_CARDS = 20
+# As many as the assistant may show in one deck (`ui_tools.MAX_IDS` is this).
+MAX_CARDS = 50
 
 
 def cards(ids: list[str]) -> list[dict]:

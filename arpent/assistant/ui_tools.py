@@ -17,9 +17,12 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional
 
+from ..tools.cache_search import MAX_CARDS
 from .providers.base import ToolSpec
 
-MAX_IDS = 20
+# The deck scrolls through any number; past this the answer is a search, not a pick.
+# The page loads the cards in one request, so the API's own cap is this one.
+MAX_IDS = MAX_CARDS
 MAX_POINTS = 40
 MAX_SERIES = 5
 
