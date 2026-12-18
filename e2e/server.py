@@ -162,6 +162,8 @@ def _assistant(workdir: Path) -> object:
         "roles": {"L'Agent général": GENERAL_SCRIPT, "L'Analyste de zone": ZONE_SCRIPT,
                   **SPECIALIST_SCRIPTS}}))
     os.environ["ARPENT_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
+    # As in production: the admin page renames a model in this very file.
+    os.environ["ARPENT_PROVIDERS"] = str(workdir / "providers.yaml")
 
     @asynccontextmanager
     async def memory_tools(policy):  # type: ignore[no-untyped-def]

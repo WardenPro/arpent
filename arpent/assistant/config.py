@@ -25,6 +25,7 @@ whole assistant down. The browser only ever sees `public_models()`.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -203,3 +204,38 @@ def _first_line(e: Exception) -> str:
         return f"{where} : {err['msg']}"[:300]
     text = str(e).strip()
     return text.splitlines()[0][:300] if text else type(e).__name__
+
+
+MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$")
+
+
+def _child(node: Any, key: str) -> tuple[Any, Any]:
+    """The key and value nodes of `key` in a composed YAML mapping, or Nones."""
+    for k, v in node.value if isinstance(node, yaml.MappingNode) else ():
+        if k.value == key:
+            return k, v
+    return None, None
+
+
+def rename_model(text: str, provider: str, old: str, new: str) -> str:
+    """`text` with model `old` of `provider` renamed `new`, its settings kept.
+
+    Only that model's key changes, plus `default_model` and `council_model` when
+    they name it: the parser says where each one stands, so the file keeps its
+    comments and its layout. ValueError says why it cannot be done."""
+    if not MODEL_NAME.match(new):
+        raise ValueError("nom de modèle invalide")
+    root = yaml.compose(text)
+    models = _child(_child(_child(root, "providers")[1], provider)[1], "models")[1]
+    key = _child(models, old)[0]
+    if key is None:
+        raise ValueError("modèle introuvable dans le fichier")
+    if any(k.value == new for k, _ in models.value):
+        raise ValueError(f"{provider}/{new} existe déjà")
+    edits = [(key, new)] + [
+        (ref, f"{provider}/{new}") for name in ("default_model", "council_model")
+        if (ref := _child(root, name)[1]) is not None and ref.value == f"{provider}/{old}"]
+    # From the end, so the positions of the edits still to make stay right.
+    for node, value in sorted(edits, key=lambda e: -e[0].start_mark.index):
+        text = text[:node.start_mark.index] + json.dumps(value) + text[node.end_mark.index:]
+    return text

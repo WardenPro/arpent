@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { useServiceStatus, useTestProvider } from '../../api/admin'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRenameModel, useServiceStatus, useTestProvider } from '../../api/admin'
 import type { ServiceStatus } from '../../api/client'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
@@ -47,10 +47,77 @@ function State({ ok, children }: { ok: boolean; children: ReactNode }) {
   )
 }
 
-/** « Tester » sends one tiny real request to that model; the result shows inline. */
+/** « Tester » sends one tiny real request to that model; the result shows inline.
+ *  « Changer » gives the model its provider's new name (a free variant withdrawn,
+ *  a newer version): same settings, and the new model is tested right away. */
 function ModelTest({ model }: { model: string }) {
   const test = useTestProvider()
+  const rename = useRenameModel()
+  const [editing, setEditing] = useState(false)
+  const provider = model.slice(0, model.indexOf('/') + 1)
+  const [name, setName] = useState(model.slice(provider.length))
   const result = test.data
+
+  function save(e: FormEvent) {
+    // Stryker disable next-line CallExpression: jsdom does not navigate on a submit; a browser would reload the page
+    e.preventDefault()
+    const next = name.trim()
+    rename.mutate(
+      { model, name: next },
+      {
+        onSuccess: () => {
+          setEditing(false)
+          test.mutate(provider + next)
+        },
+      },
+    )
+  }
+
+  if (editing) {
+    return (
+      <li>
+        <form onSubmit={save} className="flex flex-wrap items-center gap-2 text-sm">
+          <label htmlFor={`model-${model}`} className="sr-only">
+            Nouveau nom du modèle
+          </label>
+          <code className="text-xs">{provider}</code>
+          <input
+            id={`model-${model}`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            maxLength={100}
+            autoFocus
+            className="min-w-48 flex-1 rounded-md border border-line bg-transparent px-2 py-1 font-mono text-xs"
+          />
+          <button
+            type="submit"
+            disabled={rename.isPending || !name.trim()}
+            className="rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover disabled:opacity-50"
+          >
+            {rename.isPending ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(false)
+              setName(model.slice(provider.length))
+              rename.reset()
+            }}
+            className="rounded-md px-2 py-1.5 text-xs text-muted hover:bg-panel-hover"
+          >
+            Annuler
+          </button>
+          {rename.isError && (
+            <span role="alert" className="w-full text-accent-fg">
+              {rename.error.message}
+            </span>
+          )}
+        </form>
+      </li>
+    )
+  }
+
   return (
     <li className="flex flex-wrap items-center gap-2 text-sm">
       <code className="text-xs">{model}</code>
@@ -61,6 +128,17 @@ function ModelTest({ model }: { model: string }) {
         className="rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover disabled:opacity-50"
       >
         {test.isPending ? 'Test…' : 'Tester la connexion'}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          test.reset()
+          setEditing(true)
+        }}
+        aria-label={`Changer le modèle ${model}`}
+        className="rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover"
+      >
+        Changer
       </button>
       {result && (
         <span role="status" className={result.ok ? 'text-success-fg' : 'text-accent-fg'}>
@@ -79,7 +157,11 @@ function Providers({ status }: { status: ServiceStatus }) {
         <p className="mt-1 text-sm">Aucun fournisseur configuré.</p>
       )}
       <ul className="mt-2 space-y-1">
-        {status.providers.flatMap((p) => p.models.map((m) => <ModelTest key={m} model={m} />))}
+        {status.providers.flatMap((p) =>
+          // Keyed by place, not name: a renamed model keeps its row and its test.
+          // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
+          p.models.map((m, i) => <ModelTest key={`${p.name}#${i}`} model={m} />),
+        )}
       </ul>
       {status.problems.length > 0 && (
         <ul aria-label="Problèmes de configuration" className="mt-2 space-y-1">

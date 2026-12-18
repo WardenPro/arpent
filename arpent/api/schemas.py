@@ -841,6 +841,14 @@ class ProviderTestIn(BaseModel):
     model: str = Field(min_length=1, max_length=200)
 
 
+class ModelRenameIn(BaseModel):
+    """A configured model given another name at its provider (`openrouter/x:free`
+    → `x`): the same settings, prices and label, under the provider's new slug."""
+
+    model: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=100)
+
+
 class ProviderTestOut(BaseModel):
     ok: bool
     duration_ms: int

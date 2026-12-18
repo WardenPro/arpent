@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from arpent.appdb import db, quota
-from arpent.appdb.models import AuditLog, Document, Usage, User, UserSession, now
+from arpent.appdb.models import AuditLog, Chat, Document, Usage, User, UserSession, now
+from arpent.assistant import config
 from arpent.documents import store
 
 from .pdfs import make_pdf
@@ -171,6 +172,56 @@ def test_testing_a_provider(script, ok):
         assert s.scalars(select(Usage)).all() == []  # a test costs nobody's month
 
 
+def test_renaming_a_model_rewrites_the_file_and_moves_its_conversations(tmp_path, monkeypatch):
+    path = tmp_path / "providers.yaml"
+    path.write_text("providers:\n  local:\n    type: fake\n    models:\n"
+                    "      rapide:free: {label: Rapide}  # gratuit\n"
+                    "default_model: local/rapide:free\n", encoding="utf-8")
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(path))
+    app, _ = app_with([{"text": "OK"}])
+    app.state.assistant.config = config.load(path)
+    admin = login(app, "boss@x.fr", admin=True)
+    boss = _user("boss@x.fr")
+    with db.session() as s:
+        s.add_all([Chat(user_id=boss.id, model="local/rapide:free", council_model="local/rapide:free"),
+                   Chat(user_id=boss.id, model="local/autre")])
+        s.commit()
+
+    r = admin.put("/api/v1/admin/providers/model", json={"model": "local/rapide:free", "name": " rapide "})
+    assert r.status_code == 200
+    assert r.json()["providers"][0]["models"] == ["local/rapide"]
+    assert r.json()["default_model"] == "local/rapide"
+    assert '      "rapide": {label: Rapide}  # gratuit\n' in path.read_text(encoding="utf-8")
+    assert app.state.assistant.config.model_ids() == ["local/rapide"]
+    with db.session() as s:
+        assert sorted((c.model, c.council_model) for c in s.scalars(select(Chat))) == [
+            ("local/autre", None), ("local/rapide", "local/rapide")]
+        assert s.scalar(select(AuditLog).where(AuditLog.action == "model_renamed")) is not None
+
+    same = admin.put("/api/v1/admin/providers/model", json={"model": "local/rapide", "name": "rapide"})
+    assert same.status_code == 200
+    for body, why in [({"model": "local/nope", "name": "x"}, "modèle inconnu"),
+                      ({"model": "nope/rapide", "name": "x"}, "modèle inconnu"),
+                      ({"model": "local/rapide", "name": "a b"}, "invalide")]:
+        r = admin.put("/api/v1/admin/providers/model", json=body)
+        assert r.status_code == 400 and why in r.json()["detail"], body
+
+
+def test_a_read_only_providers_file_is_said(tmp_path, monkeypatch):
+    path = tmp_path / "providers.yaml"
+    path.write_text("providers:\n  local:\n    type: fake\n    models:\n      rapide: {}\n",
+                    encoding="utf-8")
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(path))
+    app, _ = app_with([])
+    admin = login(app, "boss@x.fr", admin=True)
+    monkeypatch.setattr(type(path), "write_text", lambda *a, **k: (_ for _ in ()).throw(
+        PermissionError("read-only")))
+    r = admin.put("/api/v1/admin/providers/model", json={"model": "local/rapide", "name": "x"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "providers.yaml n'a pas pu être réécrit (PermissionError)"
+    assert app.state.assistant.config.model_ids() == ["local/rapide"]
+
+
 def test_every_admin_route_refuses_members():
     app, _ = app_with([])
     c = login(app, "a@x.fr")
@@ -180,6 +231,7 @@ def test_every_admin_route_refuses_members():
         ("patch", f"/api/v1/admin/users/{some}", {}), ("delete", f"/api/v1/admin/users/{some}", None),
         ("get", "/api/v1/admin/status", None),
         ("post", "/api/v1/admin/providers/test", {"model": "local/rapide"}),
+        ("put", "/api/v1/admin/providers/model", {"model": "local/rapide", "name": "x"}),
     ]:
         kwargs = {"json": body} if body is not None else {}
         assert getattr(c, method)(path, **kwargs).status_code == 403, path

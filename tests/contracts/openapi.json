@@ -3312,6 +3312,29 @@
         "title": "ModelOut",
         "type": "object"
       },
+      "ModelRenameIn": {
+        "description": "A configured model given another name at its provider (`openrouter/x:free`\n→ `x`): the same settings, prices and label, under the provider's new slug.",
+        "properties": {
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "name"
+        ],
+        "title": "ModelRenameIn",
+        "type": "object"
+      },
       "ModelsOut": {
         "properties": {
           "council_default": {
@@ -6466,6 +6489,78 @@
           }
         },
         "summary": "Revoke Invite",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/providers/model": {
+      "put": {
+        "description": "Give a configured model its provider's new slug, e.g. when a free variant\nis withdrawn. `providers.yaml` is rewritten on that one line (and the default\nor specialists' model if they named it), then read again; the conversations,\nagents, runs and schedules that used the old name move to the new one.",
+        "operationId": "rename_model_api_v1_admin_providers_model_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelRenameIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Model",
         "tags": [
           "admin"
         ]

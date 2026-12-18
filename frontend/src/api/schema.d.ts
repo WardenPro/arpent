@@ -77,6 +77,29 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/admin/providers/model': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /**
+     * Rename Model
+     * @description Give a configured model its provider's new slug, e.g. when a free variant
+     *     is withdrawn. `providers.yaml` is rewritten on that one line (and the default
+     *     or specialists' model if they named it), then read again; the conversations,
+     *     agents, runs and schedules that used the old name move to the new one.
+     */
+    put: operations['rename_model_api_v1_admin_providers_model_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/admin/providers/test': {
     parameters: {
       query?: never
@@ -2314,6 +2337,17 @@ export interface components {
       /** Tools */
       tools: boolean
     }
+    /**
+     * ModelRenameIn
+     * @description A configured model given another name at its provider (`openrouter/x:free`
+     *     → `x`): the same settings, prices and label, under the provider's new slug.
+     */
+    ModelRenameIn: {
+      /** Model */
+      model: string
+      /** Name */
+      name: string
+    }
     /** ModelsOut */
     ModelsOut: {
       /** Council Default */
@@ -3623,6 +3657,66 @@ export interface operations {
       }
       /** @description Not Found */
       404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  rename_model_api_v1_admin_providers_model_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ModelRenameIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ServiceStatus']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown
         }

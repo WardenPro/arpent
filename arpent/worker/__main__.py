@@ -42,7 +42,7 @@ from pathlib import Path
 
 from .. import backup, liveness, logs
 from ..appdb import db as appdb
-from ..assistant import runs, schedules, service
+from ..assistant import config as cfg, runs, schedules, service
 from . import alerts, favorites, mail, push, watch
 
 log = logging.getLogger("arpent.worker")
@@ -109,6 +109,13 @@ def maybe_backup(now: float | None = None) -> bool:
     return True
 
 
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 class Runs:
     """The agent runs being answered, at most `limit` at a time."""
 
@@ -116,11 +123,18 @@ class Runs:
         self.limit = limit
         self.tasks: set[asyncio.Task[str]] = set()
         self._assistant: service.Assistant | None = None
+        self._config_mtime: float | None = None
 
     @property
     def assistant(self) -> service.Assistant:
-        if self._assistant is None:  # read providers.yaml once, when first needed
+        # providers.yaml is read when first needed, and again once it changed (a
+        # model renamed on the admin page).
+        mtime = _mtime(cfg.config_path())
+        if self._assistant is None:
             self._assistant = service.Assistant()
+        elif mtime != self._config_mtime:
+            self._assistant.config = cfg.load()
+        self._config_mtime = mtime
         return self._assistant
 
     def start_due(self) -> int:

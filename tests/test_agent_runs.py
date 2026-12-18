@@ -107,3 +107,23 @@ def test_runs_can_be_turned_off(monkeypatch):
 def _await(coro):
     import asyncio
     return asyncio.run(coro)
+
+
+def test_the_worker_reads_providers_again_once_the_file_changed(tmp_path, monkeypatch):
+    import os
+
+    path = tmp_path / "providers.yaml"
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(path))
+    path.write_text("providers:\n  p:\n    type: fake\n    models:\n      a: {}\n", encoding="utf-8")
+    pool = worker_main.Runs(1)
+    first = pool.assistant
+    assert first.config.model_ids() == ["p/a"]
+    first.config.problems.append("kept while the file is unchanged")
+    assert pool.assistant.config.problems == ["kept while the file is unchanged"]
+
+    path.write_text("providers:\n  p:\n    type: fake\n    models:\n      b: {}\n", encoding="utf-8")
+    os.utime(path, (1, 1))
+    assert pool.assistant is first  # the same helper, its config read again
+    assert first.config.model_ids() == ["p/b"]
+    path.unlink()
+    assert pool.assistant.config.model_ids() == []  # gone: no model, and a reason
