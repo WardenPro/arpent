@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   holdReplies,
   makeAgent,
@@ -64,6 +64,18 @@ function page(path = `/chat/${CHAT.id}`) {
 
 describe('ChatPage', () => {
   it('streams an answer with tools and the listings card, then shows the stored one', async () => {
+    // A narrow screen, said rather than assumed: jsdom (31.2+) answers
+    // matchMedia for its 1024px-wide window, where the picks would open on
+    // the right by themselves (the wide-screen case below).
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
     let stored: unknown[] = []
     const spy = stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),

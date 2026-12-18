@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # mcp 2.x removed mcp.server.fastmcp, which server.py imports: the <2
+      # pin lifts only with the migration to the 2.x server API.
+      - dependency-name: mcp
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
@@ -11,6 +16,11 @@ updates:
     groups:
       dev-tooling:
         dependency-type: development
+    ignore:
+      # openapi-typescript (gen:api) declares peer typescript ^5: a TypeScript
+      # major fails npm ci until it supports the new one.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
@@ -35,3 +45,10 @@ updates:
   - package-ecosystem: docker
     directory: /.devcontainer/coder
     schedule: { interval: weekly }
+    ignore:
+      # Ubuntu and Node follow CI's runner (ubuntu-latest) and setup-node
+      # (22), not their own latest major: the workspace reproduces CI.
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
