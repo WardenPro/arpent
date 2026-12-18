@@ -70,7 +70,8 @@ export function Messages({ messages, live, pending, onOpenRight, opened = null }
             blocks={live.blocks}
             onOpenRight={onOpenRight}
             opened={opened}
-            pending={!live.error}
+            // Until the stream ends, not the refetch: a finished answer waits for its stored copy.
+            pending={!live.error && !live.finished}
             since={live.started}
             error={live.error}
           />
@@ -200,7 +201,6 @@ function Answer({
           </ReactMarkdown>
         </div>
       )}
-      {pending && !text && <Thinking since={since} />}
       {blocks.map((b, i) =>
         b.type === 'listings' ? (
           <ListingsBlockView
@@ -213,6 +213,9 @@ function Answer({
           <ChartBlockView key={i} block={b} />
         ) : null,
       )}
+      {/* Under what is already written: the turn may go on with more tools
+          after a first paragraph, and the person must see it is not over. */}
+      {pending && <Thinking since={since} />}
       {stopped && <p className="text-sm text-muted italic">Réponse interrompue.</p>}
       {error && (
         <p role="alert" className="text-sm text-red-500">
