@@ -90,7 +90,7 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
           </div>
         </div>
 
-        <div className="flex-1 px-2 pb-3 md:min-h-0 md:overflow-y-auto">
+        <div className="sidebar-lists flex-1 px-2 pb-3 md:min-h-0 md:overflow-y-auto">
           <section className="mt-4 md:mt-5">
             <p className="px-2 text-xs text-muted">Explorer</p>
             <nav className="mt-1.5 flex flex-col gap-0.5">
@@ -135,7 +135,7 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
   return (
     <aside
       aria-label="Raccourcis"
-      className="fixed top-2 left-2 z-30 md:static md:flex md:w-[76px] md:shrink-0 md:flex-col md:items-center md:overflow-y-auto md:border-r md:border-line md:bg-panel md:py-5"
+      className="fixed top-2 left-2 z-30 md:static md:flex md:w-full md:shrink-0 md:flex-col md:items-center md:overflow-y-auto md:border-r md:border-line md:bg-panel md:py-5"
     >
       <Link to="/" aria-label="Arpent" className="mb-3 hidden md:block">
         <img src="/favicon.svg" width={26} height={26} alt="" />
