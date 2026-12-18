@@ -1,0 +1,76 @@
+"""« continue » after a long turn: the model still sees what to continue.
+
+One turn of many tool calls filled the last `HISTORY_LIMIT` messages by itself;
+the window then started on a tool result, `history` dropped everything up to
+the next question, and the model answered « je n'ai pas le contexte »."""
+from __future__ import annotations
+
+import json
+
+from arpent.api import main
+from arpent.appdb import db
+from arpent.appdb.models import Chat, ChatMessage
+from arpent.assistant import service
+from arpent.assistant.providers import Message
+from arpent.assistant.providers.anthropic import wire_messages
+
+from .test_api_chats import login
+
+
+def _chat() -> str:
+    c = login(main.create_app(), "a@x.fr")
+    return c.post("/api/v1/chats", json={}).json()["id"]
+
+
+def _store(chat_id: str, rows: list[tuple[str, str, str | None, str | None]]) -> None:
+    with db.session() as s:
+        for role, content, call_id, calls in rows:
+            s.add(ChatMessage(chat_id=chat_id, role=role, content=content,
+                              tool_call_id=call_id, tool_calls=calls))
+        s.commit()
+
+
+def _long_turn(question: str, rounds: int) -> list[tuple[str, str, str | None, str | None]]:
+    rows: list[tuple[str, str, str | None, str | None]] = [("user", question, None, None)]
+    for i in range(rounds):
+        rows.append(("assistant", "", None,
+                     json.dumps([{"id": f"c{i}", "name": "get_listing", "arguments": {}}])))
+        rows.append(("tool", f"fiche {i}", f"c{i}", None))
+    return rows
+
+
+def test_a_turn_longer_than_the_limit_keeps_its_question():
+    chat_id = _chat()
+    _store(chat_id, [("user", "vieille question", None, None), ("assistant", "vieille réponse",
+                                                                  None, None)])
+    _store(chat_id, _long_turn("cash-flow des immeubles de Nancy ?", service.HISTORY_LIMIT))
+    _store(chat_id, [("user", "continue", None, None)])
+    with db.session() as s:
+        msgs = service.history(s, s.get(Chat, chat_id))
+    users = [m.content for m in msgs if m.role == "user"]
+    assert users == ["cash-flow des immeubles de Nancy ?", "continue"]
+    assert sum(m.role == "tool" for m in msgs) == service.HISTORY_LIMIT
+
+
+def test_a_window_already_on_a_question_is_not_widened():
+    chat_id = _chat()
+    _store(chat_id, [("user", "q0", None, None), ("assistant", "r0", None, None)])
+    _store(chat_id, [r for i in range(1, service.HISTORY_LIMIT // 2 + 1)
+                     for r in (("user", f"q{i}", None, None), ("assistant", f"r{i}", None, None))])
+    with db.session() as s:
+        msgs = service.history(s, s.get(Chat, chat_id))
+    assert len(msgs) == 1 + service.HISTORY_LIMIT and msgs[1].content == "q1"
+
+
+def test_an_empty_conversation_has_only_the_rules():
+    with db.session() as s:
+        msgs = service.history(s, s.get(Chat, _chat()))
+    assert [m.role for m in msgs] == ["system"]
+
+
+def test_a_question_after_tool_results_shares_their_turn():
+    wire = wire_messages([Message("user", "q"), Message("assistant", "", []),
+                          Message("tool", "r", tool_call_id="c"), Message("user", "continue")])
+    assert [m["role"] for m in wire] == ["user", "assistant", "user"]
+    assert wire[-1]["content"][-1] == {"type": "text", "text": "continue"}
+    assert wire_messages([Message("user", "a"), Message("user", "b")])[-1]["content"] == "b"

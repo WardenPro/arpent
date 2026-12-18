@@ -42,6 +42,14 @@ PAID_TOOL_TIMEOUT_S = 180.0
 PREVIEW_CHARS = 300
 OUT_OF_TIME = ("temps de réponse épuisé : réponds maintenant avec les résultats "
                "déjà obtenus, sans appeler d'autre outil, et dis ce qui reste à vérifier")
+# Sent with the last model call of a turn (not stored): rather than cut off with
+# nothing, the model writes its answer from what the tools already returned.
+OUT_OF_CALLS = ("[Note du site, pas de la personne] Dernier appel au modèle pour cette "
+                "question : réponds maintenant avec les résultats déjà obtenus, sans "
+                "appeler d'autre outil. Dis ce qui reste à vérifier : la personne pourra "
+                "te demander de continuer.")
+NOT_RUN = ('{"error": "non exécuté : plus d\'appel au modèle disponible pour cette '
+           'question"}')
 
 SYSTEM = """\
 Tu es l'assistant de recherche immobilière et automobile du site. Réponds en
@@ -148,10 +156,12 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
              *([turn.consult[0]] if turn.consult else [])]
     shown = False  # a listings card went out during this turn
     presented: list[str] = []  # the ads the consulted specialists showed
-    for _ in range(turn.max_calls):
+    for n in range(turn.max_calls):
+        last = n > 0 and n == turn.max_calls - 1
+        sent = [*history, Message("user", OUT_OF_CALLS)] if last else history
         reply = Message("assistant")
         try:
-            async for ev in _model(turn, history, tools, reply):
+            async for ev in _model(turn, sent, tools, reply):
                 yield ev
         except ProviderError as e:
             yield LoopEvent("error", {"message": str(e)})
@@ -164,13 +174,20 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 yield LoopEvent("ui_block", block)
             yield LoopEvent("done", {"text": reply.content})
             return
+        if last:
+            # Still asking for tools: each call gets a result all the same, so the
+            # stored conversation stays one the provider accepts on the next turn.
+            history.extend(Message("tool", NOT_RUN, tool_call_id=c.id)
+                           for c in reply.tool_calls)
+            break
         for call in reply.tool_calls:
             async for ev in _tool(turn, call, history):
                 shown = shown or (ev.type == "ui_block" and ev.data.get("type") == "listings")
                 yield ev
             if turn.consult and call.name == turn.consult[0].name:
                 presented.extend(_presented(history[-1].content))
-    yield LoopEvent("error", {"message": f"arrêt après {turn.max_calls} appels au modèle"})
+    yield LoopEvent("error", {"message": f"arrêt après {turn.max_calls} appels au modèle : "
+                                         "demande-lui de continuer"})
 
 
 def _presented(consultation: str) -> list[str]:

@@ -169,3 +169,32 @@ async def test_the_budget_also_bounds_a_consultation():
     assert not end["ok"] and "temps de réponse épuisé" in end["preview"]
     assert events[-1].type == "done"
 
+
+
+async def test_the_last_call_answers_with_what_the_tools_found():
+    """Out of model calls, the model is told to answer now; it is not cut off."""
+    script = [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"text": "Voici ce que j'ai, reste à vérifier les charges."}]
+    events, history, fake = await play(script, max_calls=3)
+    assert events[-1].type == "done" and "reste à vérifier" in events[-1].data["text"]
+    # Only the last call carries the note, and it is not kept in the conversation.
+    assert [m.content == loop.OUT_OF_CALLS for m in (s[-1] for s in fake.seen)] == [
+        False, False, True]
+    assert all(m.content != loop.OUT_OF_CALLS for m in history)
+
+
+async def test_tools_asked_on_the_last_call_are_closed_not_run():
+    events, history, fake = await play(
+        [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]}], SlowBox(), max_calls=2)
+    assert fake.turn == 2 and events[-1].type == "error"
+    assert "continuer" in events[-1].data["message"]
+    # One tool ran (the first call's); the second call's got an answer without running.
+    assert len([e for e in events if e.type == "tool_start"]) == 1
+    assert history[-1].role == "tool" and history[-1].content == loop.NOT_RUN
+    assert history[-1].tool_call_id == history[-2].tool_calls[0].id
+
+
+async def test_one_call_allowed_gets_no_note():
+    _, _, fake = await play([{"text": "ok"}], max_calls=1)
+    assert fake.seen[0][-1].content != loop.OUT_OF_CALLS
