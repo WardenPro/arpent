@@ -255,7 +255,8 @@ def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optiona
     if not title or not rentals:
         return _error("title et rentals sont obligatoires"), None
     ids = [str(r["listing_id"]) for r in rentals if r.get("listing_id")]
-    missing = [i for i in ids if i not in exists(ids)] if ids else []
+    known = exists(ids) if ids else set()  # one lookup, none for figures alone
+    missing = [i for i in ids if i not in known]
     if missing:
         return _error(f"annonces inconnues : {', '.join(missing[:5])} — reprends les id "
                       "renvoyés par search_cache, ou ne passe pas listing_id"), None
