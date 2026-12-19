@@ -75,8 +75,8 @@ def _fold(name: str) -> str:
 
 
 def _available(con: Any) -> bool:
-    # equivalent mutant: SQL keywords are case-insensitive
     return bool(con.execute(
+        # equivalent mutant: SQL keywords are case-insensitive
         "SELECT 1 FROM duckdb_tables() WHERE table_name = 'ref_rents'").fetchall())
 
 
