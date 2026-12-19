@@ -338,6 +338,46 @@ _SITE_LINK = re.compile(r"(?<![\w.])/annonces/([A-Za-z0-9_-]+)")
 _TAIL = re.compile(r"/([A-Za-z0-9_-]+?)(?:\.html?)?/?(?:[?#].*)?$")
 
 
+RECAP_HEAD = "[Cartes affichées par le site sous cette réponse, que l'utilisateur a sous les yeux :"
+
+
+def recap(blocks: Any) -> str:
+    """The cards shown under an earlier answer, in a few lines with their figures.
+
+    Replayed with that answer (`service.to_message`): the tool result that made a
+    card is masked once its turn is over (`compact.STUB_OVER`), and the answer's
+    text leaves the figures to the card, so without this the model no longer
+    knows what the person has in front of them (« aucun cash-flow calculé »
+    under its own cash-flow card). '' when there is no card."""
+    lines = [line for b in (blocks if isinstance(blocks, list) else [])
+             if isinstance(b, dict) and (line := _card_line(b))]
+    return "\n".join([RECAP_HEAD, *lines]) + "]" if lines else ""
+
+
+def _card_line(b: dict[str, Any]) -> str:
+    title = str(b.get("title") or "")
+    kind = b.get("type")
+    if kind == "listings":
+        return f"- Annonces « {title} » : {', '.join(str(i) for i in b.get('listing_ids') or [])}"
+    if kind == "cashflow":
+        items = [i for i in b.get("items") or [] if isinstance(i, dict)]
+        return "\n".join([f"- Cash-flow « {title} » ({b.get('regime') or ''}), "
+                          "calculé par le site :", *map(_cashflow_line, items)])
+    # A chart (present_chart, present_price_chart): its figures came back to the
+    # model in a short result, never masked; the title says it was shown.
+    return f"- Graphique « {title} »" if kind == "chart" else ""
+
+
+def _cashflow_line(i: dict[str, Any]) -> str:
+    m, y = i.get("monthly") or {}, i.get("yields") or {}
+    ad = f" (annonce {i['listing_id']})" if i.get("listing_id") else ""
+    return (f"  - {i.get('label')}{ad} : prix {i.get('price')} €, loyer {m.get('rent')} €/mois ; "
+            f"cash-flow {m.get('cashflow_after_tax')} €/mois après impôt "
+            f"({m.get('cashflow_before_tax')} € avant impôt, impôt {m.get('income_tax')} €, "
+            f"crédit {m.get('loan_payment')} €) ; rendement brut {y.get('gross_pct')} %, "
+            f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %")
+
+
 def ids_in_text(text: str) -> list[str]:
     """Candidate ad ids linked from `text`, in the order they appear. Candidates
     only: `auto_block` keeps those the cache knows."""
