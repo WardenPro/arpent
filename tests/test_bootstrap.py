@@ -642,7 +642,8 @@ def test_main_sets_the_logs_up_and_says_what_it_does(monkeypatch, capsys, log_se
                  "manquent, refaites quand elles ont passé leur âge.",
                  "dire ce que la base contient, sans rien construire",
                  "tout reconstruire maintenant (ARPENT_INIT_REFRESH=1)"):
-        assert text in " ".join(out.split()), text
+        # Whole: nothing glued before or after (the line ends with it).
+        assert f" {text} " in f" {' '.join(out.split())} ", text
     monkeypatch.setenv("ARPENT_INIT", "0")
     bootstrap.main([])
     assert log_setups == [1]

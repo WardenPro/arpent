@@ -383,7 +383,7 @@ def _build_into(ds: Dataset, why: str, path: Path, work: Path, tmp: Path,
     return f"construit ({why})" if complete else f"construit en partie ({why}), complété demain"
 
 
-def backfill(*, refresh_distances: bool = False) -> dict[str, str]:
+def backfill(*, refresh_distances: bool) -> dict[str, str]:
     """The cached ads' INSEE codes and distances: only those that have none
     (all distances again after a new stations and schools reference)."""
     from . import insee, proximity
