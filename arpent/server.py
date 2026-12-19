@@ -861,6 +861,7 @@ async def rent_estimate(
     property_type: Optional[str] = None,
     surface: Optional[float] = None,
     rooms: Optional[int] = None,
+    items: Optional[list[dict]] = None,
 ) -> dict:
     """Rent of a dwelling in any commune of France, when the ad gives none.
 
@@ -871,7 +872,9 @@ async def rent_estimate(
     which needs our own cached rentals.
 
     Use it to get the `rent_monthly` of `rental_cashflow` when the person gave
-    no rent: `estimate.rent_monthly` = rent €/m² × surface. Read `caveats`
+    no rent: `estimate.rent_monthly` = rent €/m² × surface. **Several
+    dwellings of one commune** (the ads of a search): ONE call with `items`,
+    not one call each. Read `caveats`
     first: the figure is **charges included** (cash-flow wants hors charges),
     for an **unfurnished** let, and modelled for a dwelling of reference
     (52 m² flat, 37 m² T1-T2, 72 m² T3+, 92 m² house). Say it is an estimate,
@@ -885,15 +888,26 @@ async def rent_estimate(
         property_type: "apartment" (default) | "house"
         surface:       m² habitable, for the monthly figure
         rooms:         a flat's rooms: ≤ 2 → T1-T2 model, ≥ 3 → T3+ model
+        items:         several dwellings of this commune, each {id, surface,
+                       rooms, property_type} (top-level `property_type` and
+                       `rooms` are their defaults; `surface` is ignored);
+                       up to 50
 
     Returns:
         {commune, insee, segment_label, rent_ppsqm, interval_ppsqm, scope,
          n_obs_commune, year, charges, estimate{surface, rent_monthly, low,
-         high}, caveats[...]}, or {error, candidates?} for an ambiguous name
+         high}, caveats[...]}, or {error, candidates?} for an ambiguous name.
+        With `items`: {commune, insee, year, charges, caveats (shared by all),
+        estimates[{id, segment_label, rent_ppsqm, estimate{…}, caveats (its
+        own)} or {id, error}]} in the order of `items`.
     """
     from . import rents
 
     try:
+        if items is not None:
+            return await asyncio.to_thread(
+                rents.estimate_many, items, insee=insee,
+                city=city, department=department, property_type=property_type, rooms=rooms)
         return await asyncio.to_thread(
             rents.estimate, insee=insee, city=city, department=department,
             property_type=property_type, rooms=rooms, surface=surface)
