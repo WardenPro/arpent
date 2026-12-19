@@ -9,7 +9,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from arpent import playbook, server
 from arpent.assistant import loop, mcp_bridge, ui_tools
 from arpent.assistant.mcp_bridge import ToolBox
-from arpent.assistant.providers import Message
+from arpent.assistant.providers import Message, TextDelta, Usage
+from arpent.assistant.providers.base import CHECK_MARK, Done, ProviderError
 from arpent.assistant.providers.fake import FakeProvider
 
 KNOWN = {"a1", "a2"}
@@ -259,11 +260,125 @@ async def test_a_nudged_final_answer_keeps_both_parts():
     assert history[-2].role == "user"  # no two assistant messages in a row
 
 
-async def test_the_nudge_is_given_once_per_turn():
+async def test_the_nudge_is_given_at_most_twice_per_turn():
     events, history, fake = await play([{"text": ANNOUNCE}])  # the script repeats
-    assert fake.turn == 2 and events[-1].type == "done"
-    assert sum(m.content == loop.ANNOUNCED for s in fake.seen for m in s) == 1
-    assert history[-1].content == ANNOUNCE + "\n\n" + ANNOUNCE
+    assert loop.MAX_NUDGES == 2
+    assert fake.turn == 3 and events[-1].type == "done"
+    assert sum(s[-1].content == loop.ANNOUNCED for s in fake.seen) == 2
+    assert history[-1].content == "\n\n".join([ANNOUNCE] * 3)
+    # Without the check (a consulted specialist), a promise left is not marked.
+    assert loop.UNFINISHED not in history[-1].content
+
+
+async def test_a_second_announcement_after_tools_is_sent_back_too():
+    """Seen on the site: nudged once, the model ran its tools, then ended on
+    « Je reprends les chiffres… » again; that reply ended the turn."""
+    script = [{"text": "Je repars des annonces pour le faire maintenant."},
+              {"tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"text": "Je reprends les chiffres pour faire le calcul."},
+              {"text": "Cash-flow : -120 €/mois."}]
+    events, history, fake = await play(script)
+    assert fake.turn == 4 and events[-1].data["text"].endswith("Cash-flow : -120 €/mois.")
+    assert [s[-1].content == loop.ANNOUNCED for s in fake.seen] == [False, True, False, True]
+
+
+class Checked(FakeProvider):
+    """The scripted model, answering the end-of-reply check from `verdicts`."""
+
+    def __init__(self, script, verdicts):
+        super().__init__(script)
+        self.verdicts = list(verdicts)
+        self.checks = []
+
+    async def stream(self, messages, tools, max_tokens=4096):
+        if messages[0].content != loop.CHECK:
+            async for ev in super().stream(messages, tools, max_tokens):
+                yield ev
+            return
+        self.checks.append((messages, tools, max_tokens))
+        verdict = self.verdicts.pop(0)
+        if verdict is None:
+            raise ProviderError("503")
+        yield TextDelta(verdict)
+        yield Usage(7, 1)
+        yield Done()
+
+
+async def check_play(script, verdicts, **kw):
+    fake = Checked(script, verdicts)
+    history = [Message("system", loop.system_prompt()), Message("user", "cash-flow ?")]
+    turn = loop.Turn(fake, None, exists, check=True, model="p/m", **kw)
+    events = [e async for e in loop.run(turn, history)]
+    return events, history, fake
+
+
+MISSED = "Aucun cash-flow plus haut. Les chiffres des annonces servent de base pour le faire."
+
+
+async def test_the_model_checks_a_reply_the_words_miss():
+    assert not loop.announces(MISSED)
+    events, history, fake = await check_play([{"text": MISSED}, {"text": "Cash-flow : -120 €."}],
+                                             ["Réflexion faite : OUI.", "NON"])
+    assert fake.turn == 2 and fake.seen[1][-1].content == loop.ANNOUNCED
+    assert history[-1].content == MISSED + "\n\nCash-flow : -120 €."
+    # Each check reads the reply's end alone, with no tool, and is billed.
+    (sent, tools, max_tokens), second = fake.checks
+    assert [m.role for m in sent] == ["system", "user"] and sent[1].content == MISSED
+    assert tools == [] and max_tokens == loop.CHECK_TOKENS
+    assert second[0][1].content == (MISSED + "\n\nCash-flow : -120 €.")[-loop.CHECK_CHARS:]
+    usage = [e.data for e in events if e.type == "usage"]
+    assert {"input_tokens": 7, "output_tokens": 1, "cache_read": 0, "cache_write": 0,
+            "model": "p/m"} in usage
+    # The verdict is not part of the answer.
+    assert "OUI" not in "".join(e.data["text"] for e in events if e.type == "token")
+
+
+async def test_a_long_reply_is_checked_on_its_end():
+    text = "x" * 2000 + MISSED
+    _, _, fake = await check_play([{"text": text}], ["NON"])
+    assert fake.checks[0][0][1].content == text[-loop.CHECK_CHARS:]
+
+
+async def test_an_answer_the_model_clears_ends_the_turn():
+    for verdict in ("NON", "", "Ce n'est pas OUI : NON", None):
+        events, history, fake = await check_play([{"text": "Cash-flow : -120 €."}], [verdict])
+        assert fake.turn == 1 and events[-1].data["text"] == "Cash-flow : -120 €."
+        assert history[-1].content == "Cash-flow : -120 €."
+
+
+async def test_words_that_show_a_promise_need_no_check():
+    _, _, fake = await check_play([{"text": ANNOUNCE}, {"text": "Voilà."}], ["NON"])
+    assert len(fake.checks) == 1  # only « Voilà. » was checked
+    assert fake.checks[0][0][1].content.endswith("Voilà.")
+
+
+async def test_a_reply_with_tool_calls_is_not_checked():
+    script = [{"text": "Je calcule.", "tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"text": "Voilà."}]
+    _, _, fake = await check_play(script, ["NON"])
+    assert len(fake.checks) == 1
+
+
+async def test_a_promise_left_unkept_is_marked_unfinished():
+    """No call left to keep it: the person sees the answer is unfinished."""
+    events, history, fake = await check_play([{"text": ANNOUNCE}], [], max_calls=2)
+    assert fake.turn == 1 and not fake.checks
+    text = ANNOUNCE + "\n\n" + loop.UNFINISHED
+    assert events[-1].data["text"] == history[-1].content == text
+    assert "".join(e.data["text"] for e in events if e.type == "token") == text
+    # Nudged twice and still promising: marked as well.
+    events, history, _ = await check_play([{"text": ANNOUNCE}], [])
+    assert history[-1].content == "\n\n".join([ANNOUNCE] * 3 + [loop.UNFINISHED])
+
+
+def test_the_scripted_model_answers_the_check_outside_its_script():
+    async def ask():
+        fake = FakeProvider([{"text": "réponse"}])
+        out = [e async for e in fake.stream([Message("system", loop.CHECK), Message("user", "x")], [])]
+        return fake, out
+    fake, out = asyncio.run(ask())
+    assert fake.turn == 0 and not fake.seen and out[0] == TextDelta("NON")
+    assert loop.CHECK.startswith(CHECK_MARK)
 
 
 async def test_no_nudge_when_no_call_would_be_left_to_act():

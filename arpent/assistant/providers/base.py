@@ -18,6 +18,10 @@ log = logging.getLogger(__name__)
 
 Role = Literal["system", "user", "assistant", "tool"]
 
+# Heads the system prompt of the loop's end-of-reply check (`loop.CHECK`): the
+# scripted provider answers it without playing a turn of its script.
+CHECK_MARK = "# Contrôle de fin de réponse"
+
 
 @dataclass
 class ToolCall:

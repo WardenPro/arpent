@@ -13,6 +13,9 @@ specialists it consults in parallel, each on its own counter.
 
 A question that carries images gets, outside the script, a reply that counts
 them: the demo shows that a pasted image reached the model.
+
+The loop's end-of-reply check (`loop.CHECK`) is answered « NON » outside the
+script too: it does not use up a turn.
 """
 from __future__ import annotations
 
@@ -22,7 +25,17 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from .base import Done, Event, Message, ProviderError, TextDelta, ToolCall, ToolSpec, Usage
+from .base import (
+    CHECK_MARK,
+    Done,
+    Event,
+    Message,
+    ProviderError,
+    TextDelta,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 
 DEFAULT_SCRIPT: list[dict[str, Any]] = [{"text": "Bonjour ! (réponse du modèle factice)"}]
 
@@ -58,6 +71,11 @@ class FakeProvider:
 
     async def stream(self, messages: list[Message], tools: list[ToolSpec],
                      max_tokens: int = 4096) -> AsyncIterator[Event]:
+        if messages and messages[0].content.startswith(CHECK_MARK):
+            # The loop's end-of-reply check: a scripted reply never promises work.
+            yield TextDelta("NON")
+            yield Done()
+            return
         self.seen.append(list(messages))
         self.offered.append([t.name for t in tools])
         last = messages[-1] if messages else None
