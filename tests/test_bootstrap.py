@@ -410,6 +410,22 @@ def test_the_map_reads_the_new_file_once_swapped(bordeaux):  # noqa: F811
     assert duck.query(count)[0]["n"] == before - 1
 
 
+def test_a_connection_put_in_by_hand_is_left_alone(bordeaux, monkeypatch):  # noqa: F811
+    # Tests hand `duck` an in-memory database: a change of the DVF file on disk
+    # says nothing about it.
+    from arpent import duck
+
+    duck.query("SELECT 1")
+    mine = duckdb.connect()
+    monkeypatch.setattr(duck, "_con", mine)
+    path = bordeaux / "dvf.duckdb"
+    os.utime(path, ns=(1, 1))
+    assert duck.connect() is mine
+    monkeypatch.undo()
+    duck.close()
+    assert duck._opened is None
+
+
 # ----------------------------------------------------------------- reason
 
 DVF, H3 = BY_NAME["dvf"], BY_NAME["h3"]

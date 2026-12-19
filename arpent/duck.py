@@ -28,7 +28,8 @@ from .store import _DEFAULT_PATH as LISTINGS_DB
 log = logging.getLogger(__name__)
 
 _con: Any = None
-_opened: Any = None   # the identity of the file `_con` reads
+# The connection this module opened, and the identity of the file it reads.
+_opened: tuple[Any, Any] | None = None
 _lock = threading.Lock()
 
 
@@ -50,7 +51,7 @@ def connect() -> Any:
     request if it ever fronts more than one browser.
     """
     global _con, _opened
-    if _con is not None and _identity() != _opened:
+    if _opened is not None and _opened[0] is _con and _identity() != _opened[1]:
         close()
     if _con is None:
         import duckdb
@@ -70,7 +71,7 @@ def connect() -> Any:
         # path is configurable and may contain an apostrophe (or SQL syntax).
         path_literal = str(LISTINGS_DB).replace("'", "''")
         con.execute(f"ATTACH '{path_literal}' AS lbc (TYPE sqlite, READ_ONLY)")
-        _con, _opened = con, opened
+        _con, _opened = con, (con, opened)
     return _con
 
 
@@ -83,10 +84,11 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
 
 def close() -> None:
     """Drop the connection — for a test fixture, or after a DVF rebuild."""
-    global _con
+    global _con, _opened
     if _con is not None:
         _con.close()
         _con = None
+    _opened = None
 
 
 # A column a newer build added to listings.db. The site opens the file
