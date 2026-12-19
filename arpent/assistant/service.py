@@ -441,7 +441,8 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              model=model_name,
                              documents=attachments.Library(library) if library else None,
                              consult=_council(assistant, agent, s_name, s_provider, s_spec),
-                             shelf=shelf, deadline=deadline)
+                             shelf=shelf, deadline=deadline, check=True,
+                             trace_id=f"chat={chat.id} agent={agent.name if agent else '-'}")
             async for ev in loop.run(turn, msgs):
                 rec.event(ev, pending)
                 if ev.type == "token":

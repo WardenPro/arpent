@@ -18,6 +18,10 @@ log = logging.getLogger(__name__)
 
 Role = Literal["system", "user", "assistant", "tool"]
 
+# Heads the system prompt of the loop's end-of-reply check (`loop.CHECK`): the
+# scripted provider answers it without playing a turn of its script.
+CHECK_MARK = "# Contrôle de fin de réponse"
+
 
 @dataclass
 class ToolCall:
@@ -86,7 +90,10 @@ class ProviderError(RuntimeError):
 
 class Provider(Protocol):
     def stream(self, messages: list[Message], tools: list[ToolSpec],
-               max_tokens: int) -> AsyncIterator[Event]: ...
+               max_tokens: int, answer_only: bool = False) -> AsyncIterator[Event]:
+        """`answer_only`: the tools stay listed (the conversation holds their
+        calls) but the model may not call one: it writes its answer."""
+        ...
 
 
 def parse_arguments(call_id: str, name: str, raw: str) -> ToolCall:

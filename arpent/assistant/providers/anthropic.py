@@ -95,7 +95,7 @@ class AnthropicProvider:
         self.spec, self.model, self.transport = spec, model, transport
 
     def _request(self, messages: list[Message], tools: list[ToolSpec],
-                 max_tokens: int) -> dict[str, Any]:
+                 max_tokens: int, answer_only: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {"model": self.model, "max_tokens": max_tokens, "stream": True,
                                 "messages": mark_cache(wire_messages(messages))}
         if system := system_text(messages):
@@ -105,15 +105,17 @@ class AnthropicProvider:
         if tools:
             body["tools"] = [{"name": t.name, "description": t.description,
                               "input_schema": t.input_schema} for t in tools]
+            if answer_only:
+                body["tool_choice"] = {"type": "none"}
         return body
 
     async def stream(self, messages: list[Message], tools: list[ToolSpec],
-                     max_tokens: int = 4096) -> AsyncIterator[Event]:
+                     max_tokens: int = 4096, answer_only: bool = False) -> AsyncIterator[Event]:
         headers = {"x-api-key": self.spec.key() or "", "anthropic-version": API_VERSION}
         async with httpx.AsyncClient(timeout=self.spec.timeout, transport=self.transport) as client:
             try:
                 async with client.stream("POST", f"{self.spec.url}/v1/messages",
-                                         json=self._request(messages, tools, max_tokens),
+                                         json=self._request(messages, tools, max_tokens, answer_only),
                                          headers=headers) as resp:
                     if resp.status_code >= 400:
                         raise ProviderError(error_text(resp.status_code, await resp.aread()))

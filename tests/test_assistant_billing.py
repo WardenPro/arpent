@@ -47,7 +47,7 @@ class _Billed:
         self.cost = cost
 
     async def stream(self, messages: list[Message], tools: list[ToolSpec],
-                     max_tokens: int = 4096) -> AsyncIterator[Any]:
+                     max_tokens: int = 4096, answer_only: bool = False) -> AsyncIterator[Any]:
         yield ProviderUsage(1_000, 10, cost_usd=self.cost)
         yield Done("end")
 

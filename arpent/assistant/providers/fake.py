@@ -13,6 +13,9 @@ specialists it consults in parallel, each on its own counter.
 
 A question that carries images gets, outside the script, a reply that counts
 them: the demo shows that a pasted image reached the model.
+
+The loop's end-of-reply check (`loop.CHECK`) is answered « NON » outside the
+script too: it does not use up a turn.
 """
 from __future__ import annotations
 
@@ -22,7 +25,17 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from .base import Done, Event, Message, ProviderError, TextDelta, ToolCall, ToolSpec, Usage
+from .base import (
+    CHECK_MARK,
+    Done,
+    Event,
+    Message,
+    ProviderError,
+    TextDelta,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 
 DEFAULT_SCRIPT: list[dict[str, Any]] = [{"text": "Bonjour ! (réponse du modèle factice)"}]
 
@@ -39,6 +52,9 @@ class FakeProvider:
         self.role_turns: dict[str, int] = {}
         self.seen: list[list[Message]] = []  # what each call received, for assertions
         self.offered: list[list[str]] = []  # the tool names each call was offered
+        # Whether each call forbade tools. The script's tool calls are played all
+        # the same: a provider may ignore it, and the loop must hold anyway.
+        self.answer_only: list[bool] = []
 
     def _step(self, messages: list[Message]) -> dict[str, Any]:
         system = messages[0].content if messages and messages[0].role == "system" else ""
@@ -57,9 +73,15 @@ class FakeProvider:
         return cls(json.loads(Path(path).read_text()) if path else DEFAULT_SCRIPT)
 
     async def stream(self, messages: list[Message], tools: list[ToolSpec],
-                     max_tokens: int = 4096) -> AsyncIterator[Event]:
+                     max_tokens: int = 4096, answer_only: bool = False) -> AsyncIterator[Event]:
+        if messages and messages[0].content.startswith(CHECK_MARK):
+            # The loop's end-of-reply check: a scripted reply never promises work.
+            yield TextDelta("NON")
+            yield Done()
+            return
         self.seen.append(list(messages))
         self.offered.append([t.name for t in tools])
+        self.answer_only.append(answer_only)
         last = messages[-1] if messages else None
         seen = len(last.images) if last is not None and last.role == "user" else 0
         step: dict[str, Any] = ({"text": f"Je vois {seen} image{'s' if seen > 1 else ''} (modèle factice)."}
