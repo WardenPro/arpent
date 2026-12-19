@@ -20,7 +20,14 @@ const user = (id: string, extra: Partial<AdminUser> = {}): AdminUser => ({
 })
 const STATUS = {
   providers: [
-    { name: 'local', type: 'fake', models: ['local/rapide'], labels: ['Rapide'], key_set: true },
+    {
+      name: 'local',
+      type: 'fake',
+      models: ['local/rapide'],
+      labels: ['Rapide'],
+      vision: [false],
+      key_set: true,
+    },
   ],
   problems: ['anthropic : variable ANTHROPIC_API_KEY absente, fournisseur ignoré'],
   default_model: 'local/rapide',
@@ -270,6 +277,57 @@ describe('AdminPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(sent).toHaveLength(2))
     expect(sent[1]).toEqual({ model: 'local/rapide', name: 'rapide' })
+  })
+
+  it('marks a model as reading images, and only sends it when it changed', async () => {
+    const sent: unknown[] = []
+    stubAdmin({
+      'PUT /api/v1/admin/providers/model': async (_url: URL, req: Request) => {
+        sent.push(await req.json())
+        return { body: { ...STATUS, providers: [{ ...STATUS.providers[0], vision: [true] }] } }
+      },
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('Rapide')).toBeInTheDocument()
+    expect(screen.queryByText('lit les images')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    const box = screen.getByRole('checkbox', { name: 'Lit les images' })
+    expect(box).not.toBeChecked()
+    await userEvent.click(box)
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText('lit les images')).toBeInTheDocument()
+    expect(sent).toEqual([{ model: 'local/rapide', name: 'rapide', vision: true }])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByRole('checkbox', { name: 'Lit les images' })).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toEqual({ model: 'local/rapide', name: 'rapide' })
+  })
+
+  it('reads a model the server says nothing about as not reading images', async () => {
+    stubAdmin({
+      'GET /api/v1/admin/status': () => ({
+        body: { ...STATUS, providers: [{ ...STATUS.providers[0], vision: [] }] },
+      }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('Rapide')).toBeInTheDocument()
+    expect(screen.queryByText('lit les images')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByRole('checkbox', { name: 'Lit les images' })).not.toBeChecked()
+  })
+
+  it('puts back the image setting on cancel', async () => {
+    stubAdmin()
+    renderPage(<AdminPage me={ADMIN} />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Changer le modèle local/rapide' }),
+    )
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Lit les images' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByRole('checkbox', { name: 'Lit les images' })).not.toBeChecked()
   })
 
   it('puts back the shown name on cancel', async () => {

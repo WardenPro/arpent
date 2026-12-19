@@ -188,6 +188,7 @@ async def status(request: Request, admin: Admin) -> Any:
     config = assistant(request).config
     providers = [ProviderStatus(name=name, type=spec.type, models=[f"{name}/{m}" for m in spec.models],
                                 labels=[ms.label or m for m, ms in spec.models.items()],
+                                vision=[ms.vision for ms in spec.models.values()],
                                 key_set=spec.env_var is None or spec.key() is not None)
                  for name, spec in config.providers.items()]
     spent, ceiling = _brightdata()
@@ -200,7 +201,8 @@ async def status(request: Request, admin: Admin) -> Any:
 @router.put("/providers/model", response_model=ServiceStatus, responses=_400)
 async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: DB) -> Any:
     """Give a configured model its provider's new slug, e.g. when a free variant
-    is withdrawn, and/or the name the picker shows (`label`). `providers.yaml` is
+    is withdrawn, and/or the name the picker shows (`label`), and/or whether it
+    reads images (`vision`: a pasted image is then sent to it). `providers.yaml` is
     rewritten on those lines (and the default or specialists' model if they named
     it), then read again; the conversations, agents, runs and schedules that used
     the old name move to the new one."""
@@ -212,7 +214,10 @@ async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: 
     label = body.label.strip() if body.label is not None else None
     if label == helper.config.providers[provider].models[old].label:
         label = None  # unchanged
-    if new == old and label is None:
+    vision = body.vision
+    if vision == helper.config.providers[provider].models[old].vision:
+        vision = None  # unchanged
+    if new == old and label is None and vision is None:
         return await status(request, admin)
     path = cfg.config_path()
     try:
@@ -221,6 +226,8 @@ async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: 
             text = cfg.rename_model(text, provider, old, new)
         if label is not None:
             text = cfg.set_label(text, provider, new, label)
+        if vision is not None:
+            text = cfg.set_vision(text, provider, new, vision)
         path.write_text(text, encoding="utf-8")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -238,6 +245,9 @@ async def rename_model(body: ModelRenameIn, request: Request, admin: Admin, db: 
     if label is not None:
         accounts.audit(db, "model_relabeled", user_id=admin.id, ip=client_ip(request),
                        model=after, label=label)
+    if vision is not None:
+        accounts.audit(db, "model_vision_set", user_id=admin.id, ip=client_ip(request),
+                       model=after, vision=vision)
     db.commit()
     return await status(request, admin)
 

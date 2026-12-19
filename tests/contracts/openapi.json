@@ -3354,6 +3354,17 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision"
           }
         },
         "required": [
@@ -3916,6 +3927,14 @@
           "type": {
             "title": "Type",
             "type": "string"
+          },
+          "vision": {
+            "default": [],
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Vision",
+            "type": "array"
           }
         },
         "required": [
@@ -6532,7 +6551,7 @@
     },
     "/api/v1/admin/providers/model": {
       "put": {
-        "description": "Give a configured model its provider's new slug, e.g. when a free variant\nis withdrawn, and/or the name the picker shows (`label`). `providers.yaml` is\nrewritten on those lines (and the default or specialists' model if they named\nit), then read again; the conversations, agents, runs and schedules that used\nthe old name move to the new one.",
+        "description": "Give a configured model its provider's new slug, e.g. when a free variant\nis withdrawn, and/or the name the picker shows (`label`), and/or whether it\nreads images (`vision`: a pasted image is then sent to it). `providers.yaml` is\nrewritten on those lines (and the default or specialists' model if they named\nit), then read again; the conversations, agents, runs and schedules that used\nthe old name move to the new one.",
         "operationId": "rename_model_api_v1_admin_providers_model_put",
         "requestBody": {
           "content": {

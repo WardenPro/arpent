@@ -88,7 +88,8 @@ export interface paths {
     /**
      * Rename Model
      * @description Give a configured model its provider's new slug, e.g. when a free variant
-     *     is withdrawn, and/or the name the picker shows (`label`). `providers.yaml` is
+     *     is withdrawn, and/or the name the picker shows (`label`), and/or whether it
+     *     reads images (`vision`: a pasted image is then sent to it). `providers.yaml` is
      *     rewritten on those lines (and the default or specialists' model if they named
      *     it), then read again; the conversations, agents, runs and schedules that used
      *     the old name move to the new one.
@@ -2367,6 +2368,8 @@ export interface components {
       model: string
       /** Name */
       name: string
+      /** Vision */
+      vision?: boolean | null
     }
     /** ModelsOut */
     ModelsOut: {
@@ -2602,6 +2605,11 @@ export interface components {
       name: string
       /** Type */
       type: string
+      /**
+       * Vision
+       * @default []
+       */
+      vision: boolean[]
     }
     /** ProviderTestIn */
     ProviderTestIn: {

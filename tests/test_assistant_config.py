@@ -214,6 +214,35 @@ def test_a_label_of_forty_characters_is_taken():
     assert config.parse(text).providers["p"].models["flow"].label == "x" * 40
 
 
+@pytest.mark.parametrize("model, line", [
+    ("flow", '      flow: {vision: true, label: Muse, context: 64000}   # gratuit\n'),
+    ("bare", '      bare: {vision: true, context: 4096}\n'),
+    ("empty", '      empty: {vision: true}\n'),
+    ("block", '      block:\n        vision: true\n        context: 8192\n'),
+    ("quoted", '      "quoted": {vision: true, label: \'Vieux\'}\n'),
+])
+def test_marking_a_model_as_reading_images(model, line):
+    text = config.set_vision(LABELLED, "p", model, True)
+    assert line in text
+    cfg = config.parse(text)
+    assert cfg.providers["p"].models[model].vision is True
+    others = {m: s for m, s in config.parse(LABELLED).providers["p"].models.items() if m != model}
+    assert all(cfg.providers["p"].models[m] == s for m, s in others.items())
+
+
+def test_an_existing_vision_setting_is_replaced_not_doubled():
+    text = config.set_vision(LABELLED, "p", "flow", True)
+    off = config.set_vision(text, "p", "flow", False)
+    assert "      flow: {vision: false, label: Muse, context: 64000}   # gratuit\n" in off
+    assert config.parse(off).providers["p"].models["flow"].vision is False
+    assert config.set_vision(off, "p", "flow", True) == text
+
+
+def test_the_vision_of_an_unknown_model_cannot_be_set():
+    with pytest.raises(ValueError, match="^modèle introuvable dans le fichier$"):
+        config.set_vision(LABELLED, "p", "nope", True)
+
+
 def test_a_model_whose_settings_are_not_a_mapping_is_refused():
     with pytest.raises(ValueError, match="^réglages du modèle illisibles$"):
         config.set_label("providers:\n  p:\n    models:\n      m: ~\n", "p", "m", "X")
