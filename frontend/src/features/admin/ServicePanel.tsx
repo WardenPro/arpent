@@ -49,15 +49,17 @@ function State({ ok, children }: { ok: boolean; children: ReactNode }) {
 
 /** « Tester » sends one tiny real request to that model; the result shows inline.
  *  « Changer » gives the model its provider's new name (a free variant withdrawn,
- *  a newer version) and/or the name the picker shows: same settings otherwise,
- *  and the model is tested right away. */
-function ModelTest({ model, label }: { model: string; label: string }) {
+ *  a newer version), the name the picker shows and whether it reads images (a
+ *  pasted image is then sent to it): same settings otherwise, and the model is
+ *  tested right away. */
+function ModelTest({ model, label, vision }: { model: string; label: string; vision: boolean }) {
   const test = useTestProvider()
   const rename = useRenameModel()
   const [editing, setEditing] = useState(false)
   const provider = model.slice(0, model.indexOf('/') + 1)
   const [name, setName] = useState(model.slice(provider.length))
   const [shown, setShown] = useState(label)
+  const [seesImages, setSeesImages] = useState(vision)
   const result = test.data
 
   function save(e: FormEvent) {
@@ -66,7 +68,12 @@ function ModelTest({ model, label }: { model: string; label: string }) {
     const next = name.trim()
     const nextLabel = shown.trim()
     rename.mutate(
-      { model, name: next, ...(nextLabel !== label && { label: nextLabel }) },
+      {
+        model,
+        name: next,
+        ...(nextLabel !== label && { label: nextLabel }),
+        ...(seesImages !== vision && { vision: seesImages }),
+      },
       {
         onSuccess: () => {
           setEditing(false)
@@ -104,6 +111,14 @@ function ModelTest({ model, label }: { model: string; label: string }) {
             maxLength={40}
             className="w-40 rounded-md border border-line bg-transparent px-2 py-1 text-xs"
           />
+          <label className="flex items-center gap-1 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={seesImages}
+              onChange={(e) => setSeesImages(e.target.checked)}
+            />
+            Lit les images
+          </label>
           <button
             type="submit"
             disabled={rename.isPending || !name.trim() || !shown.trim()}
@@ -135,6 +150,7 @@ function ModelTest({ model, label }: { model: string; label: string }) {
     <li className="flex flex-wrap items-center gap-2 text-sm">
       <span>{label}</span>
       <code className="text-xs text-muted">{model}</code>
+      {vision && <span className="text-xs text-muted">lit les images</span>}
       <button
         type="button"
         onClick={() => test.mutate(model)}
@@ -149,6 +165,7 @@ function ModelTest({ model, label }: { model: string; label: string }) {
           test.reset()
           setName(model.slice(provider.length))
           setShown(label)
+          setSeesImages(vision)
           setEditing(true)
         }}
         aria-label={`Changer le modèle ${model}`}
@@ -177,7 +194,12 @@ function Providers({ status }: { status: ServiceStatus }) {
           // Keyed by place, not name: a renamed model keeps its row and its test.
           p.models.map((m, i) => (
             // Stryker disable next-line StringLiteral: equal keys only make React warn, each row still renders
-            <ModelTest key={`${p.name}#${i}`} model={m} label={p.labels[i] ?? m} />
+            <ModelTest
+              key={`${p.name}#${i}`}
+              model={m}
+              label={p.labels[i] ?? m}
+              vision={p.vision[i] ?? false}
+            />
           )),
         )}
       </ul>

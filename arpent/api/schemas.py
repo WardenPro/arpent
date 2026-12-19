@@ -736,6 +736,8 @@ class ProviderStatus(BaseModel):
     models: list[str]
     # What the picker shows for each of `models`, in the same order.
     labels: list[str]
+    # Whether each of `models` reads images (`vision`), in the same order.
+    vision: list[bool] = []
     # Whether the variable its apiKey names is set; never the key itself (T7).
     key_set: bool
 
@@ -851,6 +853,8 @@ class ModelRenameIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     # The name the picker shows; omitted, the model keeps the one it had.
     label: Optional[str] = Field(None, min_length=1, max_length=40)
+    # Whether it reads images; omitted, the model keeps the setting it had.
+    vision: Optional[bool] = None
 
 
 class ProviderTestOut(BaseModel):

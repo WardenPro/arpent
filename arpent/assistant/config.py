@@ -253,7 +253,18 @@ def set_label(text: str, provider: str, model: str, label: str) -> str:
     if not 0 < len(label) <= 40:
         raise ValueError("le nom affiché doit faire de 1 à 40 caractères")
     # equivalent mutant: ensure_ascii=None is falsy too, the accents stay as they are
-    quoted = json.dumps(label, ensure_ascii=False)
+    return _set_setting(text, provider, model, "label", json.dumps(label, ensure_ascii=False))
+
+
+def set_vision(text: str, provider: str, model: str, vision: bool) -> str:
+    """`text` with model `model` of `provider` marked as reading images or not:
+    a pasted image is then sent to it rather than only named. Same rules as
+    `set_label`: only that setting changes."""
+    return _set_setting(text, provider, model, "vision", "true" if vision else "false")
+
+
+def _set_setting(text: str, provider: str, model: str, name: str, value: str) -> str:
+    """`text` with setting `name` of that model written `value` (YAML already)."""
     root = yaml.compose(text)
     models = _child(_child(_child(root, "providers")[1], provider)[1], "models")[1]
     key, spec = _child(models, model)
@@ -261,13 +272,13 @@ def set_label(text: str, provider: str, model: str, label: str) -> str:
         raise ValueError("modèle introuvable dans le fichier")
     if not isinstance(spec, yaml.MappingNode):
         raise ValueError("réglages du modèle illisibles")
-    elif (current := _child(spec, "label")[1]) is not None:
-        start, end, new = current.start_mark.index, current.end_mark.index, quoted
+    elif (current := _child(spec, name)[1]) is not None:
+        start, end, new = current.start_mark.index, current.end_mark.index, value
     elif spec.flow_style:  # {context: 4} → {label: "X", context: 4}
         start = end = spec.start_mark.index + 1
-        new = f"label: {quoted}" + (", " if spec.value else "")
+        new = f"{name}: {value}" + (", " if spec.value else "")
     else:  # a block mapping: a line of its own, before the first setting
         first = spec.value[0][0]
         start = end = first.start_mark.index
-        new = f"label: {quoted}\n" + " " * first.start_mark.column
+        new = f"{name}: {value}\n" + " " * first.start_mark.column
     return text[:start] + new + text[end:]

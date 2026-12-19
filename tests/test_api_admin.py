@@ -143,7 +143,7 @@ def test_status_shows_providers_mcp_and_databases_without_secrets(monkeypatch):
     admin = login(app, "boss@x.fr", admin=True)
     body = admin.get("/api/v1/admin/status").json()
     assert body["providers"] == [{"name": "local", "type": "fake", "models": ["local/rapide"], "labels": ["Rapide"],
-                                  "key_set": True}]
+                                  "vision": [False], "key_set": True}]
     assert body["mcp"]["ok"] and body["mcp"]["tools"] > 10
     assert set(body["databases"]) >= {"listings_db", "dvf_db"}
     assert "sk-live" not in str(body)
@@ -276,3 +276,37 @@ def test_changing_the_name_the_picker_shows(tmp_path, monkeypatch):
     r = admin.put("/api/v1/admin/providers/model",
                   json={"model": "local/autre", "name": "autre", "label": "x" * 41})
     assert r.status_code == 422
+
+
+def test_marking_a_model_as_reading_images(tmp_path, monkeypatch):
+    path = tmp_path / "providers.yaml"
+    path.write_text("providers:\n  local:\n    type: fake\n    models:\n"
+                    "      nano: {label: Mistral 5, context: 64000}  # gratuit\n"
+                    "      autre: {vision: true}\n", encoding="utf-8")
+    monkeypatch.setenv("ARPENT_PROVIDERS", str(path))
+    app, _ = app_with([{"text": "OK"}])
+    app.state.assistant.config = config.load(path)
+    admin = login(app, "boss@x.fr", admin=True)
+    assert admin.get("/api/v1/admin/status").json()["providers"][0]["vision"] == [False, True]
+
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/nano", "name": "nano", "vision": True})
+    assert r.status_code == 200
+    assert r.json()["providers"][0]["vision"] == [True, True]
+    assert r.json()["providers"][0]["labels"] == ["Mistral 5", "autre"]
+    assert "      nano: {vision: true, label: Mistral 5, context: 64000}  # gratuit\n" in path.read_text(
+        encoding="utf-8")
+    # The picker learns it: the composer stops warning that the image stays out.
+    assert app.state.assistant.config.public_models()[0]["vision"] is True
+
+    unchanged = path.read_text(encoding="utf-8")
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/nano", "name": "nano", "vision": True})
+    assert r.status_code == 200 and path.read_text(encoding="utf-8") == unchanged
+    r = admin.put("/api/v1/admin/providers/model",
+                  json={"model": "local/autre", "name": "autre", "vision": False})
+    assert r.json()["providers"][0]["vision"] == [True, False]
+    with db.session() as s:
+        actions = [a.action for a in s.scalars(select(AuditLog).order_by(AuditLog.id))]
+    assert actions.count("model_vision_set") == 2
+    assert "model_renamed" not in actions and "model_relabeled" not in actions

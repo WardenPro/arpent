@@ -8,8 +8,9 @@
 # Models: `label` is what the picker shows; `tools: false` for a model that
 # cannot call tools (it then answers without searching); `vision: true` for a
 # model that reads images: an image pasted in a chat is then sent to it (without
-# it, the model only learns its name). Prices are in $ per
-# million tokens; they feed the monthly usage gauge and the admin's cost figures
+# it, the model only learns its name; the admin page's « Changer » sets it too).
+# Prices are in $ per million tokens; they feed the monthly usage gauge and the
+# admin's cost figures
 # (0, the default, for self-hosted). Copy them from the provider's price page:
 #   cost_in / cost_out               input and output price
 #   cache_read_in / cache_write_in   prompt-cache reads and writes. Unset, they
