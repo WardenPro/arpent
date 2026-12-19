@@ -99,6 +99,27 @@ def build(path):
 }
 
 
+@pytest.fixture(autouse=True)
+def log_setups(monkeypatch):
+    """`main` sets the process's logging up; here that would take pytest's away."""
+    from arpent import logs
+
+    calls = []
+    monkeypatch.setattr(logs, "setup", lambda: calls.append(1))
+    return calls
+
+
+class _Clock:
+    """`time` for bootstrap.build: each monotonic() is two seconds later."""
+
+    def __init__(self) -> None:
+        self.t = 100.0
+
+    def monotonic(self) -> float:
+        self.t += 2.0
+        return self.t
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     builders = tmp_path / "builders"
@@ -114,6 +135,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, "backfill",
                         lambda refresh_distances=False: backfills.append(refresh_distances)
                         or {"insee": "fait", "distances": "fait"})
+    monkeypatch.setattr(bootstrap, "time", _Clock())
     path = tmp_path / "data" / "dvf.duckdb"
     path.parent.mkdir()
 
@@ -312,7 +334,8 @@ def test_the_environment_is_restored_to_its_previous_values(monkeypatch):
     assert "DVF_TMP_DIR" not in os.environ
 
 
-def test_one_run_at_a_time(world):
+def test_one_run_at_a_time(world, caplog):
+    caplog.set_level("INFO", logger="arpent.bootstrap")
     with bootstrap._exclusive(world.path) as mine:
         assert mine is True
         with bootstrap._exclusive(world.path) as other:
@@ -320,6 +343,7 @@ def test_one_run_at_a_time(world):
         done = world.run()
     assert world.names() == []
     assert done == dict.fromkeys(ALL, "déjà en cours ailleurs")
+    assert caplog.messages == ["init : déjà en cours dans un autre processus"]
     assert world.backfills == []
     with bootstrap._exclusive(world.path) as again:
         assert again is True
@@ -362,9 +386,63 @@ def test_a_builder_that_dies_halfway_leaves_the_file_as_it_was(world, monkeypatc
 def test_an_up_to_date_file_is_neither_copied_nor_rewritten(world, monkeypatch):
     world.run()
     before = world.path.stat().st_mtime_ns
-    monkeypatch.setattr(bootstrap, "_copy", lambda *a: pytest.fail("copied"))
-    world.run(now=NOW + dt.timedelta(days=1))
+    monkeypatch.setattr(bootstrap, "_update", lambda *a: pytest.fail("updated"))
+    done = world.run(now=NOW + dt.timedelta(days=1))
+    assert {k: done[k] for k in ALL} == dict.fromkeys(ALL, "à jour")
     assert world.path.stat().st_mtime_ns == before
+
+
+def test_each_build_is_logged_with_its_reason_and_time(world, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="arpent.bootstrap")
+    world.run()
+    assert [m for m in caplog.messages if m.startswith("init rents")] == [
+        "init rents : construction (absent)", "init rents : construit en 2 s"]
+    caplog.clear()
+    world.age("rents", 1, complete=False)
+    monkeypatch.setenv("FAKE_RENTS", "1")
+    world.run()
+    assert [m for m in caplog.messages if m.startswith("init rents")] == [
+        "init rents : construction (incomplet la dernière fois)",
+        "init rents : incomplet en 2 s"]
+
+
+def test_the_data_folder_is_made_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARPENT_BUILDERS_DIR", str(tmp_path / "none"))
+    monkeypatch.setattr(bootstrap, "backfill", lambda refresh_distances=False: {})
+    path = tmp_path / "a" / "b" / "dvf.duckdb"
+    done = bootstrap.run(path, now=NOW)
+    assert done["dvf"] == "échec (absent), réessayé au prochain lancement"
+    assert (tmp_path / "a" / "b" / "dvf.duckdb.init.lock").exists()
+
+
+def test_now_is_utc_to_the_second(monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")  # UTC+14: never mistaken for UTC
+    time.tzset()
+    try:
+        got = bootstrap._now()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    utc = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    assert got.tzinfo is None and got.microsecond == 0
+    assert abs((utc - got).total_seconds()) < 5
+
+
+def test_a_log_left_by_a_writer_that_died_is_folded_in(tmp_path):
+    src, work, path = (tmp_path / n for n in ("a.duckdb", "w.duckdb", "p.duckdb"))
+    con = duckdb.connect(str(src))
+    con.execute("CREATE TABLE t AS SELECT 42 AS x")
+    # Still open: the table is in a.duckdb.wal only, as after a crash.
+    assert (tmp_path / "a.duckdb.wal").exists()
+    bootstrap._copy(src, work)
+    con.close()
+    bootstrap._swap(work, path)
+    assert not (tmp_path / "w.duckdb.wal").exists()
+    check = duckdb.connect(str(path), read_only=True)
+    assert check.execute("SELECT x FROM t").fetchall() == [(42,)]
+    check.close()
 
 
 def test_the_copy_takes_the_log_and_the_swap_drops_the_old_one(tmp_path):
@@ -459,7 +537,9 @@ def test_a_dataset_that_follows_the_sales_has_no_age_of_its_own():
 def test_a_missing_builder_is_a_failure_not_a_crash(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv("ARPENT_BUILDERS_DIR", str(tmp_path))
     assert bootstrap.build(BY_NAME["rents"], tmp_path / "x.duckdb", tmp_path) is None
-    assert f"FileNotFoundError: {tmp_path / 'build_rents.py'} introuvable" in caplog.text
+    assert caplog.messages == [
+        f"init rents : échec (FileNotFoundError: {tmp_path / 'build_rents.py'} introuvable "
+        "(ARPENT_BUILDERS_DIR)), données précédentes gardées"]
 
 
 def test_the_real_builders_are_found_in_the_checkout(monkeypatch):
@@ -491,6 +571,17 @@ def test_status_without_a_file_says_nothing_is_there(tmp_path):
     assert [r["rows"] for r in rows] == [0] * 5
     assert bootstrap.describe(rows[0]) == (
         "ventes DVF                        0 lignes  données non datées, jamais daté")
+
+
+def test_undated_data_is_not_called_incomplete(world):
+    world.run()
+    con = duckdb.connect(str(world.path))
+    con.execute("DROP TABLE arpent_datasets")
+    con.close()
+    rows = bootstrap.status(world.path)
+    assert [r["complete"] for r in rows] == [True] * 5
+    assert bootstrap.describe(rows[4]) == (
+        "loyers par commune                2 lignes  données non datées, jamais daté")
 
 
 def test_status_dates_each_dataset(world):
@@ -529,8 +620,9 @@ def test_main_runs_then_prints_the_dates(world, monkeypatch, capsys, argv, env, 
     assert bootstrap.main(argv) == 0
     assert seen == [(world.path, refresh)]
     out = capsys.readouterr().out.splitlines()
-    assert out[:2] == ["init rents : à jour", f"base {world.path}"]
-    assert len(out) == 7
+    assert out == ["init rents : à jour", f"base {world.path}",
+                   *(bootstrap.describe(r) for r in bootstrap.status(world.path))]
+    assert out[2].startswith("ventes DVF")
 
 
 def test_status_builds_nothing_even_when_switched_off(world, monkeypatch, capsys):
@@ -539,6 +631,21 @@ def test_status_builds_nothing_even_when_switched_off(world, monkeypatch, capsys
     monkeypatch.setattr(bootstrap, "run", lambda *a, **k: pytest.fail("ran"))
     assert bootstrap.main(["--status"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == f"base {world.path}"
+
+
+def test_main_sets_the_logs_up_and_says_what_it_does(monkeypatch, capsys, log_setups):
+    with pytest.raises(SystemExit):
+        bootstrap.main(["--help"])
+    out = capsys.readouterr().out
+    assert out.startswith("usage: arpent-init [-h] [--status] [--refresh]")
+    for text in ("Les données de référence de dvf.duckdb : construites quand elles "
+                 "manquent, refaites quand elles ont passé leur âge.",
+                 "dire ce que la base contient, sans rien construire",
+                 "tout reconstruire maintenant (ARPENT_INIT_REFRESH=1)"):
+        assert text in " ".join(out.split()), text
+    monkeypatch.setenv("ARPENT_INIT", "0")
+    bootstrap.main([])
+    assert log_setups == [1]
 
 
 def test_main_never_stops_the_site(monkeypatch, capsys):
@@ -637,3 +744,14 @@ def test_the_worker_can_be_told_not_to(monkeypatch, caplog):
     assert asyncio.run(data.tick(now=5.0)) is False
     assert "init: not started: no python" in caplog.text
     assert data.proc is None
+
+
+def test_without_a_dvf_file_the_error_says_who_builds_it(tmp_path, monkeypatch):
+    from arpent import opendata
+
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", str(tmp_path / "none.duckdb"))
+    with pytest.raises(RuntimeError) as err:
+        opendata._open_duckdb()
+    assert str(err.value) == (
+        f"DVF DuckDB file not found at {tmp_path / 'none.duckdb'}. The worker builds it at "
+        "start (or run arpent-init; set DVF_DB_PATH to use an existing .duckdb file).")

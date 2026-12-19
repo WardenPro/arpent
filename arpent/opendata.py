@@ -270,14 +270,19 @@ async def dvf_search(
 
 def _datasets(con: Any) -> list[dict]:
     """The date of each reference dataset, as `arpent-init` recorded it."""
+    # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+    # (the table name compared as a value stays in lower case, on the next line)
     if not con.execute("SELECT 1 FROM duckdb_tables() "
+                       # equivalent mutant: SQL keywords are case-insensitive
                        "WHERE table_name = 'arpent_datasets'").fetchall():
         return []  # built by hand, never through arpent-init
     rows = con.execute(
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         "SELECT name, edition, built_at, complete FROM arpent_datasets ORDER BY name"
     ).fetchall()
-    return [{"name": n, "data_until": e, "built_at": str(b) if b else None,
-             "complete": c} for n, e, b, c in rows]
+    # arpent-init dates every row it writes: built_at is never NULL.
+    return [{"name": n, "data_until": e, "built_at": str(b), "complete": c}
+            for n, e, b, c in rows]
 
 
 async def dvf_db_info() -> dict:

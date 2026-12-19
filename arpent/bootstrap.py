@@ -121,6 +121,7 @@ def _now() -> dt.datetime:
 
 def _has(con: Any, table: str) -> bool:
     return bool(con.execute(
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         "SELECT 1 FROM duckdb_tables() WHERE table_name = ?", [table]).fetchall())
 
 
@@ -146,6 +147,7 @@ def read_state(path: Path) -> dict[str, State]:
         dated = {}
         if _has(con, "arpent_datasets"):
             dated = {r[0]: r[1:] for r in con.execute(
+                # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
                 "SELECT name, built_at, complete, edition FROM arpent_datasets").fetchall()}
         out = {}
         for ds in DATASETS:
@@ -162,6 +164,7 @@ def _record(path: Path, ds: Dataset, built_at: dt.datetime, complete: bool) -> N
     con = duckdb.connect(str(path))
     try:
         con.execute(META_DDL)
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         con.execute("INSERT OR REPLACE INTO arpent_datasets VALUES (?, ?, ?, ?, ?)",
                     [ds.name, _edition(con, ds), built_at, _rows(con, ds.table), complete])
     finally:
@@ -204,9 +207,10 @@ def _discard(path: Path) -> None:
 def _copy(src: Path, dst: Path) -> None:
     """`src` and its write-ahead log, if a writer died before folding it in."""
     _discard(dst)
-    for s, d in zip(_with_wal(src), _with_wal(dst), strict=True):
+    for suffix in ("", ".wal"):
+        s = src.with_name(src.name + suffix)
         if s.exists():
-            shutil.copyfile(s, d)
+            shutil.copyfile(s, dst.with_name(dst.name + suffix))
 
 
 def _swap(work: Path, path: Path) -> None:
@@ -217,6 +221,7 @@ def _swap(work: Path, path: Path) -> None:
 
     con = duckdb.connect(str(work))
     try:
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         con.execute("CHECKPOINT")
     finally:
         con.close()
@@ -313,10 +318,9 @@ def build(ds: Dataset, path: Path, tmp: Path) -> Optional[bool]:
     return complete
 
 
-def run(path: Optional[Path] = None, *, refresh: bool = False,
+def run(path: Path, *, refresh: bool = False,
         now: Optional[dt.datetime] = None) -> dict[str, str]:
     """Build what is missing or too old; what happened to each dataset."""
-    path = path or _dvf_path()
     now = now or _now()
     path.parent.mkdir(parents=True, exist_ok=True)
     rebuilt: set[str] = set()
@@ -367,7 +371,7 @@ def _update(path: Path, refresh: bool, now: dt.datetime, rebuilt: set[str]) -> d
 def _build_into(ds: Dataset, why: str, path: Path, work: Path, tmp: Path,
                 now: dt.datetime, rebuilt: set[str]) -> str:
     log.info("init %s : construction (%s)", ds.name, why)
-    tmp.mkdir(parents=True, exist_ok=True)
+    tmp.mkdir(exist_ok=True)  # in path.parent, which run() made
     _copy(path, work)
     complete = build(ds, work, tmp)
     if complete is None or read_state(work)[ds.name].rows == 0:
@@ -397,9 +401,8 @@ def backfill(*, refresh_distances: bool = False) -> dict[str, str]:
 
 # ------------------------------------------------------------------ status
 
-def status(path: Optional[Path] = None) -> list[dict[str, Any]]:
+def status(path: Path) -> list[dict[str, Any]]:
     """What the file holds and how old it is, dataset by dataset."""
-    path = path or _dvf_path()
     states = read_state(path)
     out = []
     for ds in DATASETS:
@@ -423,16 +426,20 @@ def describe(row: dict[str, Any]) -> str:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    ap = argparse.ArgumentParser(
+        prog="arpent-init", description="Les données de référence de dvf.duckdb : "
+        "construites quand elles manquent, refaites quand elles ont passé leur âge.")
     ap.add_argument("--status", action="store_true",
                     help="dire ce que la base contient, sans rien construire")
     ap.add_argument("--refresh", action="store_true",
                     help="tout reconstruire maintenant (ARPENT_INIT_REFRESH=1)")
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from . import logs
+
+    logs.setup()
     path = _dvf_path()
     try:
-        if not args.status and os.getenv("ARPENT_INIT", "1") == "0":
+        if not args.status and os.getenv("ARPENT_INIT") == "0":
             print("init : désactivée (ARPENT_INIT=0)")
             return 0
         if not args.status:
