@@ -51,7 +51,7 @@ from arpent.appdb import accounts, db
 from arpent.appdb.models import Agent, Chat, Usage, User
 from arpent.assistant import agents, config, mcp_bridge, service
 from arpent.assistant.providers.anthropic import AnthropicProvider
-from arpent.assistant.providers.base import ToolSpec
+from arpent.assistant.providers.base import CHECK_MARK, ToolSpec
 
 CHARS_PER_TOKEN = 3.5  # estimation : prose française et JSON, sans le tokenizer Anthropic
 LOOKBACK_BLOCKS = 20  # au-delà, un point de rupture ne retrouve plus l'entrée d'avant
@@ -228,11 +228,17 @@ class FakeAnthropic:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
-        found = re.search(r"# Ton rôle : (.+?)\n", body["system"][0]["text"])
+        system = body["system"][0]["text"]
+        found = re.search(r"# Ton rôle : (.+?)\n", system)
         role = found.group(1) if found else ""
-        steps = self.script[role]  # KeyError : le scénario ne joue pas ce rôle
-        step = steps[min(self.step[role], len(steps) - 1)]
-        self.step[role] += 1
+        step: tuple[Any, ...]
+        if system.startswith(CHECK_MARK):
+            # Le contrôle de fin de réponse (`loop.CHECK`) : facturé, hors scénario.
+            step = ("verdict", "NON")
+        else:
+            steps = self.script[role]  # KeyError : le scénario ne joue pas ce rôle
+            step = steps[min(self.step[role], len(steps) - 1)]
+            self.step[role] += 1
         bill = self._bill(body)
         self.bills.append(bill)
         n = len(self.bills)
@@ -258,7 +264,7 @@ class FakeAnthropic:
                 ("content_block_stop", {"type": "content_block_stop", "index": 0}),
             ]
         else:
-            text = _prose(step[1])
+            text = step[1] if step[0] == "verdict" else _prose(step[1])
             out, stop = _tokens(text), "end_turn"
             events += [
                 ("content_block_start", {"type": "content_block_start", "index": 0,
