@@ -34,7 +34,7 @@ from ..appdb import db as appdb
 from ..appdb.models import AgentRun, Chat, Document, now
 from . import loop, runs, service
 
-CHAT_BUDGET_S = 300.0
+CHAT_BUDGET_S = 600.0
 CHAT_TIMEOUT_S = CHAT_BUDGET_S + runs.ANSWER_MARGIN_S
 
 log = logging.getLogger(__name__)

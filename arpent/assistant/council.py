@@ -29,8 +29,8 @@ from .providers.base import Message, Provider, ToolSpec
 
 MAX_AGENTS = 3
 MAX_ROUNDS = 2
-SUB_MAX_CALLS = 4
-TIMEOUT_S = 240.0
+SUB_MAX_CALLS = 8
+TIMEOUT_S = 360.0
 MAX_ANSWER_CHARS = 4000
 
 def _roster() -> str:

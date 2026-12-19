@@ -36,7 +36,10 @@ from .providers.base import (
     Usage,
 )
 
-MAX_MODEL_CALLS = 8
+# A question over several ads (prices, rents around each, a cash-flow for each)
+# takes a few dozen tool calls: under that, the model ran out of calls midway
+# and ended on what it had not done.
+MAX_MODEL_CALLS = 25
 TOOL_TIMEOUT_S = 60.0
 # A live search goes through the Web Unlocker, which can take 150 s on a
 # hard page: the usual 60 s would cut every paid search short.
