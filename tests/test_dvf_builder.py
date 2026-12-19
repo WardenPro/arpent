@@ -174,6 +174,32 @@ def test_a_broken_grid_does_not_fail_the_sales_build(tmp_path, capsys):
     assert "H3" in capsys.readouterr().out
 
 
+def test_a_failed_rents_reference_does_not_fail_the_sales_build(monkeypatch, tmp_path, capsys):
+    """build_rents.py is loaded by path and its failure only reported, like the grid.
+    Its `build` is swapped for one that fails as an unreachable data.gouv.fr would."""
+    import importlib.util
+
+    original = importlib.util.spec_from_file_location
+
+    def spec(name, path, *a, **kw):
+        found = original(name, path, *a, **kw)
+        if name == "build_rents":
+            load = found.loader.exec_module
+
+            def exec_module(module):
+                load(module)
+                module.build = lambda db_path: (_ for _ in ()).throw(
+                    OSError("data.gouv.fr unreachable"))
+            found.loader.exec_module = exec_module
+        return found
+
+    monkeypatch.setattr(importlib.util, "spec_from_file_location", spec)
+    build_dvf._build_rents(tmp_path / "dvf.duckdb")
+    out = capsys.readouterr().out
+    assert "rents failed (OSError: data.gouv.fr unreachable)" in out
+    assert "build_rents.py" in out
+
+
 def test_the_grid_loads_h3_from_a_shallow_path_like_the_image(monkeypatch):
     """Régression : dans l'image du builder le script est /app/build_h3.py, qui
     n'a pas de grand-parent. `parents[2]` levait IndexError et la grille H3
@@ -199,7 +225,7 @@ def test_a_requested_year_that_is_not_published_is_reported(monkeypatch, tmp_pat
     monkeypatch.setattr(build_dvf, "_download", lambda *a: pytest.fail("nothing to download"))
     monkeypatch.setenv("DVF_YEARS", "1999")
     monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
-    for step in ("H3", "SECTIONS", "POIS"):
+    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
         monkeypatch.setenv(f"DVF_SKIP_{step}", "1")
     assert build_dvf.main() == 1
     out = capsys.readouterr().out

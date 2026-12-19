@@ -266,7 +266,8 @@ def test_the_general_agent_delegates_every_sum():
     assert "borrowing_capacity" not in prompt and "dossier" not in prompt
     assert "pure conversation" not in prompt  # no more « answer it yourself » loophole
     # A specialist keeps the tool guide, and the rule that names its calculator.
-    assert ("de cash-flow de tête : borrowing_capacity / rent_capacity / rental_cashflow.\n"
+    assert ("de cash-flow de tête : borrowing_capacity / rent_capacity / rental_cashflow "
+            "(sans loyer dans l'annonce : rent_estimate d'abord).\n"
             in council.system_prompt(budget))
     # The consultation says who holds which calculator.
     line = next(x for x in council.CONSULT_AGENTS.description.splitlines()

@@ -9,6 +9,8 @@ COPY build_dvf.py /app/build_dvf.py
 COPY build_sections.py /app/build_sections.py
 # Stations (SNCF) and schools (Annuaire de l'éducation), ~4 MB of downloads.
 COPY build_pois.py /app/build_pois.py
+# Rents per commune (« Carte des loyers », data.gouv.fr), ~10 MB of downloads.
+COPY build_rents.py /app/build_rents.py
 
 # /data is the DB volume; /tmp/dvf and /tmp/cadastre are scratch for downloads.
 VOLUME ["/data"]

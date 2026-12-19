@@ -58,7 +58,9 @@ Pour **« combien je peux acheter / louer ? »**, appelle `borrowing_capacity`
 (ou `rent_capacity`) : le budget est calculé, jamais estimé de tête. Cite ses
 hypothèses, notamment brut ou net. Pour un **cash-flow locatif** (impôt,
 impayés, vacance), `rental_cashflow` : il calcule même avec seulement le prix
-et le loyer, en annonçant ses hypothèses par défaut.
+et le loyer, en annonçant ses hypothèses par défaut. Pas de loyer dans
+l'annonce : `rent_estimate(insee|city, property_type, surface, rooms)` le
+donne pour toute commune de France (Carte des loyers, charges comprises).
 
 `guide(intent)` donne la marche à suivre par intention : `terrain`, `logement`,
 `location`, `voiture`, `zone`, `budget`. `guide()` les liste toutes.
@@ -144,6 +146,8 @@ _LOCATION = """\
 
 1. `rental_yield(city=…)` — loyer médian €/m² × 12 / prix de vente médian €/m².
    Les deux côtés viennent avec leur taille d'échantillon ; lis `caveats`.
+   Moins de 3 locations en cache : le loyer vient de la Carte des loyers
+   (`rent_source`, `reference`), jamais un rendement inventé.
 2. `dossier(place=…)` porte le même rendement, avec les risques et le DPE.
 3. Le rendement est **brut** et c'est un **plafond** : loyers *demandés* contre
    prix *signés*, charges parfois comprises dans le loyer affiché, et ni taxe
@@ -154,14 +158,19 @@ _LOCATION = """\
    régime, tranche) ; le reste prend une valeur par défaut listée dans
    `defaults_used`. Calcule d'abord, ne demande qu'après : cite `summary`,
    les `assumptions`, chaque `warnings`, puis dis quels chiffres réels
-   préciseraient le plus le résultat. Pas de loyer donné → prends le loyer
-   médian de `rental_yield` × la surface et dis-le.
+   préciseraient le plus le résultat. **Pas de loyer donné** → un appel
+   `rent_estimate(insee=…, property_type=…, surface=…, rooms=…)` par bien,
+   puis `estimate.rent_monthly` comme loyer. C'est un loyer d'annonce
+   **charges comprises** et **non meublé** : passe aussi les charges de
+   copropriété de l'annonce (`co_ownership_annual`), dis d'où vient le loyer
+   et donne la fourchette (`low`–`high`). Ne t'arrête jamais faute de loyer.
 5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la
    fragilise (vacance, travaux, DPE), le régime fiscal le plus favorable, ce
    que tu négocierais. Les outils chiffrent, c'est toi qui juges.
 6. Les locations ne sont en cache que pour les départements déjà indexés. Un
    `rents.n = 0` veut dire « pas de données ici », pas « pas de marché » :
-   `./ops/index.sh <dept> for_rent` les collecte.
+   `rent_estimate` couvre toutes les communes, et
+   `./ops/index.sh <dept> for_rent` collecte les annonces.
 """
 
 _VOITURE = """\
@@ -222,7 +231,8 @@ _BUDGET = """\
 6. Achat pour louer : `rental_cashflow(price, rent_monthly,
    monthly_payment=<celle de borrowing_capacity>)` donne le cash-flow après
    impôt, impayés et vacance, même s'il manque des chiffres (hypothèses
-   listées). Puis donne ton avis sur l'opération.
+   listées). Loyer inconnu → `rent_estimate(insee=…, surface=…)` d'abord.
+   Puis donne ton avis sur l'opération.
 """
 
 PLAYBOOKS: dict[str, str] = {

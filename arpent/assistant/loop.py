@@ -183,7 +183,8 @@ def system_prompt(paid: bool = False, delegate: bool = False) -> str:
     the specialists (`council.py`) rather than through the MCP tools."""
     text = SYSTEM.format(
         budget="consulte conseiller-budget" if delegate
-        else "borrowing_capacity / rent_capacity / rental_cashflow",
+        else ("borrowing_capacity / rent_capacity / rental_cashflow (sans loyer dans "
+              "l'annonce : rent_estimate d'abord)"),
         instructions=DELEGATE if delegate else playbook.INSTRUCTIONS,
         max_ids=ui_tools.MAX_IDS)
     if not paid:
