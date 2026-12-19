@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -40,6 +42,11 @@ from .providers.base import (
 # takes a few dozen tool calls: under that, the model ran out of calls midway
 # and ended on what it had not done.
 MAX_MODEL_CALLS = 25
+# TEMPORARY debug trace (to remove once the « never answers » bug is
+# understood): one log line per model call, tool result and end of turn, on
+# the `arpent.assistant.trace` logger. On unless ARPENT_ASSISTANT_TRACE=0.
+trace_log = logging.getLogger("arpent.assistant.trace")
+TRACE_CHARS = 600
 TOOL_TIMEOUT_S = 60.0
 # A live search goes through the Web Unlocker, which can take 150 s on a
 # hard page: the usual 60 s would cut every paid search short.
@@ -54,6 +61,8 @@ OUT_OF_CALLS = ("[Note du site, pas de la personne] Dernier appel au modèle pou
                 "appeler d'autre outil. N'annonce aucun calcul ni aucune recherche à "
                 "venir : ils ne seraient pas faits. Dis ce qui reste à vérifier : la "
                 "personne pourra te demander de continuer.")
+# The last call also forbids tools (`answer_only`); a provider that ignores
+# that still gets this answer for each call, and the turn ends on `CUT_SHORT`.
 NOT_RUN = ('{"error": "non exécuté : plus d\'appel au modèle disponible pour cette '
            'question"}')
 # Sent (not stored) after a reply that only announced work (« Je vais calculer… »)
@@ -85,6 +94,8 @@ CHECK_CHARS = 800
 CHECK_TOKENS = 256
 # Added to a reply that still ends on a promise when no call is left to keep it:
 # the person sees the answer is unfinished and how to get the rest.
+CUT_SHORT = ("_Arrêt après {n} appels au modèle, avant la réponse finale. Écris « continue » "
+             "pour qu'il reprenne là où il en est._")
 UNFINISHED = ("_Réponse incomplète : l'assistant a annoncé une suite sans la faire. "
               "Écris « continue » pour qu'il la fasse._")
 # The last sentence of a reply that promises work instead of doing it. A
@@ -178,6 +189,8 @@ class Turn:
     # it is checked by the model when the words alone do not show a promise
     # (`CHECK`), and one still promising work is marked unfinished (`UNFINISHED`).
     check: bool = False
+    # What the trace lines name the turn by (`_trace`): the chat, or the specialist.
+    trace_id: str = "-"
 
     def time_left(self) -> Optional[float]:
         return None if self.deadline is None else self.deadline - time.monotonic()
@@ -229,6 +242,9 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
              *(turn.documents.tools if turn.documents else []),
              *(turn.shelf.tools if turn.shelf and turn.shelf.results else []),
              *([turn.consult[0]] if turn.consult else [])]
+    asked = next((m.content for m in reversed(history) if m.role == "user"), "")
+    _trace(turn, "start", model=turn.model, tools=len(tools), max_calls=turn.max_calls,
+           time_left=turn.time_left(), history=len(history), question=asked)
     cards: set[str] = set()  # the kinds of card that went out during this turn
     presented: list[str] = []  # the ads the consulted specialists showed
     # A reply that only announced work, sent back with `ANNOUNCED` (at most
@@ -253,24 +269,32 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
             said, announced = announced.content, None
             reply.content = said + "\n\n"
             yield LoopEvent("token", {"text": "\n\n"})
+        info: dict[str, Any] = {}
         try:
-            async for ev in _model(turn, sent, tools, reply):
+            async for ev in _model(turn, sent, tools, reply, answer_only=last, info=info):
                 yield ev
         except ProviderError as e:
+            _trace(turn, "provider_error", call=n + 1, error=str(e))
             if said:  # a whole reply, already shown: kept as it was
                 history.append(Message("assistant", said))
             yield LoopEvent("error", {"message": str(e)})
             return
+        _trace(turn, "model", call=n + 1, of=turn.max_calls, last=last, stop=info.get("stop"),
+               usage=info.get("usage"), text=reply.content[len(said):],
+               tools=[{"name": c.name, "args": c.arguments, "invalid": c.invalid}
+                      for c in reply.tool_calls])
         reply.content = reply.content.rstrip() if said else reply.content
         promised = False
         if not reply.tool_calls:
             promised = announces(reply.content)
             if not promised and turn.check:
                 promised, usage = await _checked(turn, reply.content)
+                _trace(turn, "check", call=n + 1, promised=promised)
                 for ev in usage:
                     yield ev
         if promised and nudges < MAX_NUDGES and _may_nudge(turn, n):
             nudges += 1
+            _trace(turn, "nudge", call=n + 1, nudges=nudges)
             announced = reply
             continue
         if promised and turn.check:
@@ -282,6 +306,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
             block = None if "listings" in cards else ui_tools.auto_block(reply.content, presented, turn.exists)
             if block:
                 yield LoopEvent("ui_block", block)
+            _trace(turn, "end", reason="unfinished" if promised else "answered", call=n + 1,
+                   nudges=nudges, cards=sorted(cards))
             yield LoopEvent("done", {"text": reply.content})
             return
         if last:
@@ -298,8 +324,37 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 yield ev
             if turn.consult and call.name == turn.consult[0].name:
                 presented.extend(_presented(history[-1].content))
-    yield LoopEvent("error", {"message": f"arrêt après {turn.max_calls} appels au modèle : "
-                                         "demande-lui de continuer"})
+    _trace(turn, "end", reason="out_of_calls", nudges=nudges, cards=sorted(cards))
+    message = f"arrêt après {turn.max_calls} appels au modèle : demande-lui de continuer"
+    if not turn.check:
+        yield LoopEvent("error", {"message": message})
+        return
+    # A person reads it: the answer says where it stopped, and is stored like
+    # any answer. An error event alone was shown while streaming, then lost
+    # when the page read the stored conversation back: what remained was the
+    # model's « je calcule… » with no result and no word of why.
+    text = CUT_SHORT.format(n=turn.max_calls)
+    history.append(Message("assistant", text))
+    yield LoopEvent("token", {"text": text})
+    yield LoopEvent("done", {"text": text})
+
+
+def _trace(turn: Turn, event: str, **fields: Any) -> None:
+    """One JSON line on `trace_log` (TEMPORARY, see `trace_log`); texts cut to
+    `TRACE_CHARS`, start and end, so a long answer still shows how it ends."""
+    if os.getenv("ARPENT_ASSISTANT_TRACE", "1") == "0":
+        return
+    def cut(v: Any) -> Any:
+        if isinstance(v, str) and len(v) > TRACE_CHARS:
+            half = TRACE_CHARS // 2
+            return f"{v[:half]} […{len(v)} car.…] {v[-half:]}"
+        if isinstance(v, dict):
+            return {k: cut(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [cut(x) for x in v]
+        return v
+    trace_log.info("%s", json.dumps({"turn": turn.trace_id, "event": event, **cut(fields)},
+                                    ensure_ascii=False, default=str))
 
 
 def announces(text: str) -> bool:
@@ -353,8 +408,14 @@ def _presented(consultation: str) -> list[str]:
 
 
 async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
-                 reply: Message, max_tokens: Optional[int] = None) -> AsyncIterator[LoopEvent]:
-    async for ev in turn.provider.stream(history, tools, max_tokens or turn.max_tokens):
+                 reply: Message, max_tokens: Optional[int] = None,
+                 answer_only: bool = False,
+                 info: Optional[dict[str, Any]] = None) -> AsyncIterator[LoopEvent]:
+    """`info`, when given, gets the call's stop reason and token counts (`_trace`)."""
+    info = {} if info is None else info
+    stream = (turn.provider.stream(history, tools, max_tokens or turn.max_tokens, answer_only=True)
+              if answer_only else turn.provider.stream(history, tools, max_tokens or turn.max_tokens))
+    async for ev in stream:
         if isinstance(ev, TextDelta):
             reply.content += ev.text
             yield LoopEvent("token", {"text": ev.text})
@@ -369,8 +430,10 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
                 data["cost_usd"] = ev.cost_usd  # the provider's bill, not the file's prices
             if turn.model is not None:
                 data["model"] = turn.model
+            info["usage"] = [ev.input_tokens, ev.output_tokens]
             yield LoopEvent("usage", data)
         elif isinstance(ev, Done):
+            info["stop"] = ev.stop_reason
             break
 
 
@@ -412,6 +475,8 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
     else:
         text, failed = await _call_mcp(turn, call)
     history.append(Message("tool", text, tool_call_id=call.id))
+    _trace(turn, "tool", name=call.name, ok=not failed,
+           ms=round((time.monotonic() - started) * 1000), result=text)
     yield LoopEvent("tool_end", {
         "id": call.id, "name": call.name, "ok": not failed,
         "duration_ms": round((time.monotonic() - started) * 1000), "preview": text[:PREVIEW_CHARS],

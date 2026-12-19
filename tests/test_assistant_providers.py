@@ -227,3 +227,29 @@ def test_mark_cache_turns_a_plain_message_into_a_block():
     # An empty assistant message gets no breakpoint (the API refuses an empty block).
     assert anthropic.mark_cache([{"role": "assistant", "content": []}]) == [
         {"role": "assistant", "content": []}]
+
+
+async def test_an_answer_only_call_keeps_the_tools_and_forbids_them(monkeypatch):
+    """The last call of a turn: the history holds tool calls, so the tools stay
+    listed (Anthropic refuses tool blocks without them), but none may be called."""
+    monkeypatch.setenv("TEST_OAI", "sk-oai")
+    monkeypatch.setenv("TEST_ANT", "sk-ant")
+    oai = sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+    ant = sse({"type": "message_stop"}, done=False)
+    for build, body, choice in (
+            (lambda t: openai_compat.OpenAICompatProvider(
+                spec("openai-compatible", "TEST_OAI", baseURL="http://llm.test/v1"), "m", t),
+             oai, "none"),
+            (lambda t: anthropic.AnthropicProvider(spec("anthropic", "TEST_ANT"), "m", t),
+             ant, {"type": "none"})):
+        for answer_only, expected in ((True, choice), (False, None)):
+            seen: list[httpx.Request] = []
+            p = build(transport(body, seen=seen))
+            [e async for e in p.stream(list(HISTORY), [TOOL], 512, answer_only=answer_only)]
+            sent = json.loads(seen[0].content)
+            assert sent["tools"] and sent.get("tool_choice") == expected
+        # No tool listed: nothing to forbid.
+        seen = []
+        p = build(transport(body, seen=seen))
+        [e async for e in p.stream(list(HISTORY), [], 512, answer_only=True)]
+        assert "tool_choice" not in json.loads(seen[0].content)

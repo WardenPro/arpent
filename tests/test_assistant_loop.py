@@ -135,7 +135,7 @@ async def test_invalid_json_arguments_are_sent_back():
     from arpent.assistant.providers.base import ToolCall
 
     class Garbled(FakeProvider):
-        async def stream(self, messages, tools, max_tokens=4096):
+        async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
             self.turn += 1
             if self.turn == 1:
                 yield ToolCall("c", "guide", {}, invalid="{nope")
@@ -290,9 +290,9 @@ class Checked(FakeProvider):
         self.verdicts = list(verdicts)
         self.checks = []
 
-    async def stream(self, messages, tools, max_tokens=4096):
+    async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
         if messages[0].content != loop.CHECK:
-            async for ev in super().stream(messages, tools, max_tokens):
+            async for ev in super().stream(messages, tools, max_tokens, answer_only):
                 yield ev
             return
         self.checks.append((messages, tools, max_tokens))
@@ -463,3 +463,65 @@ def test_the_system_prompt_asks_for_every_ad_in_one_card():
 def test_the_system_prompt_says_to_act_not_announce():
     assert "N'annonce pas une action" in loop.system_prompt()
     assert "N'annonce pas une action" in loop.system_prompt(delegate=True)
+
+
+async def test_the_last_call_forbids_tools():
+    script = [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]}, {"text": "Voilà."}]
+    _, _, fake = await play(script, max_calls=2)
+    assert fake.answer_only == [False, True]
+
+
+async def test_a_turn_cut_short_says_so_in_a_stored_answer():
+    """Seen on the site: 43 tools, five « je calcule… » and nothing else. The
+    model kept calling tools on its last call; the error that said why was
+    shown while streaming, then lost when the page read the conversation back."""
+    calls = [{"tool_calls": [{"name": "nothing_here", "arguments": {}}]}]
+    events, history, fake = await check_play(calls, [], max_calls=3)
+    text = loop.CUT_SHORT.format(n=3)
+    assert fake.turn == 3 and fake.answer_only == [False, False, True]
+    assert [e.type for e in events][-2:] == ["token", "done"] and events[-1].data["text"] == text
+    assert history[-1].role == "assistant" and history[-1].content == text
+    assert history[-2].role == "tool" and history[-2].content == loop.NOT_RUN
+    assert not any(e.type == "error" for e in events)
+    # One call allowed: its tools ran, and the answer says it stopped all the same.
+    events, history, _ = await check_play(calls, [], max_calls=1)
+    assert history[-1].content == loop.CUT_SHORT.format(n=1) and history[-2].role == "tool"
+
+
+async def test_the_debug_trace_follows_the_turn(caplog, monkeypatch):
+    """TEMPORARY trace: every call, tool and end of turn, readable in the logs."""
+    caplog.set_level("INFO", logger="arpent.assistant.trace")
+    script = [{"text": "Je calcule.", "tool_calls": [{"name": "nothing_here", "arguments": {"a": 1}}]},
+              {"text": "Voilà " + "x" * 2000}]
+    await check_play(script, ["NON"], trace_id="chat=7")
+    lines = [json.loads(r.getMessage()) for r in caplog.records]
+    assert [x["event"] for x in lines] == ["start", "model", "tool", "model", "check", "end"]
+    assert all(x["turn"] == "chat=7" for x in lines)
+    assert lines[0]["question"] == "cash-flow ?" and lines[0]["max_calls"] == loop.MAX_MODEL_CALLS
+    assert lines[1]["tools"] == [{"name": "nothing_here", "args": {"a": 1}, "invalid": None}]
+    assert lines[1]["stop"] == "tool_use" and lines[1]["text"] == "Je calcule."
+    assert lines[2]["name"] == "nothing_here" and lines[2]["ok"] is False
+    assert "indisponibles" in lines[2]["result"]
+    long = lines[3]["text"]
+    assert long.startswith("Voilà ") and long.endswith("x") and "[…2006 car.…]" in long
+    assert len(long) < loop.TRACE_CHARS + 30
+    assert lines[5] == {"turn": "chat=7", "event": "end", "reason": "answered", "call": 2,
+                        "nudges": 0, "cards": []}
+    caplog.clear()
+    await check_play([{"tool_calls": [{"name": "x", "arguments": {}}]}], [], max_calls=2)
+    assert json.loads(caplog.records[-1].getMessage())["reason"] == "out_of_calls"
+    caplog.clear()
+    await check_play([{"error": "503"}], [])
+    assert json.loads(caplog.records[-1].getMessage())["event"] == "provider_error"
+    caplog.clear()
+    monkeypatch.setenv("ARPENT_ASSISTANT_TRACE", "0")
+    await check_play([{"text": "ok"}], ["NON"])
+    assert not caplog.records
+
+
+async def test_the_trace_shows_nudges_and_unfinished_answers(caplog):
+    caplog.set_level("INFO", logger="arpent.assistant.trace")
+    await check_play([{"text": ANNOUNCE}], [])
+    events = [json.loads(r.getMessage()) for r in caplog.records]
+    assert [x["nudges"] for x in events if x["event"] == "nudge"] == [1, 2]
+    assert events[-1]["reason"] == "unfinished"

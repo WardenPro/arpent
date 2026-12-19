@@ -143,13 +143,15 @@ class OpenAICompatProvider:
         self.spec, self.model, self.transport = spec, model, transport
 
     def _request(self, messages: list[Message], tools: list[ToolSpec],
-                 max_tokens: int) -> dict[str, Any]:
+                 max_tokens: int, answer_only: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self.model, "messages": wire_messages(messages), "stream": True,
             "max_tokens": max_tokens, "stream_options": {"include_usage": True},
         }
         if tools:
             body["tools"] = wire_tools(tools)
+            if answer_only:
+                body["tool_choice"] = "none"
         if _is_openrouter(self.spec) and self.model.startswith(CLAUDE_ON_OPENROUTER):
             # OpenRouter caches a Claude prompt only when asked: this root marker asks for
             # the automatic 5-minute cache, which bills reads and writes as Anthropic does.
@@ -157,12 +159,12 @@ class OpenAICompatProvider:
         return body
 
     async def stream(self, messages: list[Message], tools: list[ToolSpec],
-                     max_tokens: int = 4096) -> AsyncIterator[Event]:
+                     max_tokens: int = 4096, answer_only: bool = False) -> AsyncIterator[Event]:
         headers = {"Authorization": f"Bearer {key}"} if (key := self.spec.key()) else {}
         async with httpx.AsyncClient(timeout=self.spec.timeout, transport=self.transport) as client:
             try:
                 async with client.stream("POST", f"{self.spec.url}/chat/completions",
-                                         json=self._request(messages, tools, max_tokens),
+                                         json=self._request(messages, tools, max_tokens, answer_only),
                                          headers=headers) as resp:
                     if resp.status_code >= 400:
                         raise ProviderError(error_text(resp.status_code, await resp.aread()))

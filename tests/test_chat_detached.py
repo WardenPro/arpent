@@ -23,7 +23,7 @@ class Slow:
     def __init__(self, delay: float) -> None:
         self.delay = delay
 
-    async def stream(self, messages, tools, max_tokens=4096):
+    async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
         yield TextDelta("Je regarde")
         await asyncio.sleep(self.delay)
         yield TextDelta(" : voici le dossier.")
@@ -224,7 +224,7 @@ def test_a_queued_run_stopped_is_never_claimed():
 class CallsASlowTool:
     """Says what it is about to do, then calls a tool that never answers."""
 
-    async def stream(self, messages, tools, max_tokens=4096):
+    async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
         yield TextDelta("Je cherche les annonces.")
         yield ToolCall("t1", "search_cache", {"city": "Nancy"})
         yield Done("tool_use")

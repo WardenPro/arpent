@@ -122,7 +122,8 @@ class Council:
         result: dict[str, Any] = {"ok": False, "answer": "pas de réponse"}
         async with self.tools(policy) as box:
             turn = loop.Turn(self.provider, box, self.exists, max_tokens=self.max_tokens,
-                             max_calls=SUB_MAX_CALLS, model=self.model)
+                             max_calls=SUB_MAX_CALLS, model=self.model,
+                             trace_id=f"specialist={seed.slug}")
             async for ev in loop.run(turn, history):
                 if ev.type == "usage":
                     # Charged to this specialist, not to the general agent (`service.Recorder`).
