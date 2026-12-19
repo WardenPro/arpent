@@ -75,6 +75,7 @@ def _fold(name: str) -> str:
 
 
 def _available(con: Any) -> bool:
+    # equivalent mutant: SQL keywords are case-insensitive
     return bool(con.execute(
         "SELECT 1 FROM duckdb_tables() WHERE table_name = 'ref_rents'").fetchall())
 
@@ -106,37 +107,35 @@ def resolve(city: str, department: Optional[str] = None) -> list[dict]:
     return [{"insee": c, "commune": n, "department": d} for c, n, d in rows]
 
 
+_COLUMNS = """segment, rent_ppsqm, low_ppsqm, high_ppsqm, scope, n_obs_commune,
+              n_obs_maille, r2_adj, year"""
+
+
 def _row(con: Any, insee: str, segment: str) -> Optional[dict]:
     if insee in ARRONDISSEMENTS:
-        return _city_row(con, insee, segment)
-    cur = con.execute(
-        """SELECT code_commune, commune, departement, segment, rent_ppsqm, low_ppsqm,
-                  high_ppsqm, scope, n_obs_commune, n_obs_maille, r2_adj, year
-           FROM ref_rents WHERE code_commune = ? AND segment = ? LIMIT 1""",
-        [insee, segment])
+        # Paris, Lyon, Marseille: the mean of their arrondissements.
+        cur = con.execute(
+            """SELECT ? AS code_commune, ? AS commune, segment,
+                      round(avg(rent_ppsqm), 2) AS rent_ppsqm,
+                      round(avg(low_ppsqm), 2) AS low_ppsqm,
+                      round(avg(high_ppsqm), 2) AS high_ppsqm,
+                      'arrondissements' AS scope,
+                      sum(n_obs_commune)::INTEGER AS n_obs_commune,
+                      NULL::INTEGER AS n_obs_maille, min(r2_adj) AS r2_adj,
+                      max(year) AS year, count(*) AS n_arrondissements
+               FROM ref_rents WHERE segment = ? AND code_commune LIKE ? || '%'
+               GROUP BY segment""",
+            [insee, _CITY_NAMES[insee], segment, ARRONDISSEMENTS[insee]])
+    else:
+        cur = con.execute(
+            f"""SELECT code_commune, commune, {_COLUMNS}, NULL AS n_arrondissements
+                FROM ref_rents WHERE code_commune = ? AND segment = ? LIMIT 1""",
+            [insee, segment])
     row = cur.fetchone()
     if row is None:
         return None
+    # equivalent mutant: the row and its description come from one cursor, same length
     return dict(zip([d[0] for d in cur.description], row, strict=True))
-
-
-def _city_row(con: Any, insee: str, segment: str) -> Optional[dict]:
-    """The mean of the arrondissements of Paris, Lyon or Marseille."""
-    cur = con.execute(
-        """SELECT count(*) AS n, avg(rent_ppsqm) AS rent_ppsqm, avg(low_ppsqm) AS low_ppsqm,
-                  avg(high_ppsqm) AS high_ppsqm, sum(n_obs_commune) AS n_obs_commune,
-                  min(r2_adj) AS r2_adj, max(year) AS year, any_value(departement) AS dep
-           FROM ref_rents WHERE segment = ? AND code_commune LIKE ? || '%'
-             AND length(code_commune) = 5""",
-        [segment, ARRONDISSEMENTS[insee]])
-    n, rent, low, high, obs, r2, year, dep = cur.fetchone()
-    if not n:
-        return None
-    return {"code_commune": insee, "commune": _CITY_NAMES[insee], "departement": dep, "segment": segment,
-            "rent_ppsqm": round(rent, 2), "low_ppsqm": round(low, 2) if low else None,
-            "high_ppsqm": round(high, 2) if high else None,
-            "scope": f"moyenne de {n} arrondissements", "n_obs_commune": int(obs or 0),
-            "n_obs_maille": None, "r2_adj": r2, "year": year}
 
 
 def reference(insee: str, property_type: Optional[str] = None,
@@ -183,9 +182,10 @@ def _shape(row: dict, asked: str, surface: Optional[float]) -> dict:
     elif row["scope"] == "epci":
         caveats.append("trop peu d'annonces dans la commune : loyer prédit pour "
                        "l'intercommunalité entière (EPCI)")
-    elif str(row["scope"] or "").startswith("moyenne"):
-        caveats.append(f"ville publiée par arrondissement : {row['scope']}, l'écart entre "
-                       "arrondissements est large — passe le code de l'arrondissement")
+    elif row["scope"] == "arrondissements":
+        caveats.append(f"ville publiée par arrondissement : moyenne de "
+                       f"{row['n_arrondissements']} arrondissements, l'écart entre eux "
+                       "est large — passe le code de l'arrondissement")
     elif row["n_obs_commune"] is not None and row["n_obs_commune"] < THIN_OBS:
         caveats.append(f"seulement {row['n_obs_commune']} annonce(s) dans la commune")
     if row["r2_adj"] is not None and row["r2_adj"] < WEAK_R2:
@@ -198,11 +198,11 @@ def _shape(row: dict, asked: str, surface: Optional[float]) -> dict:
         "insee": row["code_commune"],
         "commune": row["commune"],
         "segment": segment,
-        "segment_label": SEGMENT_LABELS.get(segment, segment),
+        "segment_label": SEGMENT_LABELS[segment],
         "charges": "comprises",
         "rent_ppsqm": rent,
         "reference_surface": TYPICAL_SURFACE.get(segment),
-        "interval_ppsqm": [low, high] if low is not None and high is not None else None,
+        "interval_ppsqm": None if None in (low, high) else [low, high],
         "scope": row["scope"],
         "n_obs_commune": row["n_obs_commune"],
         "n_obs_maille": row["n_obs_maille"],

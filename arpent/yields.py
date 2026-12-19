@@ -185,7 +185,8 @@ def commune_yield(
         tuple(params),
     )[0]
 
-    code = insee or rent.get("insee") or (_insee_of(city) if city else None)
+    # city is set whenever insee is not: the first line of the function says so.
+    code = insee or rent.get("insee") or _insee_of(city)
     n_rent = int(rent["n_rent"] or 0)
     # Too few rentals of ours: the « Carte des loyers » gives the commune's
     # rent instead, for flats unless told otherwise — and the sale side is
@@ -193,12 +194,14 @@ def commune_yield(
     kind = property_type or rent.get("rent_type") or (
         "apartment" if n_rent < MIN_RENTS else None)
     sale = _commune_sales(code, rent.get("city") or city, kind)
+    # equivalent mutant: rents.reference(None) raises, which _reference turns into None
     reference = _reference(code, kind) if code else None
 
     n_sales = int(sale["n_sales"] or 0)
     gross = None
     rent_source = None
-    if n_sales >= MIN_SALES and (sale["sale_ppsqm"] or 0) > 0:
+    # A DVF median sits within market.PPSQM_MIN..MAX: positive whenever there is one.
+    if n_sales >= MIN_SALES and sale["sale_ppsqm"]:
         if n_rent >= MIN_RENTS:
             gross = round(rent["rent_ppsqm"] * 12 * 100.0 / sale["sale_ppsqm"], 2)
             rent_source = "annonces en cache"
@@ -215,9 +218,9 @@ def commune_yield(
                        f"médiane non significative (minimum {MIN_RENTS})")
         if reference:
             caveats.append(
-                f"loyer pris dans la Carte des loyers {reference.get('year') or ''}".rstrip()
-                + f" ({reference['segment_label']}, {reference['rent_ppsqm']} €/m² "
-                "charges comprises, location vide) : voir `reference`")
+                f"loyer pris dans la Carte des loyers ({reference['segment_label']}, "
+                f"{reference['rent_ppsqm']} €/m² charges comprises, location vide) : "
+                "voir `reference`")
     if n_sales < MIN_SALES:
         caveats.append(f"seulement {n_sales} vente(s) DVF retenue(s) "
                        f"(minimum {MIN_SALES})")
@@ -251,8 +254,7 @@ def _reference(insee: str, property_type: Optional[str]) -> Optional[dict]:
 
     try:
         return rents.reference(insee, property_type)
-    except Exception as e:  # noqa: BLE001 — an optional reference, never a crash
-        log.debug("no rent reference for %s: %s", insee, e)
+    except Exception:  # noqa: BLE001 — an optional reference, never a crash
         return None
 
 
@@ -262,8 +264,7 @@ def _insee_of(city: str) -> Optional[str]:
 
     try:
         found = rents.resolve(city)
-    except Exception as e:  # noqa: BLE001 — same as _reference
-        log.debug("no rent reference to resolve %s: %s", city, e)
+    except Exception:  # noqa: BLE001 — same as _reference
         return None
     return found[0]["insee"] if len(found) == 1 else None
 

@@ -49,6 +49,8 @@ APP3 = "\r\n".join([
     # Two communes of the same name: the name alone is ambiguous.
     "9001;01338;Sainte-Colombe;200071751;01;84;9,1;7,0;11,9;maille;0;210;0,41",
     "9002;69189;Sainte-Colombe;200077162;69;84;11,2;8,6;14,4;epci;3;0;0,62",
+    # Corsica: a letter in the code.
+    "9006;2A004;Ajaccio;200066819;2A;94;13,0;10,0;16,8;commune;2100;2100;0,7",
     # Leading zero lost, as some exports do.
     "9003;1053;Bourg-en-Bresse;200071751;1;84;10,2;7,9;13,1;commune;1800;1800;0,66",
     # A decimal comma misread upstream: 1 052 €/m² is no rent, dropped.
@@ -114,7 +116,7 @@ def test_a_lost_leading_zero_comes_back_and_the_garbage_rows_are_dropped():
     rows = {r[0] for r in build_rents.parse(_cp1252(APP3), "apartment_3", None)}
     assert "01053" in rows
     assert not {"99999", "99998"} & rows
-    assert len(rows) == 8
+    assert len(rows) == 9
 
 
 def test_utf8_with_a_byte_order_mark_and_commas_are_read_too():
@@ -185,7 +187,7 @@ def test_build_downloads_the_edition_and_a_short_file_keeps_the_old_rows(tmp_pat
     con = duckdb.connect(str(db))
     by_seg = dict(con.execute(
         "SELECT segment, count(*) FROM ref_rents GROUP BY segment").fetchall())
-    assert by_seg == {"apartment": 5, "apartment_12": 1, "apartment_3": 8}
+    assert by_seg == {"apartment": 5, "apartment_12": 1, "apartment_3": 9}
     assert con.execute("SELECT DISTINCT year FROM ref_rents").fetchall() == [(2025,)]
     con.close()
 
@@ -194,7 +196,7 @@ def test_build_downloads_the_edition_and_a_short_file_keeps_the_old_rows(tmp_pat
     assert build_rents.build(db, download=bodies.get, min_rows=1) == 1
     con = duckdb.connect(str(db))
     assert con.execute("SELECT count(*) FROM ref_rents WHERE segment = 'apartment_3'"
-                       ).fetchone()[0] == 8
+                       ).fetchone()[0] == 9
     con.close()
 
 
@@ -214,59 +216,82 @@ def test_the_real_threshold_refuses_a_file_of_a_few_communes(tmp_path):
 # ------------------------------------------------------------------ reading
 
 
+SOURCE = ("Carte des loyers (ANIL / ministère du Logement), "
+          "loyers d'annonce leboncoin et SeLoger")
+ALWAYS = [
+    "loyer d'annonce CHARGES COMPRISES : pour rental_cashflow (loyer hors charges), "
+    "retire les charges récupérables, ou compte les charges de copropriété entières "
+    "dans co_ownership_annual",
+    "location VIDE (non meublée) : un meublé se loue plus cher, ce chiffre ne le dit pas",
+    "modèle statistique sur les annonces, pas un bail signé : les loyers signés "
+    "sont en général un peu plus bas",
+]
+
+
 def test_a_t3_in_mulhouse_gets_its_monthly_rent_and_interval(reference):
-    ref = rents.reference("68224", "apartment", rooms=3, surface=70)
-    assert ref["segment"] == "apartment_3" and ref["segment_label"] == "appartements T3 et plus"
-    assert ref["rent_ppsqm"] == 10.66 and ref["interval_ppsqm"] == [8.18, 13.89]
-    assert ref["estimate"] == {"surface": 70.0, "rent_monthly": 746, "low": 573, "high": 972}
-    assert ref["charges"] == "comprises" and ref["year"] == 2025
-    assert ref["reference_surface"] == 72.0
-    text = " ".join(ref["caveats"])
-    assert "CHARGES COMPRISES" in text and "non meublée" in text
-    assert "maille" not in text and "plus petit" not in text
+    assert rents.reference("68224", "apartment", rooms=3, surface=69.74) == {
+        "source": SOURCE, "year": 2025, "insee": "68224", "commune": "Mulhouse",
+        "segment": "apartment_3", "segment_label": "appartements T3 et plus",
+        "charges": "comprises", "rent_ppsqm": 10.66, "reference_surface": 72.0,
+        "interval_ppsqm": [8.18, 13.89], "scope": "commune", "n_obs_commune": 13598,
+        "n_obs_maille": 13598, "r2_adj": 0.703,
+        "estimate": {"surface": 69.7, "rent_monthly": 743, "low": 570, "high": 969},
+        "caveats": ALWAYS,
+    }
 
 
-@pytest.mark.parametrize("ptype,rooms,segment,rent", [
-    ("apartment", 1, "apartment_12", 13.9),
-    ("apartment", 2, "apartment_12", 13.9),
-    ("apartment", 3, "apartment_3", 10.66),
-    ("apartment", None, "apartment", 11.4),
-    (None, None, "apartment", 11.4),
-    ("house", 5, "house", 9.1),
+@pytest.mark.parametrize("ptype,rooms,segment,label,rent", [
+    ("apartment", 1, "apartment_12", "appartements T1-T2", 13.9),
+    ("apartment", 2, "apartment_12", "appartements T1-T2", 13.9),
+    ("apartment", 3, "apartment_3", "appartements T3 et plus", 10.66),
+    ("apartment", 0, "apartment", "appartements", 11.4),
+    ("apartment", None, "apartment", "appartements", 11.4),
+    (None, None, "apartment", "appartements", 11.4),
+    ("house", 5, "house", "maisons", 9.1),
 ])
-def test_the_segment_follows_the_type_and_the_rooms(reference, ptype, rooms, segment, rent):
+def test_the_segment_follows_the_type_and_the_rooms(reference, ptype, rooms, segment, label,
+                                                    rent):
     ref = rents.reference("68224", ptype, rooms=rooms)
-    assert (ref["segment"], ref["rent_ppsqm"]) == (segment, rent)
+    assert (ref["segment"], ref["segment_label"], ref["rent_ppsqm"]) == (segment, label, rent)
     assert "estimate" not in ref
 
 
 def test_a_missing_t1_t2_falls_back_to_all_flats_and_says_so(reference):
     ref = rents.reference("76575", "apartment", rooms=2, surface=31)
     assert ref["segment"] == "apartment" and ref["rent_ppsqm"] == 11.9
-    assert any("T1-T2" in c and "tous les appartements" in c for c in ref["caveats"])
-    # 31 m² against a 52 m² flat of reference: the €/m² is likely higher.
-    assert any("plus petit" in c for c in ref["caveats"])
+    assert ref["caveats"] == ALWAYS + [
+        "pas d'indicateur « appartements T1-T2 » pour cette commune : "
+        "chiffre de tous les appartements",
+        "31 m² est bien plus petit que le logement type du modèle (~52 m²) : "
+        "le loyer réel au m² est sans doute plus haut",
+    ]
 
 
-def test_a_maille_a_weak_model_and_a_big_house_are_flagged(reference):
+def test_a_maille_an_epci_a_weak_model_and_a_big_house_are_said(reference):
     garde = rents.reference("38177", "apartment", rooms=4)
-    assert garde["scope"] == "maille"
-    assert any("maille" in c for c in garde["caveats"])
+    assert (garde["scope"], garde["n_obs_commune"], garde["n_obs_maille"]) == ("maille", 2, 461)
+    assert garde["caveats"] == ALWAYS + [
+        "trop peu d'annonces dans la commune : loyer prédit pour un groupe "
+        "de communes voisines (maille)"]
     colombe = rents.reference("01338", "apartment", rooms=3)
-    assert any("R² ajusté 0.41" in c for c in colombe["caveats"])
+    assert colombe["caveats"][-1] == ("modèle peu explicatif ici (R² ajusté 0.41) : "
+                                      "ordre de grandeur seulement")
     epci = rents.reference("69189", "apartment", rooms=3)
-    assert any("EPCI" in c for c in epci["caveats"])
+    assert epci["caveats"] == ALWAYS + [
+        "trop peu d'annonces dans la commune : loyer prédit pour "
+        "l'intercommunalité entière (EPCI)"]
     house = rents.reference("68224", "house", surface=200)
-    assert any("plus grand" in c and "92" in c for c in house["caveats"])
+    assert house["caveats"][-1] == (
+        "200 m² est bien plus grand que le logement type du modèle (~92 m²) : "
+        "le loyer réel au m² est sans doute plus bas")
 
 
 def test_the_edges_of_each_warning(reference):
     thin = rents.reference("01001", "apartment")
-    assert any("seulement 29 annonce(s)" in c for c in thin["caveats"])
-    assert not any("R²" in c for c in thin["caveats"])        # 0,5 is not weak
+    assert thin["caveats"] == ALWAYS + ["seulement 29 annonce(s) dans la commune"]
     enough = rents.reference("01002", "apartment")
-    assert not any("annonce(s) dans la commune" in c for c in enough["caveats"])
-    assert any("R² ajusté 0.50" in c for c in enough["caveats"])   # 0,499 is
+    assert enough["caveats"] == ALWAYS + [
+        "modèle peu explicatif ici (R² ajusté 0.50) : ordre de grandeur seulement"]
     assert enough["interval_ppsqm"] is None
     assert rents.reference("01002", "apartment", surface=50)["estimate"] == {
         "surface": 50.0, "rent_monthly": 400, "low": None, "high": None}
@@ -283,27 +308,37 @@ def test_the_surface_warning_starts_at_six_tenths_and_sixteen_tenths(
     assert any("plus grand" in c for c in caveats) is big
 
 
-@pytest.mark.parametrize("surface", [0, -5, None])
-def test_no_surface_no_monthly_figure(reference, surface):
-    assert "estimate" not in rents.reference("68224", "apartment", surface=surface)
+@pytest.mark.parametrize("surface,monthly", [(0, None), (-5, None), (None, None), (1, 11)])
+def test_a_monthly_figure_needs_a_positive_surface(reference, surface, monthly):
+    ref = rents.reference("68224", "apartment", surface=surface)
+    assert ref.get("estimate", {}).get("rent_monthly") == monthly
 
 
-def test_rooms_zero_is_unknown_and_codes_are_read_in_any_case(reference):
-    assert rents.segment_for("apartment", 0) == "apartment"
+def test_codes_are_read_trimmed_and_in_any_case(reference):
     assert rents.reference(" 68224 ", "apartment")["insee"] == "68224"
+    assert rents.reference("2a004", "apartment", rooms=3)["commune"] == "Ajaccio"
 
 
 def test_an_apostrophe_in_a_name_is_folded_like_a_space(reference):
-    assert rents.resolve("l abergement clemenciat")[0]["insee"] == "01001"
+    assert rents.resolve("L'Abergement-Clémenciat") == [
+        {"insee": "01001", "commune": "L'Abergement-Clémenciat", "department": "01"}]
 
 
 def test_paris_by_its_commune_code_is_the_mean_of_its_arrondissements(reference):
     ref = rents.reference("75056", "apartment", rooms=3, surface=72)
-    assert ref["commune"] == "Paris"
-    assert ref["rent_ppsqm"] == round((36.1090263681564 + 26.5133278425993) / 2, 2)
-    assert ref["scope"] == "moyenne de 2 arrondissements"
-    assert any("arrondissement" in c for c in ref["caveats"])
+    assert {k: ref[k] for k in ("insee", "commune", "rent_ppsqm", "interval_ppsqm", "scope",
+                                "n_obs_commune", "n_obs_maille", "r2_adj", "year")} == {
+        "insee": "75056", "commune": "Paris",
+        # The means of the stored figures (36,11 and 26,51; 21,99 and 20,88…),
+        # halves rounded away from zero as SQL does.
+        "rent_ppsqm": 31.31, "interval_ppsqm": [21.44, 46.49],
+        "scope": "arrondissements", "n_obs_commune": 1046 + 2357, "n_obs_maille": None,
+        "r2_adj": 0.717, "year": 2025}
+    assert ref["caveats"] == ALWAYS + [
+        "ville publiée par arrondissement : moyenne de 2 arrondissements, l'écart entre "
+        "eux est large — passe le code de l'arrondissement"]
     assert rents.reference("75101", "apartment", rooms=3)["rent_ppsqm"] == 36.11
+    assert rents.reference("69123", "apartment", rooms=3) is None   # no Lyon here
 
 
 def test_an_unknown_commune_or_an_unbuilt_reference_is_none(reference, tmp_path, monkeypatch):
@@ -319,20 +354,34 @@ def test_a_name_is_resolved_accents_and_hyphens_aside(reference):
     assert rents.resolve("saint etienne") == [
         {"insee": "42218", "commune": "Saint-Étienne", "department": "42"}]
     assert len(rents.resolve("Sainte-Colombe")) == 2
-    assert rents.resolve("Sainte-Colombe", "69")[0]["insee"] == "69189"
-    assert rents.resolve("paris")[0]["insee"] == "75056"
+    assert rents.resolve("Sainte-Colombe", "69") == [
+        {"insee": "69189", "commune": "Sainte-Colombe", "department": "69"}]
+    assert rents.resolve("paris") == [{"insee": "75056", "commune": "Paris", "department": "75"}]
+    assert rents.resolve("Marseille") == [
+        {"insee": "13055", "commune": "Marseille", "department": "13"}]
 
 
 def test_estimate_answers_by_name_and_refuses_what_it_cannot_say(reference):
-    out = rents.estimate(city="Saint-Étienne", property_type="apartment", rooms=2,
-                         surface=45)
-    assert out["insee"] == "42218" and out["estimate"]["rent_monthly"] == round(9.8 * 45)
-    ambiguous = rents.estimate(city="Sainte-Colombe")
-    assert "2 communes" in ambiguous["error"] and len(ambiguous["candidates"]) == 2
-    assert "commune inconnue" in rents.estimate(city="Atlantide")["error"]
-    assert "pas de loyer" in rents.estimate(insee="12345")["error"]
-    assert "required" in rents.estimate()["error"]
-    assert "logements" in rents.estimate(insee="68224", property_type="land")["error"]
+    out = rents.estimate(city="Mulhouse", property_type="apartment", rooms=2, surface=45)
+    assert out["insee"] == "68224" and out["estimate"]["rent_monthly"] == round(13.9 * 45)
+    by_dep = rents.estimate(city="Sainte-Colombe", department="69", rooms=3)
+    assert by_dep["insee"] == "69189"
+    candidates = rents.resolve("Sainte-Colombe")
+    assert rents.estimate(city="Sainte-Colombe") == {
+        "error": "2 communes s'appellent Sainte-Colombe : précise insee ou department",
+        "candidates": candidates}
+    assert rents.estimate(city="Atlantide") == {
+        "error": "commune inconnue de la carte des loyers : Atlantide",
+        "hint": "passe le code INSEE (geocode le donne), ou reconstruis la référence : "
+                "python docker/dvf/build_rents.py"}
+    assert rents.estimate(insee="12345") == {
+        "error": "pas de loyer de référence pour la commune 12345",
+        "hint": "la référence n'est peut-être pas construite dans ce fichier DVF : "
+                "python docker/dvf/build_rents.py <dvf.duckdb>"}
+    assert rents.estimate() == {"error": "city or insee is required"}
+    assert rents.estimate(insee="68224", property_type="land") == {
+        "error": "property_type : apartment ou house (la carte des loyers "
+                 "ne couvre que les logements)"}
 
 
 async def test_the_mcp_tool_returns_the_estimate_or_a_hint(reference, tmp_path, monkeypatch):
@@ -347,60 +396,111 @@ async def test_the_mcp_tool_returns_the_estimate_or_a_hint(reference, tmp_path, 
 
 # --------------------------------------------------------- yield fallback
 
+BASE_CAVEATS = [
+    "loyers demandés (annonces) contre prix signés (DVF) : "
+    "le rendement est un plafond, pas une promesse",
+    "charges parfois comprises dans le loyer affiché, l'annonce ne le dit pas",
+    "rendement BRUT : hors charges, taxe foncière, vacance et gestion",
+]
 
-def _fake_market(n_rent: int, n_sales: int = 40, sale_ppsqm: float = 1500.0):
-    """`yields.query` answering without the listings cache or DVF sales."""
+
+def _fake_market(n_rent: int, n_sales: int = 40, sale_ppsqm: float | None = 1700.0,
+                 rent_type: str | None = "apartment", city: str | None = None,
+                 seen: list | None = None):
+    """`yields.query` answering without the listings cache or DVF sales;
+    `seen` collects the parameters of the sales query."""
     def query(sql, params=()):
         if "FROM lbc.listings" in sql:
             return [{"n_rent": n_rent, "rent_ppsqm": 12.0 if n_rent else None,
                      "rent_median": 600 if n_rent else None, "rent_surface": 50,
-                     "rent_type": "apartment" if n_rent else None, "city": None,
+                     "rent_type": rent_type if n_rent else None, "city": city,
                      "insee": None}]
         if "AS name FROM dvf" in sql:
             return [{"name": "Mulhouse"}]
         assert "FROM dvf" in sql
+        if seen is not None:
+            seen.append(params)
         return [{"n_sales": n_sales, "sale_ppsqm": sale_ppsqm, "p25_ppsqm": 1200,
                  "p75_ppsqm": 1900, "median_surface": 60}]
     return query
 
 
 def test_with_no_cached_rental_the_yield_comes_from_the_reference(reference, monkeypatch):
-    monkeypatch.setattr(yields, "query", _fake_market(0))
+    seen: list = []
+    monkeypatch.setattr(yields, "query", _fake_market(0, seen=seen))
     y = yields.commune_yield(insee="68224", with_cells=False)
     assert y["rents"]["n"] == 0
     assert y["rent_source"] == "carte des loyers"
     assert y["reference"]["segment"] == "apartment"
-    assert y["gross_yield_pct"] == round(11.4 * 12 * 100 / 1500, 2)
+    assert y["gross_yield_pct"] == 8.05          # 11,4 × 12 / 1 700 = 8,047
     # Priced against flats, like the reference, not all dwellings.
     assert y["sales"]["basis"] == "Appartement"
-    assert any("Carte des loyers 2025" in c for c in y["caveats"])
+    assert seen == [("68224", "Appartement")]
+    assert y["caveats"] == BASE_CAVEATS + [
+        "seulement 0 location(s) en cache : médiane non significative (minimum 3)",
+        "loyer pris dans la Carte des loyers (appartements, 11.4 €/m² charges comprises, "
+        "location vide) : voir `reference`"]
 
 
-def test_enough_cached_rentals_keep_the_yield_on_our_own_ads(reference, monkeypatch):
-    monkeypatch.setattr(yields, "query", _fake_market(6))
+def test_a_house_is_priced_on_the_house_reference(reference, monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(yields, "query", _fake_market(0, seen=seen))
+    y = yields.commune_yield(insee="68224", property_type="house", with_cells=False)
+    assert y["reference"]["segment"] == "house"
+    assert y["gross_yield_pct"] == 6.42          # 9,1 × 12 / 1 700 = 6,424
+    assert seen == [("68224", "Maison")]
+
+
+def test_three_cached_rentals_keep_the_yield_on_our_own_ads(reference, monkeypatch):
+    monkeypatch.setattr(yields, "query", _fake_market(3))
     y = yields.commune_yield(insee="68224", with_cells=False)
     assert y["rent_source"] == "annonces en cache"
-    assert y["gross_yield_pct"] == round(12.0 * 12 * 100 / 1500, 2)
+    assert y["gross_yield_pct"] == 8.47          # 12 × 12 / 1 700 = 8,471
     assert y["reference"]["rent_ppsqm"] == 11.4      # still shown, for comparison
+    assert y["caveats"] == BASE_CAVEATS
 
 
-def test_too_few_sales_yield_nothing_even_with_a_reference(reference, monkeypatch):
-    monkeypatch.setattr(yields, "query", _fake_market(0, n_sales=2))
+def test_three_rentals_of_no_known_type_are_priced_on_all_dwellings(reference, monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(yields, "query", _fake_market(3, rent_type=None, seen=seen))
     y = yields.commune_yield(insee="68224", with_cells=False)
-    assert y["gross_yield_pct"] is None and y["rent_source"] is None
+    assert seen == [("68224",)] and y["sales"]["basis"] == "tous logements"
+
+
+@pytest.mark.parametrize("n_sales,sale_ppsqm,expected", [
+    (5, 1700.0, 8.05), (4, 1700.0, None), (40, None, None)])
+def test_the_yield_needs_five_sales_and_a_median(reference, monkeypatch, n_sales, sale_ppsqm,
+                                                 expected):
+    monkeypatch.setattr(yields, "query", _fake_market(0, n_sales=n_sales, sale_ppsqm=sale_ppsqm))
+    y = yields.commune_yield(insee="68224", with_cells=False)
+    assert y["gross_yield_pct"] == expected
+    assert y["rent_source"] == ("carte des loyers" if expected else None)
     assert y["reference"] is not None
 
 
 def test_a_city_name_finds_its_code_in_the_reference(reference, monkeypatch):
-    monkeypatch.setattr(yields, "query", _fake_market(0))
+    seen: list = []
+    monkeypatch.setattr(yields, "query", _fake_market(0, seen=seen))
     y = yields.commune_yield(city="Mulhouse", with_cells=False)
     assert y["insee"] == "68224" and y["rent_source"] == "carte des loyers"
+    assert seen == [("68224", "Appartement")]
 
 
-def test_without_the_reference_the_yield_is_unchanged(tmp_path, monkeypatch):
+def test_an_ambiguous_name_resolves_to_no_code(reference, monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(yields, "query", _fake_market(0, seen=seen))
+    y = yields.commune_yield(city="Sainte-Colombe", with_cells=False)
+    assert y["insee"] is None and y["reference"] is None
+    assert seen == [("Sainte-Colombe", "Appartement")]
+
+
+def test_without_the_reference_the_sales_are_found_by_the_cached_city(tmp_path, monkeypatch):
     monkeypatch.setattr(opendata, "DVF_DB_PATH", str(tmp_path / "absent.duckdb"))
     monkeypatch.setattr(yields, "query", _fake_market(0))
     y = yields.commune_yield(insee="68224", with_cells=False)
     assert y["gross_yield_pct"] is None and y["reference"] is None
-    y = yields.commune_yield(city="Mulhouse", with_cells=False)
+    seen: list = []
+    monkeypatch.setattr(yields, "query", _fake_market(3, city="Mulhouse", seen=seen))
+    y = yields.commune_yield(city="mulhouse", with_cells=False)
     assert y["insee"] is None
+    assert seen == [("Mulhouse", "Appartement")]
