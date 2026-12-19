@@ -496,6 +496,65 @@ def test_browser_tests_need_a_chromium_playwright_finds(monkeypatch, playwright,
         assert hint in str(failure.value)
 
 
+def _playwright_expects(root: Path, version: str) -> None:
+    """The browsers.json of an installed playwright-core, Chromium at `version`."""
+    core = root / "frontend" / "node_modules" / "playwright-core"
+    core.mkdir(parents=True, exist_ok=True)
+    (core / "browsers.json").write_text(json.dumps({"browsers": [
+        {"name": "chromium-headless-shell", "browserVersion": "1.0.0.0"},
+        {"name": "chromium", "revision": "1259", "browserVersion": version},
+    ]}), encoding="utf-8")
+
+
+@pytest.fixture
+def chromium_named(monkeypatch, tree):
+    """PW_CHROMIUM_PATH as a program whose `--version` prints FAKE_CHROMIUM_SAYS."""
+    chromium = _program(tree / "bin", "chrome", "import os, sys\n"
+                        "assert sys.argv[1:] == ['--version']\n"
+                        "print(os.environ['FAKE_CHROMIUM_SAYS'])\n")
+    monkeypatch.setenv("PW_CHROMIUM_PATH", str(chromium))
+    monkeypatch.setenv("FAKE_CHROMIUM_SAYS", "Google Chrome for Testing 158.0.8127.88 ")
+    return chromium
+
+
+def test_a_chromium_playwright_does_not_expect_is_named_up_front(tree, chromium_named, capsys):
+    # Older Chromium draws fonts otherwise: the visual tests fail on pixels,
+    # and only this says why. A warning, not a failure.
+    _playwright_expects(tree, "160.0.8195.19")
+    verify.need_chromium()
+    said = capsys.readouterr().out
+    assert said.startswith("warning: PW_CHROMIUM_PATH is Chromium 158.0.8127.88, ")
+    assert "this Playwright expects 160.0.8195.19 " in said
+    assert "the visual screenshots will probably differ" in said
+    assert "`npx playwright install chromium`" in said
+
+
+@pytest.mark.parametrize("change", [
+    "same version", "no browsers.json", "not JSON", "no chromium entry", "no version said",
+    "not a program"])
+def test_no_warning_when_the_versions_match_or_one_is_unknown(
+        monkeypatch, tree, chromium_named, capsys, change):
+    _playwright_expects(tree, "160.0.8195.19")
+    browsers = tree / "frontend" / "node_modules" / "playwright-core" / "browsers.json"
+    if change == "same version":
+        monkeypatch.setenv("FAKE_CHROMIUM_SAYS", "Google Chrome for Testing 160.0.8195.19")
+    elif change == "no browsers.json":
+        browsers.unlink()
+    elif change == "not JSON":
+        browsers.write_text("{", encoding="utf-8")
+    elif change == "no chromium entry":
+        browsers.write_text(json.dumps({"browsers": [{"name": "firefox", "browserVersion": "1"}]}),
+                            encoding="utf-8")
+    elif change == "no version said":
+        monkeypatch.setenv("FAKE_CHROMIUM_SAYS", "Chromium, version unknown 160.0")
+    else:
+        empty = tree / "empty-chrome"
+        empty.write_bytes(b"")
+        monkeypatch.setenv("PW_CHROMIUM_PATH", str(empty))
+    verify.need_chromium()
+    assert capsys.readouterr().out == ""
+
+
 def test_browser_tests_need_node(monkeypatch, tree):
     monkeypatch.delenv("PW_CHROMIUM_PATH", raising=False)
     monkeypatch.setattr(verify.shutil, "which", lambda program: None if program == "node" else program)
