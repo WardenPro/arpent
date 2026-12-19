@@ -65,9 +65,14 @@ NUDGE_MIN_LEFT_S = 10.0
 # vais… ») is an answer, not an announcement.
 _ANNOUNCE = re.compile(
     r"^\W*(?:(?:bon|ok|d['’]accord|maintenant|ensuite|alors|à présent|puis)\W+)*"
-    r"(?:je vais|laisse[- ]moi|laissez[- ]moi|je m['’](?:en )?occupe|"
-    r"je (?:lance|reprends|calcule|vérifie|cherche|regarde|récupère|compare|consulte"
-    r"|commence|continue|poursuis|passe à|procède))\b",
+    r"(?:je vais|laisse[- ]moi|laissez[- ]moi|je m['’](?:en )?occupe|je m['’]y mets|"
+    r"je m['’](?:attaque|apprête)|"
+    r"je (?:lance|relance|reprends|repars|pars|calcule|vérifie|cherche|regarde|récupère"
+    r"|compare|consulte|commence|continue|poursuis|passe à|procède|enchaîne|rassemble"
+    r"|collecte|analyse|estime|applique|interroge)|"
+    # The future (« Je calculerai… », « J'appliquerai… ») promises as much as
+    # « je vais » ; « je serai » describes, it does not promise work.
+    r"je (?!serai\b)\w+rai|j['’]\w+rai)\b",
     re.IGNORECASE)
 _OFFER = re.compile(r"\bsi (?:tu|vous)\b|\b(?:veux|voulez|souhaites|souhaitez)[- ]", re.IGNORECASE)
 
