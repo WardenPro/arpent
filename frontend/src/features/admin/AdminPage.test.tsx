@@ -305,6 +305,19 @@ describe('AdminPage', () => {
     expect(sent[1]).toEqual({ model: 'local/rapide', name: 'rapide' })
   })
 
+  it('reads a model the server says nothing about as not reading images', async () => {
+    stubAdmin({
+      'GET /api/v1/admin/status': () => ({
+        body: { ...STATUS, providers: [{ ...STATUS.providers[0], vision: [] }] },
+      }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText('Rapide')).toBeInTheDocument()
+    expect(screen.queryByText('lit les images')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Changer le modèle local/rapide' }))
+    expect(screen.getByRole('checkbox', { name: 'Lit les images' })).not.toBeChecked()
+  })
+
   it('puts back the image setting on cancel', async () => {
     stubAdmin()
     renderPage(<AdminPage me={ADMIN} />)
