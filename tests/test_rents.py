@@ -64,6 +64,9 @@ APP = "\r\n".join([
     # In the all-flats file only: a T1-T2 / T3+ asked here falls back to it.
     "7001;76575;Saint-Étienne-du-Rouvray;200023414;76;28;11,9;9,1;15,5;commune;"
     "1200;1200;0,66",
+    # The edges of the warnings: 29 and 30 ads, R² 0,5 exactly, no interval.
+    "7002;01001;L'Abergement-Clémenciat;1;01;84;8,0;6,0;10,0;commune;29;400;0,5",
+    "7003;01002;L'Abergement-de-Varey;1;01;84;8,0;;;commune;30;400;0,499",
 ])
 
 HOUSE = "\n".join([
@@ -182,7 +185,7 @@ def test_build_downloads_the_edition_and_a_short_file_keeps_the_old_rows(tmp_pat
     con = duckdb.connect(str(db))
     by_seg = dict(con.execute(
         "SELECT segment, count(*) FROM ref_rents GROUP BY segment").fetchall())
-    assert by_seg == {"apartment": 3, "apartment_12": 1, "apartment_3": 8}
+    assert by_seg == {"apartment": 5, "apartment_12": 1, "apartment_3": 8}
     assert con.execute("SELECT DISTINCT year FROM ref_rents").fetchall() == [(2025,)]
     con.close()
 
@@ -255,6 +258,43 @@ def test_a_maille_a_weak_model_and_a_big_house_are_flagged(reference):
     assert any("EPCI" in c for c in epci["caveats"])
     house = rents.reference("68224", "house", surface=200)
     assert any("plus grand" in c and "92" in c for c in house["caveats"])
+
+
+def test_the_edges_of_each_warning(reference):
+    thin = rents.reference("01001", "apartment")
+    assert any("seulement 29 annonce(s)" in c for c in thin["caveats"])
+    assert not any("R²" in c for c in thin["caveats"])        # 0,5 is not weak
+    enough = rents.reference("01002", "apartment")
+    assert not any("annonce(s) dans la commune" in c for c in enough["caveats"])
+    assert any("R² ajusté 0.50" in c for c in enough["caveats"])   # 0,499 is
+    assert enough["interval_ppsqm"] is None
+    assert rents.reference("01002", "apartment", surface=50)["estimate"] == {
+        "surface": 50.0, "rent_monthly": 400, "low": None, "high": None}
+
+
+@pytest.mark.parametrize("surface,small,big", [
+    (31.1, True, False), (31.2, False, False),     # 52 × 0,6 = 31,2
+    (83.2, False, False), (83.3, False, True),     # 52 × 1,6 = 83,2
+])
+def test_the_surface_warning_starts_at_six_tenths_and_sixteen_tenths(
+        reference, surface, small, big):
+    caveats = rents.reference("68224", "apartment", surface=surface)["caveats"]
+    assert any("plus petit" in c for c in caveats) is small
+    assert any("plus grand" in c for c in caveats) is big
+
+
+@pytest.mark.parametrize("surface", [0, -5, None])
+def test_no_surface_no_monthly_figure(reference, surface):
+    assert "estimate" not in rents.reference("68224", "apartment", surface=surface)
+
+
+def test_rooms_zero_is_unknown_and_codes_are_read_in_any_case(reference):
+    assert rents.segment_for("apartment", 0) == "apartment"
+    assert rents.reference(" 68224 ", "apartment")["insee"] == "68224"
+
+
+def test_an_apostrophe_in_a_name_is_folded_like_a_space(reference):
+    assert rents.resolve("l abergement clemenciat")[0]["insee"] == "01001"
 
 
 def test_paris_by_its_commune_code_is_the_mean_of_its_arrondissements(reference):
