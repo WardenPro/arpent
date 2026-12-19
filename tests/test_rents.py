@@ -384,6 +384,111 @@ def test_estimate_answers_by_name_and_refuses_what_it_cannot_say(reference):
                  "ne couvre que les logements)"}
 
 
+def test_several_dwellings_of_one_commune_are_priced_in_one_call(reference):
+    out = rents.estimate_many(
+        [{"id": "a", "surface": 45, "rooms": 2},
+         {"id": "b", "surface": 69.74, "rooms": 3},
+         {"id": "c", "surface": 100, "property_type": "house"},
+         {"surface": 20, "rooms": 1}],
+        city="Mulhouse", property_type="apartment")
+    # The commune and the caveats every dwelling shares, said once.
+    assert {k: out[k] for k in ("source", "year", "insee", "commune", "charges", "caveats")} == {
+        "source": SOURCE, "year": 2025, "insee": "68224", "commune": "Mulhouse",
+        "charges": "comprises", "caveats": ALWAYS}
+    a, b, c, d = out["estimates"]
+    assert (a["id"], a["segment"], a["estimate"]["rent_monthly"]) == ("a", "apartment_12",
+                                                                     round(13.9 * 45))
+    assert b == {
+        "id": "b", "segment": "apartment_3", "segment_label": "appartements T3 et plus",
+        "rent_ppsqm": 10.66, "reference_surface": 72.0, "interval_ppsqm": [8.18, 13.89],
+        "scope": "commune", "n_obs_commune": 13598, "n_obs_maille": 13598, "r2_adj": 0.703,
+        "estimate": {"surface": 69.7, "rent_monthly": 743, "low": 570, "high": 969},
+        "caveats": []}
+    assert (c["segment"], c["estimate"]["rent_monthly"]) == ("house", 910)
+    # Its own caveat stays with the dwelling it is about; no id, none echoed.
+    assert "id" not in d and d["caveats"] == [
+        "20 m² est bien plus petit que le logement type du modèle (~37 m²) : "
+        "le loyer réel au m² est sans doute plus haut"]
+    # One dwelling at a time gives the same figures.
+    single = rents.estimate(insee="68224", property_type="apartment", rooms=3, surface=69.74)
+    assert {k: single[k] for k in b if k not in ("id", "caveats")} == \
+        {k: v for k, v in b.items() if k not in ("id", "caveats")}
+
+
+def test_the_top_level_type_and_rooms_are_the_items_defaults(reference):
+    out = rents.estimate_many([{"surface": 50}, {"surface": 50, "rooms": 2}],
+                              insee=" 68224 ", rooms=3)
+    assert out["insee"] == "68224"
+    assert [e["segment"] for e in out["estimates"]] == ["apartment_3", "apartment_12"]
+    houses = rents.estimate_many([{"surface": 90}], insee="68224", property_type="house")
+    assert houses["estimates"][0]["segment"] == "house"
+
+
+def test_a_dwelling_the_reference_cannot_price_is_an_entry_not_a_failure(reference):
+    # La Garde has no house reference, and land is no dwelling.
+    out = rents.estimate_many(
+        [{"id": "m", "surface": 90, "property_type": "house"},
+         {"id": "t", "surface": 500, "property_type": "land"},
+         {"id": "f", "surface": 70, "rooms": 4}], insee="38177")
+    m, t, f = out["estimates"]
+    assert m == {"id": "m", "error": "pas de loyer de référence « maisons » ici"}
+    assert t == {"id": "t", "error": "property_type : apartment ou house (la carte des loyers "
+                                     "ne couvre que les logements)"}
+    assert f["id"] == "f" and f["estimate"]["rent_monthly"] == round(12.42 * 70)
+    # The maille caveat is shared by every priced dwelling: said once, at the top.
+    assert out["caveats"][-1].startswith("trop peu d'annonces") and f["caveats"] == []
+    nothing = rents.estimate_many([{"id": "m", "surface": 90, "property_type": "house"}],
+                                  insee="38177")
+    assert nothing["error"] == "pas de loyer de référence pour la commune 38177"
+    assert nothing["estimates"] == [m]
+
+
+def test_a_batch_refuses_what_it_cannot_say(reference, tmp_path, monkeypatch):
+    assert rents.estimate_many([], insee="68224") == {
+        "error": "items est vide : un objet {surface, rooms, property_type, id} par logement"}
+    assert rents.estimate_many([{"surface": 1}] * (rents.MAX_ITEMS + 1), insee="68224") == {
+        "error": f"{rents.MAX_ITEMS + 1} logements : {rents.MAX_ITEMS} au plus par appel"}
+    assert "estimates" in rents.estimate_many([{"surface": 1}] * rents.MAX_ITEMS, insee="68224")
+    assert rents.estimate_many([{"surface": 50}], city="Sainte-Colombe")["candidates"]
+    assert rents.estimate_many([{"surface": 50, "rooms": 3}], city="Sainte-Colombe",
+                               department="69")["insee"] == "69189"
+    # Codes read in any case: Corsica's carries a letter.
+    assert rents.estimate_many([{"surface": 50, "rooms": 3}],
+                               insee=" 2a004 ")["commune"] == "Ajaccio"
+    assert rents.estimate_many([{"surface": 50}]) == {"error": "city or insee is required"}
+    empty = tmp_path / "empty.duckdb"
+    duckdb.connect(str(empty)).close()
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", str(empty))
+    assert rents.estimate_many([{"surface": 50}], insee="68224") == {
+        "error": "pas de loyer de référence pour la commune 68224",
+        "hint": "la référence n'est peut-être pas encore construite dans ce "
+                "fichier DVF (arpent-init --status le dit)"}
+
+
+def test_numbers_sent_as_text_are_read_and_anything_else_is_said(reference):
+    out = rents.estimate_many(
+        [{"id": "s", "surface": "45", "rooms": "2.0"}, {"id": "w", "surface": "grand"},
+         {"id": "b", "surface": 45, "rooms": True}, "pas un objet"], insee="68224")
+    s, w, b, junk = out["estimates"]
+    assert (s["segment"], s["estimate"]["surface"]) == ("apartment_12", 45.0)
+    # A surface keeps its decimals; rooms are whole.
+    half = rents.estimate_many([{"surface": "45.5", "rooms": 2.9}], insee="68224")
+    assert (half["estimates"][0]["estimate"]["surface"],
+            half["estimates"][0]["segment"]) == (45.5, "apartment_12")
+    assert w == {"id": "w", "error": "surface et rooms : des nombres"}
+    assert b == {"id": "b", "error": "surface et rooms : des nombres"}
+    assert junk["segment"] == "apartment" and "estimate" not in junk
+
+
+async def test_the_mcp_tool_takes_several_dwellings(reference):
+    from arpent import server
+
+    out = await server.rent_estimate(city="Mulhouse", property_type="apartment", items=[
+        {"id": "a", "surface": 45, "rooms": 2}, {"id": "b", "surface": 70}])
+    assert [(e["id"], e["estimate"]["rent_monthly"]) for e in out["estimates"]] == [
+        ("a", round(13.9 * 45)), ("b", round(11.4 * 70))]
+
+
 async def test_the_mcp_tool_returns_the_estimate_or_a_hint(reference, tmp_path, monkeypatch):
     from arpent import server
 
