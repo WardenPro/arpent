@@ -90,6 +90,13 @@ def test_every_kind_of_card_is_named():
            "impôt, impôt 5 €, crédit 6 €) ; rendement brut 7 %, net 8 %, après impôt 9 %]")
 
 
+def test_a_card_stored_without_title_or_regime_says_nothing_in_their_place():
+    assert ui_tools.recap([{"type": "listings", "listing_ids": ["1"]},
+                           {"type": "cashflow", "items": []}]) == (
+        f"{ui_tools.RECAP_HEAD}\n- Annonces «  » : 1\n"
+        "- Cash-flow «  » (), calculé par le site :]")
+
+
 def test_no_card_no_recap():
     assert ui_tools.recap([]) == ui_tools.recap(None) == ui_tools.recap("x") == ""
     # An unknown or malformed card says nothing rather than a wrong line.
