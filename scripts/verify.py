@@ -31,6 +31,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -168,6 +169,7 @@ def need_chromium() -> None:
     if custom:
         if not Path(custom).is_file():
             raise StepFailed(f"PW_CHROMIUM_PATH={custom} is not a file")
+        warn_chromium_version(custom)
         return
     node = tool("node", NODE_HINT)
     found = subprocess.run(
@@ -177,6 +179,39 @@ def need_chromium() -> None:
     if found.returncode != 0 or not path or not Path(path).is_file():
         raise StepFailed("no Chromium for Playwright: run `npx playwright install --with-deps "
                          "chromium` in frontend/, or set PW_CHROMIUM_PATH")
+
+
+def expected_chromium() -> str | None:
+    """The Chromium version the installed Playwright was built for (and CI installs)."""
+    browsers = ROOT / "frontend" / "node_modules" / "playwright-core" / "browsers.json"
+    try:
+        entries = json.loads(browsers.read_text(encoding="utf-8"))["browsers"]
+        return next(entry["browserVersion"] for entry in entries if entry["name"] == "chromium")
+    except (OSError, ValueError, LookupError, TypeError, StopIteration):
+        return None
+
+
+def chromium_version(path: str) -> str | None:
+    """What `<path> --version` says, e.g. 158.0.8127.88 for `Google Chrome for Testing 158.0.8127.88`."""
+    try:
+        said = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"\b\d+\.\d+\.\d+\.\d+\b", said)
+    return found.group() if found else None
+
+
+def warn_chromium_version(path: str) -> None:
+    """Say so when PW_CHROMIUM_PATH is not the Chromium Playwright expects: the
+    visual baselines are taken with that one, and another version draws fonts
+    differently. A warning only; nothing when either version is unknown."""
+    expected = expected_chromium()
+    actual = chromium_version(path) if expected else None
+    if actual and actual != expected:
+        print(f"warning: PW_CHROMIUM_PATH is Chromium {actual}, but this Playwright expects "
+              f"{expected} (the one CI installs): the visual screenshots will probably differ "
+              "from their baselines. `npx playwright install chromium` in frontend/ fetches "
+              "the expected one; unset PW_CHROMIUM_PATH to use it.", flush=True)
 
 
 def need_full_clone() -> None:
