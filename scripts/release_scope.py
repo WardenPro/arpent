@@ -40,6 +40,9 @@ FRONT_TOOLS = (
     "frontend/stryker.config.mjs",
 )
 FRONT_TEST = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
+# The reference builders the image runs at launch (`arpent-init`); not the
+# rest of docker/dvf/, which is the standalone builder image.
+BUILDERS = re.compile(r"^docker/dvf/build_[^/]*\.py$")
 
 
 def _under(path: str, entries: tuple[str, ...]) -> bool:
@@ -50,7 +53,7 @@ def ships(path: str) -> bool:
     """Whether a change to this file changes a release."""
     if _under(path, FRONT_TOOLS) or (path.startswith("frontend/") and FRONT_TEST.search(path)):
         return False
-    return _under(path, SHIPPED)
+    return _under(path, SHIPPED) or bool(BUILDERS.match(path))
 
 
 def main(argv: list[str]) -> int:

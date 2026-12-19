@@ -138,6 +138,11 @@ serve_site() {
   free_port api
   need_spa
   load_env
+  # Reference data missing or out of date: built in the background on a copy
+  # of dvf.duckdb, swapped in when done (arpent/bootstrap.py; the first time,
+  # about an hour). The worker does it in production. ARPENT_INIT=0 skips it.
+  setsid -f .venv/bin/arpent-init >>"$LOGS/init.log" 2>&1 </dev/null
+  echo "données de référence : vérifiées en arrière-plan (journal : $LOGS/init.log)"
   launch mcp env MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000 .venv/bin/arpent-mcp --http
   wait_http mcp http://127.0.0.1:8000/mcp
   launch api .venv/bin/arpent-api --host 127.0.0.1 --port 8003

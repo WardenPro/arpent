@@ -16,6 +16,7 @@ numbers in JavaScript lose precision above 2^53.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from typing import Any
@@ -27,20 +28,36 @@ from .store import _DEFAULT_PATH as LISTINGS_DB
 log = logging.getLogger(__name__)
 
 _con: Any = None
+# The connection this module opened, and the identity of the file it reads.
+_opened: tuple[Any, Any] | None = None
 _lock = threading.Lock()
 
 
+def _identity() -> Any:
+    try:
+        st = os.stat(DVF_DB_PATH)
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns
+
+
 def connect() -> Any:
-    """The shared read-only connection, opened on first use.
+    """The shared read-only connection, opened on first use, and again when
+    `arpent-init` swapped a new file in (arpent/bootstrap.py): the old one
+    would go on reading the replaced data, kept on disk for it alone.
 
     ponytail: one connection serialised by `_lock`. Queries measured at
     7-30 ms and this serves a single local user; switch to `con.cursor()` per
     request if it ever fronts more than one browser.
     """
-    global _con
+    global _con, _opened
+    if _opened is not None and _opened[0] is _con and _identity() != _opened[1]:
+        close()
     if _con is None:
         import duckdb
 
+        # Before opening: a swap in between is then seen at the next query.
+        opened = _identity()
         con = duckdb.connect(DVF_DB_PATH, read_only=True)
         # LOAD-then-INSTALL: a machine that already has the extensions opens
         # the map with no network round trip, and one that has neither the
@@ -54,7 +71,7 @@ def connect() -> Any:
         # path is configurable and may contain an apostrophe (or SQL syntax).
         path_literal = str(LISTINGS_DB).replace("'", "''")
         con.execute(f"ATTACH '{path_literal}' AS lbc (TYPE sqlite, READ_ONLY)")
-        _con = con
+        _con, _opened = con, (con, opened)
     return _con
 
 
@@ -67,10 +84,11 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
 
 def close() -> None:
     """Drop the connection — for a test fixture, or after a DVF rebuild."""
-    global _con
+    global _con, _opened
     if _con is not None:
         _con.close()
         _con = None
+    _opened = None
 
 
 # A column a newer build added to listings.db. The site opens the file

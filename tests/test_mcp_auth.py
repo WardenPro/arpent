@@ -13,13 +13,20 @@ INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
 ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 
-# Module scope: FastMCP's session manager runs once per server instance.
+# FastMCP keeps one session manager per server instance, and it runs once:
+# each set-up gets a new one (mutmut's runs set this fixture up more than once
+# per process), and the server gets its own back afterwards.
 @pytest.fixture(scope="module")
 def guarded():
-    app = mcp_auth.BearerAuth(server.mcp.streamable_http_app(), "s3cret")
-    # The context manager runs the lifespan: the MCP session manager starts.
-    with TestClient(app, base_url="http://localhost:8000") as c:
-        yield c
+    saved = server.mcp._session_manager
+    server.mcp._session_manager = None
+    try:
+        app = mcp_auth.BearerAuth(server.mcp.streamable_http_app(), "s3cret")
+        # The context manager runs the lifespan: the MCP session manager starts.
+        with TestClient(app, base_url="http://localhost:8000") as c:
+            yield c
+    finally:
+        server.mcp._session_manager = saved
 
 
 @pytest.mark.parametrize("auth", [None, "Bearer nope", "s3cret", "Bearer s3cret2"])
@@ -56,3 +63,13 @@ def test_serving_on_all_interfaces_without_a_token_exits(monkeypatch):
     monkeypatch.delenv("ARPENT_MCP_TOKEN", raising=False)
     with pytest.raises(SystemExit, match="ARPENT_MCP_TOKEN"):
         server._serve_http()
+
+
+def test_the_guarded_server_can_be_set_up_twice_in_one_process():
+    # As mutmut's clean run does when this file's tests are not run in a row.
+    for _ in range(2):
+        gen = guarded.__wrapped__()
+        client = next(gen)
+        r = client.post("/mcp", json=INIT, headers={**ACCEPT, "Authorization": "Bearer s3cret"})
+        assert r.status_code == 200, r.text
+        gen.close()

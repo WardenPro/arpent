@@ -80,6 +80,9 @@ COPY --from=wheel /dist/ /tmp/dist/
 # new pip release could clear. Without it, the image is what the app needs.
 RUN pip install --no-cache-dir --no-deps /tmp/dist/*.whl && rm -rf /tmp/dist \
     && python -m pip uninstall --yes pip
+# The reference builders `arpent-init` runs from the worker (arpent/bootstrap.py):
+# standalone scripts, not part of the wheel.
+COPY docker/dvf/build_*.py /opt/arpent/builders/
 USER 10001
 WORKDIR /home/arpent
 # Readable by any uid, and named as the directory of installed extensions
@@ -90,7 +93,8 @@ RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
       python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')" \
       && chmod -R a+rX /home/arpent/.duckdb && chmod 755 /home/arpent; \
     fi
-ENV ARPENT_DEFAULT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions
+ENV ARPENT_DEFAULT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions \
+    ARPENT_DEFAULT_BUILDERS_DIR=/opt/arpent/builders
 VOLUME ["/data"]
 EXPOSE 8003 8000
 # The site's probe; compose replaces it for the MCP server and the worker.

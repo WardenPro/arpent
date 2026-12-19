@@ -740,7 +740,11 @@ async def dvf_stats(
 @mcp.tool()
 async def dvf_db_info() -> dict:
     """Inspect the local DVF DuckDB: rows per year + last mutation
-    date. Use to check freshness before benchmarking."""
+    date. Use to check freshness before benchmarking. `datasets` dates each
+    reference the file holds (sales, map grid, cadastral sections, stations
+    and schools, rents): `data_until` is the date of the data itself (last
+    sale, rents' edition year), `built_at` when it was loaded; quote them
+    when a figure's age matters."""
     return await od_dvf_db_info()
 
 
@@ -914,8 +918,8 @@ async def rent_estimate(
     except Exception as e:
         return {
             "error": f"{type(e).__name__}: {e}",
-            "hint": "needs the local DVF DuckDB with its rents reference: "
-                    "python docker/dvf/build_rents.py <dvf.duckdb>",
+            "hint": "needs the local DVF DuckDB with its rents reference, "
+                    "built by arpent-init (arpent-init --status dates it)",
         }
 
 

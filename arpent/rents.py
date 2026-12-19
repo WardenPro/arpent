@@ -244,7 +244,7 @@ def _commune(insee: Optional[str], city: Optional[str],
     if not found:
         return None, {"error": f"commune inconnue de la carte des loyers : {city}",
                       "hint": "passe le code INSEE (geocode le donne), ou reconstruis la "
-                              "référence : python docker/dvf/build_rents.py"}
+                              "référence : arpent-init --refresh"}
     if len(found) > 1:
         return None, {"error": f"{len(found)} communes s'appellent {city} : précise insee "
                                f"ou department", "candidates": found}
@@ -257,8 +257,8 @@ _BAD_TYPE = {"error": "property_type : apartment ou house (la carte des loyers "
 
 def _no_reference(insee: str) -> dict:
     return {"error": f"pas de loyer de référence pour la commune {insee}",
-            "hint": "la référence n'est peut-être pas construite dans ce fichier DVF : "
-                    "python docker/dvf/build_rents.py <dvf.duckdb>"}
+            "hint": "la référence n'est peut-être pas encore construite dans ce "
+                    "fichier DVF (arpent-init --status le dit)"}
 
 
 def estimate(*, insee: Optional[str] = None, city: Optional[str] = None,

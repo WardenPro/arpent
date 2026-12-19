@@ -101,7 +101,7 @@ class Settings(BaseSettings):
             out.append(
                 f"no local DVF database at {self.dvf_db_path} — neighbourhood "
                 f"pricing falls back to commune medians "
-                f"(build: python docker/dvf/build_dvf.py)"
+                f"(the worker builds it, or run arpent-init)"
             )
         if not (self.unlocker_ready or self.residential_ready or self.browser_ready):
             out.append("no usable scrape backend: set BRD_TOKEN, a proxy zone, or DISPLAY")

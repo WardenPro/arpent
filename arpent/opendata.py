@@ -95,8 +95,8 @@ def with_retry(fn):
 #
 # Backend: a local DuckDB file built by `docker/dvf/` from Etalab's
 # official geo-dvf yearly archives. We query that file in-process —
-# no network at query time. To (re)build it:
-#     cd docker/dvf && docker compose run --rm dvf-builder
+# no network at query time. `arpent-init` (arpent/bootstrap.py) builds it when
+# missing and refreshes it when old; the worker runs it every day.
 #
 # Override the path with DVF_DB_PATH.
 DVF_DB_PATH = os.path.expanduser(os.getenv(
@@ -171,8 +171,8 @@ def _open_duckdb():
     if not Path(DVF_DB_PATH).exists():
         raise RuntimeError(
             f"DVF DuckDB file not found at {DVF_DB_PATH}. "
-            f"Build it with: cd docker/dvf && docker compose run --rm dvf-builder "
-            f"(or set DVF_DB_PATH to an existing .duckdb file)."
+            f"The worker builds it at start (or run arpent-init; set DVF_DB_PATH "
+            f"to use an existing .duckdb file)."
         )
     return duckdb.connect(DVF_DB_PATH, read_only=True)
 
@@ -268,6 +268,23 @@ async def dvf_search(
     return [DVFSale(**r) for r in rows]
 
 
+def _datasets(con: Any) -> list[dict]:
+    """The date of each reference dataset, as `arpent-init` recorded it."""
+    # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+    # (the table name compared as a value stays in lower case, on the next line)
+    if not con.execute("SELECT 1 FROM duckdb_tables() "
+                       # equivalent mutant: SQL keywords are case-insensitive
+                       "WHERE table_name = 'arpent_datasets'").fetchall():
+        return []  # built by hand, never through arpent-init
+    rows = con.execute(
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+        "SELECT name, edition, built_at, complete FROM arpent_datasets ORDER BY name"
+    ).fetchall()
+    # arpent-init dates every row it writes: built_at is never NULL.
+    return [{"name": n, "data_until": e, "built_at": str(b), "complete": c}
+            for n, e, b, c in rows]
+
+
 async def dvf_db_info() -> dict:
     """Return rows/year + freshness info about the local DuckDB."""
     def _q():
@@ -281,6 +298,7 @@ async def dvf_db_info() -> dict:
             return {
                 "db_path": DVF_DB_PATH,
                 "total_rows": total,
+                "datasets": _datasets(con),
                 "by_year": [
                     {"year": y, "rows": n,
                      "last_mutation": str(lm) if lm else None}
