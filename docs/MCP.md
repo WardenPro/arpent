@@ -74,6 +74,12 @@ rater, et les conclusions que la donnée ne permet pas.
   d'un côté, DVF de l'autre : aucune donnée externe. Brut et jamais net, avec
   les réserves explicites (loyers demandés vs prix signés, charges parfois
   comprises, mix de surfaces corrigé en comparant au même type de logement).
+- **Loyer de référence par commune** (`rent_estimate`) — la « Carte des loyers »
+  de l'ANIL et du ministère du Logement : loyer d'annonce prédit en €/m²,
+  charges comprises, location vide, pour toutes les communes de France
+  (appartements, T1-T2, T3+, maisons), avec son intervalle à 95 %. C'est le
+  loyer d'un cash-flow quand l'annonce n'en donne pas, et celui de
+  `rental_yield` là où le cache a moins de 3 locations (`rent_source`).
 
 ### Données complémentaires
 - **DPE** (ADEME) — étiquette énergie / GES par adresse
@@ -224,7 +230,8 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `search` | Recherche d'annonces en direct (immo ou auto, payant) avec indexation auto en DB |
 | `get_listing` | Détail d'une annonce par URL |
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |
-| `rental_yield` | Rendement locatif brut d'une commune + par maille (loyers du cache × DVF) |
+| `rental_yield` | Rendement locatif brut d'une commune + par maille (loyers du cache × DVF ; Carte des loyers faute de locations en cache) |
+| `rent_estimate` | Loyer de référence d'une commune et loyer mensuel pour une surface (Carte des loyers, toutes communes, gratuit) |
 | `detect_underpriced_cars` | Analyse prix automobile : modèle de prix ajusté + cote externe |
 | `dvf` | Transactions notariales DVF par commune/code postal |
 | `dvf_stats` | Statistiques agrégées DVF |
@@ -412,6 +419,18 @@ désactive ; pour ne régénérer que ce référentiel, puis rattraper le cache 
 ```bash
 .venv/bin/python docker/dvf/build_pois.py .cache/dvf/dvf.duckdb
 .venv/bin/python -m arpent.proximity --refresh
+```
+
+Puis par `build_rents.py` : la « Carte des loyers » (data.gouv.fr, quatre
+fichiers de ~35 000 communes, édition la plus récente trouvée par l'API), en
+table `ref_rents`, que lisent `rent_estimate` et `rental_yield`.
+`DVF_SKIP_RENTS=1` le désactive, `RENTS_DATASET=<slug>` fige une édition, et un
+fichier vide ou tronqué laisse les lignes précédentes en place :
+
+```bash
+.venv/bin/python docker/dvf/build_rents.py .cache/dvf/dvf.duckdb
+.venv/bin/python docker/dvf/build_rents.py .cache/dvf/dvf.duckdb \
+    --file apartment=pred-app-mef-dhup.csv --year 2025   # un fichier déjà téléchargé
 ```
 
 Sans cette base, `dvf` et `detect_underpriced` utilisent automatiquement l'API

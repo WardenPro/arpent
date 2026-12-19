@@ -14,6 +14,10 @@ Three honest limits, each mitigated as far as the data allows:
   agreed ones, so a yield here is a ceiling, not a promise.
 * **Charges.** leboncoin's rent field is inconsistently charges-included.
   Nothing in the ad says which, so this cannot be corrected — only stated.
+* **Coverage.** Our rentals only exist where a department was swept. Where
+  fewer than `MIN_RENTS` are cached, the commune's rent comes from the
+  « Carte des loyers » (`rents.py`, charges included, unfurnished) and
+  `rent_source` says so.
 * **Surface mix.** Rentals skew small and small dwellings sell for more €/m²
   than large ones; comparing a rental median against an all-dwellings sale
   median would inflate the yield in a zone of studios. Mitigated by pricing
@@ -181,16 +185,26 @@ def commune_yield(
         tuple(params),
     )[0]
 
-    code = insee or rent.get("insee")
-    sale = _commune_sales(code, rent.get("city") or city,
-                          property_type or rent.get("rent_type"))
-
+    code = insee or rent.get("insee") or (_insee_of(city) if city else None)
     n_rent = int(rent["n_rent"] or 0)
+    # Too few rentals of ours: the « Carte des loyers » gives the commune's
+    # rent instead, for flats unless told otherwise — and the sale side is
+    # then priced on the same type, not on all dwellings.
+    kind = property_type or rent.get("rent_type") or (
+        "apartment" if n_rent < MIN_RENTS else None)
+    sale = _commune_sales(code, rent.get("city") or city, kind)
+    reference = _reference(code, kind) if code else None
+
     n_sales = int(sale["n_sales"] or 0)
     gross = None
-    if (n_rent >= MIN_RENTS and n_sales >= MIN_SALES
-            and (sale["sale_ppsqm"] or 0) > 0):
-        gross = round(rent["rent_ppsqm"] * 12 * 100.0 / sale["sale_ppsqm"], 2)
+    rent_source = None
+    if n_sales >= MIN_SALES and (sale["sale_ppsqm"] or 0) > 0:
+        if n_rent >= MIN_RENTS:
+            gross = round(rent["rent_ppsqm"] * 12 * 100.0 / sale["sale_ppsqm"], 2)
+            rent_source = "annonces en cache"
+        elif reference:
+            gross = round(reference["rent_ppsqm"] * 12 * 100.0 / sale["sale_ppsqm"], 2)
+            rent_source = "carte des loyers"
 
     caveats = ["loyers demandés (annonces) contre prix signés (DVF) : "
                "le rendement est un plafond, pas une promesse",
@@ -199,6 +213,11 @@ def commune_yield(
     if n_rent < MIN_RENTS:
         caveats.append(f"seulement {n_rent} location(s) en cache : "
                        f"médiane non significative (minimum {MIN_RENTS})")
+        if reference:
+            caveats.append(
+                f"loyer pris dans la Carte des loyers {reference.get('year') or ''}".rstrip()
+                + f" ({reference['segment_label']}, {reference['rent_ppsqm']} €/m² "
+                "charges comprises, location vide) : voir `reference`")
     if n_sales < MIN_SALES:
         caveats.append(f"seulement {n_sales} vente(s) DVF retenue(s) "
                        f"(minimum {MIN_SALES})")
@@ -215,12 +234,38 @@ def commune_yield(
             "dominant_type": rent.get("rent_type"),
         },
         "sales": sale,
+        "rent_source": rent_source,
+        "reference": reference,
         "cells": _commune_cells(code, res) if code and with_cells else [],
         "caveats": caveats,
     }
 
 
 _FOLDED_CITY = "replace(lower(strip_accents(city)), '-', ' ')"
+
+
+def _reference(insee: str, property_type: Optional[str]) -> Optional[dict]:
+    """The commune's rent in the « Carte des loyers », or None — a DVF file
+    built before build_rents.py has no reference, and that is no error."""
+    from . import rents
+
+    try:
+        return rents.reference(insee, property_type)
+    except Exception as e:  # noqa: BLE001 — an optional reference, never a crash
+        log.debug("no rent reference for %s: %s", insee, e)
+        return None
+
+
+def _insee_of(city: str) -> Optional[str]:
+    """The commune's code when the name is unambiguous in the reference."""
+    from . import rents
+
+    try:
+        found = rents.resolve(city)
+    except Exception as e:  # noqa: BLE001 — same as _reference
+        log.debug("no rent reference to resolve %s: %s", city, e)
+        return None
+    return found[0]["insee"] if len(found) == 1 else None
 
 
 def _department_of(insee: str) -> str:

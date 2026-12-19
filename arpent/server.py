@@ -820,8 +820,9 @@ async def rental_yield(
     makes or breaks a purchase.
 
     Rentals are only cached for the departments actually swept (see
-    `scripts/refresh_pool.py`), so a commune with no `for_rent` rows returns
-    n=0 rather than an estimate.
+    `scripts/refresh_pool.py`). Where fewer than 3 are cached, the rent comes
+    from the « Carte des loyers » (`reference`, charges included, unfurnished
+    let) and `rent_source` says which of the two the yield was computed on.
 
     Args:
         city:          commune name, accents optional ("Aix-en-Provence")
@@ -830,8 +831,8 @@ async def rental_yield(
                        flat's yield is measured against flat sale prices
 
     Returns:
-        {commune, insee, gross_yield_pct, rents{...}, sales{...},
-         cells[...], caveats[...]}
+        {commune, insee, gross_yield_pct, rent_source, rents{...}, sales{...},
+         reference{...}, cells[...], caveats[...]}
     """
     if not city and not insee:
         return {"error": "city or insee is required"}
@@ -849,6 +850,58 @@ async def rental_yield(
             "error": f"{type(e).__name__}: {e}",
             "hint": "needs the local DVF DuckDB (docker/dvf) and cached "
                     "`for_rent` listings — see the map's Location layer",
+        }
+
+
+@mcp.tool()
+async def rent_estimate(
+    city: Optional[str] = None,
+    insee: Optional[str] = None,
+    department: Optional[str] = None,
+    property_type: Optional[str] = None,
+    surface: Optional[float] = None,
+    rooms: Optional[int] = None,
+) -> dict:
+    """Rent of a dwelling in any commune of France, when the ad gives none.
+
+    Reads the « Carte des loyers » (ANIL and the housing ministry, from the
+    leboncoin and SeLoger ads), built into the local DVF file: a predicted
+    asking rent in €/m² per commune, flats (T1-T2, T3+) and houses apart, with
+    its 95 % interval. Offline, free, every commune — unlike `rental_yield`,
+    which needs our own cached rentals.
+
+    Use it to get the `rent_monthly` of `rental_cashflow` when the person gave
+    no rent: `estimate.rent_monthly` = rent €/m² × surface. Read `caveats`
+    first: the figure is **charges included** (cash-flow wants hors charges),
+    for an **unfurnished** let, and modelled for a dwelling of reference
+    (52 m² flat, 37 m² T1-T2, 72 m² T3+, 92 m² house). Say it is an estimate,
+    and from where.
+
+    Args:
+        city:          commune name, accents optional ("Saint-Étienne")
+        insee:         INSEE code — wins over `city` (Paris 75056 = mean of
+                       its arrondissements; 75101…75120 are sharper)
+        department:    narrows an ambiguous `city` ("42")
+        property_type: "apartment" (default) | "house"
+        surface:       m² habitable, for the monthly figure
+        rooms:         a flat's rooms: ≤ 2 → T1-T2 model, ≥ 3 → T3+ model
+
+    Returns:
+        {commune, insee, segment_label, rent_ppsqm, interval_ppsqm, scope,
+         n_obs_commune, year, charges, estimate{surface, rent_monthly, low,
+         high}, caveats[...]}, or {error, candidates?} for an ambiguous name
+    """
+    from . import rents
+
+    try:
+        return await asyncio.to_thread(
+            rents.estimate, insee=insee, city=city, department=department,
+            property_type=property_type, rooms=rooms, surface=surface)
+    except Exception as e:
+        return {
+            "error": f"{type(e).__name__}: {e}",
+            "hint": "needs the local DVF DuckDB with its rents reference: "
+                    "python docker/dvf/build_rents.py <dvf.duckdb>",
         }
 
 
@@ -1315,7 +1368,8 @@ async def rental_cashflow(
     """Cash-flow of a rental investment, first year, before and after tax:
     rent minus vacancy and unpaid rent, owner's costs, loan and income tax.
 
-    Only `price` and `rent_monthly` (excluding charges) are required: pass
+    Only `price` and `rent_monthly` (excluding charges) are required — no rent
+    in the ad: take `estimate.rent_monthly` of `rent_estimate` and say so. Pass
     every other figure the person gave and leave out the rest — each missing
     one gets a stated default (`defaults_used`, `assumptions`). Compute first,
     then ask for the figures that would move the result most; never hold the

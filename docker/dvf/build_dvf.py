@@ -16,6 +16,7 @@ Env vars:
     DVF_DB_PATH    output DB path (default: /data/dvf.duckdb)
     DVF_KEEP_CSV   "1" to keep downloaded .csv.gz (default: "0")
     DVF_SKIP_POIS  "1" to keep the previous stations and schools (build_pois.py)
+    DVF_SKIP_RENTS "1" to keep the previous rents per commune (build_rents.py)
 """
 from __future__ import annotations
 
@@ -254,6 +255,11 @@ def main() -> int:
     # leaves the previous reference in place.
     if os.getenv("DVF_SKIP_POIS", "0") != "1":
         _build_pois(db_path)
+    # Rents per commune (« Carte des loyers »), for a cash-flow where no ad
+    # was cached: four national files (~10 MB), one edition a year.
+    # DVF_SKIP_RENTS=1 leaves the previous reference in place.
+    if os.getenv("DVF_SKIP_RENTS", "0") != "1":
+        _build_rents(db_path)
 
     print(
         f"[dvf] DONE — DB total: {db_total:,} rows over {len(covered)} year(s), "
@@ -331,6 +337,30 @@ def _build_pois(db_path: Path) -> None:
         module.build(db_path)
     except Exception as e:
         print(f"[dvf] stations and schools failed ({type(e).__name__}: {e}) — run "
+              f"`python {script} {db_path}` once the cause is fixed", flush=True)
+
+
+
+def _build_rents(db_path: Path) -> None:
+    """Rents per commune (build_rents.py, same directory).
+
+    Same contract as `_build_h3`: loaded by path, and a failure is reported
+    without failing the sales build — the previous reference stays.
+    """
+    import importlib.util
+
+    script = Path(__file__).resolve().parent / "build_rents.py"
+    if not script.exists():
+        print(f"[dvf] {script.name} missing — skipping the rents per commune", flush=True)
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("build_rents", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        print("[dvf] building the rents per commune", flush=True)
+        module.build(db_path)
+    except Exception as e:
+        print(f"[dvf] rents failed ({type(e).__name__}: {e}) — run "
               f"`python {script} {db_path}` once the cause is fixed", flush=True)
 
 
