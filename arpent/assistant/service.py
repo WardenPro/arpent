@@ -22,7 +22,17 @@ from sqlalchemy.orm import Session
 from .. import brd_secrets
 from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usage, User, now
 from ..documents import store as doc_store
-from . import agents, attachments, compact, config as cfg, council, loop, mcp_bridge, memory
+from . import (
+    agents,
+    attachments,
+    compact,
+    config as cfg,
+    council,
+    loop,
+    mcp_bridge,
+    memory,
+    ui_tools,
+)
 from .providers import Image, Message, Provider, ToolCall, make
 
 log = logging.getLogger(__name__)
@@ -95,7 +105,11 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
             why = _image(doc, vision, sent is None or row.id in sent, images)
             framed.append(attachments.frame_image(doc, r, why))
         content = attachments.with_documents(content, framed)
-    if row.role == "assistant" and row.meta and json.loads(row.meta).get("stopped"):
+    meta = json.loads(row.meta) if row.role == "assistant" and row.meta else {}
+    # The cards shown under this answer: their results are masked once the turn
+    # is over (`compact`), and the text leaves the figures to them.
+    content = "\n\n".join(p for p in (content, ui_tools.recap(meta.get("blocks"))) if p)
+    if meta.get("stopped"):
         # Never empty (providers refuse it), and the model knows it was cut short.
         content = f"{content}\n\n{STOPPED_NOTE}" if content else STOPPED_NOTE
     return Message(row.role, content, calls, row.tool_call_id, images)  # type: ignore[arg-type]
