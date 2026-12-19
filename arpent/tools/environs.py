@@ -32,11 +32,11 @@ from ..duck import query
 RISK_RADIUS_M = 1_000
 # Risk zoning and the OSM map move over months, not visits.
 CACHE_TTL_S = 24 * 3600
-# The Overpass block: each mirror gets dossier's per-source timeout, the
-# whole block a little more than two of them, so a busy first mirror still
-# leaves time for the next one.
-POI_MIRROR_TIMEOUT_S = dossier.TIMEOUT_S
-POI_TIMEOUT_S = 2.5 * dossier.TIMEOUT_S
+# The Overpass block: each mirror gets a little more than the 12 to 16 s a
+# busy public mirror took for the whole query, the block a little more than
+# two of them, so a busy first mirror still leaves time for the next one.
+POI_MIRROR_TIMEOUT_S = 18.0
+POI_TIMEOUT_S = 2.25 * POI_MIRROR_TIMEOUT_S
 # How many of the nearest places each category lists by name.
 NEAREST = 3
 # A CatNat decree younger than this makes the family worth a look.

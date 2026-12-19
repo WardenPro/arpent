@@ -472,15 +472,17 @@ async def test_pois_many_sends_one_query_with_a_marker_per_category(monkeypatch)
     assert len(sent) == 1
     q = sent[0]
     assert q.startswith("[out:json]") and q.endswith(";")
-    assert '["highway"="bus_stop"](around:500,48.69,6.18)' in q
-    assert '["name"~"lyc[eé]e",i](around:3000,48.69,6.18)' in q
+    # A box per category, not `around`: see `pois_many`.
+    assert "around" not in q
+    assert f'nwr["highway"="bus_stop"]{geo._box(48.69, 6.18, 500)};' in q
+    assert f'nwr["amenity"="school"]["name"~"lyc[eé]e",i]{geo._box(48.69, 6.18, 3000)};' in q
     # Each category's statement comes before its own marker, after the previous one.
     assert q.index("bus_stop") < q.index('cat="0"') < q.index("lyc") < q.index('cat="1"')
 
 
 async def test_pois_many_splits_the_answer_at_each_marker(monkeypatch):
     elements = [
-        {"type": "node", "lat": 48.70, "lon": 6.18, "tags": {"name": "far stop"}},
+        {"type": "node", "lat": 48.693, "lon": 6.18, "tags": {"name": "far stop"}},
         {"type": "node", "lat": 48.6901, "lon": 6.18, "tags": {"name": "near stop"}},
         {"type": "arpent_sep", "id": 1, "tags": {"cat": "0"}},
         {"type": "way", "center": {"lat": 48.691, "lon": 6.18}, "tags": {"name": "Lycée Poincaré"}},
@@ -499,6 +501,30 @@ async def test_pois_many_splits_the_answer_at_each_marker(monkeypatch):
     assert [p.name for p in out["bus_stop"]] == ["near stop", "far stop"]
     assert [p.name for p in out["high_school"]] == ["Lycée Poincaré"]
     assert out["high_school"][0].distance_m == pytest.approx(111, abs=2)
+
+
+async def test_pois_many_drops_the_corners_of_the_box(monkeypatch):
+    # 48.6945 is 500 m north: on the circle. 48.6946 is ~511 m: in the box only.
+    elements = [
+        {"type": "node", "lat": 48.6946, "lon": 6.18, "tags": {"name": "corner"}},
+        {"type": "node", "lat": 48.69449, "lon": 6.18, "tags": {"name": "edge"}},
+        {"type": "arpent_sep", "id": 1, "tags": {"cat": "0"}},
+    ]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"elements": elements})
+
+    stub_overpass(monkeypatch, handler)
+    out = await geo.pois_many({"bus_stop": 500}, 48.69, 6.18)
+    assert [p.name for p in out["bus_stop"]] == ["edge"]
+
+
+def test_box_holds_the_circle():
+    s, w, n, e = (float(v) for v in geo._box(48.69, 6.18, 1000).strip("()").split(","))
+    for lat, lng in ((n, 6.18), (s, 6.18), (48.69, e), (48.69, w)):
+        assert 1000 < geo.haversine_m(48.69, 6.18, lat, lng) < 1011
+    # At the pole the longitude span is bounded, not infinite.
+    assert "inf" not in geo._box(90.0, 0.0, 1000)
 
 
 async def test_pois_many_refuses_an_unknown_category_before_any_request(monkeypatch):
