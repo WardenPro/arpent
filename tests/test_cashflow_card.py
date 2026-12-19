@@ -164,3 +164,25 @@ async def test_a_specialists_card_is_shown_once_and_not_redone():
 def test_the_prompts_ask_for_the_card_and_not_a_list():
     assert "present_cashflow" in loop.system_prompt()
     assert "cashflow_shown" in loop.system_prompt(delegate=True)
+
+
+def test_the_card_takes_the_charges_inside_the_rent_and_a_whole_building():
+    """Mulhouse, 3 flats sold together: 300 € + 410 € HC and 625 € CC summed."""
+    building = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
+                "rent_charges_monthly": 55, "units": 3,
+                "rent_note": "annonce : 300 € + 410 € HC ; F2 estimé 625 € CC"}
+    _, block = show({"title": "Cash-flow de l'immeuble", "rentals": [building],
+                     "tax_regime": "reel", "tax_bracket_pct": 30})
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(165000, 1335, rent_charges_monthly=55, units=3),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    item = block["items"][0]
+    assert item["monthly"] == own["monthly"] and item["monthly"]["rent"] == 1280
+    assert item["owner_costs_detail"]["insurance"] == 600
+    assert any(a.startswith("Immeuble entier de 3 logements") for a in block["assumptions"])
+    assert block["assumptions"][0].startswith("Loyer 1\u202f335 € charges comprises")
+
+
+def test_the_card_refuses_charges_larger_than_the_rent():
+    text, block = show({"title": "x", "rentals": [{**F2_BIS, "rent_charges_monthly": 500}]})
+    assert block is None and "rent_charges_monthly" in text

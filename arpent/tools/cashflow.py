@@ -9,9 +9,14 @@ say which figure to ask for next without holding the estimate back.
 
 First year of ownership, French rules (2026 orders of magnitude):
 
+- rent = the rent excluding charges: a rent given charges included (or a
+  total adding « HC » and « CC » rents) has its recoverable charges taken
+  out first (`rent_charges_monthly`), as they pay the tenants' own bills;
 - rent collected = rent × (12 − vacant months) × (1 − unpaid provision);
 - owner's costs: taxe foncière, non-recoverable co-ownership charges,
-  landlord insurance (PNO), management fees, upkeep provision;
+  landlord insurance (PNO), management fees, upkeep provision. A whole
+  building (`units` ≥ 2) has no co-ownership: its owner insures and keeps up
+  the whole of it, so the insurance and upkeep defaults are a building's;
 - loan: the payment given, or the one `borrowing.financing` gives for the
   price — the same formula as the listing page and `borrowing_capacity`;
 - tax: income tax at the marginal rate plus social levies on the taxable
@@ -51,6 +56,11 @@ DEFAULTS: dict[str, Any] = {
     "maintenance_pct": 5.0,
     "management_pct": 0.0,
     "co_ownership_annual": 0.0,
+    # A whole building (several dwellings sold together, no co-ownership): the
+    # owner insures the building, lot by lot, and pays roof, front and pipes
+    # that a syndic would otherwise charge — a heavier upkeep provision.
+    "building_insurance_per_unit": 200.0,
+    "building_maintenance_pct": 8.0,
     "tax_regime": "micro_foncier",
     "tax_bracket_pct": 30,
 }
@@ -68,6 +78,18 @@ class Rental:
     vacancy_months: Optional[float] = None
     unpaid_pct: Optional[float] = None
     furniture_cost: float = 0.0
+    rent_charges_monthly: Optional[float] = None
+    units: Optional[float] = None  # a count of dwellings; JSON may send 3.0
+
+    @property
+    def building(self) -> bool:
+        """Several dwellings sold together: an immeuble de rapport, not a flat."""
+        return (self.units or 1) > 1
+
+    @property
+    def rent_hc(self) -> float:
+        """The rent the calculation runs on: charges taken out."""
+        return self.rent_monthly - (self.rent_charges_monthly or 0.0)
 
     def __post_init__(self) -> None:
         for name in ("price", "rent_monthly"):
@@ -85,6 +107,12 @@ class Rental:
                 raise ValueError(f"{name} entre 0 et 50 %")
         if self.vacancy_months is not None and not 0 <= self.vacancy_months <= 12:
             raise ValueError("vacancy_months entre 0 et 12")
+        charges = self.rent_charges_monthly
+        if charges is not None and (not math.isfinite(charges) or not 0 <= charges < self.rent_monthly):
+            raise ValueError("rent_charges_monthly : les charges comprises dans le loyer, "
+                             "entre 0 et le loyer")
+        if self.units is not None and (self.units != int(self.units) or not 1 <= self.units <= 50):
+            raise ValueError("units : nombre de logements, entier entre 1 et 50")
 
 
 @dataclass(frozen=True)
@@ -131,18 +159,25 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     maintenance = _pick(home.maintenance_pct, "maintenance_pct", used)
     management = _pick(home.management_pct, "management_pct", used)
     insurance = _pick(home.insurance_annual, "insurance_annual", used)
+    if home.building:
+        units = int(home.units or 1)
+        if home.maintenance_pct is None:
+            maintenance = DEFAULTS["building_maintenance_pct"]
+        if home.insurance_annual is None:
+            insurance = DEFAULTS["building_insurance_per_unit"] * units
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
         # equivalent mutant: the default is one month, and × 1 and ÷ 1 are the same
-        property_tax = home.rent_monthly * DEFAULTS["property_tax_months"]
+        property_tax = home.rent_hc * DEFAULTS["property_tax_months"]
     else:
         property_tax = home.property_tax_annual
     regime = _pick(tax.regime, "tax_regime", used)
     bracket = _pick(tax.bracket_pct, "tax_bracket_pct", used)
 
-    rent_year = home.rent_monthly * 12
-    collected = home.rent_monthly * (12 - vacancy) * (1 - unpaid / 100)
+    rent = home.rent_hc
+    rent_year = rent * 12
+    collected = rent * (12 - vacancy) * (1 - unpaid / 100)
     costs = {
         "property_tax": property_tax,
         "co_ownership": co_ownership,
@@ -188,7 +223,8 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     invested = home.price + notary + home.furniture_cost
     out: dict[str, Any] = {
         "monthly": {
-            "rent": round(home.rent_monthly),
+            "rent": round(rent),
+            "rent_charges": round(home.rent_charges_monthly or 0),
             "rent_collected": round(collected / 12),
             "owner_costs": round(owner_costs / 12),
             "loan_payment": round(payment),
@@ -219,7 +255,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         "tax_regime": regime,
         "defaults_used": used,
     }
-    out["assumptions"] = _assumptions(terms, out, used, vacancy, unpaid, maintenance,
+    out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(regime, collected, deficit, before_tax, used)
     sign = "positif" if after_tax >= 0 else "négatif"
@@ -233,7 +269,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     return out
 
 
-def _assumptions(terms: borrowing.LoanTerms, out: dict[str, Any],
+def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
                  used: list[str], vacancy: float, unpaid: float, maintenance: float,
                  management: float, regime: str, bracket: int, social: float,
                  notary: float) -> list[str]:
@@ -242,14 +278,25 @@ def _assumptions(terms: borrowing.LoanTerms, out: dict[str, Any],
 
     costs = out["annual"]["owner_costs_detail"]
     loan = out["loan"]
-    lines = [
+    lines = []
+    if home.rent_charges_monthly:
+        lines.append(f"Loyer {_eur(home.rent_monthly)} charges comprises, dont "
+                     f"{_eur(home.rent_charges_monthly)} de charges récupérables retirées : "
+                     f"{_eur(home.rent_hc)} hors charges retenus.")
+    if home.building and "co_ownership_annual" in used:
+        co_ownership = (f"Immeuble entier de {int(home.units or 1)} logements : pas de copropriété, "
+                        "le gros entretien des parties communes (toiture, façade, réseaux) "
+                        "est compté dans l'entretien.")
+    else:
+        co_ownership = (f"Charges de copropriété non récupérables {_eur(costs['co_ownership'])} "
+                        f"par an{tag('co_ownership_annual')}.")
+    insured = "de l'immeuble" if home.building else "propriétaire non occupant"
+    lines += [
         f"Vacance {_num(vacancy)} mois par an et provision d'impayés {_num(unpaid)} % des loyers"
         f"{tag('vacancy_months', 'unpaid_pct')}.",
         f"Taxe foncière {_eur(costs['property_tax'])} par an{tag('property_tax_annual')}.",
-        f"Charges de copropriété non récupérables {_eur(costs['co_ownership'])} par an"
-        f"{tag('co_ownership_annual')}.",
-        f"Assurance propriétaire non occupant {_eur(costs['insurance'])} par an"
-        f"{tag('insurance_annual')}.",
+        co_ownership,
+        f"Assurance {insured} {_eur(costs['insurance'])} par an{tag('insurance_annual')}.",
         f"Entretien {_num(maintenance)} % des loyers, gestion {_num(management)} %"
         f"{tag('maintenance_pct', 'management_pct')}.",
     ]

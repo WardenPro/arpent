@@ -331,3 +331,83 @@ def test_assumptions_write_french_decimals():
     text = " ".join(rental_cashflow(home, Tax(), borrowing.LoanTerms(rate_pct=3.2))["assumptions"])
     assert "Vacance 1,5 mois" in text and "impayés 2,5 %" in text
     assert "à 3,20 %" in text and "17,2 %" in text
+
+
+# ------------------------------------------------- rent charges, whole building
+
+
+def test_charges_inside_the_rent_are_taken_out_before_anything():
+    """« 410 € HC + 625 € CC » summed to 1 035 €: the 55 € of charges pay the
+    tenant's own bills, they are no income — nor a yield, nor a taxe foncière."""
+    out = run(rent=1035, rent_charges_monthly=55, property_tax_annual=None)
+    same = run(rent=980, property_tax_annual=None)
+    for key in ("cashflow_before_tax", "cashflow_after_tax", "income_tax", "rent"):
+        assert out["monthly"][key] == same["monthly"][key]
+    assert out["yields"] == same["yields"]
+    assert out["annual"]["owner_costs_detail"]["property_tax"] == 980
+    assert (out["monthly"]["rent_charges"], same["monthly"]["rent_charges"]) == (55, 0)
+    assert out["assumptions"][0] == ("Loyer 1\u202f035 € charges comprises, dont 55 € de "
+                                     "charges récupérables retirées : 980 € hors charges retenus.")
+    assert not same["assumptions"][0].startswith("Loyer")
+
+
+@pytest.mark.parametrize("charges", [-1, 600, 601, float("nan"), float("inf")])
+def test_charges_must_fit_inside_the_rent(charges):
+    with pytest.raises(ValueError, match="rent_charges_monthly"):
+        Rental(100_000, 600, rent_charges_monthly=charges)
+
+
+def test_zero_charges_change_nothing():
+    assert run(rent_charges_monthly=0) == {**run(), "monthly": {**run()["monthly"]}}
+    assert Rental(100_000, 600, rent_charges_monthly=599.99).rent_hc == pytest.approx(0.01)
+
+
+def test_a_whole_building_has_a_building_insurance_and_upkeep():
+    out = rental_cashflow(Rental(165_000, 1335, units=3), Tax("reel", 30),
+                          borrowing.LoanTerms(), None, None)
+    flat = rental_cashflow(Rental(165_000, 1335), Tax("reel", 30),
+                           borrowing.LoanTerms(), None, None)
+    detail = out["annual"]["owner_costs_detail"]
+    assert detail["insurance"] == 3 * DEFAULTS["building_insurance_per_unit"] == 600
+    assert detail["maintenance"] == round(1335 * 12 * 0.08)
+    assert flat["annual"]["owner_costs_detail"]["insurance"] == 150
+    assert out["monthly"]["cashflow_after_tax"] < flat["monthly"]["cashflow_after_tax"]
+    assert out["defaults_used"] == flat["defaults_used"]
+    assert out["assumptions"][1:5] == [
+        "Taxe foncière 1\u202f335 € par an (hypothèse par défaut).",
+        "Immeuble entier de 3 logements : pas de copropriété, le gros entretien des parties "
+        "communes (toiture, façade, réseaux) est compté dans l'entretien.",
+        "Assurance de l'immeuble 600 € par an (hypothèse par défaut).",
+        "Entretien 8 % des loyers, gestion 0 % (hypothèse par défaut).",
+    ]
+
+
+def test_a_building_keeps_the_figures_the_person_gave():
+    out = run(units=2, co_ownership_annual=400, insurance_annual=900, maintenance_pct=6)
+    detail = out["annual"]["owner_costs_detail"]
+    assert (detail["co_ownership"], detail["insurance"], detail["maintenance"]) == (400, 900, 432)
+    assert out["defaults_used"] == []
+    assert out["assumptions"][2:5] == [
+        "Charges de copropriété non récupérables 400 € par an.",
+        "Assurance de l'immeuble 900 € par an.",
+        "Entretien 6 % des loyers, gestion 0 %.",
+    ]
+
+
+def test_one_dwelling_is_not_a_building():
+    assert run(units=1) == run()
+    assert not Rental(1, 1, units=1).building and Rental(1, 1, units=2).building
+
+
+@pytest.mark.parametrize("units", [0, 51, 2.5, -3])
+def test_units_are_a_count_of_dwellings(units):
+    with pytest.raises(ValueError, match="units"):
+        Rental(100_000, 600, units=units)
+
+
+async def test_mcp_tool_takes_the_charges_and_the_building():
+    from arpent import server
+    out = await server.rental_cashflow(price=165_000, rent_monthly=1335,
+                                       rent_charges_monthly=55, units=3)
+    assert out["monthly"]["rent"] == 1280
+    assert out["annual"]["owner_costs_detail"]["insurance"] == 600

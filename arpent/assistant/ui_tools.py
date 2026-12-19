@@ -94,7 +94,8 @@ _AMOUNT = {"type": "number", "minimum": 0}
 # loan terms are the person's, shared by every property of the card.
 RENTAL_FIELDS = ("monthly_payment", "down_payment", "co_ownership_annual",
                  "property_tax_annual", "insurance_annual", "management_pct",
-                 "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost")
+                 "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost",
+                 "rent_charges_monthly", "units")
 
 PRESENT_CASHFLOW = ToolSpec(
     "present_cashflow",
@@ -102,6 +103,9 @@ PRESENT_CASHFLOW = ToolSpec(
     "(cash-flow mensuel avant et après impôt, détail, rendements, hypothèses). Le site "
     "le calcule lui-même, comme rental_cashflow : passe les mêmes chiffres (prix, loyer "
     "hors charges, et ceux que la personne a donnés), jamais un chiffre inventé. "
+    "Un loyer charges comprises, ou qui additionne des loyers HC et CC : le total en "
+    "rent_monthly et les charges qu'il contient en rent_charges_monthly. Plusieurs "
+    "logements vendus ensemble (immeuble) : leur nombre en units. "
     "Un seul appel par réponse, avec tous les biens calculés.",
     {
         "type": "object",
@@ -120,6 +124,11 @@ PRESENT_CASHFLOW = ToolSpec(
                     "rent_note": {"type": "string", "maxLength": 80,
                                   "description": "d'où vient le loyer (« annonce : 460 € CC »)"},
                     **dict.fromkeys(RENTAL_FIELDS, _AMOUNT),
+                    "rent_charges_monthly": {
+                        **_AMOUNT, "description": "charges récupérables comprises dans "
+                        "rent_monthly (loyer CC, ou somme de loyers HC et CC)"},
+                    "units": {"type": "integer", "minimum": 1, "maximum": 50,
+                              "description": "nombre de logements d'un immeuble vendu entier"},
                 }, "required": ["label", "price", "rent_monthly"]},
             },
             "tax_regime": {"type": "string",

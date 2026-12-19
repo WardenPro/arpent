@@ -1366,6 +1366,8 @@ async def rent_capacity(
 async def rental_cashflow(
     price: float,
     rent_monthly: float,
+    rent_charges_monthly: Optional[float] = None,
+    units: Optional[int] = None,
     monthly_payment: Optional[float] = None,
     down_payment: Optional[float] = None,
     co_ownership_annual: Optional[float] = None,
@@ -1393,6 +1395,14 @@ async def rental_cashflow(
     then ask for the figures that would move the result most; never hold the
     estimate back for want of a detail.
 
+    - rent_charges_monthly: the recoverable charges inside `rent_monthly` when
+      that rent is charges included (« CC », or `rent_estimate`), or when it
+      adds a « HC » rent and a « CC » one (« 410 € HC + 625 € CC »): pass the
+      total as rent_monthly and the charges here; they are taken out, never
+      counted as income. CC with charges unknown: say so, never sum silently
+    - units: number of dwellings when several are sold together (immeuble de
+      rapport, « vendu loué », « 3 appartements »): no co-ownership, so the
+      insurance and upkeep defaults are a whole building's
     - monthly_payment: the loan payment if known (e.g. from
       `borrowing_capacity`); otherwise it is computed from the price,
       `down_payment` (default 10 % of the price), years, rate_pct, new_build
@@ -1410,7 +1420,7 @@ async def rental_cashflow(
         home = cashflow.Rental(
             price, rent_monthly, co_ownership_annual, property_tax_annual,
             insurance_annual, management_pct, maintenance_pct, vacancy_months,
-            unpaid_pct, furniture_cost)
+            unpaid_pct, furniture_cost, rent_charges_monthly, units)
         tax = cashflow.Tax(tax_regime, tax_bracket_pct)
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
         return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment)
