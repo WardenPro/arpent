@@ -6,6 +6,7 @@
 !arpent/
 !frontend/
 !deploy/requirements.lock
+!docker/dvf/build_*.py
 arpent/api/static/
 **/__pycache__/
 frontend/node_modules/

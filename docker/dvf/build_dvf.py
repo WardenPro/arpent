@@ -15,6 +15,10 @@ Env vars:
                    every year Etalab currently publishes
     DVF_DB_PATH    output DB path (default: /data/dvf.duckdb)
     DVF_KEEP_CSV   "1" to keep downloaded .csv.gz (default: "0")
+    DVF_TMP_DIR    where the .csv.gz are downloaded (default: /tmp/dvf; a
+                   few GB, so on disk when /tmp is a small tmpfs)
+    DVF_SKIP_H3    "1" to leave the map's grid as it is (build_h3.py)
+    DVF_SKIP_SECTIONS "1" to keep the previous cadastral sections
     DVF_SKIP_POIS  "1" to keep the previous stations and schools (build_pois.py)
     DVF_SKIP_RENTS "1" to keep the previous rents per commune (build_rents.py)
 """
@@ -193,7 +197,7 @@ def main() -> int:
     keep_csv = os.getenv("DVF_KEEP_CSV", "0") == "1"
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    tmpdir = Path("/tmp/dvf")
+    tmpdir = Path(os.getenv("DVF_TMP_DIR", "/tmp/dvf"))
     tmpdir.mkdir(parents=True, exist_ok=True)
 
     print(f"[dvf] target DB: {db_path}", flush=True)

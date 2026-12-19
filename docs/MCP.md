@@ -235,7 +235,7 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `detect_underpriced_cars` | Analyse prix automobile : modèle de prix ajusté + cote externe |
 | `dvf` | Transactions notariales DVF par commune/code postal |
 | `dvf_stats` | Statistiques agrégées DVF |
-| `dvf_db_info` | Infos sur la base DuckDB locale |
+| `dvf_db_info` | Infos sur la base DuckDB locale : lignes par année, et la date de chaque jeu de référence (`datasets` : ventes, grille, sections, gares et écoles, loyers) |
 | `opendata_market` | Stats marché OpenDataSoft (médiane €/m² par commune, sans clé API) |
 | `dpe` | DPE par commune ou adresse |
 | `georisques` | Risques naturels/technologiques par code INSEE |
@@ -369,6 +369,19 @@ les outils open data (DVF, DPE, Géorisques, géocodage) n'ont besoin
 d'aucune clé.
 
 ### Construire la base DVF locale (optionnel mais recommandé)
+
+Une commande construit tout ce qui manque (ventes, grille, sections, gares et
+écoles, loyers) et refait ce qui est trop vieux ; relancée, elle ne fait rien
+tant que tout est à jour, et `--status` date chaque jeu
+([EXPLOITATION.md](EXPLOITATION.md#données-de-référence--arpent-init)) :
+
+```bash
+.venv/bin/arpent-init             # la première fois : plusieurs Go, ~1 h
+.venv/bin/arpent-init --status
+```
+
+Le worker la lance tout seul, au démarrage puis chaque jour, et `serve.sh site`
+à chaque lancement. Chaque script se lance aussi seul, pour un jeu précis :
 
 ```bash
 cd docker/dvf

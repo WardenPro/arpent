@@ -45,6 +45,8 @@ scope = _load()
     "deploy/requirements.lock",
     "deploy/compose.yml",
     "deploy/Caddyfile",
+    "docker/dvf/build_rents.py",
+    "docker/dvf/build_dvf.py",
 ])
 def test_what_a_release_ships(path: str) -> None:
     assert scope.ships(path)
@@ -71,6 +73,9 @@ def test_what_a_release_ships(path: str) -> None:
     # A prefix is a folder, not the start of a name.
     "arpentx/thing.py",
     "deploy/Dockerfile.dev",
+    "docker/dvf/Dockerfile",
+    "docker/dvf/docker-compose.yml",
+    "docker/dvf/sub/build_x.py",
 ])
 def test_what_a_release_does_not_ship(path: str) -> None:
     assert not scope.ships(path)

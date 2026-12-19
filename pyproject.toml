@@ -106,6 +106,7 @@ arpent-mcp = "arpent.server:main"
 arpent-web = "arpent.web.__main__:main"
 arpent-api = "arpent.api.__main__:main"
 arpent-worker = "arpent.worker.__main__:main"
+arpent-init = "arpent.bootstrap:main"
 
 [tool.setuptools.packages.find]
 include = ["arpent*"]

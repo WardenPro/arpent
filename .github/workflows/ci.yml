@@ -315,6 +315,8 @@ jobs:
       # ("address already in use" when Caddy starts).
       ARPENT_HTTP_PORT: "8080"
       ARPENT_HTTPS_PORT: "8443"
+      # The demo world is the data: the worker downloads no reference data.
+      ARPENT_INIT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compose file is valid
@@ -326,6 +328,11 @@ jobs:
         run: |
           docker run --rm --entrypoint pg_dump "$ARPENT_IMAGE" --version
           docker run --rm --entrypoint pg_restore "$ARPENT_IMAGE" --version
+      # The worker runs the reference builders from the image (`arpent-init`).
+      - name: Reference builders in the image
+        run: |
+          docker run --rm "$ARPENT_IMAGE" python -c "from arpent import bootstrap; [bootstrap._load(d.script) for d in bootstrap.DATASETS]"
+          docker run --rm "$ARPENT_IMAGE" arpent-init --status
       # The release's gate, run on every PR so a fixable CVE is seen here
       # rather than on the tag.
       - name: Trivy (HIGH, CRITICAL, fixable)

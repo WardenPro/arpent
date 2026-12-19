@@ -238,3 +238,19 @@ def test_the_build_aborts_when_the_listing_is_empty(monkeypatch, tmp_path):
     monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
     assert build_dvf.main() == 1
     assert not (tmp_path / "dvf.duckdb").exists()
+
+
+def test_downloads_go_to_dvf_tmp_dir(monkeypatch, tmp_path):
+    # A few GB of .csv.gz: `arpent-init` puts them on the data disk, not in the
+    # container's 256 MB /tmp.
+    seen = []
+    monkeypatch.setattr(build_dvf, "fetch_published_files", lambda: {2025: f"{API}/full-2025.csv.gz"})
+    monkeypatch.setattr(build_dvf, "_download", lambda y, url, dest: seen.append(dest) or False)
+    monkeypatch.setenv("DVF_YEARS", "2025")
+    monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
+    monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path / "dl"))
+    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
+        monkeypatch.setenv(f"DVF_SKIP_{step}", "1")
+    assert build_dvf.main() == 1
+    assert seen == [tmp_path / "dl" / "dvf-2025.csv.gz"]
+    assert (tmp_path / "dl").is_dir()

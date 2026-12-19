@@ -3,6 +3,10 @@
 #   cp .env.example deploy/.env        # then set ARPENT_DOMAIN, keys, quotas…
 #   docker compose -f deploy/compose.yml up -d
 #   docker compose -f deploy/compose.yml exec api arpent-api create-admin --email you@example.org
+# The worker fills dvf.duckdb with the reference data (DVF sales, cadastre,
+# stations and schools, rents) when it is missing, then keeps it up to date:
+# the first time, several GB and about an hour, during which the site runs
+# without prices. `docker compose exec worker arpent-init --status` dates it.
 # Optional: --profile postgres (app database), --profile ollama (local LLM).
 #
 # Data lives in ARPENT_DATA_DIR (default deploy/data): listings.db and dvf.duckdb
@@ -93,7 +97,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${ARPENT_WORKER_MEMORY:-512m}
+          # 2 GB for the reference builds (`arpent-init`, in a child process):
+          # DuckDB ingests twenty million sales and indexes them.
+          memory: ${ARPENT_WORKER_MEMORY:-2g}
           cpus: "${ARPENT_WORKER_CPUS:-1}"
           pids: 256
     command: ["arpent-worker"]
@@ -107,6 +113,11 @@ services:
       ARPENT_PROVIDERS: /config/providers.yaml
       ARPENT_MCP_TOKEN: ${ARPENT_MCP_TOKEN:?set ARPENT_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
       ARPENT_RUNS_CONCURRENCY: ${ARPENT_RUNS_CONCURRENCY:-2}
+      # Reference data in dvf.duckdb, built and refreshed by `arpent-init` at
+      # start and every day (arpent/bootstrap.py): 0 turns it off, REFRESH=1
+      # rebuilds everything at the next start.
+      ARPENT_INIT: ${ARPENT_INIT:-1}
+      ARPENT_INIT_REFRESH: ${ARPENT_INIT_REFRESH:-0}
       # Links in the alert e-mails, and the contact of the push messages.
       ARPENT_PUBLIC_URL: https://${ARPENT_DOMAIN:-localhost}
     volumes:

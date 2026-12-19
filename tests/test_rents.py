@@ -373,11 +373,11 @@ def test_estimate_answers_by_name_and_refuses_what_it_cannot_say(reference):
     assert rents.estimate(city="Atlantide") == {
         "error": "commune inconnue de la carte des loyers : Atlantide",
         "hint": "passe le code INSEE (geocode le donne), ou reconstruis la référence : "
-                "python docker/dvf/build_rents.py"}
+                "arpent-init --refresh"}
     assert rents.estimate(insee="12345") == {
         "error": "pas de loyer de référence pour la commune 12345",
-        "hint": "la référence n'est peut-être pas construite dans ce fichier DVF : "
-                "python docker/dvf/build_rents.py <dvf.duckdb>"}
+        "hint": "la référence n'est peut-être pas encore construite dans ce "
+                "fichier DVF (arpent-init --status le dit)"}
     assert rents.estimate() == {"error": "city or insee is required"}
     assert rents.estimate(insee="68224", property_type="land") == {
         "error": "property_type : apartment ou house (la carte des loyers "
@@ -391,7 +391,7 @@ async def test_the_mcp_tool_returns_the_estimate_or_a_hint(reference, tmp_path, 
     assert out["estimate"]["rent_monthly"] == 910
     monkeypatch.setattr(opendata, "DVF_DB_PATH", str(tmp_path / "absent.duckdb"))
     missing = await server.rent_estimate(insee="68224")
-    assert "RuntimeError" in missing["error"] and "build_rents" in missing["hint"]
+    assert "RuntimeError" in missing["error"] and "arpent-init" in missing["hint"]
 
 
 # --------------------------------------------------------- yield fallback

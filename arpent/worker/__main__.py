@@ -21,6 +21,13 @@ off) are checked through their photos, for free (`arpent/liveness.py`), the
 favourites first; then whoever kept a removed ad in their favourites is told
 (`favorites.py`).
 
+At start, then every ARPENT_INIT_HOURS (24 by default), it runs `arpent-init`
+in a child process (arpent/bootstrap.py): the reference data in dvf.duckdb
+(sales, cadastre, stations and schools, rents) built when missing, rebuilt
+when out of date, swapped in under the site's feet. Its own process, so a
+build that runs out of memory takes nothing else down. ARPENT_INIT=0 turns
+it off.
+
 With ARPENT_BACKUP_DIR set, it also takes the daily backup (arpent/backup.py)
 once the last one is ARPENT_BACKUP_HOURS old (24 by default): a container stack
 then needs no cron of its own.
@@ -37,6 +44,7 @@ import argparse
 import asyncio
 import logging
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -116,6 +124,37 @@ def _mtime(path: Path) -> float | None:
         return None
 
 
+class DataRefresh:
+    """`arpent-init` in a child process, at start and every `hours` after;
+    never two at once (a rebuild of the sales takes an hour or so)."""
+
+    def __init__(self, hours: float) -> None:
+        self.period = hours * 3600
+        self.next_at = 0.0
+        self.proc: asyncio.subprocess.Process | None = None
+
+    async def tick(self, now: float | None = None) -> bool:
+        """Start a run when one is due; whether it did."""
+        if os.getenv("ARPENT_INIT", "1") == "0":
+            return False
+        if self.proc is not None and self.proc.returncode is None:
+            return False
+        now = time.monotonic() if now is None else now
+        if now < self.next_at:
+            return False
+        # ARPENT_INIT_REFRESH=1 asks for one full rebuild, at start: not every day.
+        env = dict(os.environ) if self.next_at == 0.0 else {**os.environ, "ARPENT_INIT_REFRESH": "0"}
+        self.next_at = now + self.period
+        try:
+            self.proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "arpent.bootstrap", stdin=asyncio.subprocess.DEVNULL,
+                env=env)
+        except OSError as e:
+            log.warning("init: not started: %s", e)
+            return False
+        return True
+
+
 class Runs:
     """The agent runs being answered, at most `limit` at a time."""
 
@@ -171,7 +210,10 @@ async def serve(args: argparse.Namespace) -> int:
     pool = Runs(int(os.getenv("ARPENT_RUNS_CONCURRENCY", "2")))
     poll = max(1.0, float(os.getenv("ARPENT_RUNS_POLL", "5")))
     alerts_at = 0.0
+    data = DataRefresh(float(os.getenv("ARPENT_INIT_HOURS", "24")))
     while True:
+        if not args.once:
+            await data.tick()
         if time.monotonic() >= alerts_at:
             alerts_at = time.monotonic() + max(30.0, args.interval)
             try:
