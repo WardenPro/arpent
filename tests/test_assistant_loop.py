@@ -309,7 +309,12 @@ def test_what_reads_as_an_announcement():
                  "**Je vais** vérifier les charges.",
                  "Laisse-moi regarder les ventes DVF.",
                  "D’accord, je m’en occupe.",
-                 "**Je vais calculer :**"):
+                 "**Je vais calculer :**",
+                 "Je repars des six annonces restantes, puis je cherche des loyers comparables. "
+                 "Je calculerai une moyenne en €/m² et l'appliquerai à chaque surface.",
+                 "Je repars des six annonces restantes.",
+                 "J'appliquerai la moyenne à chaque surface.",
+                 "Ensuite, je m'attaque aux loyers."):
         assert loop.announces(text), text
     for text in ("", "Voici le cash-flow : -120 €/mois.",
                  "Je vais calculer pour chacune. Résultat : -120 €/mois.",
@@ -321,7 +326,10 @@ def test_what_reads_as_an_announcement():
                  "Je regarde : voici le dossier.",
                  "Je vais calculer le cash-flow\n\nRésultat 5 % brut",
                  "Je vais calculer le cash-flow de chacune ?",
-                 "**Je vais calculer le cash-flow ?**"):
+                 "**Je vais calculer le cash-flow ?**",
+                 "Je serai ravi de t'aider pour la suite.",
+                 "Si tu me donnes la taxe foncière, je calculerai le cash-flow net.",
+                 "Je calculerai le cash-flow net ?"):
         assert not loop.announces(text), text
 
 
