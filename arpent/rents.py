@@ -281,8 +281,9 @@ def _number(value: Any, kind: type) -> Any:
     if value is None:
         return None
     if isinstance(value, bool):
-        raise TypeError("bool")
-    return kind(float(value)) if kind is int else kind(value)
+        raise TypeError
+    # Through float: int("3.0") fails where int(float("3.0")) reads 3.
+    return kind(float(value))
 
 
 # Enough for every ad of one answer's listings card, with room to spare.

@@ -444,11 +444,17 @@ def test_a_dwelling_the_reference_cannot_price_is_an_entry_not_a_failure(referen
 
 
 def test_a_batch_refuses_what_it_cannot_say(reference, tmp_path, monkeypatch):
-    assert rents.estimate_many([], insee="68224")["error"].startswith("items est vide")
+    assert rents.estimate_many([], insee="68224") == {
+        "error": "items est vide : un objet {surface, rooms, property_type, id} par logement"}
     assert rents.estimate_many([{"surface": 1}] * (rents.MAX_ITEMS + 1), insee="68224") == {
         "error": f"{rents.MAX_ITEMS + 1} logements : {rents.MAX_ITEMS} au plus par appel"}
     assert "estimates" in rents.estimate_many([{"surface": 1}] * rents.MAX_ITEMS, insee="68224")
     assert rents.estimate_many([{"surface": 50}], city="Sainte-Colombe")["candidates"]
+    assert rents.estimate_many([{"surface": 50, "rooms": 3}], city="Sainte-Colombe",
+                               department="69")["insee"] == "69189"
+    # Codes read in any case: Corsica's carries a letter.
+    assert rents.estimate_many([{"surface": 50, "rooms": 3}],
+                               insee=" 2a004 ")["commune"] == "Ajaccio"
     assert rents.estimate_many([{"surface": 50}]) == {"error": "city or insee is required"}
     empty = tmp_path / "empty.duckdb"
     duckdb.connect(str(empty)).close()
@@ -461,10 +467,14 @@ def test_a_batch_refuses_what_it_cannot_say(reference, tmp_path, monkeypatch):
 
 def test_numbers_sent_as_text_are_read_and_anything_else_is_said(reference):
     out = rents.estimate_many(
-        [{"id": "s", "surface": "45", "rooms": "2"}, {"id": "w", "surface": "grand"},
+        [{"id": "s", "surface": "45", "rooms": "2.0"}, {"id": "w", "surface": "grand"},
          {"id": "b", "surface": 45, "rooms": True}, "pas un objet"], insee="68224")
     s, w, b, junk = out["estimates"]
     assert (s["segment"], s["estimate"]["surface"]) == ("apartment_12", 45.0)
+    # A surface keeps its decimals; rooms are whole.
+    half = rents.estimate_many([{"surface": "45.5", "rooms": 2.9}], insee="68224")
+    assert (half["estimates"][0]["estimate"]["surface"],
+            half["estimates"][0]["segment"]) == (45.5, "apartment_12")
     assert w == {"id": "w", "error": "surface et rooms : des nombres"}
     assert b == {"id": "b", "error": "surface et rooms : des nombres"}
     assert junk["segment"] == "apartment" and "estimate" not in junk
