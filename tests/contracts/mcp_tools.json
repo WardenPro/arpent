@@ -1260,6 +1260,22 @@
           "default": null,
           "title": "Insee"
         },
+        "items": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Items"
+        },
         "property_type": {
           "anyOf": [
             {

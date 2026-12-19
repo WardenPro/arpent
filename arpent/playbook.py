@@ -60,7 +60,8 @@ hypothèses, notamment brut ou net. Pour un **cash-flow locatif** (impôt,
 impayés, vacance), `rental_cashflow` : il calcule même avec seulement le prix
 et le loyer, en annonçant ses hypothèses par défaut. Pas de loyer dans
 l'annonce : `rent_estimate(insee|city, property_type, surface, rooms)` le
-donne pour toute commune de France (Carte des loyers, charges comprises).
+donne pour toute commune de France (Carte des loyers, charges comprises) ;
+plusieurs biens d'une commune en un seul appel avec `items`.
 
 `guide(intent)` donne la marche à suivre par intention : `terrain`, `logement`,
 `location`, `voiture`, `zone`, `budget`. `guide()` les liste toutes.
@@ -158,12 +159,14 @@ _LOCATION = """\
    régime, tranche) ; le reste prend une valeur par défaut listée dans
    `defaults_used`. Calcule d'abord, ne demande qu'après : cite `summary`,
    les `assumptions`, chaque `warnings`, puis dis quels chiffres réels
-   préciseraient le plus le résultat. **Pas de loyer donné** → un appel
-   `rent_estimate(insee=…, property_type=…, surface=…, rooms=…)` par bien,
-   puis `estimate.rent_monthly` comme loyer. C'est un loyer d'annonce
-   **charges comprises** et **non meublé** : passe aussi les charges de
-   copropriété de l'annonce (`co_ownership_annual`), dis d'où vient le loyer
-   et donne la fourchette (`low`–`high`). Ne t'arrête jamais faute de loyer.
+   préciseraient le plus le résultat. **Pas de loyer donné** →
+   `rent_estimate(insee=…, property_type=…, surface=…, rooms=…)`, puis
+   `estimate.rent_monthly` comme loyer. Plusieurs biens d'une commune : UN
+   appel avec `items=[{id, surface, rooms}, …]`, jamais un appel par bien.
+   C'est un loyer d'annonce **charges comprises** et **non meublé** : passe
+   aussi les charges de copropriété de l'annonce (`co_ownership_annual`), dis
+   d'où vient le loyer et donne la fourchette (`low`–`high`). Ne t'arrête
+   jamais faute de loyer.
 5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la
    fragilise (vacance, travaux, DPE), le régime fiscal le plus favorable, ce
    que tu négocierais. Les outils chiffrent, c'est toi qui juges.
@@ -231,7 +234,8 @@ _BUDGET = """\
 6. Achat pour louer : `rental_cashflow(price, rent_monthly,
    monthly_payment=<celle de borrowing_capacity>)` donne le cash-flow après
    impôt, impayés et vacance, même s'il manque des chiffres (hypothèses
-   listées). Loyer inconnu → `rent_estimate(insee=…, surface=…)` d'abord.
+   listées). Loyer inconnu → `rent_estimate(insee=…, surface=…)` d'abord
+   (`items` : tous les biens d'une commune en un appel).
    Puis donne ton avis sur l'opération.
 """
 

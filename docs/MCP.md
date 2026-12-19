@@ -80,6 +80,9 @@ rater, et les conclusions que la donnée ne permet pas.
   (appartements, T1-T2, T3+, maisons), avec son intervalle à 95 %. C'est le
   loyer d'un cash-flow quand l'annonce n'en donne pas, et celui de
   `rental_yield` là où le cache a moins de 3 locations (`rent_source`).
+  Plusieurs logements d'une même commune se chiffrent en un seul appel
+  (`items=[{id, surface, rooms, property_type}, …]`, 50 au plus) : la
+  commune et les réserves communes sont dites une fois.
 
 ### Données complémentaires
 - **DPE** (ADEME) — étiquette énergie / GES par adresse
@@ -231,7 +234,7 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `get_listing` | Détail d'une annonce par URL |
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |
 | `rental_yield` | Rendement locatif brut d'une commune + par maille (loyers du cache × DVF ; Carte des loyers faute de locations en cache) |
-| `rent_estimate` | Loyer de référence d'une commune et loyer mensuel pour une surface (Carte des loyers, toutes communes, gratuit) |
+| `rent_estimate` | Loyer de référence d'une commune et loyer mensuel pour une surface, ou pour plusieurs logements en un appel (`items`) (Carte des loyers, toutes communes, gratuit) |
 | `detect_underpriced_cars` | Analyse prix automobile : modèle de prix ajusté + cote externe |
 | `dvf` | Transactions notariales DVF par commune/code postal |
 | `dvf_stats` | Statistiques agrégées DVF |

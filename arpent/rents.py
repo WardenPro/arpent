@@ -152,14 +152,20 @@ def reference(insee: str, property_type: Optional[str] = None,
     try:
         if not _available(con):
             return None
-        row = _row(con, insee, asked)
-        if row is None and asked.startswith("apartment_"):
-            row = _row(con, insee, "apartment")
+        row = _lookup(con, insee, asked)
     finally:
         con.close()
     if row is None:
         return None
     return _shape(row, asked, surface)
+
+
+def _lookup(con: Any, insee: str, asked: str) -> Optional[dict]:
+    """The row for segment `asked`, or all flats when a T1-T2 / T3+ is missing."""
+    row = _row(con, insee, asked)
+    if row is None and asked.startswith("apartment_"):
+        row = _row(con, insee, "apartment")
+    return row
 
 
 def _shape(row: dict, asked: str, surface: Optional[float]) -> dict:
@@ -226,28 +232,126 @@ def _shape(row: dict, asked: str, surface: Optional[float]) -> dict:
     return out
 
 
+def _commune(insee: Optional[str], city: Optional[str],
+             department: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
+    """(INSEE code, None), or (None, the error to answer) when `city` names no
+    commune, or several."""
+    if insee:
+        return insee, None
+    if not city:
+        return None, {"error": "city or insee is required"}
+    found = resolve(city, department)
+    if not found:
+        return None, {"error": f"commune inconnue de la carte des loyers : {city}",
+                      "hint": "passe le code INSEE (geocode le donne), ou reconstruis la "
+                              "référence : python docker/dvf/build_rents.py"}
+    if len(found) > 1:
+        return None, {"error": f"{len(found)} communes s'appellent {city} : précise insee "
+                               f"ou department", "candidates": found}
+    return found[0]["insee"], None
+
+
+_BAD_TYPE = {"error": "property_type : apartment ou house (la carte des loyers "
+                      "ne couvre que les logements)"}
+
+
+def _no_reference(insee: str) -> dict:
+    return {"error": f"pas de loyer de référence pour la commune {insee}",
+            "hint": "la référence n'est peut-être pas construite dans ce fichier DVF : "
+                    "python docker/dvf/build_rents.py <dvf.duckdb>"}
+
+
 def estimate(*, insee: Optional[str] = None, city: Optional[str] = None,
              department: Optional[str] = None, property_type: Optional[str] = None,
              rooms: Optional[int] = None, surface: Optional[float] = None) -> dict:
     """`rent_estimate`: resolve the commune, then read its reference."""
     if property_type not in (None, "apartment", "house"):
-        return {"error": "property_type : apartment ou house (la carte des loyers "
-                         "ne couvre que les logements)"}
-    if not insee:
-        if not city:
-            return {"error": "city or insee is required"}
-        found = resolve(city, department)
-        if not found:
-            return {"error": f"commune inconnue de la carte des loyers : {city}",
-                    "hint": "passe le code INSEE (geocode le donne), ou reconstruis la "
-                            "référence : python docker/dvf/build_rents.py"}
-        if len(found) > 1:
-            return {"error": f"{len(found)} communes s'appellent {city} : précise insee "
-                             f"ou department", "candidates": found}
-        insee = found[0]["insee"]
+        return dict(_BAD_TYPE)
+    insee, error = _commune(insee, city, department)
+    if error is not None:
+        return error
+    assert insee is not None
     ref = reference(insee, property_type, rooms, surface)
-    if ref is None:
-        return {"error": f"pas de loyer de référence pour la commune {insee}",
-                "hint": "la référence n'est peut-être pas construite dans ce fichier DVF : "
-                        "python docker/dvf/build_rents.py <dvf.duckdb>"}
-    return ref
+    return _no_reference(insee) if ref is None else ref
+
+
+def _number(value: Any, kind: type) -> Any:
+    """`value` as a `kind` (a model may send "45" for 45), None left as None.
+    A bool is no number, though Python counts it as one."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise TypeError("bool")
+    return kind(float(value)) if kind is int else kind(value)
+
+
+# Enough for every ad of one answer's listings card, with room to spare.
+MAX_ITEMS = 50
+# Said once for the whole batch, not once per dwelling.
+_COMMUNE_KEYS = ("source", "year", "insee", "commune", "charges")
+
+
+def estimate_many(items: list[dict], *, insee: Optional[str] = None,
+                  city: Optional[str] = None, department: Optional[str] = None,
+                  property_type: Optional[str] = None, rooms: Optional[int] = None) -> dict:
+    """`rent_estimate(items=[…])`: several dwellings of one commune in one call.
+
+    The commune is resolved and the reference opened once; each segment is read
+    once. What every dwelling shares (the commune, the source, the caveats all
+    of them carry) is said once at the top; each entry of `estimates` keeps its
+    own figures and its own caveats, in the order of `items`, with the `id` it
+    was given. `property_type` and `rooms` are the defaults of an item that
+    gives none. A dwelling the reference cannot price is an entry with an
+    `error`, not a failed call.
+    """
+    if not items:
+        return {"error": "items est vide : un objet {surface, rooms, property_type, id} "
+                         "par logement"}
+    if len(items) > MAX_ITEMS:
+        return {"error": f"{len(items)} logements : {MAX_ITEMS} au plus par appel"}
+    insee, error = _commune(insee, city, department)
+    if error is not None:
+        return error
+    assert insee is not None
+    insee = insee.strip().upper()
+    entries: list[dict] = []
+    con = _connect()
+    try:
+        if not _available(con):
+            return _no_reference(insee)
+        rows: dict[str, Optional[dict]] = {}
+        for item in items:
+            item = item if isinstance(item, dict) else {}
+            ptype = item.get("property_type") or property_type
+            entry: dict[str, Any] = {} if item.get("id") is None else {"id": str(item["id"])}
+            if ptype not in (None, "apartment", "house"):
+                entries.append({**entry, **_BAD_TYPE})
+                continue
+            try:
+                surface = _number(item.get("surface"), float)
+                item_rooms = _number(item.get("rooms"), int)
+            except (TypeError, ValueError):
+                entries.append({**entry, "error": "surface et rooms : des nombres"})
+                continue
+            item_rooms = rooms if item_rooms is None else item_rooms
+            asked = segment_for(ptype, item_rooms)
+            if asked not in rows:
+                rows[asked] = _lookup(con, insee, asked)
+            row = rows[asked]
+            if row is None:
+                entries.append({**entry, "error": f"pas de loyer de référence "
+                                                  f"« {SEGMENT_LABELS[asked]} » ici"})
+                continue
+            entries.append({**entry, **_shape(row, asked, surface)})
+    finally:
+        con.close()
+    priced = [e for e in entries if "error" not in e]
+    if not priced:
+        return {**_no_reference(insee), "estimates": entries}
+    commune = {k: priced[0][k] for k in _COMMUNE_KEYS}
+    shared = [c for c in priced[0]["caveats"] if all(c in e["caveats"] for e in priced)]
+    for e in priced:
+        for key in _COMMUNE_KEYS:
+            del e[key]
+        e["caveats"] = [c for c in e["caveats"] if c not in shared]
+    return {**commune, "caveats": shared, "estimates": entries}
