@@ -488,6 +488,15 @@ def test_the_map_reads_the_new_file_once_swapped(bordeaux):  # noqa: F811
     assert duck.query(count)[0]["n"] == before - 1
 
 
+def test_the_connection_is_kept_while_the_file_stays(bordeaux):  # noqa: F811
+    from arpent import duck
+
+    first = duck.connect()
+    assert duck.connect() is first
+    os.utime(bordeaux / "dvf.duckdb", ns=(1, 1))
+    assert duck.connect() is not first
+
+
 def test_a_connection_put_in_by_hand_is_left_alone(bordeaux, monkeypatch):  # noqa: F811
     # Tests hand `duck` an in-memory database: a change of the DVF file on disk
     # says nothing about it.
