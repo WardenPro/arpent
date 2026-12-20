@@ -42,10 +42,6 @@ PT_TO_LBC: dict[str, Optional[str]] = {
 # before it stops being a reference at all.
 LIVE_PAGE_SIZE = 50
 MIN_CACHE_COHORT = 5
-# Surface band for a commune-wide or cache cohort, as a fraction of the
-# candidate's own surface. The local DVF cohort does not use it — `market`
-# selects on distance and applies its own band.
-SURFACE_BAND = (0.6, 1.4)
 
 
 @dataclass(frozen=True)
@@ -82,11 +78,6 @@ def _lbc_filters(
     return f
 
 
-def _band(surface: float) -> tuple[float, float]:
-    lo, hi = SURFACE_BAND
-    return surface * lo, surface * hi
-
-
 def _commune_cohort(
     dvf_sales: list, *, surface: float, property_type: str, k: int,
 ) -> Cohort:
@@ -96,7 +87,7 @@ def _commune_cohort(
         # it is compared against the commune's apartment €/m² outright.
         pool = dvf_sales
     else:
-        lo, hi = _band(surface)
+        lo, hi = market.surface_bounds(surface)
         pool = [s for s in dvf_sales
                 if s.surface_reelle_bati and lo <= s.surface_reelle_bati <= hi]
     recent = sorted(pool, key=lambda s: s.date or "", reverse=True)[:k]
@@ -111,13 +102,13 @@ def _cache_cohort(
     db_listings: list[dict], *, surface: float, self_id: str, k: int,
 ) -> Cohort:
     """Asking prices from our own cache. Only reached when DVF is empty."""
-    lo, hi = _band(surface)
+    lo, hi = market.surface_bounds(surface)
     pool = [d for d in db_listings
             if d["surface"] and lo <= d["surface"] <= hi and d["id"] != self_id]
     recent = sorted(pool, key=lambda d: d["last_seen_at"], reverse=True)[:k]
     return Cohort(
-        values=[d["price"] / d["surface"] for d in recent if d["surface"]],
-        surfaces=[d["surface"] for d in recent if d["surface"]],
+        values=[d["price"] / d["surface"] for d in recent],
+        surfaces=[d["surface"] for d in recent],
         reference="cache_listings",
     )
 

@@ -201,7 +201,7 @@ class Candidate:
     surface: float
 
 
-def _bbox_degrees(lat: float, radius_m: float) -> tuple[float, float]:
+def bbox_degrees(lat: float, radius_m: float) -> tuple[float, float]:
     """Half-width of the search box in degrees, (lat, lng)."""
     dlat = radius_m / M_PER_DEG_LAT
     # Guard the pole singularity; irrelevant for France but free.
@@ -209,7 +209,7 @@ def _bbox_degrees(lat: float, radius_m: float) -> tuple[float, float]:
     return dlat, dlng
 
 
-def _distance_sql(lat_col: str, lng_col: str) -> str:
+def distance_sql(lat_col: str | float, lng_col: str | float) -> str:
     """Equirectangular distance in metres between a DVF row and a candidate."""
     return (
         f"sqrt("
@@ -362,12 +362,8 @@ def zone_prices(
 
     basis = basis_for(property_type)
     b = _BASIS_SQL[basis]
-    dlat, dlng = _bbox_degrees(lat, radius_m)
-    dist = (
-        f"sqrt(pow((d.latitude - {float(lat)}) * {M_PER_DEG_LAT}, 2)"
-        f" + pow((d.longitude - {float(lng)}) * {M_PER_DEG_LAT}"
-        f" * cos(radians({float(lat)})), 2))"
-    )
+    dlat, dlng = bbox_degrees(lat, radius_m)
+    dist = distance_sql(float(lat), float(lng))
     type_local = DVF_TYPE_LOCAL.get(property_type or "", None)
     type_filter = (
         f"AND d.type_local = '{type_local}'" if type_local and basis == BUILT else ""
@@ -467,7 +463,7 @@ def yearly_prices(
     basis = basis_for(property_type)
     b = _BASIS_SQL[basis]
     reach = max(radii)
-    dlat, dlng = _bbox_degrees(lat, reach)
+    dlat, dlng = bbox_degrees(lat, reach)
     # equivalent mutant: no made-up key is in DVF_TYPE_LOCAL, "" no more than another
     type_local = DVF_TYPE_LOCAL.get(property_type or "")
     # equivalent mutant: SQL keywords and column names are case-insensitive
@@ -477,7 +473,7 @@ def yearly_prices(
     sql = f"""
         WITH near AS (
             SELECT {b['value']} AS value, {b['flag']} AS flagged, d.year,
-                   {_distance_sql('?', '?')} AS dist_m,
+                   {distance_sql('?', '?')} AS dist_m,
                    count(*) OVER (PARTITION BY {_MUTATION_KEY}) AS lots
             FROM dvf d
             WHERE d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?
@@ -551,7 +547,7 @@ def price_trend(
     # dimension. A parking is priced whole, so it has nothing to bound.
     bounds = (
         surface_bounds(surface, surface_band)
-        if (surface or 0) > 0 and basis != UNIT else None
+        if surface is not None and surface > 0 and basis != UNIT else None
     )
     rows = yearly_prices(lat, lng, property_type=property_type, bounds=bounds)
     cohorts: list[tuple[str, Optional[str]]] = (
@@ -610,7 +606,7 @@ def _query(
     "nearest plots" and "nearest building plots" from a single scan.
     """
     b = _BASIS_SQL[basis]
-    dist = _distance_sql("c.lat", "c.lng")
+    dist = distance_sql("c.lat", "c.lng")
     type_filter = (
         f"AND d.type_local = '{type_local}'" if type_local and basis == BUILT else ""
     )
@@ -696,7 +692,7 @@ def local_markets_sync(
 
     type_local = DVF_TYPE_LOCAL.get(property_type or "", None)
     reach = max(radius_m, GRID_M)
-    dlat, dlng = _bbox_degrees(
+    dlat, dlng = bbox_degrees(
         sum(c.lat for c in usable) / len(usable), reach
     )
     sql = _query(usable, basis=basis, type_local=type_local, k=k)

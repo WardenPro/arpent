@@ -83,19 +83,19 @@ def cand(key="a", lat=48.6921, lng=6.1844, surface=65.0):
 # ------------------------------------------------------------------ geometry
 
 def test_bbox_grows_with_radius():
-    small, _ = M._bbox_degrees(48.69, 500)
-    big, _ = M._bbox_degrees(48.69, 5000)
+    small, _ = M.bbox_degrees(48.69, 500)
+    big, _ = M.bbox_degrees(48.69, 5000)
     assert big == pytest.approx(small * 10)
 
 
 def test_longitude_box_is_wider_than_latitude_in_france():
     """A degree of longitude is shorter at 48°N, so the box must span more."""
-    dlat, dlng = M._bbox_degrees(48.69, 1000)
+    dlat, dlng = M.bbox_degrees(48.69, 1000)
     assert dlng > dlat
 
 
 def test_bbox_does_not_explode_at_the_pole():
-    _, dlng = M._bbox_degrees(90.0, 1000)
+    _, dlng = M.bbox_degrees(90.0, 1000)
     assert dlng < 1e7
 
 
@@ -286,6 +286,20 @@ def test_the_detector_and_the_dossier_share_one_surface_band():
 
     default = inspect.signature(M.local_markets_sync).parameters["surface_band"].default
     assert default == M.DEFAULT_SURFACE_BAND == 0.4
+
+
+def test_commune_and_cache_keep_the_same_surface_endpoints():
+    from arpent.detect import immo
+    from arpent.opendata import DVFSale
+
+    surfaces = [59, 60, 140, 141]
+    sales = [DVFSale(surface_reelle_bati=s, price_per_sqm=2000) for s in surfaces]
+    ads = [{"id": str(s), "surface": s, "price": 2000 * s, "last_seen_at": 1}
+           for s in surfaces]
+    commune = immo._commune_cohort(sales, surface=100, property_type="apartment", k=10)
+    cache = immo._cache_cohort(ads, surface=100, self_id="other", k=10)
+    assert commune.surfaces == cache.surfaces == [60, 140]
+    assert commune.values == cache.values == [2000, 2000]
 
 
 # ------------------------------------------------- zone_prices, surface band
