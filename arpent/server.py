@@ -526,22 +526,28 @@ async def search(
     adapter = registry.get(site)
     started = time.time()
     sf = SearchFilters(**(filters or {}))
-    # Stable cache key from filter dict (include backend so a forced
-    # retry via different transport doesn't return the cached payload).
-    fk = sf.model_dump(exclude_none=True)
-    key = f"search:{site}:{query}:{sorted(fk.items())}:{page}:{limit}:{backend}"
 
-    async def _do() -> SearchResult:
+    async def _search() -> SearchResult:
         return await adapter.search(
             query=query, filters=filters or {}, page=page, limit=limit, backend=backend,
         )
+
+    async def _fetch_and_index(*, reuse_response: bool) -> SearchResult:
+        if reuse_response:
+            # A retry via a different transport must not reuse the previous response.
+            fk = sf.model_dump(exclude_none=True)
+            key = f"search:{site}:{query}:{sorted(fk.items())}:{page}:{limit}:{backend}"
+            result = await _cache.get_or_set(key, _search)
+        else:
+            result = await _search()
+        await search_index.index(result, filters or {})
+        return result
 
     age = freshness.max_age_days() if max_age_days is None else max(0.0, max_age_days)
     refresh = refresh or age == 0
     req = freshness.request_of(site, query, sf, page, limit)
     if req is None:
-        result = await (_do() if refresh else _cache.get_or_set(key, _do))
-        await search_index.index(result, filters or {})
+        result = await _fetch_and_index(reuse_response=not refresh)
         return {**result.model_dump(), "source": "live"}
 
     since = started if refresh else started - age * freshness.DAY
@@ -557,8 +563,7 @@ async def search(
         # The response cache may hold this exact request for up to an hour:
         # fine inside a 5-day window, not inside a window shorter than that.
         reuse = not refresh and age * freshness.DAY >= max(_cache.ttl, _cache.disk_ttl)
-        result = await (_cache.get_or_set(key, _do) if reuse else _do())
-        await search_index.index(result, filters or {})
+        result = await _fetch_and_index(reuse_response=reuse)
         await asyncio.to_thread(freshness.record, req, result)
     return {**result.model_dump(), "source": "live"}
 

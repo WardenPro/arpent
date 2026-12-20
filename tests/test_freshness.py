@@ -287,6 +287,20 @@ async def test_a_search_without_kind_or_place_is_never_served_from_the_cache(sit
     assert freshness.request_of("fresh", "maison", SearchFilters(), 1, 3) is None
 
 
+async def test_response_cache_without_area_respects_backend_and_refresh(site, city):
+    from arpent.server import search
+
+    # No kind: only the exact-response cache can answer.
+    params = {"site": "fresh", "query": city, "filters": {"price_min": 0, "rooms_min": 1}}
+    first = await search(**params)
+    repeat = await search(site="fresh", query=city, filters={"rooms_min": 1, "price_min": 0})
+    assert first == repeat and site.calls == 1
+    await search(**params, backend="browser")
+    await search(**params, refresh=True)
+    await search(**params, max_age_days=0)
+    assert site.calls == 4
+
+
 async def test_a_held_lease_is_waited_for_then_ignored(site, city):
     req = freshness.request_of("fresh", None, SearchFilters(kind="for_sale", city=city), 1, 20)
     assert store.lease_acquire(req.lease_key, "someone-else", 60)
