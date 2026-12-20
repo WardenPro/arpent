@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { holdReplies, makeDocument, renderPage, sent, stubApi } from '../../test/utils'
@@ -52,6 +52,8 @@ describe('DocumentsPage', () => {
         expect((form.get('file') as File).name).toBe(calls === 0 ? 'compromis.pdf' : 'image.png')
         // Kept in memory unless the box is unticked.
         expect(form.get('memory')).toBe(calls === 0 ? 'true' : 'false')
+        // A document of the page, never one that stays in a conversation.
+        expect(form.get('chat_only')).toBeNull()
         calls += 1
         if (calls > 1) return { status: 400, body: { detail: 'ce fichier n’est pas un PDF' } }
         const doc = makeDocument('compromis', { pages: 3 })
@@ -194,7 +196,8 @@ describe('DocumentsPage', () => {
   })
 
   it('shows the profile the assistant reads, and saves it', async () => {
-    let profile = { text: 'Salaire net : 2 650 €', updated_at: 1_766_000_000 }
+    // Noon UTC: the same day in every time zone the tests may run in.
+    let profile = { text: 'Salaire net : 2 650 €', updated_at: 1_765_972_800 }
     const puts: unknown[] = []
     stubApi({
       'GET /api/v1/me/profile': () => ({ body: profile }),
@@ -209,7 +212,13 @@ describe('DocumentsPage', () => {
     const box = await screen.findByRole('textbox', { name: 'Votre profil' })
     await waitFor(() => expect(box).toHaveValue('Salaire net : 2 650 €'))
     expect(box).toHaveAttribute('maxLength', '4000')
-    expect(screen.getByText(/^Enregistré le /)).toBeInTheDocument()
+    expect(box).toHaveAttribute(
+      'placeholder',
+      'Ex.\nSalaire net : 2 650 €/mois, CDI depuis 2019\nConjoint : 2 100 €/mois\n' +
+        'Apport : 40 000 €\nCrédits en cours : auto, 250 €/mois jusqu’en 2027\n' +
+        'Projet : T3 à Bordeaux, résidence principale',
+    )
+    expect(screen.getByText('Enregistré le 17 déc. 2025')).toBeInTheDocument()
     const save = screen.getByRole('button', { name: 'Enregistrer' })
     expect(save).toBeDisabled() // nothing changed yet
     await userEvent.type(box, '\nApport : 40 000 €')
@@ -222,6 +231,48 @@ describe('DocumentsPage', () => {
     await waitFor(() => expect(save).toBeDisabled())
     expect(puts).toEqual([{ text: 'Salaire net : 2 650 €\nApport : 40 000 €  ' }])
     expect(box).toHaveValue('Salaire net : 2 650 €\nApport : 40 000 €')
+  })
+
+  it('saves nothing that did not change, and says nothing of a profile never saved', async () => {
+    const spy = stubApi({
+      'GET /api/v1/me/profile': () => ({ body: { text: 'Apport : 40 000 €', updated_at: null } }),
+    })
+    renderPage(<DocumentsPage />)
+    const box = await screen.findByRole('textbox', { name: 'Votre profil' })
+    await waitFor(() => expect(box).toHaveValue('Apport : 40 000 €'))
+    const status = box.closest('form')!.querySelector('[aria-live]')!
+    expect(status).toHaveTextContent(/^$/)
+    const save = screen.getByRole('button', { name: 'Enregistrer' })
+    // Spaces at the end, or a letter typed then erased: nothing to save.
+    await userEvent.type(box, '  ')
+    expect(save).toBeDisabled()
+    expect(status).toHaveTextContent(/^$/)
+    await userEvent.type(box, 'x{Backspace}')
+    expect(save).toBeDisabled()
+    // Enter in a form, or any other submit, sends nothing either, and leaves the page.
+    expect(fireEvent.submit(box.closest('form')!)).toBe(false)
+    expect(sent(spy)).not.toContain('PUT /api/v1/me/profile')
+  })
+
+  it('shows an empty profile while it loads, and says when it is saving', async () => {
+    const load = holdReplies()
+    const saving = holdReplies()
+    stubApi({
+      'GET /api/v1/me/profile': load.reply({ text: 'Apport : 40 000 €', updated_at: null }),
+      'PUT /api/v1/me/profile': saving.reply({ text: 'Apport : 50 000 €', updated_at: 2 }),
+    })
+    renderPage(<DocumentsPage />)
+    const box = await screen.findByRole('textbox', { name: 'Votre profil' })
+    expect(box).toHaveValue('')
+    expect(box).toBeDisabled()
+    load.release()
+    await waitFor(() => expect(box).toHaveValue('Apport : 40 000 €'))
+    await userEvent.clear(box)
+    await userEvent.type(box, 'Apport : 50 000 €')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByRole('button', { name: 'Enregistrement…' })).toBeDisabled()
+    saving.release()
+    expect(await screen.findByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
   it('says when the profile cannot be loaded or saved', async () => {
