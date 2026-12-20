@@ -276,7 +276,7 @@ def _set_figures(db: Session, user: User, chat_id: str, message_id: int, index: 
     except (ValueError, TypeError) as e:
         raise HTTPException(status_code=400, detail=ui_tools.readable(str(e))) from None
     blocks[index] = block
-    row.meta = json.dumps(meta, ensure_ascii=False)
+    row.meta = json.dumps(meta, ensure_ascii=False)  # equivalent mutant: ensure_ascii=None is as falsy as False
     db.commit()
     return block
 
