@@ -139,6 +139,20 @@ def test_searches_the_cache_cannot_answer_are_left_alone():
     assert freshness.request_of("x", None, odd, 1, 20) is None
 
 
+def test_stored_search_includes_both_price_limits_and_the_minimum_area(city):
+    samples = [(99_999, 60), (100_000, 50), (110_000, 49), (120_000, 70), (120_001, 70)]
+    store.upsert_listings(
+        (Listing(site="fresh", id=f"{city}-{price}", url="u", title="Maison",
+                 price=Money(amount=price), location=Location(city=city)),
+         {"kind": "for_sale", "surface": area})
+        for price, area in samples
+    )
+    filters = SearchFilters(kind="for_sale", city=city, price_min=100_000, price_max=120_000,
+                            surface_min=50)
+    total, rows = freshness.stored(freshness.request_of("fresh", None, filters, 1, 10), 0)
+    assert total == 2 and {row["price"] for row in rows} == {100_000, 120_000}
+
+
 def test_stored_search_combines_keywords_synonyms_and_unknown_features(city):
     descriptions = ["Vue, garage et véranda", "Vue et place de stationnement",
                     "Vue et véranda", "Garage et véranda"]

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from arpent.aggregate import stats, with_gap_from_median
+from arpent.aggregate import _quantile, stats, with_gap_from_median
 from arpent.schemas import Listing, Money
 
 
@@ -43,6 +43,12 @@ def test_stats_interpolates_quartiles_on_unsorted_even_sample():
     assert (s["min"], s["p25"], s["median"], s["p75"], s["max"]) == (100, 175, 250, 350, 500)
 
 
+def test_two_prices_interpolate_between_the_endpoints():
+    s = stats([make(30), make(10)])
+    assert (s["p25"], s["median"], s["p75"]) == (15, 20, 25)
+    assert _quantile([10, 30], 1) == 30
+
+
 def test_stats_skips_missing_metric():
     ls = [make(100), make(200, 50)]  # only second has surface
     s = stats(ls, metric="price_per_sqm")
@@ -73,6 +79,11 @@ def test_gap_pct_handles_missing_metric():
     ls = [make(100)]  # no surface
     out = with_gap_from_median(ls, metric="price_per_sqm")
     assert out[0]["_gap_pct"] is None
+
+
+def test_a_one_euro_price_counts_towards_the_median():
+    rows = with_gap_from_median([make(1), make(3)], metric="price")
+    assert [row["_gap_pct"] for row in rows] == [-50, 50]
 
 
 def test_gap_preserves_order_and_uses_only_positive_values_for_the_median():
