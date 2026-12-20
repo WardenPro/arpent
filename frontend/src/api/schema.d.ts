@@ -427,6 +427,30 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/cashflow': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Cashflow
+     * @description Le cash-flow locatif d'un bien, calculé comme par l'outil `rental_cashflow`
+     *     et la carte de l'assistant : chaque chiffre absent prend sa valeur par défaut,
+     *     dite dans `assumptions` ; `figures` donne chacun des chiffres retenus. Les
+     *     `lots` sont ceux de la personne (source « utilisateur ») : aucune annonce
+     *     ne les vérifie ici.
+     */
+    post: operations['cashflow_api_v1_cashflow_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/chats': {
     parameters: {
       query?: never
@@ -482,6 +506,32 @@ export interface paths {
      */
     post: operations['post_message_api_v1_chats__chat_id__messages_post']
     delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/chats/{chat_id}/messages/{message_id}/blocks/{index}/items/{item}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /**
+     * Edit Cashflow
+     * @description Les chiffres d'un bien de la carte de cash-flow, changés par la personne :
+     *     le site recalcule la carte, la garde, et l'assistant la lit au tour suivant
+     *     avec ces chiffres marqués comme les siens. Renvoie la carte recalculée.
+     */
+    put: operations['edit_cashflow_api_v1_chats__chat_id__messages__message_id__blocks__index__items__item__put']
+    post?: never
+    /**
+     * Reset Cashflow
+     * @description Revient au calcul de l'assistant pour ce bien. Renvoie la carte recalculée.
+     */
+    delete: operations['reset_cashflow_api_v1_chats__chat_id__messages__message_id__blocks__index__items__item__delete']
     options?: never
     head?: never
     patch?: never
@@ -1630,6 +1680,120 @@ export interface components {
       zone?: string | null
       /** Zone Type */
       zone_type?: string | null
+    }
+    /**
+     * CashflowFigures
+     * @description One property's figures for the cash-flow, as `present_cashflow` takes
+     *     them: a figure left out gets the calculator's stated default. The ranges
+     *     are checked by the calculator itself (`tools.cashflow`), whose refusal is
+     *     the 400's `detail`.
+     */
+    CashflowFigures: {
+      /** Co Ownership Annual */
+      co_ownership_annual?: number | null
+      /** Down Payment */
+      down_payment?: number | null
+      /** Furniture Cost */
+      furniture_cost?: number | null
+      /**
+       * Insee
+       * @description Commune : taxe foncière estimée si `property_tax_annual` manque
+       */
+      insee?: string | null
+      /** Insurance Annual */
+      insurance_annual?: number | null
+      /**
+       * Lots
+       * @description Au lieu de `rent_monthly` : un loyer par lot
+       */
+      lots?: components['schemas']['CashflowLot'][] | null
+      /** Maintenance Pct */
+      maintenance_pct?: number | null
+      /** Management Pct */
+      management_pct?: number | null
+      /**
+       * Monthly Payment
+       * @description Mensualité connue du crédit
+       */
+      monthly_payment?: number | null
+      /** New Build */
+      new_build?: boolean | null
+      /**
+       * Price
+       * @description Prix d'achat, en euros
+       */
+      price: number
+      /** Property Tax Annual */
+      property_tax_annual?: number | null
+      /** Property Type */
+      property_type?: ('apartment' | 'house' | 'building') | null
+      /** Rate Pct */
+      rate_pct?: number | null
+      /**
+       * Rent Charges Monthly
+       * @description Charges récupérables comprises dans `rent_monthly`, retirées
+       */
+      rent_charges_monthly?: number | null
+      /**
+       * Rent Monthly
+       * @description Loyer mensuel, hors charges sauf `rent_charges_monthly` ; obligatoire sans `lots`, refusé avec
+       */
+      rent_monthly?: number | null
+      /**
+       * Surface
+       * @description m² habitables, de tous les logements
+       */
+      surface?: number | null
+      /** Tax Bracket Pct */
+      tax_bracket_pct?: number | null
+      /** Tax Regime */
+      tax_regime?: ('micro_foncier' | 'reel' | 'lmnp_micro' | 'lmnp_reel') | null
+      /**
+       * Units
+       * @description Logements d'un immeuble vendu entier
+       */
+      units?: number | null
+      /** Unpaid Pct */
+      unpaid_pct?: number | null
+      /** Vacancy Months */
+      vacancy_months?: number | null
+      /**
+       * Works Cost
+       * @description Travaux à l'achat
+       */
+      works_cost?: number | null
+      /**
+       * Works Financed
+       * @description Travaux dans le prêt (défaut)
+       */
+      works_financed?: boolean | null
+      /** Years */
+      years?: number | null
+    }
+    /**
+     * CashflowLot
+     * @description One lot of a property let piece by piece, as the person gives it. No
+     *     source: a lot the same as one of the card keeps that one's (read in the
+     *     ad, with its quote, or estimated); any other is the person's own.
+     */
+    CashflowLot: {
+      /**
+       * Charges Monthly
+       * @description Charges récupérables en plus
+       */
+      charges_monthly?: number | null
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'logement' | 'garage' | 'local' | 'autre'
+      /** Label */
+      label?: string | null
+      /**
+       * Rent Monthly
+       * @description Loyer hors charges du lot
+       */
+      rent_monthly: number
     }
     /** ChatCreate */
     ChatCreate: {
@@ -4852,6 +5016,59 @@ export interface operations {
       }
     }
   }
+  cashflow_api_v1_cashflow_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CashflowFigures']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            [key: string]: unknown
+          }
+        }
+      }
+      /** @description Corps illisible, ou chiffre refusé par le calcul */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_chats_api_v1_chats_get: {
     parameters: {
       query?: never
@@ -5176,6 +5393,154 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  edit_cashflow_api_v1_chats__chat_id__messages__message_id__blocks__index__items__item__put: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        chat_id: string
+        message_id: number
+        index: number
+        item: number
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CashflowFigures']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            [key: string]: unknown
+          }
+        }
+      }
+      /** @description Corps illisible, ou chiffre refusé par le calcul */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Carte non modifiable */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  reset_cashflow_api_v1_chats__chat_id__messages__message_id__blocks__index__items__item__delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        chat_id: string
+        message_id: number
+        index: number
+        item: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            [key: string]: unknown
+          }
+        }
+      }
+      /** @description Corps illisible, ou chiffre refusé par le calcul */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Carte non modifiable */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
