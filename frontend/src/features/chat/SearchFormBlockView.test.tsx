@@ -121,10 +121,18 @@ describe('the draft', () => {
       },
       errors: {},
     })
-    expect(toDraft({ radius_km: 10, budget_max: 900 })).toMatchObject({
+    expect(
+      toDraft({ radius_km: 10, budget_max: 150000, surface_min: 62.5, rooms_min: 3 }),
+    ).toMatchObject({
       radius_km: '10',
-      budget_max: '900',
+      budget_max: '150\u202f000',
+      surface_min: '62,5',
+      rooms_min: '3',
       place: '',
+    })
+    expect(fromDraft(toDraft({ budget_max: 150000, surface_min: 62.5 })).criteria).toEqual({
+      budget_max: 150000,
+      surface_min: 62.5,
     })
   })
 })

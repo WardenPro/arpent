@@ -49,14 +49,18 @@ export interface Draft {
   notes: string
 }
 
-const text = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v))
+const FIGURE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+
+/** A figure as a person types it (« 150 000 », « 62,5 »); the radius stays plain for its list. */
+const text = (v: number | null | undefined, plain = false) =>
+  v === null || v === undefined ? '' : plain ? String(v) : FIGURE.format(v)
 
 export function toDraft(c: SearchCriteria): Draft {
   return {
     transaction: c.transaction ?? '',
     property_type: c.property_type ?? '',
     place: c.place ?? '',
-    radius_km: text(c.radius_km),
+    radius_km: text(c.radius_km, true),
     budget_max: text(c.budget_max),
     surface_min: text(c.surface_min),
     rooms_min: text(c.rooms_min),
