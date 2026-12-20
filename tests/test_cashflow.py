@@ -10,10 +10,13 @@ from arpent.tools import borrowing
 from arpent.tools.cashflow import (
     BETTER_REGIME_EUR,
     DEFAULTS,
+    MAX_LOTS,
     REGIMES,
+    Lot,
     Rental,
     Tax,
     _first_year_interest,
+    lots_from,
     rental_cashflow,
 )
 from tests.hypothesis_profiles import examples
@@ -742,3 +745,96 @@ def test_the_summary_signs_the_cashflow_before_tax():
     assert "(−100 € avant impôt)" in summary(650.0)
     assert "(0 € avant impôt)" in summary(550.0) and "(0 € avant impôt)" in summary(550.4)
     assert "(+1 € avant impôt)" in summary(549.4)
+
+
+# --------------------------------------------------------------- lots
+
+MULHOUSE_LOTS = [
+    {"kind": "logement", "label": "T2 (RDC)", "rent_monthly": 300, "source": "annonce",
+     "quote": "loué 300 € HC"},
+    {"kind": "logement", "label": "T3 (1er étage)", "rent_monthly": 410, "charges_monthly": 30,
+     "source": "annonce", "quote": "loué 410 € HC + 30 € de charges", "basis": "hc"},
+    {"kind": "logement", "label": "T3 (2e étage)", "rent_monthly": 585, "charges_monthly": 40,
+     "source": "estime"},
+    *({"kind": "garage", "label": f"garage {n}/3", "rent_monthly": 50, "source": "annonce",
+       "quote": "3 garages loués 50 € chacun"} for n in (1, 2, 3)),
+]
+
+
+def test_lots_make_the_rent_hors_charges_and_the_charges():
+    lots = lots_from(MULHOUSE_LOTS)
+    home = Rental.from_lots(165_000, lots)
+    assert home.rent_hc == 1445 and home.rent_charges_monthly == 70 and home.units == 3
+    out = rental_cashflow(home, Tax("reel", 30), borrowing.LoanTerms())
+    same = rental_cashflow(Rental(165_000, 1515, rent_charges_monthly=70, units=3),
+                           Tax("reel", 30), borrowing.LoanTerms())
+    assert out["monthly"] == same["monthly"] and out["regimes"] == same["regimes"]
+    assert out["monthly"]["rent"] == 1445 and out["monthly"]["rent_charges"] == 70
+    assert out["lots"][1] == {"kind": "logement", "label": "T3 (1er étage)", "rent_monthly": 410,
+                              "charges_monthly": 30, "source": "annonce",
+                              "quote": "loué 410 € HC + 30 € de charges"}
+    assert out["lots"][2]["quote"] is None and "lots" not in same
+    assert out["assumptions"][0] == (
+        "Loyers par lot : T2 (RDC) 300 € (annonce), T3 (1er étage) 410 € (annonce), "
+        "T3 (2e étage) 585 € (estimé), garage 1/3 50 € (annonce), garage 2/3 50 € (annonce), "
+        "garage 3/3 50 € (annonce) — 1\u202f445 € hors charges par mois, plus 70 € de charges "
+        "récupérables payées par les locataires, qui ne sont pas un revenu.")
+    assert not any(a.startswith("Loyer 1") for a in out["assumptions"])
+    assert "Loyers estimés, pas lus dans l'annonce : T3 (2e étage) 585 € — à confirmer par un " \
+        "bail ou une agence." in out["warnings"]
+
+
+def test_lots_without_charges_and_the_units_given():
+    home = Rental.from_lots(90_000, (Lot("logement", 500, "utilisateur"),
+                                     Lot("garage", 60, "annonce", label=None)))
+    assert home.rent_charges_monthly is None and home.units is None and not home.building
+    out = rental_cashflow(home, Tax(), borrowing.LoanTerms())
+    assert out["assumptions"][0] == ("Loyers par lot : logement 500 € (donné), garage 60 € "
+                                     "(annonce) — 560 € hors charges par mois.")
+    assert not any(w.startswith("Loyers estimés") for w in out["warnings"])
+    two = (Lot("logement", 400, "utilisateur"), Lot("logement", 400, "utilisateur"))
+    assert Rental.from_lots(90_000, two).units == 2
+    assert Rental.from_lots(90_000, two, units=4).units == 4
+
+
+@pytest.mark.parametrize("raw,why", [
+    (None, "une liste d'au moins un lot"),
+    ([], "une liste d'au moins un lot"),
+    ([{"kind": "logement", "rent_monthly": 1, "source": "estime"}] * (MAX_LOTS + 1),
+     f"{MAX_LOTS} au plus"),
+    (["T2"], "lot 1 : un objet"),
+    ([{"kind": "logement", "source": "estime"}], "lot 1 : rent_monthly (hors charges) est "
+                                                 "obligatoire"),
+    ([{"kind": "logement", "rent_monthly": True, "source": "estime"}], "rent_monthly"),
+    ([{"kind": "logement", "rent_monthly": 400, "source": "estime", "charges_monthly": "30"}],
+     "lot 1 : charges_monthly doit être un montant"),
+    ([{"kind": "cellier", "rent_monthly": 400, "source": "estime"}],
+     "lot 1 : kind : logement | garage | local | autre"),
+    ([{"kind": "logement", "rent_monthly": 400, "source": "agence"}],
+     "lot 1 : source : annonce | estime | utilisateur"),
+    ([{"kind": "logement", "rent_monthly": 0, "source": "estime"}], "montant positif"),
+    ([{"kind": "logement", "rent_monthly": float("nan"), "source": "estime"}], "montant positif"),
+    ([{"kind": "logement", "rent_monthly": 400, "source": "estime", "charges_monthly": -1}],
+     "charges_monthly : un montant positif ou nul"),
+])
+def test_bad_lots_say_which_and_why(raw, why):
+    with pytest.raises(ValueError, match=re.escape(why)):
+        lots_from(raw)
+
+
+def test_lot_texts_are_cut_and_blanks_dropped():
+    lot, = lots_from([{"kind": "autre", "rent_monthly": 20, "source": "annonce",
+                       "label": "L" * 80, "quote": "  Q" * 300}])
+    assert lot.label == "L" * 60 and len(lot.quote) == 400 and lot.charges_monthly == 0
+    lot, = lots_from([{"kind": "autre", "rent_monthly": 20, "source": "annonce",
+                       "label": "   ", "quote": " "}])
+    assert lot.label is None and lot.quote is None and lot.name == "autre"
+
+
+def test_from_lots_refuses_charges_twice_and_no_lot():
+    with pytest.raises(ValueError, match="avec lots, les charges vont dans chaque lot"):
+        Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=55)
+    with pytest.raises(ValueError, match="au moins un lot"):
+        Rental.from_lots(90_000, ())
+    home = Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=None)
+    assert home.rent_charges_monthly == 70
