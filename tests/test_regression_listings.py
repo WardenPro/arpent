@@ -401,6 +401,32 @@ def test_sql_sorts_never_report_a_ranking_pool(reg):
         assert search(sort=sort)["ranked_within"] is None
 
 
+@pytest.mark.parametrize("sort", ["relevance", "discount"])
+def test_keyword_pool_matches_once_and_keeps_totals_beyond_the_cutoff(reg, monkeypatch, sort):
+    _insert(reg / "listings.db", [
+        _row("a", title="Étage élevé", price=55_000),
+        _row("b", description="Étage élevé en viager", price=1_000),
+        _row("c", title="Étage élevé", price=165_000),
+        _row("older", title="Étage élevé", price=110_000, last_seen_at=NOW - 3 * DAY),
+        _row("filtered", title="Étage élevé", price=300_000, last_seen_at=NOW),
+    ])
+    monkeypatch.setattr(cache_search, "RANK_POOL", 2)
+    with patch.object(cache_search, "query", wraps=cache_search.query) as sql:
+        result = search(sort=sort, q="etage eleve", price_max=200_000)
+    assert sum("strip_accents" in call.args[0] for call in sql.call_args_list) == 1
+    assert result["total"] == 4 and result["ranked_within"] == 2
+    assert (result["median_price"], result["median_ppsqm"]) == (110_000, 2_000)
+    assert ids(result) == ["a", "b"]
+    assert result["listings"][1]["price_warning"] == "Viager"
+    assert ids(search(sort=sort, q="etage eleve", price_max=200_000, offset=1)) == ["b"]
+
+
+def test_ranked_keyword_without_matches_has_empty_totals(reg):
+    result = search(sort="relevance", q="introuvable")
+    assert result["total"] == 0 and result["listings"] == []
+    assert result["median_price"] is result["median_ppsqm"] is result["ranked_within"] is None
+
+
 def test_relevance_falls_back_to_the_deal_score_without_keywords(reg):
     listings = search(sort="relevance", property_type="apartment", city="Nancy")["listings"]
     scores = [(l["market"] or {}).get("score") for l in listings]
