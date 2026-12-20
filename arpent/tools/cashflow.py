@@ -169,7 +169,8 @@ def lots_from(raw: Any) -> tuple[Lot, ...]:
             raise ValueError(f"lot {n} : charges_monthly doit être un montant")
         label, quote = r.get("label"), r.get("quote")
         try:
-            out.append(Lot(str(r.get("kind") or ""), float(rent), str(r.get("source") or ""),
+            # A kind or a source missing reads "None": refused as any unknown one.
+            out.append(Lot(str(r.get("kind")), float(rent), str(r.get("source")),
                            float(charges or 0.0),
                            str(label).strip()[:60] or None if label else None,
                            str(quote).strip()[:400] or None if quote else None))

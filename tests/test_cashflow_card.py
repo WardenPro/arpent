@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from arpent.assistant import loop, ui_tools
 from arpent.assistant.providers import Message
 from arpent.assistant.providers.fake import FakeProvider
@@ -281,6 +283,33 @@ def test_a_lot_the_ad_does_not_back_is_refused_with_why():
     assert block is None and "annonce a2 introuvable dans le cache" in text
 
 
+def test_a_house_let_by_lots_keeps_its_type_and_the_figures_given():
+    house = {"label": "Maison et son garage", "price": 150000, "property_type": "house",
+             "insurance_annual": 300, "works_cost": 20000,
+             "lots": [{"kind": "logement", "rent_monthly": 900, "source": "estime"},
+                      {"kind": "garage", "rent_monthly": 60, "source": "utilisateur"}]}
+    _, block = show_lots([house], tax_regime="reel", tax_bracket_pct=30)
+    own = cashflow.rental_cashflow(
+        cashflow.Rental.from_lots(150000, cashflow.lots_from(house["lots"]),
+                                  insurance_annual=300, works_cost=20000,
+                                  property_type="house"),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    item, = block["items"]
+    assert item["monthly"] == own["monthly"] and item["works"] == own["works"]
+    assert item["owner_costs_detail"]["insurance"] == 300
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])
+
+
+@pytest.mark.parametrize("rental", [{**BUILDING, "rent_monthly": 1445},
+                                    {**F2_BIS, "rent_monthly": None},
+                                    {**BUILDING, "price": None}])
+def test_a_price_and_a_rent_or_lots_are_needed(rental):
+    text, block = show_lots([rental])
+    assert block is None and json.loads(text)["error"] == (
+        "chiffres invalides : bien 1 : price, et rent_monthly ou lots (l'un des deux) sont "
+        "obligatoires")
+
+
 def test_lots_or_a_rent_and_valid_lots():
     text, block = show_lots([{**BUILDING, "rent_monthly": 1445}])
     assert block is None and "rent_monthly ou lots (l'un des deux)" in text
@@ -291,7 +320,7 @@ def test_lots_or_a_rent_and_valid_lots():
 
 def test_the_cached_texts_are_read_once_and_a_broken_cache_reads_as_none(monkeypatch):
     from arpent.tools import cache_search
-    monkeypatch.setattr(cache_search, "texts", lambda ids: {"a1": MULHOUSE})
+    monkeypatch.setattr(cache_search, "texts", lambda ids: dict.fromkeys(ids, MULHOUSE))
     assert ui_tools._cached_texts(["a1"]) == {"a1": MULHOUSE}
 
     def broken(ids):

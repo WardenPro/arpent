@@ -470,8 +470,8 @@ def facts(listing_id: str) -> Optional[dict]:
     """One cached ad's rental facts (`listing_facts.extract`), with its text."""
     from ..listing_facts import extract
 
-    rows = query(f"SELECT {', '.join(FACTS_FIELDS)}, description "  # nosec B608 — fixed columns
-                 "FROM lbc.listings WHERE id = ?", (listing_id,))
+    sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?"  # nosec B608 — fixed columns
+    rows = query(sql, (listing_id,))
     if not rows:
         return None
     row = rows[0]

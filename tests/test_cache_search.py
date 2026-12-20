@@ -312,6 +312,17 @@ def test_the_rental_facts_of_a_cached_ad(explorer):
     assert cache_search.facts("nope") is None
 
 
+def test_the_facts_of_an_ad_without_description(explorer):
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                 _ad("titled", 60_000, title="Studio loué 380 € HC", desc=None))
+    conn.commit()
+    conn.close()
+    found = cache_search.facts("titled")
+    assert found["description"] == ""
+    assert [lot["quote"] for lot in found["facts"]["lots"]] == ["Studio loué 380 € HC"]
+
+
 def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
     monkeypatch.setattr(cache_search, "DESCRIPTION_CHARS", 10)
     found = cache_search.facts("seaview")

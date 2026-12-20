@@ -792,34 +792,67 @@ def test_lots_without_charges_and_the_units_given():
     assert out["assumptions"][0] == ("Loyers par lot : logement 500 € (donné), garage 60 € "
                                      "(annonce) — 560 € hors charges par mois.")
     assert not any(w.startswith("Loyers estimés") for w in out["warnings"])
+    guessed = Rental.from_lots(90_000, (Lot("logement", 500, "estime", label="T2"),
+                                        Lot("garage", 60, "annonce"),
+                                        Lot("garage", 55, "estime")))
+    warnings = rental_cashflow(guessed, Tax(), borrowing.LoanTerms())["warnings"]
+    assert ("Loyers estimés, pas lus dans l'annonce : T2 500 €, garage 55 € — à confirmer par "
+            "un bail ou une agence.") in warnings
     two = (Lot("logement", 400, "utilisateur"), Lot("logement", 400, "utilisateur"))
     assert Rental.from_lots(90_000, two).units == 2
     assert Rental.from_lots(90_000, two, units=4).units == 4
 
 
+ESTIMATED = {"kind": "logement", "rent_monthly": 400, "source": "estime"}
+NO_RENT = ("lot 1 : rent_monthly (hors charges) est obligatoire — un loyer CC : passe son hors "
+           "charges et ses charges en charges_monthly")
+
+
 @pytest.mark.parametrize("raw,why", [
-    (None, "une liste d'au moins un lot"),
-    ([], "une liste d'au moins un lot"),
-    ([{"kind": "logement", "rent_monthly": 1, "source": "estime"}] * (MAX_LOTS + 1),
-     f"{MAX_LOTS} au plus"),
-    (["T2"], "lot 1 : un objet"),
-    ([{"kind": "logement", "source": "estime"}], "lot 1 : rent_monthly (hors charges) est "
-                                                 "obligatoire"),
-    ([{"kind": "logement", "rent_monthly": True, "source": "estime"}], "rent_monthly"),
-    ([{"kind": "logement", "rent_monthly": 400, "source": "estime", "charges_monthly": "30"}],
-     "lot 1 : charges_monthly doit être un montant"),
-    ([{"kind": "cellier", "rent_monthly": 400, "source": "estime"}],
+    (None, "lots : une liste d'au moins un lot"),
+    ([], "lots : une liste d'au moins un lot"),
+    ([ESTIMATED] * (MAX_LOTS + 1), f"lots : {MAX_LOTS} au plus"),
+    (["T2"], "lot 1 : un objet {kind, rent_monthly, source, …}"),
+    ([{"kind": "logement", "source": "estime"}], NO_RENT),
+    ([{**ESTIMATED, "rent_monthly": True}], NO_RENT),
+    ([{**ESTIMATED, "rent_monthly": "400"}], NO_RENT),
+    ([ESTIMATED, {**ESTIMATED, "charges_monthly": "30"}],
+     "lot 2 : charges_monthly doit être un montant"),
+    ([{**ESTIMATED, "charges_monthly": False}], "lot 1 : charges_monthly doit être un montant"),
+    ([{**ESTIMATED, "kind": "cellier"}], "lot 1 : kind : logement | garage | local | autre"),
+    ([{"rent_monthly": 400, "source": "estime"}],
      "lot 1 : kind : logement | garage | local | autre"),
-    ([{"kind": "logement", "rent_monthly": 400, "source": "agence"}],
+    ([{**ESTIMATED, "source": "agence"}], "lot 1 : source : annonce | estime | utilisateur"),
+    ([{"kind": "logement", "rent_monthly": 400}],
      "lot 1 : source : annonce | estime | utilisateur"),
-    ([{"kind": "logement", "rent_monthly": 0, "source": "estime"}], "montant positif"),
-    ([{"kind": "logement", "rent_monthly": float("nan"), "source": "estime"}], "montant positif"),
-    ([{"kind": "logement", "rent_monthly": 400, "source": "estime", "charges_monthly": -1}],
-     "charges_monthly : un montant positif ou nul"),
+    ([{**ESTIMATED, "rent_monthly": 0}],
+     "lot 1 : rent_monthly : le loyer hors charges du lot, un montant positif"),
+    ([{**ESTIMATED, "rent_monthly": float("nan")}],
+     "lot 1 : rent_monthly : le loyer hors charges du lot, un montant positif"),
+    ([{**ESTIMATED, "charges_monthly": -1}], "lot 1 : charges_monthly : un montant positif ou nul"),
+    ([{**ESTIMATED, "charges_monthly": float("inf")}],
+     "lot 1 : charges_monthly : un montant positif ou nul"),
 ])
 def test_bad_lots_say_which_and_why(raw, why):
-    with pytest.raises(ValueError, match=re.escape(why)):
+    with pytest.raises(ValueError) as e:
         lots_from(raw)
+    assert str(e.value) == why
+
+
+def test_as_many_lots_as_allowed_and_a_symbolic_rent():
+    """30 lots pass, and a rent of 1 € (« loyer symbolique ») is a rent; the
+    charges may be omitted, or written as an integer."""
+    lots = lots_from([{**ESTIMATED, "rent_monthly": 1}] * MAX_LOTS)
+    assert len(lots) == MAX_LOTS and lots[0].rent_monthly == 1
+    lot, = lots_from([{**ESTIMATED, "charges_monthly": 30}])
+    assert lot == Lot("logement", 400.0, "estime", 30.0)
+
+
+def test_a_lot_as_the_cashflow_shows_it():
+    lot = Lot("garage", 610 / 12, "annonce", 25 / 3, "garage", "Garage loué 610 € par an")
+    assert lot.as_dict() == {"kind": "garage", "label": "garage", "rent_monthly": 50.83,
+                             "charges_monthly": 8.33, "source": "annonce",
+                             "quote": "Garage loué 610 € par an"}
 
 
 def test_lot_texts_are_cut_and_blanks_dropped():
@@ -834,8 +867,9 @@ def test_lot_texts_are_cut_and_blanks_dropped():
 def test_from_lots_refuses_charges_twice_and_no_lot():
     with pytest.raises(ValueError, match="avec lots, les charges vont dans chaque lot"):
         Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=55)
-    with pytest.raises(ValueError, match="au moins un lot"):
+    with pytest.raises(ValueError) as e:
         Rental.from_lots(90_000, ())
+    assert str(e.value) == "lots : au moins un lot"
     home = Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=None)
     assert home.rent_charges_monthly == 70
 
