@@ -326,6 +326,18 @@ describe('ResultsMap', () => {
     expect(byLabel(/300 000/).dataset.on).toBe('true')
   })
 
+  it('updates a group once per selection, however many ads it holds', () => {
+    const { rerender } = setup()
+    const group = byLabel(/regroupées/)
+    const changes = new MutationObserver(vi.fn())
+    changes.observe(group, { attributeFilter: ['data-on'] })
+    rerender({ selected: ['b'], highlighted: 'c' })
+    expect(group.dataset.on).toBe('true')
+    expect(byLabel(/300 000/)).toHaveAttribute('aria-pressed', 'false')
+    expect(changes.takeRecords()).toHaveLength(1)
+    changes.disconnect()
+  })
+
   it('zooms in on a group that a zoom can split, selects it otherwise', async () => {
     const { props } = setup()
     calls.camera = { zoom: 15 }

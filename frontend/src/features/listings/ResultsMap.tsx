@@ -28,6 +28,8 @@ const RULER = '#c94a18'
 const LONG_PRESS_MS = 550
 const LONG_PRESS_SLOP_PX = 10
 
+type VisibleMarker = { marker: maplibregl.Marker; ids: string[] }
+
 // The controls speak French, as the rest of the page.
 const LOCALE = {
   'NavigationControl.ZoomIn': 'Zoomer',
@@ -211,9 +213,7 @@ export default function ResultsMap(props: ResultsMapProps) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   // One marker per group on screen, keyed by its ads (ids, prices, places): a
   // group unchanged by a pan keeps its element, and with it the keyboard focus.
-  const markers = useRef(new Map<string, maplibregl.Marker>())
-  // Ad id → the marker that shows it (its own pin, or its group).
-  const shown = useRef(new Map<string, HTMLElement>())
+  const markers = useRef(new Map<string, VisibleMarker>())
   const applied = useRef(base)
   // A first box has been framed (see the effect on `frame`).
   const flown = useRef(false)
@@ -235,17 +235,14 @@ export default function ResultsMap(props: ResultsMapProps) {
 
   /** Lights up the markers of the hovered and selected ads. */
   const mark = useCallback(() => {
-    const { highlighted: hot, selected: picked } = latest.current
-    const lit = new Set<HTMLElement>()
-    for (const id of [hot, ...picked]) {
-      const el = id ? shown.current.get(id) : undefined
-      if (el) lit.add(el)
-    }
-    for (const [id, el] of shown.current) {
-      const on = lit.has(el)
+    const hot = latest.current.highlighted
+    const picked = new Set(latest.current.selected)
+    for (const { marker, ids } of markers.current.values()) {
+      const el = marker.getElement()
+      const on = ids.some((id) => id && (id === hot || picked.has(id)))
       el.dataset.on = String(on)
       el.style.zIndex = on ? '2' : ''
-      if (el.dataset.kind === 'pin') el.setAttribute('aria-pressed', String(picked.includes(id)))
+      if (ids.length === 1) el.setAttribute('aria-pressed', String(picked.has(ids[0]!)))
     }
   }, [])
 
@@ -270,7 +267,6 @@ export default function ResultsMap(props: ResultsMapProps) {
   const layout = useCallback(() => {
     const map = mapRef.current
     if (!map) return
-    shown.current.clear()
     const { pins: all, layers: on } = latest.current
     const el = container.current
     const width = el?.clientWidth ?? 0
@@ -288,7 +284,7 @@ export default function ResultsMap(props: ResultsMapProps) {
             p.y > -MARGIN_PX &&
             p.y < height + MARGIN_PX),
       )
-    const kept = new Map<string, maplibregl.Marker>()
+    const kept = new Map<string, VisibleMarker>()
     for (const group of clusterPoints(points)) {
       const members = group.ids.map((id) => byId.get(id)!)
       const key = members.map((m) => `${m.id}:${m.price}:${m.lng}:${m.lat}`).join('|')
@@ -296,10 +292,9 @@ export default function ResultsMap(props: ResultsMapProps) {
       if (reused) {
         markers.current.delete(key)
         kept.set(key, reused)
-        for (const id of group.ids) shown.current.set(id, reused.getElement())
         continue
       }
-      const marker =
+      const element =
         members.length === 1
           ? pinMarker(members[0]!, () => {
               const { selected: now, onOpen, onSelect } = latest.current
@@ -309,18 +304,16 @@ export default function ResultsMap(props: ResultsMapProps) {
               else onSelect([id])
             })
           : groupMarker(members, () => spread(members))
-      for (const id of group.ids) shown.current.set(id, marker.el)
       const lng = members.reduce((s, m) => s + m.lng, 0) / members.length
       const lat = members.reduce((s, m) => s + m.lat, 0) / members.length
-      kept.set(
-        key,
-        new maplibregl.Marker({ element: marker.el, anchor: marker.anchor })
-          .setLngLat([lng, lat])
-          .addTo(map),
-      )
+      // Both pills and groups sit above their point, as the overlap test assumes.
+      const marker = new maplibregl.Marker({ element, anchor: 'bottom' })
+        .setLngLat([lng, lat])
+        .addTo(map)
+      kept.set(key, { marker, ids: group.ids })
     }
     // Groups that split, merged or left the screen.
-    markers.current.forEach((m) => m.remove())
+    markers.current.forEach(({ marker }) => marker.remove())
     markers.current = kept
     // For the end-to-end tests: how many ads the markers stand for, and how many markers.
     if (el) {
@@ -429,7 +422,7 @@ export default function ResultsMap(props: ResultsMapProps) {
     return () => {
       stopWaiting()
       release()
-      markers.current.forEach((m) => m.remove())
+      markers.current.forEach(({ marker }) => marker.remove())
       markers.current.clear()
       map.remove()
       mapRef.current = null
@@ -537,7 +530,6 @@ export default function ResultsMap(props: ResultsMapProps) {
   )
 }
 
-/** One ad: a price pill pointing down at it. */
 /** A station (blue « G ») or a school (amber « É », « C » collège, « L » lycée). */
 function poiMarker(p: MapPoi) {
   const el = document.createElement('span')
@@ -562,14 +554,9 @@ function poiMarker(p: MapPoi) {
 const POI =
   'flex h-5 w-5 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow'
 
-function pinMarker(l: MapListing, onClick: () => void) {
+function markerButton(onClick: () => void) {
   const el = document.createElement('button')
   el.type = 'button'
-  el.dataset.kind = 'pin'
-  el.className = PIN
-  el.textContent = formatPrice(l.price, l.kind)
-  el.setAttribute('aria-label', pinLabel(l))
-  el.title = 'Clic : mettre en avant dans la liste · double clic : ouvrir la fiche'
   el.addEventListener('click', (e) => {
     e.stopPropagation()
     onClick()
@@ -579,13 +566,23 @@ function pinMarker(l: MapListing, onClick: () => void) {
     e.stopPropagation()
     e.preventDefault()
   })
-  return { el, anchor: 'bottom' as const }
+  return el
+}
+
+/** One ad: a price pill pointing down at it. */
+function pinMarker(l: MapListing, onClick: () => void) {
+  const el = markerButton(onClick)
+  el.dataset.kind = 'pin'
+  el.className = PIN
+  el.textContent = formatPrice(l.price, l.kind)
+  el.setAttribute('aria-label', pinLabel(l))
+  el.title = 'Clic : mettre en avant dans la liste · double clic : ouvrir la fiche'
+  return el
 }
 
 /** Ads whose pills would overlap: a red square with their count. */
 function groupMarker(members: MapListing[], onClick: () => void) {
-  const el = document.createElement('button')
-  el.type = 'button'
+  const el = markerButton(onClick)
   el.dataset.kind = 'group'
   el.className = GROUP
   el.textContent = String(members.length)
@@ -596,14 +593,5 @@ function groupMarker(members: MapListing[], onClick: () => void) {
       : ''
   el.setAttribute('aria-label', `${members.length} annonces regroupées${range}`)
   el.title = 'Zoomer sur ces annonces'
-  el.addEventListener('click', (e) => {
-    e.stopPropagation()
-    onClick()
-  })
-  el.addEventListener('dblclick', (e) => {
-    e.stopPropagation()
-    e.preventDefault()
-  })
-  // Above its point, as a pill is: the overlap test measures both alike.
-  return { el, anchor: 'bottom' as const }
+  return el
 }
