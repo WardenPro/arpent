@@ -252,6 +252,31 @@ def test_decote_suppresses_pace_on_a_fresh_listing(db):
     assert d["pct_per_month"] is None
 
 
+def test_decote_uses_the_unrounded_drop_for_the_monthly_rate(db, monkeypatch):
+    start = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: start)
+    store.upsert_listings([(car("1", 30000), FULL_EXTRA)], path=db)
+    monkeypatch.setattr(time, "time", lambda: start + 14 * 86400)
+    store.upsert_listings([(car("1", 20000), FULL_EXTRA)], path=db)
+    d = store.decote(["1"], path=db)["1"]
+    assert d["total_pct"] == 33.33
+    assert d["pct_per_month"] == 72.48
+
+
+def test_decote_keeps_the_amount_when_the_initial_price_is_zero(db):
+    store.upsert_listings([(car("zero", 0), FULL_EXTRA), (car("missing"), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("zero", 100), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET first_seen_at=1")
+        conn.execute("UPDATE listings SET price=NULL WHERE id='missing'")
+    results = store.decote(["zero", "missing"], path=db)
+    assert results["zero"]["total_abs"] == -100
+    assert results["missing"]["total_abs"] is None
+    for row in results.values():
+        assert row["total_pct"] is None
+        assert row["pct_per_month"] is None
+
+
 def test_price_history_timestamps_are_seconds_not_nanoseconds(db):
     """Mixed units in one file silently break every date comparison."""
     store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
