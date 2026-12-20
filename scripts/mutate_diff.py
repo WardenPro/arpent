@@ -5,8 +5,10 @@
 
 Takes the Python modules of `arpent/` changed since `--base` (default: the
 merge base with origin/main; committed, uncommitted and untracked work alike),
-has mutmut mutate the functions that contain a changed line, and fails on every
-mutant left undetected on a changed line. Each one is printed with
+has mutmut run the mutants of the functions that contain a changed line whose
+mutated code takes in a changed line (a mutant of an unchanged line of such a
+function could fail nothing, so it is not run), and fails on every mutant left
+undetected on a changed line. Each one is printed with
 `mutmut show`: kill it with a test or, when no test can (the same behaviour
 for every input), say why next to the code, on the mutated line or in the
 comment right above it:
@@ -249,18 +251,18 @@ def summary(survivors: list[Mutant], *, total: int, base: str,
 
     `survivors` fail the run; `excused` are the survivors whose equivalence the
     code explains, listed with their reason so that the review reads each one."""
-    head = f"{TITLE}Base `{base_label(base)}` : {total} mutants dans les fonctions modifiées"
+    head = f"{TITLE}Base `{base_label(base)}` : {total} mutants sur les lignes modifiées"
     excused = list(excused)
     if survivors:
         plural = "s" if len(survivors) > 1 else ""
-        out = [f"{head}, **{len(survivors)} survivant{plural}** sur les lignes modifiées "
+        out = [f"{head}, **{len(survivors)} survivant{plural}** "
                "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
                "`# equivalent mutant: <raison>`) :\n"]
         out += [f"\n`{m.key}` ({m.status})\n\n```diff\n{m.diff}\n```\n" for m in survivors]
     elif excused:
-        out = [f"{head}, aucun survivant non justifié sur les lignes modifiées.\n"]
+        out = [f"{head}, aucun survivant non justifié.\n"]
     else:
-        return f"{head}, aucun ne survit sur les lignes modifiées.\n"
+        return f"{head}, aucun ne survit.\n"
     if excused:
         plural = "s" if len(excused) > 1 else ""
         out.append(f"\n{len(excused)} mutant{plural} équivalent{plural}, justifié{plural} "
@@ -341,8 +343,35 @@ def _show(key: str) -> str:
     return out.getvalue().strip()
 
 
-def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
-    """The mutants of `functions` in `path`, from mutmut's files; None without them."""
+def select_mutants(path: str, functions: list[Function], changed: set[int]) -> dict[str, Function]:
+    """The mutants of `functions` in `path` whose mutated code takes in one of the
+    `changed` lines, by name, with their function.
+
+    mutmut makes them the same way here as in its run: same source, same settings
+    (configure_mutmut first), so the same names. Only these can fail on a changed
+    line (see mutated_lines, which looks no further than this code), and running
+    the others, often most of a long function, only costs time. A mutant whose
+    code mutmut does not locate is kept: its whole function counts."""
+    from mutmut.mutation.file_mutation import mutate_file_contents
+    from mutmut.utils.format_utils import get_mutant_name
+
+    mutated = mutate_file_contents(path, Path(path).read_text(encoding="utf-8"), None, set())
+    selected: dict[str, Function] = {}
+    for name in mutated.mutant_names:
+        key = get_mutant_name(Path(path), name)
+        function = next((f for f in functions if fnmatchcase(key, mutant_pattern(path, f.key))), None)
+        if function is None:
+            continue
+        span = mutated.source_span_by_mutant_name.get(name)
+        first, last = (span.start_line, span.end_line) if span else (function.first, function.last)
+        if not changed.isdisjoint(range(first, last + 1)):
+            selected[key] = function
+    return selected
+
+
+def load_mutants(path: str, selected: dict[str, Function]) -> list[Mutant] | None:
+    """The `selected` mutants of `path` (see select_mutants), from mutmut's files;
+    None without them."""
     from mutmut.stats import status_by_exit_code
 
     meta = Path(MUTANTS_DIR) / f"{path}.meta"
@@ -353,7 +382,7 @@ def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
     file_lines = Path(path).read_text(encoding="utf-8").splitlines()
     mutants: list[Mutant] = []
     for key, code in data["exit_code_by_key"].items():
-        function = next((f for f in functions if fnmatchcase(key, mutant_pattern(path, f.key))), None)
+        function = selected.get(key)
         if function is None:
             continue
         status = status_by_exit_code[code]
@@ -430,18 +459,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     configure_mutmut(sorted(targets))
+    selected = {path: select_mutants(path, functions, changed[path]) for path, functions in targets.items()}
+    selected = {path: found for path, found in selected.items() if found}
+    print(f"Mutants on the changed lines: {sum(len(found) for found in selected.values())}")
+    if not selected:
+        _report(f"{TITLE}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.")
+        return 0
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
     options = ["--max-children", str(args.max_children)] if args.max_children else []
-    patterns = [mutant_pattern(path, f.key) for path, functions in targets.items() for f in functions]
-    code = mutmut("run", *options, *patterns)
-    by_path = {path: load_mutants(path, functions) for path, functions in targets.items()}
+    code = mutmut("run", *options, *(key for found in selected.values() for key in found))
+    by_path = {path: load_mutants(path, found) for path, found in selected.items()}
     mutants = [m for found in by_path.values() for m in found or []]
-    if None in by_path.values() or (code != 0 and mutants):
+    if (None in by_path.values() or code != 0
+            or {m.key for m in mutants} != {key for found in selected.values() for key in found}):
         _report(f"{TITLE}mutmut a échoué (code {code}) : voir le journal du job.")
         return 2
-    if not mutants:
-        _report(f"{TITLE}mutmut ne produit aucun mutant dans les fonctions modifiées : rien à tester.")
-        return 0
 
     undetected = [m for path, found in by_path.items() for m in failing_on_changed(found or [], changed[path])]
     survivors = [m for m in undetected if not m.reason]
