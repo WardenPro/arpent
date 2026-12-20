@@ -133,7 +133,7 @@ async def geocode(place: str, country: str = "fr") -> Optional[GeoPoint]:
     if not place or not place.strip():
         return None
     await _throttle("nominatim", 1.05)
-    params = {
+    params: dict[str, str | int | float] = {
         "q": place,
         "format": "jsonv2",
         "limit": 1,
@@ -168,7 +168,7 @@ async def reverse_geocode(lat: float, lng: float) -> Optional[dict]:
     filter has to discard ~1M ads.
     """
     await _throttle("nominatim", 1.05)
-    params = {
+    params: dict[str, str | int | float] = {
         "lat": lat,
         "lon": lng,
         "format": "jsonv2",
