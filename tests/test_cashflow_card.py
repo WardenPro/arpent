@@ -6,10 +6,13 @@ import json
 
 import pytest
 
+from arpent import property_tax
 from arpent.assistant import loop, ui_tools
 from arpent.assistant.providers import Message
 from arpent.assistant.providers.fake import FakeProvider
 from arpent.tools import borrowing, cashflow
+
+from .test_property_tax import reference  # noqa: F401 — the REI built into a DVF file
 
 F2 = {"label": "F2 rue Danseuse", "listing_id": "a1", "price": 44500, "rent_monthly": 460,
       "rent_note": "annonce : 460 € CC"}
@@ -227,6 +230,53 @@ def test_the_card_refuses_charges_larger_than_the_rent():
     assert block is None and "rent_charges_monthly" in text
 
 
+TAXED = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
+            "rent_charges_monthly": 55, "units": 3}
+
+
+def test_the_card_estimates_the_taxe_fonciere_of_the_commune(reference):  # noqa: F811
+    _, block = show({"title": "Cash-flow de l'immeuble",
+                     "rentals": [{**TAXED, "insee": " 68224 ", "surface": 180}]})
+    est = property_tax.estimate(insee="68224", surface=180, units=3)
+    item = block["items"][0]
+    assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(165000, 1335, rent_charges_monthly=55, units=3), cashflow.Tax(),
+        borrowing.LoanTerms(), property_tax_estimate=est)
+    assert item["monthly"] == own["monthly"]
+    assert item["property_tax_estimate"] == own["property_tax_estimate"]
+    assert item["property_tax_estimate"]["commune"] == "Mulhouse"
+    line = next(a for a in block["assumptions"] if a.startswith("Taxe foncière"))
+    assert line.startswith("Taxe foncière estimée") and "taux Mulhouse 2025" in line
+
+
+def test_a_given_tax_or_no_commune_asks_nothing(reference, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(property_tax, "for_cashflow", lambda *a: pytest.fail("looked up"))
+    for rental in ({**TAXED, "insee": "68224", "property_tax_annual": 2000},
+                   {**TAXED, "insee": "  "}, {**TAXED, "insee": 68224}, TAXED):
+        _, block = show({"title": "x", "rentals": [rental]})
+        item = block["items"][0]
+        assert item["property_tax_estimate"] is None
+        assert item["owner_costs_detail"]["property_tax"] == rental.get(
+            "property_tax_annual", 1280)
+
+
+def test_a_commune_without_reference_keeps_the_month_and_says_why(reference):  # noqa: F811
+    _, block = show({"title": "x", "rentals": [{**TAXED, "insee": "99999"}]})
+    item = block["items"][0]
+    assert item["owner_costs_detail"]["property_tax"] == 1280
+    warnings = item["warnings"] + block["warnings"]
+    assert ("Taxe foncière non estimée (pas de taxe foncière de référence pour la commune "
+            "99999) : un mois de loyer retenu.") in warnings
+
+
+def test_the_card_offers_the_commune_and_the_surface():
+    schema = ui_tools.PRESENT_CASHFLOW.input_schema["properties"]["rentals"]["items"]
+    assert schema["properties"]["insee"]["type"] == "string"
+    assert schema["properties"]["surface"]["exclusiveMinimum"] == 0
+    assert "insee" in ui_tools.PRESENT_CASHFLOW.description
+
+
 # ------------------------------------------------------------ lots
 
 MULHOUSE = ("Immeuble de rapport 3 appartements\nVendu loué. Au RDC : T2 loué 300 € HC.\n"
@@ -332,3 +382,27 @@ def test_the_cached_texts_are_read_once_and_a_broken_cache_reads_as_none(monkeyp
     text, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [BUILDING]},
                                   exists)
     assert block is None and "introuvable dans le cache" in text
+
+
+def test_the_card_estimates_the_tax_of_a_building_let_by_lots(reference):  # noqa: F811
+    _, block = show_lots([{**BUILDING, "insee": "68224"}])
+    item = block["items"][0]
+    # No `units`: the three dwellings of the lots; the garage is no dwelling.
+    est = property_tax.estimate(insee="68224", units=3)
+    assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
+    assert item["property_tax_estimate"]["commune"] == "Mulhouse" and len(item["lots"]) == 4
+    _, block = show_lots([{**BUILDING, "insee": "68224", "surface": 180}])
+    sized = property_tax.estimate(insee="68224", surface=180, units=3)["estimate"]
+    assert block["items"][0]["owner_costs_detail"]["property_tax"] == sized["property_tax"]
+    assert block["items"][0]["property_tax_estimate"]["high"] == sized["property_tax_high"]
+
+
+def test_the_card_estimates_the_tax_of_a_house(reference):  # noqa: F811
+    house = {"label": "Maison", "price": 200000, "rent_monthly": 1100,
+             "property_type": "house", "insee": "68224", "surface": 110, "works_cost": 30000}
+    _, block = show({"title": "Maison", "rentals": [house]})
+    item = block["items"][0]
+    est = property_tax.estimate(insee="68224", surface=110)["estimate"]
+    assert item["owner_costs_detail"]["property_tax"] == est["property_tax"]
+    assert item["works"]["cost"] == 30000
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])

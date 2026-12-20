@@ -80,7 +80,8 @@ SEED: tuple[Seed, ...] = (
          "Tu pars du revenu de la personne pour lui dire ce qu'elle peut acheter "
          "ou louer, puis où chercher.",
          "budget", ("borrowing_capacity", "rent_capacity", "rental_cashflow", "rent_estimate",
-                    "listing_facts", "search_cache", "geocode", "dossier", "insee_lookup"),
+                    "property_tax_estimate", "listing_facts", "search_cache", "geocode",
+                    "dossier", "insee_lookup"),
          examples=("Je gagne 4 000 € net par mois avec 40 000 € d'apport : combien emprunter ?",
                    "Quel loyer puis-je payer avec 2 500 € net ?")),
     Seed("investisseur-locatif", "L'Investisseur locatif", "IL", "#8a6d12",
@@ -88,8 +89,8 @@ SEED: tuple[Seed, ...] = (
          "Tu raisonnes en investisseur : rendement, cash-flow, vacance, impayés, "
          "fiscalité. Tu dis toujours qu'un rendement brut est un plafond, et tu "
          "donnes ton avis d'investisseur sur ce que les chiffres montrent.",
-         "location", (*_MARKET, "rental_yield", "rent_estimate", "rental_cashflow",
-                      "listing_facts", "rent_capacity", "borrowing_capacity"),
+         "location", (*_MARKET, "rental_yield", "rent_estimate", "property_tax_estimate",
+                      "rental_cashflow", "listing_facts", "rent_capacity", "borrowing_capacity"),
          examples=("Quel rendement brut pour un studio à Grenoble ?",
                    "Un T2 à 150 000 € loué 650 € : quel cash-flow après impôt ?",
                    "Où investir en locatif autour de Lyon avec 150 000 € ?")),

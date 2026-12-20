@@ -116,6 +116,8 @@ PRESENT_CASHFLOW = ToolSpec(
     "logements vendus ensemble (immeuble) : leur nombre en units. Une maison : "
     "property_type house. Des travaux à l'achat (annoncés, ou un DPE F ou G à rénover) : "
     "works_cost, et works_financed false s'ils sont payés comptant. "
+    "Taxe foncière non donnée : passe insee (la commune) et surface (m² de tous les "
+    "logements), la carte l'estime sur les taux de la commune au lieu d'un mois de loyer. "
     "Un seul appel par réponse, avec tous les biens calculés.",
     {
         "type": "object",
@@ -146,6 +148,11 @@ PRESENT_CASHFLOW = ToolSpec(
                     "works_financed": {"type": "boolean",
                                        "description": "travaux dans le prêt (défaut) ou "
                                        "payés comptant"},
+                    "insee": {"type": "string", "pattern": "^[0-9][0-9AB][0-9]{3}$",
+                              "description": "code INSEE de la commune : taxe foncière "
+                              "estimée si property_tax_annual manque"},
+                    "surface": {"type": "number", "exclusiveMinimum": 0, "maximum": 5000,
+                                "description": "m² habitables, de tous les logements"},
                     "lots": {
                         "type": "array", "minItems": 1, "maxItems": MAX_LOTS,
                         "description": "au lieu de rent_monthly : un loyer par lot",
@@ -376,7 +383,8 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
         home = cashflow.Rental.from_lots(price, parsed, **given, property_type=kind)
     out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
                                    loan["monthly_payment"],
-                                   works_financed=r.get("works_financed") is not False)
+                                   works_financed=r.get("works_financed") is not False,
+                                   property_tax_estimate=_property_tax(r, home))
     return {
         "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
         "listing_id": listing_id,
@@ -391,7 +399,17 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
         **({"works": out["works"]} if "works" in out else {}),
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
+        "property_tax_estimate": out.get("property_tax_estimate"),
     }
+
+
+def _property_tax(r: dict[str, Any], home: Any) -> Optional[dict[str, Any]]:
+    """The commune's estimate, when the model gave the commune and no tax."""
+    insee = r.get("insee")
+    if home.property_tax_annual is not None or not isinstance(insee, str) or not insee.strip():
+        return None
+    from .. import property_tax
+    return property_tax.for_cashflow(insee.strip(), _number(r.get("surface")), home.units)
 
 
 def handle(name: str, args: dict[str, Any], exists: Exists,

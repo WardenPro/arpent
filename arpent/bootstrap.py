@@ -1,14 +1,15 @@
 """`arpent-init`: the reference data, built when missing or too old.
 
-The DVF file holds six open datasets, each with its own builder in
+The DVF file holds seven open datasets, each with its own builder in
 `docker/dvf/` (shipped in the image under /opt/arpent/builders):
 
-    dvf        notarial sales                build_dvf.py       every 6 months
-    h3         the map's grid                build_h3.py        with the sales
-    sections   cadastral sections            build_sections.py  with the sales
-    pois       train stations and schools    build_pois.py      every 3 months
-    places     shops, health, stops          build_places.py    every 3 months
-    rents      rents per commune             build_rents.py     every 6 months
+    dvf           notarial sales              build_dvf.py           every 6 months
+    h3            the map's grid              build_h3.py            with the sales
+    sections      cadastral sections          build_sections.py      with the sales
+    pois          train stations and schools  build_pois.py          every 3 months
+    places        shops, health, stops        build_places.py        every 3 months
+    rents         rents per commune           build_rents.py         every 6 months
+    property_tax  taxe foncière per commune   build_property_tax.py  every 6 months
 
 The worker runs it at start and then every day (`arpent/worker`), `serve.sh
 site` at launch, anyone by hand. For each dataset, in that order: absent →
@@ -24,7 +25,8 @@ done. A reader sees the old data or the new, never half of either. One run at
 a time (`dvf.duckdb.init.lock`); another finds it taken and leaves.
 
 Every build is dated in `arpent_datasets`: `edition` is the date of the data
-itself (the last sale, the rents' year), `built_at` when this file got it.
+itself (the last sale, the rents' year, the REI's), `built_at` when this file
+got it.
 `arpent-init --status` prints them, the `dvf_db_info` tool returns them.
 
 Never in the site's way: a build that fails (no network, a source down) keeps
@@ -90,6 +92,9 @@ DATASETS: tuple[Dataset, ...] = (
             "SELECT strftime(max(built_at), '%Y-%m-%d') FROM ref_places_meta", 90),
     Dataset("rents", "loyers par commune", "ref_rents", "build_rents.py",
             "SELECT max(year)::VARCHAR FROM ref_rents", 183),
+    # After the sales: the median surface sold per commune comes from them.
+    Dataset("property_tax", "taxe foncière par commune", "ref_property_tax",
+            "build_property_tax.py", "SELECT max(year)::VARCHAR FROM ref_property_tax", 183),
 )
 
 
@@ -304,6 +309,7 @@ def _build_plain(module: ModuleType, path: Path, tmp: Path) -> int:
 BUILD: dict[str, Callable[[ModuleType, Path, Path], int]] = {
     "dvf": _build_dvf, "h3": _build_plain, "sections": _build_sections,
     "pois": _build_plain, "places": _build_plain, "rents": _build_plain,
+    "property_tax": _build_plain,
 }
 
 

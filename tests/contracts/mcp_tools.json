@@ -1100,6 +1100,75 @@
       "type": "object"
     }
   },
+  "property_tax_estimate": {
+    "description_head": "Taxe foncière a dwelling (or a whole building) likely pays, in any",
+    "input": {
+      "properties": {
+        "city": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "City"
+        },
+        "department": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Department"
+        },
+        "insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insee"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface"
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Units"
+        }
+      },
+      "title": "property_tax_estimateArguments",
+      "type": "object"
+    }
+  },
   "proxy_fetch": {
     "description_head": "Fetch an approved public URL via a BrightData rotating-proxy zone.",
     "input": {
@@ -1366,6 +1435,18 @@
           "title": "Furniture Cost",
           "type": "number"
         },
+        "insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insee"
+        },
         "insurance_annual": {
           "anyOf": [
             {
@@ -1515,6 +1596,18 @@
           ],
           "default": null,
           "title": "Rent Monthly"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface"
         },
         "tax_bracket_pct": {
           "anyOf": [
