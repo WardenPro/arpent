@@ -78,15 +78,19 @@ def _flag(*values: Any) -> Optional[bool]:
     return next((v for v in values if isinstance(v, bool)), None)
 
 
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def describe(raw: dict[str, Any]) -> dict[str, Any]:
     """The `ModelSpec` settings one entry of a provider's model list gives."""
     from .config import ModelSpec
 
-    caps = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
-    image = caps.get("image_input") if isinstance(caps.get("image_input"), dict) else {}
-    top = raw.get("top_provider") if isinstance(raw.get("top_provider"), dict) else {}
-    arch = raw.get("architecture") if isinstance(raw.get("architecture"), dict) else {}
-    price = raw.get("pricing") if isinstance(raw.get("pricing"), dict) else {}
+    caps = _dict(raw.get("capabilities"))
+    image = _dict(caps.get("image_input"))
+    top = _dict(raw.get("top_provider"))
+    arch = _dict(raw.get("architecture"))
+    price = _dict(raw.get("pricing"))
     found: dict[str, Any] = {}
     name = raw.get("name") or raw.get("display_name")
     if isinstance(name, str) and name.strip():
@@ -164,7 +168,7 @@ def models(spec: ProviderSpec, cached: dict[str, Any], now: float,
     """The provider's list, from `cached` while fresh, else asked (and stored
     in `cached`). None when it never answered."""
     where = f"{spec.type} {spec.url}"
-    entry = cached.get(where) if isinstance(cached.get(where), dict) else {}
+    entry = _dict(cached.get(where))
     if entry and now - float(entry.get("at") or 0) < (FRESH_S if entry.get("ok") else RETRY_S):
         return entry.get("models")
     try:
