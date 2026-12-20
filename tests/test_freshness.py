@@ -139,6 +139,21 @@ def test_searches_the_cache_cannot_answer_are_left_alone():
     assert freshness.request_of("x", None, odd, 1, 20) is None
 
 
+def test_stored_search_combines_keywords_synonyms_and_unknown_features(city):
+    descriptions = ["Vue, garage et véranda", "Vue et place de stationnement",
+                    "Vue et véranda", "Garage et véranda"]
+    store.upsert_listings(
+        (Listing(site="fresh", id=f"{city}-{i}", url="u", title="Maison",
+                 description=text, location=Location(city=city)), {"kind": "for_sale"})
+        for i, text in enumerate(descriptions)
+    )
+    filters = SearchFilters(kind="for_sale", city=city, features=["PARKING", "VERANDA"])
+    req = freshness.request_of("fresh", "Vue", filters, 1, 10)
+    total, rows = freshness.stored(req, 0)
+    assert total == 1
+    assert rows[0]["id"] == f"{city}-0"
+
+
 # ------------------------------------------------------------------ leases
 
 def test_a_lease_has_one_holder_until_released_or_expired(tmp_path):
