@@ -15,7 +15,7 @@ import {
 import { lazy, Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
-import { ApiError, type Chip, type SearchFilters } from '../../api/client'
+import { ApiError, type Chip, type MapListings, type SearchFilters } from '../../api/client'
 import { MAX_PAGE, PAGE_SIZE, useListingsPage } from '../../api/listings'
 import { POIS_ZOOM, useMapPois, useSearchPins, type Bbox, type MapKind } from '../../api/map'
 import { narrowScreen } from '../../lib/screen'
@@ -28,7 +28,7 @@ import {
   type Sort,
 } from '../../lib/searchParams'
 import { useOnline } from '../../lib/useOnline'
-import type { Base } from '../map/basemap'
+import { BASES, type Base } from '../map/basemap'
 import { MapPlaceholder } from '../map/MapPlaceholder'
 import type { View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
@@ -44,12 +44,6 @@ const ResultsMap = lazy(() => import('./ResultsMap'))
 
 /** Where the search is: the « 📍 Bordeaux ✕ » line under the search field. */
 const PLACE_FIELDS = new Set(['city', 'zipcode', 'department', 'near'])
-
-const BASES: [Base, string][] = [
-  ['plan', 'Plan'],
-  ['satellite', 'Satellite'],
-  ['3d', '3D'],
-]
 
 const count = new Intl.NumberFormat('fr-FR')
 
@@ -109,6 +103,11 @@ export function MapExplorer(p: MapExplorerProps) {
   const pins = useSearchPins(filters, bbox)
   const poisShown = layers.pois && zoom >= POIS_ZOOM
   const pois = useMapPois(bbox, poisShown)
+  let poisNote = null
+  if (layers.pois) {
+    if (zoom < POIS_ZOOM) poisNote = 'Zoomez sur une ville pour les voir'
+    else if (pois.data?.available === false) poisNote = 'Référentiel pas encore construit'
+  }
   const autoSource = useAutoSource(p.choroplethSource ? null : bbox, zoom)
   const choropleth = useChoropleth(bbox, kind, p.choroplethSource ?? autoSource)
   const listings = search.data?.listings ?? []
@@ -157,6 +156,7 @@ export function MapExplorer(p: MapExplorerProps) {
   const onMapInspect = useCallback((at: MapClick) => slots?.onMapInspect?.(at), [slots])
 
   const chips = chipsFromFilters(filters)
+  const filterCount = drawerCount(filters)
   const placeChips = chips.filter((c) => PLACE_FIELDS.has(c.field))
   const otherChips = chips.filter((c) => !PLACE_FIELDS.has(c.field))
   const remove = (c: Chip) => p.onFilters(removeChip(filters, c))
@@ -303,7 +303,7 @@ export function MapExplorer(p: MapExplorerProps) {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg px-3 py-1.5 text-sm shadow hover:bg-panel-hover"
               >
                 <SlidersHorizontal size={15} />
-                Filtres{drawerCount(filters) > 0 && ` (${drawerCount(filters)})`}
+                Filtres{filterCount > 0 && ` (${filterCount})`}
               </button>
             </div>
             <div className="flex flex-wrap justify-end gap-1.5">
@@ -366,19 +366,7 @@ export function MapExplorer(p: MapExplorerProps) {
                   </button>
                 )}
               </Toggle>
-              <LayersMenu
-                layers={layers}
-                onChange={setLayers}
-                poisNote={
-                  !layers.pois
-                    ? null
-                    : zoom < POIS_ZOOM
-                      ? 'Zoomez sur une ville pour les voir'
-                      : pois.data?.available === false
-                        ? 'Référentiel pas encore construit'
-                        : null
-                }
-              />
+              <LayersMenu layers={layers} onChange={setLayers} poisNote={poisNote} />
             </div>
             {slots?.building && (
               <div className={`max-h-[calc(100vh-14rem)] w-80 max-w-full overflow-y-auto ${SHEET}`}>
@@ -432,11 +420,7 @@ export function MapExplorer(p: MapExplorerProps) {
 }
 
 /** Under the legend: what the pins stand for when not every ad could be pinned. */
-function PinsNote({
-  data,
-}: {
-  data?: { total: number; listings: unknown[]; truncated: boolean; too_wide: boolean }
-}) {
+function PinsNote({ data }: { data?: MapListings }) {
   if (!data || (!data.truncated && !data.too_wide)) return null
   return (
     <p
@@ -511,6 +495,12 @@ function ToggleButton({
 
 type Layers = { prices: boolean; pins: boolean; pois: boolean }
 
+const LAYER_OPTIONS: [keyof Layers, string][] = [
+  ['prices', 'Prix au m²'],
+  ['pins', 'Annonces'],
+  ['pois', 'Gares et écoles'],
+]
+
 /** « Calques »: the €/m² choropleth, the pins, and the stations and schools, each on or off. */
 function LayersMenu({
   layers,
@@ -541,30 +531,19 @@ function LayersMenu({
           className="absolute top-full right-0 z-20 mt-1 w-56 space-y-1 rounded-lg border border-line bg-bg p-2 text-sm shadow-lg"
         >
           <legend className="sr-only">Calques affichés</legend>
-          <label className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-hover">
-            <input
-              type="checkbox"
-              checked={layers.prices}
-              onChange={(e) => onChange({ ...layers, prices: e.target.checked })}
-            />
-            Prix au m²
-          </label>
-          <label className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-hover">
-            <input
-              type="checkbox"
-              checked={layers.pins}
-              onChange={(e) => onChange({ ...layers, pins: e.target.checked })}
-            />
-            Annonces
-          </label>
-          <label className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-hover">
-            <input
-              type="checkbox"
-              checked={layers.pois}
-              onChange={(e) => onChange({ ...layers, pois: e.target.checked })}
-            />
-            Gares et écoles
-          </label>
+          {LAYER_OPTIONS.map(([key, label]) => (
+            <label
+              key={key}
+              className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-hover"
+            >
+              <input
+                type="checkbox"
+                checked={layers[key]}
+                onChange={(e) => onChange({ ...layers, [key]: e.target.checked })}
+              />
+              {label}
+            </label>
+          ))}
           <p className="px-1 text-xs text-muted">
             {poisNote ?? 'Gares SNCF (ni métro ni tram), écoles, collèges et lycées.'}
           </p>

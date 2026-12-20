@@ -10,6 +10,12 @@ import { readTheme } from '../../lib/theme'
  */
 export type Base = 'plan' | 'satellite' | '3d'
 
+export const BASES: [Base, string][] = [
+  ['plan', 'Plan'],
+  ['satellite', 'Satellite'],
+  ['3d', '3D'],
+]
+
 export const PLAN = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
   light: 'https://tiles.openfreemap.org/styles/liberty',

@@ -523,6 +523,21 @@ describe('Explorer — map view', () => {
     expect(within(tools).getByRole('button', { name: '0 zone comparée' })).toBeDisabled()
   })
 
+  it('keeps the other layers when showing stations and schools at city zoom', async () => {
+    const { spy } = await openMap('vue=carte', {
+      '/api/v1/map/pois': () => ({ body: { available: false, places: [] } }),
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Calques' }))
+    const schools = screen.getByRole('checkbox', { name: 'Gares et écoles' })
+    expect(schools).not.toBeChecked()
+    await userEvent.click(schools)
+    expect(screen.getByText('Zoomez sur une ville pour les voir')).toBeInTheDocument()
+    expect(requests(spy, '/api/v1/map/pois')).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'zoomer au quartier' }))
+    expect(await screen.findByText('Référentiel pas encore construit')).toBeInTheDocument()
+    expect(seen.props!.layers).toEqual({ prices: true, pins: true, pois: true })
+  })
+
   it('drops the price legend when the map cannot start: no box will ever load', async () => {
     await openMap()
     expect(await screen.findByRole('region', { name: 'Légende des prix' })).toBeInTheDocument()
