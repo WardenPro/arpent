@@ -251,6 +251,7 @@ describe('DocumentsPage', () => {
     expect(save).toBeDisabled()
     // Enter in a form, or any other submit, sends nothing either, and leaves the page.
     expect(fireEvent.submit(box.closest('form')!)).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 50)) // a save would be on its way
     expect(sent(spy)).not.toContain('PUT /api/v1/me/profile')
   })
 
