@@ -134,6 +134,9 @@ def test_invites_and_resets_share_the_same_ip_limit(monkeypatch):
         assert c.get("/api/v1/auth/reset/expired").status_code == status
         assert c.post("/api/v1/auth/register", json={**body, "email": "a@b.fr"}).status_code == status
         assert c.post("/api/v1/auth/reset", json=body).status_code == status
+    assert c.get("/api/v1/auth/invite/expired").json()["detail"] == "trop de tentatives"
+    monkeypatch.setattr("arpent.api.auth.client_ip", lambda request: "192.0.2.2")
+    assert c.get("/api/v1/auth/invite/expired").status_code == 404
 
 
 def test_invite_flow_end_to_end():

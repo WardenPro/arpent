@@ -227,7 +227,7 @@ def test_a_paused_schedule_fires_nothing_and_resumes_from_now():
 
 def test_an_occurrence_over_the_monthly_quota_makes_no_run_and_says_why():
     app, _ = app_with(SCRIPT)
-    login(app, "a@x.fr")
+    c = login(app, "a@x.fr")
     with db.session() as s:
         sid = _schedule(s, "a@x.fr").id
         user = s.scalar(select(User).where(User.email == "a@x.fr"))
@@ -241,6 +241,8 @@ def test_an_occurrence_over_the_monthly_quota_makes_no_run_and_says_why():
         sched = s.get(AgentSchedule, sid)
         assert sched.skipped == schedules.SKIP_QUOTA and sched.next_run_at == NEXT_MON
         assert s.scalar(select(func.count()).select_from(AgentRun)) == 0
+    [skipped] = c.get("/api/v1/schedules").json()
+    assert skipped["skipped"] == schedules.SKIP_QUOTA and skipped["last_fired_at"] == MON
     with db.session() as s:  # the quota is raised: the next occurrence runs, and the note goes
         s.get(User, user.id).quota_usd = 5
         s.commit()
@@ -249,6 +251,8 @@ def test_an_occurrence_over_the_monthly_quota_makes_no_run_and_says_why():
     with db.session() as s:
         sched = s.get(AgentSchedule, sid)
         assert sched.skipped is None and sched.last_run_id is not None
+    [resumed] = c.get("/api/v1/schedules").json()
+    assert resumed["skipped"] is None and resumed["last_fired_at"] == NEXT_MON
 
 
 def test_an_occurrence_waits_when_five_questions_are_already_queued():
@@ -304,14 +308,15 @@ def test_a_run_costs_its_own_model_calls_not_the_follow_ups_in_its_conversation(
 def test_the_api_creates_lists_pauses_and_deletes_a_schedule():
     app, _ = app_with(SCRIPT)
     c = login(app, "a@x.fr")
-    agent_id = c.get("/api/v1/agents").json()[0]["id"]
-    body = {"agent_id": agent_id, "question": "Refais le point sur Nancy",
+    agent = c.get("/api/v1/agents").json()[0]
+    body = {"agent_id": agent["id"], "question": "Refais le point sur Nancy",
             "days": [3, 1], "time": "08:00"}
     r = c.post("/api/v1/schedules", json=body)
     assert r.status_code == 201, r.text
     sched = r.json()
     assert sched["days"] == [1, 3] and sched["time"] == "08:00" and sched["tz"] == "Europe/Paris"
-    assert sched["active"] and sched["last_run"] is None and sched["agent_name"]
+    assert sched["active"] and sched["last_run"] is None
+    assert sched["agent_name"] == agent["name"] and sched["agent_name"]
     assert datetime.fromtimestamp(sched["next_run_at"], PARIS).isoweekday() in (1, 3)
     assert datetime.fromtimestamp(sched["next_run_at"], PARIS).hour == 8
     sid = sched["id"]
@@ -336,6 +341,8 @@ def test_schedules_keep_their_own_last_run_and_cost_in_display_order():
         a, b = [schedules.create(s, user, agent, "Point", None, [1], "08:00", "Europe/Paris", at=T_CREATE)
                 for agent in (first, second)]
         latest = _schedule(s, "a@x.fr", days=(2,), at=T_CREATE + 1)
+        latest.last_run_id = "0" * 32  # the previous run no longer exists
+        s.commit()
         schedules.fire_due(s, at=MON, offered_models=no_models)
         s.refresh(a)
         run = s.get(AgentRun, a.last_run_id)

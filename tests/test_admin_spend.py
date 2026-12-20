@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from arpent.appdb import db
+from arpent.appdb import db, spend
 from arpent.appdb.models import Agent, AgentRun, Chat, Usage, User, now
 
 from .test_api_chats import app_with, login
@@ -50,6 +50,18 @@ def test_the_admin_sees_spend_per_agent_and_per_run_with_the_cache_rate():
     assert shown["calls"] == 1 and shown["cache_rate"] == 0.6
     assert shown["cost_usd"] == pytest.approx(0.010)
     assert "question" not in shown  # aucune question de personne dans le rapport
+
+
+def test_total_and_agent_spend_include_the_first_second_of_the_window():
+    with db.session() as s:
+        s.add_all(Usage(user_id="u", model="m", at=at, cost_usd=0.25)
+                  for at in (999, 1000, 1001))
+        s.flush()
+        report = spend.report(s, since=1000)
+    assert report.total.label == "Total"
+    [unassigned] = report.agents
+    for row in (report.total, unassigned):
+        assert (row.calls, row.cost_usd) == (2, 0.50)
 
 
 def test_members_are_refused_and_the_window_is_checked():
