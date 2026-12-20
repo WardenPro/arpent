@@ -157,10 +157,15 @@ describe('toRef and uploadForChat', () => {
 
   it('names and shrinks an image before sending it, and sends a PDF untouched', async () => {
     const names: string[] = []
+    const chatOnly: (string | null)[] = []
+    const memory: (string | null)[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn((_url: string, init: RequestInit) => {
-        names.push(((init.body as FormData).get('file') as File).name)
+        const form = init.body as FormData
+        names.push((form.get('file') as File).name)
+        chatOnly.push(form.get('chat_only') as string | null)
+        memory.push(form.get('memory') as string | null)
         return Promise.resolve(new Response(JSON.stringify(makeDocument('x')), { status: 201 }))
       }),
     )
@@ -168,6 +173,10 @@ describe('toRef and uploadForChat', () => {
     await uploadForChat(new File(['%PDF'], 'offre.pdf', { type: 'application/pdf' }))
     expect(names[0]).toMatch(/^Image collée \d\dh\d\d\.png$/)
     expect(names[1]).toBe('offre.pdf')
+    // The image stays in its conversation; the PDF joins the documents.
+    expect(chatOnly).toEqual(['true', null])
+    // Nothing sent from a chat goes into memory unasked.
+    expect(memory).toEqual(['false', 'false'])
   })
 })
 

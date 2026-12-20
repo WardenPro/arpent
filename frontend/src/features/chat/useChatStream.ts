@@ -126,6 +126,10 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       await client.invalidateQueries({ queryKey: ['chat', chatId] })
       void client.invalidateQueries({ queryKey: ['chats'] })
       void client.invalidateQueries({ queryKey: ['me', 'month'] })
+      // The assistant may have written your profile or kept a document, when
+      // asked (`update_profile`, `keep_document`): no fetch unless they are shown.
+      void client.invalidateQueries({ queryKey: ['me', 'profile'] })
+      void client.invalidateQueries({ queryKey: ['documents'] })
       // The answer goes on on the server when only the connection dropped
       // (`turns.py`): the stored copy, polled while it is pending, takes over
       // rather than a frozen live copy drawn above it. Keep a failure visible

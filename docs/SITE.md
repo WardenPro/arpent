@@ -56,7 +56,13 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   offre de prêt, relevés…) est lu par l'assistant dans toutes vos
   conversations, rangé par catégorie (devinée à l'envoi, modifiable) avec
   votre note. Stockés hors du site, un dossier par personne
-  (`ARPENT_DOCUMENTS_DIR`) ;
+  (`ARPENT_DOCUMENTS_DIR`). En tête de la page, **votre profil**
+  (`/api/v1/me/profile`) : salaire, apport, crédits, foyer, projet, en texte
+  libre, lu par l'assistant dans toutes vos conversations. Une image collée
+  dans le chat reste dans sa conversation (supprimée avec elle) et
+  n'apparaît pas ici ; l'assistant ne garde une image ou n'écrit dans le
+  profil que si vous le lui demandez (« retiens que… », `update_profile`,
+  `keep_document`) ;
 - **les notifications** sur `/notifications` (`/api/v1/notifications`) :
   nouvelles annonces et baisses de prix des recherches sauvegardées qui ont
   une alerte, avec un badge dans la barre latérale et, si `ARPENT_SMTP_HOST` est
