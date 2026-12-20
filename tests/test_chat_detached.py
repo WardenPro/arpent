@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
@@ -70,7 +71,7 @@ def test_leaving_mid_answer_does_not_stop_it():
             assert turns.pending(s, chat_id).status == "running"
         await asyncio.gather(*pool.tasks)
 
-    asyncio.run(leave_after_the_first_word())
+    asyncio.run(asyncio.wait_for(leave_after_the_first_word(), 10))
     done = c.get(f"/api/v1/chats/{chat_id}").json()
     assert done["pending"] is None and done["chat"]["pending"] is False
     assert [m["role"] for m in done["messages"]] == ["user", "assistant"]
@@ -111,6 +112,31 @@ def test_a_turn_past_its_timeout_ends_in_error_and_frees_the_chat():
         assert runs[0]["status"] == "error" and "délai" in runs[0]["error"]
 
 
+def test_the_stream_ends_with_its_turn_even_a_broken_one(monkeypatch):
+    """A turn that breaks before its last word (its run cannot be closed) still
+    ends the page's stream, rather than leaving it waiting for ever."""
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+
+    def lost(*args, **kwargs):
+        raise RuntimeError("base perdue")
+
+    monkeypatch.setattr(turns.runs, "finish", lost)
+
+    async def follow():
+        pool = turns.Turns()
+        _, reading = _start(app, chat_id, pool)
+        (task,) = pool.tasks
+        said = [ev.type async for ev in reading]
+        with pytest.raises(RuntimeError, match="base perdue"):
+            await task
+        return said
+
+    said = asyncio.run(asyncio.wait_for(follow(), 5))
+    assert said == ["token", "token", "usage", "usage", "done"]
+
+
 def _start(app, chat_id: str, pool: turns.Turns, text: str = "Dossier complet ?"):
     with db.session() as s:
         run = turns.begin(s, s.get(Chat, chat_id), text, None)
@@ -133,7 +159,7 @@ def test_stopping_mid_answer_keeps_what_was_written():
         assert [ev.type async for ev in reading] == ["stopped"]
         await asyncio.wait_for(asyncio.gather(*pool.tasks), 2)
 
-    asyncio.run(stop_after_the_first_word())
+    asyncio.run(asyncio.wait_for(stop_after_the_first_word(), 10))
     done = c.get(f"/api/v1/chats/{chat_id}").json()
     assert done["pending"] is None
     last = done["messages"][-1]
@@ -272,7 +298,7 @@ def test_the_words_before_a_long_tool_call_are_stored_at_once():
         await asyncio.gather(*pool.tasks, return_exceptions=True)
         return stored
 
-    stored = asyncio.run(until_the_tool_starts())
+    stored = asyncio.run(asyncio.wait_for(until_the_tool_starts(), 10))
     assert [(m["role"], m["content"]) for m in stored] == [
         ("user", "Annonces à Nancy ?"), ("assistant", "Je cherche les annonces.")]
     with db.session() as s:

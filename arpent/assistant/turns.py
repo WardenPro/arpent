@@ -132,6 +132,8 @@ class Turns:
         self.by_run[run_id] = task
         task.add_done_callback(self.tasks.discard)
         task.add_done_callback(lambda _: self.by_run.pop(run_id, None))
+        # The stream ends with the turn, even one that broke before saying so.
+        task.add_done_callback(lambda _: follower.put(None))
         return follower
 
     async def _run(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,

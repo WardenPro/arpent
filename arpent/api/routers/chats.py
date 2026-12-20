@@ -212,7 +212,7 @@ def _criteria(body: MessageIn) -> Optional[dict[str, Any]]:
     ones dropped); None when there are none, as for a typed message."""
     if body.search_form is None:
         return None
-    form = ui_tools.criteria(body.search_form.model_dump(exclude_none=True))
+    form = ui_tools.criteria(body.search_form.model_dump())
     if isinstance(form, str):  # the schema has the same bounds: kept as a last guard
         raise HTTPException(status_code=400, detail=form)
     return form or None

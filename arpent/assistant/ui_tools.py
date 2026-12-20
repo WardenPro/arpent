@@ -500,7 +500,7 @@ def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, A
              "subtitle": str(args.get("subtitle") or "").strip()[:120],
              "fields": fields, "values": values}
     answer = {"shown": title, "champs": fields, "consigne": FORM_SHOWN}
-    return json.dumps(answer, ensure_ascii=False), block
+    return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
 
 
 def criteria(values: Any) -> dict[str, Any] | str:
@@ -538,7 +538,7 @@ def criteria(values: Any) -> dict[str, Any] | str:
 def criteria_note(form: dict[str, Any]) -> str:
     """The criteria a person sent from the search form, as the model reads them
     under their message (`service.to_message`): the words are for people."""
-    return f"[Critères saisis dans la carte de recherche : {json.dumps(form, ensure_ascii=False)}]"
+    return f"[Critères saisis dans la carte de recherche : {json.dumps(form, ensure_ascii=False)}]"  # equivalent mutant: ensure_ascii=None is as falsy as False
 
 
 def handle(name: str, args: dict[str, Any], exists: Exists,

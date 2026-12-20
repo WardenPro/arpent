@@ -37,7 +37,7 @@ def test_the_card_asks_what_is_missing_with_what_was_said_prefilled():
                      "values": {"transaction": "buy", "property_type": "apartment"}}
     assert json.loads(text) == {"shown": "Votre appartement", "champs": block["fields"],
                                 "consigne": ui_tools.FORM_SHOWN}
-    assert "sans autre outil" in text  # written as is, not as \u escapes
+    assert "sans autre outil" in text and "affichée" in text  # written as is, not as \u escapes
 
 
 def test_a_card_without_title_or_values_gets_the_default_title():
@@ -46,6 +46,8 @@ def test_a_card_without_title_or_values_gets_the_default_title():
     assert block["subtitle"] == "S" * 120
     _, block = show({"fields": ["place"], "title": "T" * 90})
     assert block["title"] == "T" * 80
+    _, block = show({"fields": ["place"]})
+    assert (block["title"], block["subtitle"]) == (ui_tools.FORM_TITLE, "")
 
 
 def test_a_place_without_a_budget_gets_the_card_prefilled():
@@ -63,6 +65,9 @@ def test_a_place_without_a_budget_gets_the_card_prefilled():
 def test_the_radius_is_asked_with_its_place():
     _, block = show({"fields": ["radius_km", "budget_max"], "values": {"radius_km": 10}})
     assert block["fields"] == ["place", "budget_max"] and block["values"] == {"radius_km": 10}
+    # A radius already said shows its place, even when the place is not asked.
+    _, block = show({"fields": ["budget_max"], "values": {"radius_km": 10}})
+    assert block["fields"] == ["place", "budget_max"]
 
 
 def test_every_known_value_is_kept_tidied():
@@ -92,6 +97,13 @@ def test_texts_are_cut_and_blanks_dropped():
     ({"fields": ["place", "parking_spots"]},
      "critères inconnus : parking_spots — critères possibles : transaction, property_type, "
      "place, budget_max, surface_min, rooms_min, goal, notes"),
+    # Five unknown names at most, one comma apart.
+    ({"fields": ["place", "a", "b", "c", "d", "e", "f"]},
+     "critères inconnus : a, b, c, d, e — critères possibles : transaction, property_type, "
+     "place, budget_max, surface_min, rooms_min, goal, notes"),
+    ({"fields": ["place"], "values": {"a": 1, "b": 1, "c": 1, "d": 1, "e": 1, "f": 1}},
+     "valeurs inconnues : a, b, c, d, e — valeurs possibles : transaction, property_type, "
+     "place, radius_km, budget_max, surface_min, rooms_min, goal, notes"),
     ({"fields": ["place"], "values": ["Lyon"]}, "values doit être un objet"),
     ({"fields": ["place"], "values": {"city": "Lyon"}},
      "valeurs inconnues : city — valeurs possibles : transaction, property_type, place, "
@@ -196,10 +208,17 @@ async def test_the_form_is_offered_only_where_a_person_answers():
     assert "present_search_form" not in fake.offered[0]
 
 
+def tool_ends(evs):
+    return [e.data["ok"] for e in evs if e.type == "tool_end"]
+
+
 async def test_a_form_where_nobody_answers_is_refused():
     evs, history, _ = await play([{"tool_calls": [FORM]}, {"text": "Je cherche sans."}])
     assert tool_results(history) == [{"error": loop.NO_FORM}]
     assert not [e for e in evs if e.type == "ui_block"]
+    assert tool_ends(evs) == [False]
+    # Written as is for the model, not as \u escapes.
+    assert "préciser" in next(m.content for m in history if m.role == "tool")
 
 
 async def test_the_form_ends_the_turn_on_one_line():
@@ -214,6 +233,7 @@ async def test_the_form_ends_the_turn_on_one_line():
     assert fake.answer_only == [False, True]
     assert evs[-1].type == "done" and evs[-1].data["text"] == line
     assert loop.UNFINISHED not in history[-1].content
+    assert tool_ends(evs) == [True]
 
 
 async def test_a_town_without_a_budget_gets_the_card_not_a_search():
@@ -236,12 +256,14 @@ async def test_one_form_per_answer():
                                  form=True)
     assert [e.data["type"] for e in evs if e.type == "ui_block"] == ["search_form"]
     assert tool_results(history)[1] == {"error": loop.SECOND_FORM}
+    assert tool_ends(evs) == [True, False]
 
 
 async def test_a_refused_form_leaves_the_model_free_to_search():
     bad = {"name": "present_search_form", "arguments": {"fields": ["colour"]}}
-    _, _, fake = await play([{"tool_calls": [bad]}, {"text": "Voici."}], form=True)
+    evs, _, fake = await play([{"tool_calls": [bad]}, {"text": "Voici."}], form=True)
     assert fake.answer_only == [False, False]
+    assert tool_ends(evs) == [False]
 
 
 def test_the_prompts_say_when_to_show_the_form_and_when_not():
@@ -251,8 +273,15 @@ def test_the_prompts_say_when_to_show_the_form_and_when_not():
     assert "Jamais de formulaire" in text
     assert "present_search_form" in loop.system_prompt(delegate=True)
     assert "present_search_form" not in loop.system_prompt(form=False)
+    # Without it, nothing in its place.
+    assert ("les chiffres réels à obtenir.\n- Une réponse précédente"
+            in loop.system_prompt(form=False))
+    assert loop.PAID_RULE.strip() not in loop.system_prompt()
     # A consulted specialist answers another agent, never a person.
     assert "present_search_form" not in council.system_prompt(council.agents.SEED[0])
+    # Nor does it pay for a live search.
+    assert loop.PAID_RULE.strip() not in council.system_prompt(council.agents.SEED[0])
+    assert loop.PAID_RULE.strip() in loop.system_prompt(paid=True)
 
 
 # --- The person's answer -----------------------------------------------------
@@ -279,6 +308,9 @@ def test_the_answer_is_words_for_people_and_criteria_for_the_model():
     assert asked.role == "user" and asked.content == f"{LINE}\n\n{ui_tools.criteria_note(stored)}"
     assert ui_tools.criteria_note(stored).startswith(
         '[Critères saisis dans la carte de recherche : {"transaction": "buy", ')
+    # Written as is, not as \u escapes.
+    assert ui_tools.criteria_note({"place": "Sélestat"}) == (
+        '[Critères saisis dans la carte de recherche : {"place": "Sélestat"}]')
     # Its answer before it still shows the form, recalled for the model.
     assert "- Formulaire de recherche" in fake.seen[-1][-2].content
     # The page reads back the words and the criteria: the card shows what was sent.
@@ -288,6 +320,19 @@ def test_the_answer_is_words_for_people_and_criteria_for_the_model():
     assert users[1]["content"] == LINE
     assert {k: v for k, v in users[1]["search_form"].items() if v is not None} == stored
     assert messages[1]["blocks"][0]["type"] == "search_form"
+
+
+def test_the_criteria_are_stored_as_written():
+    from arpent.appdb import db
+    app, _ = app_with([{"text": "Bien."}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    sent = {"place": "Sélestat", "budget_max": 200000}
+    r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x", "search_form": sent})
+    assert r.status_code == 200
+    with db.session() as s:
+        (meta,) = [m.meta for m in s.query(ChatMessage).filter_by(role="user")]
+    assert meta == '{"search_form": {"place": "Sélestat", "budget_max": 200000}}'
 
 
 def test_a_typed_message_and_an_empty_form_store_no_criteria():
@@ -367,5 +412,11 @@ def test_the_scripted_model_plays_one_script_per_question():
     fake.role_turns.clear()
     third = [*later, Message("assistant", "trois"), Message("user", "c")]
     assert fake._step(third) == {"text": "deux"}  # past the last, the last one again
+    # Questions are counted, not the tool rounds of the answers between them.
+    fake = FakeProvider({"roles": {"Chasseur": {"questions": [
+        [{"text": "un"}], [{"text": "deux"}], [{"text": "trois"}]]}}})
+    tools = [system, Message("user", "a"), Message("assistant", ""), Message("tool", "{}"),
+             Message("assistant", "un"), Message("user", "b")]
+    assert fake._step(tools) == {"text": "deux"}
     assert FakeProvider({"roles": {"R": {}}})._step(
         [Message("system", "# Ton rôle : R\n")]) == {"text": "Bonjour ! (réponse du modèle factice)"}

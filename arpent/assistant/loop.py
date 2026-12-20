@@ -468,7 +468,7 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
 
 
 async def _tool(turn: Turn, call: ToolCall, history: list[Message],
-                listed: bool, cashflow: bool, asked: bool = False) -> AsyncIterator[LoopEvent]:
+                listed: bool, cashflow: bool, asked: bool) -> AsyncIterator[LoopEvent]:
     """Run one call; `listed`, `cashflow`, `asked`: a listings card, a cash-flow
     card, a search form already went out during this turn (a consulted
     specialist's included)."""
