@@ -16,11 +16,12 @@ Two kinds of sort:
   score only the page they return.
 * **Ranked sorts** (relevance, discount) order the most recent matches
   (`RANK_POOL`) and report `ranked_within` when the match set is larger.
-  Relevance needs full scores across the pool. For properties for sale,
-  discount needs only the rounded gap to DVF until the page is known.
+  For properties for sale, relevance can defer text penalties until a
+  listing can reach the page. Discount only needs the rounded gap to DVF.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import math
@@ -294,6 +295,8 @@ def search(cq: CacheQuery) -> dict:
 
 def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[dict], dict[str, dict]]:
     page = slice(offset, offset + cq.page_size)
+    if cq.kind == "for_sale" and cq.sort == "relevance":
+        return _relevant_properties(pool, cq.q, page)
     if cq.kind != "for_sale" or cq.sort != "discount":
         scores = ranking.score_rows(pool)
         return _rank(pool, scores, cq)[page], scores
@@ -305,6 +308,32 @@ def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[di
     scores = {r["id"]: ranking.score_one(r, markets[r["id"]])
               for r in rows if r["id"] in markets}
     return rows, scores
+
+
+def _relevant_properties(pool: list[dict], q: Optional[str], page: slice) -> tuple[list[dict], dict[str, dict]]:
+    """Confirm only candidates that can still enter the page, in the same order as _rank."""
+    pending = ranking.property_estimates(pool)
+    queue = []
+    for i, row in enumerate(pool):
+        estimate = pending.get(row["id"])
+        ceiling = round(estimate[1].score, 4) if estimate else -1.0
+        hits = keywords.title_hits(row.get("title"), q) if q else 0
+        queue.append((-hits, -ceiling, i))  # i breaks ties by recency, then id.
+    heapq.heapify(queue)
+    ranked: list[dict] = []
+    scores = {}
+    while queue and len(ranked) < page.stop:
+        title_key, _, i = queue[0]
+        row = pool[i]
+        key = row["id"]
+        if key in pending:
+            scores[key] = ranking.score_one(row, *pending.pop(key))
+            # Text can only lower this score. Let the next best candidate overtake it.
+            heapq.heapreplace(queue, (title_key, -scores[key]["score"], i))
+        else:
+            heapq.heappop(queue)
+            ranked.append(row)
+    return ranked[page], scores
 
 
 def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dict]:

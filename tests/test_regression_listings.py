@@ -434,6 +434,33 @@ def test_relevance_falls_back_to_the_deal_score_without_keywords(reg):
     assert known == sorted(known, reverse=True)
 
 
+@pytest.mark.parametrize("q, order, reads", [
+    (None, ["body", "tie-a", "tie-b", "flat", "work", "zero", "annuity"], 1),
+    ("jardin, terrasse", ["tie-a", "tie-b", "flat", "work", "zero", "annuity", "body"], 2),
+])
+def test_relevance_only_reads_contenders_but_matches_full_scores_on_every_page(reg, q, order, reads):
+    common = {"city": "Test", "title": "Jardin terrasse"}
+    _insert(reg / "listings.db", [
+        _row("work", **common, description="Vendu loué, gros travaux", dpe="G"),
+        _row("tie-a", **common, price=103_000.01),
+        _row("tie-b", **common, price=103_000),
+        _row("flat", **common, price=105_000),
+        _row("zero", **common, price=250_000, description="Travaux à prévoir"),
+        _row("annuity", **common, price=100, description="Viager"),
+        _row("body", city="Test", title="Terrasse", description="Jardin", price=99_000),
+    ])
+    cards = {r["id"]: r for r in search(city="Test", q=q)["listings"]}
+    assert [p["flag"] for p in cards["work"]["market"]["penalties"]] == [
+        "occupe_loue", "travaux_lourds", "dpe_g",
+    ]
+    for offset, lid in enumerate(order):
+        cq = CacheQuery(city="Test", q=q, sort="relevance", page_size=1, offset=offset)
+        with patch.object(scoring, "text_penalties", wraps=scoring.text_penalties) as texts:
+            assert cache_search.search(cq)["listings"] == [cards[lid]]
+        if offset == 0:
+            assert texts.call_count == reads
+
+
 def test_discount_pagination_has_no_overlap(reg):
     total = search(sort="discount")["total"]
     seen: list[str] = []

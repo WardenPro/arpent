@@ -470,6 +470,19 @@ def test_only_built_property_carries_a_dpe_penalty():
                                              **kw).penalties)
 
 
+def test_text_can_only_reduce_a_property_score_and_keeps_dpe_last():
+    assert all(0 <= rule.factor <= 1 for rules in S.RULES_BY_BASIS.values() for rule in rules)
+    kw = {"price": 90_000.0, "surface": 50.0, "basis": "built", "cohort_values": _cohort(), "dpe": "F"}
+    base = S.grade_property(**kw)
+    body = "Vendu loué, travaux à prévoir"
+    final = S.with_property_text(base, "built", body)
+    assert final == S.grade_property(text=body, **kw)
+    assert [p.flag for p in base.penalties] == ["dpe_f"]
+    assert [p.flag for p in final.penalties] == ["occupe_loue", "travaux", "dpe_f"]
+    assert final.penalty_factor == 0.35 * 0.90 * 0.94
+    assert 0 < final.score < base.score
+
+
 def test_the_map_and_the_detector_grade_the_same_listing_identically():
     """The one assertion the old prose promise was standing in for.
 

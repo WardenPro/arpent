@@ -36,7 +36,7 @@ import math
 import re
 import statistics
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 # Scale factor making MAD a consistent estimator of σ for normal data.
@@ -572,16 +572,31 @@ def grade_property(
     if tolerance is not None:
         fits.insert(0, dimension_fit(surface, cohort_surfaces,
                                      min_tolerance=tolerance))
-    penalties = text_penalties(text, RULES_BY_BASIS[basis])
+    penalties = []
     # Only built property carries a diagnosis. A letter on a plot or a box came
     # from a mislabelled ad, not from a DPE.
     letter = (dpe or "").strip().upper()
     if basis == "built" and letter in DPE_PENALTY:
         factor, note = DPE_PENALTY[letter]
         penalties.append(Penalty(f"dpe_{letter.lower()}", factor, note))
-    return _grade(
+    grade = _grade(
         value=value, reference=median_value, z=robust_z(value, cohort_values),
         decote_pct=property_discount_pct(value, median_value),
         comp=comparability(fits), cohort_size=len(cohort_values),
         cohort_values=cohort_values, penalties=penalties,
     )
+    return with_property_text(grade, basis, text)
+
+
+def with_property_text(grade: Grade, basis: str, text: Optional[str]) -> Grade:
+    """Finish a text-free property grade, preserving the original penalty order."""
+    rules = RULES_BY_BASIS[basis]
+    if not text:
+        return grade
+    penalties = text_penalties(text, rules)
+    if not penalties:
+        return grade
+    penalties.extend(grade.penalties)  # DPE comes last, including in the product.
+    factor = combine_penalties(penalties)
+    score = final_score(z=grade.z, confidence_raw=grade.confidence_raw, penalty_factor=factor)
+    return replace(grade, penalties=penalties, penalty_factor=factor, score=score)
