@@ -228,6 +228,8 @@ def test_budget_ceiling_stops_the_sweep(sweeper, monkeypatch):
     s.adapter._search_with = blow_up
     report = asyncio.run(s.run())
     assert report["stopped"] and "plafond" in report["stopped"]
+    assert calls["n"] == 4
+    assert report["bands"] == 3 and report["pages_failed"] == 0
     # Whatever was fetched before the ceiling is still checkpointed.
     assert s.progress.path.exists()
 

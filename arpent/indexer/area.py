@@ -295,7 +295,7 @@ class Sweeper:
         while queue:
             band = queue.pop(0)
             listings, total, tier = await self._page(band, 1)
-            if self.stopped:
+            if tier is None:  # the spend ceiling stopped the sweep
                 break
             self._store(listings)
             if total is None or tier == "miss":
