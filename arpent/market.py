@@ -669,6 +669,7 @@ def local_markets_sync(
     candidates: Sequence[Candidate],
     *,
     property_type: Optional[str] = None,
+    only_keys: Optional[set[str]] = None,
     k: int = DEFAULT_K,
     radius_m: float = DEFAULT_MAX_RADIUS_M,
     surface_band: float = DEFAULT_SURFACE_BAND,
@@ -689,7 +690,9 @@ def local_markets_sync(
         c for c in candidates
         if c.lat and c.lng and (basis == UNIT or (c.surface and c.surface > 0))
     ]
-    if not usable:
+    # Keep the original batch latitude and bounds even when only some scores are needed.
+    selected = usable if only_keys is None else [c for c in usable if c.key in only_keys]
+    if not selected:
         return {}
 
     type_local = DVF_TYPE_LOCAL.get(property_type or "", None)
@@ -697,7 +700,7 @@ def local_markets_sync(
     dlat, dlng = bbox_degrees(
         sum(c.lat for c in usable) / len(usable), reach
     )
-    sql = _query(usable, basis=basis, type_local=type_local, k=k)
+    sql = _query(selected, basis=basis, type_local=type_local, k=k)
     # Outer box covering the whole batch (cheap pre-filter for the mutation
     # window), then the per-candidate box inside the join.
     params = [
@@ -715,7 +718,7 @@ def local_markets_sync(
     for row in rows:
         lm = _pick(row, basis)
         if lm and lm.usable:
-            out[usable[int(row[0])].key] = lm
+            out[selected[int(row[0])].key] = lm
     return out
 
 

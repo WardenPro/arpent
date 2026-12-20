@@ -155,6 +155,23 @@ def test_distant_sales_are_excluded(dvf):
     assert res["a"].radius_m < 3000
 
 
+def test_selecting_a_single_market_preserves_the_full_batch_search_box(dvf):
+    north = cand("north", lat=51)
+    south = cand("south", lat=43)
+    for c in (north, south):
+        for p in range(2000, 2010):
+            dvf.add(lat=c.lat, lng=c.lng, ppsqm=p)
+    # Inside the box for the mean latitude (47°), outside a box computed from 43° alone.
+    dvf.add(lat=south.lat, lng=south.lng + 0.038, ppsqm=2400)
+    batch = [north, south]
+    all_markets = M.local_markets_sync(batch, property_type="apartment")
+    selected = M.local_markets_sync(batch, property_type="apartment", only_keys={"south"})
+    assert set(selected) == {"south"}
+    assert selected["south"].n == all_markets["south"].n == 11
+    assert sorted(selected["south"].sample) == sorted(all_markets["south"].sample)
+    assert M.local_markets_sync(batch, property_type="apartment", only_keys=set()) == {}
+
+
 def test_nearest_sales_win_when_k_is_reached(dvf):
     """k-nearest, not "everything in the box": the close cluster decides."""
     for _ in range(12):

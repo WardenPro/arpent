@@ -459,6 +459,14 @@ def test_relevance_only_reads_contenders_but_matches_full_scores_on_every_page(r
             assert cache_search.search(cq)["listings"] == [cards[lid]]
         if offset == 0:
             assert texts.call_count == reads
+    if q:
+        # A page may start among title matches and end among body-only matches.
+        with patch.object(market, "local_markets_sync", wraps=market.local_markets_sync) as dvf:
+            page = cache_search.search(CacheQuery(city="Test", q=q, sort="relevance", page_size=2))
+            assert page["listings"] == [cards["tie-a"], cards["tie-b"]]
+            assert dvf.call_args.kwargs["only_keys"] == set(order) - {"body"}
+        crossing = cache_search.search(CacheQuery(city="Test", q=q, sort="relevance", offset=5, page_size=2))
+        assert crossing["listings"] == [cards["annuity"], cards["body"]]
 
 
 def test_discount_pagination_has_no_overlap(reg):

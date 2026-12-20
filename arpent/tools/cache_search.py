@@ -312,13 +312,19 @@ def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[di
 
 def _relevant_properties(pool: list[dict], q: Optional[str], page: slice) -> tuple[list[dict], dict[str, dict]]:
     """Confirm only candidates that can still enter the page, in the same order as _rank."""
-    pending = ranking.property_estimates(pool)
+    hits = {}
+    only_keys = None
+    if q:
+        # A score can only reorder ties on title hits. Include every tie crossing a page edge.
+        hits = {r["id"]: keywords.title_hits(r.get("title"), q) for r in pool}
+        levels = set(sorted(hits.values(), reverse=True)[page])
+        only_keys = {key for key, n in hits.items() if n in levels}
+    pending = ranking.property_estimates(pool, only_keys)
     queue = []
     for i, row in enumerate(pool):
         estimate = pending.get(row["id"])
         ceiling = round(estimate[1].score, 4) if estimate else -1.0
-        hits = keywords.title_hits(row.get("title"), q) if q else 0
-        queue.append((-hits, -ceiling, i))  # i breaks ties by recency, then id.
+        queue.append((-hits.get(row["id"], 0), -ceiling, i))  # i breaks ties by recency, then id.
     heapq.heapify(queue)
     ranked: list[dict] = []
     scores = {}
