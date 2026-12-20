@@ -4,16 +4,12 @@ from __future__ import annotations
 import statistics
 from typing import Optional
 
-from .filters import listing_surface
+from .filters import listing_price, listing_surface
 from .schemas import Listing
 
 
-def _price(l: Listing) -> Optional[float]:
-    return l.price.amount if l.price else None
-
-
 def _price_per_sqm(l: Listing) -> Optional[float]:
-    p = _price(l)
+    p = listing_price(l)
     s = listing_surface(l)
     if p is None or s is None or s <= 0:
         return None
@@ -21,7 +17,7 @@ def _price_per_sqm(l: Listing) -> Optional[float]:
 
 
 _METRICS = {
-    "price": _price,
+    "price": listing_price,
     "price_per_sqm": _price_per_sqm,
     "surface": listing_surface,
 }
