@@ -111,6 +111,26 @@ def test_price_change_is_recorded_and_missing_price_does_not_erase(db):
     assert store.query_cohort_cars(brand="RENAULT", path=db)[0]["price"] == 7000
 
 
+def test_partial_flat_updates_keep_the_body_and_count_only_real_price_changes(db, monkeypatch):
+    flat = Listing(site="leboncoin", id="flat", url="https://example.test/flat", title="T3 à Metz")
+
+    def observe(at, price, description):
+        monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: at))
+        flat.price = Money(amount=price) if price is not None else None
+        flat.description = description
+        return store.upsert_listings([(flat, {"kind": "for_sale"})], path=db)["price_changed"]
+
+    assert observe(1000, 120_000.777, "Balcon") == 0
+    assert observe(1100, 120_000.777, "") == 0
+    assert observe(1200, None, None) == 0
+    with store._connect(db) as conn:
+        row = conn.execute("SELECT price, description, last_seen_at FROM listings").fetchone()
+        assert tuple(row) == (120_000.777, "Balcon", 1200)
+    assert observe(1300, 110_000.25, "Balcon et cave") == 1
+    assert _description(db, "flat") == "Balcon et cave"
+    assert store.decote(["flat"], path=db)["flat"]["total_abs"] == 10_000.53
+
+
 def test_only_the_first_known_price_is_backdated_to_the_first_sighting(db):
     unpriced = car().model_copy(update={"price": None})
     store.upsert_listings([(unpriced, FULL_EXTRA)], path=db)
