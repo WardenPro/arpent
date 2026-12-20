@@ -112,10 +112,7 @@ class CacheFilters(BaseModel):
 
     def legacy_filters(self) -> dict:
         """The subset `web.data.filter_sql` already knows, in its own keys."""
-        keys = ("price_min", "price_max", "surface_min", "surface_max", "rooms_min",
-                "year_min", "year_max", "mileage_max", "seen_days", "brand", "model",
-                "fuel", "gearbox", "city", "property_type", "seller_kind", "zipcode")
-        return {k: getattr(self, k) for k in keys if getattr(self, k) is not None}
+        return self.model_dump(include=data.FILTER_KEYS, exclude_none=True)
 
     def school_column(self) -> str:
         """The stored distance the school filter and sort read — a whitelist."""

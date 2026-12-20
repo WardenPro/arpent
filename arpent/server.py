@@ -1276,12 +1276,12 @@ async def search_cache(
     """
     from .tools import cache_search
 
-    params = {k: v for k, v in locals().items() if k != "cache_search" and v is not None}
-    lat, lng = params.pop("near_lat", None), params.pop("near_lng", None)
-    if (lat is None) != (lng is None):
+    if (near_lat is None) != (near_lng is None):
         return {"error": "invalid filters: near_lat and near_lng go together"}
-    if lat is not None:
-        params["near"] = f"{lat},{lng}"
+    params = {k: v for k, v in locals().items()
+              if k in cache_search.CacheQuery.model_fields and v is not None}
+    if near_lat is not None:
+        params["near"] = f"{near_lat},{near_lng}"
     try:
         cq = cache_search.CacheQuery(**params)
     except ValueError as e:
