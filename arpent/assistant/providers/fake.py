@@ -111,6 +111,6 @@ def _for_question(script: list[dict[str, Any]] | dict[str, Any],
     """A role's script, or the one for this question of the conversation."""
     if not isinstance(script, dict):
         return script
-    scripts = list(script.get("questions") or [DEFAULT_SCRIPT])
+    scripts: list[list[dict[str, Any]]] = list(script.get("questions") or [DEFAULT_SCRIPT])
     asked = sum(1 for m in messages if m.role == "user")
     return scripts[min(max(asked, 1), len(scripts)) - 1]
