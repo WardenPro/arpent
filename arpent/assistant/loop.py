@@ -94,6 +94,15 @@ CHECK_CHARS = 800
 CHECK_TOKENS = 256
 # Added to a reply that still ends on a promise when no call is left to keep it:
 # the person sees the answer is unfinished and how to get the rest.
+# Sent (not stored) after a reply with neither text nor tool call.
+EMPTY = ("[Note du site, pas de la personne] Ta réponse précédente était vide : ni texte ni "
+         "appel d'outil. Réfléchis moins longtemps et agis : appelle l'outil suivant "
+         "(un bien à la fois si l'appel est gros) ou écris ta réponse.")
+MAX_EMPTY = 2
+# The output limit of a call after one that hit it with nothing to show.
+BOOST_TOKENS = 16_384
+EMPTY_FAILED = ("_Le modèle n'a rien renvoyé ({limit}). Écris « continue » pour qu'il "
+                "reprenne, ou choisis un modèle plus solide._")
 MODEL_FAILED = ("_Le modèle a renvoyé une erreur avant la réponse finale ({error}). "
                 "Écris « continue » pour qu'il reprenne._")
 CUT_SHORT = ("_Arrêt après {n} appels au modèle, avant la réponse finale. Écris « continue » "
@@ -289,11 +298,17 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     # stored answer reads as it was streamed.
     announced: Optional[Message] = None
     nudges = 0
+    # Replies with neither text nor tool call, sent back with `EMPTY` (at most
+    # `MAX_EMPTY`): `retry` for the call after one, `boost` when it hit the
+    # output limit.
+    empties, retry, boost = 0, False, False
     for n in range(turn.max_calls):
         last = n > 0 and n == turn.max_calls - 1
         sent = history
         if announced is not None:
             sent = [*history, announced, Message("user", ANNOUNCED)]
+        if retry:
+            sent = [*sent, Message("user", EMPTY)]
         if last:
             sent = [*sent, Message("user", OUT_OF_CALLS)]
         reply = Message("assistant")
@@ -310,7 +325,9 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         asking = "search_form" in cards
         try:
             async for ev in _model(turn, sent, tools, reply, answer_only=last or asking,
-                                   info=info):
+                                   info=info,
+                                   max_tokens=min(turn.max_tokens * 2, BOOST_TOKENS)
+                                   if retry and boost else None):
                 yield ev
         except ProviderError as e:
             _trace(turn, "provider_error", call=n + 1, error=str(e))
@@ -330,6 +347,23 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                tools=[{"name": c.name, "args": c.arguments, "invalid": c.invalid}
                       for c in reply.tool_calls])
         reply.content = reply.content.rstrip() if said else reply.content
+        retry = boost = False
+        if not reply.tool_calls and not reply.content[len(said):].strip():
+            # Seen in production: a small model spent its 4 096 output tokens
+            # thinking, then stopped with nothing; the turn ended on that blank,
+            # after two replies that only announced the work.
+            boost = info.get("stop") == "length"
+            if empties < MAX_EMPTY and _may_nudge(turn, n):
+                empties, retry = empties + 1, True
+                _trace(turn, "empty_retry", call=n + 1, empties=empties, boost=boost)
+                if said:
+                    announced = Message("assistant", said)
+                continue
+            if turn.check:
+                note = EMPTY_FAILED.format(limit="la limite de longueur" if boost
+                                           else "une réponse vide")
+                reply.content = f"{said}\n\n{note}" if said else note
+                yield LoopEvent("token", {"text": f"\n\n{note}" if said else note})
         promised = False
         # « Remplissez la carte, je lance la recherche » waits on the person: no promise.
         if not reply.tool_calls and not asking:

@@ -544,3 +544,88 @@ async def test_a_model_failure_is_written_in_the_stored_answer():
     # A long error is cut in the note.
     _, history, _ = await check_play([{"error": "x" * 500}], [])
     assert history[-1].content == loop.MODEL_FAILED.format(error="x" * 200)
+
+
+class Blank(FakeProvider):
+    """The scripted model, with `{"blank": "length"}` steps: no text, no tool,
+    stopped for that reason; records each call's output limit."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.limits = []
+
+    async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
+        if messages[0].content == loop.CHECK:
+            yield TextDelta("NON")
+            yield Done()
+            return
+        self.limits.append(max_tokens)
+        step = self.script[min(self.turn, len(self.script) - 1)]
+        if "blank" in step:
+            self.turn += 1
+            self.seen.append(list(messages))
+            yield Usage(10, max_tokens)
+            yield Done(step["blank"])
+            return
+        async for ev in super().stream(messages, tools, max_tokens, answer_only):
+            yield ev
+
+
+async def blank_play(script, **kw):
+    fake = Blank(script)
+    history = [Message("system", loop.system_prompt()), Message("user", "cash-flow ?")]
+    turn = loop.Turn(fake, None, exists, check=True, max_tokens=4096, **kw)
+    events = [e async for e in loop.run(turn, history)]
+    return events, history, fake
+
+
+async def test_a_blank_reply_cut_at_the_limit_is_retried_with_more_room():
+    """Seen in production: 4 096 tokens spent thinking, then nothing; the turn
+    ended there, on two replies that only announced the work."""
+    events, history, fake = await blank_play([{"blank": "length"}, {"text": "Cash-flow : -120 €."}])
+    assert fake.limits == [4096, 8192]
+    assert fake.seen[1][-1].content == loop.EMPTY and fake.seen[0][-1].content != loop.EMPTY
+    assert events[-1].data["text"] == history[-1].content == "Cash-flow : -120 €."
+    assert all(m.content != loop.EMPTY for m in history)
+    # A blank reply for another reason: retried, without more room.
+    _, _, fake = await blank_play([{"blank": "end"}, {"text": "ok"}])
+    assert fake.limits == [4096, 4096]
+    # The room grows to a ceiling.
+    turn_big = Blank([{"blank": "length"}, {"text": "ok"}])
+    t = loop.Turn(turn_big, None, exists, check=True, max_tokens=12_000)
+    [e async for e in loop.run(t, [Message("user", "x")])]
+    assert turn_big.limits == [12_000, loop.BOOST_TOKENS]
+
+
+async def test_the_note_goes_only_with_the_retry():
+    script = [{"blank": "length"},
+              {"tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"text": "ok"}]
+    _, _, fake = await blank_play(script)
+    assert [s[-1].content == loop.EMPTY for s in fake.seen] == [False, True, False]
+    assert fake.limits == [4096, 8192, 4096]
+
+
+async def test_blank_replies_past_the_retries_say_so():
+    events, history, fake = await blank_play([{"blank": "length"}])
+    assert fake.turn == 1 + loop.MAX_EMPTY
+    note = loop.EMPTY_FAILED.format(limit="la limite de longueur")
+    assert history[-1].content == events[-1].data["text"] == note
+    assert [e.data["text"] for e in events if e.type == "token"] == [note]
+    _, history, _ = await blank_play([{"blank": "end"}])
+    assert history[-1].content == loop.EMPTY_FAILED.format(limit="une réponse vide")
+
+
+async def test_a_blank_continuation_keeps_the_announcement():
+    events, history, fake = await blank_play([{"text": ANNOUNCE}, {"blank": "length"},
+                                              {"text": "Cash-flow : -120 €."}])
+    assert [(m.role, m.content) for m in fake.seen[2][-3:]] == [
+        ("assistant", ANNOUNCE), ("user", loop.ANNOUNCED), ("user", loop.EMPTY)]
+    assert history[-1].content == ANNOUNCE + "\n\nCash-flow : -120 €."
+
+
+async def test_no_retry_without_calls_left():
+    # A blank last chance: no retry, the answer says it.
+    _, history, fake = await blank_play([{"blank": "length"}], max_calls=2)
+    assert fake.turn == 1
+    assert history[-1].content.startswith("_Le modèle n'a rien renvoyé")
