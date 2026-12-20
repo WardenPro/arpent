@@ -1122,6 +1122,363 @@
         "title": "BuildingZoning",
         "type": "object"
       },
+      "CashflowFigures": {
+        "additionalProperties": false,
+        "description": "One property's figures for the cash-flow, as `present_cashflow` takes\nthem: a figure left out gets the calculator's stated default. The ranges\nare checked by the calculator itself (`tools.cashflow`), whose refusal is\nthe 400's `detail`.",
+        "properties": {
+          "co_ownership_annual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Co Ownership Annual"
+          },
+          "down_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Down Payment"
+          },
+          "furniture_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furniture Cost"
+          },
+          "insee": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9][0-9AB][0-9]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Commune : taxe foncière estimée si `property_tax_annual` manque",
+            "title": "Insee"
+          },
+          "insurance_annual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insurance Annual"
+          },
+          "lots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CashflowLot"
+                },
+                "maxItems": 30,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Au lieu de `rent_monthly` : un loyer par lot",
+            "title": "Lots"
+          },
+          "maintenance_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maintenance Pct"
+          },
+          "management_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Management Pct"
+          },
+          "monthly_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mensualité connue du crédit",
+            "title": "Monthly Payment"
+          },
+          "new_build": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Build"
+          },
+          "price": {
+            "description": "Prix d'achat, en euros",
+            "title": "Price",
+            "type": "number"
+          },
+          "property_tax_annual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Tax Annual"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apartment",
+                  "house",
+                  "building"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Type"
+          },
+          "rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Pct"
+          },
+          "rent_charges_monthly": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charges récupérables comprises dans `rent_monthly`, retirées",
+            "title": "Rent Charges Monthly"
+          },
+          "rent_monthly": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loyer mensuel, hors charges sauf `rent_charges_monthly` ; obligatoire sans `lots`, refusé avec",
+            "title": "Rent Monthly"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "m² habitables, de tous les logements",
+            "title": "Surface"
+          },
+          "tax_bracket_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Bracket Pct"
+          },
+          "tax_regime": {
+            "anyOf": [
+              {
+                "enum": [
+                  "micro_foncier",
+                  "reel",
+                  "lmnp_micro",
+                  "lmnp_reel"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Regime"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Logements d'un immeuble vendu entier",
+            "title": "Units"
+          },
+          "unpaid_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpaid Pct"
+          },
+          "vacancy_months": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacancy Months"
+          },
+          "works_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Travaux à l'achat",
+            "title": "Works Cost"
+          },
+          "works_financed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Travaux dans le prêt (défaut)",
+            "title": "Works Financed"
+          },
+          "years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years"
+          }
+        },
+        "required": [
+          "price"
+        ],
+        "title": "CashflowFigures",
+        "type": "object"
+      },
+      "CashflowLot": {
+        "additionalProperties": false,
+        "description": "One lot of a property let piece by piece, as the person gives it. No\nsource: a lot the same as one of the card keeps that one's (read in the\nad, with its quote, or estimated); any other is the person's own.",
+        "properties": {
+          "charges_monthly": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charges récupérables en plus",
+            "title": "Charges Monthly"
+          },
+          "kind": {
+            "enum": [
+              "logement",
+              "garage",
+              "local",
+              "autre"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "rent_monthly": {
+            "description": "Loyer hors charges du lot",
+            "title": "Rent Monthly",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "rent_monthly"
+        ],
+        "title": "CashflowLot",
+        "type": "object"
+      },
       "ChatCreate": {
         "properties": {
           "agent_id": {
@@ -8156,6 +8513,70 @@
         ]
       }
     },
+    "/api/v1/cashflow": {
+      "post": {
+        "description": "Le cash-flow locatif d'un bien, calculé comme par l'outil `rental_cashflow`\net la carte de l'assistant : chaque chiffre absent prend sa valeur par défaut,\ndite dans `assumptions` ; `figures` donne chacun des chiffres retenus. Les\n`lots` sont ceux de la personne (source « utilisateur ») : aucune annonce\nne les vérifie ici.",
+        "operationId": "cashflow_api_v1_cashflow_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashflowFigures"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cashflow Api V1 Cashflow Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Corps illisible, ou chiffre refusé par le calcul"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cashflow",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
     "/api/v1/chats": {
       "get": {
         "operationId": "list_chats_api_v1_chats_get",
@@ -8561,6 +8982,252 @@
           }
         },
         "summary": "Post Message",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/messages/{message_id}/blocks/{index}/items/{item}": {
+      "delete": {
+        "description": "Revient au calcul de l'assistant pour ce bien. Renvoie la carte recalculée.",
+        "operationId": "reset_cashflow_api_v1_chats__chat_id__messages__message_id__blocks__index__items__item__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Message Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "maximum": 50,
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "exclusiveMaximum": 8,
+              "minimum": 0,
+              "title": "Item",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reset Cashflow Api V1 Chats  Chat Id  Messages  Message Id  Blocks  Index  Items  Item  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Corps illisible, ou chiffre refusé par le calcul"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Carte non modifiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Cashflow",
+        "tags": [
+          "assistant"
+        ]
+      },
+      "put": {
+        "description": "Les chiffres d'un bien de la carte de cash-flow, changés par la personne :\nle site recalcule la carte, la garde, et l'assistant la lit au tour suivant\navec ces chiffres marqués comme les siens. Renvoie la carte recalculée.",
+        "operationId": "edit_cashflow_api_v1_chats__chat_id__messages__message_id__blocks__index__items__item__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Message Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "maximum": 50,
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "exclusiveMaximum": 8,
+              "minimum": 0,
+              "title": "Item",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashflowFigures"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Edit Cashflow Api V1 Chats  Chat Id  Messages  Message Id  Blocks  Index  Items  Item  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Corps illisible, ou chiffre refusé par le calcul"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Carte non modifiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Cashflow",
         "tags": [
           "assistant"
         ]

@@ -20,6 +20,8 @@ import { ToolsDisclosure } from './ToolsDisclosure'
 import type { LiveAnswer } from './useChatStream'
 
 interface Props {
+  /** The stored conversation, whose cash-flow cards can be changed. */
+  chatId?: string
   messages: ChatMessage[]
   live: LiveAnswer | null
   /** An answer written while nobody followed its stream (the page was left). */
@@ -35,6 +37,7 @@ interface Props {
 
 /** The conversation: stored messages, then the answer being streamed. */
 export function Messages({
+  chatId,
   messages,
   live,
   pending,
@@ -52,7 +55,8 @@ export function Messages({
   // The last answer is still being written: no « répondu en » on it yet.
   const writing = (!!live && !answered) || (!live && !!pending)
   // Counted above on the stored messages, drawn below one bubble per answer.
-  const shown = joinAnswers(messages)
+  // Each card keeps its place in its stored message: one bubble joins several.
+  const shown = joinAnswers(messages.map(withPlaces))
   const timing = answerTimes(shown, writing)
   // How the person answered each answer's search form: the message after it
   // (its criteria, or null when typed), the question being sent, or not yet.
@@ -74,6 +78,7 @@ export function Messages({
             text={m.content}
             tools={m.tools}
             blocks={m.blocks as unknown as UiBlock[]}
+            chatId={chatId}
             onOpenRight={onOpenRight}
             opened={opened}
             at={m.created_at}
@@ -112,6 +117,15 @@ export function Messages({
       )}
     </ol>
   )
+}
+
+/** The message's cash-flow cards, each told where it is stored (`CashflowBlock.place`). */
+function withPlaces(m: ChatMessage): ChatMessage {
+  const blocks = m.blocks.map((b, index) =>
+    // Stryker disable next-line ConditionalExpression: nothing but a cash-flow card reads its place
+    b.type === 'cashflow' ? { ...b, place: { message: m.id, index } } : b,
+  )
+  return { ...m, blocks }
 }
 
 /** When a message was sent, and for an answer how long it took. */
@@ -185,6 +199,7 @@ interface AnswerProps {
   text: string
   tools: { name: string; ok?: boolean; duration_ms?: number }[]
   blocks: UiBlock[]
+  chatId?: string
   onOpenRight: (block: ListingsBlock | null) => void
   opened: string | null
   pending?: boolean
@@ -210,6 +225,7 @@ function Answer({
   text,
   tools,
   blocks,
+  chatId,
   onOpenRight,
   opened,
   pending,
@@ -244,7 +260,7 @@ function Answer({
         ) : b.type === 'chart' ? (
           <ChartBlockView key={i} block={b} />
         ) : b.type === 'cashflow' ? (
-          <CashflowBlockView key={i} block={b} />
+          <CashflowBlockView key={i} block={b} chatId={chatId} />
         ) : b.type === 'search_form' ? (
           <SearchFormBlockView
             key={i}

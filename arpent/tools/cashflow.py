@@ -460,6 +460,15 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         "property_type": home.kind,
         "regimes": regimes,
         "defaults_used": used,
+        # The figure each cost and term was computed with, given or default:
+        # what the card's « Modifier » form starts from.
+        "figures": {
+            "vacancy_months": vacancy, "unpaid_pct": unpaid, "maintenance_pct": maintenance,
+            "management_pct": management, "insurance_annual": round(insurance),
+            "co_ownership_annual": round(co_ownership), "property_tax_annual": round(property_tax),
+            "down_payment": None if down_payment is None else round(down_payment),
+            "tax_bracket_pct": bracket,
+        },
     }
     if works:
         out["works"] = {"cost": round(works), "financed": works_financed,

@@ -175,6 +175,7 @@ export function ChatPage() {
       ) : (
         !empty && (
           <Messages
+            chatId={id}
             messages={messages}
             live={live}
             pending={chat.data?.pending}

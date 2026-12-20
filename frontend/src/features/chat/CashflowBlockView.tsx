@@ -1,11 +1,17 @@
+import { useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import type {
-  CashflowBlock,
-  CashflowItem,
-  CashflowLot,
-  CashflowRegime,
-  CashflowWorks,
+import {
+  saveCashflowFigures,
+  useStoreCard,
+  type CardPlace,
+  type CashflowBlock,
+  type CashflowFigures,
+  type CashflowItem,
+  type CashflowLot,
+  type CashflowRegime,
+  type CashflowWorks,
 } from '../../api/chats'
+import { CashflowEditor } from './CashflowEditor'
 import { eur, PCT, RATE, signed } from './money'
 
 function tone(v: number): string {
@@ -157,7 +163,16 @@ function Lots({ lots }: { lots: CashflowLot[] }) {
   )
 }
 
-function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
+/** Changing a property's figures, when the card is stored and kept them. */
+interface Edit {
+  terms: Partial<CashflowFigures>
+  /** `null`: back to the assistant's figures. */
+  save: (figures: CashflowFigures | null) => Promise<void>
+}
+
+function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?: Edit }) {
+  const [open, setOpen] = useState(false)
+  const formId = useId()
   const m = item.monthly
   const y = item.yields
   const label = item.listing_id ? (
@@ -186,6 +201,18 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
             </span>
           )}
           {item.lots && item.lots.length > 0 && <Lots lots={item.lots} />}
+          {item.changes && item.changes.length > 0 && (
+            <div className="mt-1 text-[11px]">
+              <span className="inline-block rounded-full bg-accent/15 px-2 py-0.5 font-medium text-accent-fg">
+                Modifié par vous
+              </span>
+              <ul aria-label="Vos chiffres" className="mt-1 list-disc pl-4 text-muted">
+                {item.changes.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
         <div className="shrink-0 text-right">
           <p className={`text-lg font-bold tabular-nums ${tone(m.cashflow_after_tax)}`}>
@@ -235,6 +262,30 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
           </ul>
         )}
       </details>
+
+      {edit && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={formId}
+            onClick={() => setOpen((o) => !o)}
+            className="mt-2 rounded-md border border-line px-2 py-1 text-xs hover:bg-panel-hover"
+          >
+            {open ? 'Fermer' : 'Modifier'}{' '}
+            <span className="sr-only">les chiffres de {item.label}</span>
+          </button>
+          {open && (
+            <CashflowEditor
+              id={formId}
+              item={item}
+              terms={edit.terms}
+              onSave={edit.save}
+              onReset={() => edit.save(null)}
+            />
+          )}
+        </>
+      )}
     </article>
   )
 }
@@ -245,7 +296,45 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
  * tax first, its sign in colour, then what makes it, and the shared
  * assumptions once, below. The text of the answer keeps the opinion.
  */
-export function CashflowBlockView({ block }: { block: CashflowBlock }) {
+export function CashflowBlockView({ block, chatId }: { block: CashflowBlock; chatId?: string }) {
+  const place = block.place
+  // A card being streamed, or stored before its figures were kept: shown only.
+  if (chatId && place && block.items.every((i) => i.inputs)) {
+    return <EditableCard block={block} chatId={chatId} place={place} />
+  }
+  return <Card block={block} />
+}
+
+/** A stored card: each property can be changed, the server computes it again. */
+function EditableCard({
+  block,
+  chatId,
+  place,
+}: {
+  block: CashflowBlock
+  chatId: string
+  place: CardPlace
+}) {
+  const store = useStoreCard(chatId)
+  // The last change sent wins: an earlier answer arriving late is dropped.
+  const latest = useRef(0)
+  const editOf = (n: number): Edit => ({
+    terms: block.terms ?? {},
+    save: async (figures) => {
+      // Stryker disable next-line UpdateOperator: only equality with the last one sent counts
+      const sent = ++latest.current
+      try {
+        const card = await saveCashflowFigures(chatId, place, n, figures)
+        if (sent === latest.current) store(place, card)
+      } catch (e) {
+        if (sent === latest.current) throw e
+      }
+    },
+  })
+  return <Card block={block} editOf={editOf} />
+}
+
+function Card({ block, editOf }: { block: CashflowBlock; editOf?: (n: number) => Edit }) {
   const items = block.items
   const top = Math.max(...items.map((i) => i.monthly.cashflow_after_tax))
   const ties = items.filter((i) => i.monthly.cashflow_after_tax === top).length
@@ -262,6 +351,7 @@ export function CashflowBlockView({ block }: { block: CashflowBlock }) {
             // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
             key={`${item.label}-${i}`}
             item={item}
+            edit={editOf?.(i)}
             best={
               items.length > 1 && top > 0 && ties === 1 && item.monthly.cashflow_after_tax === top
             }

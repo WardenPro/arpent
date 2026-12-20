@@ -378,7 +378,6 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
                      texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
     """The site does the sums (`tools.cashflow`): the card never shows a figure
     the model computed, and its ads are checked like `present_listings`'."""
-    from ..tools import borrowing, cashflow
     title = str(args.get("title") or "").strip()[:80]
     raw = args.get("rentals")
     rentals = [r for r in raw[:MAX_RENTALS] if isinstance(r, dict)] if isinstance(raw, list) else []
@@ -390,29 +389,214 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
     if missing:
         return _error(f"annonces inconnues : {', '.join(missing[:5])} — reprends les id "
                       "renvoyés par search_cache, ou ne passe pas listing_id"), None
+    # Kept in the card as the model gave them: the card is computed again from
+    # them when the person changes a figure (`edit_cashflow`).
+    terms = {k: v for k in TERMS if (v := args.get(k)) is not None}
+    entries = [{"label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
+                "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,
+                "rent_note": str(r.get("rent_note") or "").strip()[:80],
+                "inputs": _inputs(r)}
+               for n, r in enumerate(rentals, 1)]
     try:
-        tax = cashflow.Tax(args.get("tax_regime"), args.get("tax_bracket_pct"))
-        terms = borrowing.LoanTerms(int(args.get("years") or 25), _number(args.get("rate_pct")),
-                                    new_build=args.get("new_build") is True)
-        items = [_rental(r, n, tax, terms, texts) for n, r in enumerate(rentals, 1)]
+        block, summaries = cashflow_block(title, str(args.get("subtitle") or "")[:120],
+                                          terms, entries, texts)
     except _Refused as e:
         return _error(str(e)), None
     except (ValueError, TypeError) as e:
         return _error(f"chiffres invalides : {e}"), None
+    answer = {"shown": title, "biens": [
+        {"bien": i["label"], "resume": s, "rendements": i["yields"], "alertes": i["warnings"]}
+        # equivalent mutant: one summary per item, popped from that same list
+        for i, s in zip(block["items"], summaries, strict=True)],
+        "hypotheses": block["assumptions"], "alertes": block["warnings"], "consigne": (
+            "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le texte, "
+            "ton avis, le bien à retenir et les chiffres réels à obtenir.")}
+    return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
+
+
+# The loan and tax terms: the person's, given once for the whole card by the
+# model, and per property when the person changes them on the card.
+TERMS = ("tax_regime", "tax_bracket_pct", "years", "rate_pct", "new_build")
+# One property's own figures: amounts, then the type, the works' financing,
+# the commune of the taxe foncière and the lots, each kept as the model gave it.
+OWN_AMOUNTS = ("price", "rent_monthly", *RENTAL_FIELDS, "surface")
+OWN_FIGURES = (*OWN_AMOUNTS, "property_type", "works_financed", "insee", "lots")
+# Every figure of one property's calculation, as the card's form and the
+# recap name them; `{}` is the figure, written as `_figure` says.
+FIGURES: dict[str, tuple[str, str]] = {
+    "price": ("prix", "{} €"), "rent_monthly": ("loyer", "{} €/mois"),
+    "rent_charges_monthly": ("charges comprises dans le loyer", "{} €/mois"),
+    "lots": ("loyers par lot", "{}"),
+    "units": ("logements", "{}"), "property_type": ("type de bien", "{}"),
+    "surface": ("surface", "{} m²"), "insee": ("commune (code INSEE)", "{}"),
+    "works_cost": ("travaux", "{} €"),
+    "works_financed": ("travaux financés par le prêt", "{}"),
+    "property_tax_annual": ("taxe foncière", "{} €/an"),
+    "co_ownership_annual": ("copropriété non récupérable", "{} €/an"),
+    "insurance_annual": ("assurance", "{} €/an"),
+    "maintenance_pct": ("entretien", "{} % des loyers"),
+    "management_pct": ("gestion", "{} % des loyers"),
+    "vacancy_months": ("vacance", "{} mois par an"), "unpaid_pct": ("impayés", "{} % des loyers"),
+    "furniture_cost": ("mobilier", "{} €"), "down_payment": ("apport", "{} €"),
+    "monthly_payment": ("mensualité", "{} €/mois"), "tax_regime": ("régime fiscal", "{}"),
+    "tax_bracket_pct": ("tranche d'imposition", "{} %"), "years": ("durée", "{} ans"),
+    "rate_pct": ("taux", "{} %"), "new_build": ("logement neuf", "{}"),
+}
+KINDS = {"apartment": "appartement", "house": "maison", "building": "immeuble"}
+# The figures a property let by lots takes from them, when not given.
+_FROM_LOTS = ("rent_monthly", "rent_charges_monthly", "units")
+
+
+class NotEditable(Exception):
+    """A card stored before its figures were kept with it: it can only be shown."""
+
+
+class _Refused(ValueError):
+    """Lots the ad does not back: said as they are, not as « chiffres invalides »."""
+
+
+def _inputs(r: dict[str, Any]) -> dict[str, Any]:
+    """One property's figures, as the model gave them and the card keeps them."""
+    kept: dict[str, Any] = {f: v for f in OWN_AMOUNTS if (v := _number(r.get(f))) is not None}
+    if r.get("property_type") in PROPERTY_TYPES:
+        kept["property_type"] = r["property_type"]
+    if isinstance(r.get("works_financed"), bool):
+        kept["works_financed"] = r["works_financed"]
+    insee = r.get("insee")
+    if isinstance(insee, str) and insee.strip():
+        kept["insee"] = insee.strip()
+    if r.get("lots") is not None:
+        kept["lots"] = r["lots"]
+    return kept
+
+
+def calculate(figures: dict[str, Any], n: int = 1, *, listing_id: Optional[str] = None,
+              texts: Optional[Texts] = None,
+              checked: Optional[tuple[Any, ...]] = None) -> dict[str, Any]:
+    """`rental_cashflow` on one property's figures (`FIGURES`), as the card and
+    the API pass them: a figure left out is the calculator's stated default.
+
+    The lots: with `texts`, those said read in the ad are verified against
+    `listing_id`'s text (the model's figures, when the card is made). With
+    `checked`, they are the person's (`_own_lots`). With neither, they are
+    taken as the card stored them, verified when it was made."""
+    from ..tools import borrowing, cashflow
+    price, rent = _number(figures.get("price")), _number(figures.get("rent_monthly"))
+    lots = figures.get("lots")
+    if price is None or (rent is None) == (lots is None):
+        raise ValueError(f"bien {n} : price, et rent_monthly ou lots (l'un des deux) sont "
+                         "obligatoires")
+    given: dict[str, Any] = {f: v for f in RENTAL_FIELDS
+                             if (v := _number(figures.get(f))) is not None}
+    loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
+    # An unknown type is the calculator's to refuse (`_inputs` and the API keep none).
+    kind = figures.get("property_type")
+    if rent is not None:
+        home = cashflow.Rental(price, rent, **given, property_type=kind)
+    else:
+        home = cashflow.Rental.from_lots(price, _lots(lots, n, listing_id, texts, checked),
+                                         **given, property_type=kind)
+    tax = cashflow.Tax(figures.get("tax_regime"), figures.get("tax_bracket_pct"))
+    terms = borrowing.LoanTerms(int(figures.get("years") or 25), _number(figures.get("rate_pct")),
+                                new_build=figures.get("new_build") is True)
+    financed = figures.get("works_financed") is not False
+    out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
+                                   loan["monthly_payment"], works_financed=financed,
+                                   property_tax_estimate=_property_tax(figures, home))
+    # Every figure the sums ran on, the defaults included: what the form shows.
+    insee = figures.get("insee")
+    out["figures"] = {
+        **out["figures"], "price": price, "rent_monthly": home.rent_monthly,
+        "rent_charges_monthly": home.rent_charges_monthly or 0.0, "lots": out.get("lots"),
+        "units": home.dwellings, "property_type": home.kind,
+        "surface": _number(figures.get("surface")),
+        "insee": insee.strip() if isinstance(insee, str) and insee.strip() else None,
+        "works_cost": home.works_cost, "works_financed": financed,
+        "furniture_cost": home.furniture_cost,
+        "monthly_payment": out["loan"]["monthly_payment"], "tax_regime": out["tax_regime"],
+        "years": terms.years, "rate_pct": out["loan"]["rate_pct"], "new_build": terms.new_build}
+    return out
+
+
+def _lots(raw: Any, n: int, listing_id: Optional[str], texts: Optional[Texts],
+          checked: Optional[tuple[Any, ...]]) -> tuple[Any, ...]:
+    from ..listing_facts import verify_lots
+    from ..tools import cashflow
+    if checked is not None and isinstance(raw, list):
+        # The person's lots carry no source: theirs, unless `_own_lots` finds one
+        # checked. A lot that is no object is refused by `{**lot}` (TypeError).
+        raw = [{**lot, "source": "utilisateur", "quote": None} for lot in raw]
+    try:
+        lots = cashflow.lots_from(raw)
+    except ValueError as e:
+        raise ValueError(f"bien {n}, {e}") from None
+    if checked is not None:
+        return _own_lots(lots, checked)
+    why = verify_lots(lots, listing_id, texts) if texts is not None else None
+    if why:
+        raise _Refused(f"bien {n}, {why}")
+    return lots
+
+
+def _own_lots(lots: tuple[Any, ...], checked: tuple[Any, ...]) -> tuple[Any, ...]:
+    """The lots the person gave: each one theirs (source « utilisateur », no
+    quote), save one the same as a lot of the card (`checked`: same kind,
+    label, rent and charges), which keeps its source and its quote. A lot read
+    in the ad and changed is no longer what the ad says: its quote, checked
+    against the old rent, would vouch for a figure it does not contain."""
+    left = list(checked)
+    out = []
+    for lot in lots:
+        same = next((c for c in left if _lot_key(c) == _lot_key(lot)), None)
+        if same is not None:
+            left.remove(same)
+        out.append(same or lot)
+    return tuple(out)
+
+
+def _lot_key(lot: Any) -> tuple[str, str, float, float]:
+    return lot.kind, lot.name, round(lot.rent_monthly, 2), round(lot.charges_monthly, 2)
+
+
+def cashflow_block(title: str, subtitle: str, terms: dict[str, Any],
+                   entries: list[dict[str, Any]],
+                   texts: Optional[Texts] = None) -> tuple[dict[str, Any], list[str]]:
+    """The card, and the summary of each property for the model. An entry is a
+    property as the card keeps it: `label`, `listing_id`, `rent_note`, the
+    model's `inputs` and, when the person changed them, their `edited` figures.
+    `texts`: the model's lots are verified against their ad (`calculate`)."""
+    from ..tools import cashflow
+    items = [_rental(e, n, terms, texts) for n, e in enumerate(entries, 1)]
+    summaries = [i.pop("summary") for i in items]
     # What every property shares is said once, under the card; the rest per property.
     common = _shared(items, "assumptions")
     warnings = _shared(items, "warnings")
-    answer = {"shown": title, "biens": [
-        {"bien": i["label"], "resume": i.pop("summary"), "rendements": i["yields"],
-         "alertes": i["warnings"]} for i in items],
-        "hypotheses": common, "alertes": warnings, "consigne": (
-            "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le texte, "
-            "ton avis, le bien à retenir et les chiffres réels à obtenir.")}
-    block = {"type": "cashflow", "title": title,
-             "subtitle": str(args.get("subtitle") or "")[:120],
-             "regime": cashflow.REGIMES[items[0]["tax_regime"]],
-             "items": items, "assumptions": common, "warnings": warnings}
-    return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
+    chosen = {i["tax_regime"] for i in items}
+    regime = (cashflow.REGIMES[items[0]["tax_regime"]] if len(chosen) == 1
+              else "régime fiscal propre à chaque bien")
+    block = {"type": "cashflow", "title": title, "subtitle": subtitle, "regime": regime,
+             "terms": terms, "items": items, "assumptions": common, "warnings": warnings}
+    return block, summaries
+
+
+def edit_cashflow(block: dict[str, Any], item: int,
+                  figures: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """The card with property `item` computed from the person's `figures`, or
+    from the model's again when `figures` is None. Raises LookupError (no such
+    property), NotEditable, ValueError (a figure refused)."""
+    items = block.get("items") if block.get("type") == "cashflow" else None
+    if not isinstance(items, list) or not 0 <= item < len(items):
+        raise LookupError("bien introuvable sur cette carte")
+    if not all(isinstance(i, dict) and isinstance(i.get("inputs"), dict) for i in items):
+        raise NotEditable("carte calculée avant que ses chiffres soient gardés : "
+                          "demandez-la de nouveau à l'assistant")
+    entries = [{k: i.get(k) for k in ("label", "listing_id", "rent_note", "inputs", "edited")}
+               for i in items]
+    entries[item]["edited"] = figures
+    terms = block.get("terms")
+    found, _ = cashflow_block(str(block.get("title") or ""), str(block.get("subtitle") or ""),
+                              terms if isinstance(terms, dict) else {}, entries)
+    return found
 
 
 def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
@@ -423,43 +607,24 @@ def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
     return common
 
 
-class _Refused(ValueError):
-    """Lots the ad does not back: said as they are, not as « chiffres invalides »."""
-
-
-def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
-            texts: Texts = _cached_texts) -> dict[str, Any]:
-    from ..listing_facts import verify_lots
+def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
+            texts: Optional[Texts] = None) -> dict[str, Any]:
     from ..tools import cashflow
-    price, rent = _number(r.get("price")), _number(r.get("rent_monthly"))
-    lots = r.get("lots")
-    if price is None or (rent is None) == (lots is None):
-        raise ValueError(f"bien {n} : price, et rent_monthly ou lots (l'un des deux) sont "
-                         "obligatoires")
-    given: dict[str, Any] = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
-    loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
-    kind = r.get("property_type") if r.get("property_type") in PROPERTY_TYPES else None
-    listing_id = str(r["listing_id"]) if r.get("listing_id") else None
-    if rent is not None:
-        home = cashflow.Rental(price, rent, **given, property_type=kind)
-    else:
-        try:
-            parsed = cashflow.lots_from(lots)
-        except ValueError as e:
-            raise ValueError(f"bien {n}, {e}") from None
-        why = verify_lots(parsed, listing_id, texts)
-        if why:
-            raise _Refused(f"bien {n}, {why}")
-        home = cashflow.Rental.from_lots(price, parsed, **given, property_type=kind)
-    out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
-                                   loan["monthly_payment"],
-                                   works_financed=r.get("works_financed") is not False,
-                                   property_tax_estimate=_property_tax(r, home))
+    theirs = {**terms, **entry["inputs"]}
+    out = calculate(theirs, n, listing_id=entry["listing_id"], texts=texts)
+    mine = entry.get("edited")
+    changes: list[str] = []  # equivalent mutant: None is as empty as [] where it is read
+    if mine:
+        checked = tuple(cashflow.Lot(**lot) for lot in out.get("lots", []))
+        own = calculate(mine, n, checked=checked)
+        changes = _changes(mine, own, theirs, out)
+        # Figures typed back to what the model's were: the model's card again.
+        if changes:
+            out = own
     return {
-        "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
-        "listing_id": listing_id,
+        "label": entry["label"], "listing_id": entry["listing_id"],
         **({"lots": out["lots"]} if "lots" in out else {}),
-        "price": round(price), "rent_note": str(r.get("rent_note") or "").strip()[:80],
+        "price": round(out["figures"]["price"]), "rent_note": entry["rent_note"],
         "monthly": out["monthly"],
         "annual": {k: out["annual"][k] for k in
                    ("cashflow_before_tax", "cashflow_after_tax", "income_tax")},
@@ -470,6 +635,8 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
         "property_tax_estimate": out.get("property_tax_estimate"),
+        "inputs": entry["inputs"], "figures": out["figures"],
+        **({"edited": mine, "changes": changes} if changes else {}),
     }
 
 
@@ -559,6 +726,85 @@ def _property_tax(r: dict[str, Any], home: Any) -> Optional[dict[str, Any]]:
     return property_tax.for_cashflow(insee.strip(), _number(r.get("surface")), home.units)
 
 
+def _changes(mine: dict[str, Any], mine_out: dict[str, Any], theirs: dict[str, Any],
+             theirs_out: dict[str, Any]) -> list[str]:
+    """What the person changed from the model's figures, in words: « loyer
+    650 €/mois (au lieu de 700 €/mois) ». A figure left to its default on both
+    sides is no change, even when the default moved with another figure."""
+    mine_used, theirs_used = mine_out["figures"], theirs_out["figures"]
+    lines = []
+    for name, (label, _) in FIGURES.items():
+        if name == "lots":
+            now, was = _lots_text(mine_used["lots"]), _lots_text(theirs_used["lots"])
+            if now != was:
+                lines.append(f"{label} {now or 'aucun'} (au lieu de {was or 'aucun'})")
+            continue
+        given, before = mine.get(name), theirs.get(name)
+        if given is None and before is None:
+            continue
+        if given is None:
+            now = mine_used.get(name)
+            # Taken from the person's lots (said on their line), or the same.
+            if name in _FROM_LOTS and "lots" in mine or _same(now, before):
+                continue
+            lines.append(f"sans {label} (au lieu de {_figure(name, before)})" if now is None
+                         else f"{label} {_origin(name, mine, mine_out)}, {_figure(name, now)} "
+                              f"(au lieu de {_figure(name, before)})")
+            continue
+        was = theirs_used.get(name) if before is None else before
+        if _same(given, was):
+            continue
+        origin = "" if before is not None else f" {_origin(name, theirs, theirs_out)}"
+        lines.append(f"{label} {_figure(name, given)}"
+                     + (f" (au lieu de {_figure(name, was)}{origin})" if was is not None else ""))
+    return lines
+
+
+def _origin(name: str, figures: dict[str, Any], out: dict[str, Any]) -> str:
+    """Where a figure not given came from: the commune's taxe foncière, the
+    lots, or the calculator's default."""
+    if name == "property_tax_annual" and out.get("property_tax_estimate"):
+        return "estimée"
+    return "des lots" if name in _FROM_LOTS and "lots" in figures else "par défaut"
+
+
+def _lots_text(lots: Optional[list[dict[str, Any]]]) -> str:
+    """« T2 300 €/mois, T3 410 €/mois + 30 €/mois de charges »."""
+    return ", ".join(f"{lot['label']} {_figure('rent_monthly', lot['rent_monthly'])}"
+                     + (f" + {_figure('rent_monthly', lot['charges_monthly'])} de charges"
+                        if lot["charges_monthly"] else "")
+                     for lot in lots or [])
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) \
+            and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(a - b) < 0.005
+    return bool(a == b)
+
+
+def _figure(name: str, v: Any) -> str:
+    """A figure as the recap writes it: « 1 200 € », « 3,5 % », « oui »."""
+    from ..tools import cashflow
+    if name == "tax_regime":
+        return cashflow.REGIMES.get(str(v), str(v))
+    if name == "property_type":
+        return KINDS.get(str(v), str(v))
+    if isinstance(v, bool):
+        return "oui" if v else "non"
+    if isinstance(v, str):
+        return v
+    text = cashflow._eur(v).removesuffix(" €") if "€" in FIGURES[name][1] else cashflow._num(v)
+    return FIGURES[name][1].format(text)
+
+
+def readable(message: str) -> str:
+    """A refusal of the calculator, with the figures' names in French."""
+    for name, (label, _) in FIGURES.items():
+        message = re.sub(rf"\b{name}\b", label, message)
+    return message
+
+
 def handle(name: str, args: dict[str, Any], exists: Exists,
            history: History = _price_history,
            texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
@@ -629,7 +875,7 @@ def _cashflow_line(i: dict[str, Any]) -> str:
             f"crédit {m.get('loan_payment')} €) ; rendement brut {y.get('gross_pct')} %, "
             f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %"
             f"{_works_line(i.get('works'))}{_regimes_line(i.get('regimes'))}"
-            f"{_lots_line(i.get('lots'))}")
+            f"{_lots_line(i.get('lots'))}" + _edited_line(i))
 
 
 def _works_line(works: Any) -> str:
@@ -646,6 +892,16 @@ def _lots_line(lots: Any) -> str:
     shown = [f"{lot.get('label')} {lot.get('rent_monthly')} € ({lot.get('source')})"
              for lot in lots or [] if isinstance(lot, dict)]
     return f" ; loyers par lot : {', '.join(shown)}" if shown else ""
+
+
+def _edited_line(i: dict[str, Any]) -> str:
+    """The figures the person set on the card (`edit_cashflow`): the line above
+    is computed from them, and they are theirs, not the model's."""
+    changes = [str(c) for c in i.get("changes") or []]
+    if not changes:
+        return ""
+    return ("\n    modifié par l'utilisateur sur la carte (ses chiffres font foi, ceux ci-dessus "
+            "en sont recalculés) : " + " ; ".join(changes))
 
 
 def _regimes_line(regimes: Any) -> str:

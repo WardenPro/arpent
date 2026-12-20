@@ -930,3 +930,21 @@ async def test_the_listing_facts_tool(monkeypatch):
     assert await server.listing_facts("m1") == found
     assert (await server.listing_facts("zz")) == {
         "error": "annonce inconnue : zz — reprends un id de search_cache"}
+
+
+def test_the_figures_the_sums_ran_on_are_given_back():
+    """What the card's « Modifier » form starts from: each figure, given or default."""
+    given = run(co_ownership_annual=300.4, insurance_annual=149.6, management_pct=7,
+                maintenance_pct=2, vacancy_months=0.5, unpaid_pct=1, property_tax_annual=700.4)
+    assert given["figures"] == {
+        "vacancy_months": 0.5, "unpaid_pct": 1, "maintenance_pct": 2, "management_pct": 7,
+        "insurance_annual": 150, "co_ownership_annual": 300, "property_tax_annual": 700,
+        "down_payment": None, "tax_bracket_pct": 11}  # a payment given: no apport
+    defaults = rental_cashflow(Rental(100_000, 600), Tax(), borrowing.LoanTerms(), 10_000.4)
+    assert defaults["figures"] == {
+        "vacancy_months": DEFAULTS["vacancy_months"], "unpaid_pct": DEFAULTS["unpaid_pct"],
+        "maintenance_pct": DEFAULTS["maintenance_pct"],
+        "management_pct": DEFAULTS["management_pct"],
+        "insurance_annual": DEFAULTS["insurance_annual"],
+        "co_ownership_annual": DEFAULTS["co_ownership_annual"], "property_tax_annual": 600,
+        "down_payment": 10_000, "tax_bracket_pct": DEFAULTS["tax_bracket_pct"]}

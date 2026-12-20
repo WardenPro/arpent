@@ -1041,6 +1041,60 @@ class ChatMessageOut(BaseModel):
     created_at: int
 
 
+class CashflowLot(BaseModel):
+    """One lot of a property let piece by piece, as the person gives it. No
+    source: a lot the same as one of the card keeps that one's (read in the
+    ad, with its quote, or estimated); any other is the person's own."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    kind: Literal["logement", "garage", "local", "autre"]
+    label: Optional[str] = Field(None, max_length=60)
+    rent_monthly: float = Field(description="Loyer hors charges du lot")
+    charges_monthly: Optional[float] = Field(None, description="Charges récupérables en plus")
+
+
+class CashflowFigures(BaseModel):
+    """One property's figures for the cash-flow, as `present_cashflow` takes
+    them: a figure left out gets the calculator's stated default. The ranges
+    are checked by the calculator itself (`tools.cashflow`), whose refusal is
+    the 400's `detail`."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    price: float = Field(description="Prix d'achat, en euros")
+    rent_monthly: Optional[float] = Field(
+        None, description="Loyer mensuel, hors charges sauf `rent_charges_monthly` ; "
+        "obligatoire sans `lots`, refusé avec")
+    rent_charges_monthly: Optional[float] = Field(
+        None, description="Charges récupérables comprises dans `rent_monthly`, retirées")
+    lots: Optional[list[CashflowLot]] = Field(
+        None, min_length=1, max_length=30, description="Au lieu de `rent_monthly` : un loyer par lot")
+    units: Optional[int] = Field(None, description="Logements d'un immeuble vendu entier")
+    property_type: Optional[Literal["apartment", "house", "building"]] = None
+    surface: Optional[float] = Field(None, description="m² habitables, de tous les logements")
+    insee: Optional[str] = Field(
+        None, pattern="^[0-9][0-9AB][0-9]{3}$",
+        description="Commune : taxe foncière estimée si `property_tax_annual` manque")
+    works_cost: Optional[float] = Field(None, description="Travaux à l'achat")
+    works_financed: Optional[bool] = Field(None, description="Travaux dans le prêt (défaut)")
+    property_tax_annual: Optional[float] = None
+    co_ownership_annual: Optional[float] = None
+    insurance_annual: Optional[float] = None
+    maintenance_pct: Optional[float] = None
+    management_pct: Optional[float] = None
+    vacancy_months: Optional[float] = None
+    unpaid_pct: Optional[float] = None
+    furniture_cost: Optional[float] = None
+    down_payment: Optional[float] = None
+    monthly_payment: Optional[float] = Field(None, description="Mensualité connue du crédit")
+    tax_regime: Optional[Literal["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]] = None
+    tax_bracket_pct: Optional[int] = None
+    years: Optional[int] = None
+    rate_pct: Optional[float] = None
+    new_build: Optional[bool] = None
+
+
 class PendingOut(BaseModel):
     """The answer being written while nobody watches the stream."""
 
