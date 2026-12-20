@@ -331,11 +331,12 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 yield ev
         except ProviderError as e:
             _trace(turn, "provider_error", call=n + 1, error=str(e))
-            if turn.check:
-                # A person reads it: the failure is written in the stored answer
-                # (not streamed: the error event shows it live). The error event
-                # alone was lost when the page read the conversation back,
-                # leaving « je calcule… » and no word of why.
+            if turn.check and (said or n):
+                # A person reads it: once work was done, the failure is written in
+                # the stored answer (not streamed: the error event shows it live).
+                # The error event alone was lost when the page read the
+                # conversation back, leaving « je calcule… » and no word of why.
+                # A first call that fails keeps the question alone, to send again.
                 note = MODEL_FAILED.format(error=str(e)[:200])
                 history.append(Message("assistant", f"{said}\n\n{note}" if said else note))
             elif said:  # a whole reply, already shown: kept as it was

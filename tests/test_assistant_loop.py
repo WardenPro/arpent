@@ -542,8 +542,12 @@ async def test_a_model_failure_is_written_in_the_stored_answer():
     assert history[-1].content == ANNOUNCE + "\n\n" + loop.MODEL_FAILED.format(error="503")
     assert history[-2].role == "user"
     # A long error is cut in the note.
-    _, history, _ = await check_play([{"error": "x" * 500}], [])
+    _, history, _ = await check_play([{"text": "Je calcule.", "tool_calls": [
+        {"name": "nothing_here", "arguments": {}}]}, {"error": "x" * 500}], [])
     assert history[-1].content == loop.MODEL_FAILED.format(error="x" * 200)
+    # A first call that fails keeps the question alone, to send again.
+    events, history, _ = await check_play([{"error": "503"}], [])
+    assert history[-1].role == "user" and events[-1].type == "error"
 
 
 class Blank(FakeProvider):

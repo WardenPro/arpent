@@ -139,14 +139,14 @@ def compact(msgs: list[Message]) -> tuple[list[Message], Shelf]:
     kept: list[tuple[str, str, str]] = []
     out: list[Message] = []
     for i, m in enumerate(msgs):
-        if i < last_user and m.role == "tool" and m.tool_call_id:
-            name = names.get(m.tool_call_id, "outil")
+        call_id = m.tool_call_id
+        if i < last_user and m.role == "tool" and call_id:
+            name = names.get(call_id, "outil")
             if len(m.content) > STUB_OVER:
-                shelf[m.tool_call_id] = (name, m.content)
-                m = Message("tool", stub(m.tool_call_id, name, m.content),
-                            tool_call_id=m.tool_call_id)
+                shelf[call_id] = (name, m.content)
+                m = Message("tool", stub(call_id, name, m.content), tool_call_id=call_id)
             else:
-                kept.append((m.tool_call_id, name, m.content))
+                kept.append((call_id, name, m.content))
         out.append(m)
     return out, Shelf(shelf, tuple(kept))
 
