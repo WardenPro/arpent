@@ -14,7 +14,8 @@
 # commit this workflow pushes: after the push, it starts ci.yml on the branch
 # itself (a workflow_dispatch is the one event GITHUB_TOKEN may trigger). The
 # checks of that run land on the new head of the branch, hence on its pull
-# request; only `mutation-diff`, which needs a pull request, is not in it.
+# request; only `mutation-diff` and `mutation-diff-front`, which need a pull
+# request, are not in it.
 name: Visual snapshots
 
 on:

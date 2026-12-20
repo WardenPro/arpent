@@ -2,18 +2,24 @@
 should mutate for them, and which survivors are on those lines."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
+import os
+import signal
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterable
+import threading
+import time
+from collections.abc import Iterable, Iterator
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from click.exceptions import Abort
 
 # Named after its path, the way mutmut names it, so that the script's own
 # mutation run can tell which tests cover which of its functions.
@@ -304,9 +310,10 @@ def _mutant(status: str, *lines: int) -> Any:  # a Mutant
 
 
 def test_only_survivors_on_changed_lines_are_kept():
-    kept = [_mutant("survived", 4), _mutant("no tests", 7, 8), _mutant("not checked", 9)]
+    kept = [_mutant("survived", 4), _mutant("no tests", 7, 8)]
+    # A mutant left unrun is counted apart: the command stopped, or mutmut failed.
     dropped = [_mutant("survived", 5), _mutant("killed", 4), _mutant("timeout", 4),
-               _mutant("caught by type check", 4), _mutant("no tests", 1, 2)]
+               _mutant("caught by type check", 4), _mutant("no tests", 1, 2), _mutant("not checked", 9)]
     assert mutate_diff.failing_on_changed(dropped + kept, {3, 4, 8, 9}) == kept
 
 
@@ -373,6 +380,25 @@ def test_the_summary_lists_both_the_failing_and_the_excused():
     assert text.startswith(f"{HEAD}, **1 survivant** (")
     assert "\n2 mutants équivalents, justifiés dans le code :\n" in text
     assert text.index("mutmut_3") < text.index("mutmut_7")
+
+
+STOPPED = (f"### Mutation du diff (Python)\n\nBase `{SHA[:12]}` : **arrêté à la limite de 38.5 min**, "
+           "9 mutants testés sur les 12 des lignes modifiées ; les 3 autres ne l'ont pas été, "
+           "et le job échoue pour eux. Parmi les mutants testés")
+
+
+def test_the_summary_of_a_stopped_run_says_how_many_were_not_tested():
+    assert mutate_diff.summary([], total=12, base=SHA, untested=3, limit=38.5) == f"{STOPPED}, aucun ne survit.\n"
+
+
+def test_the_summary_of_a_stopped_run_lists_the_survivors_so_far():
+    survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "d")
+    text = mutate_diff.summary([survivor], total=12, base=SHA, excused=[EXCUSED], untested=3, limit=38.5)
+    assert text.startswith(f"{STOPPED}, **1 survivant** (")
+    assert "\n`arpent.x.x_f__mutmut_3` (survived)\n" in text
+    assert "\n1 mutant équivalent, justifié dans le code :\n" in text
+    excused_only = mutate_diff.summary([], total=12, base=SHA, excused=[EXCUSED], untested=3, limit=38.5)
+    assert excused_only.startswith(f"{STOPPED}, aucun survivant non justifié.\n")
 
 
 COMMENTED = """def f(rows):
@@ -501,6 +527,7 @@ def test_mutants_are_read_from_mutmuts_files(tmp_path, monkeypatch):
             "arpent.m.x_f__mutmut_2": 0,       # survived, with its span
             "arpent.m.x_g__mutmut_1": 0,       # not selected
             "arpent.m.x_f__mutmut_3": 5,       # no tests, no span: the function's
+            "arpent.m.x_f__mutmut_4": None,    # not run: counted, not shown
         },
         "source_span_by_key": {"arpent.m.x_f__mutmut_2": [5, 15, 5, 16]},
     })
@@ -510,11 +537,12 @@ def test_mutants_are_read_from_mutmuts_files(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(mutate_diff, "_show", shows.__getitem__)
 
-    selected = {f"arpent.m.x_f__mutmut_{n}": F for n in (1, 2, 3)}
+    selected = {f"arpent.m.x_f__mutmut_{n}": F for n in (1, 2, 3, 4)}
     assert mutate_diff.load_mutants("arpent/m.py", selected) == [
         Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset()),
         Mutant("arpent.m.x_f__mutmut_2", "survived", frozenset({5}), shows["arpent.m.x_f__mutmut_2"]),
         Mutant("arpent.m.x_f__mutmut_3", "no tests", frozenset({6}), shows["arpent.m.x_f__mutmut_3"]),
+        Mutant("arpent.m.x_f__mutmut_4", "not checked", frozenset()),
     ]
 
 
@@ -589,7 +617,7 @@ class _Cli:
 
 @pytest.mark.parametrize(("outcome", "code"), [
     (None, 0), (3, 3), (SystemExit(None), 0), (SystemExit(0), 0), (SystemExit(4), 4),
-    (SystemExit("a message"), 1), (AssertionError("nothing matches"), 1)])
+    (SystemExit("a message"), 1), (AssertionError("nothing matches"), 1), (Abort(), 1)])
 def test_mutmut_runs_in_this_process_and_gives_its_exit_code(monkeypatch, capsys, outcome, code):
     cli = _Cli(outcome)
     monkeypatch.setitem(sys.modules, "mutmut.__main__", SimpleNamespace(cli=cli))
@@ -598,6 +626,8 @@ def test_mutmut_runs_in_this_process_and_gives_its_exit_code(monkeypatch, capsys
     assert cli.calls == [(["run", "arpent.m.x_f__mutmut_*"], {"prog_name": "mutmut", "standalone_mode": False})]
     if isinstance(outcome, AssertionError):
         assert capsys.readouterr().err == "mutmut: nothing matches\n"
+    if isinstance(outcome, Abort):  # Ctrl-C, or the time limit, outside the mutants' loop
+        assert capsys.readouterr().err == "mutmut: interrupted\n"
 
 
 def test_show_captures_what_mutmut_prints(monkeypatch):
@@ -611,6 +641,98 @@ def test_show_captures_what_mutmut_prints(monkeypatch):
     monkeypatch.setattr(mutate_diff, "mutmut", mutmut)
     assert mutate_diff._show("arpent.m.x_f__mutmut_1") == "# arpent.m.x_f__mutmut_1: survived\n--- arpent/m.py"
     assert calls == [("show", "arpent.m.x_f__mutmut_1")]
+
+
+@pytest.fixture
+def no_time_limit_left() -> Iterator[None]:
+    """Each test leaves the signal's handler and the threads as it found them:
+    under mutmut, this file runs inside the time limit of the run itself."""
+    handler, threads = signal.getsignal(mutate_diff.TIME_LIMIT_SIGNAL), set(threading.enumerate())
+    yield
+    assert signal.getsignal(mutate_diff.TIME_LIMIT_SIGNAL) is handler
+    assert set(threading.enumerate()) <= threads
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_the_time_limit_interrupts_as_ctrl_c_would():
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.05) as stopped:
+        assert stopped == []
+        time.sleep(5)
+    assert stopped == [True]
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_without_a_time_limit_nothing_is_interrupted():
+    with mutate_diff.time_limit(None) as stopped:
+        time.sleep(0.05)
+    assert stopped == []
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_a_time_limit_left_early_stops_nothing():
+    with mutate_diff.time_limit(0.2) as stopped:
+        pass
+    time.sleep(0.4)
+    assert stopped == []
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_the_signal_before_the_deadline_is_not_the_limits():
+    with mutate_diff.time_limit(30) as stopped:
+        os.kill(os.getpid(), mutate_diff.TIME_LIMIT_SIGNAL)
+        time.sleep(0.05)
+    assert stopped == []
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_a_time_limit_inside_another_does_not_lose_the_outer_one():
+    # mutmut runs the suite in its own process: this file's tests run inside
+    # the limit of the run that mutates the package.
+    with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.1) as outer:
+        with mutate_diff.time_limit(30) as inner:
+            time.sleep(0.3)           # the outer limit goes off here, to the inner handler
+        time.sleep(5)                 # and is sent again once that one is gone
+    assert (outer, inner) == ([True], [])
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_an_interruption_swallowed_is_raised_again(monkeypatch):
+    monkeypatch.setattr(mutate_diff, "TIME_LIMIT_RESEND", 0.1)
+    with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.05) as stopped:
+        with contextlib.suppress(KeyboardInterrupt):   # a test that expects one, say
+            time.sleep(5)
+        time.sleep(5)
+    assert stopped == [True]
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_the_time_limit_lets_a_running_save_finish(monkeypatch):
+    from mutmut.mutation.data import SourceFileMutationData
+
+    saved = []
+
+    def slow_save(self: object) -> None:
+        time.sleep(0.3)               # the alarm goes off meanwhile, and waits
+        saved.append(self)
+
+    monkeypatch.setattr(SourceFileMutationData, "save", slow_save)
+    data = object.__new__(SourceFileMutationData)
+    # mutmut has other threads, and the kernel may hand them the signal.
+    other = threading.Event()
+    thread = threading.Thread(target=other.wait)
+    thread.start()
+    try:
+        with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.05) as stopped:
+            data.save()
+            time.sleep(5)             # not reached: the alarm goes off as save returns
+    finally:
+        other.set()
+        thread.join()
+    assert saved == [data]
+    assert stopped == [True]
+    assert SourceFileMutationData.save is slow_save
 
 
 def test_the_run_settings_lie_over_the_nightly_ones(monkeypatch):
@@ -813,6 +935,7 @@ def test_the_command_has_nothing_to_test_without_mutants_on_the_changed_lines(co
     (1, [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]),    # mutmut failed midway
     (0, []),                                                            # a mutant left out
     (0, [Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset())]),    # another numbering
+    (0, [Mutant("arpent.m.x_f__mutmut_1", "not checked", frozenset())]),  # left unrun
 ])
 def test_the_command_reports_a_mutmut_failure(command, code, mutants):
     command.code, command.mutants = code, mutants
@@ -820,6 +943,52 @@ def test_the_command_reports_a_mutmut_failure(command, code, mutants):
     assert mutate_diff.main(["--base", "abc123"]) == 2
     assert command.summary.read_text(encoding="utf-8") == (
         f"{TITLE}mutmut a échoué (code {code}) : voir le journal du job.\n")
+
+
+def _stopping(command: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, fired: bool = True) -> None:
+    """time_limit, recording its seconds, says it went off (or not)."""
+    command.seconds = []
+
+    @contextlib.contextmanager
+    def time_limit(seconds: float | None) -> Iterator[list[bool]]:
+        command.seconds.append(seconds)
+        yield [True] if fired else []
+
+    monkeypatch.setattr(mutate_diff, "time_limit", time_limit)
+
+
+def test_the_command_stopped_at_its_time_limit_reports_what_it_tested(command, monkeypatch, capsys):
+    _stopping(command, monkeypatch)
+    command.code = 1                                   # mutmut interrupted
+    survivor = Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({2}), "diff one")
+    command.mutants = [survivor, Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset()),
+                       Mutant("arpent.m.x_f__mutmut_3", "not checked", frozenset())]
+    f = Function("x_f", 1, 2, mutable=True)
+    command.selected = {"arpent/m.py": {f"arpent.m.x_f__mutmut_{n}": f for n in (1, 2, 3, 4)}}
+
+    assert mutate_diff.main(["--base", "abc123", "--time-limit", "0.5"]) == 1
+
+    [seconds] = command.seconds
+    assert 25 < seconds <= 30                          # from the command's start
+    assert "Stopped at the time limit (0.5 min): 2 of 4 mutants not tested\n" in capsys.readouterr().out
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([survivor], total=4, base="abc123", untested=2, limit=0.5) + "\n")
+
+
+def test_the_command_stopped_with_every_mutant_tested_reports_as_usual(command, monkeypatch):
+    _stopping(command, monkeypatch)
+    command.code = 1
+    command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]
+    assert mutate_diff.main(["--base", "abc123", "--time-limit", "40"]) == 0
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([], total=1, base="abc123") + "\n")
+
+
+def test_the_command_has_no_time_limit_by_default(command, monkeypatch):
+    _stopping(command, monkeypatch, fired=False)
+    command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.seconds == [None]
 
 
 def test_the_command_reports_a_git_failure(command, monkeypatch, capsys):
@@ -846,6 +1015,8 @@ def test_the_command_explains_itself(capsys):
     assert "] Mutation testing of the lines a branch changed (mutmut 3, Linux only). options:" in usage
     assert "--base BASE commit to diff against (default: merge base with origin/main)" in usage
     assert "--max-children MAX_CHILDREN mutmut workers (default: 2 per CPU)" in usage
+    assert ("--time-limit MIN stop mutmut this many minutes after the start and report what it tested "
+            "(default: no limit)") in usage
 
 
 def test_the_command_wants_a_number_of_workers(capsys):
