@@ -89,9 +89,14 @@ class Rental:
     units: Optional[float] = None  # a count of dwellings; JSON may send 3.0
 
     @property
+    def dwellings(self) -> int:
+        """How many dwellings are sold together: one when not said."""
+        return int(self.units or 1)
+
+    @property
     def building(self) -> bool:
         """Several dwellings sold together: an immeuble de rapport, not a flat."""
-        return (self.units or 1) > 1
+        return self.dwellings > 1
 
     @property
     def rent_hc(self) -> float:
@@ -167,11 +172,10 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     management = _pick(home.management_pct, "management_pct", used)
     insurance = _pick(home.insurance_annual, "insurance_annual", used)
     if home.building:
-        units = int(home.units or 1)
         if home.maintenance_pct is None:
             maintenance = DEFAULTS["building_maintenance_pct"]
         if home.insurance_annual is None:
-            insurance = DEFAULTS["building_insurance_per_unit"] * units
+            insurance = DEFAULTS["building_insurance_per_unit"] * home.dwellings
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
@@ -316,7 +320,7 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
                      f"{_eur(home.rent_charges_monthly)} de charges récupérables retirées : "
                      f"{_eur(home.rent_hc)} hors charges retenus.")
     if home.building and "co_ownership_annual" in used:
-        co_ownership = (f"Immeuble entier de {int(home.units or 1)} logements : pas de copropriété, "
+        co_ownership = (f"Immeuble entier de {home.dwellings} logements : pas de copropriété, "
                         "le gros entretien des parties communes (toiture, façade, réseaux) "
                         "est compté dans l'entretien.")
     else:
