@@ -147,9 +147,20 @@ export interface CashflowItem {
   yields: { gross_pct: number; net_pct: number; net_after_tax_pct: number }
   /** The four tax regimes on the same figures; absent from cards stored before. */
   regimes?: CashflowRegime[]
+  /** Works at purchase, when there are some. */
+  works?: CashflowWorks
   /** What only this property assumed; the shared lines are the block's. */
   assumptions: string[]
   warnings: string[]
+}
+
+/** Works paid at purchase (renovation, DPE): by the loan or the down payment,
+ * and what the chosen regime does with them the first year. */
+export interface CashflowWorks {
+  cost: number
+  financed: boolean
+  /** deducted (location nue au réel), depreciated (LMNP réel), none (micro). */
+  tax: 'deducted' | 'depreciated' | 'none'
 }
 
 /** One tax regime of a property, side by side with the others (euros a month). */

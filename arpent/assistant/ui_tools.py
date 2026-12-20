@@ -95,7 +95,8 @@ _AMOUNT = {"type": "number", "minimum": 0}
 RENTAL_FIELDS = ("monthly_payment", "down_payment", "co_ownership_annual",
                  "property_tax_annual", "insurance_annual", "management_pct",
                  "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost",
-                 "rent_charges_monthly", "units")
+                 "rent_charges_monthly", "units", "works_cost")
+PROPERTY_TYPES = ["apartment", "house", "building"]
 
 PRESENT_CASHFLOW = ToolSpec(
     "present_cashflow",
@@ -105,7 +106,9 @@ PRESENT_CASHFLOW = ToolSpec(
     "hors charges, et ceux que la personne a donnés), jamais un chiffre inventé. "
     "Un loyer charges comprises, ou qui additionne des loyers HC et CC : le total en "
     "rent_monthly et les charges qu'il contient en rent_charges_monthly. Plusieurs "
-    "logements vendus ensemble (immeuble) : leur nombre en units. "
+    "logements vendus ensemble (immeuble) : leur nombre en units. Une maison : "
+    "property_type house. Des travaux à l'achat (annoncés, ou un DPE F ou G à rénover) : "
+    "works_cost, et works_financed false s'ils sont payés comptant. "
     "Un seul appel par réponse, avec tous les biens calculés.",
     {
         "type": "object",
@@ -129,6 +132,13 @@ PRESENT_CASHFLOW = ToolSpec(
                         "rent_monthly (loyer CC, ou somme de loyers HC et CC)"},
                     "units": {"type": "integer", "minimum": 1, "maximum": 50,
                               "description": "nombre de logements d'un immeuble vendu entier"},
+                    "property_type": {"type": "string", "enum": PROPERTY_TYPES,
+                                      "description": "maison : pas de copropriété, assurance "
+                                      "et entretien plus élevés ; building avec units"},
+                    "works_cost": {**_AMOUNT, "description": "travaux à l'achat (rénovation, DPE)"},
+                    "works_financed": {"type": "boolean",
+                                       "description": "travaux dans le prêt (défaut) ou "
+                                       "payés comptant"},
                 }, "required": ["label", "price", "rent_monthly"]},
             },
             "tax_regime": {"type": "string",
@@ -307,8 +317,10 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
         raise ValueError(f"bien {n} : price et rent_monthly sont obligatoires")
     given = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
     loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
-    out = cashflow.rental_cashflow(cashflow.Rental(price, rent, **given), tax, terms,
-                                   loan["down_payment"], loan["monthly_payment"])
+    kind = r.get("property_type") if r.get("property_type") in PROPERTY_TYPES else None
+    out = cashflow.rental_cashflow(cashflow.Rental(price, rent, **given, property_type=kind),
+                                   tax, terms, loan["down_payment"], loan["monthly_payment"],
+                                   works_financed=r.get("works_financed") is not False)
     return {
         "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
         "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,
@@ -319,6 +331,7 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
         "owner_costs_detail": out["annual"]["owner_costs_detail"],
         "loan": out["loan"], "yields": out["yields"], "tax_regime": out["tax_regime"],
         "regimes": out["regimes"],
+        **({"works": out["works"]} if "works" in out else {}),
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
     }
@@ -386,7 +399,15 @@ def _cashflow_line(i: dict[str, Any]) -> str:
             f"({m.get('cashflow_before_tax')} € avant impôt, impôt {m.get('income_tax')} €, "
             f"crédit {m.get('loan_payment')} €) ; rendement brut {y.get('gross_pct')} %, "
             f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %"
-            f"{_regimes_line(i.get('regimes'))}")
+            f"{_works_line(i.get('works'))}{_regimes_line(i.get('regimes'))}")
+
+
+def _works_line(works: Any) -> str:
+    """« ; travaux 20000 € financés par le prêt » — none on a card without works."""
+    if not isinstance(works, dict):
+        return ""
+    paid = "financés par le prêt" if works.get("financed", True) else "payés comptant"
+    return f" ; travaux {works.get('cost')} € {paid}"
 
 
 def _regimes_line(regimes: Any) -> str:

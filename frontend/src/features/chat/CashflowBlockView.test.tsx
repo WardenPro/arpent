@@ -271,4 +271,49 @@ describe('CashflowBlockView', () => {
       `${eur(44500)} · loyer ${eur(460)}/mois`.replace(/\s/g, ' '),
     )
   })
+
+  it.each([
+    [
+      { cost: 20000, financed: true, tax: 'deducted' as const },
+      'Travaux à l’achat 20 000 €, financés par le prêt, déduits des loyers la première année',
+    ],
+    [
+      { cost: 15000, financed: false, tax: 'depreciated' as const },
+      'Travaux à l’achat 15 000 €, payés comptant, amortis en LMNP au réel',
+    ],
+    [
+      { cost: 900, financed: true, tax: 'none' as const },
+      'Travaux à l’achat 900 €, financés par le prêt, sans effet sur l’impôt en micro',
+    ],
+  ])('says the works under the month: %o', (works, text) => {
+    draw({ ...BLOCK, items: [item('Maison', 4, { works }), item('F2', 3)] })
+    const line = within(article('Maison')).getByText(/^Travaux à l’achat/)
+    expect(line.tagName).toBe('P')
+    expect(line.closest('details')).not.toBeNull()
+    expect(flat(line)).toBe(text)
+    expect(within(article('F2')).queryByText(/Travaux/)).toBeNull()
+  })
+
+  it('calls a negative tax a saving on the other income', () => {
+    const saving = item('Maison', 4)
+    saving.monthly = { ...saving.monthly, income_tax: -268 }
+    draw({ ...BLOCK, items: [saving, item('F2', 3)] })
+    const table = within(article('Maison')).getByRole('table')
+    expect(
+      row(table, /^Économie d’impôt \(déficit imputé sur le revenu global\)$/),
+    ).toHaveTextContent('+268 €')
+    expect(within(table).queryByText(/prélèvements sociaux/)).toBeNull()
+    const other = within(article('F2')).getByRole('table')
+    expect(row(other, /^Impôt et prélèvements sociaux$/)).toHaveTextContent('−135 €')
+    expect(within(other).queryByText(/Économie/)).toBeNull()
+  })
+
+  it('calls no tax at all a tax, not a saving', () => {
+    const none = item('Maison', 4)
+    none.monthly = { ...none.monthly, income_tax: 0 }
+    draw({ ...BLOCK, items: [none] })
+    const table = within(article('Maison')).getByRole('table')
+    expect(row(table, /^Impôt et prélèvements sociaux$/)).toBeInTheDocument()
+    expect(within(table).queryByText(/Économie/)).toBeNull()
+  })
 })

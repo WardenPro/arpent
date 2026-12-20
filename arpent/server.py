@@ -1380,6 +1380,9 @@ async def rental_cashflow(
     tax_regime: Optional[str] = None,
     tax_bracket_pct: Optional[int] = None,
     furniture_cost: float = 0.0,
+    property_type: Optional[str] = None,
+    works_cost: float = 0.0,
+    works_financed: bool = True,
     years: int = 25,
     rate_pct: Optional[float] = None,
     insurance_pct: float = 0.30,
@@ -1403,6 +1406,14 @@ async def rental_cashflow(
     - units: number of dwellings when several are sold together (immeuble de
       rapport, « vendu loué », « 3 appartements »): no co-ownership, so the
       insurance and upkeep defaults are a whole building's
+    - property_type: apartment (default) | house | building (with units ≥ 2).
+      A house has no co-ownership but a dearer landlord insurance and upkeep
+      (roof, front, grounds): pass it for every house ad
+    - works_cost: works at purchase (renovation, a DPE F or G to bring up —
+      G may no longer be let since 2025, F from 2028 — or works the ad or the
+      person mentions). works_financed (default true): in the loan, else paid
+      on top of the down payment. First year: deducted in réel (the loss off
+      the other income up to 10 700 €), depreciated in LMNP réel, nothing in micro
     - monthly_payment: the loan payment if known (e.g. from
       `borrowing_capacity`); otherwise it is computed from the price,
       `down_payment` (default 10 % of the price), years, rate_pct, new_build
@@ -1420,10 +1431,12 @@ async def rental_cashflow(
         home = cashflow.Rental(
             price, rent_monthly, co_ownership_annual, property_tax_annual,
             insurance_annual, management_pct, maintenance_pct, vacancy_months,
-            unpaid_pct, furniture_cost, rent_charges_monthly, units)
+            unpaid_pct, furniture_cost, rent_charges_monthly, units,
+            property_type=property_type, works_cost=works_cost)
         tax = cashflow.Tax(tax_regime, tax_bracket_pct)
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
-        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment)
+        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
+                                        works_financed=works_financed)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
 

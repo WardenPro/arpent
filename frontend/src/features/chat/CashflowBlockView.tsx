@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import type { CashflowBlock, CashflowItem, CashflowRegime } from '../../api/chats'
+import type { CashflowBlock, CashflowItem, CashflowRegime, CashflowWorks } from '../../api/chats'
 import { eur, PCT, RATE, signed } from './money'
 
 function tone(v: number): string {
@@ -42,6 +42,23 @@ function Regimes({ regimes }: { regimes: CashflowRegime[] }) {
   )
 }
 
+const WORKS_TAX: Record<CashflowWorks['tax'], string> = {
+  deducted: 'déduits des loyers la première année',
+  depreciated: 'amortis en LMNP au réel',
+  none: 'sans effet sur l’impôt en micro',
+}
+
+/** Works at purchase are no monthly flow: said under the month, with how
+ * they were paid and what the regime does with them. */
+function Works({ works }: { works: CashflowWorks }) {
+  return (
+    <p className="mt-1 text-muted">
+      Travaux à l’achat {eur(works.cost)},{' '}
+      {works.financed ? 'financés par le prêt' : 'payés comptant'}, {WORKS_TAX[works.tax]}
+    </p>
+  )
+}
+
 /** Where the month goes, from the rent to what is left after tax. */
 function Breakdown({ item }: { item: CashflowItem }) {
   const m = item.monthly
@@ -80,7 +97,9 @@ function Breakdown({ item }: { item: CashflowItem }) {
         </tr>
         <tr>
           <th scope="row" className="py-0.5 pr-2 text-left font-normal text-muted">
-            Impôt et prélèvements sociaux
+            {m.income_tax < 0
+              ? 'Économie d’impôt (déficit imputé sur le revenu global)'
+              : 'Impôt et prélèvements sociaux'}
           </th>
           <td className="py-0.5 text-right tabular-nums">{signed(-m.income_tax)}</td>
         </tr>
@@ -165,6 +184,7 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
       <details className="mt-1 text-xs">
         <summary className="cursor-pointer text-muted hover:text-fg">Détail du mois</summary>
         <Breakdown item={item} />
+        {item.works && <Works works={item.works} />}
         {[...item.assumptions, ...item.warnings].length > 0 && (
           <ul className="mt-2 list-disc pl-4 text-muted">
             {[...item.assumptions, ...item.warnings].map((a) => (

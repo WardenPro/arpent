@@ -298,6 +298,19 @@ def test_financing_a_price_can_be_checked_by_hand():
     assert out["price"] == 200_000 and out["down_payment"] == 20_000
 
 
+def test_financing_works_add_to_the_loan_without_notary_fees():
+    terms = LoanTerms(years=25, rate_pct=3.5, insurance_pct=0.3)
+    out = financing(200_000, 20_000, terms, works=19_800)
+    # (200 000 + 15 000 + 19 800 − 20 000) / 0.99 = 216 970: the works, and their
+    # share of the guarantee, nothing more
+    assert out["loan_amount"] == 216_970 and out["notary_fees"] == 15_000
+    # Works paid from the down payment: the loan of the price alone.
+    cash = financing(200_000, 20_000 + 19_800, terms, works=19_800)
+    assert cash["loan_amount"] == financing(200_000, 20_000, terms)["loan_amount"]
+    with pytest.raises(ValueError, match="^works doit"):
+        financing(1, 0, terms, works=-1)
+
+
 def test_financing_rounds_what_it_shows():
     out = financing(100_000.4, 999.6, LoanTerms(rate_pct=3))
     assert out["price"] == 100_000 and out["down_payment"] == 1000
