@@ -14,11 +14,10 @@ Two kinds of sort:
 
 * **SQL sorts** (recent, price, €/m², surface) paginate in the database and
   score only the page they return.
-* **Ranked sorts** (relevance, discount) need every candidate's market score
-  before they can order anything, so they score a bounded pool of the most
-  recent matches (`RANK_POOL`) and say so in `ranked_within` when the match
-  set is larger. Scoring the whole cache per request is what that bound
-  avoids.
+* **Ranked sorts** (relevance, discount) order the most recent matches
+  (`RANK_POOL`) and report `ranked_within` when the match set is larger.
+  Relevance needs full scores across the pool. For properties for sale,
+  discount needs only the rounded gap to DVF until the page is known.
 """
 from __future__ import annotations
 
@@ -248,9 +247,8 @@ def search(cq: CacheQuery) -> dict:
     summary = _summary(where, params)
     offset = (cq.page - 1) * cq.page_size
     if cq.sort in _RANKED:
-        rows = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
-        scores = ranking.score_rows(rows)
-        rows = _rank(rows, scores, cq)[offset: offset + cq.page_size]
+        pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
+        rows, scores = _ranked_page(pool, cq, offset)
         ranked_within = RANK_POOL if summary["total"] > RANK_POOL else None
     else:
         rows = _rows(where, params, _order(cq), cq.page_size, offset)
@@ -263,6 +261,21 @@ def search(cq: CacheQuery) -> dict:
         "ranked_within": ranked_within,
         "listings": [card(r, scores.get(r["id"])) for r in rows],
     }
+
+
+def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[dict], dict[str, dict]]:
+    page = slice(offset, offset + cq.page_size)
+    if cq.kind != "for_sale" or cq.sort != "discount":
+        scores = ranking.score_rows(pool)
+        return _rank(pool, scores, cq)[page], scores
+
+    if offset >= len(pool):
+        return [], {}
+    discounts, markets = ranking.property_discounts(pool)
+    rows = _rank(pool, discounts, cq)[page]
+    scores = {r["id"]: ranking.score_one(r, markets[r["id"]])
+              for r in rows if r["id"] in markets}
+    return rows, scores
 
 
 def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dict]:

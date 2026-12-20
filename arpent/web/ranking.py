@@ -10,6 +10,7 @@ import logging
 import statistics
 import time
 from collections import defaultdict
+from collections.abc import Iterator
 from typing import Any, Optional
 
 from .. import hedonic, market, scoring
@@ -36,7 +37,24 @@ def score_rows(rows: list[dict]) -> dict[str, dict]:
 
 
 def score_batch(rows: list[dict]) -> dict[str, dict]:
-    """Listing id → ranking fields, for the rows that have a local reference.
+    """Listing id → ranking fields, for the rows that have a local reference."""
+    return {r["id"]: score_one(r, lm) for r, lm in _property_markets(rows)}
+
+
+def property_discounts(rows: list[dict]) -> tuple[dict[str, dict], dict[str, market.LocalMarket]]:
+    """Rank by the displayed discount and keep the same DVF references for the page."""
+    discounts = {}
+    markets = {}
+    for r, lm in _property_markets(rows):
+        value = scoring.property_value(r["price"], r.get("surface") or 0.0, lm.basis)
+        pct = scoring.property_discount_pct(value, lm.median_ppsqm)
+        discounts[r["id"]] = {"decote_pct": round(pct, 1)}
+        markets[r["id"]] = lm
+    return discounts, markets
+
+
+def _property_markets(rows: list[dict]) -> Iterator[tuple[dict, market.LocalMarket]]:
+    """Pair each property with its local reference, when available.
 
     Grouped by property_type because the DVF cohort is filtered on
     `type_local`: pricing a house against flats is the geography bug this
@@ -53,7 +71,6 @@ def score_batch(rows: list[dict]) -> dict[str, dict]:
             continue
         by_type[r.get("property_type")].append(r)
 
-    out: dict[str, dict] = {}
     for ptype, group in by_type.items():
         candidates = [
             market.Candidate(key=r["id"], lat=r["lat"], lng=r["lng"],
@@ -68,8 +85,7 @@ def score_batch(rows: list[dict]) -> dict[str, dict]:
         for r in group:
             lm = local.get(r["id"])
             if lm:
-                out[r["id"]] = score_one(r, lm)
-    return out
+                yield r, lm
 
 
 def score_one(row: dict, lm: market.LocalMarket) -> dict:

@@ -491,6 +491,19 @@ def _dimension_tolerance(basis: str, surface: Optional[float]) -> Optional[float
     return _BUILT_SURFACE_TOLERANCE_M2
 
 
+def property_value(price: float, surface: Optional[float], basis: str) -> float:
+    """The asking price in the cohort's unit, before any scoring."""
+    if basis == "unit":
+        return price
+    if surface is not None and surface > 0:
+        return price / surface
+    raise ValueError(f"basis {basis!r} needs a positive surface, got {surface!r}")
+
+
+def property_discount_pct(value: float, median_value: float) -> float:
+    return (median_value - value) / median_value * 100.0 if median_value else 0.0
+
+
 def grade_property(
     *,
     price: float,
@@ -518,12 +531,7 @@ def grade_property(
     gradeable), so a missing one here is a caller bug and says so rather than
     silently dividing by a stand-in.
     """
-    if basis == "unit":
-        value = price
-    elif surface is not None and surface > 0:
-        value = price / surface
-    else:
-        raise ValueError(f"basis {basis!r} needs a positive surface, got {surface!r}")
+    value = property_value(price, surface, basis)
     median_value = median(cohort_values) if cohort_median is None else cohort_median
 
     fits = [proximity_fit(radius_m)]
@@ -540,8 +548,7 @@ def grade_property(
         penalties.append(Penalty(f"dpe_{letter.lower()}", factor, note))
     return _grade(
         value=value, reference=median_value, z=robust_z(value, cohort_values),
-        decote_pct=((median_value - value) / median_value * 100.0
-                    if median_value else 0.0),
+        decote_pct=property_discount_pct(value, median_value),
         comp=comparability(fits), cohort_size=len(cohort_values),
         cohort_values=cohort_values, penalties=penalties,
     )

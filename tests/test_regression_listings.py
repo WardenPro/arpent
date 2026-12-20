@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import sqlite3
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
+from arpent import market, scoring
 from arpent.tools import cache_search
 from arpent.tools.cache_search import CacheQuery
 
@@ -391,6 +393,68 @@ def test_discount_pagination_has_no_overlap(reg):
         seen += got
         page += 1
     assert len(seen) == len(set(seen)) == total
+
+
+def test_discount_ties_keep_recency_across_pages(reg):
+    # 120 €/m² pour ces terrains. Le plus récent est un euro plus cher,
+    # mais la décote affichée est de 25,0 % dans les deux cas.
+    plot = {"property_type": "land", "city": "Test", "surface": 700}
+    _insert(reg / "listings.db", [
+        _row("z-newer", price=63_001, last_seen_at=NOW, **plot),
+        _row("a-older", price=63_000, last_seen_at=NOW - 1, **plot),
+        _row("zero-price", price=0, **plot),
+        _row("zero-surface", city="Test", surface=0),
+        _row("negative-surface", city="Test", surface=-1),
+    ])
+    pages = [cache_search.search(CacheQuery(city="Test", sort="discount", page=i, page_size=1))
+             for i in range(1, 6)]
+    cards = [p["listings"][0] for p in pages]
+    assert [c["id"] for c in cards] == [
+        "z-newer", "a-older", "negative-surface", "zero-price", "zero-surface",
+    ]
+    assert [c["market"]["decote_pct"] for c in cards[:2]] == [25.0, 25.0]
+    assert all(c["market"] is None for c in cards[2:])
+
+
+def test_discount_only_grades_the_page_from_one_dvf_lookup_per_type(reg):
+    expected = search(sort="recent")["listings"]
+    expected.sort(key=lambda c: -c["market"]["decote_pct"] if c["market"] else float("inf"))
+    size = 4
+    for offset in range(0, len(expected) + size, size):
+        query = CacheQuery(sort="discount", page=offset // size + 1, page_size=size)
+        with (
+            patch.object(market, "local_markets_sync", wraps=market.local_markets_sync) as dvf,
+            patch.object(scoring, "grade_property", wraps=scoring.grade_property) as grades,
+            patch.object(scoring, "text_penalties", wraps=scoring.text_penalties) as texts,
+        ):
+            cards = cache_search.search(query)["listings"]
+        assert cards == expected[offset:offset + size]
+        assert grades.call_count == texts.call_count == sum(c["market"] is not None for c in cards)
+        if not cards:
+            dvf.assert_not_called()
+            continue
+        assert sorted(c.kwargs["property_type"] for c in dvf.call_args_list) == [
+            "apartment", "house", "land", "parking",
+        ]
+
+
+def test_discount_keeps_recent_order_if_dvf_is_unavailable(reg):
+    recent = ids(search(sort="recent", property_type="apartment"))
+    with patch.object(market, "local_markets_sync", side_effect=OSError("DVF indisponible")) as dvf:
+        result = search(sort="discount", property_type="apartment")
+    dvf.assert_called_once()
+    assert ids(result) == recent
+    assert all(c["market"] is None for c in result["listings"])
+
+
+def test_relevance_grades_the_pool_and_rental_discount_never_uses_dvf(reg):
+    graded = sum(c["market"] is not None for c in search(sort="recent")["listings"])
+    with patch.object(scoring, "grade_property", wraps=scoring.grade_property) as grades:
+        cache_search.search(CacheQuery(sort="relevance", page_size=1))
+    assert grades.call_count == graded > 1
+    with patch.object(market, "local_markets_sync") as dvf:
+        assert search(kind="for_rent", sort="discount") == search(kind="for_rent", sort="recent")
+    dvf.assert_not_called()
 
 
 # ------------------------------------------------------------- pagination
