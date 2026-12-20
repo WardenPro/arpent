@@ -72,7 +72,8 @@ def clean(text: str) -> str:
     row, `MAX_CHARS` at most. Format characters (a right-to-left override) and
     other controls go; a tab is a space."""
     kept = []
-    for c in unicodedata.normalize("NFC", text.replace("\r\n", "\n")):
+    # A \r is a control: a Windows line end leaves only its \n.
+    for c in unicodedata.normalize("NFC", text):
         kind = unicodedata.category(c)
         if c == "\n":
             kept.append(c)
@@ -140,21 +141,24 @@ class Keeper:
                         "note": "visible et modifiable par l'utilisateur dans Documents"}), True
 
     def _keep(self, args: dict[str, Any]) -> tuple[str, bool]:
-        doc = self.docs.get(str(args.get("document_id", "")))
+        doc = self.docs.get(str(args.get("document_id")))
         if doc is None:
             return _result({"error": "document inconnu : seuls ceux joints à cette "
                                      "conversation se gardent"}), False
         if doc.chat_only:
+            # equivalent mutant: COUNT(*) is never NULL, `or 0` only types it
             kept = self.db.scalar(select(func.count()).select_from(Document).where(
                 Document.user_id == self.user.id, Document.chat_only.is_(False))) or 0
             if kept >= store.MAX_DOCUMENTS:
                 return _result({"error": "trop de documents : l'utilisateur doit en "
                                          "supprimer un dans Documents"}), False
             doc.chat_only = False
-        readable = not store.is_image(doc.media_type) and bool(doc.text) and not doc.error
+        image = store.is_image(doc.media_type)
+        readable = not image and bool(doc.text) and not doc.error
         if readable:
             doc.memory = True
         self.db.commit()
+        why = (", en mémoire" if readable else " (une image ne va pas en mémoire)" if image
+               else " (sans texte lisible : pas en mémoire)")
         return _result({"kept": doc.name, "memory": doc.memory,
-                        "note": "visible dans Documents" + (", en mémoire" if readable else
-                                                            " (une image ne va pas en mémoire)")}), True
+                        "note": "visible dans Documents" + why}), True

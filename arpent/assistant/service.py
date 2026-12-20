@@ -211,9 +211,9 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     msgs = well_formed(msgs)
     # The person's profile and knowledge base head the conversation, framed
     # as data (lot 16).
-    user = db.get(User, chat.user_id)
+    user = db.get_one(User, chat.user_id)
     kept = "\n\n".join(b for b in (
-        profile.block(user.profile, user.profile_updated_at) if user else "",
+        profile.block(user.profile, user.profile_updated_at),
         memory.block(memory.load(db, chat.user_id) if remembered is None else remembered),
     ) if b)
     if kept and msgs:
@@ -394,10 +394,9 @@ def _keeper(db: Session, chat: Chat, docs: dict[str, Document],
             routine: Optional[Routine]) -> Optional[profile.Keeper]:
     """The profile and keep tools, for a person's question only: a scheduled
     occurrence has nobody asking it to remember anything."""
-    user = db.get(User, chat.user_id)
-    if routine is not None or user is None:
+    if routine is not None:
         return None
-    return profile.Keeper(db, user, docs)
+    return profile.Keeper(db, db.get_one(User, chat.user_id), docs)
 
 
 async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
