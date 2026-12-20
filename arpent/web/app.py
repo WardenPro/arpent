@@ -135,6 +135,9 @@ async def listing(request: Request) -> JSONResponse:
 async def cell(request: Request) -> JSONResponse:
     res = _checked_res(request.path_params["res"])
     cell_id = request.path_params["cell_id"]
+    # Keep H3 ids as strings for JavaScript, but check DuckDB's UBIGINT range.
+    if not re.fullmatch(r"[0-9]{1,20}", cell_id) or int(cell_id) >= 2**64:
+        raise ValueError("cell_id must be an unsigned 64-bit decimal integer")
     if request.query_params.get("source") == "listings":
         detail = await asyncio.to_thread(
             data.listing_cell, res, cell_id,
