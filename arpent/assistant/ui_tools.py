@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any, Optional
 
 from ..tools.cache_search import MAX_CARDS
+from ..tools.cashflow import LOT_KINDS, LOT_SOURCES, MAX_LOTS
 from .providers.base import ToolSpec
 
 # The deck scrolls through any number; past this the answer is a search, not a pick.
@@ -104,7 +105,13 @@ PRESENT_CASHFLOW = ToolSpec(
     "(cash-flow mensuel avant et après impôt, détail, rendements, hypothèses). Le site "
     "le calcule lui-même, comme rental_cashflow : passe les mêmes chiffres (prix, loyer "
     "hors charges, et ceux que la personne a donnés), jamais un chiffre inventé. "
-    "Un loyer charges comprises, ou qui additionne des loyers HC et CC : le total en "
+    "Un bien loué par lots (immeuble, appartement et son garage) : lots au lieu de "
+    "rent_monthly, un lot par loyer, tels que listing_facts les a lus dans l'annonce "
+    "(source « annonce » avec sa quote, et le listing_id du bien) ; un lot que l'annonce "
+    "ne chiffre pas : source « estime » (rent_estimate) ou « utilisateur ». Une quote "
+    "absente de l'annonce, ou qui ne contient pas le montant du lot, est refusée : ne "
+    "recopie ni n'additionne jamais les loyers toi-même. "
+    "Un seul loyer charges comprises, ou qui additionne des loyers HC et CC : le total en "
     "rent_monthly et les charges qu'il contient en rent_charges_monthly. Plusieurs "
     "logements vendus ensemble (immeuble) : leur nombre en units. Une maison : "
     "property_type house. Des travaux à l'achat (annoncés, ou un DPE F ou G à rénover) : "
@@ -139,7 +146,23 @@ PRESENT_CASHFLOW = ToolSpec(
                     "works_financed": {"type": "boolean",
                                        "description": "travaux dans le prêt (défaut) ou "
                                        "payés comptant"},
-                }, "required": ["label", "price", "rent_monthly"]},
+                    "lots": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_LOTS,
+                        "description": "au lieu de rent_monthly : un loyer par lot",
+                        "items": {"type": "object", "properties": {
+                            "kind": {"type": "string", "enum": list(LOT_KINDS)},
+                            "label": {"type": "string", "maxLength": 60,
+                                      "description": "ex. « T2 (RDC) », « garage 1/3 »"},
+                            "rent_monthly": {"type": "number", "exclusiveMinimum": 0,
+                                             "description": "loyer hors charges du lot"},
+                            "charges_monthly": {**_AMOUNT, "description":
+                                                "charges récupérables payées en plus"},
+                            "source": {"type": "string", "enum": list(LOT_SOURCES)},
+                            "quote": {"type": "string", "maxLength": 400, "description":
+                                      "source annonce : le passage exact de l'annonce"},
+                        }, "required": ["kind", "rent_monthly", "source"]},
+                    },
+                }, "required": ["label", "price"]},
             },
             "tax_regime": {"type": "string",
                            "enum": ["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]},
@@ -157,6 +180,16 @@ UI_NAMES = frozenset(t.name for t in UI_TOOLS)
 
 # ids → those that exist in the cache (the API passes a real lookup).
 Exists = Callable[[list[str]], set[str]]
+# ids → the ad's title and description, to check the rents said to be read there.
+Texts = Callable[[list[str]], dict[str, str]]
+
+
+def _cached_texts(ids: list[str]) -> dict[str, str]:
+    from ..tools.cache_search import texts
+    try:
+        return texts(ids)
+    except Exception:  # noqa: BLE001 — no cache: the lots read in an ad cannot be checked
+        return {}
 
 
 def present_listings(args: dict[str, Any], exists: Exists) -> tuple[str, Optional[dict[str, Any]]]:
@@ -264,7 +297,8 @@ def _number(v: Any) -> Optional[float]:
     return float(v) if v == v and abs(v) < 1e12 else None  # NaN and absurd values out
 
 
-def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optional[dict[str, Any]]]:
+def present_cashflow(args: dict[str, Any], exists: Exists,
+                     texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
     """The site does the sums (`tools.cashflow`): the card never shows a figure
     the model computed, and its ads are checked like `present_listings`'."""
     from ..tools import borrowing, cashflow
@@ -283,7 +317,9 @@ def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optiona
         tax = cashflow.Tax(args.get("tax_regime"), args.get("tax_bracket_pct"))
         terms = borrowing.LoanTerms(int(args.get("years") or 25), _number(args.get("rate_pct")),
                                     new_build=args.get("new_build") is True)
-        items = [_rental(r, n, tax, terms) for n, r in enumerate(rentals, 1)]
+        items = [_rental(r, n, tax, terms, texts) for n, r in enumerate(rentals, 1)]
+    except _Refused as e:
+        return _error(str(e)), None
     except (ValueError, TypeError) as e:
         return _error(f"chiffres invalides : {e}"), None
     # What every property shares is said once, under the card; the rest per property.
@@ -310,20 +346,41 @@ def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
     return common
 
 
-def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
+class _Refused(ValueError):
+    """Lots the ad does not back: said as they are, not as « chiffres invalides »."""
+
+
+def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
+            texts: Texts = _cached_texts) -> dict[str, Any]:
+    from ..listing_facts import verify_lots
     from ..tools import cashflow
     price, rent = _number(r.get("price")), _number(r.get("rent_monthly"))
-    if price is None or rent is None:
-        raise ValueError(f"bien {n} : price et rent_monthly sont obligatoires")
-    given = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
+    lots = r.get("lots")
+    if price is None or (rent is None) == (lots is None):
+        raise ValueError(f"bien {n} : price, et rent_monthly ou lots (l'un des deux) sont "
+                         "obligatoires")
+    given: dict[str, Any] = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
     loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
     kind = r.get("property_type") if r.get("property_type") in PROPERTY_TYPES else None
-    out = cashflow.rental_cashflow(cashflow.Rental(price, rent, **given, property_type=kind),
-                                   tax, terms, loan["down_payment"], loan["monthly_payment"],
+    listing_id = str(r["listing_id"]) if r.get("listing_id") else None
+    if rent is not None:
+        home = cashflow.Rental(price, rent, **given, property_type=kind)
+    else:
+        try:
+            parsed = cashflow.lots_from(lots)
+        except ValueError as e:
+            raise ValueError(f"bien {n}, {e}") from None
+        why = verify_lots(parsed, listing_id, texts)
+        if why:
+            raise _Refused(f"bien {n}, {why}")
+        home = cashflow.Rental.from_lots(price, parsed, **given, property_type=kind)
+    out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
+                                   loan["monthly_payment"],
                                    works_financed=r.get("works_financed") is not False)
     return {
         "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
-        "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,
+        "listing_id": listing_id,
+        **({"lots": out["lots"]} if "lots" in out else {}),
         "price": round(price), "rent_note": str(r.get("rent_note") or "").strip()[:80],
         "monthly": out["monthly"],
         "annual": {k: out["annual"][k] for k in
@@ -338,7 +395,8 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
 
 
 def handle(name: str, args: dict[str, Any], exists: Exists,
-           history: History = _price_history) -> tuple[str, Optional[dict[str, Any]]]:
+           history: History = _price_history,
+           texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
     if name == "present_listings":
         return present_listings(args, exists)
     if name == "present_price_chart":
@@ -346,7 +404,7 @@ def handle(name: str, args: dict[str, Any], exists: Exists,
     if name == "present_chart":
         return present_chart(args)
     if name == "present_cashflow":
-        return present_cashflow(args, exists)
+        return present_cashflow(args, exists, texts)
     return _error(f"outil d'interface inconnu : {name}"), None
 
 
@@ -399,7 +457,8 @@ def _cashflow_line(i: dict[str, Any]) -> str:
             f"({m.get('cashflow_before_tax')} € avant impôt, impôt {m.get('income_tax')} €, "
             f"crédit {m.get('loan_payment')} €) ; rendement brut {y.get('gross_pct')} %, "
             f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %"
-            f"{_works_line(i.get('works'))}{_regimes_line(i.get('regimes'))}")
+            f"{_works_line(i.get('works'))}{_regimes_line(i.get('regimes'))}"
+            f"{_lots_line(i.get('lots'))}")
 
 
 def _works_line(works: Any) -> str:
@@ -408,6 +467,14 @@ def _works_line(works: Any) -> str:
         return ""
     paid = "financés par le prêt" if works.get("financed", True) else "payés comptant"
     return f" ; travaux {works.get('cost')} € {paid}"
+
+
+def _lots_line(lots: Any) -> str:
+    """« ; loyers par lot : T2 300 € (annonce), T3 585 € (estime) » — what the
+    rent was made of, so a later turn does not add the rents again."""
+    shown = [f"{lot.get('label')} {lot.get('rent_monthly')} € ({lot.get('source')})"
+             for lot in lots or [] if isinstance(lot, dict)]
+    return f" ; loyers par lot : {', '.join(shown)}" if shown else ""
 
 
 def _regimes_line(regimes: Any) -> str:

@@ -110,6 +110,75 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+# A lot of a property let piece by piece (`lots`): what it is, and where its
+# rent comes from — read in the ad, estimated, or given by the person.
+LOT_KINDS = ("logement", "garage", "local", "autre")
+LOT_SOURCES = {"annonce": "annonce", "estime": "estimé", "utilisateur": "donné"}
+MAX_LOTS = 30
+
+
+@dataclass(frozen=True)
+class Lot:
+    """One rented unit: its rent hors charges, and the recoverable charges the
+    tenant pays on top (never an income). A rent written « CC » is passed as
+    its rent hors charges plus its charges."""
+    kind: str
+    rent_monthly: float
+    source: str
+    charges_monthly: float = 0.0
+    label: Optional[str] = None
+    quote: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in LOT_KINDS:
+            raise ValueError(f"kind : {' | '.join(LOT_KINDS)}")
+        if self.source not in LOT_SOURCES:
+            raise ValueError(f"source : {' | '.join(LOT_SOURCES)}")
+        if not math.isfinite(self.rent_monthly) or self.rent_monthly <= 0:
+            raise ValueError("rent_monthly : le loyer hors charges du lot, un montant positif")
+        if not math.isfinite(self.charges_monthly) or self.charges_monthly < 0:
+            raise ValueError("charges_monthly : un montant positif ou nul")
+
+    @property
+    def name(self) -> str:
+        return self.label or self.kind
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "label": self.name, "rent_monthly": round(self.rent_monthly, 2),
+                "charges_monthly": round(self.charges_monthly, 2), "source": self.source,
+                "quote": self.quote}
+
+
+def lots_from(raw: Any) -> tuple[Lot, ...]:
+    """The `lots` a caller sent (JSON objects), checked one by one; the
+    extractor's own keys (`basis`, `amount`, `period`) are allowed and unused."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("lots : une liste d'au moins un lot")
+    if len(raw) > MAX_LOTS:
+        raise ValueError(f"lots : {MAX_LOTS} au plus")
+    out = []
+    for n, r in enumerate(raw, 1):
+        if not isinstance(r, dict):
+            raise ValueError(f"lot {n} : un objet {{kind, rent_monthly, source, …}}")
+        rent, charges = r.get("rent_monthly"), r.get("charges_monthly")
+        if isinstance(rent, bool) or not isinstance(rent, (int, float)):
+            raise ValueError(f"lot {n} : rent_monthly (hors charges) est obligatoire — un loyer "
+                             "CC : passe son hors charges et ses charges en charges_monthly")
+        if charges is not None and (isinstance(charges, bool)
+                                    or not isinstance(charges, (int, float))):
+            raise ValueError(f"lot {n} : charges_monthly doit être un montant")
+        label, quote = r.get("label"), r.get("quote")
+        try:
+            # A kind or a source missing reads "None": refused as any unknown one.
+            out.append(Lot(str(r.get("kind")), float(rent), str(r.get("source")),
+                           float(charges or 0.0),
+                           str(label).strip()[:60] or None if label else None,
+                           str(quote).strip()[:400] or None if quote else None))
+        except ValueError as e:
+            raise ValueError(f"lot {n} : {e}") from None
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Rental:
     price: float
@@ -126,6 +195,7 @@ class Rental:
     units: Optional[float] = None  # a count of dwellings; JSON may send 3.0
     property_type: Optional[str] = None  # apartment | house | building
     works_cost: float = 0.0  # works at purchase (renovation, DPE)
+    lots: tuple[Lot, ...] = ()
 
     @property
     def kind(self) -> str:
@@ -137,6 +207,24 @@ class Rental:
     def dwellings(self) -> int:
         """How many dwellings are sold together: one when not said."""
         return int(self.units or 1)
+
+    @classmethod
+    def from_lots(cls, price: float, lots: tuple[Lot, ...], **given: Any) -> Rental:
+        """The property let lot by lot: its rent is the lots' rents hors charges,
+        its charges theirs; several dwellings make a building unless `units` says."""
+        if not lots:
+            raise ValueError("lots : au moins un lot")
+        if given.get("rent_charges_monthly") is not None:
+            raise ValueError("rent_charges_monthly : avec lots, les charges vont dans chaque "
+                             "lot (charges_monthly)")
+        given.pop("rent_charges_monthly", None)
+        rent = sum(lot.rent_monthly for lot in lots)
+        charges = sum(lot.charges_monthly for lot in lots)
+        homes = sum(1 for lot in lots if lot.kind == "logement")
+        if given.get("units") is None and homes > 1:
+            given["units"] = homes
+        return cls(price, rent + charges, rent_charges_monthly=charges or None, lots=lots,
+                   **given)
 
     @property
     def building(self) -> bool:
@@ -362,10 +450,18 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     if works:
         out["works"] = {"cost": round(works), "financed": works_financed,
                         "tax": WORKS_TAX[regime]}
+    if home.lots:
+        out["lots"] = [lot.as_dict() for lot in home.lots]
     out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(home, regime, collected, deficit, imputed, bracket,
                                 before_tax, used)
+    guessed = [lot for lot in home.lots if lot.source == "estime"]
+    if guessed:
+        out["warnings"].append(
+            "Loyers estimés, pas lus dans l'annonce : "
+            f"{', '.join(f'{lot.name} {_eur(lot.rent_monthly)}' for lot in guessed)} "
+            "— à confirmer par un bail ou une agence.")
     best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
     gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
     if gain >= BETTER_REGIME_EUR:
@@ -395,7 +491,9 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
     costs = out["annual"]["owner_costs_detail"]
     loan = out["loan"]
     lines = []
-    if home.rent_charges_monthly:
+    if home.lots:
+        lines.append(_lots_line(home))
+    elif home.rent_charges_monthly:
         lines.append(f"Loyer {_eur(home.rent_monthly)} charges comprises, dont "
                      f"{_eur(home.rent_charges_monthly)} de charges récupérables retirées : "
                      f"{_eur(home.rent_hc)} hors charges retenus.")
@@ -468,6 +566,17 @@ def _works_lines(works: dict[str, Any], source: str) -> list[str]:
         after = ("Au réel, ces travaux seraient déduits (location nue) ou amortis (LMNP) : "
                  "voir la comparaison des régimes.")
     return [f"Travaux à l'achat {cost}, {paid}, comptés dans l'investissement ; {tax}.", after]
+
+
+def _lots_line(home: Rental) -> str:
+    """« Loyers par lot : T2 300 € (annonce), garage 50 € (annonce)… : 1 445 €
+    hors charges par mois. »"""
+    each = ", ".join(f"{lot.name} {_eur(lot.rent_monthly)} ({LOT_SOURCES[lot.source]})"
+                     for lot in home.lots)
+    charges = home.rent_charges_monthly
+    extra = (f", plus {_eur(charges)} de charges récupérables payées par les locataires, "
+             "qui ne sont pas un revenu" if charges else "")
+    return f"Loyers par lot : {each} — {_eur(home.rent_hc)} hors charges par mois{extra}."
 
 
 def _warnings(home: Rental, regime: str, collected: float, deficit: float, imputed: float,

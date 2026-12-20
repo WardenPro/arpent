@@ -149,6 +149,8 @@ export interface CashflowItem {
   regimes?: CashflowRegime[]
   /** Works at purchase, when there are some. */
   works?: CashflowWorks
+  /** The rent lot by lot, when the property is let in lots (a building, a flat and its garage). */
+  lots?: CashflowLot[]
   /** What only this property assumed; the shared lines are the block's. */
   assumptions: string[]
   warnings: string[]
@@ -161,6 +163,19 @@ export interface CashflowWorks {
   financed: boolean
   /** deducted (location nue au réel), depreciated (LMNP réel), none (micro). */
   tax: 'deducted' | 'depreciated' | 'none'
+}
+
+/** One rented lot of a property and where its rent comes from (euros a month). */
+export interface CashflowLot {
+  kind: 'logement' | 'garage' | 'local' | 'autre'
+  label: string
+  /** Excluding charges. */
+  rent_monthly: number
+  /** Recoverable charges the tenant pays on top: never an income. */
+  charges_monthly: number
+  /** Read in the ad (its `quote` checked by the site), estimated, or given by the person. */
+  source: 'annonce' | 'estime' | 'utilisateur'
+  quote: string | null
 }
 
 /** One tax regime of a property, side by side with the others (euros a month). */

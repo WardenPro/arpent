@@ -118,6 +118,16 @@ def test_the_recap_says_the_works_of_a_card_and_how_they_were_paid():
     assert line("x").endswith("après impôt None %]")
 
 
+def test_the_recap_keeps_the_lots_and_their_origin():
+    """A later turn must not add the rents of the lots again (Mulhouse)."""
+    line = ui_tools.recap([{"type": "cashflow", "title": "C", "regime": "R", "items": [
+        {"label": "B", "price": 1, "monthly": {}, "yields": {}, "lots": [
+            {"label": "T2", "rent_monthly": 300, "source": "annonce"},
+            {"label": "T3", "rent_monthly": 585, "source": "estime"}, "pas un lot"]}]}])
+    assert line.endswith("après impôt None % ; loyers par lot : T2 300 € (annonce), "
+                         "T3 585 € (estime)]")
+
+
 def test_a_card_stored_without_title_or_regime_says_nothing_in_their_place():
     assert ui_tools.recap([{"type": "listings", "listing_ids": ["1"]},
                            {"type": "cashflow", "items": []}]) == (

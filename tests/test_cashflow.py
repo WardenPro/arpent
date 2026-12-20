@@ -10,10 +10,13 @@ from arpent.tools import borrowing
 from arpent.tools.cashflow import (
     BETTER_REGIME_EUR,
     DEFAULTS,
+    MAX_LOTS,
     REGIMES,
+    Lot,
     Rental,
     Tax,
     _first_year_interest,
+    lots_from,
     rental_cashflow,
 )
 from tests.hypothesis_profiles import examples
@@ -742,3 +745,188 @@ def test_the_summary_signs_the_cashflow_before_tax():
     assert "(−100 € avant impôt)" in summary(650.0)
     assert "(0 € avant impôt)" in summary(550.0) and "(0 € avant impôt)" in summary(550.4)
     assert "(+1 € avant impôt)" in summary(549.4)
+
+
+# --------------------------------------------------------------- lots
+
+MULHOUSE_LOTS = [
+    {"kind": "logement", "label": "T2 (RDC)", "rent_monthly": 300, "source": "annonce",
+     "quote": "loué 300 € HC"},
+    {"kind": "logement", "label": "T3 (1er étage)", "rent_monthly": 410, "charges_monthly": 30,
+     "source": "annonce", "quote": "loué 410 € HC + 30 € de charges", "basis": "hc"},
+    {"kind": "logement", "label": "T3 (2e étage)", "rent_monthly": 585, "charges_monthly": 40,
+     "source": "estime"},
+    *({"kind": "garage", "label": f"garage {n}/3", "rent_monthly": 50, "source": "annonce",
+       "quote": "3 garages loués 50 € chacun"} for n in (1, 2, 3)),
+]
+
+
+def test_lots_make_the_rent_hors_charges_and_the_charges():
+    lots = lots_from(MULHOUSE_LOTS)
+    home = Rental.from_lots(165_000, lots)
+    assert home.rent_hc == 1445 and home.rent_charges_monthly == 70 and home.units == 3
+    out = rental_cashflow(home, Tax("reel", 30), borrowing.LoanTerms())
+    same = rental_cashflow(Rental(165_000, 1515, rent_charges_monthly=70, units=3),
+                           Tax("reel", 30), borrowing.LoanTerms())
+    assert out["monthly"] == same["monthly"] and out["regimes"] == same["regimes"]
+    assert out["monthly"]["rent"] == 1445 and out["monthly"]["rent_charges"] == 70
+    assert out["lots"][1] == {"kind": "logement", "label": "T3 (1er étage)", "rent_monthly": 410,
+                              "charges_monthly": 30, "source": "annonce",
+                              "quote": "loué 410 € HC + 30 € de charges"}
+    assert out["lots"][2]["quote"] is None and "lots" not in same
+    assert out["assumptions"][0] == (
+        "Loyers par lot : T2 (RDC) 300 € (annonce), T3 (1er étage) 410 € (annonce), "
+        "T3 (2e étage) 585 € (estimé), garage 1/3 50 € (annonce), garage 2/3 50 € (annonce), "
+        "garage 3/3 50 € (annonce) — 1\u202f445 € hors charges par mois, plus 70 € de charges "
+        "récupérables payées par les locataires, qui ne sont pas un revenu.")
+    assert not any(a.startswith("Loyer 1") for a in out["assumptions"])
+    assert "Loyers estimés, pas lus dans l'annonce : T3 (2e étage) 585 € — à confirmer par un " \
+        "bail ou une agence." in out["warnings"]
+
+
+def test_lots_without_charges_and_the_units_given():
+    home = Rental.from_lots(90_000, (Lot("logement", 500, "utilisateur"),
+                                     Lot("garage", 60, "annonce", label=None)))
+    assert home.rent_charges_monthly is None and home.units is None and not home.building
+    out = rental_cashflow(home, Tax(), borrowing.LoanTerms())
+    assert out["assumptions"][0] == ("Loyers par lot : logement 500 € (donné), garage 60 € "
+                                     "(annonce) — 560 € hors charges par mois.")
+    assert not any(w.startswith("Loyers estimés") for w in out["warnings"])
+    guessed = Rental.from_lots(90_000, (Lot("logement", 500, "estime", label="T2"),
+                                        Lot("garage", 60, "annonce"),
+                                        Lot("garage", 55, "estime")))
+    warnings = rental_cashflow(guessed, Tax(), borrowing.LoanTerms())["warnings"]
+    assert ("Loyers estimés, pas lus dans l'annonce : T2 500 €, garage 55 € — à confirmer par "
+            "un bail ou une agence.") in warnings
+    two = (Lot("logement", 400, "utilisateur"), Lot("logement", 400, "utilisateur"))
+    assert Rental.from_lots(90_000, two).units == 2
+    assert Rental.from_lots(90_000, two, units=4).units == 4
+
+
+ESTIMATED = {"kind": "logement", "rent_monthly": 400, "source": "estime"}
+NO_RENT = ("lot 1 : rent_monthly (hors charges) est obligatoire — un loyer CC : passe son hors "
+           "charges et ses charges en charges_monthly")
+
+
+@pytest.mark.parametrize("raw,why", [
+    (None, "lots : une liste d'au moins un lot"),
+    ([], "lots : une liste d'au moins un lot"),
+    ([ESTIMATED] * (MAX_LOTS + 1), f"lots : {MAX_LOTS} au plus"),
+    (["T2"], "lot 1 : un objet {kind, rent_monthly, source, …}"),
+    ([{"kind": "logement", "source": "estime"}], NO_RENT),
+    ([{**ESTIMATED, "rent_monthly": True}], NO_RENT),
+    ([{**ESTIMATED, "rent_monthly": "400"}], NO_RENT),
+    ([ESTIMATED, {**ESTIMATED, "charges_monthly": "30"}],
+     "lot 2 : charges_monthly doit être un montant"),
+    ([{**ESTIMATED, "charges_monthly": False}], "lot 1 : charges_monthly doit être un montant"),
+    ([{**ESTIMATED, "kind": "cellier"}], "lot 1 : kind : logement | garage | local | autre"),
+    ([{"rent_monthly": 400, "source": "estime"}],
+     "lot 1 : kind : logement | garage | local | autre"),
+    ([{**ESTIMATED, "source": "agence"}], "lot 1 : source : annonce | estime | utilisateur"),
+    ([{"kind": "logement", "rent_monthly": 400}],
+     "lot 1 : source : annonce | estime | utilisateur"),
+    ([{**ESTIMATED, "rent_monthly": 0}],
+     "lot 1 : rent_monthly : le loyer hors charges du lot, un montant positif"),
+    ([{**ESTIMATED, "rent_monthly": float("nan")}],
+     "lot 1 : rent_monthly : le loyer hors charges du lot, un montant positif"),
+    ([{**ESTIMATED, "charges_monthly": -1}], "lot 1 : charges_monthly : un montant positif ou nul"),
+    ([{**ESTIMATED, "charges_monthly": float("inf")}],
+     "lot 1 : charges_monthly : un montant positif ou nul"),
+])
+def test_bad_lots_say_which_and_why(raw, why):
+    with pytest.raises(ValueError) as e:
+        lots_from(raw)
+    assert str(e.value) == why
+
+
+def test_as_many_lots_as_allowed_and_a_symbolic_rent():
+    """30 lots pass, and a rent of 1 € (« loyer symbolique ») is a rent; the
+    charges may be omitted, or written as an integer."""
+    lots = lots_from([{**ESTIMATED, "rent_monthly": 1}] * MAX_LOTS)
+    assert len(lots) == MAX_LOTS and lots[0].rent_monthly == 1
+    lot, = lots_from([{**ESTIMATED, "charges_monthly": 30}])
+    assert lot == Lot("logement", 400.0, "estime", 30.0)
+
+
+def test_a_lot_as_the_cashflow_shows_it():
+    lot = Lot("garage", 610 / 12, "annonce", 25 / 3, "garage", "Garage loué 610 € par an")
+    assert lot.as_dict() == {"kind": "garage", "label": "garage", "rent_monthly": 50.83,
+                             "charges_monthly": 8.33, "source": "annonce",
+                             "quote": "Garage loué 610 € par an"}
+
+
+def test_lot_texts_are_cut_and_blanks_dropped():
+    lot, = lots_from([{"kind": "autre", "rent_monthly": 20, "source": "annonce",
+                       "label": "L" * 80, "quote": "  Q" * 300}])
+    assert lot.label == "L" * 60 and len(lot.quote) == 400 and lot.charges_monthly == 0
+    lot, = lots_from([{"kind": "autre", "rent_monthly": 20, "source": "annonce",
+                       "label": "   ", "quote": " "}])
+    assert lot.label is None and lot.quote is None and lot.name == "autre"
+
+
+def test_from_lots_refuses_charges_twice_and_no_lot():
+    with pytest.raises(ValueError, match="avec lots, les charges vont dans chaque lot"):
+        Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=55)
+    with pytest.raises(ValueError) as e:
+        Rental.from_lots(90_000, ())
+    assert str(e.value) == "lots : au moins un lot"
+    home = Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=None)
+    assert home.rent_charges_monthly == 70
+
+
+AD = "Immeuble de rapport\nT2 loué 300 € HC.\n3 garages loués 50 € chacun."
+
+
+async def test_the_mcp_tool_takes_lots_checked_against_the_ad(monkeypatch):
+    from arpent import server
+    from arpent.tools import cache_search
+
+    asked = []
+
+    def texts(ids):
+        asked.append(ids)
+        return {"m1": AD} if ids == ["m1"] else {}
+
+    monkeypatch.setattr(cache_search, "texts", texts)
+    lots = [{"kind": "logement", "label": "T2", "rent_monthly": 300, "source": "annonce",
+             "quote": "T2 loué 300 € HC"},
+            {"kind": "garage", "rent_monthly": 50, "source": "annonce",
+             "quote": "3 garages loués 50 € chacun"},
+            {"kind": "logement", "label": "T3", "rent_monthly": 500, "source": "estime"}]
+    out = await server.rental_cashflow(120_000, lots=lots, listing_id="m1")
+    assert out["monthly"]["rent"] == 850 and len(out["lots"]) == 3
+    assert out["listing_id"] == "m1" and asked == [["m1"]]
+    assert "units" not in out and "Immeuble entier de 2 logements" in " ".join(out["assumptions"])
+
+    bad = [{**lots[0], "rent_monthly": 850}]
+    refused = await server.rental_cashflow(120_000, lots=bad, listing_id="m1")
+    assert refused["error"].startswith("invalid lots: lot 1 (T2) : aucun montant")
+    gone = await server.rental_cashflow(120_000, lots=lots, listing_id="zz")
+    assert "annonce zz introuvable dans le cache" in gone["error"]
+    for args in ({"rent_monthly": 850, "lots": lots}, {}):
+        error = (await server.rental_cashflow(120_000, **args))["error"]
+        assert error.startswith("invalid input: rent_monthly ou lots")
+    assert (await server.rental_cashflow(120_000, lots=[{"kind": "x"}]))["error"].startswith(
+        "invalid input: lot 1 : rent_monthly")
+    twice = await server.rental_cashflow(120_000, lots=lots[2:], rent_charges_monthly=40)
+    assert "avec lots, les charges vont dans chaque lot" in twice["error"]
+    plain = await server.rental_cashflow(120_000, 850)
+    assert "lots" not in plain and "listing_id" not in plain
+
+    def broken(ids):
+        raise RuntimeError("no listings.db")
+
+    monkeypatch.setattr(cache_search, "texts", broken)
+    lost = await server.rental_cashflow(120_000, lots=lots, listing_id="m1")
+    assert "introuvable dans le cache" in lost["error"]
+
+
+async def test_the_listing_facts_tool(monkeypatch):
+    from arpent import server
+    from arpent.tools import cache_search
+
+    found = {"listing": {"id": "m1"}, "description": AD, "facts": {"lots": []}}
+    monkeypatch.setattr(cache_search, "facts", lambda i: found if i == "m1" else None)
+    assert await server.listing_facts("m1") == found
+    assert (await server.listing_facts("zz")) == {
+        "error": "annonce inconnue : zz — reprends un id de search_cache"}
