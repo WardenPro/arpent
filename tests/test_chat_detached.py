@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
@@ -143,6 +144,20 @@ def test_stopping_mid_answer_keeps_what_was_written():
     with db.session() as s:
         history = service.history(s, s.get(Chat, chat_id))
     assert history[-1].role == "assistant" and history[-1].content.endswith(service.STOPPED_NOTE)
+
+
+async def test_api_shutdown_propagates_cancellation_without_a_user_stop_event():
+    app = app_with(delay=30)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    pool = turns.Turns()
+    run_id, reading = _start(app, chat_id, pool)
+    assert (await anext(reading)).data["text"] == "Je regarde"
+    task = pool.by_run[run_id]
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [ev.type async for ev in reading] == []
 
 
 def test_a_stop_asked_of_another_process_is_seen_by_the_turn():

@@ -1,8 +1,7 @@
-"""Agent runs: a question answered in the background by `arpent-worker`.
+"""Agent runs: chat turns in the API and questions queued for `arpent-worker`.
 
-A chat turn lives inside one HTTP request, bounded to a few minutes. A run
-is for what does not fit there — a dossier on twenty listings, the general
-agent consulting its specialists — and for answers nobody waits on.
+A chat turn starts in the API and outlives its SSE connection (`turns.py`).
+The worker claims queued questions, including scheduled ones.
 
 - **Queue = the app database.** No broker: a run is a row, `claim` takes it
   with a compare-and-set (`UPDATE … WHERE status = 'queued'`), which is
@@ -42,7 +41,8 @@ RUN_TIMEOUT_S = 900
 # turn is cut, answer or not.
 ANSWER_MARGIN_S = 120
 STOP_POLL_S = 1.0
-MAX_PENDING_PER_USER = 5  # queued + running
+PENDING = ("queued", "running")
+MAX_PENDING_PER_USER = 5
 INTERRUPTED = "interrompu : le worker s'est arrêté pendant la réponse, renvoyez la question"
 
 
@@ -52,7 +52,7 @@ class TooManyRuns(Exception):
 
 def pending(db: Session, user_id: str) -> int:
     return db.scalar(select(func.count()).select_from(AgentRun).where(
-        AgentRun.user_id == user_id, AgentRun.status.in_(("queued", "running")))) or 0
+        AgentRun.user_id == user_id, AgentRun.status.in_(PENDING))) or 0
 
 
 def open_run(db: Session, user: User, agent: Optional[Agent], question: str,
@@ -150,7 +150,7 @@ def stop(db: Session, run_id: str, at: Optional[int] = None) -> bool:
     claimed; a running one is cancelled by `watch` in whichever process answers it.
     False when it had already ended."""
     done = db.execute(update(AgentRun).where(AgentRun.id == run_id,
-                                             AgentRun.status.in_(("queued", "running")))
+                                             AgentRun.status.in_(PENDING))
                       .values(status="stopped", finished_at=now() if at is None else at))
     db.commit()
     return int(done.rowcount or 0) == 1  # type: ignore[attr-defined]
@@ -168,6 +168,13 @@ async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = N
     while not stopped(run_id):
         await asyncio.sleep(STOP_POLL_S if every is None else every)
     task.cancel()
+
+
+def reload_after_answer(db: Session, run_id: str) -> Optional[AgentRun]:
+    """Keep committed messages and check for a stop requested during the answer."""
+    db.rollback()
+    db.expire_all()
+    return db.get(AgentRun, run_id)
 
 
 def finish(db: Session, run: AgentRun, error: Optional[str]) -> None:
@@ -214,18 +221,16 @@ async def execute(assistant: service.Assistant, run_id: str,
         except (KeyError, StopIteration):
             error = "modèle inconnu ou assistant non configuré"
         except asyncio.CancelledError:
-            if not stopped(run_id):
+            if current is None or not stopped(run_id):
                 raise  # the worker itself is stopping
-            current.uncancel()  # type: ignore[union-attr]
+            current.uncancel()
         except Exception as e:  # noqa: BLE001 — one failed run never stops the worker
             log.warning("run %s failed: %s", run_id, type(e).__name__)
             error = f"échec : {type(e).__name__}"
         finally:
             if watcher is not None:
                 watcher.cancel()
-        db.rollback()  # whatever the turn left half-written; its saved rows are committed
-        db.expire_all()  # read the run afresh: it may have been stopped meanwhile
-        run = db.get(AgentRun, run_id) or run
+        run = reload_after_answer(db, run_id) or run
         if run.status == "stopped":
             return run.status  # its owner stopped it: no pick is news, no status to write
         if routine is not None and error is None and shown:
