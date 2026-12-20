@@ -363,7 +363,9 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
     loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
     kind = r.get("property_type") if r.get("property_type") in PROPERTY_TYPES else None
     listing_id = str(r["listing_id"]) if r.get("listing_id") else None
-    if lots is not None:
+    if rent is not None:
+        home = cashflow.Rental(price, rent, **given, property_type=kind)
+    else:
         try:
             parsed = cashflow.lots_from(lots)
         except ValueError as e:
@@ -372,9 +374,6 @@ def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
         if why:
             raise _Refused(f"bien {n}, {why}")
         home = cashflow.Rental.from_lots(price, parsed, **given, property_type=kind)
-    else:
-        assert rent is not None
-        home = cashflow.Rental(price, rent, **given, property_type=kind)
     out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
                                    loan["monthly_payment"],
                                    works_financed=r.get("works_financed") is not False)

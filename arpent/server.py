@@ -1455,15 +1455,14 @@ async def rental_cashflow(
         if (rent_monthly is None) == (lots is None):
             raise ValueError("rent_monthly ou lots, l'un des deux (pas les deux : un loyer "
                              "par lot ne s'ajoute pas à un total)")
-        if lots is not None:
+        if rent_monthly is not None:
+            home = cashflow.Rental(price, rent_monthly, **given)
+        else:
             parsed = cashflow.lots_from(lots)
             why = await asyncio.to_thread(verify_lots, parsed, listing_id, _cached_texts)
             if why:
                 return {"error": f"invalid lots: {why}"}
             home = cashflow.Rental.from_lots(price, parsed, **given)
-        else:
-            assert rent_monthly is not None
-            home = cashflow.Rental(price, rent_monthly, **given)
         tax = cashflow.Tax(tax_regime, tax_bracket_pct)
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
         out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,

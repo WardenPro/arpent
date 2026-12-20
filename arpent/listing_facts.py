@@ -375,10 +375,8 @@ def _rent(facts: dict[str, Any], lots: list[_Lot], a: _Amount, gap: str, head: s
     if floor and k == "logement":
         label = f"{label} ({' '.join(floor.group(0).split())})"
     lot = _Lot(k, label, round(monthly, 2), a.basis, "an" if yearly else "mois", quote,
-               count=count, each=a.each or bool(re.search(r"[x×]\s*$", gap)))
-    if re.search(rf"{_COUNT}\s*[x×]\s*$", gap, re.I):
-        c = re.search(rf"{_COUNT}\s*[x×]\s*$", gap, re.I)
-        assert c is not None
+               count=count, each=a.each)
+    if c := re.search(rf"{_COUNT}\s*[x×]\s*$", gap, re.I):
         lot.count = WORDS.get(c.group(1).lower()) or int(c.group(1))
         lot.each = True
     lot.potential = bool(_POTENTIAL.search(gap))
