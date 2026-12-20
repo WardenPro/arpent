@@ -135,12 +135,18 @@ test('zoomed in, the sections are painted; two clicked on are compared', async (
   await expect(page.getByRole('button', { name: '2 zones comparées' })).toBeVisible()
   await expect(panel.getByRole('tab', { name: 'Prix' })).toHaveAttribute('aria-selected', 'true')
   await expect(panel.getByTestId('price-median')).toHaveCount(2)
+  const gap = panel.getByText(/% par rapport à la réf\./)
+  await expect(gap).toBeVisible()
+  const original = await gap.innerText()
   await panel.getByRole('tab', { name: 'Évolution' }).click()
   await expect(panel.getByTestId('evolution-line')).toHaveCount(2)
 
   // The other one as the reference.
   await panel.getByRole('button', { name: 'Prendre Nancy · section AE comme référence' }).click()
   await expect(zones.first()).toContainText('Nancy · section AE (réf.)')
+  await panel.getByRole('tab', { name: 'Prix' }).click()
+  await expect(gap).toBeVisible()
+  await expect(gap).not.toHaveText(original)
 
   const axe = await new AxeBuilder({ page }).include('[aria-label="Zones comparables"]').analyze()
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
