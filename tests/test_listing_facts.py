@@ -2,6 +2,8 @@
 check that keeps a lot said to come from the ad honest."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings, strategies as st
 
@@ -188,6 +190,343 @@ def test_a_long_clause_is_quoted_around_its_amount():
     assert "480 € HC" in lot["quote"] and lot["quote"] in text
 
 
+def window(text, start, end):
+    """What a long clause is quoted by: its whole words from 120 characters
+    before the amount to 60 after it, without the punctuation at its ends."""
+    words = [m for m in re.finditer(r"\S+", text) if m.start() >= start - 120
+             and m.end() <= end + 60]
+    return text[words[0].start():words[-1].end()].strip(" -•*·–—:,")
+
+
+FILLER = "immeuble ancien rénové avec goût, proche des commerces et des écoles, "
+
+
+@pytest.mark.parametrize("flat", ["T2", "beau T2", "grand T2", "petit T2", "superbe T2",
+                                  "lumineux T2", "agréable T2", "magnifique T2", "T2 traversant",
+                                  "joli T2 refait"])
+@pytest.mark.parametrize("tenant", ["âgé", "fidèle", "sérieux", "solvable", "en place",
+                                    "très sérieux", "fonctionnaire", "retraité"])
+def test_a_long_clause_is_cut_between_words(flat, tenant):
+    text = (f"Bel {FILLER * 2}dont un {flat} loué 480 € HC à un locataire {tenant} depuis "
+            f"2015, {FILLER * 2}")
+    lot, = facts(text)["lots"]
+    at = text.index("480 €")
+    assert lot["quote"] == window(text, at, at + len("480 €"))
+    assert len(lot["quote"]) <= lf.QUOTE_CHARS
+
+
+def test_a_long_clause_with_its_amount_last_is_quoted_to_its_end():
+    text = f"Bel {FILLER * 3}dont un T2 loué 480 € HC"
+    lot, = facts(text)["lots"]
+    assert lot["quote"] == window(text, len(text) - 8, len(text) - 3)
+    assert lot["quote"].endswith("dont un T2 loué 480 € HC")
+
+
+def test_a_long_clause_without_a_space_is_cut_at_its_amount():
+    text = "Réf:" + "A1B2" * 40 + ":480€HC:" + "C3D4" * 40
+    assert facts(text)["lots"] == [read("logement", 480, "480€", basis="hc")]
+
+
+@pytest.mark.parametrize("ending", ["", "etc."])
+def test_a_long_clause_with_its_amount_first_is_quoted_from_its_start(ending):
+    text = f"T2 loué 480 € HC à un locataire sérieux, {FILLER * 3}{ending}"
+    lot, = facts(text)["lots"]
+    assert lot["quote"] == window(text, 8, 13)
+    assert lot["quote"].startswith("T2 loué 480 € HC à un")
+
+
+@pytest.mark.parametrize("size", [190, lf.QUOTE_CHARS])
+def test_a_clause_up_to_the_longest_quote_is_quoted_whole(size):
+    """Even with its amount at its end, far from its start, and after another clause."""
+    tail = " loué 480 € HC"
+    clause = (FILLER * 3)[:size - len(tail)] + tail
+    assert len(clause) == size
+    lot, = facts("Immeuble de rapport.\n" + clause)["lots"]
+    assert lot["quote"] == clause
+
+
+# ------------------------------------------------------------------ extract, ad by ad
+
+NOTHING = {"units": None, "lots": [], "rent_total": None, "charges": None,
+           "property_tax_annual": None, "rented": None, "dpe": None, "unclear": []}
+
+
+def read(label, rent, quote, kind="logement", basis=None, charges=None, amount=None,
+         period="mois"):
+    """A lot as `extract` gives it."""
+    return {"kind": kind, "label": label, "rent_monthly": rent, "charges_monthly": charges,
+            "basis": basis, "amount": rent if amount is None else amount, "period": period,
+            "source": "annonce", "quote": quote}
+
+
+def doubt(about, quote, reason, amount=None):
+    """An entry of `unclear`."""
+    return {"about": about, "quote": quote, "reason": reason,
+            **({} if amount is None else {"amount": amount})}
+
+
+def total(monthly, quote, amount=None, period="mois", basis=None):
+    return {"monthly": monthly, "amount": monthly if amount is None else amount,
+            "period": period, "basis": basis, "quote": quote}
+
+
+UNPRICED = "dit loué, sans loyer chiffré dans l'annonce"
+TWO_TOTALS = "deux totaux de loyers différents"
+APART = "Immeuble de 2 appartements loués 400 € HC et 450 € HC."
+CHARGES_TWICE = "Charges : 40 € par mois pour le T2, 35 € pour le T3"
+TAX_TWICE = "Taxe foncière : 900 € pour l'immeuble, 150 € pour les garages."
+GARAGE_BETWEEN = "T2 loué 450 € HC, prix 95 000 €, garage 60 € HC"
+ENUM_TOTAL = "2 appartements loués 400 € HC et 450 € HC, soit au total 850 €."
+PLACES = "Trois places de parking louées 40 € chacune."
+PLACES_EACH = "Places de parking louées 40 € l'unité."
+CC_EQUAL = "Parking loué 30 € charges comprises dont 30 € de charges."
+UNITS_TWICE = "Immeuble de 3 appartements, dont 2 logements loués."
+TOTAL_DIFF = "Revenus locatifs : 1 333,50 €/mois, soit 16 020 € par an."
+
+# (title, description, what `extract` reads there beside NOTHING); `summary` aside.
+ADS = {
+    # A list under a header: the header says these are rents, through a
+    # sentence that names nothing (« Bon état »), even with no HC or CC.
+    "header-without-basis": (None, "Revenus locatifs : \n- T2 : 450 €\nBon état général.\n"
+                             "- T3 : 520 €\nDPE : C", {
+        "lots": [read("T2", 450, "T2 : 450 €"), read("T3", 520, "T3 : 520 €")],
+        "dpe": {"value": "C", "quote": "DPE : C", "origin": "texte"},
+        "unclear": [doubt("T2", "T2 : 450 €", lf.BASIS_UNKNOWN, 450),
+                    doubt("T3", "T3 : 520 €", lf.BASIS_UNKNOWN, 520)]}),
+    # A sentence of another role ends the list: what follows is read alone.
+    "a-sentence-of-another-role-ends-the-list": (
+        None, "Loyers :\n- T2 : 450 € HC\nBien en copropriété.\n- Studio 380 € HC", {
+            "lots": [read("T2", 450, "T2 : 450 € HC", basis="hc"),
+                     read("studio", 380, "Studio 380 € HC", basis="hc")]}),
+    # « charges » in a sentence that does not end with « : » is no header.
+    "no-header-without-a-colon": (None, "Charges de copropriété en sus.\nT2 : 450 € HC", {
+        "lots": [read("T2", 450, "T2 : 450 € HC", basis="hc")]}),
+    "garages-said-rented-in-their-own-sentence": (
+        "Immeuble 2 appartements", f"{APART}\nDeux garages également loués.\nUne cave Louée.", {
+            "units": {"value": 2, "quote": "Immeuble 2 appartements"},
+            "lots": [read("appartement", 400, APART, basis="hc"),
+                     read("appartement", 450, APART, basis="hc")],
+            "unclear": [doubt("2 garages", "Deux garages également loués.", UNPRICED),
+                        doubt("cave", "Une cave Louée.", UNPRICED)]}),
+    "a-cave-rented-with-the-flat": (None, "Appartement t3 loué 650 € HC et une cave louée", {
+        "lots": [read("T3", 650, "Appartement t3 loué 650 € HC et une cave louée", basis="hc")],
+        "unclear": [doubt("cave", "Appartement t3 loué 650 € HC et une cave louée", UNPRICED)]}),
+    "a-garage-rented-after-the-rent": (None, "T 2 loué 480 € HC avec garage, également Loué.", {
+        "lots": [read("T2", 480, "T 2 loué 480 € HC avec garage, également Loué.", basis="hc")],
+        "unclear": [doubt("garage", "T 2 loué 480 € HC avec garage, également Loué.",
+                          UNPRICED)]}),
+    "charges-inside-the-rent": (None, "Loyer T2 : 600 € (Dont 50 € de charges)", {
+        "lots": [read("T2", 550, "Loyer T2 : 600 € (Dont 50 € de charges)", basis="cc",
+                      charges=50, amount=600)]}),
+    "charges-on-top-of-the-rent": (None, "T3 loué 410 € + 30 € de charges", {
+        "lots": [read("T3", 410, "T3 loué 410 € + 30 € de charges", basis="hc", charges=30)]}),
+    "charges-comprises-is-a-rent": (None, "T2 loué 625 € charges comprises.", {
+        "lots": [read("T2", None, "T2 loué 625 € charges comprises.", basis="cc", amount=625)],
+        "unclear": [doubt("T2", "T2 loué 625 € charges comprises.", lf.CC_UNKNOWN, 625)]}),
+    "charges-incluses-and-their-amount": (
+        None, "Studio loué 450 € charges incluses dont 40 € de charges.", {
+            "lots": [read("studio", 410, "Studio loué 450 € charges incluses dont 40 € de "
+                          "charges.", basis="cc", charges=40, amount=450)]}),
+    "charges-as-large-as-the-rent-leave-none": (None, CC_EQUAL, {
+        "lots": [read("parking", None, CC_EQUAL, kind="garage", basis="cc", charges=30,
+                      amount=30)],
+        "unclear": [doubt("parking", CC_EQUAL, lf.CC_UNKNOWN, 30)]}),
+    "a-rent-with-cents": (None, "Studio loué 390,50 € CC dont 40 € de charges.", {
+        "lots": [read("studio", 350.5, "Studio loué 390,50 € CC dont 40 € de charges.",
+                      basis="cc", charges=40, amount=390.5)]}),
+    "places-each": (None, PLACES, {
+        "lots": [read(f"place de parking {n}/3", 40, PLACES, kind="garage")
+                 for n in (1, 2, 3)]}),
+    "places-each-without-their-number": (None, PLACES_EACH, {
+        "lots": [read("place de parking", 40, PLACES_EACH, kind="garage")],
+        "unclear": [doubt("places de parking", PLACES_EACH,
+                          "40 € chacun sans leur nombre : un seul compté, à confirmer", 40)]}),
+    "locaux-each": (None, "2 locaux commerciaux loués 800 € HC chacun.", {
+        "lots": [read(f"local {n}/2", 800, "2 locaux commerciaux loués 800 € HC chacun.",
+                      kind="local", basis="hc") for n in (1, 2)]}),
+    "n-times-a-rent": (None, "4 box loués 4 X 55 €.", {
+        "lots": [read(f"box {n}/4", 55, "4 box loués 4 X 55 €.", kind="garage")
+                 for n in (1, 2, 3, 4)]}),
+    "two-garages-each": (None, "2 garages loués 50 € chacun.", {
+        "lots": [read(f"garage {n}/2", 50, "2 garages loués 50 € chacun.", kind="garage")
+                 for n in (1, 2)]}),
+    "two-garages-for-one-sum": (None, "2 garages loués 100 €.", {
+        "lots": [read("2 garages", 100, "2 garages loués 100 €.", kind="garage")],
+        "unclear": [doubt("2 garages", "2 garages loués 100 €.",
+                          "100 € pour les 2 ou chacun ? Lu comme le total, à confirmer",
+                          100)]}),
+    # Several caves for one rent: their total, not a rent each.
+    "caves-for-one-rent": (None, "Caves louées 30 € par mois.", {
+        "lots": [read("caves", 30, "Caves louées 30 € par mois.", kind="autre")]}),
+    "a-local-without-hc-or-cc": (None, "Local commercial loué 850 € par mois.", {
+        "lots": [read("local commercial", 850, "Local commercial loué 850 € par mois.",
+                      kind="local")],
+        "unclear": [doubt("local commercial", "Local commercial loué 850 € par mois.",
+                          lf.BASIS_UNKNOWN, 850)]}),
+    "a-garage-rented-by-the-year": (None, "Garage loué 610 € par an.", {
+        "lots": [read("garage", 50.83, "Garage loué 610 € par an.", kind="garage",
+                      amount=610, period="an")]}),
+    "an-amount-starts-its-line": (None, "Loyer actuel :\n650 € HC", {
+        "lots": [read("logement", 650, "650 € HC", basis="hc")]}),
+    "a-price-between-two-rents": (None, GARAGE_BETWEEN, {
+        "lots": [read("T2", 450, GARAGE_BETWEEN, basis="hc"),
+                 read("garage", 60, GARAGE_BETWEEN, kind="garage", basis="hc")]}),
+    "two-rents-after-a-plural": (None, "Loyers : 400 € et 450 €", {
+        "lots": [read("logement", 400, "Loyers : 400 € et 450 €"),
+                 read("logement", 450, "Loyers : 400 € et 450 €")],
+        "unclear": [doubt("logement", "Loyers : 400 € et 450 €", lf.BASIS_UNKNOWN, 400)]}),
+    "one-rent-after-a-plural-is-the-total": (None, "Loyers : 1 200 € par mois", {
+        "rent_total": total(1200, "Loyers : 1 200 € par mois")}),
+    "the-total-of-two-flats": (None, "Loyer total des 2 appartements : 900 € HC.", {
+        "units": {"value": 2, "quote": "Loyer total des 2 appartements : 900 € HC."},
+        "rent_total": total(900, "Loyer total des 2 appartements : 900 € HC.", basis="hc")}),
+    "the-total-of-one-flat-is-its-rent": (None, "Loyer total du T2 : 450 € HC.", {
+        "lots": [read("T2", 450, "Loyer total du T2 : 450 € HC.", basis="hc")]}),
+    "an-enumeration-and-its-total": (None, ENUM_TOTAL, {
+        "units": {"value": 2, "quote": ENUM_TOTAL},
+        "lots": [read("appartement", 400, ENUM_TOTAL, basis="hc"),
+                 read("appartement", 450, ENUM_TOTAL, basis="hc")],
+        "rent_total": total(850, ENUM_TOTAL)}),
+    "a-yearly-total-in-cents": (None, "Loyer annuel 16 025 € HC.", {
+        "rent_total": total(1335.42, "Loyer annuel 16 025 € HC.", amount=16025, period="an",
+                            basis="hc")}),
+    "a-total-a-month-and-a-year": (None, "Revenus locatifs : 1 335 €/mois, soit 16 020 € par an.", {
+        "rent_total": total(1335, "Revenus locatifs : 1 335 €/mois, soit 16 020 € par an.")}),
+    "totals-one-euro-apart-agree": (
+        None, "Revenus locatifs : 1 334 €/mois, soit 16 020 € par an.", {
+            "rent_total": total(1334, "Revenus locatifs : 1 334 €/mois, soit 16 020 € par an.")}),
+    "totals-further-apart-disagree": (None, TOTAL_DIFF, {
+        "rent_total": total(1333.5, TOTAL_DIFF),
+        "unclear": [doubt("loyer total", TOTAL_DIFF, TWO_TOTALS)]}),
+    "lots-2-percent-under-their-total": (
+        None, "Loyers : T2 480 € HC, T3 500 € HC. Total des loyers 1 000 € par mois.", {
+            "lots": [read("T2", 480, "Loyers : T2 480 € HC, T3 500 € HC.", basis="hc"),
+                     read("T3", 500, "Loyers : T2 480 € HC, T3 500 € HC.", basis="hc")],
+            "rent_total": total(1000, "Total des loyers 1 000 € par mois.")}),
+    "lots-1-percent-under-their-total": (
+        None, "Loyers : T2 490 € HC, T3 500 € HC. Total des loyers 1 000 € par mois.", {
+            "lots": [read("T2", 490, "Loyers : T2 490 € HC, T3 500 € HC.", basis="hc"),
+                     read("T3", 500, "Loyers : T2 490 € HC, T3 500 € HC.", basis="hc")],
+            "rent_total": total(1000, "Total des loyers 1 000 € par mois.")}),
+    "charges-said-twice-in-a-sentence": (None, CHARGES_TWICE, {
+        "charges": {"amount": 40, "period": "mois", "quote": CHARGES_TWICE},
+        "unclear": [doubt("charges", CHARGES_TWICE,
+                          "plusieurs montants de charges dans l'annonce")]}),
+    "two-taxes-in-a-sentence": (None, TAX_TWICE, {
+        "property_tax_annual": {"amount": 900, "quote": TAX_TWICE},
+        "unclear": [doubt("taxe foncière", TAX_TWICE,
+                          "deux montants de taxe foncière différents")]}),
+    "two-taxes-in-two-sentences": (None, "Taxe foncière : 900 €. Taxe foncière : 1 100 €.", {
+        "property_tax_annual": {"amount": 900, "quote": "Taxe foncière : 900 €."},
+        "unclear": [doubt("taxe foncière", "Taxe foncière : 1 100 €.",
+                          "deux montants de taxe foncière différents")]}),
+    "the-same-tax-twice": (None, "Taxe foncière : 900 €. TF : 900 €", {
+        "property_tax_annual": {"amount": 900, "quote": "Taxe foncière : 900 €."}}),
+    "a-tax-by-the-month": (None, "Taxe foncière 80 € par mois.", {
+        "unclear": [doubt("taxe foncière", "Taxe foncière 80 € par mois.",
+                          "taxe foncière donnée par mois : à confirmer")]}),
+    "a-number-of-flats-in-words": (None, "Immeuble de trois appartements. T2 loué 400 € HC.", {
+        "units": {"value": 3, "quote": "Immeuble de trois appartements."},
+        "lots": [read("T2", 400, "T2 loué 400 € HC.", basis="hc")],
+        "unclear": [doubt("nombre de logements", "Immeuble de trois appartements.",
+                          "1 loyer(s) de logement lu(s) pour 3 logements annoncés : les autres "
+                          "sont libres ou non chiffrés")]}),
+    "two-numbers-of-flats-in-a-sentence": (None, UNITS_TWICE, {
+        "unclear": [doubt("nombre de logements", UNITS_TWICE,
+                          "plusieurs nombres de logements : 2, 3")]}),
+    "two-numbers-of-flats-in-two-places": (
+        "Immeuble 4 appartements", "Immeuble de 3 logements, un local commercial au RDC.", {
+            "unclear": [doubt("nombre de logements", "Immeuble 4 appartements / Immeuble de 3 "
+                              "logements, un local commercial au RDC.",
+                              "plusieurs nombres de logements : 3, 4")]}),
+    "fifty-flats": (None, "Résidence de 50 logements.", {
+        "units": {"value": 50, "quote": "Résidence de 50 logements."}}),
+    "fifty-one-flats-is-not-a-building-for-sale": (None, "Résidence de 51 logements.", {}),
+    "a-quote-ends-with-its-street": (None, "T2 loué 450 € HC, rue Pie X", {
+        "lots": [read("T2", 450, "T2 loué 450 € HC, rue Pie X", basis="hc")]}),
+    "the-title-alone": ("Studio loué 380 € HC", None, {
+        "lots": [read("studio", 380, "Studio loué 380 € HC", basis="hc")]}),
+    "sold-free": (None, "Maison vendue libre de toute occupation. Prix 180 000 €.", {
+        "rented": {"value": False, "quote": "Maison vendue libre de toute occupation."}}),
+    "the-mulhouse-building": (MULHOUSE_TITLE, MULHOUSE, {
+        "units": {"value": 3, "quote": MULHOUSE_TITLE},
+        "lots": [read("T2 (RDC)", 300, "Au RDC : T2 de 45 m² loué 300 € HC.", basis="hc"),
+                 read("T3 (1er étage)", 410, "Au 1er étage : T3 de 62 m² loué 410 € HC + 30 € "
+                      "de charges.", basis="hc", charges=30),
+                 *(read(f"garage {n}/3", 50, "3 garages loués 50 € chacun.", kind="garage")
+                   for n in (1, 2, 3))],
+        "property_tax_annual": {"amount": 1250, "quote": "Taxe foncière : 1 250 €."},
+        "rented": {"value": True,
+                   "quote": "Immeuble de rapport de 3 appartements, vendu loué."},
+        "dpe": {"value": "D", "quote": "DPE : D.", "origin": "texte"},
+        "unclear": [doubt("T3 (2e étage)", "Au 2e étage : T3 de 65 m² libre, loyer estimé "
+                          "625 € CC.", lf.POTENTIAL, 625),
+                    doubt("nombre de logements", MULHOUSE_TITLE,
+                          "2 loyer(s) de logement lu(s) pour 3 logements annoncés : les autres "
+                          "sont libres ou non chiffrés")]}),
+}
+
+
+@pytest.mark.parametrize("title,description,expected", ADS.values(), ids=ADS.keys())
+def test_an_ad_reads_as(title, description, expected):
+    f = lf.extract(title, description)
+    f.pop("summary")
+    assert f == {**NOTHING, **expected}
+
+
+# The bounds of a rent: a lot from 10 € to 10 000 € a month, a total from
+# 10 € a month to 500 000 € a year; out of them, no rent is read.
+@pytest.mark.parametrize("text,key,value", [
+    ("Cave louée 10 €.", "lots", [read("cave", 10, "Cave louée 10 €.", kind="autre")]),
+    ("Cave louée 9 €.", "lots", []),
+    ("Local commercial loué 10 000 € HC.", "lots",
+     [read("local commercial", 10_000, "Local commercial loué 10 000 € HC.", kind="local",
+           basis="hc")]),
+    ("Local commercial loué 10 001 € HC.", "lots", []),
+    ("Revenus locatifs : 120 € par an.", "rent_total",
+     total(10, "Revenus locatifs : 120 € par an.", amount=120, period="an")),
+    ("Revenus locatifs : 119 € par an.", "rent_total", None),
+    ("Revenus locatifs : 500 000 € par an.", "rent_total",
+     total(41_666.67, "Revenus locatifs : 500 000 € par an.", amount=500_000, period="an")),
+    ("Revenus locatifs : 500 001 € par an.", "rent_total", None),
+])
+def test_the_bounds_of_a_rent(text, key, value):
+    assert facts(text)[key] == value
+
+
+def test_what_the_model_is_told_to_do_with_the_facts():
+    assert facts("T2 loué 450 € HC")["summary"] == (
+        "Faits lus dans l'annonce, chacun avec son passage (`quote`). Passe `lots` tels quels "
+        "au cash-flow (avec listing_id), complète les lots qui manquent avec source « estime » "
+        "ou « utilisateur », et dis chaque point de `unclear` au lieu de le trancher.")
+    # A total alone is a fact too.
+    assert facts("Loyer annuel 16 020 € HC.")["summary"] == facts("T2 loué 450 € HC")["summary"]
+    assert facts("Bel appartement lumineux.")["summary"] == (
+        "Aucun loyer chiffré dans l'annonce : estime-le (rent_estimate) avec source « estime », "
+        "et dis-le.")
+
+
+@pytest.mark.parametrize("key", ["energy_rate", "dpe", "DPE", "classe_energie"])
+def test_the_dpe_of_each_attribute_the_sites_use(key):
+    assert facts("DPE : E", attributes={key: " b "})["dpe"] == {
+        "value": "B", "quote": f"{key} : B", "origin": "attributs"}
+
+
+@pytest.mark.parametrize("attributes,dpe,expected", [
+    ({"energy_rate": "N"}, None, {"value": "E", "quote": "DPE : E", "origin": "texte"}),
+    ({"energy_rate": None}, None, {"value": "E", "quote": "DPE : E", "origin": "texte"}),
+    ({"energy_rate": "AB"}, "c", {"value": "E", "quote": "DPE : E", "origin": "texte"}),
+])
+def test_an_attribute_that_is_no_class_leaves_the_text(attributes, dpe, expected):
+    assert facts("DPE : E", attributes=attributes, dpe=dpe)["dpe"] == expected
+
+
+@pytest.mark.parametrize("dpe,expected", [("g", "G"), ("N", None), ("AB", None), ("", None)])
+def test_the_dpe_the_cache_holds_comes_last(dpe, expected):
+    assert facts("Bel appartement", dpe=dpe)["dpe"] == (
+        expected and {"value": expected, "quote": None, "origin": "attributs"})
+
+
 PIECES = ["Immeuble de 3 appartements", "vendu loué", "T2 loué 300 € HC", "T3 : 410 € CC",
           "dont 30 € de charges", "+ 25 € de charges", "studio libre, loyer estimé 400 €",
           "2 garages loués 45 € chacun", "Taxe foncière 900 €", "prix 150 000 €", "Loyers :",
@@ -220,10 +559,25 @@ def test_any_text_reads_and_each_lot_passes_its_own_check(text):
     ("loyer CC : 500 €", 500, "cc", None),
     ("410e h.c.", 410, "hc", None),
     ("18 k€ annuels", 18000, None, "an"),
+    ("Loyer HC : 450 €", 450, "hc", None),
+    ("Hors charges : 450 € par mois", 450, "hc", "mois"),
 ])
 def test_amounts_and_what_follows_them(text, value, basis, period):
     a, = lf.amounts(text)
     assert (a.value, a.basis, a.period) == (value, basis, period)
+
+
+@pytest.mark.parametrize("text,read", [
+    # What follows the next amount is its own, what precedes the one before too.
+    ("Loyers 300 € et 400 € HC", [(300, None, None), (400, "hc", None)]),
+    ("Loyers HC : 300€, 400€", [(300, "hc", None), (400, None, None)]),
+    # « 35 € » goes with the month written right before it, not with the year
+    # of the amount before.
+    ("Charges : 480 €/an, 40 €/mois, 35 €", [(480, None, "an"), (40, None, "mois"),
+                                             (35, None, "mois")]),
+])
+def test_what_is_written_around_one_amount_is_not_another_ones(text, read):
+    assert [(a.value, a.basis, a.period) for a in lf.amounts(text)] == read
 
 
 @pytest.mark.parametrize("text", ["2e étage", "T3 de 65 m²", "F2", "classe énergie D",
@@ -300,3 +654,86 @@ def test_verify_lots_checks_only_the_lots_read_in_the_ad():
     assert lf.verify_lots(good, None, texts).startswith(
         "lot 1 : source « annonce » sans listing_id")
     assert "introuvable dans le cache" in lf.verify_lots(good, "zz", texts)
+
+
+LONG = ("Au RDC : T2 de 45 m² loué 300 € HC, refait à neuf en 2021, cuisine équipée, double "
+        "vitrage, chauffage individuel au gaz, cave et grenier")
+
+
+@pytest.mark.parametrize("text,quote,rent,charges,why", [
+    (AD, None, 300, 0, "quote manquante : cite le passage de l'annonce qui donne ce loyer"),
+    (AD, "loué 999 € HC", 999, 0,
+     "« loué 999 € HC » ne figure pas dans l'annonce : cite son passage exact"),
+    # A long quote is said by its first 120 characters.
+    (AD, LONG, 300, 0, f"« {LONG[:120]} » ne figure pas dans l'annonce : cite son passage exact"),
+    (AD, "Au RDC : T2 de 45 m²", 300, 0,
+     "« Au RDC : T2 de 45 m² » ne contient aucun montant : cite le passage du loyer"),
+    (AD, "loyer estimé 625 € CC", 585, 40, "« loyer estimé 625 € CC » donne un loyer estimé ou "
+     "espéré, pas un loyer en place : source « estime »"),
+    ("Appartement loué 625 € CC.", "loué 625 € CC", 625, 0, "« loué 625 € CC » donne un loyer "
+     "charges comprises : passe le loyer hors charges en rent_monthly et les charges en "
+     "charges_monthly (estimées si l'annonce ne les donne pas, et dis-le)"),
+    (AD, "loué 410 € HC", 380, 30, "« loué 410 € HC » donne déjà un loyer hors charges : "
+     "rent_monthly = 410 €, sans en retirer de charges"),
+    # The same, a year: the rent of a month is said.
+    ("Studio loué 4 920 € HC par an.", "Studio loué 4 920 € HC par an", 380, 30,
+     "« Studio loué 4 920 € HC par an » donne déjà un loyer hors charges : rent_monthly = "
+     "410 €, sans en retirer de charges"),
+    (AD, "loué 300 € HC", 1335, 40, "aucun montant de « loué 300 € HC » ne fait 1\u202f335 € "
+     "par mois ni 1\u202f375 € charges comprises, ni le même chiffre par an : un loyer de "
+     "l'annonce se recopie lot par lot, jamais additionné"),
+    (AD, "loué 300 € HC", 1335, 0, "aucun montant de « loué 300 € HC » ne fait 1\u202f335 € "
+     "par mois ni le même chiffre par an : un loyer de l'annonce se recopie lot par lot, "
+     "jamais additionné"),
+])
+def test_what_a_refused_quote_is_told(text, quote, rent, charges, why):
+    assert lf.check_quote(text, quote, rent, charges) == why
+
+
+@pytest.mark.parametrize("text,quote,rent,backed", [
+    # Within 50 cents a month, or 6 € a year.
+    ("Studio loué 410,50 € HC.", "Studio loué 410,50 € HC", 410, True),
+    ("Studio loué 410,50 € HC.", "Studio loué 410,50 € HC", 409.5, False),
+    ("Studio loué 5 406 € HC par an.", "Studio loué 5 406 € HC par an", 450, True),
+    ("Studio loué 5 407 € HC par an.", "Studio loué 5 407 € HC par an", 450, False),
+    # The parts of a quote are found in their order, each after the one before.
+    (AD, "loué … 300 € HC", 300, True),
+    ("T2 loué 300 € HC.", "300 € HC … loué", 300, False),
+    # The punctuation around an ellipsis is not the ad's.
+    (AD, "T2 de 45 m², … 300 € HC", 300, True),
+    # A potential rent before another amount does not make that one potential.
+    ("T3 : loyer potentiel 700 euros, actuellement loué 620 euros HC.",
+     "loyer potentiel 700 euros, actuellement loué 620 euros HC", 620, True),
+])
+def test_how_close_and_in_what_order_a_quote_must_be(text, quote, rent, backed):
+    assert (lf.check_quote(text, quote, rent) is None) is backed
+
+
+@pytest.mark.parametrize("text,quote", [
+    ("Studio d'angle loué 380 € HC.", "Studio d’angle loué 380 € HC"),
+    ("Studio d'angle loué 380 € HC.", "Studio d‘angle loué 380 € HC"),
+    ("Studio d'angle loué 380 € HC.", "Studio d`angle loué 380 € HC"),
+    ("Résidence “Les Tilleuls” : studio loué 380 € HC.",
+     "Résidence «Les Tilleuls» : studio loué 380 € HC"),
+])
+def test_a_quote_may_write_its_quotes_and_apostrophes_its_own_way(text, quote):
+    assert lf.check_quote(text, quote, 380) is None
+
+
+def test_what_verify_lots_says():
+    def texts(ids):
+        return {"m1": AD + "\nStudio : 390 euros cc dont 40 euros de charges."}
+
+    good = [lot(300, quote="loué 300 € HC"),
+            lot(350, quote="Studio : 390 euros cc dont 40 euros de charges", charges=40)]
+    assert lf.verify_lots(good, "m1", texts) is None
+    assert lf.verify_lots([lot(585, "estime"), *good], None, texts) == (
+        "lot 2 : source « annonce » sans listing_id — passe l'id de l'annonce, dont le texte "
+        "vérifie le loyer, ou source « utilisateur » / « estime »")
+    assert lf.verify_lots(good, "zz", texts) == (
+        "annonce zz introuvable dans le cache : les lots source « annonce » ne peuvent pas être "
+        "vérifiés (reprends l'id de search_cache)")
+    assert lf.verify_lots([lot(410, quote="loué 410 € HC", label="T3")], "m1", texts) is None
+    assert lf.verify_lots([lot(380, quote="loué 410 € HC", charges=30, label="T3")], "m1",
+                          texts) == ("lot 1 (T3) : « loué 410 € HC » donne déjà un loyer hors "
+                                     "charges : rent_monthly = 410 €, sans en retirer de charges")
