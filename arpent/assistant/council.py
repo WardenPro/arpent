@@ -73,8 +73,8 @@ Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list[loop.LoopEvent]]]
 
 def system_prompt(seed: agents.Seed) -> str:
     """Same shape as a chat with the specialist (`service.system_prompt`),
-    never the paid rule."""
-    return (f"{loop.system_prompt(False)}\n\n# Ton rôle : {seed.name}\n\n"
+    never the paid rule nor the search form: no person reads a specialist."""
+    return (f"{loop.system_prompt(False, form=False)}\n\n# Ton rôle : {seed.name}\n\n"
             f"{agents.instructions(seed)}\n\nUn autre agent te consulte : réponds "
             "en points courts et chiffrés, sans formule de politesse.")
 

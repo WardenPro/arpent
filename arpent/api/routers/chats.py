@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.responses import StreamingResponse
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import Chat, ChatMessage, Document, User
-from ...assistant import agents, runs, service, turns
+from ...assistant import agents, runs, service, turns, ui_tools
 from ..auth import current_user
 from ..ratelimit import CHAT
 from ..schemas import (
@@ -115,6 +115,7 @@ def _display(row: ChatMessage) -> ChatMessageOut | None:
         return ChatMessageOut(id=row.id, role=row.role, content=row.content,
                               tools=meta.get("tools", []), blocks=meta.get("blocks", []),
                               documents=meta.get("documents", []),
+                              search_form=meta.get("search_form"),
                               stopped=bool(meta.get("stopped")), created_at=row.created_at)
     return None
 
@@ -184,23 +185,37 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         raise HTTPException(status_code=400, detail="modèle inconnu ou assistant non configuré") from None
     if body.council_model and body.council_model not in helper.config.model_ids():
         raise HTTPException(status_code=400, detail="modèle des spécialistes inconnu")
+    form = _criteria(body)
     try:
         run = turns.begin(db, chat, body.text, body.model, body.council_model)
     except turns.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
-    return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body),
+    return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body,
+                                     form),
                              media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 async def _stream(pool: turns.Turns, helper: service.Assistant, run_id: str, user_id: str,
-                  chat_id: str, body: MessageIn) -> AsyncIterator[str]:
+                  chat_id: str, body: MessageIn,
+                  form: Optional[dict[str, Any]] = None) -> AsyncIterator[str]:
     # The turn is its own task: when the browser leaves, this generator is
     # closed and the turn goes on, writing to the database.
     follower = pool.start(helper, run_id, user_id, chat_id, body.text, body.model,
-                          list(dict.fromkeys(body.document_ids)))
+                          list(dict.fromkeys(body.document_ids)), form)
     async for ev in follower.events():
         yield _sse(ev.type, ev.data)
+
+
+def _criteria(body: MessageIn) -> Optional[dict[str, Any]]:
+    """The search form's criteria, tidied as the tool tidies its own (blank
+    ones dropped); None when there are none, as for a typed message."""
+    if body.search_form is None:
+        return None
+    form = ui_tools.criteria(body.search_form.model_dump(exclude_none=True))
+    if isinstance(form, str):  # the schema has the same bounds: kept as a last guard
+        raise HTTPException(status_code=400, detail=form)
+    return form or None
 
 
 def _own_documents(db: Session, user_id: str, ids: list[str]) -> list[Document]:

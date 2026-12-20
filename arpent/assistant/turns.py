@@ -25,7 +25,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -122,10 +122,12 @@ class Turns:
             task.cancel()
 
     def start(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,
-              text: str, model: Optional[str], document_ids: list[str]) -> Follower:
+              text: str, model: Optional[str], document_ids: list[str],
+              form: Optional[dict[str, Any]] = None) -> Follower:
+        """`form`: the criteria of a message sent from the search form."""
         follower = Follower()
         task = asyncio.create_task(self._run(helper, run_id, user_id, chat_id, text, model,
-                                             document_ids, follower))
+                                             document_ids, follower, form))
         self.tasks.add(task)  # a task nobody references can be collected mid-run
         self.by_run[run_id] = task
         task.add_done_callback(self.tasks.discard)
@@ -134,7 +136,7 @@ class Turns:
 
     async def _run(self, helper: service.Assistant, run_id: str, user_id: str, chat_id: str,
                    text: str, model: Optional[str], document_ids: list[str],
-                   follower: Follower) -> None:
+                   follower: Follower, form: Optional[dict[str, Any]] = None) -> None:
         error: Optional[str] = None
         current = asyncio.current_task()
         watcher = asyncio.create_task(runs.watch(run_id, current, self.poll)) if current else None
@@ -148,7 +150,8 @@ class Turns:
                     docs = _own_documents(db, user_id, document_ids)
                     async with asyncio.timeout(self.timeout):
                         async for ev in service.answer(helper, db, chat, text, model,
-                                                       documents=docs, budget=self.budget):
+                                                       documents=docs, budget=self.budget,
+                                                       form=form):
                             if ev.type == "error":
                                 error = str(ev.data.get("message") or "échec")
                             follower.put(ev)

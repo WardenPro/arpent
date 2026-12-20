@@ -11,6 +11,12 @@ a call whose system prompt says « # Ton rôle : <agent name> » plays that
 role's own turns. That is how the demo scripts the general agent and the
 specialists it consults in parallel, each on its own counter.
 
+A role may also be `{"questions": [[...], [...]]}`: one script per question
+of the conversation, the first for its first question, and so on (the last
+one for any question after). A provider lives for one answer, so its
+counters start again at each question: this is how the demo scripts a
+conversation that goes on, such as the search form and the search it asks for.
+
 A question that carries images gets, outside the script, a reply that counts
 them: the demo shows that a pasted image reached the model.
 
@@ -42,7 +48,7 @@ DEFAULT_SCRIPT: list[dict[str, Any]] = [{"text": "Bonjour ! (réponse du modèle
 
 class FakeProvider:
     def __init__(self, script: list[dict[str, Any]] | dict[str, Any]) -> None:
-        roles: dict[str, list[dict[str, Any]]] = {}
+        roles: dict[str, list[dict[str, Any]] | dict[str, Any]] = {}
         if isinstance(script, dict):
             roles = dict(script.get("roles") or {})
             script = list(script.get("default") or [])
@@ -63,7 +69,7 @@ class FakeProvider:
             script, n = self.script, self.turn
             self.turn += 1
         else:
-            script, n = self.roles[role], self.role_turns.get(role, 0)
+            script, n = _for_question(self.roles[role], messages), self.role_turns.get(role, 0)
             self.role_turns[role] = n + 1
         return script[min(n, len(script) - 1)]
 
@@ -98,3 +104,13 @@ class FakeProvider:
             yield ToolCall(c.get("id", f"fake_{self.turn}_{i}"), c["name"], c.get("arguments", {}))
         yield Usage(sum(len(m.content) for m in messages) // 4, len(text) // 4)
         yield Done("tool_use" if calls else "end")
+
+
+def _for_question(script: list[dict[str, Any]] | dict[str, Any],
+                  messages: list[Message]) -> list[dict[str, Any]]:
+    """A role's script, or the one for this question of the conversation."""
+    if not isinstance(script, dict):
+        return script
+    scripts = list(script.get("questions") or [DEFAULT_SCRIPT])
+    asked = sum(1 for m in messages if m.role == "user")
+    return scripts[min(max(asked, 1), len(scripts)) - 1]
