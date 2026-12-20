@@ -16,7 +16,7 @@ import { lazy, Suspense, useCallback, useContext, useState, type ReactNode } fro
 import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
 import { ApiError, type Chip, type SearchFilters } from '../../api/client'
-import { useListingsPage } from '../../api/listings'
+import { MAX_PAGE, PAGE_SIZE, useListingsPage } from '../../api/listings'
 import { POIS_ZOOM, useMapPois, useSearchPins, type Bbox, type MapKind } from '../../api/map'
 import { narrowScreen } from '../../lib/screen'
 import {
@@ -41,10 +41,6 @@ import { ResultsColumn } from './ResultsColumn'
 import { SearchBox } from './SearchBox'
 
 const ResultsMap = lazy(() => import('./ResultsMap'))
-
-/** The page size of `useListingsPage`, and the API's last page. */
-const PAGE_SIZE = 20
-const MAX_PAGE = 500
 
 /** Where the search is: the « 📍 Bordeaux ✕ » line under the search field. */
 const PLACE_FIELDS = new Set(['city', 'zipcode', 'department', 'near'])

@@ -228,6 +228,17 @@ describe('Explorer — map view', () => {
     )
   })
 
+  it('caps both the page from the URL and the last page at the API limit', async () => {
+    const { spy } = await openMap('page=501&vue=carte', {
+      '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 500, total: 10_001 }) }),
+    })
+    const asked = requests(spy, '/api/v1/listings').at(-1)!.searchParams
+    expect(asked.get('page')).toBe('500')
+    expect(asked.get('page_size')).toBe('20')
+    expect(screen.getByRole('button', { name: 'Page 500' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Page suivante' })).toBeDisabled()
+  })
+
   it('pins the search inside the box shown, with its filters and not its page', async () => {
     const { spy } = await openMap('city=Bordeaux&price_max=500000&sort=price_asc&page=2&vue=carte')
     await screen.findByRole('button', { name: 'épingle far' })
