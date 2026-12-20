@@ -185,9 +185,10 @@ def commune_yield(
         tuple(params),
     )[0]
 
-    code = insee or rent.get("insee")
-    if not code and city:
-        code = _insee_of(city)
+    # city is set whenever insee is not: the first line of the function says so.
+    # equivalent mutant: `if city` only narrows the type for mypy, since `city`
+    # is always set when the code gets this far
+    code = insee or rent.get("insee") or (_insee_of(city) if city else None)
     commune = rent.get("city") or city
     n_rent = int(rent["n_rent"] or 0)
     # Too few rentals of ours: the « Carte des loyers » gives the commune's

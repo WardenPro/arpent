@@ -20,6 +20,7 @@ import {
 } from '../../api/documents'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { CATEGORIES, formatSize, isImage, memorySummary, readability } from './format'
+import { ProfileEditor } from './ProfileEditor'
 
 const DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
 const icon = 'rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg'
@@ -234,10 +235,10 @@ export function DocumentsPage() {
     <div className="workspace-page documents-page">
       <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
       <p className="mt-1 text-sm text-muted">
-        Votre base de connaissances : bulletins de salaire, offre de prêt, relevés, compromis… Les
-        documents en mémoire sont lus par l’assistant dans toutes vos conversations, pour qu’il
-        connaisse votre situation sans que vous la répétiez. Vos documents ne sont visibles que de
-        vous.
+        Votre base de connaissances : votre profil, et vos bulletins de salaire, offre de prêt,
+        relevés, compromis… Le profil et les documents en mémoire sont lus par l’assistant dans
+        toutes vos conversations, pour qu’il connaisse votre situation sans que vous la répétiez.
+        Les images collées dans une conversation y restent. Tout ceci n’est visible que de vous.
       </p>
       {!!docs.data?.length && (
         <p className="mt-4 inline-flex items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-sm">
@@ -247,6 +248,7 @@ export function DocumentsPage() {
           </span>
         </p>
       )}
+      <ProfileEditor />
       <div
         onDragOver={(e) => {
           e.preventDefault()

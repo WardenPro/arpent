@@ -2,17 +2,24 @@
 should mutate for them, and which survivors are on those lines."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
+import os
+import signal
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterable
+import threading
+import time
+from collections.abc import Iterable, Iterator
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from click.exceptions import Abort
 
 # Named after its path, the way mutmut names it, so that the script's own
 # mutation run can tell which tests cover which of its functions.
@@ -303,19 +310,40 @@ def _mutant(status: str, *lines: int) -> Any:  # a Mutant
 
 
 def test_only_survivors_on_changed_lines_are_kept():
-    kept = [_mutant("survived", 4), _mutant("no tests", 7, 8), _mutant("not checked", 9)]
+    kept = [_mutant("survived", 4), _mutant("no tests", 7, 8)]
+    # A mutant left unrun is counted apart: the command stopped, or mutmut failed.
     dropped = [_mutant("survived", 5), _mutant("killed", 4), _mutant("timeout", 4),
-               _mutant("caught by type check", 4), _mutant("no tests", 1, 2)]
+               _mutant("caught by type check", 4), _mutant("no tests", 1, 2), _mutant("not checked", 9)]
     assert mutate_diff.failing_on_changed(dropped + kept, {3, 4, 8, 9}) == kept
 
 
-HEAD = "### Mutation du diff (Python)\n\nBase `0123456789ab` : 12 mutants dans les fonctions modifiées"
+SHA = "0123456789abcdef0123456789abcdef01234567"
+HEAD = "### Mutation du diff (Python)\n\nBase `0123456789ab` : 12 mutants sur les lignes modifiées"
+
+
+@pytest.mark.parametrize(("base", "label"), [
+    (SHA, "0123456789ab"),                                   # a full SHA, as merge-base prints it
+    ("origin/claude/mypy-tri", "origin/claude/mypy-tri"),    # a branch: never cut
+    ("origin/main", "origin/main"),
+    ("HEAD~1", "HEAD~1"),
+    ("abc123", "abc123"),                                    # a short SHA, already short
+    (SHA[:39], SHA[:39]),                                    # hex, but not a whole SHA
+    (SHA + "8", SHA + "8"),
+    ("0123456789abcdef0123456789abcdef0123456g", "0123456789abcdef0123456789abcdef0123456g"),
+])
+def test_the_base_is_shortened_only_when_it_is_a_full_sha(base, label):
+    assert mutate_diff.base_label(base) == label
+
+
+def test_the_summary_names_a_branch_base_whole():
+    text = mutate_diff.summary([], total=12, base="origin/claude/mypy-tri")
+    assert text.startswith("### Mutation du diff (Python)\n\nBase `origin/claude/mypy-tri` : 12 mutants")
 
 
 def test_the_summary_lists_each_survivor_with_its_diff():
     survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "-    return 1\n+    return 2")
-    assert mutate_diff.summary([survivor], total=12, base="0123456789abcdef") == (
-        f"{HEAD}, **1 survivant** sur les lignes modifiées "
+    assert mutate_diff.summary([survivor], total=12, base=SHA) == (
+        f"{HEAD}, **1 survivant** "
         "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
         "`# equivalent mutant: <raison>`) :\n"
         "\n`arpent.x.x_f__mutmut_3` (survived)\n\n```diff\n-    return 1\n+    return 2\n```\n")
@@ -323,14 +351,14 @@ def test_the_summary_lists_each_survivor_with_its_diff():
 
 def test_the_summary_counts_the_survivors():
     two = [Mutant(f"arpent.x.x_f__mutmut_{n}", "no tests", frozenset({4}), "d") for n in (1, 2)]
-    text = mutate_diff.summary(two, total=12, base="0123456789abcdef")
-    assert text.startswith(f"{HEAD}, **2 survivants** sur")
+    text = mutate_diff.summary(two, total=12, base=SHA)
+    assert text.startswith(f"{HEAD}, **2 survivants** (")
     assert "```\n\n`arpent.x.x_f__mutmut_2` (no tests)" in text
 
 
 def test_the_summary_says_so_when_nothing_survives():
-    assert mutate_diff.summary([], total=12, base="0123456789abcdef") == (
-        f"{HEAD}, aucun ne survit sur les lignes modifiées.\n")
+    assert mutate_diff.summary([], total=12, base=SHA) == (
+        f"{HEAD}, aucun ne survit.\n")
 
 
 EXCUSED = Mutant("arpent.x.x_f__mutmut_7", "survived", frozenset({4}),
@@ -338,8 +366,8 @@ EXCUSED = Mutant("arpent.x.x_f__mutmut_7", "survived", frozenset({4}),
 
 
 def test_the_summary_lists_the_excused_survivors_with_their_reason():
-    assert mutate_diff.summary([], total=12, base="0123456789abcdef", excused=[EXCUSED]) == (
-        f"{HEAD}, aucun survivant non justifié sur les lignes modifiées.\n"
+    assert mutate_diff.summary([], total=12, base=SHA, excused=[EXCUSED]) == (
+        f"{HEAD}, aucun survivant non justifié.\n"
         "\n1 mutant équivalent, justifié dans le code :\n"
         "\n`arpent.x.x_f__mutmut_7` (survived) : SQL keywords are case-insensitive\n"
         '\n```diff\n-    sql = "IS NULL"\n+    sql = "is null"\n```\n')
@@ -347,11 +375,30 @@ def test_the_summary_lists_the_excused_survivors_with_their_reason():
 
 def test_the_summary_lists_both_the_failing_and_the_excused():
     survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "d")
-    text = mutate_diff.summary([survivor], total=12, base="0123456789abcdef",
+    text = mutate_diff.summary([survivor], total=12, base=SHA,
                                excused=[EXCUSED, EXCUSED])
-    assert text.startswith(f"{HEAD}, **1 survivant** sur")
+    assert text.startswith(f"{HEAD}, **1 survivant** (")
     assert "\n2 mutants équivalents, justifiés dans le code :\n" in text
     assert text.index("mutmut_3") < text.index("mutmut_7")
+
+
+STOPPED = (f"### Mutation du diff (Python)\n\nBase `{SHA[:12]}` : **arrêté à la limite de 38.5 min**, "
+           "9 mutants testés sur les 12 des lignes modifiées ; les 3 autres ne l'ont pas été, "
+           "et le job échoue pour eux. Parmi les mutants testés")
+
+
+def test_the_summary_of_a_stopped_run_says_how_many_were_not_tested():
+    assert mutate_diff.summary([], total=12, base=SHA, untested=3, limit=38.5) == f"{STOPPED}, aucun ne survit.\n"
+
+
+def test_the_summary_of_a_stopped_run_lists_the_survivors_so_far():
+    survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "d")
+    text = mutate_diff.summary([survivor], total=12, base=SHA, excused=[EXCUSED], untested=3, limit=38.5)
+    assert text.startswith(f"{STOPPED}, **1 survivant** (")
+    assert "\n`arpent.x.x_f__mutmut_3` (survived)\n" in text
+    assert "\n1 mutant équivalent, justifié dans le code :\n" in text
+    excused_only = mutate_diff.summary([], total=12, base=SHA, excused=[EXCUSED], untested=3, limit=38.5)
+    assert excused_only.startswith(f"{STOPPED}, aucun survivant non justifié.\n")
 
 
 COMMENTED = """def f(rows):
@@ -388,6 +435,70 @@ def test_line_numbers_are_shown_as_ranges(numbers, text):
     assert mutate_diff._ranges(numbers) == text
 
 
+# --- the mutants of the changed lines ------------------------------------------
+
+SELECT_PY = textwrap.dedent("""\
+    def f(a):
+        if a > 1:
+            return 1
+        return g(
+            a,
+            "b",
+        )
+
+
+    def h():
+        return 4
+    """)
+SELECT_F = Function("x_f", 1, 7, mutable=True)
+
+
+@pytest.fixture
+def mutmut_project(tmp_path, monkeypatch):
+    """A project in tmp_path with SELECT_PY as arpent/m.py, and this run's mutmut
+    settings, put back afterwards."""
+    import mutmut.configuration as mutmut_config
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mutmut_config, "_config_reader", mutmut_config._config_reader)
+    monkeypatch.setattr(mutmut_config, "_config", None)
+    (tmp_path / "arpent").mkdir()
+    (tmp_path / "arpent" / "m.py").write_text(SELECT_PY)
+    mutate_diff.configure_mutmut(["arpent/m.py"])
+
+
+def _mutants_of_f(*numbers: int) -> dict[str, Function]:
+    return {f"arpent.m.x_f__mutmut_{n}": SELECT_F for n in numbers}
+
+
+@pytest.mark.usefixtures("mutmut_project")
+def test_only_the_mutants_of_the_changed_lines_are_run():
+    # mutmut makes 9 mutants of f: 1-2 on line 2 (the comparison), 3 on line 3,
+    # 4-7 on the call of lines 4-7 (an argument removed...), 8-9 on line 6.
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {2}) == _mutants_of_f(1, 2)
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {3}) == _mutants_of_f(3)
+    # A mutant of the whole call may change line 6: it is run with line 6's own.
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {6}) == _mutants_of_f(4, 5, 6, 7, 8, 9)
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {1, 2, 3, 4, 5, 6, 7}) == _mutants_of_f(
+        *range(1, 10))
+
+
+@pytest.mark.usefixtures("mutmut_project")
+def test_only_the_mutants_of_the_given_functions_are_run():
+    h = Function("x_h", 10, 11, mutable=True)
+    assert mutate_diff.select_mutants("arpent/m.py", [h], {2, 11}) == {"arpent.m.x_h__mutmut_1": h}
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {11}) == {}
+
+
+def test_a_mutant_mutmut_does_not_locate_counts_its_whole_function(mutmut_project, monkeypatch):
+    import mutmut.mutation.file_mutation as file_mutation
+
+    made = SimpleNamespace(mutant_names=["x_f__mutmut_1", "x_h__mutmut_1"], source_span_by_mutant_name={})
+    monkeypatch.setattr(file_mutation, "mutate_file_contents", lambda *args: made)
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {7}) == _mutants_of_f(1)
+    assert mutate_diff.select_mutants("arpent/m.py", [SELECT_F], {8}) == {}
+
+
 # --- mutmut's files -> mutants -----------------------------------------------
 
 # "return 1" twice: only the span of a mutant tells which one it changes.
@@ -414,8 +525,9 @@ def test_mutants_are_read_from_mutmuts_files(tmp_path, monkeypatch):
         "exit_code_by_key": {
             "arpent.m.x_f__mutmut_1": 1,       # killed
             "arpent.m.x_f__mutmut_2": 0,       # survived, with its span
-            "arpent.m.x_g__mutmut_1": 0,       # another function
+            "arpent.m.x_g__mutmut_1": 0,       # not selected
             "arpent.m.x_f__mutmut_3": 5,       # no tests, no span: the function's
+            "arpent.m.x_f__mutmut_4": None,    # not run: counted, not shown
         },
         "source_span_by_key": {"arpent.m.x_f__mutmut_2": [5, 15, 5, 16]},
     })
@@ -425,10 +537,12 @@ def test_mutants_are_read_from_mutmuts_files(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(mutate_diff, "_show", shows.__getitem__)
 
-    assert mutate_diff.load_mutants("arpent/m.py", [F]) == [
+    selected = {f"arpent.m.x_f__mutmut_{n}": F for n in (1, 2, 3, 4)}
+    assert mutate_diff.load_mutants("arpent/m.py", selected) == [
         Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset()),
         Mutant("arpent.m.x_f__mutmut_2", "survived", frozenset({5}), shows["arpent.m.x_f__mutmut_2"]),
         Mutant("arpent.m.x_f__mutmut_3", "no tests", frozenset({6}), shows["arpent.m.x_f__mutmut_3"]),
+        Mutant("arpent.m.x_f__mutmut_4", "not checked", frozenset()),
     ]
 
 
@@ -437,13 +551,13 @@ def test_without_spans_the_whole_function_is_searched(tmp_path, monkeypatch):
     _meta(tmp_path, {"exit_code_by_key": {"arpent.m.x_f__mutmut_2": 0}})
     show = _show_of("arpent.m.x_f__mutmut_2", "        return 1", "        return 3")
     monkeypatch.setattr(mutate_diff, "_show", lambda key: show)
-    assert mutate_diff.load_mutants("arpent/m.py", [F]) == [
+    assert mutate_diff.load_mutants("arpent/m.py", {"arpent.m.x_f__mutmut_2": F}) == [
         Mutant("arpent.m.x_f__mutmut_2", "survived", frozenset({3, 5}), show)]
 
 
 def test_without_mutmuts_files_there_are_no_mutants(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    assert mutate_diff.load_mutants("arpent/m.py", [F]) is None
+    assert mutate_diff.load_mutants("arpent/m.py", {"arpent.m.x_f__mutmut_1": F}) is None
 
 
 # --- git: committed, uncommitted and untracked work --------------------------
@@ -503,7 +617,7 @@ class _Cli:
 
 @pytest.mark.parametrize(("outcome", "code"), [
     (None, 0), (3, 3), (SystemExit(None), 0), (SystemExit(0), 0), (SystemExit(4), 4),
-    (SystemExit("a message"), 1), (AssertionError("nothing matches"), 1)])
+    (SystemExit("a message"), 1), (AssertionError("nothing matches"), 1), (Abort(), 1)])
 def test_mutmut_runs_in_this_process_and_gives_its_exit_code(monkeypatch, capsys, outcome, code):
     cli = _Cli(outcome)
     monkeypatch.setitem(sys.modules, "mutmut.__main__", SimpleNamespace(cli=cli))
@@ -512,6 +626,8 @@ def test_mutmut_runs_in_this_process_and_gives_its_exit_code(monkeypatch, capsys
     assert cli.calls == [(["run", "arpent.m.x_f__mutmut_*"], {"prog_name": "mutmut", "standalone_mode": False})]
     if isinstance(outcome, AssertionError):
         assert capsys.readouterr().err == "mutmut: nothing matches\n"
+    if isinstance(outcome, Abort):  # Ctrl-C, or the time limit, outside the mutants' loop
+        assert capsys.readouterr().err == "mutmut: interrupted\n"
 
 
 def test_show_captures_what_mutmut_prints(monkeypatch):
@@ -525,6 +641,98 @@ def test_show_captures_what_mutmut_prints(monkeypatch):
     monkeypatch.setattr(mutate_diff, "mutmut", mutmut)
     assert mutate_diff._show("arpent.m.x_f__mutmut_1") == "# arpent.m.x_f__mutmut_1: survived\n--- arpent/m.py"
     assert calls == [("show", "arpent.m.x_f__mutmut_1")]
+
+
+@pytest.fixture
+def no_time_limit_left() -> Iterator[None]:
+    """Each test leaves the signal's handler and the threads as it found them:
+    under mutmut, this file runs inside the time limit of the run itself."""
+    handler, threads = signal.getsignal(mutate_diff.TIME_LIMIT_SIGNAL), set(threading.enumerate())
+    yield
+    assert signal.getsignal(mutate_diff.TIME_LIMIT_SIGNAL) is handler
+    assert set(threading.enumerate()) <= threads
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_the_time_limit_interrupts_as_ctrl_c_would():
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.05) as stopped:
+        assert stopped == []
+        time.sleep(5)
+    assert stopped == [True]
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_without_a_time_limit_nothing_is_interrupted():
+    with mutate_diff.time_limit(None) as stopped:
+        time.sleep(0.05)
+    assert stopped == []
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_a_time_limit_left_early_stops_nothing():
+    with mutate_diff.time_limit(0.2) as stopped:
+        pass
+    time.sleep(0.4)
+    assert stopped == []
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_the_signal_before_the_deadline_is_not_the_limits():
+    with mutate_diff.time_limit(30) as stopped:
+        os.kill(os.getpid(), mutate_diff.TIME_LIMIT_SIGNAL)
+        time.sleep(0.05)
+    assert stopped == []
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_a_time_limit_inside_another_does_not_lose_the_outer_one():
+    # mutmut runs the suite in its own process: this file's tests run inside
+    # the limit of the run that mutates the package.
+    with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.1) as outer:
+        with mutate_diff.time_limit(30) as inner:
+            time.sleep(0.3)           # the outer limit goes off here, to the inner handler
+        time.sleep(5)                 # and is sent again once that one is gone
+    assert (outer, inner) == ([True], [])
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_an_interruption_swallowed_is_raised_again(monkeypatch):
+    monkeypatch.setattr(mutate_diff, "TIME_LIMIT_RESEND", 0.1)
+    with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.05) as stopped:
+        with contextlib.suppress(KeyboardInterrupt):   # a test that expects one, say
+            time.sleep(5)
+        time.sleep(5)
+    assert stopped == [True]
+
+
+@pytest.mark.usefixtures("no_time_limit_left")
+def test_the_time_limit_lets_a_running_save_finish(monkeypatch):
+    from mutmut.mutation.data import SourceFileMutationData
+
+    saved = []
+
+    def slow_save(self: object) -> None:
+        time.sleep(0.3)               # the alarm goes off meanwhile, and waits
+        saved.append(self)
+
+    monkeypatch.setattr(SourceFileMutationData, "save", slow_save)
+    data = object.__new__(SourceFileMutationData)
+    # mutmut has other threads, and the kernel may hand them the signal.
+    other = threading.Event()
+    thread = threading.Thread(target=other.wait)
+    thread.start()
+    try:
+        with pytest.raises(KeyboardInterrupt), mutate_diff.time_limit(0.05) as stopped:
+            data.save()
+            time.sleep(5)             # not reached: the alarm goes off as save returns
+    finally:
+        other.set()
+        thread.join()
+    assert saved == [data]
+    assert stopped == [True]
+    assert SourceFileMutationData.save is slow_save
 
 
 def test_the_run_settings_lie_over_the_nightly_ones(monkeypatch):
@@ -582,8 +790,8 @@ MODULE = textwrap.dedent("""\
     def h():
         return 4
     """)
-F_KEY = "arpent.m.x_f__mutmut_*"
 TITLE = "### Mutation du diff (Python)\n\n"
+MERGE_BASE = "feedc0ffee0123456789feedc0ffee0123456789"
 
 
 @pytest.fixture
@@ -592,13 +800,13 @@ def command(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)                    # main() moves to ROOT: back afterwards
     (tmp_path / "arpent").mkdir()
     (tmp_path / "arpent" / "m.py").write_text(MODULE)
-    run = SimpleNamespace(changed={"arpent/m.py": {2}}, mutants=[], code=0,
-                          git=[], diffs=[], configured=[], mutmut=[], loaded=[],
+    run = SimpleNamespace(changed={"arpent/m.py": {2}}, mutants=[], selected=None, code=0,
+                          git=[], diffs=[], configured=[], selects=[], mutmut=[], loaded=[],
                           summary=tmp_path / "summary.md")
 
     def git(args: list[str], cwd: Path) -> str:
         run.git.append((args, cwd))
-        return "feedc0ffee0123456789\n"
+        return MERGE_BASE + "\n"
 
     def changed_lines(base: str, cwd: Path, paths: Iterable[str] = ()) -> dict[str, set[int]]:
         run.diffs.append((base, cwd, list(paths)))
@@ -608,8 +816,16 @@ def command(tmp_path, monkeypatch):
         run.mutmut.append(argv)
         return run.code
 
-    def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
-        run.loaded.append((path, functions))
+    def select_mutants(path: str, functions: list[Function], changed: set[int]) -> dict[str, Function]:
+        """By default, the mutants that mutmut is to report."""
+        run.selects.append((path, functions, changed))
+        if run.selected is not None:
+            return run.selected.get(path, {})
+        return {m.key: f for m in run.mutants or [] for f in functions
+                if fnmatchcase(m.key, mutate_diff.mutant_pattern(path, f.key))}
+
+    def load_mutants(path: str, selected: dict[str, Function]) -> list[Mutant] | None:
+        run.loaded.append((path, selected))
         return run.mutants
 
     monkeypatch.setattr(mutate_diff, "ROOT", tmp_path)
@@ -617,6 +833,7 @@ def command(tmp_path, monkeypatch):
     monkeypatch.setattr(mutate_diff, "changed_lines", changed_lines)
     monkeypatch.setattr(mutate_diff, "configure_mutmut", run.configured.append)
     monkeypatch.setattr(mutate_diff, "mutmut", mutmut)
+    monkeypatch.setattr(mutate_diff, "select_mutants", select_mutants)
     monkeypatch.setattr(mutate_diff, "load_mutants", load_mutants)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(run.summary))
     return run
@@ -637,15 +854,18 @@ def test_the_command_fails_on_a_survivor_of_a_changed_line(command, tmp_path, ca
     assert command.diffs == [("abc123", tmp_path, ["arpent/"])]
     assert command.configured == [["arpent/m.py"]]
     assert not (tmp_path / "mutants-diff").exists()
-    assert command.mutmut == [("run", "--max-children", "3", F_KEY, "arpent.m.x_h__mutmut_*")]
-    assert command.loaded == [("arpent/m.py", [Function("x_f", 1, 2, mutable=True),
-                                               Function("x_h", 12, 13, mutable=True)])]
+    f, h = Function("x_f", 1, 2, mutable=True), Function("x_h", 12, 13, mutable=True)
+    assert command.selects == [("arpent/m.py", [f, h], {1, 2, 7, 9, 13})]
+    keys = [f"arpent.m.x_f__mutmut_{n}" for n in (1, 2, 3)]
+    assert command.mutmut == [("run", "--max-children", "3", *keys)]
+    assert command.loaded == [("arpent/m.py", dict.fromkeys(keys, f))]
     out = capsys.readouterr().out
     assert out.startswith("arpent/m.py: x_f, x_h\narpent/n.py: no function to mutate\n"
                           "Changed, but mutmut does not mutate:\n"
                           "  arpent/m.py: x_g (decorated, or in a nested class)\n"
                           "  arpent/m.py: lines 9 (outside any function)\n"
-                          "  arpent/n.py: x_g (decorated, or in a nested class)\n\ndiff one\n")
+                          "  arpent/n.py: x_g (decorated, or in a nested class)\n"
+                          "Mutants on the changed lines: 3\n\ndiff one\n")
     assert "diff two" not in out
     assert command.summary.read_text(encoding="utf-8") == (
         mutate_diff.summary([on_changed], total=3, base="abc123") + "\n")
@@ -662,11 +882,13 @@ def test_an_excused_survivor_does_not_fail_the_command(command, capsys):
         mutate_diff.summary([], total=2, base="abc123", excused=[excused]) + "\n")
 
 
-def test_the_command_passes_when_nothing_survives_on_a_changed_line(command):
+def test_the_command_passes_when_nothing_survives_on_a_changed_line(command, monkeypatch):
     command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({1}), "diff"),
                        Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset())]
+    monkeypatch.setattr(mutate_diff.os, "cpu_count", lambda: 4)
     assert mutate_diff.main(["--base", "abc123"]) == 0
-    assert command.mutmut == [("run", F_KEY)]
+    # Two workers per CPU, by default.
+    assert command.mutmut == [("run", "--max-children", "8", "arpent.m.x_f__mutmut_1", "arpent.m.x_f__mutmut_2")]
     assert command.summary.read_text(encoding="utf-8") == (
         mutate_diff.summary([], total=2, base="abc123") + "\n")
 
@@ -675,10 +897,19 @@ def test_the_command_diffs_against_the_merge_base_by_default(command, tmp_path):
     command.changed = {"README.md": {1}, "arpent/tests/test_m.py": {1}}
     assert mutate_diff.main([]) == 0
     assert command.git == [(["merge-base", "HEAD", "origin/main"], tmp_path)]
-    assert command.diffs[0][0] == "feedc0ffee0123456789"
+    assert command.diffs[0][0] == MERGE_BASE
     assert command.mutmut == []
     assert command.summary.read_text(encoding="utf-8") == (
         f"{TITLE}Aucun module Python de `arpent/` modifié depuis `feedc0ffee01` : rien à muter.\n")
+
+
+def test_the_command_names_a_branch_base_whole(command):
+    command.changed = {}
+    assert mutate_diff.main(["--base", "origin/claude/mypy-tri"]) == 0
+    assert command.diffs[0][0] == "origin/claude/mypy-tri"
+    assert command.summary.read_text(encoding="utf-8") == (
+        f"{TITLE}Aucun module Python de `arpent/` modifié depuis `origin/claude/mypy-tri` : "
+        "rien à muter.\n")
 
 
 def test_the_command_has_nothing_to_do_without_a_function_mutmut_mutates(command, capsys):
@@ -690,22 +921,74 @@ def test_the_command_has_nothing_to_do_without_a_function_mutmut_mutates(command
         f"{TITLE}Aucune fonction que mutmut sait muter parmi les lignes modifiées : rien à muter.\n")
 
 
-def test_the_command_has_nothing_to_test_without_mutants(command):
-    command.code = 1        # e.g. "nothing matches" for a function with nothing to mutate
+def test_the_command_has_nothing_to_test_without_mutants_on_the_changed_lines(command):
     assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.configured == [["arpent/m.py"]]
+    assert command.selects == [("arpent/m.py", [Function("x_f", 1, 2, mutable=True)], {2})]
+    assert command.mutmut == command.loaded == []
     assert command.summary.read_text(encoding="utf-8") == (
-        f"{TITLE}mutmut ne produit aucun mutant dans les fonctions modifiées : rien à tester.\n")
+        f"{TITLE}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.\n")
 
 
 @pytest.mark.parametrize(("code", "mutants"), [
     (0, None),                                                          # no files from mutmut
     (1, [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]),    # mutmut failed midway
+    (0, []),                                                            # a mutant left out
+    (0, [Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset())]),    # another numbering
+    (0, [Mutant("arpent.m.x_f__mutmut_1", "not checked", frozenset())]),  # left unrun
 ])
 def test_the_command_reports_a_mutmut_failure(command, code, mutants):
     command.code, command.mutants = code, mutants
+    command.selected = {"arpent/m.py": {"arpent.m.x_f__mutmut_1": Function("x_f", 1, 2, mutable=True)}}
     assert mutate_diff.main(["--base", "abc123"]) == 2
     assert command.summary.read_text(encoding="utf-8") == (
         f"{TITLE}mutmut a échoué (code {code}) : voir le journal du job.\n")
+
+
+def _stopping(command: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, fired: bool = True) -> None:
+    """time_limit, recording its seconds, says it went off (or not)."""
+    command.seconds = []
+
+    @contextlib.contextmanager
+    def time_limit(seconds: float | None) -> Iterator[list[bool]]:
+        command.seconds.append(seconds)
+        yield [True] if fired else []
+
+    monkeypatch.setattr(mutate_diff, "time_limit", time_limit)
+
+
+def test_the_command_stopped_at_its_time_limit_reports_what_it_tested(command, monkeypatch, capsys):
+    _stopping(command, monkeypatch)
+    command.code = 1                                   # mutmut interrupted
+    survivor = Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({2}), "diff one")
+    command.mutants = [survivor, Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset()),
+                       Mutant("arpent.m.x_f__mutmut_3", "not checked", frozenset())]
+    f = Function("x_f", 1, 2, mutable=True)
+    command.selected = {"arpent/m.py": {f"arpent.m.x_f__mutmut_{n}": f for n in (1, 2, 3, 4)}}
+
+    assert mutate_diff.main(["--base", "abc123", "--time-limit", "0.5"]) == 1
+
+    [seconds] = command.seconds
+    assert 25 < seconds <= 30                          # from the command's start
+    assert "Stopped at the time limit (0.5 min): 2 of 4 mutants not tested\n" in capsys.readouterr().out
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([survivor], total=4, base="abc123", untested=2, limit=0.5) + "\n")
+
+
+def test_the_command_stopped_with_every_mutant_tested_reports_as_usual(command, monkeypatch):
+    _stopping(command, monkeypatch)
+    command.code = 1
+    command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]
+    assert mutate_diff.main(["--base", "abc123", "--time-limit", "40"]) == 0
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([], total=1, base="abc123") + "\n")
+
+
+def test_the_command_has_no_time_limit_by_default(command, monkeypatch):
+    _stopping(command, monkeypatch, fired=False)
+    command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "killed", frozenset())]
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.seconds == [None]
 
 
 def test_the_command_reports_a_git_failure(command, monkeypatch, capsys):
@@ -731,7 +1014,9 @@ def test_the_command_explains_itself(capsys):
     usage = " ".join(capsys.readouterr().out.split())   # argparse wraps to the terminal
     assert "] Mutation testing of the lines a branch changed (mutmut 3, Linux only). options:" in usage
     assert "--base BASE commit to diff against (default: merge base with origin/main)" in usage
-    assert "--max-children MAX_CHILDREN mutmut workers (default: one per CPU)" in usage
+    assert "--max-children MAX_CHILDREN mutmut workers (default: 2 per CPU)" in usage
+    assert ("--time-limit MIN stop mutmut this many minutes after the start and report what it tested "
+            "(default: no limit)") in usage
 
 
 def test_the_command_wants_a_number_of_workers(capsys):

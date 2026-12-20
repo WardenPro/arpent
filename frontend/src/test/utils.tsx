@@ -133,7 +133,7 @@ export function makeEnvirons(id: string, extra: Partial<Environs> = {}): Environ
     sources: [
       { name: 'rga', ok: true, error: null },
       { name: 'radon', ok: false, error: 'timeout after 12s' },
-      { name: 'overpass', ok: true, error: null },
+      { name: 'places', ok: true, error: null },
     ],
     notes: ['La position d’une annonce est floutée par le site.'],
     ...extra,
@@ -191,6 +191,7 @@ export function makeDocument(id: string, extra: Partial<DocumentOut> = {}): Docu
     created_at: 1_700_000_000,
     media_type: 'application/pdf',
     memory: false,
+    chat_only: false,
     category: 'autre',
     note: '',
     ...extra,
@@ -242,6 +243,7 @@ const DEFAULTS: Record<string, Handler> = {
   'GET /api/v1/documents': () => ({ body: [] }),
   'GET /api/v1/notifications': () => ({ body: { unread: 0, items: [] } }),
   'GET /api/v1/me/month': () => ({ body: MONTH }),
+  'GET /api/v1/me/profile': () => ({ body: { text: '', updated_at: null } }),
   'PUT /api/v1/me/recent/*': () => ({ status: 204 }),
 }
 

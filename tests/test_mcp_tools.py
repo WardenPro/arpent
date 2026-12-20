@@ -328,3 +328,21 @@ def test_seller_discount_tolerates_a_listing_with_no_history():
 
     assert _seller_discount(None) == {
         "price_drop_pct_since_post": None, "seller_discount": None}
+
+
+@pytest.mark.asyncio
+async def test_get_listing_reads_the_rental_facts_of_the_ad(monkeypatch):
+    from arpent.server import get_listing
+
+    async def detail(url, backend="auto"):
+        return Listing(site="fake", id="7", url=url, title="Immeuble 3 appartements",
+                       description="T2 loué 300 € HC. Taxe foncière 900 €.",
+                       attributes={"energy_rate": "e"})
+
+    monkeypatch.setattr(FakeAdapter, "get_detail", lambda self, url, backend="auto":
+                        detail(url, backend))
+    result = await get_listing(url="https://example.test/ad/facts-7")
+    facts = result["facts"]
+    assert [lot["rent_monthly"] for lot in facts["lots"]] == [300]
+    assert facts["property_tax_annual"]["amount"] == 900
+    assert facts["dpe"]["value"] == "E" and facts["units"]["value"] == 3

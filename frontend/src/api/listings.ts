@@ -49,7 +49,7 @@ export function useListing(id: string) {
 
 /**
  * Around the ad: Géorisques, transport, schools, health and shops. Its own
- * query, so a slow Overpass holds this block and nothing else; the answer
+ * query, so a slow source holds this block and nothing else; the answer
  * moves over months, hence the long stale time.
  */
 export function useEnvirons(id: string) {

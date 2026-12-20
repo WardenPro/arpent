@@ -274,7 +274,7 @@ describe('transports', () => {
     expect(axis('transports', ad(), around({ transports: metro })).score).toBe(100)
   })
 
-  it('is 0, not « non noté », when OpenStreetMap answered and holds nothing in reach', () => {
+  it('is 0, not « non noté », when the places answered and hold nothing in reach', () => {
     const transports = [place('rail_station', 'Gare', 3000, []), place('bus_stop', 'Bus', 500, [])]
     expect(axis('transports', ad(), around({ transports }))).toMatchObject({
       score: 0,
@@ -329,31 +329,31 @@ describe('schools, shops and health', () => {
     const empty = { transports: [], schools: [], shops: [], health: [] }
     const silent = around({
       ...empty,
-      sources: [{ name: 'overpass', ok: false, error: 'timeout' }],
+      sources: [{ name: 'places', ok: false, error: 'timeout' }],
     })
     const nowhere = around({
       ...empty,
       sources: [
         { name: 'rga', ok: false, error: 'annonce sans coordonnées' },
-        { name: 'overpass', ok: false, error: 'annonce sans coordonnées' },
+        { name: 'places', ok: false, error: 'annonce sans coordonnées' },
       ],
     })
     for (const key of ['transports', 'schools', 'shops', 'health']) {
       expect(axis(key, ad(), silent)).toMatchObject({
         score: null,
-        basis: 'OpenStreetMap n’a pas répondu',
+        basis: 'lieux à proximité indisponibles',
       })
       expect(axis(key, ad(), nowhere)).toMatchObject({
         score: null,
         basis: 'position de l’annonce inconnue',
       })
     }
-    // Another source's missing coordinates say nothing about OpenStreetMap's.
+    // Another source's missing coordinates say nothing about the places'.
     const other = around({
       ...empty,
       sources: [{ name: 'rga', ok: false, error: 'annonce sans coordonnées' }],
     })
-    expect(axis('shops', ad(), other).basis).toBe('OpenStreetMap n’a pas répondu')
+    expect(axis('shops', ad(), other).basis).toBe('lieux à proximité indisponibles')
   })
 })
 

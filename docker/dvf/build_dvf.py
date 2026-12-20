@@ -20,6 +20,7 @@ Env vars:
     DVF_SKIP_H3    "1" to leave the map's grid as it is (build_h3.py)
     DVF_SKIP_SECTIONS "1" to keep the previous cadastral sections
     DVF_SKIP_POIS  "1" to keep the previous stations and schools (build_pois.py)
+    DVF_SKIP_PLACES "1" to keep the previous shops, health and stops (build_places.py)
     DVF_SKIP_RENTS "1" to keep the previous rents per commune (build_rents.py)
 """
 from __future__ import annotations
@@ -260,6 +261,11 @@ def main() -> int:
     # leaves the previous reference in place.
     if os.getenv("DVF_SKIP_POIS", "0") != "1":
         _build_pois(db_path)
+    # Shops, health and public-transport stops for the « Environs » of an ad:
+    # the BPE (~170 MB) and one Overpass query per region (~10 min).
+    # DVF_SKIP_PLACES=1 leaves the previous ones in place.
+    if os.getenv("DVF_SKIP_PLACES", "0") != "1":
+        _build_places(db_path)
     # Rents per commune (« Carte des loyers »), for a cash-flow where no ad
     # was cached: four national files (~10 MB), one edition a year.
     # DVF_SKIP_RENTS=1 leaves the previous reference in place.
@@ -309,6 +315,28 @@ def _build_sections(db_path: Path) -> None:
 def _build_pois(db_path: Path) -> None:
     _build_reference(db_path, "pois", "the stations and schools reference",
                      error_label="stations and schools", skip_label="stations and schools")
+
+def _build_places(db_path: Path) -> None:
+    """Shops, health and stops (build_places.py, same directory).
+
+    Same contract as `_build_h3`: loaded by path, and a failure is reported
+    without failing the sales build — the previous places stay.
+    """
+    import importlib.util
+
+    script = Path(__file__).resolve().parent / "build_places.py"
+    if not script.exists():
+        print(f"[dvf] {script.name} missing — skipping shops, health and stops", flush=True)
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("build_places", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        print("[dvf] building the shops, health and stops", flush=True)
+        module.build(db_path)
+    except Exception as e:
+        print(f"[dvf] shops, health and stops failed ({type(e).__name__}: {e}) — run "
+              f"`python {script} {db_path}` once the cause is fixed", flush=True)
 
 
 def _build_rents(db_path: Path) -> None:

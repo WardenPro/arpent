@@ -626,6 +626,24 @@ class Me(BaseModel):
     csrf_token: str
 
 
+# « Mon profil » : `assistant.profile.MAX_CHARS` (a test keeps them equal).
+PROFILE_MAX = 4000
+
+
+class ProfileOut(BaseModel):
+    """What the person wrote about themselves, read by the assistant in every
+    conversation; `updated_at` None when never written."""
+
+    text: str
+    updated_at: Optional[int] = None
+
+
+class ProfileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(max_length=PROFILE_MAX)
+
+
 class LoginIn(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=256)
@@ -990,6 +1008,25 @@ class DocumentRef(BaseModel):
     image: bool = False
 
 
+class SearchCriteria(BaseModel):
+    """What a person filled in the assistant's search form. Same keys and
+    bounds as `assistant.ui_tools.criteria` (a test keeps them equal)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transaction: Optional[Literal["buy", "rent"]] = None
+    property_type: Optional[Literal["apartment", "house", "land", "building", "parking"]] = None
+    place: Optional[str] = Field(None, max_length=80)
+    # 0: the town alone.
+    radius_km: Optional[int] = Field(None, ge=0, le=100)
+    # A price, or a monthly rent for a rental.
+    budget_max: Optional[float] = Field(None, ge=1, le=50_000_000)
+    surface_min: Optional[float] = Field(None, ge=1, le=100_000)
+    rooms_min: Optional[int] = Field(None, ge=1, le=20)
+    goal: Optional[Literal["main_residence", "rental_investment"]] = None
+    notes: Optional[str] = Field(None, max_length=300)
+
+
 class ChatMessageOut(BaseModel):
     id: int
     role: str
@@ -997,9 +1034,65 @@ class ChatMessageOut(BaseModel):
     tools: list[ToolUse] = []
     blocks: list[dict[str, Any]] = []
     documents: list[DocumentRef] = []
+    # A question sent from the search form: the criteria behind its words.
+    search_form: Optional[SearchCriteria] = None
     # The answer was cut short (stopped by the person, or past its time).
     stopped: bool = False
     created_at: int
+
+
+class CashflowLot(BaseModel):
+    """One lot of a property let piece by piece, as the person gives it. No
+    source: a lot the same as one of the card keeps that one's (read in the
+    ad, with its quote, or estimated); any other is the person's own."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    kind: Literal["logement", "garage", "local", "autre"]
+    label: Optional[str] = Field(None, max_length=60)
+    rent_monthly: float = Field(description="Loyer hors charges du lot")
+    charges_monthly: Optional[float] = Field(None, description="Charges récupérables en plus")
+
+
+class CashflowFigures(BaseModel):
+    """One property's figures for the cash-flow, as `present_cashflow` takes
+    them: a figure left out gets the calculator's stated default. The ranges
+    are checked by the calculator itself (`tools.cashflow`), whose refusal is
+    the 400's `detail`."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    price: float = Field(description="Prix d'achat, en euros")
+    rent_monthly: Optional[float] = Field(
+        None, description="Loyer mensuel, hors charges sauf `rent_charges_monthly` ; "
+        "obligatoire sans `lots`, refusé avec")
+    rent_charges_monthly: Optional[float] = Field(
+        None, description="Charges récupérables comprises dans `rent_monthly`, retirées")
+    lots: Optional[list[CashflowLot]] = Field(
+        None, min_length=1, max_length=30, description="Au lieu de `rent_monthly` : un loyer par lot")
+    units: Optional[int] = Field(None, description="Logements d'un immeuble vendu entier")
+    property_type: Optional[Literal["apartment", "house", "building"]] = None
+    surface: Optional[float] = Field(None, description="m² habitables, de tous les logements")
+    insee: Optional[str] = Field(
+        None, pattern="^[0-9][0-9AB][0-9]{3}$",
+        description="Commune : taxe foncière estimée si `property_tax_annual` manque")
+    works_cost: Optional[float] = Field(None, description="Travaux à l'achat")
+    works_financed: Optional[bool] = Field(None, description="Travaux dans le prêt (défaut)")
+    property_tax_annual: Optional[float] = None
+    co_ownership_annual: Optional[float] = None
+    insurance_annual: Optional[float] = None
+    maintenance_pct: Optional[float] = None
+    management_pct: Optional[float] = None
+    vacancy_months: Optional[float] = None
+    unpaid_pct: Optional[float] = None
+    furniture_cost: Optional[float] = None
+    down_payment: Optional[float] = None
+    monthly_payment: Optional[float] = Field(None, description="Mensualité connue du crédit")
+    tax_regime: Optional[Literal["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]] = None
+    tax_bracket_pct: Optional[int] = None
+    years: Optional[int] = None
+    rate_pct: Optional[float] = None
+    new_build: Optional[bool] = None
 
 
 class PendingOut(BaseModel):
@@ -1027,6 +1120,8 @@ class MessageIn(BaseModel):
     council_model: Optional[str] = Field(None, max_length=120)
     # Documents joined with « + » (lot 8): yours only, three at most.
     document_ids: list[DocumentId] = Field(default_factory=list, max_length=3)
+    # Sent from the assistant's search form: `text` says it for people, this for the model.
+    search_form: Optional[SearchCriteria] = None
 
 
 # The keys of documents.categories.CATEGORIES (a test keeps them equal).
@@ -1049,6 +1144,8 @@ class DocumentOut(BaseModel):
     note: str = ""
     # application/pdf, or image/png, image/jpeg, image/gif, image/webp.
     media_type: str = "application/pdf"
+    # Pasted in a chat and not kept: absent from the Documents page.
+    chat_only: bool = False
 
 
 class DocumentPatch(BaseModel):

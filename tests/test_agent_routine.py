@@ -89,6 +89,8 @@ def test_a_members_routine_reads_the_recent_ads_of_the_cache(listings):  # noqa:
     assert "search" not in fake.offered[0]
     system = fake.seen[0][0].content
     assert "seen_days=1" in system and "EN DIRECT" not in system
+    # Nobody asked it to remember anything: no tool writes the profile or keeps a file.
+    assert not {"update_profile", "keep_document"} & set(fake.offered[0])
     assert [p[1] for p in _picks()] == ["fresh"]
 
 
@@ -100,6 +102,7 @@ def test_a_question_asked_by_hand_is_no_routine(listings, monkeypatch):  # noqa:
     run_id = _run("a@x.fr", scheduled=False)
     assert _execute(assistant, run_id) == "done"
     assert "search" not in fake.offered[0]  # the general agent keeps its single tool
+    assert {"update_profile", "keep_document"} <= set(fake.offered[0])  # a person asked
     assert "Tâche répétée" not in fake.seen[0][0].content
     assert _picks() == []
 

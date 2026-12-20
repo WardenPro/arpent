@@ -168,7 +168,8 @@ class ProxyClient:
             self._client = curl_requests.AsyncSession(
                 proxies={"http": url, "https": url},
                 timeout=self._timeout,
-                # curl_cffi accepts a CA path as base_verify despite its bool-only annotation.
+                # curl_cffi reads a str as a CA bundle path (CAINFO and
+                # PROXY_CAINFO) but annotates the argument as bool only.
                 verify=self._verify,  # type: ignore[arg-type]
                 impersonate=self._impersonate,
                 allow_redirects=True,

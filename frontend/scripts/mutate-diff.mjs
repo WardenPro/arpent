@@ -41,6 +41,12 @@ export function excused(results) {
   return results.filter(isExcused)
 }
 
+// How the report names `base`: a full commit SHA, as `git merge-base` prints it, cut to
+// 12 characters; a named ref (`origin/main`, a branch, `HEAD~1`) or a short SHA left whole.
+export function baseLabel(base) {
+  return /^[0-9a-f]{40}$/.test(base) ? base.slice(0, 12) : base
+}
+
 // A Markdown code span for any text, backticks included (a template literal).
 export function code(text) {
   const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
@@ -53,7 +59,7 @@ export function code(text) {
 // Paths are made relative to `cwd`, the front folder.
 // `excused`: the mutants a directive disabled with a reason, listed with it.
 export function summary(survivors, { base, total, cwd = process.cwd(), excused = [] }) {
-  const head = `${TITLE}Base \`${base.slice(0, 12)}\` : ${total} mutants sur les lignes modifiées`
+  const head = `${TITLE}Base \`${baseLabel(base)}\` : ${total} mutants sur les lignes modifiées`
   const item = (m, tail) => {
     const file = isAbsolute(m.fileName) ? relative(cwd, m.fileName) : m.fileName
     const { line, column } = m.location.start
@@ -100,7 +106,7 @@ export async function mutateDiff(
   const from = base ?? run(['merge-base', 'HEAD', 'origin/main'], cwd).trim()
   const entries = changedRanges(from, { cwd, run })
   if (entries.length === 0) {
-    say(`${TITLE}Aucune ligne du front modifiée depuis \`${from.slice(0, 12)}\` : rien à muter.`)
+    say(`${TITLE}Aucune ligne du front modifiée depuis \`${baseLabel(from)}\` : rien à muter.`)
     return 0
   }
   const results = await stryker(entries)

@@ -78,7 +78,11 @@ describe('EnvironsBlocks', () => {
           health: [],
           shops: [],
           notes: [],
-          sources: [{ name: 'overpass', ok: false, error: 'annonce sans coordonnées' }],
+          // A risk that failed otherwise comes first: the places read their own source.
+          sources: [
+            { name: 'radon', ok: false, error: 'timeout after 12s' },
+            { name: 'places', ok: false, error: 'annonce sans coordonnées' },
+          ],
         }),
       }),
     })
@@ -94,17 +98,17 @@ describe('EnvironsBlocks', () => {
 })
 
 describe('PlacesBlock and RisksBlock', () => {
-  it('says OpenStreetMap did not answer when the places are missing', () => {
+  it('says the places are unavailable when they are missing', () => {
     render(
       <PlacesBlock
         id="t"
         title="Transports à proximité"
         categories={[]}
-        source={{ name: 'overpass', ok: false, error: 'timeout after 30s' }}
+        source={{ name: 'places', ok: false, error: 'timeout after 30s' }}
       />,
     )
     expect(
-      screen.getByText('OpenStreetMap n’a pas répondu ; réessayez plus tard.'),
+      screen.getByText('Lieux à proximité indisponibles pour le moment ; réessayez plus tard.'),
     ).toBeInTheDocument()
   })
 

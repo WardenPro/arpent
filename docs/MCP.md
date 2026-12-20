@@ -235,10 +235,11 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |
 | `rental_yield` | Rendement locatif brut d'une commune + par maille (loyers du cache × DVF ; Carte des loyers faute de locations en cache) |
 | `rent_estimate` | Loyer de référence d'une commune et loyer mensuel pour une surface, ou pour plusieurs logements en un appel (`items`) (Carte des loyers, toutes communes, gratuit) |
+| `property_tax_estimate` | Taxe foncière estimée d'un logement ou d'un immeuble : taux votés de la commune × valeur locative moyenne d'un logement ramenée au m², avec sa fourchette (REI de la DGFiP, toutes communes, gratuit) |
 | `detect_underpriced_cars` | Analyse prix automobile : modèle de prix ajusté + cote externe |
 | `dvf` | Transactions notariales DVF par commune/code postal |
 | `dvf_stats` | Statistiques agrégées DVF |
-| `dvf_db_info` | Infos sur la base DuckDB locale : lignes par année, et la date de chaque jeu de référence (`datasets` : ventes, grille, sections, gares et écoles, loyers) |
+| `dvf_db_info` | Infos sur la base DuckDB locale : lignes par année, et la date de chaque jeu de référence (`datasets` : ventes, grille, sections, gares et écoles, commerces santé et arrêts, loyers) |
 | `opendata_market` | Stats marché OpenDataSoft (médiane €/m² par commune, sans clé API) |
 | `dpe` | DPE par commune ou adresse |
 | `georisques` | Risques naturels/technologiques par code INSEE |
@@ -436,6 +437,11 @@ désactive ; pour ne régénérer que ce référentiel, puis rattraper le cache 
 .venv/bin/python docker/dvf/build_pois.py .cache/dvf/dvf.duckdb
 .venv/bin/python -m arpent.proximity --refresh
 ```
+
+Puis par `build_places.py` : commerces et santé (BPE de l'Insee) et arrêts
+de bus, tram et métro (OpenStreetMap, une requête par région), en table
+`ref_places`, que lisent les « Environs » d'une annonce (docs/EXPLOITATION.md).
+`DVF_SKIP_PLACES=1` le désactive.
 
 Puis par `build_rents.py` : la « Carte des loyers » (data.gouv.fr, quatre
 fichiers de ~35 000 communes, édition la plus récente trouvée par l'API), en

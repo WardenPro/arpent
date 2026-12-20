@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Mutation testing of the lines a branch changed (mutmut 3, Linux only).
 
-    python scripts/mutate_diff.py [--base <ref>] [--max-children N]
+    python scripts/mutate_diff.py [--base <ref>] [--max-children N] [--time-limit MIN]
 
 Takes the Python modules of `arpent/` changed since `--base` (default: the
 merge base with origin/main; committed, uncommitted and untracked work alike),
-has mutmut mutate the functions that contain a changed line, and fails on every
-mutant left undetected on a changed line. Each one is printed with
-`mutmut show`: kill it with a test or, when no test can (the same behaviour
-for every input), say why next to the code, on the mutated line or in the
-comment right above it:
+has mutmut run, in the functions that contain a changed line, the mutants whose
+mutated code takes in one (a mutant of an unchanged line could fail nothing, so
+it is not run), and fails on every mutant left undetected on a changed line.
+Each one is printed with `mutmut show`: kill it with a test or, when no test
+can (the same behaviour for every input), say why next to the code, on the
+mutated line or in the comment right above it:
 
     # equivalent mutant: SQL keywords are case-insensitive
 
@@ -19,12 +20,19 @@ mutmut only mutates the body of top-level functions and of the methods of
 top-level classes, and skips decorated ones (@staticmethod and @classmethod
 aside). The changed lines it cannot mutate are listed, not failed.
 
+`--time-limit` caps the command's wall-clock time, in minutes from its start
+(the CI job's own limit, less what comes before and after): at the limit mutmut
+is stopped as on Ctrl-C, and the report gives the survivors among the mutants
+it tested and how many it did not test. The command then fails: the lines of
+the untested mutants are not checked.
+
 The run has its own mutmut configuration, laid over `[tool.mutmut]` of
 pyproject.toml (the nightly run's) without changing it, and its own directory,
 `mutants-diff/`, emptied first. mutmut forks: on Windows, run this in Coder.
 
 Exit codes: 0 nothing undetected on a changed line but excused survivors (or
-nothing to mutate, as printed), 1 survivors, 2 usage, git or mutmut error.
+nothing to mutate, as printed), 1 survivors or stopped at the time limit, 2
+usage, git or mutmut error.
 """
 from __future__ import annotations
 
@@ -37,9 +45,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
-from collections.abc import Iterable
+import threading
+import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -63,8 +74,21 @@ ALSO_COPY = [".github/", ".devcontainer/", ".dockerignore", ".env.example", "dep
 TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py",
          "--ignore=tests/test_verify.py",
          "--deselect=tests/test_config_files.py::test_env_example_lists_every_variable_the_code_reads"]
+# mutmut's workers, per CPU. A mutant that hangs a test (a task that never ends,
+# say) holds its worker, without CPU, until mutmut's time limit: 15 times the
+# time of the tests that cover its function, nine minutes each for eight mutants
+# of one PR. With twice as many workers as CPUs, the others keep the CPUs busy
+# meanwhile. The limit is wall-clock time, so a busy CPU stretches it: at most
+# twice, where a survivor ran up to 2.5 times its estimate on its own, far from 15.
+WORKERS_PER_CPU = 2
 # Verdicts that leave a changed line untested.
-FAILING = frozenset({"survived", "no tests", "not checked"})
+FAILING = frozenset({"survived", "no tests"})
+# A mutant mutmut did not run: stopped at the time limit, or mutmut failed.
+NOT_RUN = "not checked"
+# What stops the run at --time-limit (see time_limit): used by nothing else here,
+# sent again every so many seconds once taken, until mutmut is done.
+TIME_LIMIT_SIGNAL = signal.SIGUSR1
+TIME_LIMIT_RESEND = 10.0
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name
 TITLE = "### Mutation du diff (Python)\n\n"
 
@@ -73,6 +97,8 @@ TITLE = "### Mutation du diff (Python)\n\n"
 JUSTIFICATION = re.compile(r"#\s*equivalent mutant:\s*(\S.*?)\s*$")
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 _QUOTED = re.compile(r'"(.+)"')
+# A full commit SHA, as `git merge-base` prints it: the only base shortened.
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True)
@@ -235,24 +261,38 @@ def failing_on_changed(mutants: Iterable[Mutant], changed: set[int]) -> list[Mut
     return [m for m in mutants if m.status in FAILING and not m.lines.isdisjoint(changed)]
 
 
+def base_label(base: str) -> str:
+    """How the report names `base`: a full commit SHA cut to 12 characters, a
+    named ref (`origin/main`, a branch, `HEAD~1`) or a short SHA left whole."""
+    return base[:12] if _SHA.fullmatch(base) else base
+
+
 def summary(survivors: list[Mutant], *, total: int, base: str,
-            excused: Iterable[Mutant] = ()) -> str:
+            excused: Iterable[Mutant] = (), untested: int = 0, limit: float = 0) -> str:
     """Markdown for the run's summary on GitHub (in French, like the other ones).
 
     `survivors` fail the run; `excused` are the survivors whose equivalence the
-    code explains, listed with their reason so that the review reads each one."""
-    head = f"{TITLE}Base `{base[:12]}` : {total} mutants dans les fonctions modifiées"
+    code explains, listed with their reason so that the review reads each one.
+    `untested` mutants were left when the run stopped at `limit` minutes: the
+    summary says so first, since the job fails for them whatever the others say."""
+    head = f"{TITLE}Base `{base_label(base)}` : "
+    if untested:
+        head += (f"**arrêté à la limite de {limit:g} min**, {total - untested} mutants testés "
+                 f"sur les {total} des lignes modifiées ; les {untested} autres ne l'ont pas été, "
+                 "et le job échoue pour eux. Parmi les mutants testés")
+    else:
+        head += f"{total} mutants sur les lignes modifiées"
     excused = list(excused)
     if survivors:
         plural = "s" if len(survivors) > 1 else ""
-        out = [f"{head}, **{len(survivors)} survivant{plural}** sur les lignes modifiées "
+        out = [f"{head}, **{len(survivors)} survivant{plural}** "
                "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
                "`# equivalent mutant: <raison>`) :\n"]
         out += [f"\n`{m.key}` ({m.status})\n\n```diff\n{m.diff}\n```\n" for m in survivors]
     elif excused:
-        out = [f"{head}, aucun survivant non justifié sur les lignes modifiées.\n"]
+        out = [f"{head}, aucun survivant non justifié.\n"]
     else:
-        return f"{head}, aucun ne survit sur les lignes modifiées.\n"
+        return f"{head}, aucun ne survit.\n"
     if excused:
         plural = "s" if len(excused) > 1 else ""
         out.append(f"\n{len(excused)} mutant{plural} équivalent{plural}, justifié{plural} "
@@ -311,12 +351,16 @@ def configure_mutmut(files: list[str]) -> None:
 
 def mutmut(*argv: str) -> int:
     """Run a mutmut command in this process; its exit code."""
+    from click.exceptions import Abort
     from mutmut.__main__ import cli
 
     try:
         code = cli.main(list(argv), prog_name="mutmut", standalone_mode=False)
     except SystemExit as e:  # mutmut leaves on its own, e.g. when no test covers a mutant
         code = e.code
+    except Abort:  # Ctrl-C (or the time limit) outside the mutants' loop, which handles its own
+        print("mutmut: interrupted", file=sys.stderr)
+        return 1
     except AssertionError as e:  # how mutmut reports, e.g., a pattern that matches nothing
         print(f"mutmut: {e}", file=sys.stderr)
         return 1
@@ -326,6 +370,77 @@ def mutmut(*argv: str) -> int:
     return code if isinstance(code, int) else 1
 
 
+@contextlib.contextmanager
+def time_limit(seconds: float | None) -> Iterator[list[bool]]:
+    """Interrupt what runs inside, as Ctrl-C would, once `seconds` have gone by
+    (None: never); the list it gives then holds True.
+
+    mutmut stops its workers on Ctrl-C and keeps the verdicts it has recorded.
+    The signal comes from a thread of this process, not from an interval timer:
+    mutmut runs the suite in this process, and a test that sets a timer of its
+    own (this file's, say) would cancel ours. A handler takes no signal before
+    its own deadline, and the thread sends it again until the block is left,
+    every second until a handler takes it (one that a test put in for a while
+    gives it back), then every ten: an interruption a test swallows (one that
+    expects KeyboardInterrupt) is raised again. It waits while mutmut writes a
+    verdict file, so that the file is never cut halfway. (Python runs the
+    handler in the main thread, mutmut's own: blocking the signal there would
+    not do, the kernel may hand it to another thread.)"""
+    fired: list[bool] = []
+    if seconds is None:
+        yield fired
+        return
+    from mutmut.mutation.data import SourceFileMutationData
+
+    deadline = time.monotonic() + seconds
+    saving = deferred = False
+
+    def handler(signum: int, frame: object) -> None:
+        nonlocal deferred
+        if time.monotonic() < deadline:  # not this limit's signal
+            return
+        if not fired:
+            fired.append(True)
+        if saving:
+            deferred = True
+        else:
+            raise KeyboardInterrupt
+
+    save = SourceFileMutationData.save
+
+    def held_save(self: SourceFileMutationData) -> None:
+        nonlocal saving, deferred
+        saving = True
+        try:
+            save(self)
+        finally:
+            saving = False
+        if deferred:
+            deferred = False
+            raise KeyboardInterrupt
+
+    done = threading.Event()
+
+    def watch() -> None:
+        if done.wait(seconds):
+            return
+        while not done.is_set():
+            os.kill(os.getpid(), TIME_LIMIT_SIGNAL)
+            done.wait(TIME_LIMIT_RESEND if fired else 1)
+
+    previous = signal.signal(TIME_LIMIT_SIGNAL, handler)
+    SourceFileMutationData.save = held_save  # type: ignore[method-assign]
+    watcher = threading.Thread(target=watch, name="time-limit", daemon=True)
+    watcher.start()
+    try:
+        yield fired
+    finally:
+        done.set()
+        watcher.join()
+        signal.signal(TIME_LIMIT_SIGNAL, previous)
+        SourceFileMutationData.save = save  # type: ignore[method-assign]
+
+
 def _show(key: str) -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -333,8 +448,36 @@ def _show(key: str) -> str:
     return out.getvalue().strip()
 
 
-def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
-    """The mutants of `functions` in `path`, from mutmut's files; None without them."""
+def select_mutants(path: str, functions: list[Function], changed: set[int]) -> dict[str, Function]:
+    """The mutants of `functions` in `path` whose mutated code takes in one of the
+    `changed` lines, by name, with their function.
+
+    mutmut makes them the same way here as in its run: same source, same settings
+    (configure_mutmut first), so the same names. Only these can fail on a changed
+    line (see mutated_lines, which looks no further than this code), and running
+    the others, often most of a long function, only costs time. A mutant whose
+    code mutmut does not locate is kept: its whole function counts."""
+    from mutmut.mutation.file_mutation import mutate_file_contents
+    from mutmut.utils.format_utils import get_mutant_name
+
+    mutated = mutate_file_contents(path, Path(path).read_text(encoding="utf-8"), None, set())
+    selected: dict[str, Function] = {}
+    for name in mutated.mutant_names:
+        key = get_mutant_name(Path(path), name)
+        function = next((f for f in functions if fnmatchcase(key, mutant_pattern(path, f.key))), None)
+        if function is None:
+            continue
+        span = mutated.source_span_by_mutant_name.get(name)
+        first, last = (span.start_line, span.end_line) if span else (function.first, function.last)
+        if not changed.isdisjoint(range(first, last + 1)):
+            selected[key] = function
+    return selected
+
+
+def load_mutants(path: str, selected: dict[str, Function]) -> list[Mutant] | None:
+    """The `selected` mutants of `path` (see select_mutants), from mutmut's files;
+    None without them. A mutant mutmut did not run has no line: it is counted,
+    not shown."""
     from mutmut.stats import status_by_exit_code
 
     meta = Path(MUTANTS_DIR) / f"{path}.meta"
@@ -345,11 +488,11 @@ def load_mutants(path: str, functions: list[Function]) -> list[Mutant] | None:
     file_lines = Path(path).read_text(encoding="utf-8").splitlines()
     mutants: list[Mutant] = []
     for key, code in data["exit_code_by_key"].items():
-        function = next((f for f in functions if fnmatchcase(key, mutant_pattern(path, f.key))), None)
+        function = selected.get(key)
         if function is None:
             continue
         status = status_by_exit_code[code]
-        if status not in FAILING:
+        if status not in FAILING:  # NOT_RUN included
             mutants.append(Mutant(key, status, frozenset()))
             continue
         first, last = (spans[key][0], spans[key][2]) if key in spans else (function.first, function.last)
@@ -380,9 +523,13 @@ def _ranges(numbers: list[int]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    started = time.monotonic()
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--base", help="commit to diff against (default: merge base with origin/main)")
-    parser.add_argument("--max-children", type=int, help="mutmut workers (default: one per CPU)")
+    parser.add_argument("--max-children", type=int, help=f"mutmut workers (default: {WORKERS_PER_CPU} per CPU)")
+    parser.add_argument("--time-limit", type=float, metavar="MIN",
+                        help="stop mutmut this many minutes after the start and report what it tested "
+                             "(default: no limit)")
     args = parser.parse_args(argv)
     if sys.platform == "win32":
         print("mutmut forks one process per mutant: run this on Linux, e.g. in Coder", file=sys.stderr)
@@ -399,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"git failed: {' '.join(e.cmd)}\n{e.stderr}", file=sys.stderr)
         return 2
     if not changed:
-        _report(f"{TITLE}Aucun module Python de `{PACKAGE}` modifié depuis `{base[:12]}` : rien à muter.")
+        _report(f"{TITLE}Aucun module Python de `{PACKAGE}` modifié depuis `{base_label(base)}` : rien à muter.")
         return 0
 
     targets: dict[str, list[Function]] = {}
@@ -422,27 +569,35 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     configure_mutmut(sorted(targets))
+    selected = {path: select_mutants(path, functions, changed[path]) for path, functions in targets.items()}
+    selected = {path: found for path, found in selected.items() if found}
+    print(f"Mutants on the changed lines: {sum(len(found) for found in selected.values())}")
+    if not selected:
+        _report(f"{TITLE}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.")
+        return 0
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
-    options = ["--max-children", str(args.max_children)] if args.max_children else []
-    patterns = [mutant_pattern(path, f.key) for path, functions in targets.items() for f in functions]
-    code = mutmut("run", *options, *patterns)
-    by_path = {path: load_mutants(path, functions) for path, functions in targets.items()}
+    workers = args.max_children or WORKERS_PER_CPU * (os.cpu_count() or 1)
+    names = [key for found in selected.values() for key in found]
+    limit = None if args.time_limit is None else args.time_limit * 60 - (time.monotonic() - started)
+    with time_limit(limit) as stopped:
+        code = mutmut("run", "--max-children", str(workers), *names)
+    by_path = {path: load_mutants(path, found) for path, found in selected.items()}
     mutants = [m for found in by_path.values() for m in found or []]
-    if None in by_path.values() or (code != 0 and mutants):
+    untested = len(set(names) - {m.key for m in mutants if m.status != NOT_RUN})
+    if stopped:
+        print(f"Stopped at the time limit ({args.time_limit:g} min): {untested} of {len(names)} mutants not tested")
+    elif None in by_path.values() or code != 0 or untested or {m.key for m in mutants} != set(names):
         _report(f"{TITLE}mutmut a échoué (code {code}) : voir le journal du job.")
         return 2
-    if not mutants:
-        _report(f"{TITLE}mutmut ne produit aucun mutant dans les fonctions modifiées : rien à tester.")
-        return 0
 
     undetected = [m for path, found in by_path.items() for m in failing_on_changed(found or [], changed[path])]
     survivors = [m for m in undetected if not m.reason]
     excused = [m for m in undetected if m.reason]
     for m in undetected:
         print(f"\n{m.diff}" + (f"\n(equivalent: {m.reason})" if m.reason else ""))
-    _report(summary(survivors, total=len(mutants), base=base, excused=excused))
-    return 1 if survivors else 0
-
+    _report(summary(survivors, total=len(names), base=base, excused=excused,
+                    untested=untested, limit=args.time_limit or 0))
+    return 1 if survivors or untested else 0
 
 if __name__ == "__main__":
     sys.exit(main())

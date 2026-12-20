@@ -908,6 +908,22 @@
       "type": "object"
     }
   },
+  "listing_facts": {
+    "description_head": "What a cached ad says about its rents — read in its text, free.",
+    "input": {
+      "properties": {
+        "listing_id": {
+          "title": "Listing Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listing_id"
+      ],
+      "title": "listing_factsArguments",
+      "type": "object"
+    }
+  },
   "listings_gap": {
     "description_head": "Annotate each listing with its gap (%) vs. the median of `metric`.",
     "input": {
@@ -1081,6 +1097,75 @@
         "radius_m"
       ],
       "title": "poisArguments",
+      "type": "object"
+    }
+  },
+  "property_tax_estimate": {
+    "description_head": "Taxe foncière a dwelling (or a whole building) likely pays, in any",
+    "input": {
+      "properties": {
+        "city": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "City"
+        },
+        "department": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Department"
+        },
+        "insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insee"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface"
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Units"
+        }
+      },
+      "title": "property_tax_estimateArguments",
       "type": "object"
     }
   },
@@ -1350,6 +1435,18 @@
           "title": "Furniture Cost",
           "type": "number"
         },
+        "insee": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Insee"
+        },
         "insurance_annual": {
           "anyOf": [
             {
@@ -1366,6 +1463,34 @@
           "default": 0.3,
           "title": "Insurance Pct",
           "type": "number"
+        },
+        "listing_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Listing Id"
+        },
+        "lots": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lots"
         },
         "maintenance_pct": {
           "anyOf": [
@@ -1424,6 +1549,18 @@
           "default": null,
           "title": "Property Tax Annual"
         },
+        "property_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Property Type"
+        },
         "rate_pct": {
           "anyOf": [
             {
@@ -1449,8 +1586,28 @@
           "title": "Rent Charges Monthly"
         },
         "rent_monthly": {
-          "title": "Rent Monthly",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rent Monthly"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface"
         },
         "tax_bracket_pct": {
           "anyOf": [
@@ -1512,6 +1669,16 @@
           "default": null,
           "title": "Vacancy Months"
         },
+        "works_cost": {
+          "default": 0.0,
+          "title": "Works Cost",
+          "type": "number"
+        },
+        "works_financed": {
+          "default": true,
+          "title": "Works Financed",
+          "type": "boolean"
+        },
         "years": {
           "default": 25,
           "title": "Years",
@@ -1519,8 +1686,7 @@
         }
       },
       "required": [
-        "price",
-        "rent_monthly"
+        "price"
       ],
       "title": "rental_cashflowArguments",
       "type": "object"

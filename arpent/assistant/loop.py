@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .. import playbook
-from . import attachments, compact, mcp_bridge, ui_tools
+from . import attachments, compact, mcp_bridge, profile, ui_tools
 from .mcp_bridge import ToolBox
 from .providers.base import (
     CHECK_MARK,
@@ -144,7 +144,7 @@ Règles :
 - Un cash-flow calculé se montre avec present_cashflow : tous les biens en un
   appel, avec les chiffres passés au calcul. La carte donne les montants, le
   détail et les hypothèses : ne les recopie pas en liste ; le texte dit ton
-  avis, le bien à retenir et les chiffres réels à obtenir.
+  avis, le bien à retenir et les chiffres réels à obtenir.{form}
 - Une réponse précédente peut finir par « [Cartes affichées par le site… »
   : le site y rappelle les cartes montrées sous elle, avec leurs chiffres,
   déjà calculés et sous les yeux de l'utilisateur. Appuie-toi dessus ; ne
@@ -157,6 +157,11 @@ Règles :
   dedans avec grep_documents (« net à payer|net imposable », « mensualité »…)
   au lieu de la lui redemander, lis autour avec read_document, et cite le
   document et la page d'où vient chaque chiffre.
+- <profil> est ce que l'utilisateur a écrit sur lui (salaire, apport, crédits,
+  foyer) : pars de ces chiffres au lieu de les lui redemander. Tu ne retiens
+  rien de toi-même : seulement s'il le demande (« retiens », « garde en
+  mémoire »), update_profile pour une information, keep_document pour garder
+  un document ou une capture joints.
 
 {instructions}"""
 
@@ -181,6 +186,8 @@ class Turn:
     model: Optional[str] = None
     # Set when documents are joined to the conversation (lot 8) or in memory (lot 16).
     documents: Optional[attachments.Library] = None
+    # `update_profile` and `keep_document`, in a conversation with a person.
+    keeper: Optional[profile.Keeper] = None
     # The general agent's sub-agents (`council.py`): its tool and the handler
     # that answers it, with the sub-agents' own events (their usage).
     consult: Optional[tuple[ToolSpec, Consult]] = None
@@ -195,12 +202,29 @@ class Turn:
     check: bool = False
     # What the trace lines name the turn by (`_trace`): the chat, or the specialist.
     trace_id: str = "-"
+    # A person can fill in a search form (`ui_tools.PRESENT_SEARCH_FORM`): a chat,
+    # not a consulted specialist nor a scheduled run, which nobody answers.
+    form: bool = False
 
     def time_left(self) -> Optional[float]:
         return None if self.deadline is None else self.deadline - time.monotonic()
 
 
 Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list["LoopEvent"]]]]
+
+
+# Only where the form is offered (`Turn.form`): a specialist never gets it.
+FORM_RULE = """
+- Une recherche de bien sans zone ou sans budget (prix ou loyer max) :
+  « cherche-moi un appart », « je veux investir », « appart à Mulhouse » :
+  appelle present_search_form plutôt que de poser tes questions en texte ou
+  de chercher à l'aveugle. Demande ce qui manque (la zone, le budget, et au
+  besoin surface et pièces), préremplis ce que la personne a dit, puis une
+  phrase courte : ses critères arriveront dans son prochain message. Une zone
+  et un budget suffisent : cherche directement, un autre critère manquant se
+  précise ensuite. Jamais de formulaire
+  pour une question qui n'est pas une recherche de bien (prix d'une ville,
+  crédit, cash-flow, une annonce précise)."""
 
 
 PAID_RULE = """
@@ -226,10 +250,12 @@ Un cash-flow qu'un agent a déjà affiché (`cashflow_shown`) est sous les yeux 
 l'utilisateur : commente-le sans le refaire ni recopier ses chiffres."""
 
 
-def system_prompt(paid: bool = False, delegate: bool = False) -> str:
+def system_prompt(paid: bool = False, delegate: bool = False, form: bool = True) -> str:
     """The site's rules; `delegate` for the general agent, which answers through
-    the specialists (`council.py`) rather than through the MCP tools."""
+    the specialists (`council.py`) rather than through the MCP tools; `form`
+    where a person may be asked to fill in the search form."""
     text = SYSTEM.format(
+        form=FORM_RULE if form else "",
         budget="consulte conseiller-budget" if delegate
         else ("borrowing_capacity / rent_capacity / rental_cashflow (sans loyer dans "
               "l'annonce : rent_estimate d'abord)"),
@@ -244,7 +270,9 @@ def system_prompt(paid: bool = False, delegate: bool = False) -> str:
 async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     """Stream one answer; `history` grows with what the model and tools said."""
     tools = [*(await turn.toolbox.tools() if turn.toolbox else []), *ui_tools.UI_TOOLS,
+             *([ui_tools.PRESENT_SEARCH_FORM] if turn.form else []),
              *(turn.documents.tools if turn.documents else []),
+             *(turn.keeper.tools if turn.keeper else []),
              *(turn.shelf.tools if turn.shelf and turn.shelf.results else []),
              *([turn.consult[0]] if turn.consult else [])]
     asked = next((m.content for m in reversed(history) if m.role == "user"), "")
@@ -275,8 +303,12 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
             reply.content = said + "\n\n"
             yield LoopEvent("token", {"text": "\n\n"})
         info: dict[str, Any] = {}
+        # A search form went out: the turn waits for the person, the model only
+        # writes the line that goes with it.
+        asking = "search_form" in cards
         try:
-            async for ev in _model(turn, sent, tools, reply, answer_only=last, info=info):
+            async for ev in _model(turn, sent, tools, reply, answer_only=last or asking,
+                                   info=info):
                 yield ev
         except ProviderError as e:
             _trace(turn, "provider_error", call=n + 1, error=str(e))
@@ -290,7 +322,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                       for c in reply.tool_calls])
         reply.content = reply.content.rstrip() if said else reply.content
         promised = False
-        if not reply.tool_calls:
+        # « Remplissez la carte, je lance la recherche » waits on the person: no promise.
+        if not reply.tool_calls and not asking:
             promised = announces(reply.content)
             if not promised and turn.check:
                 promised, usage = await _checked(turn, reply.content)
@@ -323,7 +356,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
             break
         for call in reply.tool_calls:
             async for ev in _tool(turn, call, history, listed="listings" in cards,
-                                  cashflow="cashflow" in cards):
+                                  cashflow="cashflow" in cards, asked="search_form" in cards):
                 if ev.type == "ui_block":
                     cards.add(ev.data["type"])
                 yield ev
@@ -443,9 +476,10 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
 
 
 async def _tool(turn: Turn, call: ToolCall, history: list[Message],
-                listed: bool, cashflow: bool) -> AsyncIterator[LoopEvent]:
-    """Run one call; `listed`, `cashflow`: a listings card, a cash-flow card
-    already went out during this turn (a consulted specialist's included)."""
+                listed: bool, cashflow: bool, asked: bool) -> AsyncIterator[LoopEvent]:
+    """Run one call; `listed`, `cashflow`, `asked`: a listings card, a cash-flow
+    card, a search form already went out during this turn (a consulted
+    specialist's included)."""
     yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments})
     started = time.monotonic()
     block: Optional[dict[str, Any]] = None
@@ -457,6 +491,13 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
         text, failed = json.dumps({"error": SECOND_CARD}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
     elif cashflow and call.name == ui_tools.PRESENT_CASHFLOW.name:
         text, failed = json.dumps({"error": SECOND_CASHFLOW}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
+    elif call.name == ui_tools.PRESENT_SEARCH_FORM.name:
+        refused = NO_FORM if not turn.form else SECOND_FORM if asked else None
+        if refused:
+            text, failed = json.dumps({"error": refused}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
+        else:
+            text, block = ui_tools.present_search_form(call.arguments)
+            failed = block is None
     elif call.name in ui_tools.UI_NAMES:
         # Off the event loop: the cache lookup and the DVF chart both read a database.
         text, block = await asyncio.to_thread(ui_tools.handle, call.name, call.arguments,
@@ -464,6 +505,9 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
         failed = block is None
     elif call.name in attachments.NAMES and turn.documents:
         text, ok = turn.documents.handle(call.name, call.arguments)
+        failed = not ok
+    elif call.name in profile.NAMES and turn.keeper:
+        text, ok = turn.keeper.handle(call.name, call.arguments)
         failed = not ok
     elif call.name in compact.NAMES and turn.shelf:
         text, ok = turn.shelf.handle(call.name, call.arguments)
@@ -492,6 +536,12 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
 
 SECOND_CARD = ("une carte d'annonces est déjà affichée dans cette réponse : une seule par "
                "réponse. Ne la refais pas ; dis dans le texte l'ordre ou le classement.")
+
+
+SECOND_FORM = ("le formulaire de recherche est déjà affiché dans cette réponse : un seul. "
+               "Termine par une phrase courte.")
+NO_FORM = ("personne ne peut remplir de formulaire ici : cherche avec les critères que tu "
+           "as, et dis lesquels préciser.")
 
 
 SECOND_CASHFLOW = ("le cash-flow est déjà affiché dans cette réponse (une seule carte, "

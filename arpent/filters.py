@@ -368,8 +368,8 @@ def matches(l: Listing, f: SearchFilters) -> bool:
     # brand or fuel spelled without its accents returned an empty search
     # while the URL had asked leboncoin for exactly the right cars.
     if f.brand:
-        b = listing_brand(l)
-        if not b or fold(f.brand) not in fold(b):
+        brand = listing_brand(l)
+        if not brand or fold(f.brand) not in fold(brand):
             return False
     if f.model:
         m = listing_model(l)

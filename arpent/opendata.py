@@ -668,6 +668,7 @@ async def _dpe_get(endpoint: str, params: dict[str, Any]) -> httpx.Response:
         r = await c.get(f"{_DPE_BASE}/{_DPE_DATASET}/{endpoint}", params=params)
         if r.status_code == 404:
             new_id = await _resolve_dpe_dataset(c)
+            # Not found and no new home: the 404 below raises.
             if new_id:
                 _DPE_DATASET = new_id
                 r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)

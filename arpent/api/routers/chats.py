@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.responses import StreamingResponse
@@ -24,11 +24,13 @@ from sqlalchemy.orm import Session
 from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import Chat, ChatMessage, Document, User
-from ...assistant import agents, runs, service, turns
+from ...assistant import agents, runs, service, turns, ui_tools
+from ...documents import store as doc_store
 from ..auth import current_user
 from ..ratelimit import CHAT
 from ..schemas import (
     ApiError,
+    CashflowFigures,
     ChatCreate,
     ChatDetail,
     ChatIn,
@@ -115,6 +117,7 @@ def _display(row: ChatMessage) -> ChatMessageOut | None:
         return ChatMessageOut(id=row.id, role=row.role, content=row.content,
                               tools=meta.get("tools", []), blocks=meta.get("blocks", []),
                               documents=meta.get("documents", []),
+                              search_form=meta.get("search_form"),
                               stopped=bool(meta.get("stopped")), created_at=row.created_at)
     return None
 
@@ -144,9 +147,15 @@ def rename_chat(chat_id: ChatId, body: ChatIn, db: DB, user: CurrentUser) -> Any
 @router.delete("/chats/{chat_id}", status_code=204, responses=_404)
 def delete_chat(chat_id: ChatId, db: DB, user: CurrentUser) -> Response:
     chat = _own_chat(db, user, chat_id)
+    # The images pasted here and never kept live only in this conversation.
+    pasted = [d for d in service.joined_documents(db, chat).values() if d.chat_only]
+    for doc in pasted:
+        db.delete(doc)
     db.execute(delete(ChatMessage).where(ChatMessage.chat_id == chat.id))
     db.delete(chat)
     db.commit()
+    for doc in pasted:
+        doc_store.remove(user.id, doc.id)
     return Response(status_code=204)
 
 
@@ -189,23 +198,107 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         raise HTTPException(status_code=400, detail="modèle inconnu ou assistant non configuré") from None
     if body.council_model and body.council_model not in helper.config.model_ids():
         raise HTTPException(status_code=400, detail="modèle des spécialistes inconnu")
+    form = _criteria(body)
     try:
         run = turns.begin(db, chat, body.text, body.model, body.council_model)
     except turns.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
-    return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body),
+    return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body,
+                                     form),
                              media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no"})
 
 
 async def _stream(pool: turns.Turns, helper: service.Assistant, run_id: str, user_id: str,
-                  chat_id: str, body: MessageIn) -> AsyncIterator[str]:
+                  chat_id: str, body: MessageIn,
+                  form: Optional[dict[str, Any]] = None) -> AsyncIterator[str]:
     # The turn is its own task: when the browser leaves, this generator is
     # closed and the turn goes on, writing to the database.
     follower = pool.start(helper, run_id, user_id, chat_id, body.text, body.model,
-                          list(dict.fromkeys(body.document_ids)))
+                          list(dict.fromkeys(body.document_ids)), form)
     async for ev in follower.events():
         yield _sse(ev.type, ev.data)
+
+
+# A figure the calculator refuses (charges above the rent, 60 % of upkeep…): a 400
+# saying which, in French. A body of the wrong shape is FastAPI's own 422.
+_REFUSED: dict[int | str, dict[str, Any]] = {
+    400: {"model": ApiError, "description": "Corps illisible, ou chiffre refusé par le calcul"}}
+
+
+@router.post("/cashflow", response_model=dict[str, Any], responses=_REFUSED)
+def cashflow(body: CashflowFigures, user: CurrentUser) -> Any:
+    """Le cash-flow locatif d'un bien, calculé comme par l'outil `rental_cashflow`
+    et la carte de l'assistant : chaque chiffre absent prend sa valeur par défaut,
+    dite dans `assumptions` ; `figures` donne chacun des chiffres retenus. Les
+    `lots` sont ceux de la personne (source « utilisateur ») : aucune annonce
+    ne les vérifie ici."""
+    try:
+        return ui_tools.calculate(body.model_dump(exclude_none=True), checked=())
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=ui_tools.readable(str(e))) from None
+
+
+MessageId = Annotated[int, Path(ge=1)]
+BlockIndex = Annotated[int, Path(ge=0, le=50)]
+ItemIndex = Annotated[int, Path(ge=0, lt=ui_tools.MAX_RENTALS)]
+_CARD = "/chats/{chat_id}/messages/{message_id}/blocks/{index}/items/{item}"
+_EDIT: dict[int | str, dict[str, Any]] = {
+    **_REFUSED, **_404, 409: {"model": ApiError, "description": "Carte non modifiable"}}
+
+
+@router.put(_CARD, response_model=dict[str, Any], responses=_EDIT)
+def edit_cashflow(chat_id: ChatId, message_id: MessageId, index: BlockIndex, item: ItemIndex,
+                  body: CashflowFigures, db: DB, user: CurrentUser) -> Any:
+    """Les chiffres d'un bien de la carte de cash-flow, changés par la personne :
+    le site recalcule la carte, la garde, et l'assistant la lit au tour suivant
+    avec ces chiffres marqués comme les siens. Renvoie la carte recalculée."""
+    return _set_figures(db, user, chat_id, message_id, index, item,
+                        body.model_dump(exclude_none=True))
+
+
+@router.delete(_CARD, response_model=dict[str, Any], responses=_EDIT)
+def reset_cashflow(chat_id: ChatId, message_id: MessageId, index: BlockIndex, item: ItemIndex,
+                   db: DB, user: CurrentUser) -> Any:
+    """Revient au calcul de l'assistant pour ce bien. Renvoie la carte recalculée."""
+    return _set_figures(db, user, chat_id, message_id, index, item, None)
+
+
+def _set_figures(db: Session, user: User, chat_id: str, message_id: int, index: int,
+                 item: int, figures: dict[str, Any] | None) -> dict[str, Any]:
+    chat = _own_chat(db, user, chat_id)
+    row = db.scalar(select(ChatMessage).where(ChatMessage.id == message_id,
+                                              ChatMessage.chat_id == chat.id,
+                                              ChatMessage.role == "assistant"))
+    if row is None:
+        raise HTTPException(status_code=404, detail="carte introuvable")
+    meta = json.loads(row.meta or "{}")
+    blocks = meta.get("blocks")
+    if not isinstance(blocks, list) or index >= len(blocks) or not isinstance(blocks[index], dict):
+        raise HTTPException(status_code=404, detail="carte introuvable")
+    try:
+        block = ui_tools.edit_cashflow(blocks[index], item, figures)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except ui_tools.NotEditable as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=ui_tools.readable(str(e))) from None
+    blocks[index] = block
+    row.meta = json.dumps(meta, ensure_ascii=False)  # equivalent mutant: ensure_ascii=None is as falsy as False
+    db.commit()
+    return block
+
+
+def _criteria(body: MessageIn) -> Optional[dict[str, Any]]:
+    """The search form's criteria, tidied as the tool tidies its own (blank
+    ones dropped); None when there are none, as for a typed message."""
+    if body.search_form is None:
+        return None
+    form = ui_tools.criteria(body.search_form.model_dump())
+    if isinstance(form, str):  # the schema has the same bounds: kept as a last guard
+        raise HTTPException(status_code=400, detail=form)
+    return form or None
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:

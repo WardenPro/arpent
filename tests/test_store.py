@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -252,13 +253,65 @@ def test_decote_suppresses_pace_on_a_fresh_listing(db):
     assert d["pct_per_month"] is None
 
 
-def test_decote_uses_the_unrounded_drop_for_the_monthly_rate(db, monkeypatch):
-    start = int(time.time())
-    monkeypatch.setattr(time, "time", lambda: start)
-    store.upsert_listings([(car("1", 30000), FULL_EXTRA)], path=db)
-    monkeypatch.setattr(time, "time", lambda: start + 14 * 86400)
-    store.upsert_listings([(car("1", 20000), FULL_EXTRA)], path=db)
-    d = store.decote(["1"], path=db)["1"]
+NOW = 1_800_000_000  # a fixed clock: decote's ages are then exact
+
+
+@pytest.fixture
+def priced(db, monkeypatch):
+    """decote() of one listing first priced at `first`, now at `current`, listed
+    `days_on_market` days before NOW, read with the clock stopped at NOW."""
+    def run(*, first: float, current: float | None, days_on_market: int) -> dict:
+        store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
+        with store._connect(db) as conn:
+            conn.execute("UPDATE price_history SET price=?", (first,))
+            conn.execute("UPDATE listings SET price=?, first_seen_at=?",
+                         (current, NOW - days_on_market * 86400))
+        monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: NOW))
+        return store.decote(["1"], path=db)["1"]
+    return run
+
+
+def test_decote_rounds_the_total_to_two_decimals(priced):
+    d = priced(first=300_000, current=299_000, days_on_market=1)
+    assert d["total_abs"] == 1_000
+    assert d["total_pct"] == 0.33  # 0,333… %
+
+
+def test_decote_paces_the_drop_per_month_of_30_44_days(priced):
+    d = priced(first=100_000, current=80_000, days_on_market=60)
+    # 20 % over 60 days: 20 / (60 / 30.44) = 10.1466… %/month.
+    assert d["pct_per_month"] == 10.15
+
+
+def test_decote_paces_from_the_fourteenth_day(priced):
+    d = priced(first=100_000, current=90_000, days_on_market=14)
+    assert d["days_on_market"] == 14.0
+    assert d["pct_per_month"] == round(10 / (14 / 30.44), 2)
+
+
+def test_decote_without_a_current_price_keeps_the_history_only(priced):
+    """A parse hiccup nulled the price: nothing is compared to it."""
+    d = priced(first=100_000, current=None, days_on_market=30)
+    assert d["initial_price"] == 100_000 and d["current_price"] is None
+    assert d["total_abs"] is None and d["total_pct"] is None
+    assert d["pct_per_month"] is None
+    assert d["days_on_market"] == 30.0
+
+
+def test_decote_has_no_percentage_of_a_zero_first_price(priced):
+    d = priced(first=0, current=1_000, days_on_market=30)
+    assert d["total_abs"] == -1_000
+    assert d["total_pct"] is None and d["pct_per_month"] is None
+
+
+def test_decote_compares_to_a_first_price_of_one_euro(priced):
+    """« 1 € » ads exist; the price is still a price."""
+    d = priced(first=1, current=1, days_on_market=30)
+    assert d["total_pct"] == 0.0 and d["pct_per_month"] == 0.0
+
+
+def test_decote_uses_the_unrounded_drop_for_the_monthly_rate(priced):
+    d = priced(first=30_000, current=20_000, days_on_market=14)
     assert d["total_pct"] == 33.33
     assert d["pct_per_month"] == 72.48
 

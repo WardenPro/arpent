@@ -1,6 +1,8 @@
 """`/api/v1/documents` — the PDFs a person sends, for the assistant to read (lot 8),
 and keeps « en mémoire » for every conversation (knowledge base, lot 16); and
 the images pasted in a chat, which a model with vision sees (never in memory).
+Those stay in their conversation (`chat_only`): the list leaves them out, until
+the person asks the assistant to keep one (`assistant/profile.Keeper`).
 
 Each person sees only their own (another's id answers 404). The upload is
 checked by content (`documents/store.check`), its text is extracted in a
@@ -39,6 +41,8 @@ _UPLOAD: dict[int | str, dict[str, Any]] = {
 
 
 _NO_IMAGE_MEMORY = "une image ne se met pas en mémoire : seuls les PDF y vont"
+# The images pasted in chats, which the Documents page does not show: their own cap.
+MAX_CHAT_IMAGES = 300
 
 
 def out(doc: Document) -> DocumentOut:
@@ -46,7 +50,7 @@ def out(doc: Document) -> DocumentOut:
                        chars=len(doc.text), truncated=doc.truncated, error=doc.error,
                        created_at=doc.created_at, memory=doc.memory,
                        category=cast(DocumentCategory, doc.category), note=doc.note,
-                       media_type=doc.media_type)
+                       media_type=doc.media_type, chat_only=doc.chat_only)
 
 
 def _own(db: Session, user: User, doc_id: str) -> Document:
@@ -58,8 +62,10 @@ def _own(db: Session, user: User, doc_id: str) -> Document:
 
 @router.get("", response_model=list[DocumentOut])
 def list_documents(db: DB, user: CurrentUser) -> Any:
-    """Vos documents, les plus récents d'abord."""
-    rows = db.scalars(select(Document).where(Document.user_id == user.id)
+    """Vos documents, les plus récents d'abord ; sans les images collées dans
+    une conversation et que vous n'avez pas demandé à garder."""
+    rows = db.scalars(select(Document).where(Document.user_id == user.id,
+                                             Document.chat_only.is_(False))
                       .order_by(Document.created_at.desc(), Document.id))
     return [out(d) for d in rows]
 
@@ -71,6 +77,10 @@ async def upload_document(db: DB, user: CurrentUser,
                                           "GIF ou WebP (5 Mo au plus)")],
                           memory: Annotated[bool, Form(
                               description="le garder en mémoire pour toutes les conversations")
+                          ] = False,
+                          chat_only: Annotated[bool, Form(
+                              description="une image collée dans une conversation : elle y "
+                                          "reste, hors de la liste des documents")
                           ] = False,
                           ) -> Any:
     """Envoie un PDF, dont le texte est extrait pour l'assistant et la catégorie
@@ -84,18 +94,24 @@ async def upload_document(db: DB, user: CurrentUser,
         raise HTTPException(status_code=400, detail=str(e)) from None
     if memory and store.is_image(kind):
         raise HTTPException(status_code=400, detail=_NO_IMAGE_MEMORY)
-    count = db.scalar(select(func.count()).select_from(Document)
-                      .where(Document.user_id == user.id)) or 0
-    if count >= store.MAX_DOCUMENTS:
-        raise HTTPException(status_code=400, detail="trop de documents : supprimez-en un d'abord")
     image = store.is_image(kind)
+    # Only an image stays in its conversation: a PDF is one of the person's documents.
+    chat_only = chat_only and image
+    count = db.scalar(select(func.count()).select_from(Document)
+                      .where(Document.user_id == user.id,
+                             Document.chat_only.is_(chat_only))) or 0
+    if chat_only and count >= MAX_CHAT_IMAGES:
+        raise HTTPException(status_code=400, detail="trop d'images dans vos conversations : "
+                                                    "supprimez-en d'anciennes d'abord")
+    if not chat_only and count >= store.MAX_DOCUMENTS:
+        raise HTTPException(status_code=400, detail="trop de documents : supprimez-en un d'abord")
     text = store.Extracted() if image else await run_in_threadpool(store.extract, data)
     name = store.clean_name(file.filename)
     doc = Document(user_id=user.id, name=name, size=len(data),
                    sha256=store.sha256(data), pages=text.pages, text=text.text,
                    truncated=text.truncated, error=text.error, memory=memory,
                    category="autre" if image else categories.guess(name, text.text),
-                   media_type=kind)
+                   media_type=kind, chat_only=chat_only)
     db.add(doc)
     db.flush()  # the id names the file
     store.save(user.id, doc.id, data, kind)

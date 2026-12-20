@@ -60,6 +60,7 @@ async def test_distribution_of_a_box_and_of_nothing(monkeypatch):
 @pytest.mark.parametrize("search_first", [False, True])
 async def test_a_moved_dataset_is_found_again(monkeypatch, search_first):
     monkeypatch.setattr(opendata, "_DPE_DATASET", "old-id")
+    seen: list = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -72,7 +73,6 @@ async def test_a_moved_dataset_is_found_again(monkeypatch, search_first):
             return httpx.Response(200, json=LINES)
         return httpx.Response(200, json=AGGS)
 
-    seen = []
     stub(monkeypatch, opendata, handler, seen)
     if search_first:
         records = await opendata.dpe_search(commune="Bordeaux", surface_min=25, etiquettes=["d"])
@@ -84,6 +84,7 @@ async def test_a_moved_dataset_is_found_again(monkeypatch, search_first):
     assert seen[0].url.params == seen[2].url.params
     assert seen[-1].url.path.endswith("/new-id/values_agg")
     assert len(seen) == (4 if search_first else 3)
+    assert seen[-1].url.params["qs"] == 'code_insee_ban:"33063"'
 
 
 async def test_a_vanished_dataset_raises(monkeypatch):

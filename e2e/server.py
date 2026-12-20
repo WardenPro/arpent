@@ -42,6 +42,7 @@ from autologin import AutoLogin  # noqa: E402
 from arpent import dossier, duck, geo, opendata  # noqa: E402
 from arpent.api import images, main  # noqa: E402
 from arpent.appdb import accounts, db  # noqa: E402
+from arpent.tools import environs  # noqa: E402
 from tests import h3_shim  # noqa: E402
 
 DEMO_EMAIL = "demo@arpent.test"
@@ -160,6 +161,33 @@ CASHFLOW_SCRIPT = [
 ]
 
 
+# « Le Chasseur d'affaires » asked « Cherche-moi un appartement » : too vague to
+# search, so the site shows the search form (`present_search_form`), the type
+# already filled in. The person's answer is the conversation's second
+# question: then the search and its card, whatever was filled in (scripted).
+SEARCH_FORM_SCRIPT = {"questions": [
+    [
+        {"tool_calls": [{"name": "present_search_form", "arguments": {
+            "title": "Votre recherche d'appartement",
+            "subtitle": "Quelques critères, et je cherche",
+            "fields": ["transaction", "place", "budget_max", "rooms_min", "goal"],
+            "values": {"property_type": "apartment"}}}]},
+        {"text": "Pour chercher utilement, il me manque la zone et le budget : remplissez "
+                 "la carte ci-dessous."},
+    ],
+    [
+        {"tool_calls": [{"name": "search_cache", "arguments": {
+            "city": "La Ciotat", "property_type": "apartment", "sort": "discount"}}]},
+        {"tool_calls": [{"name": "present_listings", "arguments": {
+            "title": "Appartements à La Ciotat", "subtitle": "Selon vos critères",
+            "listing_ids": ["demo002", "demo000", "demo004"],
+            "filters": {"city": "La Ciotat", "property_type": "apartment"}}}]},
+        {"text": "Voici les appartements de La Ciotat qui collent le mieux à vos critères, "
+                 "la plus forte décote d'abord."},
+    ],
+]}
+
+
 def _assistant(workdir: Path) -> object:
     """The scripted model, with the real MCP server in memory instead of HTTP."""
     from contextlib import asynccontextmanager
@@ -180,6 +208,7 @@ def _assistant(workdir: Path) -> object:
         "default": CHAT_SCRIPT,
         "roles": {"L'Agent général": GENERAL_SCRIPT, "L'Analyste de zone": ZONE_SCRIPT,
                   "Le Conseiller budget": CASHFLOW_SCRIPT,
+                  "Le Chasseur d'affaires": SEARCH_FORM_SCRIPT,
                   **SPECIALIST_SCRIPTS}}))
     os.environ["ARPENT_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
     # As in production: the admin page renames a model in this very file.
@@ -195,13 +224,16 @@ def _assistant(workdir: Path) -> object:
 
 def _offline_surroundings(patch: pytest.MonkeyPatch) -> None:
     """The « Environs » blocks of a listing, answered by the demo world: fixed
-    Géorisques payloads and places instead of the two public APIs."""
+    Géorisques payloads and places, the same around every ad, instead of the
+    public API and the reference tables (the demo DVF file has the stations
+    and schools of Nancy alone)."""
 
     async def no_overpass(query: str, timeout_s: float = 45.0) -> dict:
         raise RuntimeError("démo hors ligne : Overpass n'est jamais appelé")
 
     patch.setattr(opendata, "georisques", demo_world.georisques)
     patch.setattr(dossier, "od_georisques", demo_world.georisques)
+    patch.setattr(environs, "local_places", demo_world.local_places)
     patch.setattr(geo, "pois_many", demo_world.places)
     # Anything else reaching Overpass fails loudly instead of going out.
     patch.setattr(geo, "_overpass", no_overpass)

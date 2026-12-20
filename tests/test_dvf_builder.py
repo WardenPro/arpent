@@ -246,6 +246,30 @@ def test_a_failed_rents_reference_does_not_fail_the_sales_build(monkeypatch, tmp
     assert "build_rents.py" in out
 
 
+def test_a_places_failure_is_reported_not_raised(monkeypatch, tmp_path, capsys):
+    import importlib.util
+
+    original = importlib.util.spec_from_file_location
+
+    def spec(name, path, *a, **kw):
+        found = original(name, path, *a, **kw)
+        if name == "build_places":
+            load = found.loader.exec_module
+
+            def exec_module(module):
+                load(module)
+                module.build = lambda db_path: (_ for _ in ()).throw(
+                    OSError("insee.fr unreachable"))
+            found.loader.exec_module = exec_module
+        return found
+
+    monkeypatch.setattr(importlib.util, "spec_from_file_location", spec)
+    build_dvf._build_places(tmp_path / "dvf.duckdb")
+    out = capsys.readouterr().out
+    assert "shops, health and stops failed (OSError: insee.fr unreachable)" in out
+    assert "build_places.py" in out
+
+
 def test_the_grid_loads_h3_from_a_shallow_path_like_the_image(monkeypatch):
     """Régression : dans l'image du builder le script est /app/build_h3.py, qui
     n'a pas de grand-parent. `parents[2]` levait IndexError et la grille H3
@@ -271,7 +295,7 @@ def test_a_requested_year_that_is_not_published_is_reported(monkeypatch, tmp_pat
     monkeypatch.setattr(build_dvf, "_download", lambda *a: pytest.fail("nothing to download"))
     monkeypatch.setenv("DVF_YEARS", "1999")
     monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
-    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
+    for step in ("H3", "SECTIONS", "POIS", "PLACES", "RENTS"):
         monkeypatch.setenv(f"DVF_SKIP_{step}", "1")
     assert build_dvf.main() == 1
     out = capsys.readouterr().out
@@ -295,7 +319,7 @@ def test_downloads_go_to_dvf_tmp_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("DVF_YEARS", "2025")
     monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
     monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path / "dl"))
-    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
+    for step in ("H3", "SECTIONS", "POIS", "PLACES", "RENTS"):
         monkeypatch.setenv(f"DVF_SKIP_{step}", "1")
     assert build_dvf.main() == 1
     assert seen == [tmp_path / "dl" / "dvf-2025.csv.gz"]

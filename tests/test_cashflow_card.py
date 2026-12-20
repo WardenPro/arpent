@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from arpent import property_tax
 from arpent.assistant import loop, ui_tools
 from arpent.assistant.providers import Message
 from arpent.assistant.providers.fake import FakeProvider
 from arpent.tools import borrowing, cashflow
+
+from .test_property_tax import reference  # noqa: F401 — the REI built into a DVF file
 
 F2 = {"label": "F2 rue Danseuse", "listing_id": "a1", "price": 44500, "rent_monthly": 460,
       "rent_note": "annonce : 460 € CC"}
@@ -191,6 +196,455 @@ def test_the_card_takes_the_charges_inside_the_rent_and_a_whole_building():
     assert block["assumptions"][0].startswith("Loyer 1\u202f335 € charges comprises")
 
 
+def test_the_card_takes_a_house_and_its_works():
+    house = {"label": "Maison 4 pièces", "price": 150000, "rent_monthly": 900,
+             "property_type": "house", "works_cost": 20000}
+    cash = {**house, "label": "Même maison, travaux comptant", "works_financed": False}
+    _, block = show({"title": "Maison", "rentals": [house, cash],
+                     "tax_regime": "reel", "tax_bracket_pct": 30})
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(150000, 900, property_type="house", works_cost=20000),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    first, second = block["items"]
+    assert first["monthly"] == own["monthly"] and first["works"] == own["works"] == {
+        "cost": 20000, "financed": True, "tax": "deducted"}
+    assert first["owner_costs_detail"]["insurance"] == 250
+    assert second["works"]["financed"] is False
+    assert second["loan"]["amount"] < first["loan"]["amount"]
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])
+    # A flat has no works key: the card says nothing of them.
+    _, flat = show({"title": "F2", "rentals": [F2_BIS]})
+    assert "works" not in flat["items"][0]
+
+
+def test_the_card_refuses_a_building_without_its_dwellings():
+    text, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "building"}]})
+    assert block is None and "units" in text
+    # A type the schema does not know is left out, not an error.
+    _, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "parking"}]})
+    assert block is not None and block["items"][0]["monthly"] == _own(440)["monthly"]
+
+
 def test_the_card_refuses_charges_larger_than_the_rent():
     text, block = show({"title": "x", "rentals": [{**F2_BIS, "rent_charges_monthly": 500}]})
     assert block is None and "rent_charges_monthly" in text
+
+
+TAXED = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
+            "rent_charges_monthly": 55, "units": 3}
+
+
+def test_the_card_estimates_the_taxe_fonciere_of_the_commune(reference):  # noqa: F811
+    _, block = show({"title": "Cash-flow de l'immeuble",
+                     "rentals": [{**TAXED, "insee": " 68224 ", "surface": 180}]})
+    est = property_tax.estimate(insee="68224", surface=180, units=3)
+    item = block["items"][0]
+    assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(165000, 1335, rent_charges_monthly=55, units=3), cashflow.Tax(),
+        borrowing.LoanTerms(), property_tax_estimate=est)
+    assert item["monthly"] == own["monthly"]
+    assert item["property_tax_estimate"] == own["property_tax_estimate"]
+    assert item["property_tax_estimate"]["commune"] == "Mulhouse"
+    line = next(a for a in block["assumptions"] if a.startswith("Taxe foncière"))
+    assert line.startswith("Taxe foncière estimée") and "taux Mulhouse 2025" in line
+
+
+def test_a_given_tax_or_no_commune_asks_nothing(reference, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(property_tax, "for_cashflow", lambda *a: pytest.fail("looked up"))
+    for rental in ({**TAXED, "insee": "68224", "property_tax_annual": 2000},
+                   {**TAXED, "insee": "  "}, {**TAXED, "insee": 68224}, TAXED):
+        _, block = show({"title": "x", "rentals": [rental]})
+        item = block["items"][0]
+        assert item["property_tax_estimate"] is None
+        assert item["owner_costs_detail"]["property_tax"] == rental.get(
+            "property_tax_annual", 1280)
+
+
+def test_a_commune_without_reference_keeps_the_month_and_says_why(reference):  # noqa: F811
+    _, block = show({"title": "x", "rentals": [{**TAXED, "insee": "99999"}]})
+    item = block["items"][0]
+    assert item["owner_costs_detail"]["property_tax"] == 1280
+    warnings = item["warnings"] + block["warnings"]
+    assert ("Taxe foncière non estimée (pas de taxe foncière de référence pour la commune "
+            "99999) : un mois de loyer retenu.") in warnings
+
+
+def test_the_card_offers_the_commune_and_the_surface():
+    schema = ui_tools.PRESENT_CASHFLOW.input_schema["properties"]["rentals"]["items"]
+    assert schema["properties"]["insee"]["type"] == "string"
+    assert schema["properties"]["surface"]["exclusiveMinimum"] == 0
+    assert "insee" in ui_tools.PRESENT_CASHFLOW.description
+
+
+# ------------------------------------------------------------ lots
+
+MULHOUSE = ("Immeuble de rapport 3 appartements\nVendu loué. Au RDC : T2 loué 300 € HC.\n"
+            "Au 1er étage : T3 loué 410 € HC + 30 € de charges.\n3 garages loués 50 € chacun.")
+BUILDING = {"label": "Mulhouse, 3 appartements", "listing_id": "a1", "price": 165000,
+            "lots": [
+                {"kind": "logement", "label": "T2", "rent_monthly": 300, "source": "annonce",
+                 "quote": "T2 loué 300 € HC"},
+                {"kind": "logement", "label": "T3", "rent_monthly": 410, "charges_monthly": 30,
+                 "source": "annonce", "quote": "T3 loué 410 € HC + 30 € de charges"},
+                {"kind": "logement", "label": "T3 libre", "rent_monthly": 585,
+                 "charges_monthly": 40, "source": "estime"},
+                {"kind": "garage", "label": "3 garages", "rent_monthly": 150,
+                 "source": "utilisateur"}]}
+
+
+def texts(ids):
+    return {i: MULHOUSE for i in ids if i == "a1"}
+
+
+def show_lots(rentals, **args):
+    return ui_tools.handle("present_cashflow", {"title": "Immeuble", "rentals": rentals, **args},
+                           exists, texts=texts)
+
+
+def test_the_card_takes_the_lots_read_in_the_ad():
+    text, block = show_lots([BUILDING], tax_regime="reel", tax_bracket_pct=30)
+    item = block["items"][0]
+    own = cashflow.rental_cashflow(
+        cashflow.Rental.from_lots(165000, cashflow.lots_from(BUILDING["lots"])),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    assert item["monthly"] == own["monthly"] and item["monthly"]["rent"] == 1445
+    assert item["lots"] == own["lots"] and item["lots"][0]["quote"] == "T2 loué 300 € HC"
+    assert [lot["source"] for lot in item["lots"]] == ["annonce", "annonce", "estime",
+                                                       "utilisateur"]
+    assert item["owner_costs_detail"]["insurance"] == 600  # 3 logements: a building
+    assert block["assumptions"][0].startswith("Loyers par lot : T2 300 € (annonce)")
+    assert "Loyers estimés" in " ".join(block["warnings"])
+    assert "lots" not in show({"title": "T", "rentals": [F2_BIS]})[1]["items"][0]
+
+
+def test_a_lot_the_ad_does_not_back_is_refused_with_why():
+    added = {**BUILDING, "lots": [{"kind": "logement", "rent_monthly": 1335,
+                                   "source": "annonce", "quote": "T2 loué 300 € HC"}]}
+    text, block = show_lots([added])
+    assert block is None and json.loads(text)["error"].startswith(
+        "bien 1, lot 1 (logement) : aucun montant de « T2 loué 300 € HC » ne fait 1\u202f335 €")
+    invented = {**BUILDING, "lots": [{"kind": "garage", "rent_monthly": 150,
+                                      "source": "annonce", "quote": "3 garages loués 150 €"}]}
+    assert "ne figure pas dans l'annonce" in show_lots([invented])[0]
+    unsourced = {**BUILDING, "listing_id": None}
+    assert "source « annonce » sans listing_id" in show_lots([unsourced])[0]
+    text, block = show_lots([{**BUILDING, "listing_id": "a2"}])  # in the cache, no text
+    assert block is None and "annonce a2 introuvable dans le cache" in text
+
+
+def test_a_house_let_by_lots_keeps_its_type_and_the_figures_given():
+    house = {"label": "Maison et son garage", "price": 150000, "property_type": "house",
+             "insurance_annual": 300, "works_cost": 20000,
+             "lots": [{"kind": "logement", "rent_monthly": 900, "source": "estime"},
+                      {"kind": "garage", "rent_monthly": 60, "source": "utilisateur"}]}
+    _, block = show_lots([house], tax_regime="reel", tax_bracket_pct=30)
+    own = cashflow.rental_cashflow(
+        cashflow.Rental.from_lots(150000, cashflow.lots_from(house["lots"]),
+                                  insurance_annual=300, works_cost=20000,
+                                  property_type="house"),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    item, = block["items"]
+    assert item["monthly"] == own["monthly"] and item["works"] == own["works"]
+    assert item["owner_costs_detail"]["insurance"] == 300
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])
+
+
+@pytest.mark.parametrize("rental", [{**BUILDING, "rent_monthly": 1445},
+                                    {**F2_BIS, "rent_monthly": None},
+                                    {**BUILDING, "price": None}])
+def test_a_price_and_a_rent_or_lots_are_needed(rental):
+    text, block = show_lots([rental])
+    assert block is None and json.loads(text)["error"] == (
+        "chiffres invalides : bien 1 : price, et rent_monthly ou lots (l'un des deux) sont "
+        "obligatoires")
+
+
+def test_lots_or_a_rent_and_valid_lots():
+    text, block = show_lots([{**BUILDING, "rent_monthly": 1445}])
+    assert block is None and "rent_monthly ou lots (l'un des deux)" in text
+    text, block = show_lots([{**BUILDING, "lots": [{"kind": "logement", "source": "estime"}]}])
+    assert block is None and json.loads(text)["error"].startswith(
+        "chiffres invalides : bien 1, lot 1 : rent_monthly (hors charges) est obligatoire")
+
+
+def test_the_cached_texts_are_read_once_and_a_broken_cache_reads_as_none(monkeypatch):
+    from arpent.tools import cache_search
+    monkeypatch.setattr(cache_search, "texts", lambda ids: dict.fromkeys(ids, MULHOUSE))
+    assert ui_tools._cached_texts(["a1"]) == {"a1": MULHOUSE}
+
+    def broken(ids):
+        raise RuntimeError("no listings.db")
+
+    monkeypatch.setattr(cache_search, "texts", broken)
+    assert ui_tools._cached_texts(["a1"]) == {}
+    # The default lookup is the cache's: with it gone, an ad lot is not checked.
+    text, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [BUILDING]},
+                                  exists)
+    assert block is None and "introuvable dans le cache" in text
+
+
+def test_the_card_estimates_the_tax_of_a_building_let_by_lots(reference):  # noqa: F811
+    _, block = show_lots([{**BUILDING, "insee": "68224"}])
+    item = block["items"][0]
+    # No `units`: the three dwellings of the lots; the garage is no dwelling.
+    est = property_tax.estimate(insee="68224", units=3)
+    assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
+    assert item["property_tax_estimate"]["commune"] == "Mulhouse" and len(item["lots"]) == 4
+    _, block = show_lots([{**BUILDING, "insee": "68224", "surface": 180}])
+    sized = property_tax.estimate(insee="68224", surface=180, units=3)["estimate"]
+    assert block["items"][0]["owner_costs_detail"]["property_tax"] == sized["property_tax"]
+    assert block["items"][0]["property_tax_estimate"]["high"] == sized["property_tax_high"]
+
+
+def test_the_card_estimates_the_tax_of_a_house(reference):  # noqa: F811
+    house = {"label": "Maison", "price": 200000, "rent_monthly": 1100,
+             "property_type": "house", "insee": "68224", "surface": 110, "works_cost": 30000}
+    _, block = show({"title": "Maison", "rentals": [house]})
+    item = block["items"][0]
+    est = property_tax.estimate(insee="68224", surface=110)["estimate"]
+    assert item["owner_costs_detail"]["property_tax"] == est["property_tax"]
+    assert item["works"]["cost"] == 30000
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])
+
+
+# ------------------------------------------------------------ changed on the card
+
+def test_the_card_keeps_the_models_figures_to_be_changed():
+    _, block = show({"title": "T", "tax_regime": "reel", "years": 20, "new_build": False,
+                     "rentals": [{**F2, "units": 2, "vacancy_months": "x"}]})
+    item = block["items"][0]
+    assert block["terms"] == {"tax_regime": "reel", "years": 20, "new_build": False}
+    assert item["inputs"] == {"price": 44500, "rent_monthly": 460, "units": 2}
+    own = ui_tools.calculate({**block["terms"], **item["inputs"]})
+    assert item["figures"] == own["figures"] and item["figures"]["years"] == 20
+    assert item["figures"]["vacancy_months"] == 1.0  # the default the sums ran on
+    assert "edited" not in item and "changes" not in item
+
+
+def test_each_change_is_said_against_the_models_figure():
+    theirs = {"price": 44500, "rent_monthly": 460, "monthly_payment": 300, "units": 2}
+    mine = {"price": 40000, "rent_monthly": 460, "down_payment": 5000, "new_build": True,
+            "rate_pct": 3.25}
+    theirs_out, mine_out = ui_tools.calculate(theirs), ui_tools.calculate(mine)
+    before, after = theirs_out["figures"], mine_out["figures"]
+    assert ui_tools._changes(mine, mine_out, theirs, theirs_out) == [
+        "prix 40\u202f000 € (au lieu de 44\u202f500 €)",
+        "logements par défaut, 1 (au lieu de 2)",
+        "apport 5\u202f000 €",  # the model's loan came from its payment: no apport to compare
+        f"mensualité par défaut, {after['monthly_payment']} €/mois (au lieu de 300 €/mois)",
+        f"taux 3,25 % (au lieu de {str(before['rate_pct']).replace('.', ',')} % par défaut)",
+        "logement neuf oui (au lieu de non par défaut)",
+    ]
+    assert ui_tools._changes(theirs, theirs_out, theirs, theirs_out) == []
+
+
+def test_a_refusal_names_the_figures_in_french():
+    assert ui_tools.readable("bien 2 : price et rent_monthly sont obligatoires") == \
+        "bien 2 : prix et loyer sont obligatoires"
+    assert ui_tools.readable("unpaid_pct entre 0 et 50 %") == "impayés entre 0 et 50 %"
+
+
+def test_the_recap_marks_the_persons_figures():
+    _, block = show({"title": "T", "rentals": [F2_BIS]})
+    edited = ui_tools.edit_cashflow(block, 0, {"price": 44500, "rent_monthly": 500})
+    line = ui_tools.recap([edited])
+    assert line.endswith("\n    modifié par l'utilisateur sur la carte (ses chiffres font foi, "
+                         "ceux ci-dessus en sont recalculés) : loyer 500 €/mois (au lieu de "
+                         "440 €/mois)]")
+    assert "loyer 500 €/mois ;" in line
+    assert "modifié" not in ui_tools.recap([block])
+
+
+def test_the_card_keeps_every_figure_the_model_gave():
+    house = {"label": "Maison", "price": 200000, "rent_monthly": 1100, "property_type": "house",
+             "works_cost": 30000, "works_financed": False, "insee": " 68224 ", "surface": 110}
+    _, block = show({"title": "T", "rentals": [house]})
+    assert block["items"][0]["inputs"] == {
+        "price": 200000, "rent_monthly": 1100, "works_cost": 30000, "surface": 110,
+        "property_type": "house", "works_financed": False, "insee": "68224"}
+    # What the calculator would not take is not kept either.
+    _, block = show({"title": "T", "rentals": [{**F2_BIS, "property_type": "castle",
+                                                "works_financed": "no", "insee": " "}]})
+    assert block["items"][0]["inputs"] == {"price": 44500, "rent_monthly": 440}
+    _, block = show_lots([BUILDING])
+    assert block["items"][0]["inputs"] == {"price": 165000, "lots": BUILDING["lots"]}
+
+
+def test_the_figures_of_a_property_let_by_lots():
+    out = ui_tools.calculate({"price": 165000, "lots": BUILDING["lots"], "works_cost": 9000,
+                              "works_financed": False, "insee": " 68224", "surface": 180})
+    f = out["figures"]
+    assert f["lots"] == out["lots"] and f["rent_monthly"] == 1445 + 70
+    assert (f["rent_charges_monthly"], f["units"], f["property_type"]) == (70, 3, "building")
+    assert (f["works_cost"], f["works_financed"]) == (9000, False)
+    assert (f["insee"], f["surface"]) == ("68224", 180)
+    f = ui_tools.calculate({"price": 1000, "rent_monthly": 10, "insee": 68224})["figures"]
+    assert (f["insee"], f["surface"], f["lots"], f["works_financed"]) == (None, None, None, True)
+
+
+def test_a_card_edited_asks_no_ad_again(monkeypatch):
+    _, block = show_lots([BUILDING])
+    monkeypatch.setattr(ui_tools, "_cached_texts", lambda ids: pytest.fail("ad read again"))
+    mine = {"price": 160000, "lots": [{k: v for k, v in lot.items() if k not in ("source", "quote")}
+                                      for lot in BUILDING["lots"]]}
+    item = ui_tools.edit_cashflow(block, 0, mine)["items"][0]
+    assert [lot["source"] for lot in item["lots"]] == ["annonce", "annonce", "estime",
+                                                       "utilisateur"]
+    assert item["changes"] == ["prix 160\u202f000 € (au lieu de 165\u202f000 €)"]
+
+
+def test_only_as_many_lots_as_the_card_had_keep_their_source():
+    garage = {"kind": "garage", "rent_monthly": 50, "source": "annonce", "quote": "50 €"}
+    checked = cashflow.lots_from([garage, garage])
+    mine = cashflow.lots_from([{**garage, "source": "utilisateur", "quote": None}] * 3)
+    assert [lot.source for lot in ui_tools._own_lots(mine, checked)] == [
+        "annonce", "annonce", "utilisateur"]
+    renamed = cashflow.lots_from([{**garage, "label": "box", "source": "utilisateur"}])
+    assert ui_tools._own_lots(renamed, checked) == renamed
+
+
+def test_a_changed_estimate_and_lots_are_said_for_what_they_were(reference):  # noqa: F811
+    _, block = show({"title": "T", "rentals": [{**TAXED, "insee": "68224", "surface": 180}]})
+    item = block["items"][0]
+    tax = item["owner_costs_detail"]["property_tax"]
+    mine = {**item["inputs"], "property_tax_annual": 900}
+    edited = ui_tools.edit_cashflow(block, 0, mine)["items"][0]
+    assert edited["changes"] == [
+        f"taxe foncière 900 €/an (au lieu de {cashflow._eur(tax).removesuffix(' €')} €/an "
+        "estimée)"]
+    assert edited["property_tax_estimate"] is None
+    # The rent changed, the commune kept: still the commune's estimate.
+    edited = ui_tools.edit_cashflow(block, 0, {**item["inputs"], "rent_monthly": 1400})
+    assert edited["items"][0]["owner_costs_detail"]["property_tax"] == tax
+    assert edited["items"][0]["property_tax_estimate"] == item["property_tax_estimate"]
+    edited = ui_tools.edit_cashflow(block, 0, {k: v for k, v in item["inputs"].items()
+                                              if k not in ("insee", "surface")})
+    assert edited["items"][0]["changes"] == ["sans surface (au lieu de 180 m²)",
+                                             "sans commune (code INSEE) (au lieu de 68224)"]
+
+
+def test_each_merged_figure_is_said_when_changed():
+    theirs = {"price": 165000, "lots": BUILDING["lots"]}
+    mine = {"price": 165000, "rent_monthly": 1500, "units": 4, "property_type": "building",
+            "works_cost": 10000, "works_financed": False}
+    theirs_out, mine_out = ui_tools.calculate(theirs), ui_tools.calculate(mine)
+    assert ui_tools._changes(mine, mine_out, theirs, theirs_out) == [
+        "loyer 1\u202f500 €/mois (au lieu de 1\u202f515 €/mois des lots)",
+        "loyers par lot aucun (au lieu de T2 300 €/mois, T3 410 €/mois + 30 €/mois de charges, "
+        "T3 libre 585 €/mois + 40 €/mois de charges, 3 garages 150 €/mois)",
+        "logements 4 (au lieu de 3 des lots)",
+        "travaux 10\u202f000 € (au lieu de 0 € par défaut)",
+        "travaux financés par le prêt non (au lieu de oui par défaut)"]
+    # From a rent to lots: the rent, the charges and the units are the lots' line.
+    assert ui_tools._changes(theirs, theirs_out, mine, mine_out) == [
+        "loyers par lot T2 300 €/mois, T3 410 €/mois + 30 €/mois de charges, T3 libre "
+        "585 €/mois + 40 €/mois de charges, 3 garages 150 €/mois (au lieu de aucun)",
+        # The lots make a building again: the type left out is no change.
+        "travaux par défaut, 0 € (au lieu de 10\u202f000 €)",
+        "travaux financés par le prêt par défaut, oui (au lieu de non)"]
+    house = {"price": 165000, "rent_monthly": 1500, "property_type": "house"}
+    assert ui_tools._changes(house, ui_tools.calculate(house), mine, mine_out)[:2] == [
+        "logements par défaut, 1 (au lieu de 4)",
+        "type de bien maison (au lieu de immeuble)"]
+
+
+def test_the_merged_figures_are_written_in_french():
+    assert ui_tools._figure("property_type", "house") == "maison"
+    assert ui_tools._figure("property_type", "castle") == "castle"
+    assert ui_tools._figure("insee", "68224") == "68224"
+    assert ui_tools._figure("surface", 180.5) == "180,5 m²"
+    assert ui_tools.readable("lots : une liste d'au moins un lot") == \
+        "loyers par lot : une liste d'au moins un lot"
+
+
+def test_a_card_is_changed_property_by_property_and_keeps_the_others_changes():
+    _, block = show({"title": "T", "subtitle": "S", "rentals": [F2, F2_BIS]})
+    block = ui_tools.edit_cashflow(block, 1, {"price": 44500, "rent_monthly": 500})
+    block = ui_tools.edit_cashflow(block, 0, {"price": 40000, "rent_monthly": 460})
+    first, second = block["items"]
+    assert first["changes"] == ["prix 40\u202f000 € (au lieu de 44\u202f500 €)"]
+    assert second["changes"] == ["loyer 500 €/mois (au lieu de 440 €/mois)"]
+    assert (block["title"], block["subtitle"]) == ("T", "S")
+
+
+def test_a_card_without_title_or_terms_is_still_changed():
+    _, block = show({"title": "T", "rentals": [F2_BIS]})
+    for key in ("title", "subtitle", "terms"):
+        del block[key]
+    edited = ui_tools.edit_cashflow(block, 0, {"price": 44500, "rent_monthly": 500})
+    assert (edited["title"], edited["subtitle"], edited["terms"]) == ("", "", {})
+
+
+def test_only_a_property_of_a_cashflow_card_is_changed():
+    _, block = show({"title": "T", "rentals": [F2_BIS]})
+    figures = {"price": 44500, "rent_monthly": 500}
+    for wrong, n in (({**block, "type": "chart"}, 0), (block, 1), (block, -1)):
+        with pytest.raises(LookupError) as e:
+            ui_tools.edit_cashflow(wrong, n, figures)
+        assert str(e.value) == "bien introuvable sur cette carte"
+    del block["items"][0]["inputs"]
+    with pytest.raises(ui_tools.NotEditable) as old:
+        ui_tools.edit_cashflow(block, 0, figures)
+    assert str(old.value) == ("carte calculée avant que ses chiffres soient gardés : "
+                              "demandez-la de nouveau à l'assistant")
+
+
+def test_a_refusal_names_the_property():
+    text, _ = show({"title": "T", "rentals": [F2, {**F2_BIS, "price": None}]})
+    assert json.loads(text)["error"].startswith("chiffres invalides : bien 2 : price")
+    _, block = show({"title": "T", "rentals": [F2, F2_BIS]})
+    with pytest.raises(ValueError, match=r"^bien 2, lot 1 : rent_monthly"):
+        ui_tools.edit_cashflow(block, 1, {"price": 1, "lots": [{"kind": "garage"}]})
+
+
+def test_a_figure_resent_as_the_model_gave_it_is_no_change():
+    # The model's 150,4 € runs as 150 €: sent back as it was, it is not the person's.
+    _, block = show({"title": "T", "rentals": [{**F2_BIS, "insurance_annual": 150.4}]})
+    inputs = block["items"][0]["inputs"]
+    assert ui_tools.edit_cashflow(block, 0, dict(inputs)) == block
+
+
+def test_a_tax_cleared_back_to_the_communes_estimate_is_said_so(reference):  # noqa: F811
+    _, block = show({"title": "T", "rentals": [{**TAXED, "insee": "68224",
+                                                "property_tax_annual": 900}]})
+    mine = {k: v for k, v in block["items"][0]["inputs"].items() if k != "property_tax_annual"}
+    item = ui_tools.edit_cashflow(block, 0, mine)["items"][0]
+    tax = item["owner_costs_detail"]["property_tax"]
+    assert item["changes"] == [f"taxe foncière estimée, {cashflow._eur(tax).removesuffix(' €')} "
+                               "€/an (au lieu de 900 €/an)"]
+
+
+def test_the_figures_compare_to_the_cent():
+    assert ui_tools._same(1.0, 1.004) and ui_tools._same(1, 1.004)
+    assert not ui_tools._same(0.0, 0.005)
+    assert ui_tools._same(True, True) and not ui_tools._same(True, False)
+    assert ui_tools._figure("tax_regime", "x") == "x"
+    assert ui_tools.calculate({"price": 1000, "rent_monthly": 10})["figures"][
+        "rent_charges_monthly"] == 0
+
+
+def test_a_lot_is_the_cards_to_the_cent():
+    def lot(rent, charges=0.0):
+        return cashflow.Lot("garage", rent, "annonce", charges, quote="50 €")
+
+    mine = (cashflow.Lot("garage", 50, "utilisateur", 5),)
+    for checked, kept in ((lot(50.004, 5.004), True), (lot(50.4, 5), False),
+                          (lot(50, 5.4), False)):
+        own, = ui_tools._own_lots(mine, (checked,))
+        assert (own.source == "annonce") is kept
+
+
+def test_the_persons_lots_never_carry_a_quote():
+    out = ui_tools.calculate({"price": 1000, "lots": [
+        {"kind": "garage", "rent_monthly": 50, "source": "annonce", "quote": "50 €"}]},
+        checked=())
+    assert [(lot["source"], lot["quote"]) for lot in out["lots"]] == [("utilisateur", None)]
+
+
+def test_the_recap_lists_every_change():
+    _, block = show({"title": "T", "rentals": [F2_BIS]})
+    edited = ui_tools.edit_cashflow(block, 0, {"price": 40000, "rent_monthly": 500})
+    assert ui_tools.recap([edited]).endswith(
+        ": prix 40\u202f000 € (au lieu de 44\u202f500 €) ; loyer 500 €/mois (au lieu de "
+        "440 €/mois)]")

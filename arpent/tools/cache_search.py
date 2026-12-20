@@ -436,3 +436,36 @@ def existing_ids(ids: list[str]) -> set[str]:
     marks = ", ".join("?" for _ in ids)
     rows = query(f"SELECT id FROM lbc.listings WHERE id IN ({marks})", tuple(ids))  # nosec B608 — placeholders only
     return {r["id"] for r in rows}
+
+
+def texts(ids: list[str]) -> dict[str, str]:
+    """id → the ad's title and description, as one text: what a rent said to
+    come from the ad is checked against (`listing_facts.verify_lots`)."""
+    if not ids:
+        return {}
+    marks = ", ".join("?" for _ in ids)
+    rows = query(f"SELECT id, title, description FROM lbc.listings WHERE id IN ({marks})",  # nosec B608 — placeholders only
+                 tuple(ids))
+    return {r["id"]: "\n".join(t for t in (r.get("title"), r.get("description")) if t)
+            for r in rows}
+
+
+# The fields `listing_facts` answers with, beside the facts: enough to name
+# the ad and read its quotes in their place.
+FACTS_FIELDS = ("id", "title", "url", "price", "surface", "rooms", "property_type", "dpe",
+                "city", "zipcode", "insee_code")
+DESCRIPTION_CHARS = 6000
+
+
+def facts(listing_id: str) -> Optional[dict]:
+    """One cached ad's rental facts (`listing_facts.extract`), with its text."""
+    from ..listing_facts import extract
+
+    sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?"  # nosec B608 — fixed columns
+    rows = query(sql, (listing_id,))
+    if not rows:
+        return None
+    row = rows[0]
+    desc = row.pop("description") or ""
+    return {"listing": row, "description": desc[:DESCRIPTION_CHARS],
+            "facts": extract(row.get("title"), desc, dpe=row.get("dpe"))}

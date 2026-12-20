@@ -589,7 +589,10 @@ async def get_listing(url: str, backend: str = "auto") -> dict:
         return listing
 
     result = await _cache.get_or_set(key, _do)
-    return result.model_dump()
+    from .listing_facts import extract
+    # The rental facts read in the ad, each with its passage (`listing_facts`).
+    return {**result.model_dump(),
+            "facts": extract(result.title, result.description, result.attributes)}
 
 
 # ---------- geo ----------
@@ -910,6 +913,57 @@ async def rent_estimate(
         return {
             "error": f"{type(e).__name__}: {e}",
             "hint": "needs the local DVF DuckDB with its rents reference, "
+                    "built by arpent-init (arpent-init --status dates it)",
+        }
+
+
+@mcp.tool()
+async def property_tax_estimate(
+    city: Optional[str] = None,
+    insee: Optional[str] = None,
+    department: Optional[str] = None,
+    surface: Optional[float] = None,
+    units: Optional[int] = None,
+) -> dict:
+    """Taxe foncière a dwelling (or a whole building) likely pays, in any
+    commune of France, when the ad and the seller give none.
+
+    From the REI of the DGFiP built into the local DVF file: the rates voted
+    in the commune (commune, intercommunality, syndicates, TSE, GEMAPI, and
+    the TEOM apart), exact, applied to the mean cadastral rental value of a
+    dwelling of the commune brought to the m². An **estimate with a range**
+    (±35 %, ±50 % where the department stood in): the dwelling's own rental
+    value is not public. Say so, give `low`–`high`, and ask for the seller's
+    tax notice, which settles it. `rental_cashflow(insee=…, surface=…)` uses
+    it by itself when no `property_tax_annual` is given.
+
+    Args:
+        city:       commune name, accents optional
+        insee:      INSEE code — wins over `city` (an arrondissement of Paris,
+                    Lyon or Marseille is answered with its city)
+        department: narrows an ambiguous `city`
+        surface:    m² habitable, of all the dwellings together
+        units:      number of dwellings (a building sold whole); without a
+                    surface, that many dwellings of the commune's mean
+
+    Returns:
+        {commune, insee, year, rates_pct{commune, epci, syndicates, tse,
+         gemapi, tasa, property_tax, teom}, basis{vlc_per_dwelling,
+         dwellings_sampled, vlc_scope, surface_reference, base_ppsqm},
+         estimate{base, property_tax, teom, total, low, high,
+         property_tax_low, property_tax_high, total_per_unit?}, summary,
+         caveats[...]}, or {error, candidates?}.
+    """
+    from . import property_tax
+
+    try:
+        return await asyncio.to_thread(
+            property_tax.estimate, insee=insee, city=city, department=department,
+            surface=surface, units=units)
+    except Exception as e:
+        return {
+            "error": f"{type(e).__name__}: {e}",
+            "hint": "needs the local DVF DuckDB with its REI reference, "
                     "built by arpent-init (arpent-init --status dates it)",
         }
 
@@ -1356,9 +1410,13 @@ async def rent_capacity(
 @mcp.tool()
 async def rental_cashflow(
     price: float,
-    rent_monthly: float,
+    rent_monthly: Optional[float] = None,
+    lots: Optional[list[dict]] = None,
+    listing_id: Optional[str] = None,
     rent_charges_monthly: Optional[float] = None,
     units: Optional[int] = None,
+    insee: Optional[str] = None,
+    surface: Optional[float] = None,
     monthly_payment: Optional[float] = None,
     down_payment: Optional[float] = None,
     co_ownership_annual: Optional[float] = None,
@@ -1371,6 +1429,9 @@ async def rental_cashflow(
     tax_regime: Optional[str] = None,
     tax_bracket_pct: Optional[int] = None,
     furniture_cost: float = 0.0,
+    property_type: Optional[str] = None,
+    works_cost: float = 0.0,
+    works_financed: bool = True,
     years: int = 25,
     rate_pct: Optional[float] = None,
     insurance_pct: float = 0.30,
@@ -1379,13 +1440,24 @@ async def rental_cashflow(
     """Cash-flow of a rental investment, first year, before and after tax:
     rent minus vacancy and unpaid rent, owner's costs, loan and income tax.
 
-    Only `price` and `rent_monthly` (excluding charges) are required — no rent
-    in the ad: take `estimate.rent_monthly` of `rent_estimate` and say so. Pass
+    Only `price` and the rent are required: `rent_monthly` (excluding
+    charges), or `lots` — no rent in the ad: take `estimate.rent_monthly` of
+    `rent_estimate` and say so. Pass
     every other figure the person gave and leave out the rest — each missing
     one gets a stated default (`defaults_used`, `assumptions`). Compute first,
     then ask for the figures that would move the result most; never hold the
     estimate back for want of a detail.
 
+    - lots: instead of `rent_monthly`, the property let lot by lot — a
+      building, a flat with its garage: [{kind: logement|garage|local|autre,
+      rent_monthly (hors charges), charges_monthly, source:
+      annonce|estime|utilisateur, quote, label}]. A rent from an ad comes from
+      `listing_facts(listing_id)`, lot by lot with its `quote` (the passage of
+      the ad); pass `listing_id` with it: a lot « annonce » whose quote is not
+      in the ad, or does not hold its amount, is refused. A lot the ad does
+      not price: `source: "estime"` (rent_estimate) or "utilisateur". The
+      total rent and charges are the lots'; several « logement » make a
+      building (`units`)
     - rent_charges_monthly: the recoverable charges inside `rent_monthly` when
       that rent is charges included (« CC », or `rent_estimate`), or when it
       adds a « HC » rent and a « CC » one (« 410 € HC + 625 € CC »): pass the
@@ -1394,6 +1466,18 @@ async def rental_cashflow(
     - units: number of dwellings when several are sold together (immeuble de
       rapport, « vendu loué », « 3 appartements »): no co-ownership, so the
       insurance and upkeep defaults are a whole building's
+    - property_type: apartment (default) | house | building (with units ≥ 2).
+      A house has no co-ownership but a dearer landlord insurance and upkeep
+      (roof, front, grounds): pass it for every house ad
+    - works_cost: works at purchase (renovation, a DPE F or G to bring up —
+      G may no longer be let since 2025, F from 2028 — or works the ad or the
+      person mentions). works_financed (default true): in the loan, else paid
+      on top of the down payment. First year: deducted in réel (the loss off
+      the other income up to 10 700 €), depreciated in LMNP réel, nothing in micro
+    - insee, surface: the commune and the m² habitable (all dwellings): with
+      no property_tax_annual, the taxe foncière is the commune's estimate
+      (`property_tax_estimate`, TEOM left out as the tenant pays it back)
+      instead of one month of rent
     - monthly_payment: the loan payment if known (e.g. from
       `borrowing_capacity`); otherwise it is computed from the price,
       `down_payment` (default 10 % of the price), years, rate_pct, new_build
@@ -1405,18 +1489,78 @@ async def rental_cashflow(
     Quote `summary`, the `assumptions` and every `warnings`. The numbers are a
     calculation, not an opinion: give yours as well (`next`).
     """
+    from .listing_facts import verify_lots
     from .tools import borrowing, cashflow
 
     try:
-        home = cashflow.Rental(
-            price, rent_monthly, co_ownership_annual, property_tax_annual,
-            insurance_annual, management_pct, maintenance_pct, vacancy_months,
-            unpaid_pct, furniture_cost, rent_charges_monthly, units)
+        given: dict[str, Any] = {
+            "co_ownership_annual": co_ownership_annual, "property_tax_annual": property_tax_annual,
+            "insurance_annual": insurance_annual, "management_pct": management_pct,
+            "maintenance_pct": maintenance_pct, "vacancy_months": vacancy_months,
+            "unpaid_pct": unpaid_pct, "furniture_cost": furniture_cost,
+            "rent_charges_monthly": rent_charges_monthly, "units": units,
+            "property_type": property_type, "works_cost": works_cost}
+        if (rent_monthly is None) == (lots is None):
+            raise ValueError("rent_monthly ou lots, l'un des deux (pas les deux : un loyer "
+                             "par lot ne s'ajoute pas à un total)")
+        if rent_monthly is not None:
+            home = cashflow.Rental(price, rent_monthly, **given)
+        else:
+            parsed = cashflow.lots_from(lots)
+            why = await asyncio.to_thread(verify_lots, parsed, listing_id, _cached_texts)
+            if why:
+                return {"error": f"invalid lots: {why}"}
+            home = cashflow.Rental.from_lots(price, parsed, **given)
         tax = cashflow.Tax(tax_regime, tax_bracket_pct)
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
-        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
+    estimate = None
+    if property_tax_annual is None and insee:
+        from . import property_tax
+
+        # home.units: the dwellings of the lots when `units` is not given.
+        estimate = await asyncio.to_thread(property_tax.for_cashflow, insee, surface,
+                                           home.units)
+    try:
+        out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
+                                       works_financed=works_financed,
+                                       property_tax_estimate=estimate)
+    except ValueError as e:
+        return {"error": f"invalid input: {e}"}
+    if listing_id:
+        out["listing_id"] = listing_id
+    return out
+
+
+def _cached_texts(ids: list[str]) -> dict[str, str]:
+    from .tools import cache_search
+    try:
+        return cache_search.texts(ids)
+    except Exception:  # noqa: BLE001 — no cache: nothing can be checked, said as missing
+        return {}
+
+
+@mcp.tool()
+async def listing_facts(listing_id: str) -> dict:
+    """What a cached ad says about its rents — read in its text, free.
+
+    For the cash-flow of an ad (a building, a flat « vendu loué »): its lots
+    and their rents (HC or CC), charges, rented garages, taxe foncière,
+    « vendu loué », DPE, each with `quote`, the exact passage of the ad.
+    Pass `facts.lots` as they are to `rental_cashflow(lots=…, listing_id=…)`
+    (and `units`, `property_tax_annual`); add the lots the ad does not price
+    with `source: "estime"`. `unclear` lists what the ad leaves open (a CC
+    rent without its charges, an estimated rent, a total that is not the sum
+    of the lots): say each one, never settle it yourself. Also returns the
+    whole description, to read what the extraction missed.
+    """
+    from .tools import cache_search
+
+    found = await asyncio.to_thread(cache_search.facts, listing_id)
+    if found is None:
+        return {"error": f"annonce inconnue : {listing_id} — reprends un id de search_cache"}
+    return found
 
 
 @mcp.tool()
