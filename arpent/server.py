@@ -666,6 +666,25 @@ async def listings_gap(
 
 # ---------- open data ----------
 
+async def _cached_dvf(
+    code_postal: Optional[str], code_commune: Optional[str], nom_commune: Optional[str],
+    type_local: Optional[str], year_min: Optional[int], year_max: Optional[int], limit: int,
+    *, aggregate: bool,
+) -> Any:
+    # Keep the disk keys distinct: one stores transactions, the other only statistics.
+    prefix = "dvf_stats" if aggregate else "dvf"
+    key = f"{prefix}:{code_postal}:{code_commune}:{nom_commune}:{type_local}:{year_min}:{year_max}:{limit}"
+
+    async def read() -> dict | list[dict]:
+        sales = await dvf_search(
+            code_postal=code_postal, code_commune=code_commune, nom_commune=nom_commune,
+            type_local=type_local, year_min=year_min, year_max=year_max, limit=limit,
+        )
+        return dvf_aggregate(sales) if aggregate else [sale.model_dump() for sale in sales]
+
+    return await _cache.get_or_set(key, read)
+
+
 @mcp.tool()
 async def dvf(
     code_postal: Optional[str] = None,
@@ -689,21 +708,8 @@ async def dvf(
         year_min / year_max: filter sale year
         limit: max rows
     """
-    key = f"dvf:{code_postal}:{code_commune}:{nom_commune}:{type_local}:{year_min}:{year_max}:{limit}"
-
-    async def _do():
-        sales = await dvf_search(
-            code_postal=code_postal,
-            code_commune=code_commune,
-            nom_commune=nom_commune,
-            type_local=type_local,
-            year_min=year_min,
-            year_max=year_max,
-            limit=limit,
-        )
-        return [s.model_dump() for s in sales]
-
-    return await _cache.get_or_set(key, _do)
+    return await _cached_dvf(code_postal, code_commune, nom_commune, type_local,
+                             year_min, year_max, limit, aggregate=False)
 
 
 @mcp.tool()
@@ -718,21 +724,8 @@ async def dvf_stats(
 ) -> dict:
     """Aggregate DVF: count/mean/median/p25/p75 for price, surface
     and €/m² over the matched transactions. Same args as `dvf`."""
-    key = f"dvf_stats:{code_postal}:{code_commune}:{nom_commune}:{type_local}:{year_min}:{year_max}:{limit}"
-
-    async def _do():
-        sales = await dvf_search(
-            code_postal=code_postal,
-            code_commune=code_commune,
-            nom_commune=nom_commune,
-            type_local=type_local,
-            year_min=year_min,
-            year_max=year_max,
-            limit=limit,
-        )
-        return dvf_aggregate(sales)
-
-    return await _cache.get_or_set(key, _do)
+    return await _cached_dvf(code_postal, code_commune, nom_commune, type_local,
+                             year_min, year_max, limit, aggregate=True)
 
 
 @mcp.tool()
