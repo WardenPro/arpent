@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Request } from '@playwright/test'
+import type { Request } from '@playwright/test'
+import { expect, test } from './base'
 
 /** Capture 4 on the demo world: prices by commune, ads as bubbles, a way into the explorer. */
 
@@ -9,9 +10,6 @@ test.beforeEach(async ({ page }) => {
     if (m.type() === 'error' && /Content Security Policy|Worker failed/.test(m.text()))
       throw new Error(m.text())
   })
-  // The basemap is someone else's server: cut it off, so the run does not
-  // depend on it and the blank-style fallback is exercised every time.
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
 })
 
 test('describe a place → the map centres on it → a commune → its ads', async ({ page }) => {

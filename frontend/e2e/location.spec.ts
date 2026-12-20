@@ -1,15 +1,9 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * The location map of an ad's page, in a real browser: the ad, its nearest
  * station and school as pins, and the large map a click opens.
  */
-
-test.beforeEach(async ({ page }) => {
-  // The basemap is someone else's server: cut it off, so the run does not
-  // depend on it. The pins are DOM nodes, drawn on the plain fallback.
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
-})
 
 test('an ad’s page maps it with its station and school, and a click opens the map large', async ({
   page,

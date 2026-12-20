@@ -374,7 +374,7 @@ def test_image_is_relayed_and_cached(plain_api, upstream):
         assert r.status_code == 200
         assert r.content == JPEG
         assert r.headers["content-type"] == "image/jpeg"
-        assert "max-age" in r.headers["cache-control"]
+        assert r.headers["cache-control"] == "private, max-age=604800, immutable"
     assert upstream == [url]      # second hit served from disk
 
 

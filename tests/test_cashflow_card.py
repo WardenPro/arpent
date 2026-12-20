@@ -38,14 +38,17 @@ def test_the_card_holds_the_calculators_own_figures():
     assert any(a.startswith("Vacance 1 mois") for a in block["assumptions"])
     assert first["assumptions"] == ["Taxe foncière 460 € par an (hypothèse par défaut)."]
     assert block["warnings"] == ["Tranche d'imposition non donnée : 30 % retenue, à confirmer."]
-    assert first["warnings"] == []
+    # The better regime is worth its own figures, so it stays with each property.
+    assert len(first["warnings"]) == 1
+    assert first["warnings"][0].startswith("Régime le plus favorable ici : meublé LMNP")
+    assert first["regimes"] == own["regimes"]
     assert first["price"] == 44500 and block["subtitle"] == ""
     assert "ne les répète pas" in text  # written as is, not as \u escapes
     second = block["items"][1]
     assert json.loads(text) == {
         "shown": "Cash-flow des F2",
         "biens": [{"bien": i["label"], "resume": r["summary"], "rendements": i["yields"],
-                   "alertes": []} for i, r in ((first, own), (second, _own(440)))],
+                   "alertes": i["warnings"]} for i, r in ((first, own), (second, _own(440)))],
         "hypotheses": block["assumptions"], "alertes": block["warnings"],
         "consigne": "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le "
                     "texte, ton avis, le bien à retenir et les chiffres réels à obtenir."}
@@ -93,7 +96,12 @@ def test_the_persons_figures_and_terms_are_used():
     item = block["items"][0]
     assert item["loan"]["monthly_payment"] == 300 and item["loan"]["years"] == 20
     assert item["owner_costs_detail"]["property_tax"] == 600
-    assert item["tax_regime"] == "reel" and block["warnings"] == []
+    # One property: all its warnings are the card's.
+    assert item["tax_regime"] == "reel" and item["warnings"] == []
+    assert block["warnings"] == [
+        "Régime le plus favorable ici : meublé LMNP, régime réel (amortissement du bien), "
+        "−11 € par mois après impôt (29 € de plus) ; en meublé, le loyer et le mobilier ne "
+        "sont pas ajustés."]
 
 
 def test_refusals_say_why():
@@ -164,3 +172,25 @@ async def test_a_specialists_card_is_shown_once_and_not_redone():
 def test_the_prompts_ask_for_the_card_and_not_a_list():
     assert "present_cashflow" in loop.system_prompt()
     assert "cashflow_shown" in loop.system_prompt(delegate=True)
+
+
+def test_the_card_takes_the_charges_inside_the_rent_and_a_whole_building():
+    """Mulhouse, 3 flats sold together: 300 € + 410 € HC and 625 € CC summed."""
+    building = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
+                "rent_charges_monthly": 55, "units": 3,
+                "rent_note": "annonce : 300 € + 410 € HC ; F2 estimé 625 € CC"}
+    _, block = show({"title": "Cash-flow de l'immeuble", "rentals": [building],
+                     "tax_regime": "reel", "tax_bracket_pct": 30})
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(165000, 1335, rent_charges_monthly=55, units=3),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    item = block["items"][0]
+    assert item["monthly"] == own["monthly"] and item["monthly"]["rent"] == 1280
+    assert item["owner_costs_detail"]["insurance"] == 600
+    assert any(a.startswith("Immeuble entier de 3 logements") for a in block["assumptions"])
+    assert block["assumptions"][0].startswith("Loyer 1\u202f335 € charges comprises")
+
+
+def test_the_card_refuses_charges_larger_than_the_rent():
+    text, block = show({"title": "x", "rentals": [{**F2_BIS, "rent_charges_monthly": 500}]})
+    assert block is None and "rent_charges_monthly" in text

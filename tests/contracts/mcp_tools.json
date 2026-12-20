@@ -1436,6 +1436,18 @@
           "default": null,
           "title": "Rate Pct"
         },
+        "rent_charges_monthly": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rent Charges Monthly"
+        },
         "rent_monthly": {
           "title": "Rent Monthly",
           "type": "number"
@@ -1463,6 +1475,18 @@
           ],
           "default": null,
           "title": "Tax Regime"
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Units"
         },
         "unpaid_pct": {
           "anyOf": [

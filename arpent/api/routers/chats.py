@@ -190,7 +190,7 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         raise HTTPException(status_code=409, detail=str(e)) from None
     return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body),
                              media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers={"X-Accel-Buffering": "no"})
 
 
 async def _stream(pool: turns.Turns, helper: service.Assistant, run_id: str, user_id: str,

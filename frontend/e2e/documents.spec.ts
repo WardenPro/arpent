@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 

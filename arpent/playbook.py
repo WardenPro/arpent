@@ -167,6 +167,12 @@ _LOCATION = """\
    aussi les charges de copropriété de l'annonce (`co_ownership_annual`), dis
    d'où vient le loyer et donne la fourchette (`low`–`high`). Ne t'arrête
    jamais faute de loyer.
+   **Loyer charges comprises** (« CC », ou un total qui additionne des loyers
+   HC et CC) : le total en `rent_monthly`, les charges qu'il contient en
+   `rent_charges_monthly` — elles ne sont pas un revenu. Montant inconnu :
+   dis-le, et cite-le parmi les chiffres à obtenir. **Immeuble entier**
+   (plusieurs logements vendus ensemble) : `units=<nombre de logements>`,
+   l'assurance et l'entretien par défaut sont alors ceux d'un immeuble.
 5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la
    fragilise (vacance, travaux, DPE), le régime fiscal le plus favorable, ce
    que tu négocierais. Les outils chiffrent, c'est toi qui juges.
