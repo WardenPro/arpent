@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 
 MAX_EVENTS = 50  # per search, per kind, per pass: the rest waits for the next one
 SETTLE_S = 120
-_NOT_FILTERS = {"sort", "page", "page_size"}
+FILTER_KEYS = set(cache_search.CacheFilters.model_fields)
 
 
 @dataclass(frozen=True)
@@ -67,9 +67,7 @@ def percent(value: Any) -> str:
 
 def query_of(search: SavedSearch) -> CacheQuery:
     """The saved explorer URL as filters (view and paging keys dropped)."""
-    pairs = dict(parse_qsl(search.query))
-    return CacheQuery.model_validate({k: v for k, v in pairs.items()
-                                      if k in CacheQuery.model_fields and k not in _NOT_FILTERS})
+    return CacheQuery.model_validate({k: v for k, v in parse_qsl(search.query) if k in FILTER_KEYS})
 
 
 def _place(row: dict[str, Any]) -> str:
