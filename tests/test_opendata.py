@@ -65,6 +65,26 @@ def test_baseline_quality_filters_always_present():
         assert clause in where
 
 
+async def test_tariff_filters_power_and_year_and_reads_french_decimals(monkeypatch):
+    csv = """Date_debut;P_souscrite;Part_fixe_ttc;Part_variable_ht
+31/12/2023;6;100;0,10
+31/12/2024;6;105,50;0,12
+01/01/2025;6;110;
+01/02/2025;9;150;0,14
+inconnue;6;110;0,12
+01/03/2025;6;120"""
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text=csv))
+    monkeypatch.setattr(opendata.httpx, "AsyncClient",
+                        lambda **kw: _REAL_ASYNC_CLIENT(transport=transport, **kw))
+    rows = await opendata.electricity_tariff("BASE", puissance_kva=6, year_min=2024)
+    assert rows == [
+        {"date_debut": "01/01/2025", "p_souscrite": 6, "part_fixe_ttc": 110,
+         "part_variable_ht": None, "option": "base"},
+        {"date_debut": "31/12/2024", "p_souscrite": 6, "part_fixe_ttc": 105.5,
+         "part_variable_ht": 0.12, "option": "base"},
+    ]
+
+
 # ====================================================================
 # Régression : Géorisques sur réponses enregistrées, zéro réseau.
 # ====================================================================

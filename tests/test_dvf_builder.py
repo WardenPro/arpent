@@ -11,10 +11,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import duckdb
 import pytest
+
+from arpent import opendata
 
 from .conftest import require_h3
 
@@ -133,6 +136,26 @@ def test_default_is_auto_discovery():
 ])
 def test_explicit_year_list_is_parsed(raw, expected):
     assert [int(y) for y in raw.split(",") if y.strip()] == expected
+
+
+async def test_search_reads_the_built_schema_and_limits_the_filtered_sales(tmp_path, monkeypatch):
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        con.execute("""
+            INSERT INTO dvf (date_mutation, year, nature_mutation, code_commune, code_postal,
+                             nom_commune, type_local, adresse_nom_voie, price_per_sqm) VALUES
+            ('2024-01-02', 2024, 'Vente', '54395', '54000', 'Nancy', 'Appartement', 'RUE A', 1800),
+            ('2024-06-03', 2024, 'Vente', '54395', '54000', 'Nancy', 'Appartement', 'RUE B', 2100),
+            ('2024-11-04', 2024, 'Vente', '54395', '54000', 'Nancy', 'Maison', 'RUE C', 2400)
+        """)
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", str(db))
+    sale, = await opendata.dvf_search(
+        code_insee="54395", code_postal="54000", nom_commune="nancy",
+        type_local="appartement", year_min=2024, year_max=2024, limit=1,
+    )
+    assert (sale.date, sale.adresse, sale.price_per_sqm) == ("2024-06-03", "RUE B", 2100)
+    assert await opendata.dvf_search(code_insee="99999") == []
 
 
 def test_rebuild_regenerates_the_h3_grid(tmp_path):
