@@ -161,6 +161,33 @@ CASHFLOW_SCRIPT = [
 ]
 
 
+# « Le Chasseur d'affaires » asked « Cherche-moi un appartement » : too vague to
+# search, so the site shows the search form (`present_search_form`), the type
+# already filled in. The person's answer is the conversation's second
+# question: then the search and its card, whatever was filled in (scripted).
+SEARCH_FORM_SCRIPT = {"questions": [
+    [
+        {"tool_calls": [{"name": "present_search_form", "arguments": {
+            "title": "Votre recherche d'appartement",
+            "subtitle": "Quelques critères, et je cherche",
+            "fields": ["transaction", "place", "budget_max", "rooms_min", "goal"],
+            "values": {"property_type": "apartment"}}}]},
+        {"text": "Pour chercher utilement, il me manque la zone et le budget : remplissez "
+                 "la carte ci-dessous."},
+    ],
+    [
+        {"tool_calls": [{"name": "search_cache", "arguments": {
+            "city": "La Ciotat", "property_type": "apartment", "sort": "discount"}}]},
+        {"tool_calls": [{"name": "present_listings", "arguments": {
+            "title": "Appartements à La Ciotat", "subtitle": "Selon vos critères",
+            "listing_ids": ["demo002", "demo000", "demo004"],
+            "filters": {"city": "La Ciotat", "property_type": "apartment"}}}]},
+        {"text": "Voici les appartements de La Ciotat qui collent le mieux à vos critères, "
+                 "la plus forte décote d'abord."},
+    ],
+]}
+
+
 def _assistant(workdir: Path) -> object:
     """The scripted model, with the real MCP server in memory instead of HTTP."""
     from contextlib import asynccontextmanager
@@ -181,6 +208,7 @@ def _assistant(workdir: Path) -> object:
         "default": CHAT_SCRIPT,
         "roles": {"L'Agent général": GENERAL_SCRIPT, "L'Analyste de zone": ZONE_SCRIPT,
                   "Le Conseiller budget": CASHFLOW_SCRIPT,
+                  "Le Chasseur d'affaires": SEARCH_FORM_SCRIPT,
                   **SPECIALIST_SCRIPTS}}))
     os.environ["ARPENT_FAKE_LLM_SCRIPT"] = str(workdir / "script.json")
     # As in production: the admin page renames a model in this very file.

@@ -1237,6 +1237,16 @@
             "title": "Role",
             "type": "string"
           },
+          "search_form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchCriteria"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stopped": {
             "default": false,
             "title": "Stopped",
@@ -3281,6 +3291,16 @@
             ],
             "title": "Model"
           },
+          "search_form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchCriteria"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "maxLength": 4000,
             "minLength": 1,
@@ -5178,6 +5198,138 @@
           }
         },
         "title": "SearchAlertsIn",
+        "type": "object"
+      },
+      "SearchCriteria": {
+        "additionalProperties": false,
+        "description": "What a person filled in the assistant's search form. Same keys and\nbounds as `assistant.ui_tools.criteria` (a test keeps them equal).",
+        "properties": {
+          "budget_max": {
+            "anyOf": [
+              {
+                "maximum": 50000000.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Max"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "main_residence",
+                  "rental_investment"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apartment",
+                  "house",
+                  "land",
+                  "building",
+                  "parking"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Type"
+          },
+          "radius_km": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radius Km"
+          },
+          "rooms_min": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rooms Min"
+          },
+          "surface_min": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface Min"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "rent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          }
+        },
+        "title": "SearchCriteria",
         "type": "object"
       },
       "SearchPage": {

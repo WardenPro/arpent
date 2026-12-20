@@ -1008,6 +1008,25 @@ class DocumentRef(BaseModel):
     image: bool = False
 
 
+class SearchCriteria(BaseModel):
+    """What a person filled in the assistant's search form. Same keys and
+    bounds as `assistant.ui_tools.criteria` (a test keeps them equal)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transaction: Optional[Literal["buy", "rent"]] = None
+    property_type: Optional[Literal["apartment", "house", "land", "building", "parking"]] = None
+    place: Optional[str] = Field(None, max_length=80)
+    # 0: the town alone.
+    radius_km: Optional[int] = Field(None, ge=0, le=100)
+    # A price, or a monthly rent for a rental.
+    budget_max: Optional[float] = Field(None, ge=1, le=50_000_000)
+    surface_min: Optional[float] = Field(None, ge=1, le=100_000)
+    rooms_min: Optional[int] = Field(None, ge=1, le=20)
+    goal: Optional[Literal["main_residence", "rental_investment"]] = None
+    notes: Optional[str] = Field(None, max_length=300)
+
+
 class ChatMessageOut(BaseModel):
     id: int
     role: str
@@ -1015,6 +1034,8 @@ class ChatMessageOut(BaseModel):
     tools: list[ToolUse] = []
     blocks: list[dict[str, Any]] = []
     documents: list[DocumentRef] = []
+    # A question sent from the search form: the criteria behind its words.
+    search_form: Optional[SearchCriteria] = None
     # The answer was cut short (stopped by the person, or past its time).
     stopped: bool = False
     created_at: int
@@ -1045,6 +1066,8 @@ class MessageIn(BaseModel):
     council_model: Optional[str] = Field(None, max_length=120)
     # Documents joined with « + » (lot 8): yours only, three at most.
     document_ids: list[DocumentId] = Field(default_factory=list, max_length=3)
+    # Sent from the assistant's search form: `text` says it for people, this for the model.
+    search_form: Optional[SearchCriteria] = None
 
 
 # The keys of documents.categories.CATEGORIES (a test keeps them equal).
