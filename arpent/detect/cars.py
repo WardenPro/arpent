@@ -259,7 +259,7 @@ def _knn_distance(pool: list[dict]):
 
 
 def _grade(
-    c: Candidate, *, fit: Any, pool: list[dict], dist, k: int,
+    c: Candidate, *, fit: Optional[hedonic.Fit], pool: list[dict], dist, k: int,
 ) -> Optional[Scored]:
     """Grade one candidate against the cohort, or None if it cannot be graded.
 
@@ -269,6 +269,9 @@ def _grade(
     examples all have far less, so their median is a price no such car sells for
     and the "discount" it reports is really the mileage.
     """
+    expected: Optional[float] = None
+    interval: Optional[tuple[float, float]] = None
+    z: Optional[float]
     if fit:
         expected = fit.expected(c.year, c.km, c.fuel, c.gearbox,
                                 trim=c.trim, department=c.department)
@@ -293,34 +296,24 @@ def _grade(
         cohort_kms = [row["mileage_km"] for row in neighbours if row.get("mileage_km")]
         cohort_years = [row["year"] for row in neighbours if row.get("year")]
         z = scoring.robust_z(c.price, prices)
-        expected = interval = None
         reference_model = "knn_median"
 
-    # Comparability on the two dimensions that set a car's price. This is what
-    # demotes a 400 000 km example priced against a cohort averaging 150 000 km,
-    # with or without a keyword hit — and under a fit it is also the
-    # extrapolation guard: the model will happily quote a 2004 car it never saw.
-    comp = scoring.comparability([
-        scoring.dimension_fit(c.km, cohort_kms, min_tolerance=20_000.0),
-        scoring.dimension_fit(c.year, cohort_years, min_tolerance=2.0),
-    ])
-    conf_raw, _ = scoring.confidence(
-        cohort_size=n, cohort_values=prices, comparability_score=comp,
-    )
-    penalties = scoring.text_penalties(
-        f"{c.listing.title or ''} {c.listing.description or ''}", scoring.CAR_RULES,
+    grade = scoring.grade_car(
+        price=c.price, year=c.year, mileage_km=c.km, reference=median, z=z,
+        cohort_size=n, prices=prices, kms=cohort_kms, years=cohort_years,
+        text=f"{c.listing.title or ''} {c.listing.description or ''}",
     )
     return Scored(
-        candidate=c, z=z, confidence_raw=conf_raw,
-        penalty_factor=scoring.combine_penalties(penalties), penalties=penalties,
-        comparability=comp, decote_pct=(median - c.price) / median * 100.0,
+        candidate=c, z=z, confidence_raw=grade.confidence_raw,
+        penalty_factor=grade.penalty_factor, penalties=grade.penalties,
+        comparability=grade.comparability, decote_pct=grade.decote_pct,
         median=median, cohort_size=n, reference_model=reference_model,
         expected=expected, interval=interval,
     )
 
 
 async def _anchor(
-    results: list[Scored], *, pool: list[dict], fit: Any,
+    results: list[Scored], *, pool: list[dict], fit: Optional[hedonic.Fit],
     brand: str, model: Optional[str], fuel: Optional[str], gearbox: Optional[str],
 ) -> dict:
     """Cross-check the cohort against an external quote, and attach per-car ones.

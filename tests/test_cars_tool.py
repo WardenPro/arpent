@@ -153,6 +153,32 @@ async def test_the_pool_is_priced_by_the_fitted_model(world):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("size, model", [(8, "knn_median"), (40, "hedonic")])
+async def test_map_and_tool_grade_the_same_car_against_the_same_fleet(
+    world, monkeypatch, size, model,
+):
+    from arpent.web import ranking
+
+    fleet = [dict(row, brand="Peugeot", model="208") for row in _fleet(size)]
+    deal = fleet[-1]
+    deal["title"] = "Peugeot 208 pour pièces"
+    monkeypatch.setattr(sys.modules[__name__], "_fleet", lambda: fleet)
+    monkeypatch.setattr(ranking, "car_pool", lambda brands: fleet)
+    tool = await world.detect_underpriced_cars(
+        brand="Peugeot", model="208", min_decote_pct=-100, limit=len(fleet),
+    )
+    result = next(r for r in tool["results"] if r["url"].endswith("/deal"))
+    mapped = ranking.score_cars_batch([deal])["deal"]
+    assert result["reference_model"] == mapped["market"]["model"] == model
+    for key in ("robust_z", "comparability", "confidence", "confidence_raw", "penalties"):
+        assert result[key] == mapped[key]
+    assert result["penalties"]
+    # The tool and map intentionally round these two fields differently.
+    assert mapped["score"] == pytest.approx(result["score"], abs=0.00055)
+    assert mapped["decote_pct"] == pytest.approx(result["decote_pct"], abs=0.055)
+
+
+@pytest.mark.asyncio
 async def test_the_bargain_comes_out_on_top(world):
     out = await world.detect_underpriced_cars(
         brand="Peugeot", model="208", min_decote_pct=0.0, limit=5,

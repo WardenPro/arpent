@@ -91,8 +91,12 @@ def score_one(row: dict, lm: market.LocalMarket) -> dict:
         text=f"{row.get('title') or ''} {row.get('description') or ''}",
         dpe=row.get("dpe"),
     )
+    return {"price_per_sqm": round(g.value, 2), **_grade_fields(g), "market": lm.as_dict()}
+
+
+def _grade_fields(g: scoring.Grade) -> dict:
+    """Keep the map's rounding separate from the MCP tool's."""
     return {
-        "price_per_sqm": round(g.value, 2),
         "score": round(g.score, 4),
         "robust_z": round(g.z, 2) if g.z is not None else None,
         "decote_pct": round(g.decote_pct, 1),
@@ -100,21 +104,13 @@ def score_one(row: dict, lm: market.LocalMarket) -> dict:
         "confidence_raw": round(g.confidence_raw, 3),
         "comparability": round(g.comparability, 3),
         "penalties": scoring.explain(g.penalties),
-        "market": lm.as_dict(),
     }
 
 
 # ------------------------------------------------------------------- cars
 #
-# A car has no DVF: there is no notarial record of what one actually sold for,
-# only what sellers ask. So the reference is the median of the k most similar
-# ads — same model, nearest in (year, mileage) — exactly the cohort
-# `detect_underpriced_cars` builds, so the map and the MCP tool cannot
-# disagree about the same car.
-#
-# The cohort is national, not local: a Clio's price barely moves across
-# France, while a flat's doubles across one city. Nothing here filters on
-# distance for that reason.
+# Cars have no DVF. The map uses asking prices nationwide: a Clio's price
+# barely moves across France, while a flat's doubles across one city.
 
 CAR_COHORT_K = 20            # cohort size per listing, as in the MCP tool
 CAR_COHORT_MIN = 5           # below this the median means nothing
@@ -213,7 +209,7 @@ def score_cars_batch(rows: list[dict]) -> dict[str, dict]:
     return out
 
 
-def score_one_car_fit(row: dict, fit: Any) -> dict:
+def score_one_car_fit(row: dict, fit: hedonic.Fit) -> dict:
     """Ranking fields for one car against a fitted price model.
 
     Same factors and same formula as the median path — only the reference
@@ -226,33 +222,15 @@ def score_one_car_fit(row: dict, fit: Any) -> dict:
                             row.get("gearbox"))
     z = fit.z(price, row["year"], row["mileage_km"], row.get("fuel"),
               row.get("gearbox"))
-    # Still checked, even though the model adjusts for both: a 2004 car scored
-    # off a cohort of 2015-2021 ones is an extrapolation, and the fit has no
-    # way of knowing it is being asked about a car outside its own range.
-    comp = scoring.comparability([
-        scoring.dimension_fit(row["mileage_km"], fit.kms, min_tolerance=20_000.0),
-        scoring.dimension_fit(row["year"], fit.years, min_tolerance=2.0),
-    ])
-    conf_raw, conf_label = scoring.confidence(
-        cohort_size=fit.n, cohort_values=fit.prices, comparability_score=comp,
+    grade = scoring.grade_car(
+        price=price, year=row["year"], mileage_km=row["mileage_km"], reference=expected, z=z,
+        cohort_size=fit.n, prices=fit.prices, years=fit.years, kms=fit.kms,
+        text=f"{row.get('title') or ''} {row.get('description') or ''}",
     )
-    penalties = scoring.text_penalties(
-        f"{row.get('title') or ''} {row.get('description') or ''}",
-        scoring.CAR_RULES,
-    )
-    penalty_factor = scoring.combine_penalties(penalties)
     low, high = fit.interval(row["year"], row["mileage_km"], row.get("fuel"),
                              row.get("gearbox"))
     return {
-        "score": round(scoring.final_score(
-            z=z, confidence_raw=conf_raw, penalty_factor=penalty_factor,
-        ), 4),
-        "robust_z": round(z, 2),
-        "decote_pct": round((expected - price) / expected * 100.0, 1),
-        "confidence": conf_label,
-        "confidence_raw": round(conf_raw, 3),
-        "comparability": round(comp, 3),
-        "penalties": scoring.explain(penalties),
+        **_grade_fields(grade),
         "market": {
             "scope": "model",
             "n_sales": fit.n,
@@ -305,46 +283,27 @@ def score_one_car(row: dict, cohort: list[dict], scope: str) -> dict:
     """Ranking fields for one car against its cohort — mirrors the car branch of
     `detect_underpriced_cars`, factor for factor."""
     prices = [c["price"] for c in cohort]
+    years = [c["year"] for c in cohort]
+    kms = [c["mileage_km"] for c in cohort]
     median = scoring.median(prices)
-    z = scoring.robust_z(row["price"], prices)
-    comp = scoring.comparability([
-        scoring.dimension_fit(
-            row["mileage_km"], [c["mileage_km"] for c in cohort],
-            min_tolerance=20_000.0,
-        ),
-        scoring.dimension_fit(
-            row["year"], [c["year"] for c in cohort], min_tolerance=2.0,
-        ),
-    ])
-    conf_raw, conf_label = scoring.confidence(
-        cohort_size=len(cohort), cohort_values=prices, comparability_score=comp,
+    grade = scoring.grade_car(
+        price=row["price"], year=row["year"], mileage_km=row["mileage_km"],
+        reference=median, z=scoring.robust_z(row["price"], prices),
+        cohort_size=len(cohort), prices=prices, years=years, kms=kms,
+        text=f"{row.get('title') or ''} {row.get('description') or ''}",
     )
-    penalties = scoring.text_penalties(
-        f"{row.get('title') or ''} {row.get('description') or ''}",
-        scoring.CAR_RULES,
-    )
-    penalty_factor = scoring.combine_penalties(penalties)
+    quartiles = statistics.quantiles(prices, n=4) if len(prices) > 3 else None
     return {
-        "score": round(scoring.final_score(
-            z=z, confidence_raw=conf_raw, penalty_factor=penalty_factor,
-        ), 4),
-        "robust_z": round(z, 2) if z is not None else None,
-        "decote_pct": round((median - row["price"]) / median * 100.0, 1),
-        "confidence": conf_label,
-        "confidence_raw": round(conf_raw, 3),
-        "comparability": round(comp, 3),
-        "penalties": scoring.explain(penalties),
+        **_grade_fields(grade),
         "market": {
             "model": "knn_median",
             "scope": scope,
             "n_sales": len(cohort),
             "median_price": round(median, 0),
-            "p25_price": round(statistics.quantiles(prices, n=4)[0], 0)
-                         if len(prices) > 3 else None,
-            "p75_price": round(statistics.quantiles(prices, n=4)[2], 0)
-                         if len(prices) > 3 else None,
-            "median_year": round(scoring.median([c["year"] for c in cohort]), 1),
-            "median_mileage": round(scoring.median([c["mileage_km"] for c in cohort])),
+            "p25_price": round(quartiles[0], 0) if quartiles else None,
+            "p75_price": round(quartiles[2], 0) if quartiles else None,
+            "median_year": round(scoring.median(years), 1),
+            "median_mileage": round(scoring.median(kms)),
         },
     }
 
