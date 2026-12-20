@@ -107,6 +107,8 @@ MODEL_FAILED = ("_Le modèle a renvoyé une erreur avant la réponse finale ({er
                 "Écris « continue » pour qu'il reprenne._")
 CUT_SHORT = ("_Arrêt après {n} appels au modèle, avant la réponse finale. Écris « continue » "
              "pour qu'il reprenne là où il en est._")
+TRUNCATED = ("_La réponse a atteint la limite de longueur du modèle. "
+             "Écris « continue » pour reprendre là où elle s’est arrêtée._")
 UNFINISHED = ("_Réponse incomplète : l'assistant a annoncé une suite sans la faire. "
               "Écris « continue » pour qu'il la fasse._")
 # The last sentence of a reply that promises work instead of doing it. A
@@ -350,7 +352,9 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                       for c in reply.tool_calls])
         reply.content = reply.content.rstrip() if said else reply.content
         retry = boost = False  # equivalent mutant: None is as false
+        truncated = not reply.tool_calls and info.get("stop") == "length"
         if not reply.tool_calls and not reply.content[len(said):].strip():
+            truncated = False
             # Seen in production: a small model spent its 4 096 output tokens
             # thinking, then stopped with nothing; the turn ended on that blank,
             # after two replies that only announced the work.
@@ -368,7 +372,10 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 yield LoopEvent("token", {"text": f"\n\n{note}" if said else note})
         promised = False
         # « Remplissez la carte, je lance la recherche » waits on the person: no promise.
-        if not reply.tool_calls and not asking:
+        if truncated:
+            reply.content += f"\n\n{TRUNCATED}"
+            yield LoopEvent("token", {"text": f"\n\n{TRUNCATED}"})
+        elif not reply.tool_calls and not asking:
             promised = announces(reply.content)
             if not promised and turn.check:
                 promised, usage = await _checked(turn, reply.content)
@@ -389,7 +396,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
             block = None if "listings" in cards else ui_tools.auto_block(reply.content, presented, turn.exists)
             if block:
                 yield LoopEvent("ui_block", block)
-            _trace(turn, "end", reason="unfinished" if promised else "answered", call=n + 1,
+            reason = "truncated" if truncated else "unfinished" if promised else "answered"
+            _trace(turn, "end", reason=reason, call=n + 1,
                    nudges=nudges, cards=sorted(cards))
             yield LoopEvent("done", {"text": reply.content})
             return

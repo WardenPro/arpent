@@ -88,8 +88,21 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
   })
   const [live, setLive] = useState<LiveAnswer | null>(null)
   const abort = useRef<AbortController | null>(null)
-
-  useEffect(() => () => abort.current?.abort(), [chatId])
+  const [liveFor, setLiveFor] = useState(chatId)
+  if (liveFor !== chatId) {
+    setLiveFor(chatId)
+    setLive(null)
+  }
+  useEffect(
+    () => () => {
+      if (!abort.current) return
+      // Leaving detaches the reader. Only the Stop button stops the server.
+      abort.current.abort()
+      abort.current = null
+      void client.invalidateQueries({ queryKey: ['chats'] })
+    },
+    [chatId, client],
+  )
 
   const send = useCallback(
     async (
@@ -120,6 +133,7 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
             ...(form ? { search_form: form } : {}),
           },
           (e) => {
+            if (controller.signal.aborted) return
             current = reduce(current, e)
             setLive(current)
             if (e.event === 'ui_block') blockHandler.current?.(e.data)
@@ -132,6 +146,7 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
         current = { ...current, error: err instanceof Error ? err.message : 'Erreur réseau' }
         setLive(current)
       }
+      if (controller.signal.aborted) return
       current = { ...current, finished: true }
       setLive(current)
       // On a new conversation the page's first fetch can still be in flight,
@@ -150,6 +165,8 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       // (`turns.py`): the stored copy, polled while it is pending, takes over
       // rather than a frozen live copy drawn above it. Keep a failure visible
       // otherwise: there may be no stored answer to show instead.
+      if (controller.signal.aborted) return
+      abort.current = null
       const stored = client.getQueryData<ChatDetail>(['chat', chatId])
       const goesOn = cut && (!!stored?.pending || (stored?.messages.length ?? 0) > baseline + 1)
       setLive(current.error && !goesOn ? current : null)

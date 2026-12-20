@@ -37,7 +37,6 @@ export function ListingsBlockView({
   const at = Math.min(index, Math.max(cards.length - 1, 0))
   const deck = useFocusDeck(at, cards.length, setIndex)
   const stacked = cards.length > 1 && !spread
-  const total = Math.max(block.total ?? 0, block.listing_ids.length)
   const listId = useId()
 
   return (
@@ -106,7 +105,7 @@ export function ListingsBlockView({
           to={listingsUrl(blockParams(block).toString())}
           className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
         >
-          Voir les {total} annonces
+          Voir tous les résultats
         </Link>
         <button
           type="button"

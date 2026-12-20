@@ -24,8 +24,13 @@ export function useChat(id: string | undefined) {
   return useQuery({
     queryKey: ['chat', id],
     enabled: !!id,
-    queryFn: () =>
-      unwrap(api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id ?? '' } } })),
+    // The first GET can precede the first message. On return the server may
+    // already be writing an answer, even when our cached conversation is empty.
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id ?? '' } }, signal }),
+      ),
     // Came back while the answer is still being written: look until it is there.
     refetchInterval: (q) => (q.state.data?.pending ? 3_000 : false),
   })

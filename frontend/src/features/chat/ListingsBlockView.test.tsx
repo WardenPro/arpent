@@ -329,7 +329,7 @@ describe('ListingsBlockView', () => {
     expect(within(region).queryByRole('button', { name: 'Annonce suivante' })).toBeNull()
     expect(within(region).queryByRole('button', { name: 'Tout afficher' })).toBeNull()
     expect(stack(region)).toEqual([])
-    expect(within(region).getByRole('link', { name: 'Voir les 3 annonces' })).toHaveAttribute(
+    expect(within(region).getByRole('link', { name: 'Voir tous les résultats' })).toHaveAttribute(
       'href',
       '/annonces',
     )

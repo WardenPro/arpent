@@ -33,7 +33,7 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await card.getByRole('button', { name: 'Annonce suivante' }).click()
   await expect(card.getByText('Annonce 2 sur 3')).toBeAttached()
   await expect(card.getByRole('article')).toHaveCount(1)
-  await expect(card.getByRole('link', { name: 'Voir les 6 annonces' })).toHaveAttribute(
+  await expect(card.getByRole('link', { name: 'Voir tous les résultats' })).toHaveAttribute(
     'href',
     /city=La\+Ciotat/,
   )
@@ -145,6 +145,41 @@ test('the active ad keeps its place while the deck scrolls around it', async ({ 
   await expect.poll(() => where(frame)).toEqual(place.frame)
   await expect.poll(() => where(active)).toEqual(place.card)
   expect(await scrolled()).toBe(top)
+})
+
+test('returning from Documents during a stream recovers the turn without resending', async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto('/chat')
+  const firstRead = page.waitForResponse(/\/api\/v1\/chats\/[a-f0-9]{32}$/)
+  let posts = 0
+  let stored = false
+  // Keep the real response in transit until we leave. This also ensures the
+  // first conversation read predates the write, as on a slow connection.
+  await page.route('**/api/v1/chats/*/messages', async (route) => {
+    posts++
+    await (await firstRead).finished()
+    const response = await route.fetch()
+    stored = response.ok()
+    await page.waitForURL('**/documents')
+    await route.abort()
+  })
+  const question = 'Quelle sélection pour La Ciotat ?'
+  await page.getByLabel('Votre message').fill(question)
+  await page.getByRole('button', { name: 'Envoyer' }).click()
+  await expect.poll(() => stored).toBe(true)
+  await expect(page.getByRole('button', { name: 'Arrêter la réponse' })).toBeVisible()
+  const chat = new URL(page.url()).pathname
+  const open = page.getByRole('button', { name: 'Déplier la barre latérale' })
+  if (isMobile) await open.click()
+  await page.getByRole('link', { name: 'Documents', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible()
+  if (await open.isVisible()) await open.click()
+  await page.locator(`a[href="${chat}"]`).click()
+  await expect(page.locator('ol[aria-live]').getByText(question, { exact: true })).toBeVisible()
+  await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
+  expect(posts).toBe(1)
 })
 
 test('a message being typed is kept when the page is left and found again', async ({ page }) => {

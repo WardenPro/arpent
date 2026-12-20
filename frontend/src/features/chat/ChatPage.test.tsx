@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -122,7 +123,7 @@ describe('ChatPage', () => {
     expect(container.querySelector('.empty-chat')).toBeNull()
     expect(screen.getByText('1 appel d’outil')).toBeInTheDocument()
     const card = await screen.findByRole('region', { name: 'Annonces à Nancy' })
-    expect(within(card).getByRole('link', { name: 'Voir les 12 annonces' })).toHaveAttribute(
+    expect(within(card).getByRole('link', { name: 'Voir tous les résultats' })).toHaveAttribute(
       'href',
       '/annonces?city=Nancy&property_type=apartment',
     )
@@ -600,7 +601,10 @@ describe('ChatPage', () => {
               },
         }),
       })
-      page()
+      // The first GET, before the question was stored, is still fresh on return.
+      const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
+      client.setQueryData(['chat', CHAT.id], { chat: CHAT, pending: null, messages: [] })
+      renderPage(<ChatPage />, { client, path: `/chat/${CHAT.id}`, route: '/chat/:id' })
       expect(await screen.findByText(/L’agent réfléchit depuis 1 min 1\d s/)).toBeInTheDocument()
       // The next question can be typed, not sent: one answer at a time, which can be stopped.
       await userEvent.type(screen.getByLabelText('Votre message'), 'Et Metz ?')

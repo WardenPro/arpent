@@ -568,6 +568,8 @@ class Blank(FakeProvider):
         if "blank" in step:
             self.turn += 1
             self.seen.append(list(messages))
+            if step.get("text"):
+                yield TextDelta(step["text"])
             yield Usage(10, max_tokens)
             yield Done(step["blank"])
             return
@@ -581,6 +583,16 @@ async def blank_play(script, **kw):
     turn = loop.Turn(fake, None, exists, check=True, max_tokens=4096, **kw)
     events = [e async for e in loop.run(turn, history)]
     return events, history, fake
+
+
+async def test_an_explicit_output_limit_is_visible_live_and_after_reopening():
+    partial = "Le dix-huitième point porte sur"
+    events, history, fake = await blank_play([{"blank": "length", "text": partial}])
+    text = "".join(e.data["text"] for e in events if e.type == "token")
+    assert history[-1].content == events[-1].data["text"] == text == partial + "\n\n" + loop.TRUNCATED
+    assert len(fake.limits) == 1
+    _, complete, _ = await blank_play([{"text": partial}])
+    assert complete[-1].content == partial  # no guessing from punctuation
 
 
 async def test_a_blank_reply_cut_at_the_limit_is_retried_with_more_room():

@@ -196,6 +196,32 @@ describe('SearchFormBlockView', () => {
     expect(launch()).toBeEnabled()
   })
 
+  it('offers rooms when a home is selected and drops that filter for a parking space', async () => {
+    const { card, onSubmit } = draw(
+      {},
+      { ...BLOCK, fields: ['property_type', 'place'], values: {} },
+    )
+    const form = within(card)
+    await userEvent.click(form.getByRole('radio', { name: 'Appartement' }))
+    await userEvent.type(form.getByLabelText('Pièces min'), '2')
+    await userEvent.click(form.getByRole('radio', { name: 'Maison' }))
+    expect(form.getByLabelText('Pièces min')).toHaveValue('2')
+    await userEvent.click(form.getByRole('radio', { name: 'Parking' }))
+    expect(form.queryByLabelText('Pièces min')).toBeNull()
+    await userEvent.click(launch())
+    expect(onSubmit).toHaveBeenCalledWith('Parking', { property_type: 'parking' })
+  })
+
+  it('never sends a hidden room count from a prefilled card', async () => {
+    const { card, onSubmit } = draw(
+      {},
+      { ...BLOCK, values: { property_type: 'parking', rooms_min: 3 } },
+    )
+    expect(within(card).queryByLabelText('Pièces min')).toBeNull()
+    await userEvent.click(launch())
+    expect(onSubmit).toHaveBeenCalledWith('Parking', { property_type: 'parking' })
+  })
+
   it('groups each choice under its own name', () => {
     const { card } = draw({}, { ...BLOCK, fields: ['transaction', 'property_type', 'goal'] })
     const names = ['Projet', 'Type de bien', 'Objectif'].map((group) => {
