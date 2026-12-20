@@ -267,7 +267,7 @@ class Recorder:
         if form:
             meta["search_form"] = form
         self.db.add(ChatMessage(chat_id=self.chat.id, role="user", content=text,
-                                meta=json.dumps(meta, ensure_ascii=False) if meta else None))
+                                meta=json.dumps(meta, ensure_ascii=False) if meta else None))  # equivalent mutant: ensure_ascii=None is as falsy as False
         self.chat.updated_at = now()
         self.db.commit()
 

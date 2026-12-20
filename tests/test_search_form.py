@@ -400,6 +400,44 @@ def test_a_chat_may_show_the_form_a_scheduled_run_may_not(monkeypatch):
     assert seen == [True, False]
 
 
+def test_a_chat_turn_gets_its_model_its_limits_and_its_name(monkeypatch):
+    """The turn that answers a chat, the form allowed in it, is built with the
+    rest of what the chat gives it."""
+    import time
+
+    from arpent.api import main
+    from arpent.assistant import compact, config, turns
+
+    from .test_api_chats import memory_tools
+
+    seen = []
+    real = loop.Turn
+
+    def spy(*a, **kw):
+        seen.append(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(service.loop, "Turn", spy)
+    app = main.create_app()
+    fake = FakeProvider([{"text": "Bien."}])
+    app.state.assistant = service.Assistant(
+        config=config.parse("""
+providers:
+  local: {type: fake, models: {rapide: {label: Rapide, max_output: 1000}}}
+"""), provider_for=lambda spec, model: fake, tools=memory_tools, exists=lambda ids: set())
+    app.state.turns = turns.Turns(budget=30)
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    agents = {a["id"]: a["name"] for a in c.get("/api/v1/agents").json()}
+    before = time.monotonic()
+    assert c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"}).status_code == 200
+    (kw,) = seen
+    assert (kw["max_tokens"], kw["model"], kw["form"]) == (1000, "local/rapide", True)
+    assert isinstance(kw["shelf"], compact.Shelf)
+    assert before + 30 <= kw["deadline"] <= time.monotonic() + 30
+    assert kw["trace_id"] == f"chat={chat['id']} agent={agents.get(chat['agent_id'], '-')}"
+
+
 def test_the_scripted_model_plays_one_script_per_question():
     fake = FakeProvider({"roles": {"Chasseur": {"questions": [
         [{"text": "un"}], [{"text": "deux"}, {"text": "trois"}]]}}})
