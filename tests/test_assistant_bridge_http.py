@@ -18,7 +18,7 @@ from arpent.assistant import mcp_bridge
 
 SERVER = '''
 import asyncio, sys
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 
 mcp = FastMCP("flaky", port=int(sys.argv[1]))
 
@@ -30,6 +30,10 @@ async def slow(seconds: float) -> str:
 @mcp.tool()
 async def quick() -> str:
     return "ok"
+
+@mcp.tool()
+async def authorization(ctx: Context) -> str:
+    return ctx.request_context.request.headers.get("authorization", "none")
 
 mcp.run(transport="streamable-http")
 '''
@@ -141,3 +145,9 @@ async def test_a_busy_server_is_not_taken_for_a_dead_one(server: Server):
     async with await _connected(server) as box:
         _fast(box)  # several pings go out while the call runs
         assert await box.call("slow", {"seconds": 1}) == ('"late"', False)
+
+
+async def test_the_token_goes_with_every_request(server: Server, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ARPENT_MCP_TOKEN", "s3cret")
+    async with await _connected(server) as box:
+        assert await box.call("authorization", {}) == ('"Bearer s3cret"', False)

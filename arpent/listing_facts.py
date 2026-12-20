@@ -262,11 +262,14 @@ def extract(title: Optional[str], description: Optional[str],
     unclear: list[dict[str, Any]] = facts["unclear"]
     lots: list[_Lot] = []
     found = amounts(text)
+    # An ad said rented: a lot it names with an amount, and no other word, is
+    # a rent (« T2 : 450 € »), its basis unknown.
+    let = _RENTED.search(text) is not None
     header_role: Optional[str] = None
     unpriced: list[tuple[str, str, str]] = []  # (kind, label, quote) said rented, no amount
     for span in _clauses(text):
         # equivalent mutant: `<= span[1]` too, as an amount starts with a digit, a break never
-        mine = [a for a in found if span[0] <= a.start < span[1]]
+        mine = _distinct(text, [a for a in found if span[0] <= a.start < span[1]])
         clause = text[span[0]:span[1]]
         if not mine:
             role = _role(clause)
@@ -284,7 +287,8 @@ def extract(title: Optional[str], description: Optional[str],
             gap = text[prev_end:a.start]
             role = ("charges" if _CHARGES_AFTER.match(text, a.end, span[1])
                     else _role(gap) or prev_role)
-            if role is None and (a.basis or a.period == "mois"):
+            if role is None and (a.basis or a.period == "mois"
+                                 or let and _kind(gap) is not None):
                 role = "rent"
             quote = _quote(text, span, a)
             if role == "charges" and last_lot is not None and last_lot.charges is None:
@@ -324,6 +328,26 @@ def extract(title: Optional[str], description: Optional[str],
     _consistency(facts)
     facts["summary"] = _summary(facts)
     return facts
+
+
+def _distinct(text: str, mine: list[_Amount]) -> list[_Amount]:
+    """The amounts of a clause without those that only convert the one before
+    them, a month to a year or back: « 1 334 € par mois, soit 16 020 € par an »
+    is one rent. Within 1 € a month, as two totals that agree."""
+    kept: list[_Amount] = []
+    for a in mine:
+        if kept and _converts(kept[-1], a) and _kind(text[kept[-1].end:a.start]) is None:
+            continue
+        kept.append(a)
+    return kept
+
+
+def _converts(before: _Amount, a: _Amount) -> bool:
+    """`a` is `before` over another period: one a year, the other not."""
+    if (before.period == "an") == (a.period == "an"):
+        return False
+    year, month = (before, a) if before.period == "an" else (a, before)
+    return abs(year.value / 12 - month.value) <= 1
 
 
 def _unclear(unclear: list[dict[str, Any]], about: str, quote: str, reason: str,
