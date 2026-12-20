@@ -23,6 +23,8 @@ First year of ownership, French rules (2026 orders of magnitude):
   rental income of the chosen regime (micro-foncier 30 % allowance, réel
   with interest deducted, LMNP micro-BIC 50 %, LMNP réel with depreciation).
   A loss is taxed at zero; its carry-forward is mentioned, not computed.
+  The four regimes are computed side by side (`regimes`), and a better one
+  than the regime chosen is said.
 """
 from __future__ import annotations
 
@@ -40,6 +42,9 @@ REGIMES: dict[str, str] = {
     "lmnp_micro": "meublé LMNP, micro-BIC (abattement 50 %)",
     "lmnp_reel": "meublé LMNP, régime réel (amortissement du bien)",
 }
+# The card's words for a regime, side by side on one line.
+SHORT = {"micro_foncier": "nu micro", "reel": "nu réel", "lmnp_micro": "LMNP micro",
+         "lmnp_reel": "LMNP réel"}
 ALLOWANCE = {"micro_foncier": 0.30, "lmnp_micro": 0.50}
 MICRO_CEILING = {"micro_foncier": 15_000, "lmnp_micro": 77_700}
 TAX_BRACKETS = (0, 11, 30, 41, 45)
@@ -47,6 +52,8 @@ SOCIAL_PCT = 17.2
 # LMNP réel: the building (not the land, ~15 % of the price) over 30 years,
 # the furniture over 7.
 BUILDING_SHARE, BUILDING_YEARS, FURNITURE_YEARS = 0.85, 30, 7
+# A better regime is pointed out from this monthly gain on: below, it is noise.
+BETTER_REGIME_EUR = 10
 
 DEFAULTS: dict[str, Any] = {
     "vacancy_months": 1.0,
@@ -205,21 +212,37 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     interest = _first_year_interest(loan, terms.rate, months)
     loan_insurance = loan * terms.insurance_pct / 100
 
-    if regime in ALLOWANCE:
-        taxable = collected * (1 - ALLOWANCE[regime])
-    else:
-        taxable = collected - owner_costs - interest - loan_insurance
-        if regime == "lmnp_reel":
-            depreciation = (home.price * BUILDING_SHARE / BUILDING_YEARS
-                            + home.furniture_cost / FURNITURE_YEARS)
-            # Depreciation cannot create a loss: it only brings the result to zero.
-            taxable -= min(max(0.0, taxable), depreciation)
-    deficit = max(0.0, -taxable)
-    taxable = max(0.0, taxable)
-    income_tax = taxable * (bracket + tax.social_pct) / 100
+    def taxed(regime: str) -> tuple[float, float]:
+        """The taxable income and the loss of one regime, first year."""
+        if regime in ALLOWANCE:
+            taxable = collected * (1 - ALLOWANCE[regime])
+        else:
+            taxable = collected - owner_costs - interest - loan_insurance
+            if regime == "lmnp_reel":
+                depreciation = (home.price * BUILDING_SHARE / BUILDING_YEARS
+                                + home.furniture_cost / FURNITURE_YEARS)
+                # Depreciation cannot create a loss: it only brings the result to zero.
+                taxable -= min(max(0.0, taxable), depreciation)
+        return max(0.0, taxable), max(0.0, -taxable)
+
+    rate = (bracket + tax.social_pct) / 100
+    taxable, deficit = taxed(regime)
+    income_tax = taxable * rate
 
     before_tax = collected - owner_costs - payment * 12
     after_tax = before_tax - income_tax
+    # Every regime on the same figures, so that the one chosen is not the only
+    # one seen: the regime moves the result more than most of the defaults.
+    regimes = []
+    for name in REGIMES:
+        other = taxed(name)[0] * rate
+        regimes.append({
+            "regime": name, "label": REGIMES[name], "short": SHORT[name],
+            "chosen": name == regime,
+            "available": collected <= MICRO_CEILING.get(name, math.inf),
+            "income_tax": round(other / 12),
+            "cashflow_after_tax": round((before_tax - other) / 12),
+        })
     invested = home.price + notary + home.furniture_cost
     out: dict[str, Any] = {
         "monthly": {
@@ -253,11 +276,20 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                                        / invested * 100, 2),
         },
         "tax_regime": regime,
+        "regimes": regimes,
         "defaults_used": used,
     }
     out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(regime, collected, deficit, before_tax, used)
+    best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
+    gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
+    if gain >= BETTER_REGIME_EUR:
+        furnished = (" ; en meublé, le loyer et le mobilier ne sont pas ajustés"
+                     if best["regime"].startswith("lmnp") else "")
+        out["warnings"].append(
+            f"Régime le plus favorable ici : {best['label']}, {_eur(best['cashflow_after_tax'])} "
+            f"par mois après impôt ({_eur(gain)} de plus){furnished}.")
     sign = "positif" if after_tax >= 0 else "négatif"
     out["summary"] = (
         f"Cash-flow {sign} de {_eur(abs(after_tax) / 12)} par mois après impôt "

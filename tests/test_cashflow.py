@@ -7,7 +7,15 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from arpent.tools import borrowing
-from arpent.tools.cashflow import DEFAULTS, Rental, Tax, _first_year_interest, rental_cashflow
+from arpent.tools.cashflow import (
+    BETTER_REGIME_EUR,
+    DEFAULTS,
+    REGIMES,
+    Rental,
+    Tax,
+    _first_year_interest,
+    rental_cashflow,
+)
 from tests.hypothesis_profiles import examples
 
 # Every figure given, nothing left to a default: the sums can be done by hand.
@@ -42,7 +50,10 @@ def test_a_worked_example_can_be_checked_by_hand():
     assert out["defaults_used"] == [] and out["tax_regime"] == "micro_foncier"
     assert out["summary"] == ("Cash-flow positif de 32 € par mois après impôt (150 € avant "
                               "impôt), soit 379 € sur la première année.")
-    assert out["warnings"] == []
+    assert out["warnings"] == [
+        "Régime le plus favorable ici : meublé LMNP, régime réel (amortissement du bien), "
+        "129 € par mois après impôt (97 € de plus) ; en meublé, le loyer et le mobilier ne "
+        "sont pas ajustés."]
     assert "avis" in out["next"]
 
 
@@ -257,6 +268,9 @@ def test_every_line_of_a_default_answer_is_worded():
     assert out["warnings"] == [
         "Effort d'épargne : le loyer ne couvre pas le crédit et les charges.",
         "Tranche d'imposition non donnée : 30 % retenue, à confirmer.",
+        "Régime le plus favorable ici : meublé LMNP, régime réel (amortissement du bien), "
+        "−74 € par mois après impôt (176 € de plus) ; en meublé, le loyer et le mobilier ne "
+        "sont pas ajustés.",
     ]
     assert out["next"] == (
         "Ces chiffres sont un calcul, pas un avis : dis ce que tu en penses (le bien vaut-il "
@@ -411,3 +425,51 @@ async def test_mcp_tool_takes_the_charges_and_the_building():
                                        rent_charges_monthly=55, units=3)
     assert out["monthly"]["rent"] == 1280
     assert out["annual"]["owner_costs_detail"]["insurance"] == 600
+
+
+# ------------------------------------------------------------ regimes compared
+
+
+def test_every_regime_is_computed_on_the_same_figures():
+    out = run(regime="reel", bracket=30, payment=400.0, property_tax_annual=600)
+    by = {r["regime"]: r for r in out["regimes"]}
+    assert list(by) == ["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]
+    assert [r["chosen"] for r in out["regimes"]] == [False, True, False, False]
+    assert all(r["label"] == REGIMES[n] and r["available"] for n, r in by.items())
+    m = out["monthly"]
+    assert (by["reel"]["income_tax"], by["reel"]["cashflow_after_tax"]) == (
+        m["income_tax"], m["cashflow_after_tax"])
+    for name, r in by.items():
+        alone = run(regime=name, bracket=30, payment=400.0, property_tax_annual=600)["monthly"]
+        assert (r["income_tax"], r["cashflow_after_tax"]) == (
+            alone["income_tax"], alone["cashflow_after_tax"])
+        assert r["cashflow_after_tax"] == m["cashflow_before_tax"] - r["income_tax"] or abs(
+            r["cashflow_after_tax"] - (m["cashflow_before_tax"] - r["income_tax"])) <= 1
+
+
+def test_a_micro_regime_over_its_ceiling_is_not_available_nor_advised():
+    out = run(rent=1400, regime="reel", bracket=45, payment=0.0, property_tax_annual=0)
+    by = {r["regime"]: r for r in out["regimes"]}
+    assert not by["micro_foncier"]["available"] and by["lmnp_micro"]["available"]
+    assert not any("micro-foncier" in w for w in out["warnings"])
+
+
+def test_a_better_regime_is_said_only_from_ten_euros_a_month():
+    # Micro-foncier on 7 200 € at 0 %: 5 040 × 17,2 % = 72 €/month; réel with every
+    # cost given is lower, LMNP réel zero: the gain is the whole tax.
+    out = run(regime="lmnp_reel", payment=0.0)
+    assert not any(w.startswith("Régime le plus favorable") for w in out["warnings"])
+    near = run(regime="reel", bracket=0, payment=0.0, property_tax_annual=6900)
+    by = {r["regime"]: r["cashflow_after_tax"] for r in near["regimes"]}
+    gain = max(by.values()) - by["reel"]
+    assert gain < BETTER_REGIME_EUR
+    assert not any(w.startswith("Régime le plus favorable") for w in near["warnings"])
+
+
+def test_a_better_unfurnished_regime_has_no_furniture_note():
+    # Costs eat the whole rent: réel and LMNP réel both pay nothing, and the
+    # unfurnished let, listed first, is the one advised.
+    out = run(regime="micro_foncier", bracket=30, payment=0.0, property_tax_annual=7200)
+    best = [w for w in out["warnings"] if w.startswith("Régime le plus favorable")]
+    assert len(best) == 1 and "location nue, régime réel" in best[0]
+    assert "meublé" not in best[0]
