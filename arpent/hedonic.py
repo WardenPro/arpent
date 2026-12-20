@@ -56,9 +56,11 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from .scoring import MAD_SCALE, mad, median
 from .text import fold
 
 log = logging.getLogger(__name__)
@@ -88,8 +90,6 @@ SIGMA_MIN, SIGMA_MAX = 0.02, 0.60
 
 # Trim threshold for the second pass, in robust σ.
 TRIM_SIGMA = 3.0
-
-MAD_SCALE = 1.4826
 
 # Sanity band on prices entering a fit: below this it is a deposit or a scam,
 # above it a truck or a typo.
@@ -259,24 +259,16 @@ def _ols(rows: list[list[float]], y: list[float]) -> Optional[list[float]]:
     return _solve(xtx, xty)
 
 
-def _median(xs: list[float]) -> float:
-    s = sorted(xs)
-    n = len(s)
-    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
-
-
-def _robust_sigma(residuals: list[float]) -> float:
-    med = _median(residuals)
-    mad = _median([abs(r - med) for r in residuals])
-    return MAD_SCALE * mad
+def _residuals(x: list[list[float]], y: list[float],
+               beta: list[float]) -> tuple[list[float], float]:
+    """Log-price errors and their robust scale for one fit."""
+    errors = [yi - sum(b * xi for b, xi in zip(beta, xr, strict=True))
+              for xr, yi in zip(x, y, strict=True)]
+    return errors, MAD_SCALE * mad(errors)
 
 
 def _counts(values: list[str]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for v in values:
-        if v:
-            counts[v] = counts.get(v, 0) + 1
-    return counts
+    return Counter(v for v in values if v)
 
 
 def _ranked(counts: dict[str, int], min_rows: int = MIN_LEVEL_ROWS) -> list[str]:
@@ -340,7 +332,7 @@ def fit_cohort(rows: list[dict]) -> Optional[Fit]:
         return None
 
     years = [int(r["year"]) for r in clean]
-    year0 = int(_median([float(y) for y in years]))
+    year0 = int(median(years))
     fuel_levels = _levels([fold(r.get("fuel")) for r in clean])
     gearbox_levels = _levels([fold(r.get("gearbox")) for r in clean])
     trim_reference, trim_levels = _trim_split([_key(r.get("trim")) for r in clean])
@@ -392,22 +384,17 @@ def fit_cohort(rows: list[dict]) -> Optional[Fit]:
 
     # Second pass without the outliers the first pass exposed. A €300 "for
     # parts" ad in a 40-car cohort tilts the whole curve otherwise.
-    resid = [yi - sum(b * xi for b, xi in zip(beta, xr, strict=True))
-             for xr, yi in zip(x, y, strict=True)]
-    sigma0 = _robust_sigma(resid)
+    resid, sigma = _residuals(x, y, beta)
     kept = clean
-    if sigma0 > 0:
-        kept = [r for r, e in zip(clean, resid, strict=True)
-                if abs(e) <= TRIM_SIGMA * sigma0]
-        if len(kept) >= MIN_ROWS and len(kept) < len(clean):
+    if sigma > 0:
+        trimmed = [r for r, e in zip(clean, resid, strict=True)
+                   if abs(e) <= TRIM_SIGMA * sigma]
+        if MIN_ROWS <= len(trimmed) < len(clean):
+            kept = trimmed
             x, y = design(kept)
             beta = _ols(x, y) or beta
-        else:
-            kept = clean
+            resid, sigma = _residuals(x, y, beta)
 
-    resid = [yi - sum(b * xi for b, xi in zip(beta, xr, strict=True))
-             for xr, yi in zip(x, y, strict=True)]
-    sigma = _robust_sigma(resid)
     if not (SIGMA_MIN <= sigma <= SIGMA_MAX):
         log.info("hedonic fit refused: sigma %.3f outside [%.2f, %.2f]",
                  sigma, SIGMA_MIN, SIGMA_MAX)
@@ -511,7 +498,7 @@ def anchor_decote(price: float, anchor_price: Optional[float]) -> Optional[float
     return round((anchor_price - price) / anchor_price * 100.0, 2)
 
 
-def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Any]:
+def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Fit]:
     """Fit every (brand, model) group a batch contains, in one pass.
 
     Groups too thin to fit are simply absent, which is the caller's signal to
@@ -523,7 +510,7 @@ def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Any]:
         if not key[0]:
             continue
         groups.setdefault(key, []).append(r)
-    out: dict[tuple[str, str], Any] = {}
+    out: dict[tuple[str, str], Fit] = {}
     for key, group in groups.items():
         fit = fit_cohort(group)
         if fit:
