@@ -370,8 +370,8 @@ def matches(l: Listing, f: SearchFilters) -> bool:
     # brand or fuel spelled without its accents returned an empty search
     # while the URL had asked leboncoin for exactly the right cars.
     if f.brand:
-        b = listing_brand(l)
-        if not b or fold(f.brand) not in fold(b):
+        brand = listing_brand(l)
+        if not brand or fold(f.brand) not in fold(brand):
             return False
     if f.model:
         m = listing_model(l)
@@ -412,8 +412,8 @@ def matches(l: Listing, f: SearchFilters) -> bool:
             return False
 
     if f.near and l.location and l.location.lat is not None and l.location.lng is not None:
-        d = haversine_m(f.near.lat, f.near.lng, l.location.lat, l.location.lng)
-        if d > f.near.radius_m:
+        dist = haversine_m(f.near.lat, f.near.lng, l.location.lat, l.location.lng)
+        if dist > f.near.radius_m:
             return False
 
     return True

@@ -160,7 +160,7 @@ class ProxyClient:
             os.getenv("BRD_PROXY_INSECURE", "").lower() not in {"1", "true", "yes"}
         )
         self._impersonate = impersonate
-        self._client = None
+        self._client: Optional[curl_requests.AsyncSession] = None
 
     async def __aenter__(self) -> ProxyClient:
         url = proxy_url(self.cfg, self.session)
@@ -168,7 +168,9 @@ class ProxyClient:
             self._client = curl_requests.AsyncSession(
                 proxies={"http": url, "https": url},
                 timeout=self._timeout,
-                verify=self._verify,
+                # curl_cffi reads a str as a CA bundle path (CAINFO and
+                # PROXY_CAINFO) but annotates the argument as bool only.
+                verify=self._verify,  # type: ignore[arg-type]
                 impersonate=self._impersonate,
                 allow_redirects=True,
             )

@@ -493,9 +493,14 @@ def grade_property(
     gradeable), so a missing one here is a caller bug and says so rather than
     silently dividing by a stand-in.
     """
-    if basis != "unit" and not (surface and surface > 0):
+    if basis == "unit":
+        value = price
+    # equivalent mutant: `surface >= 0` differs from `> 0` only at 0, which the
+    # truth test before it already turns away
+    elif surface and surface > 0:
+        value = price / surface
+    else:
         raise ValueError(f"basis {basis!r} needs a positive surface, got {surface!r}")
-    value = price if basis == "unit" else price / surface
     median_value = median(cohort_values) if cohort_median is None else cohort_median
 
     fits = [proximity_fit(radius_m)]

@@ -384,9 +384,9 @@ def _build_url(query: Optional[str], filters: SearchFilters, page: int) -> str:
     if filters.near:
         n = filters.near
         label = n.label or filters.city or "France"
-        r = int(n.radius_m)
-        b = max(r // 2, 1)
-        a = max(r - b, 1)   # a + b == r (within 1 of the requested radius)
+        radius = int(n.radius_m)
+        b = max(radius // 2, 1)
+        a = max(radius - b, 1)   # a + b == radius (within 1 of the requested radius)
         loc_token = f"{label}__{n.lat}_{n.lng}_{a}_{b}"
     elif filters.city and filters.zipcode:
         loc_token = f"{filters.city}_{filters.zipcode}"

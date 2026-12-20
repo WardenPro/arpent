@@ -570,8 +570,12 @@ def _parse_serp_html(html: str) -> tuple[list[Listing], Optional[int]]:
     # Cards
     listings: list[Listing] = []
     for div in soup.find_all(id=re.compile(r'^classified-card-')):
-        card_id = div["id"].replace("classified-card-", "")
-        link = div.find(attrs={"data-testid": "card-mfe-covering-link-testid"})
+        # bs4 types every attribute as `str | AttributeValueList`, but only
+        # multi-valued ones (class, rel…) are lists: `id` is always a str.
+        card_id = div["id"].replace("classified-card-", "")  # type: ignore[union-attr]
+        # bs4's `find` overloads want `name` passed whenever `attrs` is; it
+        # defaults to None at runtime, which is what this lookup means.
+        link = div.find(attrs={"data-testid": "card-mfe-covering-link-testid"})  # type: ignore[call-overload]
         url = (link.get("href") or "") if link else ""
         title_attr = (link.get("title") or "") if link else ""
         text = div.get_text("\n")

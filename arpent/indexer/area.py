@@ -312,7 +312,7 @@ class Sweeper:
                          band.key, page, tier, len(listings))
             return listings, res.total, tier
 
-    def _tally(self, tier: str) -> None:
+    def _tally(self, tier: Optional[str]) -> None:
         """Count one fetched page under the backend that served it, or as failed."""
         self.served[tier if tier in ("unlocker", "proxy", "browser") else "failed"] += 1
 
