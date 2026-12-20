@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import { api, unwrap } from '../../api/client'
 import { bboxParam, type Bbox, type SectionKind, type SectionsMap } from '../../api/map'
-import { MISSING, PALETTE } from './palette'
+import { stepOn } from './palette'
 
 /**
  * The cadastral-section choropleth (« 33063000HT »), ready to plug into any
@@ -41,14 +41,7 @@ export function useSections(bbox: Bbox | null, kind: SectionKind = 'all') {
 
 /** Six quantile classes on `value` (the section median); grey for no median. */
 export function sectionFill(breaks: number[]): ExpressionSpecification {
-  const value: ExpressionSpecification = ['to-number', ['get', 'value']]
-  const classes: (number | string)[] = [PALETTE[0]!]
-  breaks.forEach((b, i) => classes.push(b, PALETTE[Math.min(i + 1, PALETTE.length - 1)]!))
-  const coloured =
-    breaks.length > 0
-      ? (['step', value, ...classes] as unknown as ExpressionSpecification)
-      : PALETTE[0]!
-  return ['case', ['==', ['get', 'value'], null], MISSING, coloured] as ExpressionSpecification
+  return stepOn('value', breaks)
 }
 
 type LayerOptions = {
