@@ -157,6 +157,8 @@ _SPECIAL_SALES = {
     "adjudication": "Vente aux enchères",
 }
 SPECIAL_SALES = [(r.pattern, _SPECIAL_SALES[r.flag]) for r in _shared if r.flag in _SPECIAL_SALES]
+# Ignoring word boundaries lets re skip to literal prefixes. Only the original rules decide.
+_SALE_HINT = re.compile("|".join(p.pattern.replace(r"\b", "") for p, _ in SPECIAL_SALES))
 BUYER_TITLE = re.compile(
     r"^\s*(?:(?:je|nous)\s+)?(?:re)?cherch(?:e|ons)\s+(?:[àa]\s+acheter\s+)?"
     r"(?:(?:un|une|des)\s+)?(?:appart(?:ement)?s?|maisons?|studios?|terrains?|"
@@ -176,6 +178,9 @@ def sale_warning(row: dict) -> Optional[str]:
         return "Prix symbolique"
     # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"
+    # These three letters match i or s with re.I but not with str.lower().
+    if not _SALE_HINT.search(text.lower()) and not any(ch in text for ch in "İıſ"):
+        return None
     for pattern, label in SPECIAL_SALES:
         if pattern.search(text):
             return label

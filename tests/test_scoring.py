@@ -105,6 +105,24 @@ def test_ordinary_listing_trips_nothing():
     assert S.text_penalties(text, S.IMMO_RULES) == []
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("VIAGER libre", "Viager"),
+    ("vente aux enchères puis vente en VIAGER", "Viager"),
+    ("VİAGER", "Viager"),
+    ("vıager", "Viager"),
+    ("UſUFRUIT conservé", "Nue-propriété"),
+    ("Vente À TERME", "Vente à terme"),
+    ("Paiement ÉCHELONNÉ", "Vente à terme"),
+    ("NUE-PROPRIÉTÉ", "Nue-propriété"),
+    ("ENCHÈRES publiques", "Vente aux enchères"),
+    ("licitation", "Vente aux enchères"),
+    ("vente viagère, sollicitation", None),
+    ("appartement avec terrasse", None),
+])
+def test_sale_warning_keeps_unicode_boundaries_and_rule_priority(text, expected):
+    assert S.sale_warning({"kind": "for_sale", "title": "Lot", "description": text}) == expected
+
+
 def test_symbolic_sale_price_has_a_one_euro_threshold():
     assert S.sale_warning({"kind": "for_sale", "price": 1}) == "Prix symbolique"
     assert S.sale_warning({"kind": "for_sale", "price": 2}) is None
