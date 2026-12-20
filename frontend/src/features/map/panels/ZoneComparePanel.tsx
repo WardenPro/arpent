@@ -278,7 +278,7 @@ function Gap({ value, unit }: { value: number; unit: '%' | 'points' }) {
 
 function Prices({ zones }: { zones: Zone[] }) {
   const ref = zones[0]
-  const base = ref?.found && !ref.errors.dvf ? ref.prices?.median : null
+  const base = ref?.found && !ref.errors.dvf ? (ref.prices?.median ?? 0) : 0
   const priced = zones.flatMap((z) =>
     z.prices?.p25 != null && z.prices.p75 != null ? [z.prices] : [],
   )
@@ -325,7 +325,7 @@ function Prices({ zones }: { zones: Zone[] }) {
               {p?.n ? (
                 <span className="text-[11px] text-muted">{plural(p.n, 'vente', 'ventes')}</span>
               ) : null}
-              {i > 0 && p?.median != null && base != null && base > 0 && (
+              {i > 0 && p?.median != null && base > 0 && (
                 <Gap value={(100 * (p.median - base)) / base} unit="%" />
               )}
             </ZoneLine>

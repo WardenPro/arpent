@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { pageLimit } from '../../api/listings'
 import type { MapListing } from '../../api/client'
 import type { SectionsMap } from '../../api/map'
 import { SHEET, TABS, zone } from '../../test/mapFixtures'
@@ -226,6 +227,23 @@ describe('Explorer — map view', () => {
     await waitFor(() =>
       expect(location.current).toBe('/annonces?city=Bordeaux&sort=price_asc&vue=carte'),
     )
+  })
+
+  it('retains the page parameter through page 500 and the limits of each query type', async () => {
+    expect(pageLimit('car')).toBe(500)
+    expect(pageLimit('for_rent')).toBe(107374183)
+    const { spy } = await openMap('page=500&vue=carte', {
+      '/api/v1/listings': () => ({
+        body: makePage([makeCard('special', { price_warning: 'Prix symbolique' })], {
+          page: 500,
+          total: 15225,
+        }),
+      }),
+    })
+    const query = requests(spy, '/api/v1/listings')[0]!.searchParams
+    expect(query.get('page')).toBe('500')
+    expect(query.has('offset')).toBe(false)
+    expect(row('special')).toHaveTextContent('Prix symbolique · prix non comparable')
   })
 
   it('opens the last page of all 15,225 results in price order', async () => {
@@ -594,6 +612,13 @@ describe('Explorer — map view', () => {
     ).toBeInTheDocument()
   })
 
+  it('still offers to clear the filters when the response has no page', async () => {
+    world({ '/api/v1/listings': () => ({ body: null }) })
+    renderPage(<ExplorerPage />, { path: '/annonces?city=Exemple&vue=carte' })
+    expect(await screen.findByText('Aucune annonce ne correspond')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retirer les filtres' })).toBeEnabled()
+  })
+
   it('has its empty and error states in the column', async () => {
     world({ '/api/v1/listings': () => ({ body: makePage([]) }) })
     const empty = renderPage(<ExplorerPage />, { path: '/annonces?city=Nulle&vue=carte' })
@@ -611,8 +636,11 @@ describe('Explorer — map view', () => {
     })
     renderPage(<ExplorerPage />, { path: '/annonces?vue=carte' })
     expect(await screen.findByText('Données indisponibles')).toBeInTheDocument()
+    const column = within(screen.getByRole('complementary', { name: 'Liste des annonces' }))
+    expect(column.getByRole('heading', { level: 2 })).toBeEmptyDOMElement()
     await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByRole('link', { name: 'Appartement à vendre' })).toBeInTheDocument()
+    expect(column.getByRole('heading', { name: '1 bien' })).toBeInTheDocument()
   })
 })
 
@@ -736,6 +764,8 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
     })
     await waitFor(() => expect(legend()).toHaveTextContent('15,75 €/m²/mois'))
     expect(legend()).toHaveTextContent('12 loyers')
+    expect(legend()).toHaveTextContent('Loyers demandés (€/m²/mois) · par commune')
+    expect(legend()).toHaveTextContent('11,25 à 16,25 €/m²/mois')
     expect(legend()).not.toHaveTextContent(/vente/i)
     expect(requests(spy, '/api/v1/map/sections')).toHaveLength(0)
   })
@@ -789,6 +819,27 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
     await waitFor(() => expect(requests(spy, '/api/v1/map/sections')).toHaveLength(1))
     await waitFor(() => expect(legend()).toHaveTextContent('120 ventes · 4 communes'))
     expect(map()).toHaveAttribute('data-source', 'commune')
+  })
+
+  it('closes the old zone on market change and labels the next median in rent units', async () => {
+    await openMap('vue=carte')
+    const select = (value: number) =>
+      act(() =>
+        seen.props?.onMapClick?.({
+          lng: 5.6,
+          lat: 43.2,
+          zoom: seen.zoom,
+          zone: { source: 'commune', code: '13028', label: 'La Ciotat', value },
+        }),
+      )
+    const panel = () => screen.queryByRole('region', { name: 'Zone : La Ciotat' })
+    select(5200)
+    expect(panel()).toHaveTextContent('Médiane 5 200 €/m²')
+    expect(panel()).not.toHaveTextContent('/mois')
+    await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+    expect(panel()).toBeNull()
+    select(15.75)
+    expect(panel()).toHaveTextContent('Médiane 15,75 €/m²/mois')
   })
 
   it('compares the zones clicked on: the first is the reference, four at most', async () => {

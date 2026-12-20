@@ -5,6 +5,7 @@ import { padBbox, type SectionsMap } from '../../../api/map'
 import { fromCommunes, fromSections, type Choropleth } from './choropleth'
 import { boundsOf } from './geo'
 import { PriceRamp } from './PriceRamp'
+import { ZoneCard } from './ZoneCard'
 
 const COMMUNES: CommunesMap = {
   type: 'FeatureCollection',
@@ -35,6 +36,12 @@ describe('choropleth source', () => {
       fromCommunes({ ...COMMUNES, zone: { ...COMMUNES.zone!, median_ppsqm: null } }).zone,
     ).toMatchObject({ medianPpsqm: null })
   })
+})
+
+it('names the zone without inventing a missing sale price', () => {
+  const zone = { source: 'commune' as const, label: 'Nancy', code: '54395', value: null }
+  render(<ZoneCard zone={zone} codes={[]} max={4} onCompare={() => {}} onClose={() => {}} />)
+  expect(screen.getByText('Pas de médiane')).toBeVisible()
 })
 
 describe('section source', () => {
@@ -108,6 +115,25 @@ describe('PriceRamp', () => {
     ])
   })
 
+  it('keeps decimal rent boundaries and distinguishes an empty zone from an unknown median', () => {
+    const area = {
+      ...data,
+      breaks: [11.25, 16.75],
+      zone: { units: 1, sales: 0, rents: 1, medianPpsqm: null },
+    }
+    const { rerender } = render(
+      <PriceRamp data={area} kind="for_rent" loading={false} error={false} />,
+    )
+    expect(legend()).toHaveTextContent('11,25 à 16,75 €/m²/mois')
+    expect(legend()).toHaveTextContent('— · 1 loyer · 1 commune')
+    rerender(
+      <PriceRamp data={{ ...area, breaks: [] }} kind="for_rent" loading={false} error={false} />,
+    )
+    expect(legend()).toHaveTextContent('Aucun loyer exploitable dans la zone.')
+    rerender(<PriceRamp data={area} loading={false} error={false} />)
+    expect(legend()).toHaveTextContent('11 à 17 €/m²')
+  })
+
   it('has a single colour for a single priced unit', () => {
     const one: Choropleth = {
       ...data,
@@ -122,6 +148,7 @@ describe('PriceRamp', () => {
 
   it('says why nothing is painted', () => {
     const { rerender } = render(<PriceRamp data={undefined} loading error={false} />)
+    expect(legend()).toHaveTextContent('Prix de vente (€/m², ventes) · zone affichée')
     expect(legend()).toHaveTextContent('Chargement des prix…')
     expect(legend()).toHaveAttribute('aria-busy', 'true')
     rerender(<PriceRamp data={{ ...data, tooWide: true }} loading={false} error={false} />)

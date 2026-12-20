@@ -84,18 +84,25 @@ describe('useChatStream', () => {
         }
       },
     })
-    const { wrapper } = session()
+    const { client, wrapper } = session()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
     const show = vi.fn()
     const { result, rerender } = renderHook((id: string) => useChatStream(id, show), {
       wrapper,
       initialProps: 'c1',
     })
+    rerender('c2')
+    rerender('c1')
+    expect(invalidate).not.toHaveBeenCalled()
     let request: Promise<void>
     act(() => {
       request = result.current.send('Question sur Nancy')
     })
     await waitFor(() => expect(result.current.live?.question).toBe('Question sur Nancy'))
+    expect(invalidate).not.toHaveBeenCalled()
     rerender('c2')
+    expect(invalidate).toHaveBeenCalledOnce()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['chats'] })
     expect(result.current.live).toBeNull()
     await act(async () => {
       hold.release()
@@ -106,24 +113,95 @@ describe('useChatStream', () => {
     expect(show).not.toHaveBeenCalled()
   })
 
-  it('does not repopulate the cache with a late token after signing out', async () => {
+  it('opens a panel only for a block delivered to the visible page', async () => {
     const { client, wrapper } = session()
     const hold = holdReplies()
+    const show = vi.fn()
+    const block = { type: 'listings', title: 'Nancy', listing_ids: ['a'] }
     stubApi({
       'POST /api/v1/chats/c1/messages': async () => {
         await hold.reply(null)()
-        return { sse: [['token', { text: 'Ancien compte' }]] }
+        return {
+          sse: [
+            ['token', { text: 'Voici' }],
+            ['ui_block', block],
+          ],
+        }
       },
     })
+    const page = renderHook(() => useChatStream('c1', show), { wrapper })
+    const request = page.result.current.send('Nancy')
+    page.unmount()
+    hold.release()
+    await request
+    expect(show).not.toHaveBeenCalled()
+    expect(client.getQueryData(['chat-stream', 'c1'])).toBeNull()
+    const back = renderHook(() => useChatStream('c1', show), { wrapper })
+    await act(() => back.result.current.send('Nancy'))
+    expect(show).toHaveBeenCalledExactlyOnceWith(block)
+  })
+
+  it('keeps the finished reply until the saved turn loads and respects logout during that fetch', async () => {
+    const { client, wrapper } = session()
+    const hold = holdReplies()
+    const invalidate = vi.spyOn(client, 'invalidateQueries').mockImplementationOnce(async () => {
+      await hold.reply(null)()
+    })
+    stubApi({
+      'POST /api/v1/chats/c1/messages': () => ({
+        sse: [['ui_block', { type: 'listings', title: 'Nancy', listing_ids: ['a'] }]],
+      }),
+    })
     const page = renderHook(() => useChatStream('c1'), { wrapper })
-    const request = page.result.current.send('Question privée')
-    await waitFor(() => expect(page.result.current.busy).toBe(true))
+    const request = page.result.current.send('Nancy')
+    await waitFor(() =>
+      expect(page.result.current.live).toMatchObject({
+        finished: true,
+        error: null,
+        blocks: [{ title: 'Nancy' }],
+      }),
+    )
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['chat', 'c1'], refetchType: 'active' })
     page.unmount()
     client.clear()
     hold.release()
     await request
     expect(client.getQueryCache().getAll()).toHaveLength(0)
   })
+
+  it('reports a network failure and checks for a stored reply even after leaving the conversation', async () => {
+    const { client, wrapper } = session()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce('offline')
+    const { result } = renderHook(() => useChatStream('c1'), { wrapper })
+    await act(() => result.current.send('Nancy'))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['chat', 'c1'], refetchType: 'all' })
+    await waitFor(() => expect(result.current.live?.error).toBe('Erreur réseau'))
+    expect(result.current.busy).toBe(false)
+  })
+
+  it.each(['token', 'failure'])(
+    'does not repopulate the cache with a late %s after signing out',
+    async (event) => {
+      const { client, wrapper } = session()
+      const hold = holdReplies()
+      stubApi({
+        'POST /api/v1/chats/c1/messages': async () => {
+          await hold.reply(null)()
+          if (event === 'failure') throw new Error('offline')
+          return { sse: [['token', { text: 'Ancien compte' }]] }
+        },
+      })
+      const page = renderHook(() => useChatStream('c1'), { wrapper })
+      const request = page.result.current.send('Question privée')
+      await waitFor(() => expect(page.result.current.busy).toBe(true))
+      page.unmount()
+      client.clear()
+      hold.release()
+      await request
+      expect(client.getQueryCache().getAll()).toHaveLength(0)
+    },
+  )
 
   it('refreshes the profile and the documents the assistant may have written', async () => {
     stubApi({

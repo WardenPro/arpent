@@ -33,7 +33,7 @@ export function ZoneCard({
           <h2 className="truncate font-semibold">{zone.label}</h2>
           <p className="text-muted">
             {zone.value != null
-              ? `Médiane ${formatPpsqm(zone.value, rental ? 'for_rent' : 'for_sale')}`
+              ? `Médiane ${formatPpsqm(zone.value, rental ? 'for_rent' : undefined)}`
               : 'Pas de médiane'}
           </p>
         </div>

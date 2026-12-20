@@ -7,7 +7,7 @@ const count = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 const plural = (n: number, [one, many]: [string, string]) =>
   `${count.format(n)} ${n > 1 ? many : one}`
 
-function range(from: number | null, to: number | null, kind: MapKind): string {
+function range(from: number | null, to: number | null, kind?: MapKind): string {
   const format = (n: number) => formatPpsqm(n, kind)
   if (from == null && to == null) return 'Un seul prix dans la zone'
   if (from == null) return `moins de ${format(to!)}`
@@ -23,7 +23,7 @@ type Props = { kind?: MapKind; data?: Choropleth; loading: boolean; error: boole
  * joins, and the figures of the zone shown. The ranges are a list for screen
  * readers; the bar is decoration.
  */
-export function PriceRamp({ data, loading, error, kind = 'for_sale' }: Props) {
+export function PriceRamp({ data, loading, error, kind }: Props) {
   const rental = kind === 'for_rent'
   const zone = data?.zone
   const classes = data && zone ? legendClasses(data.breaks, zone.medianPpsqm != null) : []

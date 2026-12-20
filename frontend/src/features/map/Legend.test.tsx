@@ -16,6 +16,21 @@ const LOADED: CommunesMap = {
 }
 
 describe('Legend', () => {
+  it('names the market at both scales, even without a median', () => {
+    const area = {
+      ...LOADED,
+      too_wide: true,
+      zone: { ...LOADED.zone!, departments: 1, median_ppsqm: null },
+    }
+    const { rerender } = render(<Legend data={area} loading={false} />)
+    const legend = screen.getByRole('region', { name: 'Légende' })
+    expect(legend).toHaveTextContent('Prix de vente (€/m², ventes)')
+    expect(legend).toHaveTextContent('— · 240 ventes')
+    rerender(<Legend data={area} kind="for_rent" loading={false} />)
+    expect(legend).toHaveTextContent('Loyers demandés (€/m²/mois)')
+    expect(legend).toHaveTextContent('loyers par commune')
+  })
+
   it('shows a skeleton of its bar and lines while there is no zone to show', () => {
     render(<Legend loading />)
     expect(screen.getByRole('region', { name: 'Légende' })).toHaveAttribute('aria-busy', 'true')

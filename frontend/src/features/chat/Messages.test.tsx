@@ -63,15 +63,27 @@ describe('Messages', () => {
     render(
       <MemoryRouter>
         <Messages
-          messages={STORED}
-          live={{ ...LIVE, finished: false, text: 'Votre budget à Nancy' }}
+          messages={[
+            ...STORED,
+            makeMessage(3, { content: 'Et à Nancy ?' }),
+            makeMessage(4, { role: 'assistant', content: 'Étape provisoire' }),
+          ]}
+          live={{
+            ...LIVE,
+            baseline: STORED.length,
+            question: 'Et à Nancy ?',
+            finished: false,
+            text: 'Votre budget à Nancy',
+          }}
           pending={{ status: 'running', created_at: 1, started_at: 1 }}
           onOpenRight={vi.fn()}
         />
       </MemoryRouter>,
     )
     expect(screen.getByText('Votre budget à Nancy')).toBeInTheDocument()
-    expect(screen.queryByText('Votre budget')).toBeNull()
+    expect(screen.getByText('Votre budget')).toBeInTheDocument()
+    expect(screen.getByText('Et à Nancy ?')).toBeInTheDocument()
+    expect(screen.queryByText('Étape provisoire')).toBeNull()
   })
 
   it('keeps streaming when a fetch mid-stream brings the question alone', () => {

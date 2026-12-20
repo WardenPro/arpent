@@ -144,18 +144,23 @@ describe('ZoneComparePanel', () => {
     }
     renderPage(<Panel />)
     expect(await screen.findByText(/−3,31 % par rapport/)).toBeVisible()
+    expect(screen.getAllByText(/par rapport à la réf/)).toHaveLength(1)
     await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
     expect(screen.getByText(/\+4,00 points par rapport/)).toBeVisible()
+    expect(screen.getAllByText(/par rapport à la réf/)).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Prendre 33281 comme référence' }))
     expect(screen.getByText(/−4,00 points par rapport/)).toBeVisible()
     await userEvent.click(screen.getByRole('tab', { name: 'Prix' }))
     expect(screen.getByText(/\+3,43 % par rapport/)).toBeVisible()
   })
 
-  it('does not divide by zero or compare changes across different periods', async () => {
+  it.each([
+    [2022, 2024],
+    [2021, 2023],
+  ])('skips a zero reference and a different period (%i–%i)', async (from_year, to_year) => {
     const zones = [
       zone(CODES[0]!, { prices: { n: 0, median: 0 } }),
-      zone(CODES[1]!, { evolution: { years: [], change_pct: 10, from_year: 2022, to_year: 2024 } }),
+      zone(CODES[1]!, { evolution: { years: [], change_pct: 10, from_year, to_year } }),
     ]
     stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
     show()
@@ -163,6 +168,36 @@ describe('ZoneComparePanel', () => {
     expect(screen.queryByText(/par rapport/)).toBeNull()
     await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
     expect(screen.getByText(/Période différente/)).toBeVisible()
+  })
+
+  it.each([
+    {
+      name: 'no price for the reference',
+      zones: [zone(CODES[0]!, { prices: null }), zone(CODES[1]!)],
+    },
+    {
+      name: 'no price for the other zone',
+      zones: [zone(CODES[0]!), zone(CODES[1]!, { prices: null })],
+    },
+    {
+      name: 'no median for the other zone',
+      zones: [zone(CODES[0]!), zone(CODES[1]!, { prices: { n: 0 } })],
+    },
+    { name: 'incomplete response', zones: [] },
+    { name: 'reference not found', zones: [zone(CODES[0]!, { found: false }), zone(CODES[1]!)] },
+    {
+      name: 'reference source failed',
+      zones: [zone(CODES[0]!, { errors: { dvf: 'indisponible' } }), zone(CODES[1]!)],
+    },
+  ])('does not infer price gaps with $name', async ({ zones }) => {
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show()
+    await screen.findByText(/Prix ventes €/i)
+    expect(screen.queryByText(/par rapport/)).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
+    expect(await screen.findByText(/Évolution du prix/)).toBeVisible()
+    if (!zones[0]?.found || zones[0].errors.dvf)
+      expect(screen.queryByText(/par rapport/)).toBeNull()
   })
 
   it('makes a zone the reference, removes one, and closes on the last', async () => {

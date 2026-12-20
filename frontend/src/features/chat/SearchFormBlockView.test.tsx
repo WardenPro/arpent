@@ -206,10 +206,22 @@ describe('SearchFormBlockView', () => {
     await userEvent.type(form.getByLabelText('Pièces min'), '2')
     await userEvent.click(form.getByRole('radio', { name: 'Maison' }))
     expect(form.getByLabelText('Pièces min')).toHaveValue('2')
+    await userEvent.click(form.getByRole('radio', { name: 'Terrain' }))
+    expect(form.queryByLabelText('Pièces min')).toBeNull()
+    await userEvent.click(form.getByRole('radio', { name: 'Maison' }))
+    expect(form.getByLabelText('Pièces min')).toHaveValue('')
     await userEvent.click(form.getByRole('radio', { name: 'Parking' }))
     expect(form.queryByLabelText('Pièces min')).toBeNull()
     await userEvent.click(launch())
     expect(onSubmit).toHaveBeenCalledWith('Parking', { property_type: 'parking' })
+  })
+
+  it('keeps an explicit room filter for a building but hides it on land', async () => {
+    const { card } = draw({}, { ...BLOCK, values: { property_type: 'building' } })
+    const form = within(card)
+    expect(form.getByLabelText('Pièces min')).toBeVisible()
+    await userEvent.click(form.getByRole('radio', { name: 'Terrain' }))
+    expect(form.queryByLabelText('Pièces min')).toBeNull()
   })
 
   it('never sends a hidden room count from a prefilled card', async () => {

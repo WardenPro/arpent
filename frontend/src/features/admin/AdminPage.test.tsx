@@ -198,13 +198,16 @@ describe('AdminPage', () => {
 
   it('says when the status does not load or a model fails', async () => {
     stubAdmin({
-      'GET /api/v1/admin/status': () => ({ body: { ...STATUS, mcp: { ok: false, tools: 0 } } }),
+      'GET /api/v1/admin/status': () => ({
+        body: { ...STATUS, release: null, mcp: { ok: false, tools: 0 } },
+      }),
       'POST /api/v1/admin/providers/test': () => ({
         body: { ok: false, duration_ms: 3, error: 'le fournisseur a répondu 401' },
       }),
     })
     renderPage(<AdminPage me={ADMIN} />)
     expect(await screen.findByText(/Serveur MCP injoignable/)).toBeInTheDocument()
+    expect(screen.getByText('Version non renseignée')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }))
     expect(await screen.findByRole('status')).toHaveTextContent(
       'échec : le fournisseur a répondu 401',

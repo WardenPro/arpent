@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { readSse } from '../lib/sse'
 import { ApiError, api, getCsrfToken, unwrap, type ChatDetail, type SearchCriteria } from './client'
 import type { components } from './schema'
@@ -23,14 +23,13 @@ export function useChats() {
 export function useChat(id: string | undefined) {
   return useQuery({
     queryKey: ['chat', id],
-    enabled: !!id,
     // The first GET can precede the first message. On return the server may
     // already be writing an answer, even when our cached conversation is empty.
     staleTime: 0,
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id ?? '' } }, signal }),
-      ),
+    queryFn: id
+      ? ({ signal }) =>
+          unwrap(api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } }, signal }))
+      : skipToken,
     // Came back while the answer is still being written: look until it is there.
     refetchInterval: (q) => (q.state.data?.pending ? 3_000 : false),
   })

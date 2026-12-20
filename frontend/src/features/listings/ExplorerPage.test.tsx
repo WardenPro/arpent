@@ -393,6 +393,18 @@ describe('ExplorerPage — URL, API et vue', () => {
     expect(within(dialog).getByLabelText('DPE au plus')).toHaveValue('B')
   })
 
+  it('flags a non-comparable price on the card even when the whole selection is ranked', async () => {
+    const cards = [makeCard('special', { price_warning: 'Viager' }), makeCard('ordinary')]
+    stubApi({
+      '/api/v1/listings': () => ({ body: makePage(cards, { total: 2, ranked_within: 2 }) }),
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?sort=discount' })
+    const rows = await screen.findAllByRole('article')
+    expect(rows[0]).toHaveTextContent('Viager · prix non comparable')
+    expect(rows[1]).not.toHaveTextContent('prix non comparable')
+    expect(screen.queryByText(/Tri calculé/)).toBeNull()
+  })
+
   it('says when a ranked sort only looked at the most recent ads', async () => {
     stubApi({
       '/api/v1/listings': () => ({

@@ -26,7 +26,7 @@ type Props = { kind?: MapKind; data?: CommunesMap; pins?: MapListings; loading: 
  * six classes. Zoomed out past a region, the same for the overview's
  * départements, and how to get down to their communes.
  */
-export function Legend({ data, pins, loading, kind = 'for_sale' }: Props) {
+export function Legend({ data, pins, loading, kind }: Props) {
   const rental = kind === 'for_rent'
   const zone = data?.zone
   const overview = data?.too_wide === true
