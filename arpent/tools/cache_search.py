@@ -192,28 +192,9 @@ def _has_images_column() -> bool:
     return bool(rows)
 
 
-# listings.db path → (when last looked, found). A missing column is looked for
-# again after `_RECHECK_S`: the MCP server or the indexer migrates the file
-# while the site runs, and the site should not need a restart to see it. Once
-# found, it stays.
-_proximity_checked: dict[str, tuple[float, bool]] = {}
-_RECHECK_S = 60.0
-
-
 def _has_proximity_columns() -> bool:
-    """Whether listings.db is at schema v7 yet (see `_has_images_column`)."""
-    from .. import duck
-
-    key = str(duck.LISTINGS_DB)
-    at, found = _proximity_checked.get(key, (0.0, False))
-    if found or (at and time.monotonic() - at < _RECHECK_S):
-        return found
-    rows = query(
-        "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
-        "AND table_name = 'listings' AND column_name = 'proximity_at'"
-    )
-    _proximity_checked[key] = (time.monotonic(), bool(rows))
-    return bool(rows)
+    """Schema v7 adds the distances and their timestamp together."""
+    return has_listing_column("proximity_at")
 
 
 def _proximity_select() -> str:
