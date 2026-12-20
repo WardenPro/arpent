@@ -280,3 +280,8 @@ def test_the_switch(monkeypatch):
     assert catalog.enabled()
     monkeypatch.setenv("ARPENT_MODEL_INFO", "0")
     assert not catalog.enabled()
+
+
+def test_the_lists_are_kept_beside_the_data(monkeypatch, tmp_path):
+    monkeypatch.setattr(catalog.paths, "data_home", lambda: tmp_path)
+    assert catalog.cache_path() == tmp_path / "model_info.json"
