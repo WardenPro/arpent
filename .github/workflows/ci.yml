@@ -6,8 +6,8 @@ name: CI
 # `workflow_dispatch`: visual-snapshots.yml starts this workflow on the branch
 # it has just pushed new baselines to, since a push made with GITHUB_TOKEN
 # starts none. The check runs land on the branch's head commit, so they count
-# as the pull request's required checks. `mutation-diff` needs a pull request
-# and is skipped in such a run.
+# as the pull request's required checks. `mutation-diff` and
+# `mutation-diff-front` need a pull request and are skipped in such a run.
 on:
   push:
     branches: [main]
@@ -436,14 +436,18 @@ jobs:
       - name: actionlint, hadolint
         run: python scripts/verify.py lint-workflows
 
-  # Not a required check: mutation of the lines the PR changes, Python with
-  # mutmut (scripts/mutate_diff.py), front with StrykerJS (npm run mutate:diff).
-  # Each half skips, and says so in the summary, when no file of its language
-  # changed. A mutant left undetected on a changed line fails the job and is
-  # listed in the summary: kill it with a test, or argue in the PR that it is
-  # equivalent. The whole-file nightly run of borrowing.py is in nightly.yml.
+  # Not required checks: mutation of the lines the PR changes, Python with
+  # mutmut (scripts/mutate_diff.py), front with StrykerJS (npm run mutate:diff),
+  # in two jobs that run side by side: one after the other, a PR that changes
+  # both halves (#169: 12 min, then 17) came close to the limit. Each half skips,
+  # and says so in the summary, when no file of its language changed. A mutant
+  # left undetected on a changed line fails its job and is listed in the
+  # summary: kill it with a test, or say in the code why it is equivalent. Each
+  # half stops before its job's limit, so that the summary says how far it got
+  # instead of a cancelled job with no output. The whole-file nightly run of
+  # borrowing.py is in nightly.yml.
   mutation-diff:
-    name: Mutation (diff)
+    name: Mutation (diff, Python)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -466,19 +470,42 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
+      # 40 of the job's 45 minutes: a minute of set-up comes before, and the
+      # report of what mutmut tested after.
       - name: Python (mutmut)
-        run: python scripts/mutate_diff.py --base "$BASE_SHA"
-      # Runs even when the Python half failed, so that both lists of survivors
-      # reach the summary.
+        run: python scripts/mutate_diff.py --base "$BASE_SHA" --time-limit 40
+
+  mutation-diff-front:
+    name: Mutation (diff, front)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # As in mutation-diff: main as the PR is merged into it.
+      - name: Base of the diff
+        run: echo "BASE_SHA=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ !cancelled() }}
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      # StrykerJS gives its verdicts only at the end: stopped at 40 minutes, the
+      # summary says so, with its last progress line (tested, survived so far).
+      # timeout signals the whole process group, Vitest's workers included.
       - name: Front (StrykerJS)
-        if: ${{ !cancelled() }}
         working-directory: frontend
         run: |
           npm ci
-          npm run mutate:diff -- "$BASE_SHA"
+          set +e
+          timeout --kill-after=1m 40m npm run mutate:diff -- "$BASE_SHA" 2>&1 | tee "$RUNNER_TEMP/stryker.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -eq 124 ]; then
+            progress=$(grep -oE '[0-9]+/[0-9]+ tested \([^)]*\)' "$RUNNER_TEMP/stryker.log" | tail -n 1)
+            printf '### Mutation du diff (front)\n\n**Arrêté à la limite de 40 min**, avant les verdicts de StrykerJS (dernier point : %s) : le job échoue.\n' \
+              "${progress:-aucun mutant testé}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
