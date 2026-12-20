@@ -130,16 +130,32 @@ describe('ExplorerPage', () => {
     expect(location.current).toContain('dpe_max=D')
   })
 
-  it('loads the next page on demand', async () => {
+  it('stops when a full page contains the last result', async () => {
+    const cards = Array.from({ length: 20 }, (_, i) => makeCard(String(i)))
     stubApi({
+      '/api/v1/listings': () => ({ body: makePage(cards, { total: 20, page_size: 20 }) }),
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces' })
+    expect(await screen.findAllByRole('article')).toHaveLength(20)
+    expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { first: 1, total: 21, next: 2 },
+    { first: 1, total: 25, next: 2 },
+    { first: 499, total: 12000, next: 500 },
+  ])('loads page $next on demand and stops with $total results', async ({ first, total, next }) => {
+    const spy = stubApi({
       '/api/v1/listings': (url) => {
-        const page = Number(url.searchParams.get('page'))
-        return { body: makePage([makeCard(`p${page}`)], { total: 25, page, page_size: 20 }) }
+        // Start near the API cap without having to fetch hundreds of pages.
+        const page = Math.max(first, Number(url.searchParams.get('page')))
+        return { body: makePage([makeCard(`p${page}`)], { total, page, page_size: 20 }) }
       },
     })
     renderPage(<ExplorerPage />, { path: '/annonces' })
     await userEvent.click(await screen.findByRole('button', { name: 'Afficher plus' }))
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
+    expect(queries(spy).map((u) => Number(u.searchParams.get('page')))).toEqual([1, next])
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 

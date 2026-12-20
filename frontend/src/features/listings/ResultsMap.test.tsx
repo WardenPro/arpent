@@ -264,6 +264,8 @@ describe('ResultsMap', () => {
 
   it('splits a group once zoomed in, and keeps every pin at every zoom', () => {
     const { props } = setup()
+    fire('style.load')
+    expect(props.onMove).toHaveBeenLastCalledWith([6, 48, 7, 49], 10)
     calls.scale = 100_000 // a few zoom levels closer: 10 px between a and b become 1 000
     calls.zoom = 16
     fire('moveend')
@@ -279,6 +281,7 @@ describe('ResultsMap', () => {
   it('selects an ad on a first click, opens it on the second', async () => {
     const { props, rerender } = setup()
     const c = byLabel(/300 000/)
+    expect(c.title).toMatch(/double clic.+ouvrir la fiche/)
     await userEvent.click(c)
     expect(props.onSelect).toHaveBeenCalledWith(['c'])
     expect(props.onOpen).not.toHaveBeenCalled()
@@ -329,10 +332,12 @@ describe('ResultsMap', () => {
   it('updates a group once per selection, however many ads it holds', () => {
     const { rerender } = setup()
     const group = byLabel(/regroupées/)
+    expect(group).not.toHaveAttribute('aria-pressed')
     const changes = new MutationObserver(vi.fn())
     changes.observe(group, { attributeFilter: ['data-on'] })
     rerender({ selected: ['b'], highlighted: 'c' })
     expect(group.dataset.on).toBe('true')
+    expect(group).not.toHaveAttribute('aria-pressed')
     expect(byLabel(/300 000/)).toHaveAttribute('aria-pressed', 'false')
     expect(changes.takeRecords()).toHaveLength(1)
     changes.disconnect()
