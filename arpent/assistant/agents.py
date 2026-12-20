@@ -132,7 +132,7 @@ GENERAL = Seed(
     "ce que tu négocierais ou ferais autrement, en t'appuyant sur leurs chiffres.\n"
     "- **Dans le doute, consulte.** Seuls un bonjour, un merci ou une question sur "
     "ton fonctionnement se répondent sans agent ; une recherche de bien trop vague "
-    "(sans zone, ou sans budget ni type) passe d'abord par la carte de recherche "
+    "(sans zone ou sans budget) passe d'abord par la carte de recherche "
     "(present_search_form).\n"
     "- **Consulte large** : une question qui touche deux domaines (un bien et son "
     "financement, une zone et son rendement) va aux deux agents, dans le même "

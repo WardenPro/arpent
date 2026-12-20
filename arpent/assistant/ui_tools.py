@@ -163,7 +163,7 @@ _TEXTS = {"place": MAX_PLACE, "notes": MAX_NOTES}
 PRESENT_SEARCH_FORM = ToolSpec(
     "present_search_form",
     "Affiche une carte de recherche que la personne remplit, quand sa demande de bien est "
-    "trop vague pour chercher (pas de zone, ou ni budget ni type de bien). `fields` : ce "
+    "ne dit pas où chercher ou avec quel budget (prix ou loyer max). `fields` : ce "
     "qui manque, à demander ; `values` : ce qu'elle a déjà dit, prérempli. Sa réponse "
     "arrive comme son prochain message, avec les critères en JSON : transaction buy → "
     "search_cache kind for_sale, rent → for_rent ; budget_max → price_max (loyer par mois "
@@ -392,7 +392,9 @@ FORM_SHOWN = ("La carte est affichée sous ta réponse : termine par une phrase 
 
 def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
     """The fields to ask, those already known prefilled; refused when the request
-    can already be searched, so the card never stands in the way of an answer."""
+    can already be searched (a place and a budget), so the card never stands in
+    the way of an answer. Without a budget a search is not worth running: « appart
+    à Mulhouse » gets the card, the type and the town filled in."""
     raw = args.get("fields")
     asked = [str(f) for f in raw] if isinstance(raw, list) else []
     # The radius is asked with its place: a model naming it alone means the place.
@@ -406,9 +408,9 @@ def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, A
     values = criteria(args.get("values") or {})
     if isinstance(values, str):
         return _error(values), None
-    if "place" in values and ("budget_max" in values or "property_type" in values):
-        return _error("la demande a déjà une zone et un budget ou un type : cherche "
-                      "directement (search_cache), sans formulaire"), None
+    if "place" in values and "budget_max" in values:
+        return _error("la demande a déjà une zone et un budget : cherche directement "
+                      "(search_cache), sans formulaire"), None
     if all(f in values for f in asked):
         return _error("tout ce que tu demandes est déjà connu : cherche directement"), None
     known = {"place" if k == "radius_km" else k for k in values}

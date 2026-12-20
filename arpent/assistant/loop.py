@@ -208,13 +208,14 @@ Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list["LoopEvent"]]]]
 
 # Only where the form is offered (`Turn.form`): a specialist never gets it.
 FORM_RULE = """
-- Une demande de bien trop vague pour chercher utilement (aucune zone, ou ni
-  budget ni type de bien : « cherche-moi un appart », « je veux investir ») :
+- Une recherche de bien sans zone ou sans budget (prix ou loyer max) :
+  « cherche-moi un appart », « je veux investir », « appart à Mulhouse » :
   appelle present_search_form plutôt que de poser tes questions en texte ou
-  de chercher à l'aveugle. Demande seulement ce qui manque, préremplis ce que
-  la personne a dit, puis une phrase courte : ses critères arriveront dans son
-  prochain message. Une zone et un budget ou un type suffisent : cherche
-  directement, un critère manquant se précise ensuite. Jamais de formulaire
+  de chercher à l'aveugle. Demande ce qui manque (la zone, le budget, et au
+  besoin surface et pièces), préremplis ce que la personne a dit, puis une
+  phrase courte : ses critères arriveront dans son prochain message. Une zone
+  et un budget suffisent : cherche directement, un autre critère manquant se
+  précise ensuite. Jamais de formulaire
   pour une question qui n'est pas une recherche de bien (prix d'une ville,
   crédit, cash-flow, une annonce précise)."""
 

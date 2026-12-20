@@ -48,6 +48,18 @@ def test_a_card_without_title_or_values_gets_the_default_title():
     assert block["title"] == "T" * 80
 
 
+def test_a_place_without_a_budget_gets_the_card_prefilled():
+    """« appart à Mulhouse » : the type and the town are known, the budget is not."""
+    _, block = show({"fields": ["budget_max", "surface_min", "rooms_min"],
+                     "values": {"property_type": "apartment", "place": "Mulhouse"}})
+    assert block["fields"] == ["property_type", "place", "budget_max", "surface_min",
+                               "rooms_min"]
+    assert block["values"] == {"property_type": "apartment", "place": "Mulhouse"}
+    # A budget without a place: the place is asked.
+    _, block = show({"fields": ["place"], "values": {"budget_max": 150000}})
+    assert block["fields"] == ["place", "budget_max"]
+
+
 def test_the_radius_is_asked_with_its_place():
     _, block = show({"fields": ["radius_km", "budget_max"], "values": {"radius_km": 10}})
     assert block["fields"] == ["place", "budget_max"] and block["values"] == {"radius_km": 10}
@@ -107,13 +119,14 @@ def test_texts_are_cut_and_blanks_dropped():
      "radius_km : un entier de 0 à 100 attendu"),
     ({"fields": ["place"], "values": {"surface_min": 100_001}},
      "surface_min : un nombre de 1 à 100000 attendu"),
-    # A request that can already be searched is never held up by a form.
+    # A request that can already be searched (a place and a budget) is never held up.
     ({"fields": ["rooms_min"], "values": {"place": "Mulhouse", "budget_max": 150000}},
-     "la demande a déjà une zone et un budget ou un type : cherche directement "
-     "(search_cache), sans formulaire"),
-    ({"fields": ["budget_max"], "values": {"place": "Mulhouse", "property_type": "house"}},
-     "la demande a déjà une zone et un budget ou un type : cherche directement "
-     "(search_cache), sans formulaire"),
+     "la demande a déjà une zone et un budget : cherche directement (search_cache), "
+     "sans formulaire"),
+    ({"fields": ["property_type"], "values": {"place": "Mulhouse", "budget_max": 900,
+                                              "transaction": "rent"}},
+     "la demande a déjà une zone et un budget : cherche directement (search_cache), "
+     "sans formulaire"),
     ({"fields": ["transaction"], "values": {"transaction": "buy"}},
      "tout ce que tu demandes est déjà connu : cherche directement"),
 ])
@@ -203,6 +216,20 @@ async def test_the_form_ends_the_turn_on_one_line():
     assert loop.UNFINISHED not in history[-1].content
 
 
+async def test_a_town_without_a_budget_gets_the_card_not_a_search():
+    """« appart à Mulhouse » : the card asks the budget, the search waits for it."""
+    mulhouse = {"name": "present_search_form", "arguments": {
+        "title": "Votre appartement à Mulhouse", "fields": ["budget_max", "rooms_min"],
+        "values": {"property_type": "apartment", "place": "Mulhouse", "radius_km": 10}}}
+    evs, history, fake = await play([{"tool_calls": [mulhouse]}, {"text": "Votre budget ?"}],
+                                    form=True, check=True)
+    block = next(e.data for e in evs if e.type == "ui_block")
+    assert block["fields"] == ["property_type", "place", "budget_max", "rooms_min"]
+    assert block["values"] == {"property_type": "apartment", "place": "Mulhouse",
+                               "radius_km": 10}
+    assert fake.answer_only == [False, True] and evs[-1].type == "done"
+
+
 async def test_one_form_per_answer():
     second = {**FORM, "id": "f2"}
     evs, history, _ = await play([{"tool_calls": [FORM, second]}, {"text": "Remplissez-la."}],
@@ -219,7 +246,8 @@ async def test_a_refused_form_leaves_the_model_free_to_search():
 
 def test_the_prompts_say_when_to_show_the_form_and_when_not():
     text = loop.system_prompt()
-    assert "present_search_form" in text and "cherche\n  directement" in text
+    assert "present_search_form" in text and "« appart à Mulhouse »" in text
+    assert "Une zone\n  et un budget suffisent : cherche directement" in text
     assert "Jamais de formulaire" in text
     assert "present_search_form" in loop.system_prompt(delegate=True)
     assert "present_search_form" not in loop.system_prompt(form=False)
