@@ -284,6 +284,11 @@ UNITS_TWICE = "Immeuble de 3 appartements, dont 2 logements loués."
 SECOND = "Un T2 loué 450 € HC, le second loué 480 € HC."
 MISSING = "Loyers : T2 450 € HC, T3 520 € HC. Total des loyers 1 200 € par mois."
 TOTAL_DIFF = "Revenus locatifs : 1 333,50 €/mois, soit 16 020 € par an."
+CONVERTED = "Loyers : 1 334 € par mois soit 16 020 € par an."
+CONVERTED_BACK = "Loyer annuel 16 020 € HC, soit 1 335 € par mois."
+LOT_CONVERTED = "T2 loué 5 400 € par an, soit 450 € par mois."
+RENTED = "Immeuble entièrement loué."
+OTHER_LOT = "T2 : 450 €, T3 5 400 € par an"
 
 # (title, description, what `extract` reads there beside NOTHING); `summary` aside.
 ADS = {
@@ -407,6 +412,37 @@ ADS = {
     "totals-one-euro-apart-agree": (
         None, "Revenus locatifs : 1 334 €/mois, soit 16 020 € par an.", {
             "rent_total": total(1334, "Revenus locatifs : 1 334 €/mois, soit 16 020 € par an.")}),
+    # The yearly amount only converts the monthly one: one total, no lot.
+    "a-yearly-amount-converts-the-monthly-one": (None, CONVERTED, {
+        "rent_total": total(1334, CONVERTED)}),
+    "a-monthly-amount-converts-the-yearly-one": (None, CONVERTED_BACK, {
+        "rent_total": total(1335, CONVERTED_BACK, amount=16020, period="an", basis="hc")}),
+    "a-lot-by-the-year-and-the-month": (None, LOT_CONVERTED, {
+        "lots": [read("T2", 450, LOT_CONVERTED, amount=5400, period="an")],
+        "unclear": [doubt("T2", LOT_CONVERTED, lf.BASIS_UNKNOWN, 5400)]}),
+    # Another lot named between them: two rents, not one converted.
+    "a-yearly-rent-of-another-lot": (None, f"{RENTED}\n{OTHER_LOT}", {
+        "lots": [read("T2", 450, OTHER_LOT),
+                 read("T3", 450, OTHER_LOT, amount=5400, period="an")],
+        "rented": {"value": True, "quote": RENTED},
+        "unclear": [doubt("T2", OTHER_LOT, lf.BASIS_UNKNOWN, 450)]}),
+    # A rented ad: a lot named with an amount and nothing else is a rent.
+    "lots-listed-in-a-rented-ad": (None, f"{RENTED}\nT2 : 450 €\nT3 : 520 €", {
+        "lots": [read("T2", 450, "T2 : 450 €"), read("T3", 520, "T3 : 520 €")],
+        "rented": {"value": True, "quote": RENTED},
+        "unclear": [doubt("T2", "T2 : 450 €", lf.BASIS_UNKNOWN, 450),
+                    doubt("T3", "T3 : 520 €", lf.BASIS_UNKNOWN, 520)]}),
+    # … but a price or a tax stays what it is, rented or not.
+    "a-price-and-a-tax-in-a-rented-ad": (
+        None, f"{RENTED}\nT2 : 450 €\nPrix : 165 000 €\nTaxe foncière : 1 250 €", {
+            "lots": [read("T2", 450, "T2 : 450 €")],
+            "property_tax_annual": {"amount": 1250, "quote": "Taxe foncière : 1 250 €"},
+            "rented": {"value": True, "quote": RENTED},
+            "unclear": [doubt("T2", "T2 : 450 €", lf.BASIS_UNKNOWN, 450)]}),
+    "a-lot-at-a-sale-price-in-a-rented-ad": (None, f"{RENTED}\nT3 : 165 000 €", {
+        "rented": {"value": True, "quote": RENTED}}),
+    # Not said rented, a lot and an amount may be a price: no rent read.
+    "lots-listed-in-an-ad-not-said-rented": (None, "T2 : 450 €\nT3 : 520 €", {}),
     "totals-further-apart-disagree": (None, TOTAL_DIFF, {
         "rent_total": total(1333.5, TOTAL_DIFF),
         "unclear": [doubt("loyer total", TOTAL_DIFF, TWO_TOTALS)]}),
