@@ -1188,35 +1188,29 @@ def mark_missing(
     honest for a sweep that really did enumerate the whole scope.
     """
     cutoff = int(time.time()) - older_than_hours * 3600
-    where: list[str] = ["removed_at IS NULL", "last_seen_at < ?"]
-    params: list[Any] = [cutoff]
+    scope = "removed_at IS NULL"
+    scope_params: list[str] = []
     if kind:
-        where.append("kind = ?"); params.append(kind)
+        scope += " AND kind = ?"
+        scope_params.append(kind)
     if department:
-        where.append("department = ?"); params.append(department)
+        scope += " AND department = ?"
+        scope_params.append(department)
+
+    # The ceiling applies to all active ads in scope, including fresh and seen ads.
+    clause = scope + " AND last_seen_at < ?"
+    params: list[Any] = [*scope_params, cutoff]
     if seen_ids:
         ph = ",".join("?" * len(seen_ids))
-        where.append(f"id NOT IN ({ph})")
+        clause += f" AND id NOT IN ({ph})"
         params.extend(seen_ids)
-    clause = " AND ".join(where)
-
-    # Scope size uses the same kind/department restriction but ignores the
-    # seen-set and the staleness cutoff: the denominator is "how much this sweep
-    # claimed to cover", not "how much it is about to delete".
-    scope_where = ["removed_at IS NULL"]
-    scope_params: list[Any] = []
-    if kind:
-        scope_where.append("kind = ?"); scope_params.append(kind)
-    if department:
-        scope_where.append("department = ?"); scope_params.append(department)
 
     with _connect(path) as conn:
         would = conn.execute(
             f"SELECT COUNT(*) c FROM listings WHERE {clause}", params
         ).fetchone()["c"]
         active = conn.execute(
-            f"SELECT COUNT(*) c FROM listings WHERE {' AND '.join(scope_where)}",
-            scope_params,
+            f"SELECT COUNT(*) c FROM listings WHERE {scope}", scope_params
         ).fetchone()["c"]
         if would and active and (would / active) > max_fraction:
             _log.error(

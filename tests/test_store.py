@@ -389,6 +389,27 @@ def test_mark_missing_spares_listings_seen_in_this_very_pass(db):
     assert store.mark_missing(set(), kind="car", path=db) == 0
 
 
+def test_removal_ceiling_counts_only_active_ads_of_the_swept_kind_and_department(db):
+    with store._connect(db) as conn:
+        conn.executemany(
+            "INSERT INTO listings (id, site, kind, department, first_seen_at, last_seen_at) "
+            "VALUES (?, 'test', ?, ?, 1, 1)",
+            [(f"{kind}-{dept}-{i}", kind, dept)
+             for kind, dept in [("car", "54"), ("car", "57"), ("for_sale", "54")]
+             for i in range(5)],
+        )
+    seen = {"car-54-0", "car-54-1", "car-54-2"}
+    # Two missing out of five exceeds 20 %. One missing is exactly the ceiling.
+    assert store.mark_missing(seen, kind="car", department="54", path=db) == 0
+    seen.add("car-54-3")
+    assert store.mark_missing(seen, kind="car", department="54", path=db) == 1
+    seen.remove("car-54-3")
+    assert store.mark_missing(seen, kind="car", department="54", path=db) == 0  # one of four
+    with store._connect(db) as conn:
+        gone = [r["id"] for r in conn.execute("SELECT id FROM listings WHERE removed_at IS NOT NULL")]
+    assert gone == ["car-54-4"]
+
+
 # ---------- photos (schema v5) ----------
 
 def _images(db, listing_id: str = "42"):
