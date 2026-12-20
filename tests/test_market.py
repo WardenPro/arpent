@@ -284,8 +284,11 @@ async def test_a_broken_dvf_file_is_not_fatal(monkeypatch):
 def test_the_detector_and_the_dossier_share_one_surface_band():
     import inspect
 
+    from arpent.detect import immo
+
     default = inspect.signature(M.local_markets_sync).parameters["surface_band"].default
     assert default == M.DEFAULT_SURFACE_BAND == 0.4
+    assert immo.SURFACE_BAND == (0.6, 1.4)
 
 
 def test_commune_and_cache_keep_the_same_surface_endpoints():

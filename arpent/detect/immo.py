@@ -42,6 +42,7 @@ PT_TO_LBC: dict[str, Optional[str]] = {
 # before it stops being a reference at all.
 LIVE_PAGE_SIZE = 50
 MIN_CACHE_COHORT = 5
+SURFACE_BAND = market.surface_bounds(1.0)  # Keep the detector's public pair of multipliers.
 
 
 @dataclass(frozen=True)
