@@ -23,6 +23,7 @@ import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -632,6 +633,18 @@ def _assignment(col: str) -> str:
     return f"{col}=COALESCE(?,{col})"
 
 
+@lru_cache(maxsize=2)  # rows with and without proximity columns
+def _update_sql(keys: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
+    """The merge statement and its parameter order, shared by rows with the same keys."""
+    cols = tuple(k for k in keys if k not in ("id", "first_seen_at"))
+    assignments = ",".join(_assignment(k) for k in cols)
+    # A sighting resets removal and photo votes while preserving first_seen_at.
+    sql = (f"UPDATE listings SET {assignments}, removed_at=NULL, "
+           # equivalent mutant: SQL keywords and column names are case-insensitive
+           "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?")
+    return sql, (*cols, "id")
+
+
 def _record_price(
     conn: sqlite3.Connection, listing_id: str, price: Optional[float],
     existing: Optional[sqlite3.Row], now: int,
@@ -706,16 +719,8 @@ def upsert_listings(
                 )
                 inserted += 1
             else:
-                # A sighting resets removal and photo votes while preserving first_seen_at.
-                update_cols = [k for k in row if k not in ("id", "first_seen_at")]
-                set_clause = ",".join(_assignment(k) for k in update_cols)
-                values = [row[k] for k in update_cols] + [row["id"]]
-                conn.execute(
-                    f"UPDATE listings SET {set_clause}, removed_at=NULL, "
-                    # equivalent mutant: SQL keywords and column names are case-insensitive
-                    "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?",
-                    values,
-                )
+                sql, params = _update_sql(tuple(row))
+                conn.execute(sql, [row[k] for k in params])
                 updated += 1
             if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
