@@ -211,12 +211,17 @@ describe('the cash-flow card, changed by the person', () => {
 
   it('goes back to the assistant’s figures', async () => {
     const user = userEvent.setup()
-    const spy = open(EDITED, { [`DELETE ${CARD}`]: () => ({ body: ASSISTANTS }) })
+    const slow = holdReplies()
+    const spy = open(EDITED, { [`DELETE ${CARD}`]: slow.reply(ASSISTANTS) })
     const fields = await form(user)
     const tax = within(fields).getByRole('spinbutton', { name: /Taxe foncière/ })
     expect(tax).toHaveValue(1200) // the person's, kept
     await user.click(screen.getByRole('button', { name: 'Revenir au calcul de l’assistant' }))
+    expect(within(fields).getByRole('status')).toHaveTextContent('Recalcul…')
+    slow.release()
     await waitFor(() => expect(screen.queryByText('Modifié par vous')).toBeNull())
+    expect(within(fields).getByRole('status')).toBeEmptyDOMElement()
+    expect(within(fields).getByRole('spinbutton', { name: 'Prix (€)' })).toHaveValue(44500)
     expect(writes(spy)).toEqual([`DELETE ${CARD}`])
     expect(tax).toHaveValue(null)
     expect(screen.getByText('Vacance 1 mois par an.')).toBeInTheDocument()
@@ -421,13 +426,19 @@ describe('a property let by lots, changed by the person', () => {
     expect(rent).toHaveAccessibleDescription('Chaque lot : un loyer positif, en euros.')
     await new Promise((r) => setTimeout(r, 500))
     expect(writes(spy)).toEqual([])
-    await user.selectOptions(within(added).getByRole('combobox', { name: 'Nature' }), 'Local')
-    await user.type(within(added).getByRole('textbox', { name: 'Libellé' }), 'Boutique')
     await user.type(rent, '400')
-    await user.type(within(added).getByRole('spinbutton', { name: /Charges en plus/ }), '25')
     await screen.findByText('Carte recalculée : l’assistant lira vos chiffres.')
     expect(rent).not.toHaveAttribute('aria-invalid')
-    expect(await body(spy, 0)).toMatchObject({
+    // A new lot is a dwelling, without label nor charges until some are typed.
+    expect(((await body(spy, 0)) as { lots: object[] }).lots).toEqual([
+      { kind: 'garage', rent_monthly: 50, charges_monthly: 5 },
+      { kind: 'logement', rent_monthly: 400 },
+    ])
+    await user.selectOptions(within(added).getByRole('combobox', { name: 'Nature' }), 'Local')
+    await user.type(within(added).getByRole('textbox', { name: 'Libellé' }), 'Boutique')
+    await user.type(within(added).getByRole('spinbutton', { name: /Charges en plus/ }), '25')
+    await waitFor(() => expect(writes(spy)).toHaveLength(2))
+    expect(await body(spy, 1)).toMatchObject({
       lots: [
         { kind: 'garage', rent_monthly: 50, charges_monthly: 5 },
         { kind: 'local', label: 'Boutique', rent_monthly: 400, charges_monthly: 25 },

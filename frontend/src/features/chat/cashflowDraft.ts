@@ -81,25 +81,22 @@ export type Draft = Record<Amount | Choice, string> & {
 export const text = (v: unknown): string =>
   typeof v === 'number' || typeof v === 'string' ? String(v) : ''
 
-export const NEW_LOT: DraftLot = {
-  kind: 'logement',
-  label: '',
-  rent_monthly: '',
-  charges_monthly: '',
-}
+/** A lot's fields: those not given stay empty. */
+const lotDraft = (lot: Partial<CashflowLotFigures> & Pick<CashflowLotFigures, 'kind'>) => ({
+  kind: lot.kind,
+  label: text(lot.label),
+  rent_monthly: text(lot.rent_monthly),
+  charges_monthly: text(lot.charges_monthly),
+})
+
+export const NEW_LOT: DraftLot = lotDraft({ kind: 'logement' })
 
 /** The form's fields for these figures: those not given stay empty. */
 export function draftOf(figures: Partial<CashflowInputs>): Draft {
   const draft = {
     new_build: figures.new_build === true,
     works_financed: figures.works_financed !== false,
-    lots:
-      figures.lots?.map((lot) => ({
-        kind: lot.kind,
-        label: text(lot.label),
-        rent_monthly: text(lot.rent_monthly),
-        charges_monthly: text(lot.charges_monthly),
-      })) ?? null,
+    lots: figures.lots?.map(lotDraft) ?? null,
   } as Draft
   for (const name of [...AMOUNTS, ...CHOICES]) {
     draft[name] = text(figures[name])
