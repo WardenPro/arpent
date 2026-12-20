@@ -32,6 +32,7 @@ OVERPASS_MIRRORS = [
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
 DEFAULT_UA = "arpent/0.1 (contact: local-dev)"
+_NOMINATIM_HEADERS = {"User-Agent": DEFAULT_UA, "Accept-Language": "fr"}
 
 
 class GeoPoint(BaseModel):
@@ -133,16 +134,15 @@ async def geocode(place: str, country: str = "fr") -> Optional[GeoPoint]:
     if not place or not place.strip():
         return None
     await _throttle("nominatim", 1.05)
-    params = {
+    params: dict[str, str | int] = {
         "q": place,
         "format": "jsonv2",
         "limit": 1,
         "addressdetails": 0,
         "countrycodes": country,
     }
-    headers = {"User-Agent": DEFAULT_UA, "Accept-Language": "fr"}
     async with httpx.AsyncClient(timeout=15.0) as cx:
-        r = await cx.get(NOMINATIM_URL, params=params, headers=headers)
+        r = await cx.get(NOMINATIM_URL, params=params, headers=_NOMINATIM_HEADERS)
         r.raise_for_status()
         data = r.json()
     if not data:
@@ -168,17 +168,16 @@ async def reverse_geocode(lat: float, lng: float) -> Optional[dict]:
     filter has to discard ~1M ads.
     """
     await _throttle("nominatim", 1.05)
-    params = {
+    params: dict[str, str | float] = {
         "lat": lat,
         "lon": lng,
         "format": "jsonv2",
         "zoom": 14,  # ~commune granularity
         "addressdetails": 1,
     }
-    headers = {"User-Agent": DEFAULT_UA, "Accept-Language": "fr"}
     async with httpx.AsyncClient(timeout=15.0) as cx:
         try:
-            r = await cx.get(NOMINATIM_REVERSE_URL, params=params, headers=headers)
+            r = await cx.get(NOMINATIM_REVERSE_URL, params=params, headers=_NOMINATIM_HEADERS)
             r.raise_for_status()
             data = r.json()
         except Exception:
