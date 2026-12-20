@@ -16,13 +16,21 @@ First year of ownership, French rules (2026 orders of magnitude):
 - owner's costs: taxe foncière, non-recoverable co-ownership charges,
   landlord insurance (PNO), management fees, upkeep provision. A whole
   building (`units` ≥ 2) has no co-ownership: its owner insures and keeps up
-  the whole of it, so the insurance and upkeep defaults are a building's;
+  the whole of it, so the insurance and upkeep defaults are a building's; a
+  house (`property_type="house"`) has none either, and its own defaults;
+- works at purchase (`works_cost`): paid by the loan (`works_financed`) or the
+  down payment, counted in the investment; deducted the first year in réel,
+  depreciated in LMNP réel, nothing in a micro regime;
 - loan: the payment given, or the one `borrowing.financing` gives for the
-  price — the same formula as the listing page and `borrowing_capacity`;
+  price and the works — the same formula as the listing page and
+  `borrowing_capacity`;
 - tax: income tax at the marginal rate plus social levies on the taxable
   rental income of the chosen regime (micro-foncier 30 % allowance, réel
   with interest deducted, LMNP micro-BIC 50 %, LMNP réel with depreciation).
-  A loss is taxed at zero; its carry-forward is mentioned, not computed.
+  A loss is taxed at zero. In réel, the part of it that is not interest
+  comes off the household's other income, up to 10 700 € (CGI art. 156,
+  I-3°): an income-tax saving at the marginal rate, counted; the rest of the
+  loss, carried forward, is mentioned, not computed.
   The four regimes are computed side by side (`regimes`), and a better one
   than the regime chosen is said.
 """
@@ -52,8 +60,27 @@ SOCIAL_PCT = 17.2
 # LMNP réel: the building (not the land, ~15 % of the price) over 30 years,
 # the furniture over 7.
 BUILDING_SHARE, BUILDING_YEARS, FURNITURE_YEARS = 0.85, 30, 7
+# LMNP réel: renovation works (insulation, heating, windows) are a component of
+# the building with a shorter life than its walls; 15 years is the usual middle
+# of the 10–20 years accountants give them.
+WORKS_YEARS = 15
+# Location nue au réel: the loss from costs other than loan interest comes off
+# the household's other income up to this much a year (CGI art. 156, I-3°).
+# It is 21 400 € for energy works that take a let home from E, F or G up to
+# A–D, paid in 2026 or 2027 (loi n° 2026-103 du 19 février 2026, loi de
+# finances pour 2026, which extended the 2023–2025 measure): the tool cannot
+# know the DPE after the works, so it keeps 10 700 € and says so.
+GLOBAL_DEFICIT_CEILING = 10_700
+ENERGY_DEFICIT_CEILING = 21_400
 # A better regime is pointed out from this monthly gain on: below, it is noise.
 BETTER_REGIME_EUR = 10
+
+# What works at purchase do to the tax of each regime, the first year.
+WORKS_TAX = {"micro_foncier": "none", "reel": "deducted", "lmnp_micro": "none",
+             "lmnp_reel": "depreciated"}
+
+# What the property is: it decides the co-ownership, insurance and upkeep defaults.
+PROPERTY_TYPES = {"apartment": "appartement", "house": "maison", "building": "immeuble"}
 
 DEFAULTS: dict[str, Any] = {
     "vacancy_months": 1.0,
@@ -68,6 +95,16 @@ DEFAULTS: dict[str, Any] = {
     # that a syndic would otherwise charge — a heavier upkeep provision.
     "building_insurance_per_unit": 200.0,
     "building_maintenance_pct": 8.0,
+    # A house: no co-ownership, the owner insures the whole house, not a lot
+    # whose walls the syndic's policy covers — PNO quotes for a house average
+    # 240 € (Meilleurtaux, simulations May–Oct. 2025) to 300 € a year
+    # (Magnolia, 2026), against 120–150 € for a flat. And the owner keeps up
+    # roof, front, outside joinery and grounds that charges pay in a flat
+    # (the tenant does the small upkeep, décret 87-712): 10 % of the rents,
+    # 0.5–1 % of the value a year at the usual 5–8 % gross yields — the low end
+    # of the « 1 % de la valeur par an » rule for a house one lives in.
+    "house_insurance_annual": 250.0,
+    "house_maintenance_pct": 10.0,
     "tax_regime": "micro_foncier",
     "tax_bracket_pct": 30,
 }
@@ -87,6 +124,14 @@ class Rental:
     furniture_cost: float = 0.0
     rent_charges_monthly: Optional[float] = None
     units: Optional[float] = None  # a count of dwellings; JSON may send 3.0
+    property_type: Optional[str] = None  # apartment | house | building
+    works_cost: float = 0.0  # works at purchase (renovation, DPE)
+
+    @property
+    def kind(self) -> str:
+        """apartment, house or building: the type given, else a building from
+        two dwellings on, else a flat."""
+        return self.property_type or ("building" if self.dwellings > 1 else "apartment")
 
     @property
     def dwellings(self) -> int:
@@ -96,7 +141,7 @@ class Rental:
     @property
     def building(self) -> bool:
         """Several dwellings sold together: an immeuble de rapport, not a flat."""
-        return self.dwellings > 1
+        return self.kind == "building"
 
     @property
     def rent_hc(self) -> float:
@@ -109,7 +154,7 @@ class Rental:
             if not math.isfinite(v) or v <= 0:
                 raise ValueError(f"{name} doit être un montant positif")
         for name in ("co_ownership_annual", "property_tax_annual", "insurance_annual",
-                     "furniture_cost"):
+                     "furniture_cost", "works_cost"):
             v = getattr(self, name)
             if v is not None and (not math.isfinite(v) or v < 0):
                 raise ValueError(f"{name} doit être un montant positif ou nul")
@@ -125,6 +170,15 @@ class Rental:
                              "entre 0 et le loyer")
         if self.units is not None and (self.units != int(self.units) or not 1 <= self.units <= 50):
             raise ValueError("units : nombre de logements, entier entre 1 et 50")
+        if self.property_type is not None and self.property_type not in PROPERTY_TYPES:
+            raise ValueError(f"property_type inconnu : {self.property_type} "
+                             f"({', '.join(PROPERTY_TYPES)})")
+        several = (self.units or 1) > 1
+        if self.property_type == "building" and not several:
+            raise ValueError("property_type building : passe units, le nombre de logements (2 ou plus)")
+        if self.property_type in ("apartment", "house") and several:
+            raise ValueError(f"units {int(self.units or 1)} avec property_type {self.property_type} : "
+                             "plusieurs logements vendus ensemble, c'est property_type building")
 
 
 @dataclass(frozen=True)
@@ -164,18 +218,20 @@ def _first_year_interest(loan: float, rate_pct: float, months: int) -> float:
 
 def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                     down_payment: Optional[float] = None,
-                    monthly_payment: Optional[float] = None) -> dict[str, Any]:
+                    monthly_payment: Optional[float] = None,
+                    works_financed: bool = True) -> dict[str, Any]:
     used: list[str] = []
     vacancy = _pick(home.vacancy_months, "vacancy_months", used)
     unpaid = _pick(home.unpaid_pct, "unpaid_pct", used)
     maintenance = _pick(home.maintenance_pct, "maintenance_pct", used)
     management = _pick(home.management_pct, "management_pct", used)
     insurance = _pick(home.insurance_annual, "insurance_annual", used)
-    if home.building:
+    if home.kind != "apartment":
         if home.maintenance_pct is None:
-            maintenance = DEFAULTS["building_maintenance_pct"]
+            maintenance = DEFAULTS[f"{home.kind}_maintenance_pct"]
         if home.insurance_annual is None:
-            insurance = DEFAULTS["building_insurance_per_unit"] * home.dwellings
+            insurance = (DEFAULTS["building_insurance_per_unit"] * home.dwellings
+                         if home.building else DEFAULTS["house_insurance_annual"])
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
@@ -199,7 +255,9 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     owner_costs = sum(costs.values())
 
     # The loan: the payment given (its capital is found back from it, for the
-    # interest a réel regime deducts), or the one the price asks for.
+    # interest a réel regime deducts), or the one the price and the works ask
+    # for. Works not financed are paid on top of the down payment.
+    works = home.works_cost
     months = terms.years * 12
     notary = home.price * terms.notary_pct
     per_euro = borrowing.annuity_factor(terms.rate, months) + terms.insurance_pct / 100 / 12
@@ -211,27 +269,42 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         if down_payment is None:
             used.append("down_payment")
             down_payment = home.price * borrowing.DOWN_PAYMENT_SHARE
-        fin = borrowing.financing(home.price, down_payment, terms)
+        cash_works = 0.0 if works_financed else works
+        fin = borrowing.financing(home.price, down_payment + cash_works, terms, works=works)
         payment, loan, source = fin["monthly_payment"], fin["loan_amount"], "computed"
     interest = _first_year_interest(loan, terms.rate, months)
     loan_insurance = loan * terms.insurance_pct / 100
 
-    def taxed(regime: str) -> tuple[float, float]:
-        """The taxable income and the loss of one regime, first year."""
+    def taxed(regime: str) -> tuple[float, float, float]:
+        """The taxable income, the loss, and the part of the loss set off
+        against the household's other income, of one regime, first year."""
         if regime in ALLOWANCE:
-            taxable = collected * (1 - ALLOWANCE[regime])
-        else:
-            taxable = collected - owner_costs - interest - loan_insurance
-            if regime == "lmnp_reel":
-                depreciation = (home.price * BUILDING_SHARE / BUILDING_YEARS
-                                + home.furniture_cost / FURNITURE_YEARS)
-                # Depreciation cannot create a loss: it only brings the result to zero.
-                taxable -= min(max(0.0, taxable), depreciation)
-        return max(0.0, taxable), max(0.0, -taxable)
+            return collected * (1 - ALLOWANCE[regime]), 0.0, 0.0
+        # Réel: the works are a cost of the year they are paid (upkeep,
+        # repairs, improvement); LMNP réel depreciates them instead.
+        costs = owner_costs + (works if regime == "reel" else 0.0)
+        taxable = collected - costs - interest - loan_insurance
+        if regime == "lmnp_reel":
+            depreciation = (home.price * BUILDING_SHARE / BUILDING_YEARS
+                            + home.furniture_cost / FURNITURE_YEARS + works / WORKS_YEARS)
+            # Depreciation cannot create a loss: it only brings the result to zero.
+            taxable -= min(max(0.0, taxable), depreciation)
+        loss = max(0.0, -taxable)
+        # Location nue: the loss is the interest's first (carried forward on
+        # rents only), the rest comes off the other income, up to the ceiling.
+        imputed = min(loss, costs, GLOBAL_DEFICIT_CEILING) if regime == "reel" else 0.0
+        return max(0.0, taxable), loss, imputed
 
     rate = (bracket + tax.social_pct) / 100
-    taxable, deficit = taxed(regime)
-    income_tax = taxable * rate
+
+    def tax_of(regime: str) -> float:
+        """Tax on the rents, less the income tax the imputed loss saves (no
+        social levies on the other income)."""
+        taxable, _, imputed = taxed(regime)
+        return float(taxable * rate - imputed * bracket / 100)
+
+    taxable, deficit, imputed = taxed(regime)
+    income_tax = tax_of(regime)
 
     before_tax = collected - owner_costs - payment * 12
     after_tax = before_tax - income_tax
@@ -239,7 +312,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     # one seen: the regime moves the result more than most of the defaults.
     regimes = []
     for name in REGIMES:
-        other = taxed(name)[0] * rate
+        other = tax_of(name)
         regimes.append({
             "regime": name, "label": REGIMES[name], "short": SHORT[name],
             "chosen": name == regime,
@@ -247,7 +320,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             "income_tax": round(other / 12),
             "cashflow_after_tax": round((before_tax - other) / 12),
         })
-    invested = home.price + notary + home.furniture_cost
+    invested = home.price + notary + home.furniture_cost + works
     out: dict[str, Any] = {
         "monthly": {
             "rent": round(rent),
@@ -267,6 +340,8 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             "loan_payments": round(payment * 12),
             "interest_year1": round(interest),
             "taxable_income": round(taxable),
+            "deficit": round(deficit),
+            "deficit_on_income": round(imputed),
             "income_tax": round(income_tax),
             "cashflow_before_tax": round(before_tax),
             "cashflow_after_tax": round(after_tax),
@@ -280,12 +355,17 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                                        / invested * 100, 2),
         },
         "tax_regime": regime,
+        "property_type": home.kind,
         "regimes": regimes,
         "defaults_used": used,
     }
+    if works:
+        out["works"] = {"cost": round(works), "financed": works_financed,
+                        "tax": WORKS_TAX[regime]}
     out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
-    out["warnings"] = _warnings(regime, collected, deficit, before_tax, used)
+    out["warnings"] = _warnings(home, regime, collected, deficit, imputed, bracket,
+                                before_tax, used)
     best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
     gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
     if gain >= BETTER_REGIME_EUR:
@@ -323,10 +403,16 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
         co_ownership = (f"Immeuble entier de {home.dwellings} logements : pas de copropriété, "
                         "le gros entretien des parties communes (toiture, façade, réseaux) "
                         "est compté dans l'entretien.")
+    elif home.kind == "house" and "co_ownership_annual" in used:
+        co_ownership = ("Maison : pas de copropriété, mais le propriétaire porte toiture, "
+                        "façade et extérieurs : assurance propriétaire non occupant d'une "
+                        "maison et entretien plus élevés qu'en appartement.")
     else:
         co_ownership = (f"Charges de copropriété non récupérables {_eur(costs['co_ownership'])} "
                         f"par an{tag('co_ownership_annual')}.")
-    insured = "de l'immeuble" if home.building else "propriétaire non occupant"
+    insured = {"building": "de l'immeuble",
+               "house": "propriétaire non occupant (maison)"}.get(home.kind,
+                                                                  "propriétaire non occupant")
     lines += [
         f"Vacance {_num(vacancy)} mois par an et provision d'impayés {_num(unpaid)} % des loyers"
         f"{tag('vacancy_months', 'unpaid_pct')}.",
@@ -348,22 +434,69 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
         lines.append("Taux indicatif : à remplacer par celui d'une banque ou d'un courtier.")
     lines.append(f"Fiscalité : {REGIMES[regime]}{tag('tax_regime')}, tranche {bracket} %"
                  f"{tag('tax_bracket_pct')} + prélèvements sociaux {_num(social)} %.")
+    if "works" in out:
+        lines += _works_lines(out["works"], regime, loan["source"])
     lines.append("Première année de détention : les intérêts baissent ensuite, "
                  "l'impôt au réel monte.")
     return lines
 
 
-def _warnings(regime: str, collected: float, deficit: float, before_tax: float,
-              used: list[str]) -> list[str]:
+def _works_lines(works: dict[str, Any], regime: str, source: str) -> list[str]:
+    """How the works are paid, and what they do to the tax this year and after."""
+    cost = _eur(works["cost"])
+    if not works["financed"]:
+        paid = "payés comptant, en plus de l'apport"
+    elif source == "given":
+        paid = "financés par le prêt (supposés compris dans la mensualité donnée)"
+    else:
+        paid = "financés par le prêt"
+    treatment = works["tax"]
+    if treatment == "deducted":
+        tax = ("supposés d'entretien, de réparation ou d'amélioration (rénovation énergétique "
+               "comprise), donc déduits en entier des loyers de la première année ; un "
+               "agrandissement ou une reconstruction ne se déduirait pas")
+        after = ("Les années suivantes, plus de travaux à déduire : l'impôt remonte, et le "
+                 "déficit non imputé sur le revenu global s'impute sur les loyers des 10 "
+                 "années suivantes.")
+    elif treatment == "depreciated":
+        tax = (f"amortis sur {WORKS_YEARS} ans en LMNP au réel ({_eur(works['cost'] / WORKS_YEARS)} "
+               "par an), sans créer de déficit")
+        after = (f"Les années suivantes, l'amortissement des travaux continue {WORKS_YEARS} ans ; "
+                 "la part non déduite faute de bénéfice se reporte sans limite de durée.")
+    else:
+        tax = "sans effet sur l'impôt en régime micro : l'abattement forfaitaire couvre tout"
+        after = ("Au réel, ces travaux seraient déduits (location nue) ou amortis (LMNP) : "
+                 "voir la comparaison des régimes.")
+    return [f"Travaux à l'achat {cost}, {paid}, comptés dans l'investissement ; {tax}.", after]
+
+
+def _warnings(home: Rental, regime: str, collected: float, deficit: float, imputed: float,
+              bracket: int, before_tax: float, used: list[str]) -> list[str]:
     warn = []
     ceiling = MICRO_CEILING.get(regime)
     if ceiling and collected > ceiling:
         warn.append(f"Loyers au-dessus de {_eur(ceiling)} : le régime micro n'est plus "
                     "possible, le réel s'applique.")
-    if deficit:
+    if deficit and regime == "reel":
+        rest = deficit - imputed
+        carried = (f" ; le reste ({_eur(rest)}) se reporte sur les revenus fonciers des "
+                   "10 années suivantes, gain non compté ici" if round(rest) else "")
+        warn.append(f"Résultat fiscal négatif ({_eur(-deficit)}) : déficit foncier, dont "
+                    f"{_eur(imputed)} imputés sur le revenu global, soit "
+                    f"{_eur(imputed * bracket / 100)} d'impôt sur le revenu en moins à la "
+                    f"tranche {bracket} % (comptés ici, rendus à la déclaration de l'année "
+                    "suivante ; le bien doit rester loué jusqu'au 31 décembre de la 3e année "
+                    f"après){carried}.")
+        if home.works_cost and imputed >= GLOBAL_DEFICIT_CEILING:
+            warn.append(f"Plafond de {_eur(GLOBAL_DEFICIT_CEILING)} retenu : il passe à "
+                        f"{_eur(ENERGY_DEFICIT_CEILING)} si les travaux font passer le DPE "
+                        "de E, F ou G à A, B, C ou D (dépenses payées en 2026 ou 2027, loi de "
+                        "finances pour 2026) — à vérifier avec l'audit énergétique.")
+    elif deficit:
+        # LMNP réel: a loss comes off furnished-letting profits only.
         warn.append(f"Résultat fiscal négatif ({_eur(-deficit)}) : impôt nul, et ce déficit "
-                    "est reportable (en location nue, imputable sur le revenu global "
-                    "jusqu'à 10 700 € par an hors intérêts) — gain non compté ici.")
+                    "est reportable sur les revenus de location meublée des 10 années "
+                    "suivantes — gain non compté ici.")
     if regime == "lmnp_reel":
         warn.append("LMNP au réel : depuis 2025, les amortissements déduits sont "
                     "réintégrés dans la plus-value à la revente.")

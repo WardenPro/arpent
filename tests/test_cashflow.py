@@ -152,7 +152,12 @@ def test_reel_deducts_costs_interest_and_loan_insurance():
     assert out["annual"]["interest_year1"] == round(interest)
     deficit = 7200 - 600 - interest - loan * 0.003
     assert deficit < 0
-    assert out["annual"]["taxable_income"] == 0 and out["annual"]["income_tax"] == 0
+    # The rent covers the interest: the whole loss comes from the 600 € of costs,
+    # and comes off the other income — 11 % of it is income tax saved.
+    assert -deficit < 600
+    assert out["annual"]["taxable_income"] == 0
+    assert out["annual"]["deficit"] == out["annual"]["deficit_on_income"] == round(-deficit)
+    assert out["annual"]["income_tax"] == round(deficit * 0.11)
     assert any(w.startswith(f"Résultat fiscal négatif (−{-deficit:,.0f} €".replace(",", "\u202f"))
                for w in out["warnings"])
 
@@ -287,14 +292,22 @@ def test_one_default_is_enough_to_tag_its_line(left_out, line):
 
 
 def test_warnings_are_worded():
+    # No loan: the 1 800 € loss is all costs, imputed on the other income at 11 %.
     reel = run(regime="reel", payment=0, property_tax_annual=9000)
     assert reel["warnings"][0] == (
-        "Résultat fiscal négatif (−1\u202f800 €) : impôt nul, et ce déficit est reportable "
-        "(en location nue, imputable sur le revenu global jusqu'à 10 700 € par an hors "
-        "intérêts) — gain non compté ici.")
+        "Résultat fiscal négatif (−1\u202f800 €) : déficit foncier, dont 1\u202f800 € imputés "
+        "sur le revenu global, soit 198 € d'impôt sur le revenu en moins à la tranche 11 % "
+        "(comptés ici, rendus à la déclaration de l'année suivante ; le bien doit rester "
+        "loué jusqu'au 31 décembre de la 3e année après).")
+    assert reel["annual"]["income_tax"] == -198
     lmnp = run(regime="lmnp_reel", payment=0)
     assert lmnp["warnings"] == ["LMNP au réel : depuis 2025, les amortissements déduits sont "
                                 "réintégrés dans la plus-value à la revente."]
+    loss = run(regime="lmnp_reel", payment=0, property_tax_annual=9000)
+    assert loss["warnings"][0] == (
+        "Résultat fiscal négatif (−1\u202f800 €) : impôt nul, et ce déficit est reportable sur "
+        "les revenus de location meublée des 10 années suivantes — gain non compté ici.")
+    assert loss["annual"]["income_tax"] == 0
 
 
 def test_rounding_of_rate_and_yield():
@@ -503,3 +516,216 @@ def test_a_better_unfurnished_regime_has_no_furniture_note():
     best = [w for w in out["warnings"] if w.startswith("Régime le plus favorable")]
     assert best == ["Régime le plus favorable ici : location nue, régime réel (charges et "
                     "intérêts déduits), 0 € par mois après impôt (198 € de plus)."]
+
+
+# ------------------------------------------------------------- houses, works
+
+
+def test_a_house_has_no_co_ownership_but_its_own_insurance_and_upkeep():
+    out = rental_cashflow(Rental(150_000, 900, property_type="house"), Tax("reel", 30),
+                          borrowing.LoanTerms(), None, None)
+    flat = rental_cashflow(Rental(150_000, 900), Tax("reel", 30),
+                           borrowing.LoanTerms(), None, None)
+    detail = out["annual"]["owner_costs_detail"]
+    assert detail["insurance"] == DEFAULTS["house_insurance_annual"] == 250
+    assert detail["maintenance"] == round(900 * 12 * 0.10) == 1080
+    assert detail["co_ownership"] == 0
+    assert out["property_type"] == "house" and flat["property_type"] == "apartment"
+    assert out["defaults_used"] == flat["defaults_used"]
+    assert out["monthly"]["cashflow_after_tax"] < flat["monthly"]["cashflow_after_tax"]
+    assert out["assumptions"][1:5] == [
+        "Taxe foncière 900 € par an (hypothèse par défaut).",
+        "Maison : pas de copropriété, mais le propriétaire porte toiture, façade et "
+        "extérieurs : assurance propriétaire non occupant d'une maison et entretien plus "
+        "élevés qu'en appartement.",
+        "Assurance propriétaire non occupant (maison) 250 € par an (hypothèse par défaut).",
+        "Entretien 10 % des loyers, gestion 0 % (hypothèse par défaut).",
+    ]
+
+
+def test_a_house_keeps_the_figures_the_person_gave():
+    out = run(property_type="house", co_ownership_annual=120, insurance_annual=400,
+              maintenance_pct=6)
+    detail = out["annual"]["owner_costs_detail"]
+    assert (detail["co_ownership"], detail["insurance"], detail["maintenance"]) == (120, 400, 432)
+    assert out["assumptions"][2:5] == [
+        "Charges de copropriété non récupérables 120 € par an.",
+        "Assurance propriétaire non occupant (maison) 400 € par an.",
+        "Entretien 6 % des loyers, gestion 0 %.",
+    ]
+
+
+def test_the_property_type_agrees_with_the_units():
+    assert run(property_type="apartment") == {**run(), "property_type": "apartment"}
+    assert run(property_type="building", units=3) == run(units=3)
+    assert Rental(1, 1, units=3).kind == "building" and Rental(1, 1).kind == "apartment"
+    assert Rental(1, 1, property_type="house").kind == "house"
+    assert not Rental(1, 1, property_type="house").building
+
+
+@pytest.mark.parametrize("kwargs,message", [
+    ({"property_type": "parking"},
+     "property_type inconnu : parking (apartment, house, building)"),
+    ({"property_type": "building"},
+     "property_type building : passe units, le nombre de logements (2 ou plus)"),
+    ({"property_type": "building", "units": 1},
+     "property_type building : passe units, le nombre de logements (2 ou plus)"),
+    ({"property_type": "house", "units": 2},
+     "units 2 avec property_type house : plusieurs logements vendus ensemble, "
+     "c'est property_type building"),
+    ({"property_type": "apartment", "units": 4},
+     "units 4 avec property_type apartment : plusieurs logements vendus ensemble, "
+     "c'est property_type building"),
+    ({"works_cost": -1}, "works_cost doit être un montant positif ou nul"),
+    ({"works_cost": float("nan")}, "works_cost doit être un montant positif ou nul"),
+])
+def test_bad_property_type_or_works_say_why(kwargs, message):
+    with pytest.raises(ValueError) as e:
+        Rental(100_000, 600, **kwargs)
+    assert str(e.value) == message
+
+
+def test_works_go_into_the_loan_or_the_down_payment():
+    terms = borrowing.LoanTerms(rate_pct=3.5)
+    financed = run(payment=None, down=0, terms=terms, works_cost=20_000)
+    assert financed["loan"]["amount"] == borrowing.financing(
+        100_000, 0, terms, works=20_000)["loan_amount"]
+    cash = rental_cashflow(Rental(100_000, 600, **BARE, works_cost=20_000), Tax("reel", 11),
+                           terms, 0, None, works_financed=False)
+    assert cash["loan"]["amount"] == borrowing.financing(100_000, 0, terms)["loan_amount"]
+    assert cash["works"] == {"cost": 20_000, "financed": False, "tax": "deducted"}
+    # Either way, the investment is price + 7.5 % notary + works.
+    for out in (financed, cash):
+        assert out["yields"]["net_pct"] == round(6600 / 127_500 * 100, 2)
+    assert financed["yields"]["gross_pct"] == 7.2  # the rent over the price alone
+    assert "works" not in run()
+
+
+def test_works_are_deducted_the_first_year_in_reel():
+    """No loan: 7 200 € of rent − 600 € of taxe foncière − 10 000 € of works is a
+    3 400 € loss, all of it costs, so all of it off the other income: 30 % saved."""
+    out = run(regime="reel", bracket=30, payment=0, works_cost=10_000)
+    a = out["annual"]
+    assert (a["taxable_income"], a["deficit"], a["deficit_on_income"]) == (0, 3400, 3400)
+    assert a["income_tax"] == -1020
+    assert a["cashflow_before_tax"] == 6600 and a["cashflow_after_tax"] == 7620
+    assert out["monthly"]["income_tax"] == -85
+    assert out["works"]["tax"] == "deducted"
+    by = {r["regime"]: r for r in out["regimes"]}
+    assert by["reel"]["income_tax"] == -85 and by["reel"]["cashflow_after_tax"] == 635
+
+
+def test_the_loss_off_the_other_income_stops_at_10_700_euros():
+    """30 000 € of works: a 23 400 € loss, 10 700 € off the other income, the rest
+    carried forward; the doubled ceiling of energy works is said, not counted."""
+    out = run(regime="reel", bracket=30, payment=0, works_cost=30_000)
+    a = out["annual"]
+    assert (a["deficit"], a["deficit_on_income"], a["income_tax"]) == (23_400, 10_700, -3210)
+    assert out["warnings"][:2] == [
+        "Résultat fiscal négatif (−23\u202f400 €) : déficit foncier, dont 10\u202f700 € imputés "
+        "sur le revenu global, soit 3\u202f210 € d'impôt sur le revenu en moins à la tranche "
+        "30 % (comptés ici, rendus à la déclaration de l'année suivante ; le bien doit rester "
+        "loué jusqu'au 31 décembre de la 3e année après) ; le reste (12\u202f700 €) se reporte "
+        "sur les revenus fonciers des 10 années suivantes, gain non compté ici.",
+        "Plafond de 10\u202f700 € retenu : il passe à 21\u202f400 € si les travaux font passer "
+        "le DPE de E, F ou G à A, B, C ou D (dépenses payées en 2026 ou 2027, loi de finances "
+        "pour 2026) — à vérifier avec l'audit énergétique.",
+    ]
+    # The same loss without works: the ceiling, but no word of energy works.
+    taxed = run(regime="reel", bracket=30, payment=0, property_tax_annual=30_600)
+    assert taxed["annual"]["deficit_on_income"] == 10_700
+    assert not any("DPE" in w for w in taxed["warnings"])
+
+
+def test_the_interest_part_of_the_loss_stays_on_the_rents():
+    """Interest above the rent: only the other costs (600 € + 5 000 € of works)
+    come off the other income, whatever the size of the loss."""
+    out = run(regime="reel", bracket=30, payment=3000, works_cost=5000)
+    a = out["annual"]
+    assert a["interest_year1"] > 7200
+    assert a["deficit"] > 5600 and a["deficit_on_income"] == 5600
+    assert a["income_tax"] == -1680
+
+
+def test_works_are_depreciated_in_lmnp_reel():
+    # 6 600 profit − (85 % × 60 000 / 30 + 7 000 / 7 + 15 000 / 15) = 6 600 − 3 700
+    out = run(price=60_000, rent=600, regime="lmnp_reel", payment=0, furniture_cost=7000,
+              works_cost=15_000)
+    assert out["annual"]["taxable_income"] == 2900
+    assert out["works"]["tax"] == "depreciated"
+    assert out["annual"]["deficit_on_income"] == 0
+    # Never a loss from depreciation, works included.
+    big = run(regime="lmnp_reel", payment=0, works_cost=500_000)
+    assert big["annual"]["taxable_income"] == 0 and big["annual"]["deficit"] == 0
+
+
+@pytest.mark.parametrize("regime", ["micro_foncier", "lmnp_micro"])
+def test_works_change_no_tax_in_a_micro_regime(regime):
+    out, plain = run(regime=regime, works_cost=20_000), run(regime=regime)
+    assert out["annual"]["income_tax"] == plain["annual"]["income_tax"]
+    assert out["works"]["tax"] == "none"
+
+
+@pytest.mark.parametrize("regime,financed,payment,first,after", [
+    ("reel", True, None,
+     "Travaux à l'achat 20\u202f000 €, financés par le prêt, comptés dans l'investissement ; "
+     "supposés d'entretien, de réparation ou d'amélioration (rénovation énergétique "
+     "comprise), donc déduits en entier des loyers de la première année ; un agrandissement "
+     "ou une reconstruction ne se déduirait pas.",
+     "Les années suivantes, plus de travaux à déduire : l'impôt remonte, et le déficit non "
+     "imputé sur le revenu global s'impute sur les loyers des 10 années suivantes."),
+    ("lmnp_reel", False, None,
+     "Travaux à l'achat 20\u202f000 €, payés comptant, en plus de l'apport, comptés dans "
+     "l'investissement ; amortis sur 15 ans en LMNP au réel (1\u202f333 € par an), sans créer "
+     "de déficit.",
+     "Les années suivantes, l'amortissement des travaux continue 15 ans ; la part non déduite "
+     "faute de bénéfice se reporte sans limite de durée."),
+    ("micro_foncier", True, 400.0,
+     "Travaux à l'achat 20\u202f000 €, financés par le prêt (supposés compris dans la "
+     "mensualité donnée), comptés dans l'investissement ; sans effet sur l'impôt en régime "
+     "micro : l'abattement forfaitaire couvre tout.",
+     "Au réel, ces travaux seraient déduits (location nue) ou amortis (LMNP) : voir la "
+     "comparaison des régimes."),
+])
+def test_the_works_are_worded(regime, financed, payment, first, after):
+    out = rental_cashflow(Rental(100_000, 600, **BARE, works_cost=20_000), Tax(regime, 11),
+                          borrowing.LoanTerms(rate_pct=3.5), 0, payment,
+                          works_financed=financed)
+    lines = out["assumptions"]
+    at = lines.index(first)
+    assert lines[at + 1] == after
+    assert lines[at + 2].startswith("Première année de détention")
+    assert lines[at - 1].startswith("Fiscalité :")
+
+
+def test_the_worked_house_example():
+    """150 000 € house let 900 € HC, 20 000 € of works in the loan, location nue
+    au réel at 30 %: the works make a loss, 10 700 € of it off the other income."""
+    out = rental_cashflow(Rental(150_000, 900, property_type="house", works_cost=20_000),
+                          Tax("reel", 30), borrowing.LoanTerms(), None, None)
+    terms = borrowing.LoanTerms()
+    assert out["loan"]["amount"] == borrowing.financing(
+        150_000, 15_000, terms, works=20_000)["loan_amount"]
+    a = out["annual"]
+    assert a["deficit_on_income"] == 10_700 and a["income_tax"] == -3210
+    assert a["cashflow_after_tax"] == a["cashflow_before_tax"] + 3210
+    assert out["yields"]["net_pct"] == round(
+        (a["rent_collected"] - a["owner_costs"]) / (150_000 * 1.075 + 20_000) * 100, 2)
+
+
+async def test_mcp_tool_takes_a_house_and_its_works():
+    from arpent import server
+    out = await server.rental_cashflow(price=150_000, rent_monthly=900, property_type="house",
+                                       works_cost=20_000, works_financed=False,
+                                       tax_regime="reel", tax_bracket_pct=30)
+    assert out["works"] == {"cost": 20_000, "financed": False, "tax": "deducted"}
+    assert out["annual"]["owner_costs_detail"]["insurance"] == 250
+    bad = await server.rental_cashflow(price=150_000, rent_monthly=900, property_type="villa")
+    assert bad["error"].startswith("invalid input: property_type inconnu")
+
+
+def test_the_location_playbook_says_when_to_pass_a_house_and_works():
+    from arpent import playbook
+    sheet = playbook.PLAYBOOKS["location"]
+    assert 'property_type="house"' in sheet and "works_cost" in sheet
+    assert "DPE G" in sheet and "2028" in sheet
