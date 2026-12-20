@@ -8,7 +8,9 @@ nothing when a field is missing rather than guess.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
+import re
 from datetime import date
 
 import duckdb
@@ -427,6 +429,21 @@ def test_a_table_the_file_lacks_leaves_its_categories_out(reference):
     assert set(found) == {"rail_station"}
 
 
+def test_a_place_right_on_the_circle_is_kept(reference):
+    radius = geo.haversine_m(LAT, LNG, *_north(150))
+    found = environs.local_places({"bakery": radius}, LAT, LNG)
+    assert _named(found) == {"bakery": [("Boulangerie du Port", 150)]}
+
+
+def test_a_missing_table_is_logged_with_its_error(reference, caplog):
+    reference.execute("DROP TABLE ref_places")
+    with caplog.at_level(logging.INFO, logger=environs.log.name):
+        environs.local_places({"bakery": 1000}, LAT, LNG)
+    [record] = caplog.records
+    assert re.fullmatch(r"environs: ref_places unavailable \(.*ref_places.*\), Overpass instead",
+                        record.getMessage(), re.S)
+
+
 def test_no_file_at_all_leaves_every_category_out(monkeypatch):
     def unreadable(sql, params=()):
         raise OSError("no DVF file")
@@ -463,14 +480,14 @@ async def test_overpass_is_asked_only_for_what_the_tables_lack(reference, monkey
         return PAYLOADS[kind]
 
     async def pois_many(categories, lat, lng, limit=200, timeout_s=45.0):
-        asked.append(sorted(categories))
+        asked.append((sorted(categories), lat, lng))
         return {cat: [poi("OSM", 50.0)] for cat in categories}
 
     monkeypatch.setattr(dossier, "risk_query", risk_query)
     monkeypatch.setattr(geo, "pois_many", pois_many)
     out = await environs.build(ROW)
-    assert asked == [sorted(cat for cat, (table, _) in environs.LOCAL_SOURCES.items()
-                            if table == "ref_places")]
+    assert asked == [(sorted(cat for cat, (table, _) in environs.LOCAL_SOURCES.items()
+                             if table == "ref_places"), LAT, LNG)]
     by_key = {c["key"]: c for group in ("transports", "schools", "health", "shops")
               for c in out[group]}
     assert by_key["rail_station"]["nearest"] == [{"name": "Gare de La Ciotat", "distance_m": 2900}]

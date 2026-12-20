@@ -353,17 +353,15 @@ def local_places(categories: dict[str, int], lat: float,
     for table, cats in by_table.items():
         column = _KIND_COLUMN[table]
         s, w, n, e = geo.box(lat, lng, max(cats.values()))
-        sql = f"SELECT {column or 'NULL'} AS kind, name, lat, lng FROM {table} "  # nosec B608
-        params: list[Any] = []
+        kinds = [LOCAL_SOURCES[c][1] for c in cats] if column else []
+        # equivalent mutant: SQL keywords are case-insensitive
+        sql = f"SELECT {column or 'NULL'} AS kind, name, lat, lng FROM {table} WHERE "  # nosec B608
         if column:
-            kinds = [LOCAL_SOURCES[c][1] for c in cats]
-            sql += f"WHERE {column} IN ({', '.join('?' * len(kinds))}) AND "
-            params += kinds
-        else:
-            sql += "WHERE "
+            sql += f"{column} IN ({', '.join('?' * len(kinds))}) AND "
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         sql += "lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?"
         try:
-            rows = query(sql, (*params, s, n, w, e))
+            rows = query(sql, (*kinds, s, n, w, e))
         except (duckdb.Error, OSError) as exc:
             log.info("environs: %s unavailable (%s), Overpass instead", table, exc)
             continue

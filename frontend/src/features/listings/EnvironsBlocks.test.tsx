@@ -78,7 +78,11 @@ describe('EnvironsBlocks', () => {
           health: [],
           shops: [],
           notes: [],
-          sources: [{ name: 'places', ok: false, error: 'annonce sans coordonnées' }],
+          // A risk that failed otherwise comes first: the places read their own source.
+          sources: [
+            { name: 'radon', ok: false, error: 'timeout after 12s' },
+            { name: 'places', ok: false, error: 'annonce sans coordonnées' },
+          ],
         }),
       }),
     })

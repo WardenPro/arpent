@@ -478,6 +478,12 @@ async def test_pois_many_sends_one_query_with_a_marker_per_category(monkeypatch)
     assert f'nwr["amenity"="school"]["name"~"lyc[eé]e",i]{geo._box(48.69, 6.18, 3000)};' in q
     # Each category's statement comes before its own marker, after the previous one.
     assert q.index("bus_stop") < q.index('cat="0"') < q.index("lyc") < q.index('cat="1"')
+    # A category's filters form one union, one statement per filter.
+    box = geo._box(48.69, 6.18, 3000)
+    assert (
+        f'out;(nwr["amenity"="school"]["school:FR"~"lyc[eé]e",i]{box};'
+        f'nwr["amenity"="school"]["name"~"lyc[eé]e",i]{box};);out center tags 200;'
+    ) in q
 
 
 async def test_pois_many_splits_the_answer_at_each_marker(monkeypatch):
@@ -517,6 +523,21 @@ async def test_pois_many_drops_the_corners_of_the_box(monkeypatch):
     stub_overpass(monkeypatch, handler)
     out = await geo.pois_many({"bus_stop": 500}, 48.69, 6.18)
     assert [p.name for p in out["bus_stop"]] == ["edge"]
+
+
+async def test_pois_many_keeps_a_place_right_on_the_circle(monkeypatch):
+    elements = [
+        {"type": "node", "lat": 48.6945, "lon": 6.18, "tags": {"name": "on the circle"}},
+        {"type": "arpent_sep", "id": 1, "tags": {"cat": "0"}},
+    ]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"elements": elements})
+
+    stub_overpass(monkeypatch, handler)
+    monkeypatch.setattr(geo, "haversine_m", lambda *_: 500.0)
+    out = await geo.pois_many({"bus_stop": 500}, 48.69, 6.18)
+    assert [p.name for p in out["bus_stop"]] == ["on the circle"]
 
 
 def test_box_holds_the_circle():
