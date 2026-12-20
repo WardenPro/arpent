@@ -438,13 +438,17 @@ def test_a_surface_under_one_square_metre_is_still_divided_by():
     assert g.value == 2_000.0
 
 
+def test_a_zero_reference_price_gives_no_discount():
+    assert S.property_discount_pct(2_000.0, 0.0) == 0.0
+
+
 def test_a_missing_surface_on_a_dwelling_is_a_caller_bug_not_a_guess():
     """It used to divide by a stand-in of 1.0, turning the whole asking price
     into a €/m². Callers already filter these out; saying so keeps it that way."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="positive surface"):
         S.grade_property(price=200_000.0, surface=None, basis="built",
                          cohort_values=_cohort())
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="positive surface"):
         S.grade_property(price=200_000.0, surface=0.0, basis="built",
                          cohort_values=_cohort())
 

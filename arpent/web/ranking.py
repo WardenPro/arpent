@@ -46,7 +46,7 @@ def property_discounts(rows: list[dict]) -> tuple[dict[str, dict], dict[str, mar
     discounts = {}
     markets = {}
     for r, lm in _property_markets(rows):
-        value = scoring.property_value(r["price"], r.get("surface") or 0.0, lm.basis)
+        value = scoring.property_value(r["price"], r.get("surface"), lm.basis)
         pct = scoring.property_discount_pct(value, lm.median_ppsqm)
         discounts[r["id"]] = {"decote_pct": round(pct, 1)}
         markets[r["id"]] = lm
