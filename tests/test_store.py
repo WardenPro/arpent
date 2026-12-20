@@ -112,6 +112,8 @@ def test_price_change_is_recorded_and_missing_price_does_not_erase(db):
 
 
 def test_partial_flat_updates_keep_the_body_and_count_only_real_price_changes(db, monkeypatch):
+    # Build the merge statement here even if a previous test used the same columns.
+    store._update_sql.cache_clear()
     flat = Listing(site="leboncoin", id="flat", url="https://example.test/flat", title="T3 à Metz")
 
     def observe(at, price, description):

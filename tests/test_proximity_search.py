@@ -7,6 +7,7 @@ tests/test_proximity.py's business, how they are searched is this file's.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
@@ -114,13 +115,14 @@ def test_a_v6_cache_knows_no_distance(explorer):  # noqa: F811
     """The site reads listings.db without migrating it: until the MCP server
     or the indexer adds the columns, a distance filter matches nothing, a
     distance sort falls back to the newest, and no card claims a distance."""
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn:
         # SQLite 3.46 can leave a broken CREATE statement after DROP COLUMN near a comment.
         missing = {*cache_search.PROXIMITY_COLUMNS, "proximity_at"}
         cols = [r[1] for r in conn.execute("PRAGMA table_info(listings)") if r[1] not in missing]
         conn.execute("ALTER TABLE listings RENAME TO source_v7")
         conn.execute(f"CREATE TABLE listings AS SELECT {', '.join(cols)} FROM source_v7")
         conn.execute("PRAGMA user_version = 6")
+        conn.commit()
     assert search(station_max_m=1000)["total"] == 0
     assert search(school_max_m=1000)["total"] == 0
     recent = ids(search(sort="recent"))
