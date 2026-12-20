@@ -78,7 +78,7 @@ def get_profile(user: CurrentUser, db: DB) -> Any:
     return ProfileOut(text=user.profile, updated_at=user.profile_updated_at)
 
 
-@router.put("/profile", response_model=ProfileOut)
+@router.put("/profile", response_model=ProfileOut, responses={400: {"model": ApiError}})
 def put_profile(body: ProfileIn, user: CurrentUser, db: DB) -> Any:
     """Remplace le profil ; un texte vide l'efface."""
     # The middleware's `user` belongs to its own database session, closed since.
