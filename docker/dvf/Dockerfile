@@ -9,6 +9,8 @@ COPY build_dvf.py /app/build_dvf.py
 COPY build_sections.py /app/build_sections.py
 # Stations (SNCF) and schools (Annuaire de l'éducation), ~4 MB of downloads.
 COPY build_pois.py /app/build_pois.py
+# Shops, health (INSEE BPE, ~170 MB) and stops (OpenStreetMap, one query per region).
+COPY build_places.py /app/build_places.py
 # Rents per commune (« Carte des loyers », data.gouv.fr), ~10 MB of downloads.
 COPY build_rents.py /app/build_rents.py
 
