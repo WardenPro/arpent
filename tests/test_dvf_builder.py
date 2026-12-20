@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from .conftest import require_h3
@@ -137,8 +138,6 @@ def test_explicit_year_list_is_parsed(raw, expected):
 def test_rebuild_regenerates_the_h3_grid(tmp_path):
     """The map reads `dvf_h3`; a DVF rebuild has to refresh it in the same run,
     or the grid silently describes last year's sales."""
-    import duckdb
-
     require_h3()
 
     db = tmp_path / "dvf.duckdb"
@@ -172,6 +171,30 @@ def test_a_broken_grid_does_not_fail_the_sales_build(tmp_path, capsys):
     # not fatal.
     build_dvf._build_h3(tmp_path / "does-not-exist.duckdb")
     assert "H3" in capsys.readouterr().out
+
+
+def test_missing_builders_still_report_the_existing_sales(tmp_path, monkeypatch, capsys):
+    db = tmp_path / "dvf.duckdb"
+    con = duckdb.connect(str(db))
+    build_dvf._init_schema(con)
+    con.execute("INSERT INTO dvf (year) VALUES (2024), (2024), (2025)")
+    con.close()
+    monkeypatch.setattr(build_dvf, "__file__", str(tmp_path / "build_dvf.py"))
+    monkeypatch.setattr(build_dvf, "fetch_published_files", lambda: {2025: "unused"})
+    monkeypatch.setattr(build_dvf, "_download", lambda *a: False)
+    monkeypatch.setenv("DVF_DB_PATH", str(db))
+    monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path))
+    monkeypatch.setenv("DVF_YEARS", "auto")
+    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
+        monkeypatch.delenv(f"DVF_SKIP_{step}", raising=False)
+
+    assert build_dvf.main() == 0
+    out = capsys.readouterr().out
+    assert "build_h3.py missing — skipping the H3 grid" in out
+    assert "build_sections.py missing — skipping the cadastral sections" in out
+    assert "build_pois.py missing — skipping stations and schools" in out
+    assert "build_rents.py missing — skipping the rents per commune" in out
+    assert "DONE — DB total: 3 rows over 2 year(s)" in out
 
 
 def test_a_failed_rents_reference_does_not_fail_the_sales_build(monkeypatch, tmp_path, capsys):
