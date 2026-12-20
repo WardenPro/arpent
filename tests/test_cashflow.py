@@ -664,6 +664,8 @@ def test_works_change_no_tax_in_a_micro_regime(regime):
     out, plain = run(regime=regime, works_cost=20_000), run(regime=regime)
     assert out["annual"]["income_tax"] == plain["annual"]["income_tax"]
     assert out["works"]["tax"] == "none"
+    # A micro regime has no loss, so nothing comes off the other income.
+    assert out["annual"]["deficit"] == out["annual"]["deficit_on_income"] == 0
 
 
 @pytest.mark.parametrize("regime,financed,payment,first,after", [

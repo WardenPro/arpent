@@ -307,4 +307,13 @@ describe('CashflowBlockView', () => {
     expect(row(other, /^Impôt et prélèvements sociaux$/)).toHaveTextContent('−135 €')
     expect(within(other).queryByText(/Économie/)).toBeNull()
   })
+
+  it('calls no tax at all a tax, not a saving', () => {
+    const none = item('Maison', 4)
+    none.monthly = { ...none.monthly, income_tax: 0 }
+    draw({ ...BLOCK, items: [none] })
+    const table = within(article('Maison')).getByRole('table')
+    expect(row(table, /^Impôt et prélèvements sociaux$/)).toBeInTheDocument()
+    expect(within(table).queryByText(/Économie/)).toBeNull()
+  })
 })

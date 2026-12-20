@@ -177,7 +177,7 @@ class Rental:
         if self.property_type == "building" and not several:
             raise ValueError("property_type building : passe units, le nombre de logements (2 ou plus)")
         if self.property_type in ("apartment", "house") and several:
-            raise ValueError(f"units {int(self.units or 1)} avec property_type {self.property_type} : "
+            raise ValueError(f"units {self.dwellings} avec property_type {self.property_type} : "
                              "plusieurs logements vendus ensemble, c'est property_type building")
 
 
@@ -435,13 +435,13 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
     lines.append(f"Fiscalité : {REGIMES[regime]}{tag('tax_regime')}, tranche {bracket} %"
                  f"{tag('tax_bracket_pct')} + prélèvements sociaux {_num(social)} %.")
     if "works" in out:
-        lines += _works_lines(out["works"], regime, loan["source"])
+        lines += _works_lines(out["works"], loan["source"])
     lines.append("Première année de détention : les intérêts baissent ensuite, "
                  "l'impôt au réel monte.")
     return lines
 
 
-def _works_lines(works: dict[str, Any], regime: str, source: str) -> list[str]:
+def _works_lines(works: dict[str, Any], source: str) -> list[str]:
     """How the works are paid, and what they do to the tax this year and after."""
     cost = _eur(works["cost"])
     if not works["financed"]:
@@ -517,7 +517,7 @@ def _signed(v: float) -> str:
     """« +150 € », « −241 € », « 0 € »: next to a cash-flow called négatif, a
     positive figure before tax must not read as a loss."""
     euros = round(v)
-    return f"+{_eur(euros)}" if euros > 0 else _eur(euros) if euros else "0 €"
+    return f"+{_eur(euros)}" if euros > 0 else _eur(euros)
 
 
 def _eur(v: float) -> str:

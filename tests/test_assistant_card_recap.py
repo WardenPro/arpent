@@ -110,6 +110,9 @@ def test_the_recap_says_the_works_of_a_card_and_how_they_were_paid():
         "après impôt None % ; travaux 20000 € financés par le prêt]")
     assert line({"cost": 5000, "financed": False}).endswith(
         "après impôt None % ; travaux 5000 € payés comptant]")
+    # Stored without the flag: the default, works paid by the loan.
+    assert line({"cost": 8000}).endswith(
+        "après impôt None % ; travaux 8000 € financés par le prêt]")
     # Stored without works (or malformed): nothing said.
     assert line(None).endswith("après impôt None %]")
     assert line("x").endswith("après impôt None %]")
