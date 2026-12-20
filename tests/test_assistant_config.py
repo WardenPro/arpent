@@ -246,3 +246,14 @@ def test_the_vision_of_an_unknown_model_cannot_be_set():
 def test_a_model_whose_settings_are_not_a_mapping_is_refused():
     with pytest.raises(ValueError, match="^réglages du modèle illisibles$"):
         config.set_label("providers:\n  p:\n    models:\n      m: ~\n", "p", "m", "X")
+
+
+def test_a_model_may_write_256k_tokens(monkeypatch):
+    """Mistral writes up to 256 000 tokens: the old 200 000 ceiling made such a
+    file invalid, and the whole assistant with it."""
+    monkeypatch.setenv("TEST_ANTHROPIC_KEY", "sk-test")
+    c = config.parse(GOOD.replace("{label: Rapide, context: 32768}",
+                                  "{label: Rapide, context: 262144, max_output: 256000}"))
+    assert c.problems == [] and c.resolve("ollama/qwen3:32b")[3].max_output == 256_000
+    with pytest.raises(ValueError):
+        config.ModelSpec(max_output=1_000_001)

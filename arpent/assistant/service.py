@@ -393,8 +393,10 @@ def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: 
     """The general agent's sub-agents, on the model `name` (its provider and specs)."""
     if not agents.is_general(agent):
         return None
+    # The model's own longest reply: a model that thinks before it writes spent a
+    # 2 048-token cap on its reasoning and its specialists came back empty.
     c = council.Council(provider, assistant.tools, assistant.exists,
-                        max_tokens=min(spec.max_output, 2048), model=name)
+                        max_tokens=spec.max_output, model=name)
     return council.CONSULT_AGENTS, c.consult
 
 

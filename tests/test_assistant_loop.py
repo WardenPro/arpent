@@ -525,3 +525,133 @@ async def test_the_trace_shows_nudges_and_unfinished_answers(caplog):
     events = [json.loads(r.getMessage()) for r in caplog.records]
     assert [x["nudges"] for x in events if x["event"] == "nudge"] == [1, 2]
     assert events[-1]["reason"] == "unfinished"
+
+
+async def test_a_model_failure_is_written_in_the_stored_answer():
+    """A provider error mid-turn ended on an error event only: shown while
+    streaming, lost on reload, leaving « je calcule… » with no word of why."""
+    script = [{"text": "Je calcule.", "tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"error": "le fournisseur a répondu 429 : rate limit"}]
+    events, history, _ = await check_play(script, [])
+    note = loop.MODEL_FAILED.format(error="le fournisseur a répondu 429 : rate limit")
+    assert history[-1].role == "assistant" and history[-1].content == note
+    # Shown live by the error event, not streamed a second time.
+    assert events[-1].type == "error" and events[-2].type != "token"
+    # After a nudge, the announcement and the note make one stored answer.
+    events, history, _ = await check_play([{"text": ANNOUNCE}, {"error": "503"}], [])
+    assert history[-1].content == ANNOUNCE + "\n\n" + loop.MODEL_FAILED.format(error="503")
+    assert history[-2].role == "user"
+    # A long error is cut in the note.
+    _, history, _ = await check_play([{"text": "Je calcule.", "tool_calls": [
+        {"name": "nothing_here", "arguments": {}}]}, {"error": "x" * 500}], [])
+    assert history[-1].content == loop.MODEL_FAILED.format(error="x" * 200)
+    # A first call that fails keeps the question alone, to send again.
+    events, history, _ = await check_play([{"error": "503"}], [])
+    assert history[-1].role == "user" and events[-1].type == "error"
+
+
+class Blank(FakeProvider):
+    """The scripted model, with `{"blank": "length"}` steps: no text, no tool,
+    stopped for that reason; records each call's output limit."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.limits = []
+
+    async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
+        if messages[0].content == loop.CHECK:
+            yield TextDelta("NON")
+            yield Done()
+            return
+        self.limits.append(max_tokens)
+        step = self.script[min(self.turn, len(self.script) - 1)]
+        if "blank" in step:
+            self.turn += 1
+            self.seen.append(list(messages))
+            yield Usage(10, max_tokens)
+            yield Done(step["blank"])
+            return
+        async for ev in super().stream(messages, tools, max_tokens, answer_only):
+            yield ev
+
+
+async def blank_play(script, **kw):
+    fake = Blank(script)
+    history = [Message("system", loop.system_prompt()), Message("user", "cash-flow ?")]
+    turn = loop.Turn(fake, None, exists, check=True, max_tokens=4096, **kw)
+    events = [e async for e in loop.run(turn, history)]
+    return events, history, fake
+
+
+async def test_a_blank_reply_cut_at_the_limit_is_retried_with_more_room():
+    """Seen in production: 4 096 tokens spent thinking, then nothing; the turn
+    ended there, on two replies that only announced the work."""
+    events, history, fake = await blank_play([{"blank": "length"}, {"text": "Cash-flow : -120 €."}])
+    assert fake.limits == [4096, 8192]
+    assert fake.seen[1][-1].content == loop.EMPTY and fake.seen[0][-1].content != loop.EMPTY
+    assert events[-1].data["text"] == history[-1].content == "Cash-flow : -120 €."
+    assert all(m.content != loop.EMPTY for m in history)
+    # A blank reply for another reason: retried, without more room.
+    _, _, fake = await blank_play([{"blank": "end"}, {"text": "ok"}])
+    assert fake.limits == [4096, 4096]
+    # The room grows to a ceiling.
+    turn_big = Blank([{"blank": "length"}, {"text": "ok"}])
+    t = loop.Turn(turn_big, None, exists, check=True, max_tokens=12_000)
+    [e async for e in loop.run(t, [Message("user", "x")])]
+    assert turn_big.limits == [12_000, loop.BOOST_TOKENS]
+
+
+async def test_the_note_goes_only_with_the_retry():
+    script = [{"blank": "length"},
+              {"tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"text": "ok"}]
+    _, _, fake = await blank_play(script)
+    assert [s[-1].content == loop.EMPTY for s in fake.seen] == [False, True, False]
+    assert fake.limits == [4096, 8192, 4096]
+
+
+async def test_blank_replies_past_the_retries_say_so():
+    events, history, fake = await blank_play([{"blank": "length"}])
+    assert fake.turn == 1 + loop.MAX_EMPTY
+    note = loop.EMPTY_FAILED.format(limit="la limite de longueur")
+    assert history[-1].content == events[-1].data["text"] == note
+    assert [e.data["text"] for e in events if e.type == "token"] == [note]
+    _, history, _ = await blank_play([{"blank": "end"}])
+    assert history[-1].content == loop.EMPTY_FAILED.format(limit="une réponse vide")
+
+
+async def test_a_blank_continuation_keeps_the_announcement():
+    events, history, fake = await blank_play([{"text": ANNOUNCE}, {"blank": "length"},
+                                              {"text": "Cash-flow : -120 €."}])
+    assert [(m.role, m.content) for m in fake.seen[2][-3:]] == [
+        ("assistant", ANNOUNCE), ("user", loop.ANNOUNCED), ("user", loop.EMPTY)]
+    assert history[-1].content == ANNOUNCE + "\n\nCash-flow : -120 €."
+
+
+async def test_no_retry_without_calls_left():
+    # A blank last chance: no retry, the answer says it.
+    _, history, fake = await blank_play([{"blank": "length"}], max_calls=2)
+    assert fake.turn == 1
+    assert history[-1].content.startswith("_Le modèle n'a rien renvoyé")
+
+
+def test_more_room_never_means_less():
+    assert loop.boosted(4096) == 8192
+    assert loop.boosted(loop.BOOST_TOKENS // 2 + 1) == loop.BOOST_TOKENS
+    assert loop.boosted(256_000) == 256_000  # a big limit is kept, not cut to the ceiling
+    assert loop.boosted(loop.BOOST_TOKENS) == loop.BOOST_TOKENS
+
+
+async def test_an_announcement_then_blank_replies_keeps_both():
+    events, history, _ = await blank_play([{"text": ANNOUNCE}, {"blank": "length"}])
+    note = loop.EMPTY_FAILED.format(limit="la limite de longueur")
+    assert history[-1].content == ANNOUNCE + "\n\n" + note
+    assert [e.data["text"] for e in events if e.type == "token"][-1] == "\n\n" + note
+
+
+async def test_the_trace_shows_blank_retries(caplog):
+    caplog.set_level("INFO", logger="arpent.assistant.trace")
+    await blank_play([{"blank": "length"}, {"blank": "end"}, {"text": "ok"}])
+    retries = [{k: v for k, v in json.loads(r.getMessage()).items() if k in ("call", "empties", "boost")}
+               for r in caplog.records if json.loads(r.getMessage())["event"] == "empty_retry"]
+    assert retries == [{"call": 1, "empties": 1, "boost": True}, {"call": 2, "empties": 2, "boost": False}]

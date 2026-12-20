@@ -48,9 +48,34 @@ def test_read_result_greps_and_reads_parts():
     assert "2650" in found["passages"][0]["excerpt"]
     text, ok = shelf.handle("read_result", {"tool_call_id": "t1", "part": 1})
     assert ok and json.loads(text)["text"] == BIG[:attachments.PART_CHARS]
-    for args in ({"tool_call_id": "t3"}, {"tool_call_id": "t1", "part": 99},
-                 {"tool_call_id": "t1", "query": "!"}):
+    for args in ({"tool_call_id": "t3"}, {"tool_call_id": "t1", "part": 99}, {}):
         assert shelf.handle("read_result", args)[1] is False
+    # A query with no word to look for reads the first part instead of failing.
+    text, ok = shelf.handle("read_result", {"tool_call_id": "t1", "query": "!"})
+    assert ok and json.loads(text)["part"] == 1
+
+
+def test_an_unknown_id_is_answered_with_the_ids_that_exist():
+    """Seen on the site: eight read_result failures in a row on guessed ids."""
+    _, shelf = compact.compact(conversation())
+    text, ok = shelf.handle("read_result", {"tool_call_id": "call_inventé"})
+    answer = json.loads(text)
+    assert not ok and answer["error"] == ("résultat inconnu : reprends un tool_call_id de cette "
+                                          "liste (ceux des résultats masqués)")
+    assert "résultat" in text  # written as is, not \u00e9
+    assert answer["results"] == [{"tool_call_id": "t1", "tool": "dvf_stats"}]
+    many = {f"c{i}": ("dossier", "x") for i in range(40)}
+    listed = json.loads(compact.Shelf(many).handle("read_result", {"tool_call_id": "?"})[0])
+    assert [r["tool_call_id"] for r in listed["results"]] == [f"c{i}" for i in range(10, 40)]
+
+
+def test_a_short_earlier_result_is_read_whole_too():
+    """Kept in the context, but asked for anyway: answered, not refused."""
+    _, shelf = compact.compact(conversation())
+    assert shelf.kept == (("t2", "geocode", '{"lat": 48.69}'),)
+    text, ok = shelf.handle("read_result", {"tool_call_id": " t2 "})
+    assert ok and json.loads(text) == {"tool_call_id": "t2", "tool": "geocode", "part": 1,
+                                       "parts": 1, "text": '{"lat": 48.69}'}
     text, ok = shelf.handle("read_result", {"tool_call_id": "t1", "query": "Strasbourg"})
     assert ok and "note" in json.loads(text)
 
@@ -92,3 +117,18 @@ async def test_a_turn_greps_an_earlier_result_back():
     assert end["name"] == "read_result" and end["ok"]
     # The first call saw the stub, not the 10 kB result.
     assert all(len(m.content) < 1000 for m in fake.seen[0])
+
+
+def test_a_result_without_its_call_is_named_outil_and_stubbed_as_a_tool():
+    msgs = [Message("user", "a"), Message("tool", "y" * (compact.STUB_OVER + 1), tool_call_id="x1"),
+            Message("tool", "court", tool_call_id="x2"), Message("user", "b")]
+    out, shelf = compact.compact(msgs)
+    assert out[1].role == "tool" and out[1].tool_call_id == "x1"
+    assert shelf.results["x1"][0] == "outil" and shelf.kept == (("x2", "outil", "court"),)
+
+
+def test_a_result_of_exactly_the_threshold_stays_whole():
+    msgs = [Message("user", "a"), Message("tool", "y" * compact.STUB_OVER, tool_call_id="x1"),
+            Message("user", "b")]
+    out, shelf = compact.compact(msgs)
+    assert out[1].content == "y" * compact.STUB_OVER and not shelf.results
