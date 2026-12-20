@@ -33,6 +33,18 @@ def test_search_returns_the_contract(api):
     assert {"images", "excerpt", "is_new", "market", "price_per_sqm"} <= set(body["listings"][0])
 
 
+def test_housing_offset_and_existing_page_contract(api):
+    for kind in ("for_sale", "for_rent"):
+        first = api.get("/api/v1/listings", params={"kind": kind}).json()["listings"]
+        page = api.get("/api/v1/listings", params={"kind": kind, "offset": 1, "page_size": 1})
+        assert page.status_code == 200 and page.json()["page"] == 2
+        assert page.json()["listings"] == first[1:2]
+    deep = api.get("/api/v1/listings", params={"offset": 15_220})
+    assert deep.status_code == 200 and deep.json()["page"] == 762
+    assert deep.json()["listings"] == []
+    assert api.get("/api/v1/listings", params={"kind": "car", "page": 501}).status_code == 422
+
+
 def test_search_validates_query_params(api):
     for bad in ({"page_size": 1000}, {"kind": "boat"}, {"zipcode": "abc"}, {"near": "48"}):
         assert api.get("/api/v1/listings", params=bad).status_code == 422, bad

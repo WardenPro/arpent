@@ -28,7 +28,7 @@ import time
 from functools import lru_cache
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field
 
 from .. import market, scoring, store
 from ..duck import has_listing_column, query
@@ -122,15 +122,12 @@ class CacheQuery(CacheFilters):
     """The filters, plus the explorer's order and page."""
 
     sort: Sort = "recent"
-    page: int = Field(1, ge=1, le=2_147_483_647)
+    page: int = Field(1, ge=1, le=500)
     page_size: int = Field(20, ge=1, le=100)
-
-    @field_validator("page")
-    @classmethod
-    def _page_limit(cls, page: int, info: ValidationInfo) -> int:
-        if info.data.get("kind") == "car" and page > 500:
-            raise ValueError("page must be at most 500")
-        return page
+    offset: Optional[int] = Field(
+        None, ge=0, le=2_147_483_647,
+        description="Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page.",
+    )
 
 
 # ------------------------------------------------------------------ SQL
@@ -254,6 +251,8 @@ def search(cq: CacheQuery) -> dict:
     where, params = where_clause(cq)
     summary = _summary(where, params)
     offset = (cq.page - 1) * cq.page_size
+    if cq.kind in ("for_sale", "for_rent") and cq.offset is not None:
+        offset = cq.offset
     ranked = cq.sort in _RANKED
     ranked_within = RANK_POOL if ranked and summary["total"] > RANK_POOL else None
     # Never give SQL an offset outside the set we just counted.
@@ -268,7 +267,7 @@ def search(cq: CacheQuery) -> dict:
         scores = ranking.score_rows(rows)
     return {
         **summary,
-        "page": cq.page,
+        "page": offset // cq.page_size + 1,
         "page_size": cq.page_size,
         "ranked_within": ranked_within,
         "listings": [card(r, scores.get(r["id"])) for r in rows],

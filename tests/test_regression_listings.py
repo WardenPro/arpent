@@ -95,14 +95,15 @@ def test_all_15225_properties_can_be_paged_in_price_order(reg):
                                  for n in range(15_225)])
 
     def page(number):
-        return cache_search.search(CacheQuery(page=number, city="Test", sort="price_asc"))
+        return cache_search.search(CacheQuery(offset=(number - 1) * 20, city="Test", sort="price_asc"))
 
     assert ids(page(501)) == [f"deep-{i}" for i in range(10_000, 10_020)]
     last = page(762)
-    assert last["total"] == 15_225 and ids(last) == [f"deep-{i}" for i in range(15_220, 15_225)]
+    assert last["total"] == 15_225 and last["page"] == 762
+    assert ids(last) == [f"deep-{i}" for i in range(15_220, 15_225)]
     with patch.object(cache_search, "_rows", side_effect=AssertionError):
         assert not page(763)["listings"]
-        assert not page(2**31 - 1)["listings"]
+        assert not cache_search.search(CacheQuery(offset=2**31 - 1))["listings"]
 
 
 def test_price_bounds_are_inclusive(reg):
@@ -732,7 +733,7 @@ def test_accepts_the_edges_of_the_contract(good):
 
 
 @pytest.mark.parametrize("bad", [
-    {"radius_km": 100.5}, {"kind": "car", "page": 501}, {"page": 2**31}, {"seen_days": 0}, {"seen_days": 3651},
+    {"radius_km": 100.5}, {"page": 501}, {"offset": -1}, {"offset": 2**31}, {"seen_days": 0}, {"seen_days": 3651},
     {"price_min": -1}, {"surface_max": -1}, {"rooms_min": 51}, {"year_min": 1899},
     {"property_type": "castle"}, {"seller_kind": "agency"}, {"sort": "random"},
     {"city": "x" * 81}, {"zipcode": "5400A"}, {"department": "2C"},

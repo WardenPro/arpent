@@ -233,7 +233,8 @@ describe('Explorer — map view', () => {
       '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 762, total: 15_225 }) }),
     })
     const asked = requests(spy, '/api/v1/listings').at(-1)!.searchParams
-    expect(asked.get('page')).toBe('762')
+    expect(asked.get('offset')).toBe('15220')
+    expect(asked.has('page')).toBe(false)
     expect(asked.get('page_size')).toBe('20')
     expect(screen.getByRole('button', { name: 'Page 762' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: 'Page suivante' })).toBeDisabled()

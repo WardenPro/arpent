@@ -6085,6 +6085,8 @@ export interface operations {
           | 'school_asc'
         page?: number
         page_size?: number
+        /** @description Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page. */
+        offset?: number | null
       }
       header?: never
       path?: never

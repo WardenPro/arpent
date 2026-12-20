@@ -10293,7 +10293,7 @@
             "required": false,
             "schema": {
               "default": 1,
-              "maximum": 2147483647,
+              "maximum": 500,
               "minimum": 1,
               "title": "Page",
               "type": "integer"
@@ -10309,6 +10309,26 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page.",
+              "title": "Offset"
             }
           }
         ],

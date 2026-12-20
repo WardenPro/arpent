@@ -149,14 +149,17 @@ describe('ExplorerPage', () => {
     const spy = stubApi({
       '/api/v1/listings': (url) => {
         // Start near the last page without having to fetch hundreds of pages.
-        const page = Math.max(first, Number(url.searchParams.get('page')))
+        const p = url.searchParams
+        const page = Math.max(first, Number(p.get('page') ?? Number(p.get('offset')) / 20 + 1))
         return { body: makePage([makeCard(`p${page}`)], { total, page, page_size: 20 }) }
       },
     })
     renderPage(<ExplorerPage />, { path: '/annonces' })
     await userEvent.click(await screen.findByRole('button', { name: 'Afficher plus' }))
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
-    expect(queries(spy).map((u) => Number(u.searchParams.get('page')))).toEqual([1, next])
+    const request = queries(spy).at(-1)!.searchParams
+    if (next <= 500) expect(request.get('page')).toBe(String(next))
+    else expect(request.get('offset')).toBe(String((next - 1) * 20))
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
