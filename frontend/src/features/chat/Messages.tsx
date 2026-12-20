@@ -19,6 +19,8 @@ import { ToolsDisclosure } from './ToolsDisclosure'
 import type { LiveAnswer } from './useChatStream'
 
 interface Props {
+  /** The stored conversation, whose cash-flow cards can be changed. */
+  chatId?: string
   messages: ChatMessage[]
   live: LiveAnswer | null
   /** An answer written while nobody followed its stream (the page was left). */
@@ -29,7 +31,7 @@ interface Props {
 }
 
 /** The conversation: stored messages, then the answer being streamed. */
-export function Messages({ messages, live, pending, onOpenRight, opened = null }: Props) {
+export function Messages({ chatId, messages, live, pending, onOpenRight, opened = null }: Props) {
   // The question is stored first, the answer only as the stream ends. A fetch
   // mid-stream may bring the question alone: the live answer stays until the
   // stream has finished and the refetch holds more than the question. Only a
@@ -39,7 +41,8 @@ export function Messages({ messages, live, pending, onOpenRight, opened = null }
   // The last answer is still being written: no « répondu en » on it yet.
   const writing = (!!live && !answered) || (!live && !!pending)
   // Counted above on the stored messages, drawn below one bubble per answer.
-  const shown = joinAnswers(messages)
+  // Each card keeps its place in its stored message: one bubble joins several.
+  const shown = joinAnswers(messages.map(withPlaces))
   const timing = answerTimes(shown, writing)
   return (
     <ol className="flex flex-col gap-6" aria-live="polite">
@@ -52,6 +55,7 @@ export function Messages({ messages, live, pending, onOpenRight, opened = null }
             text={m.content}
             tools={m.tools}
             blocks={m.blocks as unknown as UiBlock[]}
+            chatId={chatId}
             onOpenRight={onOpenRight}
             opened={opened}
             at={m.created_at}
@@ -88,6 +92,15 @@ export function Messages({ messages, live, pending, onOpenRight, opened = null }
       )}
     </ol>
   )
+}
+
+/** The message's cash-flow cards, each told where it is stored (`CashflowBlock.place`). */
+function withPlaces(m: ChatMessage): ChatMessage {
+  if (m.role !== 'assistant' || !m.blocks) return m
+  const blocks = m.blocks.map((b, index) =>
+    b.type === 'cashflow' ? { ...b, place: { message: m.id, index } } : b,
+  )
+  return { ...m, blocks }
 }
 
 /** When a message was sent, and for an answer how long it took. */
@@ -161,6 +174,7 @@ interface AnswerProps {
   text: string
   tools: { name: string; ok?: boolean; duration_ms?: number }[]
   blocks: UiBlock[]
+  chatId?: string
   onOpenRight: (block: ListingsBlock | null) => void
   opened: string | null
   pending?: boolean
@@ -180,6 +194,7 @@ function Answer({
   text,
   tools,
   blocks,
+  chatId,
   onOpenRight,
   opened,
   pending,
@@ -213,7 +228,7 @@ function Answer({
         ) : b.type === 'chart' ? (
           <ChartBlockView key={i} block={b} />
         ) : b.type === 'cashflow' ? (
-          <CashflowBlockView key={i} block={b} />
+          <CashflowBlockView key={i} block={b} chatId={chatId} />
         ) : null,
       )}
       {/* Under what is already written: the turn may go on with more tools

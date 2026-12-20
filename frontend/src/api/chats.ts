@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { readSse } from '../lib/sse'
-import { ApiError, api, getCsrfToken, unwrap } from './client'
+import { ApiError, api, getCsrfToken, unwrap, type ChatDetail } from './client'
+import type { components } from './schema'
 
 export function useModels() {
   return useQuery({
@@ -151,9 +152,23 @@ export interface CashflowItem {
   works?: CashflowWorks
   /** The rent lot by lot, when the property is let in lots (a building, a flat and its garage). */
   lots?: CashflowLot[]
+  /** The commune's taxe foncière, used when the model gave the commune and no tax. */
+  property_tax_estimate?: { commune: string; insee: string; year: number } | null
   /** What only this property assumed; the shared lines are the block's. */
   assumptions: string[]
   warnings: string[]
+  tax_regime?: string
+  /** The figures the model gave for this property; absent from cards stored
+   * before they were kept, which can then only be shown. */
+  inputs?: CashflowInputs
+  /** Every figure the sums ran on, the defaults included. */
+  figures?: Partial<
+    Record<Exclude<keyof CashflowFigures, 'lots'>, number | string | boolean | null>
+  > & { lots?: CashflowLot[] | null }
+  /** The person's own figures, when they changed the assistant's on the card… */
+  edited?: CashflowFigures
+  /** …and what changed, in words (« loyer 650 €/mois (au lieu de 700 €/mois) »). */
+  changes?: string[]
 }
 
 /** Works paid at purchase (renovation, DPE): by the loan or the down payment,
@@ -176,6 +191,16 @@ export interface CashflowLot {
   /** Read in the ad (its `quote` checked by the site), estimated, or given by the person. */
   source: 'annonce' | 'estime' | 'utilisateur'
   quote: string | null
+}
+
+/** One property's figures, as the card's form and the API take them: a figure
+ * left out gets the calculator's stated default. */
+export type CashflowFigures = components['schemas']['CashflowFigures']
+/** A lot as the person gives it: where its rent comes from is the server's to say. */
+export type CashflowLotFigures = components['schemas']['CashflowLot']
+/** The figures the model gave: its lots also say where each rent comes from. */
+export type CashflowInputs = Omit<CashflowFigures, 'lots'> & {
+  lots?: (CashflowLotFigures & { source?: string; quote?: string | null })[] | null
 }
 
 /** One tax regime of a property, side by side with the others (euros a month). */
@@ -201,6 +226,62 @@ export interface CashflowBlock {
   items: CashflowItem[]
   assumptions: string[]
   warnings: string[]
+  /** The loan and tax terms the model gave for the whole card. */
+  terms?: Partial<CashflowFigures>
+  /** Where the card is stored, set by the page (`Messages`): a card still
+   * being streamed has none, and cannot be changed yet. */
+  place?: CardPlace
+}
+
+/** A card of a stored answer: the message, and the card's rank among its cards. */
+export interface CardPlace {
+  message: number
+  index: number
+}
+
+const CARD_ITEM = '/api/v1/chats/{chat_id}/messages/{message_id}/blocks/{index}/items/{item}'
+
+/**
+ * Sets one property's figures on a stored cash-flow card, or with `null` goes
+ * back to the assistant's: the server computes the whole card again, keeps
+ * it (the assistant reads it at the next turn) and sends it back.
+ */
+export async function saveCashflowFigures(
+  chatId: string,
+  place: CardPlace,
+  item: number,
+  figures: CashflowFigures | null,
+): Promise<CashflowBlock> {
+  const params = {
+    path: { chat_id: chatId, message_id: place.message, index: place.index, item },
+  }
+  const call = figures
+    ? api.PUT(CARD_ITEM, { params, body: figures })
+    : api.DELETE(CARD_ITEM, { params })
+  return (await unwrap(call)) as unknown as CashflowBlock
+}
+
+/** Puts a card the server sent back in the conversation already loaded. */
+export function useStoreCard(chatId: string) {
+  const client = useQueryClient()
+  return (place: CardPlace, block: CashflowBlock) =>
+    client.setQueryData<ChatDetail>(['chat', chatId], (old) =>
+      old
+        ? {
+            ...old,
+            messages: old.messages.map((m) =>
+              m.id === place.message
+                ? {
+                    ...m,
+                    blocks: m.blocks.map((b, i) =>
+                      i === place.index ? (block as unknown as typeof b) : b,
+                    ),
+                  }
+                : m,
+            ),
+          }
+        : old,
+    )
 }
 
 export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock
