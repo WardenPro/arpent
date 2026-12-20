@@ -124,13 +124,12 @@ class Settings(BaseSettings):
 
 
 def load() -> Settings:
-    """Read the environment. Never raises: a missing optional credential is a
-    degraded mode, not a crash, and the MCP server must still start so its
-    open-data tools stay available."""
+    """Validate startup settings. Missing credentials are optional, malformed values raise."""
     # The MCP server already loaded .env. BaseSettings also reads it as a fallback.
     # Credentials typed on the site fill what the environment leaves unset
     # (the environment wins, as in `brd_secrets.get`).
     from . import brd_secrets
 
-    site = {k.lower(): v for k, v in brd_secrets.stored()[0].items() if not os.getenv(k)}
-    return Settings(_env_file=os.getenv("ARPENT_ENV_FILE", ".env"), **site)
+    overrides = {k.lower(): v for k, v in brd_secrets.stored()[0].items() if not os.getenv(k)}
+    overrides["_env_file"] = os.getenv("ARPENT_ENV_FILE", ".env")
+    return Settings.model_validate(overrides)
