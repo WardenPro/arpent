@@ -69,6 +69,11 @@ export function ListingCardView({
           </Link>
         </h2>
         <p className="text-sm text-muted">{place(card)}</p>
+        {card.price_warning && (
+          <p className="text-sm font-medium text-accent-fg">
+            {card.price_warning} · prix non comparable
+          </p>
+        )}
         <ProximityLine proximity={card.proximity} schoolLevel={schoolLevel} />
         {(deal || card.is_new) && (
           <div className="mt-1 flex flex-wrap gap-1.5">

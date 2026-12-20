@@ -228,15 +228,24 @@ describe('Explorer — map view', () => {
     )
   })
 
-  it('caps both the page from the URL and the last page at the API limit', async () => {
-    const { spy } = await openMap('page=501&vue=carte', {
-      '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 500, total: 10_001 }) }),
+  it('opens the last page of all 15,225 results in price order', async () => {
+    const { spy } = await openMap('sort=price_asc&page=762&vue=carte', {
+      '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 762, total: 15_225 }) }),
     })
     const asked = requests(spy, '/api/v1/listings').at(-1)!.searchParams
-    expect(asked.get('page')).toBe('500')
+    expect(asked.get('page')).toBe('762')
     expect(asked.get('page_size')).toBe('20')
-    expect(screen.getByRole('button', { name: 'Page 500' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Page 762' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: 'Page suivante' })).toBeDisabled()
+  })
+
+  it('never offers an empty page beyond the ranked pool', async () => {
+    await openMap('sort=discount&vue=carte', {
+      '/api/v1/listings': () => ({ body: makePage(CARDS, { total: 15_225, ranked_within: 1000 }) }),
+    })
+    expect(screen.getByText(/Tri calculé sur les 1000/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Page 50' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Page 500' })).toBeNull()
   })
 
   it('pins the search inside the box shown, with its filters and not its page', async () => {
@@ -709,6 +718,26 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
   const map = () => screen.getByTestId('results-map')
   const legend = () => screen.getByRole('region', { name: 'Légende des prix' })
   const tools = () => screen.getByRole('group', { name: 'Outils de la carte' })
+
+  it('keeps rent units when zoomed into a neighbourhood with cadastral sales', async () => {
+    seen.zoom = 16
+    const { spy } = await openMap('kind=for_rent&vue=carte', {
+      ...COMPARE_ROUTES,
+      '/api/v1/map/communes': () => ({
+        body: {
+          features: [],
+          breaks: [11.25, 16.25],
+          too_wide: false,
+          value_kind: 'median_asking_rent',
+          zone: { communes: 3, sales: 0, rents: 12, ads: 13, median_ppsqm: 15.75 },
+        },
+      }),
+    })
+    await waitFor(() => expect(legend()).toHaveTextContent('15,75 €/m²/mois'))
+    expect(legend()).toHaveTextContent('12 loyers')
+    expect(legend()).not.toHaveTextContent(/vente/i)
+    expect(requests(spy, '/api/v1/map/sections')).toHaveLength(0)
+  })
 
   it('reuses section prices on hover and updates them for a new box', async () => {
     let data = SECTIONS

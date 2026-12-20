@@ -699,7 +699,7 @@ async function refresh() {
 /** `price_per_sqm` for the listings the server did not score — a rent has no
  *  DVF reference, but it still has a price and a surface. */
 function withPpsqm(l) {
-  if (l.price_per_sqm == null && l.price && l.surface > 0) {
+  if (!l.price_warning && l.price_per_sqm == null && l.price && l.surface > 0) {
     return { ...l, price_per_sqm: Math.round(l.price / l.surface * 100) / 100 };
   }
   return l;

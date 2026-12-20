@@ -57,6 +57,11 @@ export const CompactCard = forwardRef<HTMLElement, Props>(function CompactCard(
           <span className="font-semibold">{formatPrice(card.price, card.kind)}</span>
           {ppsqm && <span className="text-sm text-muted">{ppsqm}</span>}
         </p>
+        {card.price_warning && (
+          <span className="text-xs font-medium text-accent-fg">
+            {card.price_warning} · prix non comparable
+          </span>
+        )}
         <h3 className="text-sm font-normal">
           <Link
             to={`/annonces/${encodeURIComponent(card.id)}`}

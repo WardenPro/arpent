@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from typing import Any, Optional
 
+from .. import scoring
 from ..duck import query
 from . import borrowing
 
@@ -17,7 +18,7 @@ from . import borrowing
 def locate(listing_id: str) -> Optional[dict]:
     """The listing's kind and price, or None when it is not cached."""
     # equivalent mutant: SQL keywords and column names are case-insensitive
-    rows = query("SELECT id, kind, price FROM lbc.listings WHERE id = ?", (listing_id,))
+    rows = query("SELECT id, kind, price, title, description FROM lbc.listings WHERE id = ?", (listing_id,))
     return rows[0] if rows else None
 
 
@@ -29,6 +30,8 @@ def build(row: dict, down_payment: Optional[float],
     if not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
         return None
     if row.get("kind") == "for_sale":
+        if scoring.sale_warning(row):
+            return None
         return {"listing_id": row["id"], "kind": "purchase",
                 "purchase": borrowing.purchase_budget(float(price), down_payment, terms)}
     if row.get("kind") == "for_rent":

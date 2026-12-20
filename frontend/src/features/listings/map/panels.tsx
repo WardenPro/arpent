@@ -28,10 +28,11 @@ export const BUILDING_ZOOM = 17
  *
  * The state lives as long as the map view: a new page or a new filter keeps it.
  */
-export function useMapPanels(): MapSlots {
+export function useMapPanels(rental: boolean): MapSlots {
   const [codes, setCodes] = useState<string[]>([])
   const [folded, setFolded] = useState(false)
-  const [zone, setZone] = useState<MapZone | null>(null)
+  const [zone, setZone] = useState<(MapZone & { rental: boolean }) | null>(null)
+  if (zone && zone.rental !== rental) setZone(null)
   const [point, setPoint] = useState<LatLng | null>(null)
   const [pinned, setPinned] = useState(false)
 
@@ -54,6 +55,7 @@ export function useMapPanels(): MapSlots {
           {zone && (
             <ZoneCard
               zone={zone}
+              rental={rental}
               codes={codes}
               max={MAX_ZONES}
               onCompare={() => {
@@ -86,7 +88,7 @@ export function useMapPanels(): MapSlots {
     compared: codes,
     onCompare: () => setFolded((f) => !f),
     onMapClick: (click) => {
-      setZone(click.zone ?? null)
+      setZone(click.zone ? { ...click.zone, rental } : null)
       if (click.zoom >= BUILDING_ZOOM) openSheet(click)
     },
     onMapInspect: openSheet,

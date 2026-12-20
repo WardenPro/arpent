@@ -42,6 +42,7 @@ describe('FiltersDrawer', () => {
       'Tous',
       'Appartement',
       'Maison',
+      'Immeuble',
       'Terrain',
       'Parking',
       'Autre',

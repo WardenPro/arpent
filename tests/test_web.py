@@ -429,14 +429,14 @@ def test_unknown_metric_falls_back_instead_of_reaching_sql(client):
     assert v["value"] == v["median_ppsqm"]
 
 
-def test_listings_are_scored_and_the_viager_ranks_below(client):
+def test_listings_are_scored_but_a_viager_only_has_a_warning(client):
     body = client.get(f"/api/listings?bbox={BBOX}&property_type=apartment").json()["listings"]
     by_id = {x["id"]: x for x in body}
     assert set(by_id) == {"bargain", "viager", "market"}
     assert by_id["bargain"]["score"] > 0
     assert by_id["bargain"]["decote_pct"] > 40
-    assert by_id["viager"]["score"] < by_id["bargain"]["score"]
-    assert any(p["flag"] == "viager" for p in by_id["viager"]["penalties"])
+    assert by_id["viager"]["price_warning"] == "Viager"
+    assert "decote_pct" not in by_id["viager"] and "score" not in by_id["viager"]
     assert by_id["market"]["score"] == 0
     # The body is the bulk of the payload and only the dossier needs it.
     assert "description" not in by_id["bargain"]

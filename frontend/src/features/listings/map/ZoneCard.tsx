@@ -1,16 +1,18 @@
 import { Scale, X } from 'lucide-react'
-import { ppsqm } from '../../map/panels/format'
+import { formatPpsqm } from '../../../lib/format'
 import type { MapZone } from './slots'
 
 /** The zone under the last click: its name, its €/m², and « Comparer ». */
 export function ZoneCard({
   zone,
+  rental,
   codes,
   max,
   onCompare,
   onClose,
 }: {
   zone: MapZone
+  rental?: boolean
   codes: string[]
   /** How many zones the comparison takes at most. */
   max: number
@@ -30,7 +32,9 @@ export function ZoneCard({
           <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{kind}</p>
           <h2 className="truncate font-semibold">{zone.label}</h2>
           <p className="text-muted">
-            {zone.value != null ? `Médiane ${ppsqm(zone.value)}` : 'Pas de médiane'}
+            {zone.value != null
+              ? `Médiane ${formatPpsqm(zone.value, rental ? 'for_rent' : 'for_sale')}`
+              : 'Pas de médiane'}
           </p>
         </div>
         <button

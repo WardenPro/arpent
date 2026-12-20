@@ -9,13 +9,17 @@ export function formatPrice(price: number | null | undefined, kind?: string | nu
   return kind === 'for_rent' ? `${base} /mois` : base
 }
 
-export function formatPpsqm(value: number | null | undefined): string | null {
-  return value == null ? null : `${euros.format(value)} €/m²`
+const rentRate = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+
+export function formatPpsqm(value: number | null | undefined, kind?: string | null): string | null {
+  if (value == null) return null
+  return kind === 'for_rent' ? `${rentRate.format(value)} €/m²/mois` : `${euros.format(value)} €/m²`
 }
 
 export const PROPERTY_LABELS: Record<string, string> = {
   apartment: 'Appartement',
   house: 'Maison',
+  immeuble: 'Immeuble',
   land: 'Terrain',
   parking: 'Parking',
   other: 'Autre',

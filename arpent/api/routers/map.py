@@ -41,7 +41,7 @@ async def communes(
     bbox: Annotated[str, Query(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")],
     kind: Literal["for_sale", "for_rent"] = "for_sale",
 ) -> Any:
-    """Prix de vente au m² par commune dans la zone affichée, et annonces actives par commune."""
+    """Prix de vente ou loyers mensuels demandés au m² et annonces actives par commune."""
     box = parse_bbox(bbox)
     return await _run(map_communes.communes, box, kind)
 
@@ -100,7 +100,7 @@ async def building(
 
 @router.get("/place", response_model=Place, responses={**_UNAVAILABLE, 404: {"model": ApiError, "description": "commune inconnue"}})
 async def place(name: Annotated[str, Query(min_length=1, max_length=100)]) -> Any:
-    """Emprise d'une commune (là où elle a des ventes), pour centrer la carte."""
+    """Emprise des ventes ou des annonces d’une commune, pour centrer la carte."""
     found = await _run(map_communes.place, name)
     if found is None:
         raise HTTPException(status_code=404, detail="commune inconnue")

@@ -143,11 +143,12 @@ describe('ExplorerPage', () => {
   it.each([
     { first: 1, total: 21, next: 2 },
     { first: 1, total: 25, next: 2 },
-    { first: 499, total: 12000, next: 500 },
+    { first: 500, total: 10001, next: 501 },
+    { first: 761, total: 15225, next: 762 },
   ])('loads page $next on demand and stops with $total results', async ({ first, total, next }) => {
     const spy = stubApi({
       '/api/v1/listings': (url) => {
-        // Start near the API cap without having to fetch hundreds of pages.
+        // Start near the last page without having to fetch hundreds of pages.
         const page = Math.max(first, Number(url.searchParams.get('page')))
         return { body: makePage([makeCard(`p${page}`)], { total, page, page_size: 20 }) }
       },

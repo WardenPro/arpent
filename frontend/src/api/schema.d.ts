@@ -803,7 +803,7 @@ export interface paths {
     }
     /**
      * Communes
-     * @description Prix de vente au m² par commune dans la zone affichée, et annonces actives par commune.
+     * @description Prix de vente ou loyers mensuels demandés au m² et annonces actives par commune.
      */
     get: operations['communes_api_v1_map_communes_get']
     put?: never
@@ -843,7 +843,7 @@ export interface paths {
     }
     /**
      * Place
-     * @description Emprise d'une commune (là où elle a des ventes), pour centrer la carte.
+     * @description Emprise des ventes ou des annonces d’une commune, pour centrer la carte.
      */
     get: operations['place_api_v1_map_place_get']
     put?: never
@@ -1928,6 +1928,8 @@ export interface components {
       lng: number
       /** Median Ppsqm */
       median_ppsqm?: number | null
+      /** Rents */
+      rents?: number | null
       /** Sales */
       sales: number
     }
@@ -2003,6 +2005,8 @@ export interface components {
       median_ppsqm?: number | null
       /** Nom */
       nom: string
+      /** Rents */
+      rents?: number | null
       /** Sales */
       sales: number
     }
@@ -2230,6 +2234,8 @@ export interface components {
       price?: number | null
       /** Price Per Sqm */
       price_per_sqm?: number | null
+      /** Price Warning */
+      price_warning?: string | null
       /** Property Type */
       property_type?: string | null
       proximity?: components['schemas']['Proximity'] | null
@@ -2334,6 +2340,8 @@ export interface components {
       price?: number | null
       /** Price Per Sqm */
       price_per_sqm?: number | null
+      /** Price Warning */
+      price_warning?: string | null
       /** Property Type */
       property_type?: string | null
       proximity?: components['schemas']['Proximity'] | null
@@ -2464,6 +2472,8 @@ export interface components {
       departments: number
       /** Median Ppsqm */
       median_ppsqm?: number | null
+      /** Rents */
+      rents?: number | null
       /** Sales */
       sales: number
     }
@@ -6032,7 +6042,7 @@ export interface operations {
         kind?: 'for_sale' | 'for_rent' | 'car'
         /** @description Mots-clés, termes séparés par des virgules (« vue mer, piscine ») */
         q?: string | null
-        property_type?: ('apartment' | 'house' | 'land' | 'parking' | 'other') | null
+        property_type?: ('apartment' | 'house' | 'immeuble' | 'land' | 'parking' | 'other') | null
         city?: string | null
         zipcode?: string | null
         department?: string | null
@@ -6421,7 +6431,7 @@ export interface operations {
         kind?: 'for_sale' | 'for_rent'
         /** @description Mots-clés, termes séparés par des virgules (« vue mer, piscine ») */
         q?: string | null
-        property_type?: ('apartment' | 'house' | 'land' | 'parking' | 'other') | null
+        property_type?: ('apartment' | 'house' | 'immeuble' | 'land' | 'parking' | 'other') | null
         city?: string | null
         zipcode?: string | null
         department?: string | null

@@ -64,7 +64,7 @@ def _property_markets(rows: list[dict]) -> Iterator[tuple[dict, market.LocalMark
     """
     by_type: dict[Optional[str], list[dict]] = defaultdict(list)
     for r in rows:
-        if not (r.get("price") and r.get("lat") and r.get("lng")):
+        if not (r.get("price") and r.get("lat") and r.get("lng")) or scoring.sale_warning(r):
             continue
         needs_surface = market.basis_for(r.get("property_type")) != market.UNIT
         if needs_surface and not (r.get("surface") or 0) > 0:

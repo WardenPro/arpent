@@ -86,8 +86,17 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
               <p className="text-3xl font-semibold tracking-tight">
                 {formatPrice(listing.price, listing.kind)}
               </p>
-              {listing.kind !== 'for_rent' && (
-                <p className="text-sm text-muted">{formatPpsqm(listing.price_per_sqm)}</p>
+              {listing.price_warning ? (
+                <p className="text-sm font-medium text-accent-fg">
+                  {listing.price_warning} · montant non comparable à une vente classique. Décote et
+                  mensualité non calculées.
+                </p>
+              ) : (
+                listing.kind !== 'for_rent' && (
+                  <p className="text-sm text-muted">
+                    {formatPpsqm(listing.price_per_sqm, listing.kind)}
+                  </p>
+                )
               )}
             </div>
             <FavoriteButton card={listing} className="bg-panel-hover p-2.5 text-fg" />
@@ -114,7 +123,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
           )}
           <Facts listing={listing} />
           <PriceHistoryBlock detail={query.data} />
-          <BudgetBlock listing={listing} />
+          {!listing.price_warning && <BudgetBlock listing={listing} />}
           {!car && <ProfileBlock listing={listing} />}
           <MarketBlock detail={query.data} />
           {/* Schools and flood zones say nothing about a used car. */}

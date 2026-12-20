@@ -110,6 +110,12 @@ def run(assistant, now):
     return asyncio.run(watch.run_once(assistant, now=now))
 
 
+def test_a_non_comparable_price_is_not_suggested_to_the_watch_agent(monkeypatch):
+    event = alerts.Event("new_listing", "viager", 123, "Viager", "")
+    monkeypatch.setattr(watch, "listing_cards", lambda ids: {"viager": {"price_warning": "Viager"}})
+    assert asyncio.run(watch.shortlist([event])) == []
+
+
 def test_live_run_then_the_model_picks_and_only_its_picks_are_notified(listings, figures):  # noqa: F811 — pytest fixture injection
     uid = _user()
     sid = _search(uid)

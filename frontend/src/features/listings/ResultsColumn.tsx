@@ -1,16 +1,15 @@
 import { ChevronDown, ChevronUp, PanelLeftClose, SearchX, X } from 'lucide-react'
 import { useEffect, useRef, type RefObject } from 'react'
-import type { ListingCard } from '../../api/client'
+import type { ListingCard, SearchPage } from '../../api/client'
+import { lastPage } from '../../api/listings'
 import { formatCount, type SchoolLevel } from '../../lib/format'
 import { SORT_LABELS, type Sort } from '../../lib/searchParams'
 import { CompactCard } from './CompactCard'
-import { Pagination } from './Pagination'
+import { Pagination, ResultLimit } from './Pagination'
 
 interface Props {
-  total: number | null
+  result?: SearchPage
   page: number
-  pages: number
-  listings: ListingCard[]
   /** Nothing to show yet: the first page is on its way. */
   loading: boolean
   /** A new page or a new filter loads over the rows on screen. */
@@ -58,7 +57,7 @@ export function ResultsColumn(p: Props) {
     list.current?.scrollTo?.({ top: 0 })
   }, [p.page])
 
-  const count = p.total == null ? '' : formatCount(p.total, 'bien', 'biens')
+  const count = p.result ? formatCount(p.result.total, 'bien', 'biens') : ''
   return (
     <aside
       aria-label="Liste des annonces"
@@ -116,6 +115,7 @@ export function ResultsColumn(p: Props) {
         className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
         aria-busy={p.busy}
       >
+        <ResultLimit result={p.result} />
         {p.featured.length > 0 && (
           <section
             aria-label="Sélection sur la carte"
@@ -149,7 +149,7 @@ export function ResultsColumn(p: Props) {
         )}
         <Rows {...p} rows={rows} />
       </div>
-      <Pagination page={p.page} pages={p.pages} onPage={p.onPage} />
+      <Pagination page={p.page} pages={p.result ? lastPage(p.result) : 0} onPage={p.onPage} />
     </aside>
   )
 }
@@ -178,7 +178,7 @@ function Rows(p: Props & { rows: RefObject<Map<string, HTMLElement>> }) {
         </button>
       </div>
     )
-  if (p.listings.length === 0)
+  if (!p.result?.listings.length)
     return (
       <div role="status" className="flex flex-col items-center gap-2 py-12 text-center text-sm">
         <SearchX size={24} className="text-muted" aria-hidden />
@@ -190,7 +190,7 @@ function Rows(p: Props & { rows: RefObject<Map<string, HTMLElement>> }) {
     )
   return (
     <ul aria-label="Annonces" className="space-y-1">
-      {p.listings.map((card) => (
+      {p.result.listings.map((card) => (
         <li key={card.id}>
           <CompactCard
             ref={(el) => {

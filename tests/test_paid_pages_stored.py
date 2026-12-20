@@ -211,6 +211,9 @@ async def test_without_dvf_a_building_is_compared_only_to_other_buildings(paged,
         ad.location.city = city
         ad.attributes["Surface"] = "100 m²"
     peers = [_listing(f"{paged.tag}-{i}", price=200_000, type_de_bien="Immeuble") for i in range(5)]
+    viager = _listing(f"{paged.tag}-viager", price=50_000, type_de_bien="Immeuble")
+    viager.description = "Immeuble de rapport en viager occupé"
+    peers.append(viager)
     for ad in peers:
         ad.location.city = city
     store.upsert_listings((ad, {"kind": "for_sale", "property_type": "immeuble", "surface": 100})
@@ -220,7 +223,7 @@ async def test_without_dvf_a_building_is_compared_only_to_other_buildings(paged,
     found = await immo.run(city=city, property_type="immeuble")
     [result] = found["results"]
     assert result["market_reference"] == "cache_listings"
-    assert result["cohort_size"] == 5  # excludes the building itself and the flat
+    assert result["cohort_size"] == 5  # excludes the building itself, the viager and the flat
     assert result["decote_pct"] == 25
 
 
@@ -238,7 +241,9 @@ async def test_house_search_uses_local_candidates_and_accounts_for_dpe(paged, pr
     unlocated, unsized = house("unlocated"), house("unsized")
     unlocated.location.lat = None
     del unsized.attributes["Surface"]
-    property_page.listings = [good, poor, unknown, unlocated, unsized]
+    viager = house("viager")
+    viager.description = "Vente en viager"
+    property_page.listings = [good, poor, unknown, unlocated, unsized, viager]
 
     found = await immo.run(city="Metz", property_type="house", department="57")
     assert paged.search.call_args.kwargs["filters"]["property_type"] == "house"
@@ -248,6 +253,7 @@ async def test_house_search_uses_local_candidates_and_accounts_for_dpe(paged, pr
     assert [c.key for c in candidates] == [good.id, poor.id, unknown.id]
     results = {r["url"]: r for r in found["results"]}
     assert unsized.url not in results and results[unlocated.url]["market_reference"] == "dvf_commune"
+    assert viager.url not in results and _row(viager.id)["price"] == 150_000
     assert results[unknown.url]["dpe"] == "—"
     assert results[poor.url]["penalties"] != results[good.url]["penalties"]
     assert results[poor.url]["score"] < results[good.url]["score"]

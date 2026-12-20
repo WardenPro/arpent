@@ -210,6 +210,11 @@ def bbox_degrees(lat: float, radius_m: float) -> tuple[float, float]:
     return dlat, dlng
 
 
+# Several sales can share one address. Ties at the cutoff must select the
+# same values for a single listing, a page and the full ranking pool.
+SALE_TIEBREAK = "d.date_mutation DESC, d.latitude, d.longitude, d.dim, d.value"
+
+
 def distance_sql(lat_col: str | float, lng_col: str | float) -> str:
     """Equirectangular distance in metres between a DVF row and a candidate."""
     return (
@@ -634,7 +639,7 @@ def _query(
             FROM (VALUES {_values_clause(candidates)}) AS v(cid, lat, lng, dim)
         ),
         near AS (
-            SELECT d.latitude, d.longitude,
+            SELECT d.latitude, d.longitude, d.date_mutation,
                    {b['value']} AS value,
                    {b['dim']}   AS dim,
                    {b['flag']}  AS flagged,
@@ -649,9 +654,9 @@ def _query(
         pairs AS (
             SELECT c.cid, d.value, d.dim, d.flagged,
                    {dist} AS dist_m,
-                   row_number() OVER (PARTITION BY c.cid ORDER BY {dist}) AS rn,
+                   row_number() OVER (PARTITION BY c.cid ORDER BY {dist}, {SALE_TIEBREAK}) AS rn,
                    row_number() OVER (PARTITION BY c.cid, d.flagged
-                                      ORDER BY {dist}) AS rn_flag
+                                      ORDER BY {dist}, {SALE_TIEBREAK}) AS rn_flag
             FROM cand c
             JOIN clean d
               ON d.latitude  BETWEEN c.lat - ? AND c.lat + ?

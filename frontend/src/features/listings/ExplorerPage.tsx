@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
 import { useListingCards } from '../../api/chats'
-import { MAX_PAGE, parseQuery, useListingsSearch } from '../../api/listings'
+import { pageLimit, parseQuery, useListingsSearch } from '../../api/listings'
 import { formatCount, formatPpsqm, type SchoolLevel } from '../../lib/format'
 import {
   applyParsed,
@@ -22,6 +22,7 @@ import { FiltersDrawer } from './FiltersDrawer'
 import { ListingCardSkeleton, ListingCardView } from './ListingCardView'
 import { useMapPanels } from './map/panels'
 import { MapExplorer } from './MapExplorer'
+import { ResultLimit } from './Pagination'
 import { SaveSearchDialog } from './SaveSearchDialog'
 import { SearchBox } from './SearchBox'
 import { sortCards } from './sortCards'
@@ -62,7 +63,10 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   const filters = useMemo(() => filtersFromParams(params), [params])
   const view: View = params.get('vue') === 'carte' ? 'map' : 'list'
   // The map view's numbered page; the list view scrolls instead.
-  const page = Math.min(Math.max(Math.trunc(Number(params.get('page'))) || 1, 1), MAX_PAGE)
+  const page = Math.min(
+    Math.max(Math.trunc(Number(params.get('page'))) || 1, 1),
+    pageLimit(filters.kind),
+  )
   const [drawer, setDrawer] = useState(false)
   const [saving, setSaving] = useState(false)
   const picked = !!selection?.picked
@@ -72,7 +76,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   const search = useListingsSearch(filters, view === 'list')
   const cards = useListingCards(selection?.ids ?? [])
   // « Zones comparables » and « Fiche bâtiment », over the map view.
-  const panels = useMapPanels()
+  const panels = useMapPanels(filters.kind === 'for_rent')
 
   // A new search starts at page 1, whatever the view.
   const go = (next: SearchFilters, nextView: View = view, nextPage = 1) => {
@@ -180,7 +184,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         <Heading className="text-2xl font-semibold tracking-tight">Explorer les annonces</Heading>
         {!picked && first?.median_ppsqm != null && (
           <p className="text-sm text-muted">
-            Médiane de la sélection : {formatPpsqm(first.median_ppsqm)}
+            Médiane de la sélection : {formatPpsqm(first.median_ppsqm, filters.kind)}
           </p>
         )}
       </header>
@@ -221,11 +225,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         onReset={() => go({})}
         onSave={() => setSaving(true)}
       />
-      {!picked && first?.ranked_within != null && first.total > first.ranked_within && (
-        <p className="text-xs text-muted">
-          Tri calculé sur les {first.ranked_within} annonces les plus récentes de la sélection.
-        </p>
-      )}
+      {!picked && <ResultLimit result={first} />}
       <Results
         state={picked ? cards : search}
         more={picked ? undefined : search}

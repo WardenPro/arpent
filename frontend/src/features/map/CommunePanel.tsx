@@ -17,6 +17,8 @@ type Props = {
 /** A clicked commune: its market and a way into its ads. */
 export function CommunePanel({ commune, kind, filters, onClose }: Props) {
   const name = commune.commune ?? commune.code_commune
+  const renting = kind === 'for_rent'
+  const filtered = Object.keys(filters).length > 0
   return (
     <aside
       aria-label={`Commune : ${name}`}
@@ -34,18 +36,21 @@ export function CommunePanel({ commune, kind, filters, onClose }: Props) {
         </button>
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-y-1 text-sm">
-        <dt className="text-muted">Prix de vente</dt>
-        <dd>{formatPpsqm(commune.median_ppsqm) ?? '—'}</dd>
-        <dt className="text-muted">Ventes (DVF)</dt>
-        <dd>{count.format(commune.sales)}</dd>
-        <dt className="text-muted">{kind === 'for_rent' ? 'Locations' : 'Ventes'} en ligne</dt>
+        <dt className="text-muted">{renting ? 'Loyer médian' : 'Prix de vente'}</dt>
+        <dd>{formatPpsqm(commune.median_ppsqm, kind) ?? '—'}</dd>
+        <dt className="text-muted">{renting ? 'Loyers retenus' : 'Ventes (DVF)'}</dt>
+        <dd>{count.format(renting ? (commune.rents ?? 0) : commune.sales)}</dd>
+        <dt className="text-muted">{renting ? 'Locations' : 'Ventes'} en ligne</dt>
         <dd>{count.format(commune.ads)}</dd>
       </dl>
+      <p className="mt-2 text-xs text-muted">
+        Total de la commune dans la zone affichée, tous critères confondus.
+      </p>
       <Link
         to={explorerHref(commune, kind, filters)}
         className="mt-4 inline-block rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
       >
-        Voir les {count.format(commune.ads)} annonces
+        {filtered ? 'Voir les annonces filtrées' : 'Voir les annonces de la commune'}
       </Link>
     </aside>
   )

@@ -262,7 +262,23 @@ function ZoneLine({
   )
 }
 
+const gapNumber = new Intl.NumberFormat('fr-FR', {
+  signDisplay: 'exceptZero',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+function Gap({ value, unit }: { value: number; unit: '%' | 'points' }) {
+  return (
+    <span className="block text-xs text-muted tabular-nums">
+      {gapNumber.format(value).replace('-', '−')} {unit} par rapport à la réf.
+    </span>
+  )
+}
+
 function Prices({ zones }: { zones: Zone[] }) {
+  const ref = zones[0]
+  const base = ref?.found && !ref.errors.dvf ? ref.prices?.median : null
   const priced = zones.flatMap((z) =>
     z.prices?.p25 != null && z.prices.p75 != null ? [z.prices] : [],
   )
@@ -309,6 +325,9 @@ function Prices({ zones }: { zones: Zone[] }) {
               {p?.n ? (
                 <span className="text-[11px] text-muted">{plural(p.n, 'vente', 'ventes')}</span>
               ) : null}
+              {i > 0 && p?.median != null && base != null && base > 0 && (
+                <Gap value={(100 * (p.median - base)) / base} unit="%" />
+              )}
             </ZoneLine>
           )
         })}
@@ -322,6 +341,8 @@ const H = 120
 const PAD = 14
 
 function Evolution({ zones }: { zones: Zone[] }) {
+  const ref = zones[0]
+  const base = ref?.found && !ref.errors.dvf ? ref.evolution : null
   const years = [
     ...new Set(zones.flatMap((z) => z.evolution?.years.map((y) => y.year) ?? [])),
   ].sort()
@@ -384,6 +405,15 @@ function Evolution({ zones }: { zones: Zone[] }) {
                   <span className="text-muted">
                     de {e.from_year} à {e.to_year}
                   </span>
+                  {i > 0 &&
+                    base?.change_pct != null &&
+                    (e.from_year === base.from_year && e.to_year === base.to_year ? (
+                      <Gap value={e.change_pct - base.change_pct} unit="points" />
+                    ) : (
+                      <span className="block text-xs text-muted">
+                        Période différente de la réf.
+                      </span>
+                    ))}
                 </span>
               ) : (
                 <span className="text-muted">pas assez de ventes par année</span>

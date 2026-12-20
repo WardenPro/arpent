@@ -25,6 +25,7 @@ export interface ChoroplethZone {
   /** Sales-weighted €/m² over the box; null when nothing in it is priced. */
   medianPpsqm: number | null
   sales: number
+  rents?: number
   /** Priced units on screen: communes, sections… */
   units: number
 }
@@ -67,6 +68,7 @@ export function fromCommunes(map: CommunesMap): Choropleth {
       ? {
           medianPpsqm: map.zone.median_ppsqm ?? null,
           sales: map.zone.sales,
+          rents: map.zone.rents ?? undefined,
           units: map.zone.communes,
         }
       : null,
@@ -137,7 +139,6 @@ export function useChoropleth(
   source: ChoroplethSource = DEFAULT_SOURCE,
 ): ChoroplethState {
   const communes = useCommunes(source === 'commune' ? bbox : null, kind)
-  // Sale prices only, whatever the market shown: `kind` does not apply.
   const sections = useSections(source === 'section' ? bbox : null)
   const query = source === 'section' ? sections : communes
   // A new object makes MapLibre reload every polygon, even on a row hover.

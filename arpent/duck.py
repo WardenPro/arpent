@@ -17,13 +17,15 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 from .duckdb_ext import load_extension
 from .opendata import DVF_DB_PATH
 from .store import _DEFAULT_PATH as LISTINGS_DB
+from .text import fold
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +75,25 @@ def connect() -> Any:
         con.execute(f"ATTACH '{path_literal}' AS lbc (TYPE sqlite, READ_ONLY)")
         _con, _opened = con, (con, opened)
     return _con
+
+
+def commune_key(name: str) -> str:
+    return re.sub(r"[-'’\s]+", " ", fold(name).replace("œ", "oe")).strip()
+
+
+def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> str:
+    """The SQL equivalent of commune_key, with optional PLM arrondissement folding."""
+    name = (f"trim(regexp_replace(replace(lower(strip_accents({column})), 'œ', 'oe'), "
+            "'[-''’[:space:]]+', ' ', 'g'))")
+    if parent:
+        return (f"regexp_replace({name}, "
+                r"'^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$', '\1')")
+    return name
+
+
+def commune_match(column: Literal["commune", "city"]) -> str:
+    """Bind the same name twice so Paris also finds its arrondissements."""
+    return f"({commune_sql(column)} = ? OR {commune_sql(column, parent=True)} = ?)"
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:

@@ -239,6 +239,9 @@ def test_budget_of_a_rental_is_the_income_it_asks_for(api, explorer):  # noqa: F
     "UPDATE listings SET kind = 'car' WHERE id = 'commerce'",
     "UPDATE listings SET price = NULL WHERE id = 'commerce'",
     "UPDATE listings SET price = 0 WHERE id = 'commerce'",
+    "UPDATE listings SET price = 1 WHERE id = 'commerce'",
+    "UPDATE listings SET title = 'Recherche appartement T2 ou T3' WHERE id = 'commerce'",
+    "UPDATE listings SET description = 'Vente en viager' WHERE id = 'commerce'",
 ])
 def test_no_budget_for_a_car_or_an_ad_without_a_price(api, explorer, sql):  # noqa: F811
     _edit(explorer, sql)

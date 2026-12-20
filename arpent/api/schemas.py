@@ -46,6 +46,7 @@ class ListingCard(BaseModel):
     url: Optional[str] = None
     price: Optional[float] = None
     price_per_sqm: Optional[float] = None
+    price_warning: Optional[str] = None
     surface: Optional[float] = None
     rooms: Optional[int] = None
     bedrooms: Optional[int] = None
@@ -323,6 +324,7 @@ class CommuneOut(BaseModel):
     code_commune: str
     commune: Optional[str] = None
     sales: int
+    rents: Optional[int] = None
     median_ppsqm: Optional[float] = None
     lat: float
     lng: float
@@ -336,6 +338,7 @@ class DepartmentOut(BaseModel):
     code: str
     nom: str
     sales: int
+    rents: Optional[int] = None
     median_ppsqm: Optional[float] = None
     ads: int
     lat: float
@@ -347,6 +350,7 @@ class MapZone(BaseModel):
     communes: int
     departments: int = 0
     sales: int
+    rents: Optional[int] = None
     ads: int
     median_ppsqm: Optional[float] = None
 

@@ -291,7 +291,7 @@ def test_lookup_strips_the_arrondissement_suffix(monkeypatch):
 
     def fake(sql, params):
         seen.append(params)
-        return [{"commune": answers[params[0]]}] if params[0] in answers else []
+        return [{"commune": answers[key], "name": key} for key in params[0] if key in answers]
 
     monkeypatch.setattr(duck, "query", fake)
     assert dvf_commune_lookup("paris") == "Paris"
@@ -300,8 +300,10 @@ def test_lookup_strips_the_arrondissement_suffix(monkeypatch):
     assert dvf_commune_lookup("nancy") == "Nancy"
     assert dvf_commune_lookup("saint etienne") == "Saint-Étienne"
     assert dvf_commune_lookup("tombouctou") is None
-    # La même phrase sert au nom exact et au préfixe d'arrondissement.
-    assert seen[0] == ("paris", "paris")
+    seen.clear()
+    result = parse("Maison au calme avec jardin à Saint-Étienne")
+    assert result["filters"]["city"] == "Saint-Étienne"
+    assert len(seen) == 1 and "saint etienne" in seen[0][0]
 
 
 # -------------------------------------------------- bugs corrigés : nombres, mots vides, voitures

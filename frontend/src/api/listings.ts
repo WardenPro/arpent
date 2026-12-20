@@ -1,9 +1,16 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { BudgetSettings } from '../lib/budget'
-import { api, unwrap, type SearchFilters } from './client'
+import { api, unwrap, type SearchFilters, type SearchPage } from './client'
 
 export const PAGE_SIZE = 20
-export const MAX_PAGE = 500
+export function pageLimit(kind: SearchFilters['kind']) {
+  return kind === 'car' ? 500 : 2_147_483_647
+}
+
+/** Ranked searches only sort a bounded pool. Beyond that pool the API returns empty pages. */
+export function lastPage(result: SearchPage) {
+  return Math.ceil((result.ranked_within ?? result.total) / result.page_size)
+}
 
 function fetchPage(filters: SearchFilters, page: number) {
   return unwrap(
@@ -20,7 +27,7 @@ export function useListingsSearch(filters: SearchFilters, enabled = true) {
     queryFn: ({ pageParam }) => fetchPage(filters, pageParam),
     initialPageParam: 1,
     getNextPageParam: (last) =>
-      last.page * last.page_size < last.total && last.page < MAX_PAGE ? last.page + 1 : undefined,
+      last.page < Math.min(lastPage(last), pageLimit(filters.kind)) ? last.page + 1 : undefined,
     // Keeps the old results on screen while a new filter loads, instead of
     // flashing skeletons on every chip removal.
     placeholderData: keepPreviousData,
