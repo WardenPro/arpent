@@ -8,6 +8,12 @@ give up. The fetch chain itself is the adapter's job and is not retested here.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -99,6 +105,42 @@ def test_a_rental_sweep_keeps_the_property_fields_and_department(sweeper):
         "kind": "for_rent", "department": "74", "property_type": "apartment",
         "surface": 48, "rooms": 2, "dpe": "B",
     })]
+
+
+@pytest.mark.parametrize("args", [[], ["-v"]])
+def test_cli_keeps_progress_off_stdout_and_only_shows_it_in_verbose_mode(tmp_path, args):
+    # A fresh process matters here: the first logging configuration wins.
+    script = """
+import logging
+from arpent.indexer import __main__ as cli
+
+async def sweep(department, **kwargs):
+    log = logging.getLogger("arpent.indexer.area")
+    log.info("collecte en cours")
+    log.warning("avertissement")
+    return {"stopped": None, "complete": True}
+
+cli.sweep = sweep
+raise SystemExit(cli.main())
+"""
+    env = {"HOME": str(tmp_path), "ARPENT_DOTENV": "0",
+           "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    result = subprocess.run([sys.executable, "-c", script, "--department", "54", *args],
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"stopped": None, "complete": True}
+    assert "avertissement" in result.stderr
+    assert ("collecte en cours" in result.stderr) == bool(args)
+
+
+async def test_progress_and_report_count_the_same_announced_ads(sweeper, monkeypatch, caplog):
+    s = sweeper(lambda lo, hi: 0)
+    bands = [sw.Band(0, 50_000, total=0), sw.Band(50_000, 100_000, total=7)]
+    monkeypatch.setattr(s, "plan", AsyncMock(return_value=bands))
+    with caplog.at_level(logging.INFO, logger=sw.__name__):
+        report = await s.run()
+    assert (report["bands"], report["announced"]) == (2, 7)
+    assert "plan: 2 bands, 7 ads announced" in caplog.messages
 
 
 def test_small_bands_are_not_split(sweeper):
