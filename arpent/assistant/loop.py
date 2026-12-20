@@ -354,7 +354,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         retry = boost = False  # equivalent mutant: None is as false
         truncated = not reply.tool_calls and info.get("stop") == "length"
         if not reply.tool_calls and not reply.content[len(said):].strip():
-            truncated = False
+            truncated = False  # equivalent mutant: None also fails both truth tests below
             # Seen in production: a small model spent its 4 096 output tokens
             # thinking, then stopped with nothing; the turn ended on that blank,
             # after two replies that only announced the work.

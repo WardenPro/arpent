@@ -241,9 +241,11 @@ async def test_house_search_uses_local_candidates_and_accounts_for_dpe(paged, pr
     unlocated, unsized = house("unlocated"), house("unsized")
     unlocated.location.lat = None
     del unsized.attributes["Surface"]
-    viager = house("viager")
+    viager, wanted, symbolic = house("rente"), house("buyer"), house("symbolic")
     viager.description = "Vente en viager"
-    property_page.listings = [good, poor, unknown, unlocated, unsized, viager]
+    wanted.title = "Nous cherchons une maison à Metz"
+    symbolic.price = Money(amount=1)
+    property_page.listings = [good, poor, unknown, unlocated, unsized, viager, wanted, symbolic]
 
     found = await immo.run(city="Metz", property_type="house", department="57")
     assert paged.search.call_args.kwargs["filters"]["property_type"] == "house"
@@ -253,7 +255,8 @@ async def test_house_search_uses_local_candidates_and_accounts_for_dpe(paged, pr
     assert [c.key for c in candidates] == [good.id, poor.id, unknown.id]
     results = {r["url"]: r for r in found["results"]}
     assert unsized.url not in results and results[unlocated.url]["market_reference"] == "dvf_commune"
-    assert viager.url not in results and _row(viager.id)["price"] == 150_000
+    for special in (viager, wanted, symbolic):
+        assert special.url not in results and _row(special.id)["price"] == special.price.amount
     assert results[unknown.url]["dpe"] == "—"
     assert results[poor.url]["penalties"] != results[good.url]["penalties"]
     assert results[poor.url]["score"] < results[good.url]["score"]

@@ -106,6 +106,12 @@ def test_all_15225_properties_can_be_paged_in_price_order(reg):
         assert not cache_search.search(CacheQuery(offset=2**31 - 1))["listings"]
 
 
+def test_offset_wins_over_page_and_reports_the_page_of_the_first_result(reg):
+    result = cache_search.search(CacheQuery(sort="price_asc", offset=3, page=8, page_size=2))
+    assert result["page"] == 2
+    assert ids(result) == ids(search(sort="price_asc"))[3:5]
+
+
 def test_price_bounds_are_inclusive(reg):
     # 90 000 et 95 000 sont des prix exacts du jeu : une borne égale les garde.
     inside = found(price_min=90_000, price_max=95_000)
@@ -383,11 +389,10 @@ def test_discount_sort_ranks_within_a_bounded_pool(reg, monkeypatch):
     assert out["ranked_within"] == 3
     assert len(out["listings"]) == 3
     assert out["total"] > 3
-    with patch.object(market, "local_markets_sync") as dvf:
+    with patch.object(cache_search, "_rows", side_effect=AssertionError):
         assert not cache_search.search(CacheQuery(sort="discount", page=2, page_size=3))["listings"]
-        dvf.assert_not_called()
-    # Sous le plafond, aucune mention.
-    monkeypatch.setattr(cache_search, "RANK_POOL", 1000)
+    # À la limite exacte, aucun résultat n'est écarté.
+    monkeypatch.setattr(cache_search, "RANK_POOL", out["total"])
     assert search(sort="discount")["ranked_within"] is None
 
 
@@ -413,6 +418,11 @@ def test_discount_pagination_has_no_overlap(reg):
         seen += got
         page += 1
     assert len(seen) == len(set(seen)) == total
+
+
+def test_a_viager_warning_overrides_a_previously_computed_score():
+    card = cache_search.card(_row("special", title="Viager occupé"), {"score": 99, "decote_pct": 79})
+    assert card["price_warning"] == "Viager" and card["market"] is None
 
 
 def test_non_comparable_prices_are_identified_and_never_graded(reg):
@@ -461,7 +471,10 @@ def test_city_is_a_commune_not_a_substring(reg):
     assert found(city="Nancy-sur-Cluses") == {"cluses"}
     assert found(city="saint etienne") == {"st"}
     assert found(city="L’Haÿ les Roses") == {"haÿ"}
+    assert found(city="Paris 15e Arrondissement") == {"paris15"}
     assert found(city="Paris") == {"paris15"}
+    assert query_parse.parse("appartement à Paris")["filters"] == {
+        "property_type": "apartment", "city": "Paris"}
 
 
 def test_property_types_in_a_city_outside_dvf(reg):

@@ -429,7 +429,18 @@ def test_unknown_metric_falls_back_instead_of_reaching_sql(client):
     assert v["value"] == v["median_ppsqm"]
 
 
-def test_listings_are_scored_but_a_viager_only_has_a_warning(client):
+@pytest.mark.parametrize("route, key", [
+    ("listings?kind=for_sale", "listings"),
+    ("cells?zoom=13&source=listings&kind=for_rent", "features"),
+    ("cells?zoom=13&source=yield", "features"),
+])
+def test_property_maps_also_require_the_whole_city_name(client, route, key):
+    path = f"/api/{route}&bbox={BBOX}&city="
+    assert client.get(path + "nancy").json()[key]
+    assert client.get(path + "nan").json()[key] == []
+
+
+def test_listings_are_scored_but_a_viager_only_has_a_warning(client, monkeypatch):
     body = client.get(f"/api/listings?bbox={BBOX}&property_type=apartment").json()["listings"]
     by_id = {x["id"]: x for x in body}
     assert set(by_id) == {"bargain", "viager", "market"}
@@ -440,6 +451,11 @@ def test_listings_are_scored_but_a_viager_only_has_a_warning(client):
     assert by_id["market"]["score"] == 0
     # The body is the bulk of the payload and only the dossier needs it.
     assert "description" not in by_id["bargain"]
+    monkeypatch.setattr(data, "neighbourhood_trend", lambda _: pytest.fail("No trend for a viager"))
+    detail = client.get("/api/listing/viager").json()
+    assert detail["listing"]["price_warning"] == by_id["viager"]["price_warning"]
+    assert "scoring" not in detail and "trend" not in detail
+    assert detail["sales"] and detail["cells"]
 
 
 def test_dossier_carries_cohort_sales_and_the_h3_stack(client):

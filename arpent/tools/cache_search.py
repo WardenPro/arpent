@@ -258,7 +258,7 @@ def search(cq: CacheQuery) -> dict:
     # Never give SQL an offset outside the set we just counted.
     if offset >= (ranked_within or summary["total"]):
         rows: list[dict] = []
-        scores: dict[str, dict] = {}
+        scores: dict[str, dict] = {}  # equivalent mutant: an empty page never reads scores
     elif ranked:
         pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
         rows, scores = _ranked_page(pool, cq, offset)

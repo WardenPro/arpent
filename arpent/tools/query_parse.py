@@ -374,6 +374,7 @@ def _communes(phrases: list[str]) -> dict[str, str]:
     from ..duck import commune_sql, query
 
     # Only the fixed SQL for the column is interpolated. The phrases are bound below.
+    name = commune_sql("commune", parent=True)  # equivalent mutant: DuckDB ignores identifier case
     rows = query(
         f"""WITH names AS MATERIALIZED (
                 SELECT commune, sum(n) AS weight, 0 AS source
@@ -382,13 +383,14 @@ def _communes(phrases: list[str]) -> dict[str, str]:
                 SELECT city, count(*), 1 FROM lbc.listings
                 WHERE kind IN ('for_sale', 'for_rent') AND removed_at IS NULL GROUP BY city
             )
-            SELECT commune, {commune_sql('commune', parent=True)} AS name FROM names
+            SELECT commune, {name} AS name FROM names
             WHERE name IN (SELECT unnest(?))
             ORDER BY source, weight DESC, commune""",  # nosec B608
         (phrases,),
     )
     names: dict[str, str] = {}
     for r in rows:
+        # equivalent mutant: re.I ignores the case of the arrondissement suffix in the pattern.
         names.setdefault(r["name"], re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "",
                                            r["commune"], flags=re.I))
     return names

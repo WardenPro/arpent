@@ -168,11 +168,13 @@ def sale_warning(row: dict) -> Optional[str]:
     """Why the advertised amount cannot be valued or financed as a sale."""
     if row.get("kind") != "for_sale":
         return None
+    # equivalent mutant: the fallback "XXXX" matches neither a buyer request nor a special sale.
     title = row.get("title") or ""
     if BUYER_TITLE.match(title):
         return "Demande d’achat"
     if row.get("price") is not None and row["price"] <= 1:
         return "Prix symbolique"
+    # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"
     for pattern, label in SPECIAL_SALES:
         if pattern.search(text):

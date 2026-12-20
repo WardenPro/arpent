@@ -121,12 +121,14 @@ FROM bins GROUP BY cell ORDER BY n DESC, cell LIMIT ?
 def _rent_stats(bbox: tuple[float, float, float, float],
                 departments: Optional[list[str]] = None) -> tuple[dict, dict]:
     if departments is None:
-        code = "insee_code"
+        code = "insee_code"  # equivalent mutant: DuckDB ignores identifier case
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         where = "lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?"
         params: tuple[Any, ...] = _box(bbox)
     else:
         code = """CASE WHEN insee_code LIKE '97%' THEN substr(insee_code, 1, 3)
                        ELSE substr(insee_code, 1, 2) END"""
+        # equivalent mutant: DuckDB ignores the case of SQL keywords, columns and function names
         where = "code_commune IN (SELECT unnest(?))"
         params = (departments,)
     rows = query(f"""
@@ -230,6 +232,7 @@ def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, An
                    if d.bbox[0] <= e and d.bbox[2] >= w and d.bbox[1] <= n and d.bbox[3] >= s)
     rental = kind == "for_rent"
     if rental:
+        # equivalent mutant: for full departments _rent_stats filters by code alone and never reads bbox.
         prices, zone = _rent_stats(bbox, shown)
         ads = {code: r["ads"] for code, r in prices.items()}
     else:
@@ -301,11 +304,12 @@ def place(name: str) -> Optional[dict[str, Any]]:
     params = (commune_key(name),) * 2
     rows = query(_PLACE_SQL, params)
     if not rows or rows[0]["lat"] is None:
+        city = commune_match("city")  # equivalent mutant: DuckDB ignores identifier case
         rows = query(
             f"""SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
                        avg(lat) AS lat, avg(lng) AS lng
                 FROM lbc.listings WHERE removed_at IS NULL AND kind IN ('for_sale', 'for_rent')
-                  AND lat IS NOT NULL AND lng IS NOT NULL AND {commune_match("city")}""",  # nosec B608
+                  AND lat IS NOT NULL AND lng IS NOT NULL AND {city}""",  # nosec B608
             params,
         )
     row = rows[0] if rows else None

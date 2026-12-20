@@ -585,12 +585,14 @@ async def blank_play(script, **kw):
     return events, history, fake
 
 
-async def test_an_explicit_output_limit_is_visible_live_and_after_reopening():
+async def test_an_explicit_output_limit_is_visible_live_and_after_reopening(caplog):
+    caplog.set_level("INFO", logger="arpent.assistant.trace")
     partial = "Le dix-huitième point porte sur"
     events, history, fake = await blank_play([{"blank": "length", "text": partial}])
     text = "".join(e.data["text"] for e in events if e.type == "token")
     assert history[-1].content == events[-1].data["text"] == text == partial + "\n\n" + loop.TRUNCATED
     assert len(fake.limits) == 1
+    assert json.loads(caplog.records[-1].getMessage())["reason"] == "truncated"
     _, complete, _ = await blank_play([{"text": partial}])
     assert complete[-1].content == partial  # no guessing from punctuation
 

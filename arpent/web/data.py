@@ -402,6 +402,7 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
     for key in _LIKE_FILTERS:
         raw = filters.get(key)
         if raw and key == "city" and kind in ("for_sale", "for_rent"):
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             sql += " AND " + commune_match("city")
             params.extend([commune_key(str(raw))] * 2)
         elif raw:

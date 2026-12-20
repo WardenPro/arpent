@@ -70,9 +70,15 @@ def test_homes_offer_a_minimum_room_count_even_when_the_model_omits_it(kind):
     assert "rayon" in json.loads(text)["consigne"]
 
 
-def test_the_card_drops_inapplicable_room_counts():
+def test_a_type_only_prompt_also_asks_for_location_and_budget():
+    _, block = show({"fields": ["property_type"]})
+    assert block["fields"] == ["transaction", "property_type", "place", "budget_max"]
+
+
+@pytest.mark.parametrize("kind", ["land", "parking"])
+def test_the_card_drops_inapplicable_room_counts(kind):
     _, block = show({"fields": ["place", "rooms_min"],
-                     "values": {"property_type": "land", "rooms_min": 3}})
+                     "values": {"property_type": kind, "rooms_min": 3}})
     assert "rooms_min" not in block["fields"] and "rooms_min" not in block["values"]
 
 
