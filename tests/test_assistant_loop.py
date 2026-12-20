@@ -629,3 +629,10 @@ async def test_no_retry_without_calls_left():
     _, history, fake = await blank_play([{"blank": "length"}], max_calls=2)
     assert fake.turn == 1
     assert history[-1].content.startswith("_Le modèle n'a rien renvoyé")
+
+
+def test_more_room_never_means_less():
+    assert loop.boosted(4096) == 8192
+    assert loop.boosted(loop.BOOST_TOKENS // 2 + 1) == loop.BOOST_TOKENS
+    assert loop.boosted(256_000) == 256_000  # a big limit is kept, not cut to the ceiling
+    assert loop.boosted(loop.BOOST_TOKENS) == loop.BOOST_TOKENS

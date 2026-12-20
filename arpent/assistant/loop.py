@@ -326,7 +326,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         try:
             async for ev in _model(turn, sent, tools, reply, answer_only=last or asking,
                                    info=info,
-                                   max_tokens=min(turn.max_tokens * 2, BOOST_TOKENS)
+                                   max_tokens=boosted(turn.max_tokens)
                                    if retry and boost else None):
                 yield ev
         except ProviderError as e:
@@ -418,6 +418,13 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     history.append(Message("assistant", text))
     yield LoopEvent("token", {"text": text})
     yield LoopEvent("done", {"text": text})
+
+
+def boosted(limit: int) -> int:
+    """More room after a reply the output limit cut with nothing: twice the
+    limit, up to `BOOST_TOKENS`, and never less than the limit itself (a model
+    configured with 256 000 tokens keeps them)."""
+    return max(limit, min(limit * 2, BOOST_TOKENS))
 
 
 def _trace(turn: Turn, event: str, **fields: Any) -> None:

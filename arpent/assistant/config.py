@@ -57,7 +57,8 @@ class ModelSpec(BaseModel):
     # It reads images: a pasted image is sent to it, not only named.
     vision: bool = False
     context: int = Field(32_768, ge=2_048, le=10_000_000)
-    max_output: int = Field(4_096, ge=256, le=200_000)
+    # Some models write up to 256 000 tokens (Mistral): the ceiling only catches typos.
+    max_output: int = Field(4_096, ge=256, le=1_000_000)
     # Prices in $ per million tokens, for the « Votre mois » gauge (lot 10) and the
     # admin's cost figures. Self-hosted = 0.
     cost_in: float = Field(0.0, ge=0)
