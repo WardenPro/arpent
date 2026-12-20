@@ -63,17 +63,13 @@ from ..browser import get_pool, human_move, human_pause, human_scroll
 from ..filters import SearchFilters, matches
 from ..schemas import Listing, Location, Money, SearchResult, Seller
 from .base import ScrapeAdapter, registry
+from .parsing import _JSON_ERRORS, _coordinate, _extract_next_data, _text, _walk
 
 log = logging.getLogger(__name__)
 
 BASE = "https://www.seloger.com"
 SERP_BASE = "https://www.seloger.com/classified-search"
 AUTOCOMPLETE_API = "https://www.seloger.com/search-mfe-bff/autocomplete"
-
-_NEXT_DATA_RE = re.compile(
-    r'<script id="__NEXT_DATA__" type="application/json">(.+?)</script>',
-    re.DOTALL,
-)
 
 # ---------- new SSR constants ----------
 
@@ -617,38 +613,6 @@ async def _extract_cards_from_dom(page) -> tuple[list[Listing], Optional[int]]:
 
 # ---------- JSON extraction (legacy BFF path) ----------
 
-# What `json.loads` raises on a page it cannot decode: JSONDecodeError (a
-# ValueError), ValueError past 4 300 digits in a number, RecursionError for
-# arrays or objects nested too deep.
-_JSON_ERRORS = (ValueError, RecursionError)
-
-
-def _extract_next_data(html: str) -> Optional[dict]:
-    m = _NEXT_DATA_RE.search(html)
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(1))
-    except _JSON_ERRORS:
-        return None
-
-
-def _walk(obj: Any):
-    """Every dict and list inside `obj`, `obj` included, depth first.
-
-    Iterative: a payload nested deeper than the recursion limit must not raise.
-    """
-    stack = [obj]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            yield node
-            stack.extend(reversed(list(node.values())))
-        elif isinstance(node, list):
-            yield node
-            stack.extend(reversed(node))
-
-
 # Known paths to the listings array inside __NEXT_DATA__
 _LISTING_PATHS: list[tuple[str, ...]] = [
     ("props", "pageProps", "cards", "list"),
@@ -788,27 +752,12 @@ def parse_search_payload(data: Optional[dict]) -> tuple[list[dict], Optional[int
 # Pages are third-party input: a field whose value has another type than the one
 # read there reads as absent, and the rest of the card is still read.
 
-def _text(value: Any) -> Optional[str]:
-    return value if isinstance(value, str) else None
-
-
 def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
 def _list(value: Any) -> list:
     return value if isinstance(value, list) else []
-
-
-def _coordinate(value: Any) -> Optional[float]:
-    """A finite number, else None: text, a bool, NaN, an int past float range."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _amount(value: Any) -> Any:

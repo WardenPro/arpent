@@ -19,7 +19,6 @@ import logging
 import math
 import os
 import random
-import re
 from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any, Optional
@@ -31,27 +30,9 @@ from ..browser import get_pool, human_move, human_pause, human_scroll
 from ..filters import SearchFilters, matches
 from ..schemas import Listing, Location, Money, SearchResult, Seller
 from .base import ScrapeAdapter, registry
+from .parsing import _coordinate, _extract_next_data as _extract_next_data_from_html, _text, _walk
 
 _log = logging.getLogger(__name__)
-
-
-_NEXT_DATA_RE = re.compile(
-    r'<script id="__NEXT_DATA__" type="application/json">(.+?)</script>',
-    re.DOTALL,
-)
-
-
-def _extract_next_data_from_html(html: str) -> Optional[dict]:
-    """Pull and parse the SSR __NEXT_DATA__ blob from a raw HTML string."""
-    m = _NEXT_DATA_RE.search(html)
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(1))
-    # ValueError: JSONDecodeError, or a number past 4 300 digits; RecursionError:
-    # arrays or objects nested too deep for the decoder.
-    except (ValueError, RecursionError):
-        return None
 
 
 BASE = "https://www.leboncoin.fr"
@@ -100,21 +81,6 @@ _OUTSIDE_ACCESS = {"garden", "terrace", "balcony"}
 # ---------- listing parsing ----------
 # A field whose value has another type than the one read there reads as absent:
 # the rest of the ad is still read.
-
-def _text(value: Any) -> Optional[str]:
-    return value if isinstance(value, str) else None
-
-
-def _coordinate(value: Any) -> Optional[float]:
-    """A finite number, else None: text, a bool, NaN, an int past float range."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
-
 
 def _first_number(value: Any) -> Optional[float]:
     if value is None:
@@ -598,14 +564,16 @@ def _next_data_total(data: Any) -> Optional[int]:
     turned it into None, which read as a miss. A positive count wins over a zero
     found earlier in the payload, so a stray facet cannot hide the real count.
     """
-    counts = [
-        node["total"] for node in _walk(data)
-        if isinstance(node, dict) and isinstance(node.get("total"), int)
-    ]
-    if not counts:
-        return None
-    positive = [c for c in counts if c > 0]
-    return positive[0] if positive else 0
+    total = None
+    for node in _walk(data):
+        if not isinstance(node, dict):
+            continue
+        count = node.get("total")
+        if isinstance(count, int):
+            if count > 0:
+                return count
+            total = 0
+    return total
 
 
 async def _run_tiers(
@@ -1101,16 +1069,6 @@ class LeboncoinAdapter(ScrapeAdapter):
             return _detail_ad_from_data(json.loads(raw))
         except Exception:
             return None
-
-
-def _walk(obj: Any):
-    if isinstance(obj, dict):
-        yield obj
-        for v in obj.values():
-            yield from _walk(v)
-    elif isinstance(obj, list):
-        for v in obj:
-            yield from _walk(v)
 
 
 def _walk_for_ads(obj: Any) -> list[dict]:
