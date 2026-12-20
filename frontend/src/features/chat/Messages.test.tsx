@@ -20,26 +20,8 @@ const LIVE: LiveAnswer = {
   error: null,
 }
 const STORED: ChatMessage[] = [
-  {
-    id: 1,
-    role: 'user',
-    content: 'Budget ?',
-    tools: [],
-    blocks: [],
-    documents: [],
-    stopped: false,
-    created_at: 1,
-  },
-  {
-    id: 2,
-    role: 'assistant',
-    content: 'Votre budget',
-    tools: [],
-    blocks: [],
-    documents: [],
-    stopped: false,
-    created_at: 2,
-  },
+  makeMessage(1, { content: 'Budget ?' }),
+  makeMessage(2, { role: 'assistant', content: 'Votre budget' }),
 ]
 
 function draw(messages: ChatMessage[], live: LiveAnswer) {
@@ -51,6 +33,20 @@ function draw(messages: ChatMessage[], live: LiveAnswer) {
 }
 
 describe('Messages', () => {
+  it('updates the streamed Markdown while preserving the previous answer', () => {
+    const turn = (text: string) => (
+      <Messages
+        messages={STORED}
+        live={{ ...LIVE, baseline: STORED.length, finished: false, text }}
+        onOpenRight={vi.fn()}
+      />
+    )
+    const { rerender } = render(turn('Prix : ~~150'))
+    rerender(turn('Prix : ~~150~~ 135 €'))
+    expect(screen.getByText('150', { selector: 'del' })).toBeInTheDocument()
+    expect(screen.getByText('Votre budget')).toBeInTheDocument()
+  })
+
   it('draws the live turn until its stored copy arrives, never both', () => {
     draw(STORED, LIVE)
     expect(screen.getAllByText('Budget ?')).toHaveLength(1)
@@ -213,16 +209,8 @@ describe('Messages', () => {
 })
 
 describe('answerTimes', () => {
-  const msg = (id: number, role: string, created_at: number): ChatMessage => ({
-    id,
-    role,
-    content: 'x',
-    tools: [],
-    blocks: [],
-    documents: [],
-    stopped: false,
-    created_at,
-  })
+  const msg = (id: number, role: string, created_at: number) =>
+    makeMessage(id, { role, content: 'x', created_at })
 
   it('times each answer from its question to its last message', () => {
     // Two turns; the first answer is words, a tool call, then more words.

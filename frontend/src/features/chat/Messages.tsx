@@ -1,4 +1,5 @@
 import { FileText } from 'lucide-react'
+import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock, UiBlock } from '../../api/chats'
@@ -174,7 +175,9 @@ interface AnswerProps {
   stopped?: boolean
 }
 
-const MARKDOWN = { img: ChatImage }
+// Avoid reparsing the entire history for every token.
+const Markdown = memo(ReactMarkdown)
+const MARKDOWN_OPTIONS = { components: { img: ChatImage }, remarkPlugins: [remarkGfm] }
 
 function Answer({
   text,
@@ -197,9 +200,7 @@ function Answer({
         // cannot inject markup (THREAT_MODEL T8). Its images go through the
         // photo proxy, never to a host the model chose (T26).
         <div className="prose-chat text-sm leading-relaxed">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>
-            {text}
-          </ReactMarkdown>
+          <Markdown {...MARKDOWN_OPTIONS}>{text}</Markdown>
         </div>
       )}
       {blocks.map((b, i) =>
