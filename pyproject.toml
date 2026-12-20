@@ -67,6 +67,11 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
+    # The HTTP client behind `starlette.testclient.TestClient`. Starlette
+    # 1.x prefers it to `httpx` and warns at import when only `httpx` is
+    # there; its own `full` extra and FastAPI's `standard` pull it in.
+    # The app itself keeps talking to the outside through `httpx`.
+    "httpx2>=2.0",
     "ruff>=0.6",
     # `ops/browse.sh` — read-only UI over the listings cache.
     "datasette>=0.64",
@@ -123,6 +128,10 @@ include = ["arpent*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# Each async test and fixture gets its own event loop. No async fixture in
+# tests/ needs a wider scope; setting it explicitly silences pytest-asyncio's
+# deprecation warning about the default changing.
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.coverage.run]
