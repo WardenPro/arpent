@@ -47,8 +47,9 @@ def _encode(value: Any) -> Optional[str]:
         if name not in _PERSISTABLE_MODELS:
             return None
         value = value.model_dump(mode="json")
+    payload = {"__model__": name, "data": value}
     try:
-        return json.dumps({"__model__": name, "data": value}, ensure_ascii=False)
+        return json.dumps(payload, ensure_ascii=False)
     except (TypeError, ValueError):
         return None
 

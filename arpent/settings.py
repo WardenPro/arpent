@@ -130,6 +130,5 @@ def load() -> Settings:
     # (the environment wins, as in `brd_secrets.get`).
     from . import brd_secrets
 
-    overrides = {k.lower(): v for k, v in brd_secrets.stored()[0].items() if not os.getenv(k)}
-    overrides["_env_file"] = os.getenv("ARPENT_ENV_FILE", ".env")
-    return Settings.model_validate(overrides)
+    site = {k.lower(): v for k, v in brd_secrets.stored()[0].items() if not os.getenv(k)}
+    return Settings.model_validate({**site, "_env_file": os.getenv("ARPENT_ENV_FILE", ".env")})
