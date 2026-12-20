@@ -284,3 +284,37 @@ def test_detail_lists_the_prices_the_ad_went_through_oldest_first(explorer):
 
 def test_detail_of_an_ad_never_priced_has_an_empty_price_history(explorer):
     assert cache_search.detail("pro-flat")["price_history"] == []
+
+
+# ------------------------------------------------------- listing facts
+
+def test_the_rental_facts_of_a_cached_ad(explorer):
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                 _ad("immeuble", 165_000, title="Immeuble de rapport 3 appartements",
+                     desc="Vendu loué. T2 loué 300 € HC. 3 garages loués 50 € chacun.",
+                     dpe="D"))
+    conn.commit()
+    conn.close()
+    assert cache_search.texts(["immeuble", "seaview", "nope"]) == {
+        "immeuble": "Immeuble de rapport 3 appartements\n"
+                    "Vendu loué. T2 loué 300 € HC. 3 garages loués 50 € chacun.",
+        "seaview": "Appartement lumineux\nSuperbe vue imprenable sur la mer, balcon."}
+    assert cache_search.texts([]) == {}
+    found = cache_search.facts("immeuble")
+    assert found["listing"]["id"] == "immeuble" and found["listing"]["price"] == 165_000
+    assert set(found["listing"]) == set(cache_search.FACTS_FIELDS)
+    assert found["description"].startswith("Vendu loué.")
+    f = found["facts"]
+    assert [lot["rent_monthly"] for lot in f["lots"]] == [300, 50, 50, 50]
+    assert f["units"]["value"] == 3 and f["rented"]["value"] is True
+    assert f["dpe"] == {"value": "D", "quote": None, "origin": "attributs"}
+    assert cache_search.facts("nope") is None
+
+
+def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
+    monkeypatch.setattr(cache_search, "DESCRIPTION_CHARS", 10)
+    found = cache_search.facts("seaview")
+    assert found["description"] == "Superbe vu"
+    # The facts are read on the whole text, not on the cut one.
+    assert found["facts"]["lots"] == []
