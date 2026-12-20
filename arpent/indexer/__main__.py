@@ -15,7 +15,7 @@ import logging
 import sys
 from pathlib import Path
 
-from ..server import _load_dotenv
+from .. import dotenv
 from .area import sweep
 
 
@@ -40,7 +40,7 @@ def main() -> int:
         level=logging.INFO if a.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    _load_dotenv()
+    dotenv.load()
 
     depts = [d.strip() for d in a.department.split(",") if d.strip()]
     if len(depts) > 1 and a.checkpoint:

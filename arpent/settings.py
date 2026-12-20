@@ -127,8 +127,7 @@ def load() -> Settings:
     """Read the environment. Never raises: a missing optional credential is a
     degraded mode, not a crash, and the MCP server must still start so its
     open-data tools stay available."""
-    # `.env` is already loaded into os.environ by server._load_dotenv before
-    # this module is imported; BaseSettings re-reads the file as a fallback.
+    # The MCP server already loaded .env. BaseSettings also reads it as a fallback.
     # Credentials typed on the site fill what the environment leaves unset
     # (the environment wins, as in `brd_secrets.get`).
     from . import brd_secrets

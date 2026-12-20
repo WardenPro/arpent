@@ -6,24 +6,17 @@ intent ("find a flat near a primary school in Metz"), chains
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import sys
 import time
 from typing import Any, Optional
 
+from . import dotenv
 
-def _load_dotenv() -> None:
-    """Pick up BRD_TOKEN / BRD_ZONE… from `.env` when the MCP is launched via
-    SSH or Claude Desktop, without an extra dependency."""
-    from .dotenv import load
-
-    load()
-
-
-_load_dotenv()
-
-import asyncio
+# FastMCP and the cache read their settings at import time.
+dotenv.load()
 
 from mcp.server.fastmcp import FastMCP
 

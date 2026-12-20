@@ -30,6 +30,24 @@ def test_off_switch_and_no_file(tmp_path, monkeypatch):
     assert dotenv.load((tmp_path / "nope",)) is None
 
 
+def test_indexer_reads_the_spending_limit_before_sweeping(tmp_path, monkeypatch):
+    import os
+
+    from arpent.indexer import __main__ as cli
+
+    async def sweep(department, **kwargs):
+        assert os.environ["BRD_MAX_USD_PER_DAY"] == "0.10"
+        return {"stopped": None, "complete": True}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ARPENT_DOTENV")
+    monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "")
+    (tmp_path / ".env").write_text("BRD_MAX_USD_PER_DAY=0.10\n")
+    monkeypatch.setattr(cli, "sweep", sweep)
+    monkeypatch.setattr("sys.argv", ["arpent.indexer", "--department", "54"])
+    assert cli.main() == 0
+
+
 def test_arpent_api_reads_the_env_file(tmp_path, monkeypatch):
     """`arpent-api create-admin` must reach the database the site uses."""
     from arpent.api import __main__ as cli
