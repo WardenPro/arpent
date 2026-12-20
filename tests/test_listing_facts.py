@@ -289,6 +289,7 @@ CONVERTED_BACK = "Loyer annuel 16 020 € HC, soit 1 335 € par mois."
 LOT_CONVERTED = "T2 loué 5 400 € par an, soit 450 € par mois."
 RENTED = "Immeuble entièrement loué."
 OTHER_LOT = "T2 : 450 €, T3 5 400 € par an"
+CONVERTED_THEN = "T2 loué 450 € HC par mois soit 5 400 € par an, T3 loué 520 € HC."
 
 # (title, description, what `extract` reads there beside NOTHING); `summary` aside.
 ADS = {
@@ -420,6 +421,10 @@ ADS = {
     "a-lot-by-the-year-and-the-month": (None, LOT_CONVERTED, {
         "lots": [read("T2", 450, LOT_CONVERTED, amount=5400, period="an")],
         "unclear": [doubt("T2", LOT_CONVERTED, lf.BASIS_UNKNOWN, 5400)]}),
+    # After a converted rent, the clause goes on.
+    "a-converted-rent-then-another-lot": (None, CONVERTED_THEN, {
+        "lots": [read("T2", 450, CONVERTED_THEN, basis="hc"),
+                 read("T3", 520, CONVERTED_THEN, basis="hc")]}),
     # Another lot named between them: two rents, not one converted.
     "a-yearly-rent-of-another-lot": (None, f"{RENTED}\n{OTHER_LOT}", {
         "lots": [read("T2", 450, OTHER_LOT),
@@ -443,6 +448,14 @@ ADS = {
         "rented": {"value": True, "quote": RENTED}}),
     # Not said rented, a lot and an amount may be a price: no rent read.
     "lots-listed-in-an-ad-not-said-rented": (None, "T2 : 450 €\nT3 : 520 €", {}),
+    # Two totals in two sentences: within 1 € a month they agree.
+    "totals-of-two-sentences-1-euro-apart-agree": (
+        None, "Loyers : 1 334 € par mois. Revenus annuels : 16 020 €.", {
+            "rent_total": total(1334, "Loyers : 1 334 € par mois.")}),
+    "totals-of-two-sentences-1-euro-50-apart-disagree": (
+        None, "Loyers : 1 333,50 € par mois. Revenus annuels : 16 020 €.", {
+            "rent_total": total(1333.5, "Loyers : 1 333,50 € par mois."),
+            "unclear": [doubt("loyer total", "Revenus annuels : 16 020 €.", TWO_TOTALS)]}),
     "totals-further-apart-disagree": (None, TOTAL_DIFF, {
         "rent_total": total(1333.5, TOTAL_DIFF),
         "unclear": [doubt("loyer total", TOTAL_DIFF, TWO_TOTALS)]}),
