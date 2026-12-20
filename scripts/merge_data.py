@@ -97,8 +97,8 @@ def merge_listings(source: Path, target: Path) -> dict:
             conn.execute("ATTACH DATABASE ? AS src", (str(src),))
             before = _counts(conn)
             source_counts = _counts(conn, "src")
-            cols = [c for c in _columns(conn, "main", "listings")
-                    if c in set(_columns(conn, "src", "listings"))]
+            source_cols = set(_columns(conn, "src", "listings"))
+            cols = [c for c in _columns(conn, "main", "listings") if c in source_cols]
             col_list = ", ".join(cols)
             conn.execute("BEGIN")
 
