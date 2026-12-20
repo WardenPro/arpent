@@ -32,6 +32,7 @@ OVERPASS_MIRRORS = [
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
 DEFAULT_UA = "arpent/0.1 (contact: local-dev)"
+EARTH_RADIUS_M = 6_371_000.0
 
 
 class GeoPoint(BaseModel):
@@ -120,7 +121,7 @@ async def _throttle(key: str, min_interval: float) -> None:
 
 def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """Great-circle distance in meters."""
-    R = 6_371_000.0
+    R = EARTH_RADIUS_M
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = math.radians(lat2 - lat1)
     dl = math.radians(lng2 - lng1)
@@ -228,6 +229,23 @@ def _union(filters: list[str], lat: float, lng: float, radius_m: int) -> str:
     )
 
 
+def box(lat: float, lng: float, radius_m: float) -> tuple[float, float, float, float]:
+    """The (south, west, north, east) square that holds the circle of
+    `radius_m` around (lat, lng)."""
+    # The same sphere as `haversine_m`, and 1 % wider: east and west, the
+    # great circle bends off the parallel and reaches past it.
+    dlat = math.degrees(1.01 * radius_m / EARTH_RADIUS_M)
+    # Clamped so a point near a pole still yields a finite box.
+    dlng = dlat / max(math.cos(math.radians(lat)), 0.01)
+    return lat - dlat, lng - dlng, lat + dlat, lng + dlng
+
+
+def _box(lat: float, lng: float, radius_m: int) -> str:
+    """`box` as an Overpass bounding box."""
+    s, w, n, e = box(lat, lng, radius_m)
+    return f"({s:.6f},{w:.6f},{n:.6f},{e:.6f})"
+
+
 async def _overpass(query: str, timeout_s: float = 45.0) -> dict:
     """POST one query, falling through the mirrors on 504/429/timeouts.
 
@@ -318,9 +336,15 @@ async def pois_many(
     statement, followed by a marker element naming it; the elements between
     two markers are that category's. `timeout_s` bounds each mirror, so a
     caller with a deadline of its own still reaches the next one.
+
+    Each category is asked for in the square around its circle, and the
+    places beyond the radius are dropped here. `around` on ways and relations
+    makes Overpass compute the geometry of every way nearby, once per
+    category: a dozen of them ran past 55 s on a busy mirror, where the boxes
+    answer in seconds.
     """
     body = "".join(
-        f"({_union(_filters(cat), lat, lng, radius)});"
+        "(" + "".join(f"nwr{filt}{_box(lat, lng, radius)};" for filt in _filters(cat)) + ");"
         f"out center tags {int(limit)};"
         f'make {_SEPARATOR} cat="{i}";out;'
         for i, (cat, radius) in enumerate(categories.items())
@@ -333,7 +357,9 @@ async def pois_many(
         if el.get("type") == _SEPARATOR:
             idx = int((el.get("tags") or {}).get("cat", -1))
             if 0 <= idx < len(names):
-                out[names[idx]] = sorted(pending, key=lambda p: p.distance_m)[:limit]
+                radius = categories[names[idx]]
+                within = [p for p in pending if p.distance_m <= radius]
+                out[names[idx]] = sorted(within, key=lambda p: p.distance_m)[:limit]
             pending = []
         elif (p := _poi(el, lat, lng)) is not None:
             pending.append(p)

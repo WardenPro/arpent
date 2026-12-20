@@ -1,4 +1,5 @@
-"""The « Environs » of a listing, offline: Géorisques and Overpass are stubbed.
+"""The « Environs » of a listing, offline: Géorisques and Overpass are stubbed,
+the reference tables are a DuckDB file written here.
 
 The payloads below are real Géorisques answers (La Ciotat, Arles), trimmed:
 the summaries must read the fields these endpoints actually return, and say
@@ -7,8 +8,12 @@ nothing when a field is missing rather than guess.
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
+import re
 from datetime import date
 
+import duckdb
 import pytest
 
 from arpent import dossier, geo
@@ -62,7 +67,9 @@ def fresh_cache(monkeypatch):
 
 @pytest.fixture
 def sources(monkeypatch):
-    """Géorisques and Overpass answered instantly, with every call recorded."""
+    """Géorisques and Overpass answered instantly, with every call recorded,
+    and a DVF file without the reference tables: every place comes from
+    Overpass."""
     calls: list[tuple] = []
 
     async def risk_query(kind, insee, lat, lng, radius_m, limit=20):
@@ -79,6 +86,7 @@ def sources(monkeypatch):
 
     monkeypatch.setattr(dossier, "risk_query", risk_query)
     monkeypatch.setattr(geo, "pois_many", pois_many)
+    monkeypatch.setattr(environs, "local_places", lambda categories, lat, lng: {})
     return calls
 
 
@@ -193,7 +201,7 @@ async def test_every_block_is_filled(sources):
                                "city": "La Ciotat", "blurred": True}
     assert [r["kind"] for r in out["risks"]] == list(dossier.RISK_KINDS)
     assert all(s["ok"] for s in out["sources"]) and len(out["sources"]) == 7
-    assert [s["name"] for s in out["sources"]] == [*dossier.RISK_KINDS, "overpass"]
+    assert [s["name"] for s in out["sources"]] == [*dossier.RISK_KINDS, "places"]
     bus = next(c for c in out["transports"] if c["key"] == "bus_stop")
     assert bus == {"key": "bus_stop", "label": "Arrêt de bus", "radius_m": 500, "count": 3,
                    "nearest": [{"name": "Guérin Mairie", "distance_m": 152},
@@ -229,8 +237,8 @@ async def test_a_failing_source_leaves_the_others_standing(sources, monkeypatch)
     assert radon["status"] == "error" and "Géorisques 502" in radon["error"]
     assert next(r for r in out["risks"] if r["kind"] == "rga")["status"] == "high"
     by_name = {s["name"]: s for s in out["sources"]}
-    assert not by_name["radon"]["ok"] and not by_name["overpass"]["ok"]
-    assert "Overpass" in by_name["overpass"]["error"]
+    assert not by_name["radon"]["ok"] and not by_name["places"]["ok"]
+    assert "Overpass" in by_name["places"]["error"]
     assert by_name["rga"]["ok"]
     assert out["transports"] == [] and out["schools"] == []
 
@@ -243,8 +251,8 @@ async def test_a_hanging_source_times_out_alone(sources, monkeypatch):
     monkeypatch.setattr(environs, "POI_TIMEOUT_S", 0.05)
     out = await environs.build(ROW)
 
-    overpass = next(s for s in out["sources"] if s["name"] == "overpass")
-    assert overpass["ok"] is False and overpass["error"].startswith("timeout")
+    places = next(s for s in out["sources"] if s["name"] == "places")
+    assert places["ok"] is False and places["error"].startswith("timeout")
     assert len(out["risks"]) == len(dossier.RISK_KINDS)
 
 
@@ -280,8 +288,8 @@ async def test_without_coordinates_only_the_commune_tables_are_read(sources):
     assert {r["kind"] for r in out["risks"]} == set(dossier.RISK_KINDS) - dossier.RISK_BY_POINT
     assert out["transports"] == out["schools"] == out["health"] == out["shops"] == []
     by_name = {s["name"]: s for s in out["sources"]}
-    assert by_name["overpass"] == {"name": "overpass", "ok": False,
-                                   "error": "annonce sans coordonnées"}
+    assert by_name["places"] == {"name": "places", "ok": False,
+                                 "error": "annonce sans coordonnées"}
     assert by_name["rga"]["error"] == "annonce sans coordonnées"
     assert not any(c[0] == "pois" for c in sources)
 
@@ -324,7 +332,8 @@ async def test_the_demo_world_answers_every_block_offline(monkeypatch):
         raise AssertionError("network")
 
     monkeypatch.setattr(dossier, "od_georisques", demo_world.georisques)
-    monkeypatch.setattr(geo, "pois_many", demo_world.places)
+    monkeypatch.setattr(environs, "local_places", demo_world.local_places)
+    monkeypatch.setattr(geo, "pois_many", no_network)
     monkeypatch.setattr(geo, "_overpass", no_network)
     out = await environs.build(ROW)
 
@@ -334,3 +343,153 @@ async def test_the_demo_world_answers_every_block_offline(monkeypatch):
         assert any(c["count"] for c in out[group]), group
     assert out["transports"][0]["nearest"] == [{"name": "Gare centrale", "distance_m": 1450}]
     assert await demo_world.georisques("sis") == {"results": 0, "data": []}
+    # The Overpass stand-in, for what still calls it, answers the same places.
+    assert await demo_world.places({"bakery": 1000}, LAT, LNG) == demo_world.local_places(
+        {"bakery": 1000}, LAT, LNG)
+
+
+# ------------------------------------------------------- reference tables
+
+def _north(metres: float) -> tuple[float, float]:
+    return LAT + math.degrees(metres / geo.EARTH_RADIUS_M), LNG
+
+
+@pytest.fixture
+def reference(monkeypatch, tmp_path):
+    """A DVF file with the three reference tables around (LAT, LNG), each place
+    due north at a known distance; `environs.query` reads it."""
+    from .pois_world import _load
+
+    build_pois, build_places = _load("build_pois"), _load("build_places")
+    con = duckdb.connect(str(tmp_path / "dvf.duckdb"))
+    build_pois.write_stations(con, [("1", "Gare de La Ciotat", "B", "13028", *_north(2900))])
+    build_pois.write_schools(con, [
+        ("A", "École Jean Jaurès", "maternelle", True, "13028", "La Ciotat", *_north(400)),
+        ("A", "École Jean Jaurès", "elementaire", True, "13028", "La Ciotat", *_north(400)),
+        ("B", "Lycée Lumière", "lycee", True, "13028", "La Ciotat", *_north(3100)),
+    ])
+    build_places.write(con, "bpe", [
+        ("bpe", "bakery", "Boulangerie du Port", *_north(150)),
+        ("bpe", "bakery", "Fournil", *_north(900)),
+        ("bpe", "pharmacy", "Pharmacie", *_north(260)),
+        ("bpe", "doctor", None, *_north(1200)),           # past the 1 km radius
+    ])
+    build_places.write(con, "osm", [
+        ("osm", "bus_stop", "Mairie", *_north(180)),
+        ("osm", "tram_stop", "Tram", *_north(700)),
+        ("osm", "bus_stop", "Loin", 44.0, 6.0),
+    ])
+
+    monkeypatch.setattr(environs, "query", reference_query(con))
+    yield con
+    con.close()
+
+
+def reference_query(con):
+    """`duck.query` over this connection."""
+    def query(sql, params=()):
+        cur = con.execute(sql, list(params))
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+    return query
+
+
+def _named(found):
+    return {cat: [(p.name, round(p.distance_m)) for p in pois] for cat, pois in found.items()}
+
+
+def test_local_places_read_each_category_within_its_radius(reference):
+    radii = {cat: radius for group in environs.POI_GROUPS.values() for cat, _, radius in group}
+    found = environs.local_places(radii, LAT, LNG)
+    assert _named(found) == {
+        "rail_station": [("Gare de La Ciotat", 2900)],
+        "metro_station": [],
+        "tram_stop": [("Tram", 700)],
+        "bus_stop": [("Mairie", 180)],
+        "nursery_school": [("École Jean Jaurès", 400)],
+        "primary_school": [("École Jean Jaurès", 400)],
+        "middle_school": [],
+        "high_school": [],                      # 3.1 km: past the lycée's 3 km
+        "doctor": [],
+        "pharmacy": [("Pharmacie", 260)],
+        "supermarket": [],
+        "bakery": [("Boulangerie du Port", 150), ("Fournil", 900)],
+    }
+
+
+def test_local_places_leave_out_what_they_do_not_know(reference):
+    found = environs.local_places({"bakery": 100, "cinema": 500}, LAT, LNG)
+    assert _named(found) == {"bakery": []}
+
+
+def test_a_table_the_file_lacks_leaves_its_categories_out(reference):
+    reference.execute("DROP TABLE ref_places")
+    found = environs.local_places({"bakery": 1000, "rail_station": 3000}, LAT, LNG)
+    assert set(found) == {"rail_station"}
+
+
+def test_a_place_right_on_the_circle_is_kept(reference):
+    radius = geo.haversine_m(LAT, LNG, *_north(150))
+    found = environs.local_places({"bakery": radius}, LAT, LNG)
+    assert _named(found) == {"bakery": [("Boulangerie du Port", 150)]}
+
+
+def test_a_missing_table_is_logged_with_its_error(reference, caplog):
+    reference.execute("DROP TABLE ref_places")
+    with caplog.at_level(logging.INFO, logger=environs.log.name):
+        environs.local_places({"bakery": 1000}, LAT, LNG)
+    [record] = caplog.records
+    assert re.fullmatch(r"environs: ref_places unavailable \(.*ref_places.*\), Overpass instead",
+                        record.getMessage(), re.S)
+
+
+def test_no_file_at_all_leaves_every_category_out(monkeypatch):
+    def unreadable(sql, params=()):
+        raise OSError("no DVF file")
+
+    monkeypatch.setattr(environs, "query", unreadable)
+    assert environs.local_places({"bakery": 1000, "rail_station": 3000}, LAT, LNG) == {}
+
+
+async def test_with_every_table_overpass_is_never_asked(reference, monkeypatch):
+    calls: list = []
+
+    async def risk_query(kind, *a, **kw):
+        return PAYLOADS[kind]
+
+    async def pois_many(*a, **kw):  # pragma: no cover — reached only on a regression
+        calls.append(a)
+        raise AssertionError("Overpass")
+
+    monkeypatch.setattr(dossier, "risk_query", risk_query)
+    monkeypatch.setattr(geo, "pois_many", pois_many)
+    out = await environs.build(ROW)
+    assert calls == []
+    assert next(s for s in out["sources"] if s["name"] == "places")["ok"] is True
+    bakery = next(c for c in out["shops"] if c["key"] == "bakery")
+    assert bakery["count"] == 2 and bakery["nearest"][0] == {
+        "name": "Boulangerie du Port", "distance_m": 150}
+
+
+async def test_overpass_is_asked_only_for_what_the_tables_lack(reference, monkeypatch):
+    reference.execute("DROP TABLE ref_places")
+    asked: list = []
+
+    async def risk_query(kind, *a, **kw):
+        return PAYLOADS[kind]
+
+    async def pois_many(categories, lat, lng, limit=200, timeout_s=45.0):
+        asked.append((sorted(categories), lat, lng))
+        return {cat: [poi("OSM", 50.0)] for cat in categories}
+
+    monkeypatch.setattr(dossier, "risk_query", risk_query)
+    monkeypatch.setattr(geo, "pois_many", pois_many)
+    out = await environs.build(ROW)
+    assert asked == [(sorted(cat for cat, (table, _) in environs.LOCAL_SOURCES.items()
+                             if table == "ref_places"), LAT, LNG)]
+    by_key = {c["key"]: c for group in ("transports", "schools", "health", "shops")
+              for c in out[group]}
+    assert by_key["rail_station"]["nearest"] == [{"name": "Gare de La Ciotat", "distance_m": 2900}]
+    assert by_key["bakery"]["nearest"] == [{"name": "OSM", "distance_m": 50}]
+

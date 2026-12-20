@@ -107,12 +107,14 @@ def environs_sources(monkeypatch):
         return PAYLOADS[kind]
 
     async def pois_many(categories, lat, lng, limit=200, timeout_s=45.0):
-        calls.append("overpass")
+        calls.append("places")
         return {cat: [poi("Gare de Nancy", 820.0)] if cat == "rail_station" else []
                 for cat in categories}
 
     monkeypatch.setattr(dossier, "risk_query", risk_query)
     monkeypatch.setattr(geo, "pois_many", pois_many)
+    # A DVF file without the reference tables: the places come from Overpass.
+    monkeypatch.setattr(environs, "local_places", lambda categories, lat, lng: {})
     return calls
 
 
@@ -135,7 +137,7 @@ def test_environs_returns_every_block(api, environs_sources):
 def test_environs_is_cached_between_visits(api, environs_sources):
     api.get("/api/v1/listings/seaview/environs")
     api.get("/api/v1/listings/seaview/environs")
-    assert environs_sources.count("overpass") == 1
+    assert environs_sources.count("places") == 1
     assert environs_sources.count("radon") == 1
 
 
@@ -150,8 +152,8 @@ def test_environs_survives_a_source_down(api, environs_sources, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["transports"] == [] and len(body["risks"]) == 6
-    overpass = next(s for s in body["sources"] if s["name"] == "overpass")
-    assert overpass["ok"] is False and "Overpass" in overpass["error"]
+    places = next(s for s in body["sources"] if s["name"] == "places")
+    assert places["ok"] is False and "Overpass" in places["error"]
 
 
 def test_environs_without_coordinates_is_a_200_with_empty_blocks(api, environs_sources, explorer):  # noqa: F811

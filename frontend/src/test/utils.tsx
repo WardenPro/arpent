@@ -133,7 +133,7 @@ export function makeEnvirons(id: string, extra: Partial<Environs> = {}): Environ
     sources: [
       { name: 'rga', ok: true, error: null },
       { name: 'radon', ok: false, error: 'timeout after 12s' },
-      { name: 'overpass', ok: true, error: null },
+      { name: 'places', ok: true, error: null },
     ],
     notes: ['La position d’une annonce est floutée par le site.'],
     ...extra,

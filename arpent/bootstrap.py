@@ -1,12 +1,13 @@
 """`arpent-init`: the reference data, built when missing or too old.
 
-The DVF file holds five open datasets, each with its own builder in
+The DVF file holds six open datasets, each with its own builder in
 `docker/dvf/` (shipped in the image under /opt/arpent/builders):
 
     dvf        notarial sales                build_dvf.py       every 6 months
     h3         the map's grid                build_h3.py        with the sales
     sections   cadastral sections            build_sections.py  with the sales
     pois       train stations and schools    build_pois.py      every 3 months
+    places     shops, health, stops          build_places.py    every 3 months
     rents      rents per commune             build_rents.py     every 6 months
 
 The worker runs it at start and then every day (`arpent/worker`), `serve.sh
@@ -85,6 +86,8 @@ DATASETS: tuple[Dataset, ...] = (
             _SALES_EDITION, None, "dvf"),
     Dataset("pois", "gares et écoles", "ref_schools", "build_pois.py",
             "SELECT strftime(max(built_at), '%Y-%m-%d') FROM ref_pois_meta", 90),
+    Dataset("places", "commerces, santé et arrêts", "ref_places", "build_places.py",
+            "SELECT strftime(max(built_at), '%Y-%m-%d') FROM ref_places_meta", 90),
     Dataset("rents", "loyers par commune", "ref_rents", "build_rents.py",
             "SELECT max(year)::VARCHAR FROM ref_rents", 183),
 )
@@ -284,7 +287,8 @@ def _env(**values: str) -> Iterator[None]:
 def _build_dvf(module: ModuleType, path: Path, tmp: Path) -> int:
     # The steps after the sales are this module's, each dated on its own.
     with _env(DVF_DB_PATH=str(path), DVF_TMP_DIR=str(tmp / "dvf"), DVF_SKIP_H3="1",
-              DVF_SKIP_SECTIONS="1", DVF_SKIP_POIS="1", DVF_SKIP_RENTS="1"):
+              DVF_SKIP_SECTIONS="1", DVF_SKIP_POIS="1", DVF_SKIP_PLACES="1",
+              DVF_SKIP_RENTS="1"):
         return module.main()
 
 
@@ -299,7 +303,7 @@ def _build_plain(module: ModuleType, path: Path, tmp: Path) -> int:
 
 BUILD: dict[str, Callable[[ModuleType, Path, Path], int]] = {
     "dvf": _build_dvf, "h3": _build_plain, "sections": _build_sections,
-    "pois": _build_plain, "rents": _build_plain,
+    "pois": _build_plain, "places": _build_plain, "rents": _build_plain,
 }
 
 
