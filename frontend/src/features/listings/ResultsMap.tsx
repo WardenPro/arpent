@@ -4,11 +4,11 @@ import type { MapListing, MapPoi } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { MapOfflineNotice } from '../../components/MapOfflineNotice'
 import { formatDistance, formatPrice, pinLabel, poiLabel } from '../../lib/format'
-import { maplibregl, startMap } from '../../lib/maplibre'
+import { bounds, maplibregl, startMap, watchBasemap } from '../../lib/maplibre'
 import { reducedMotion } from '../../lib/screen'
 import { useOnline } from '../../lib/useOnline'
-import { blank, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
-import { MapPlaceholder, TILES_PATIENCE_MS } from '../map/MapPlaceholder'
+import { FRANCE, styleFor, switchBase, toggleBuildings, type Base } from '../map/basemap'
+import { MapPlaceholder } from '../map/MapPlaceholder'
 import { fillColor } from '../map/palette'
 import { sectionFill } from '../map/sections'
 import type { Choropleth } from './map/choropleth'
@@ -193,11 +193,6 @@ const GROUP =
   'hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ' +
   'data-[on=true]:scale-110 data-[on=true]:bg-accent-hover data-[on=true]:ring-2 data-[on=true]:ring-white'
 
-function bounds(map: maplibregl.Map): Bbox {
-  const b = map.getBounds()
-  return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
-}
-
 /**
  * The explorer's map: the €/m² choropleth under one price pill per ad of the
  * search, overlapping pills grouped into a red square with their count.
@@ -364,31 +359,15 @@ export default function ResultsMap(props: ResultsMapProps) {
       latest.current.onMove(box, map.getZoom())
       layout()
     }
-    let styled = false
-    let patience: number | undefined
-    map.on('style.load', () => {
-      styled = true
-      // A tile that never answers would hold the picture of France up for
-      // good: past this delay the basemap fills in under the eyes (see CommuneMap).
-      window.clearTimeout(patience)
-      patience = window.setTimeout(() => setReady(true), TILES_PATIENCE_MS)
-      addLayers(map, latest.current.base)
-      const now = latest.current
-      paintPrices(map, now.choropleth, now.layers.prices)
-      outline(map, now.compared)
-      moved()
-    })
-    // The picture of France fades out on the first complete draw: not on
-    // `style.load`, which comes before any tile (see CommuneMap); at the
-    // latest, TILES_PATIENCE_MS after it.
-    map.on('load', () => setReady(true))
-    // The style of an unreachable basemap never loads: swap in the plain
-    // background. Not on a tile failing mid-zoom (see CommuneMap).
-    let fellBack = false
-    map.on('error', () => {
-      if (fellBack || styled) return
-      fellBack = true
-      map.setStyle(blank(), { diff: false })
+    const stopWaiting = watchBasemap(map, {
+      ready: () => setReady(true),
+      repaint: () => {
+        const now = latest.current
+        addLayers(map, now.base)
+        paintPrices(map, now.choropleth, now.layers.prices)
+        outline(map, now.compared)
+        moved()
+      },
     })
     map.on('moveend', moved)
     map.on('resize', layout)
@@ -448,7 +427,7 @@ export default function ResultsMap(props: ResultsMapProps) {
       container.current.dataset.drawnCells = String(drawn)
     })
     return () => {
-      window.clearTimeout(patience)
+      stopWaiting()
       release()
       markers.current.forEach((m) => m.remove())
       markers.current.clear()

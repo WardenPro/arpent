@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { Commune, CommunesMap, Department, MapListing, MapListings } from '../../api/client'
 import type { Bbox } from '../../api/map'
 import { formatPrice } from '../../lib/format'
-import { maplibregl, startMap } from '../../lib/maplibre'
+import { bounds, maplibregl, startMap, watchBasemap } from '../../lib/maplibre'
 import { useOnline } from '../../lib/useOnline'
-import { blank, FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
-import { MapPlaceholder, TILES_PATIENCE_MS } from './MapPlaceholder'
+import { FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
+import { MapPlaceholder } from './MapPlaceholder'
 import { fillColor } from './palette'
 import { communeZoom } from './zoom'
 
@@ -153,11 +153,6 @@ function bubbleCommunes(data?: CommunesMap): Commune[] {
     .slice(0, MAX_BUBBLES)
 }
 
-function bounds(map: maplibregl.Map): Bbox {
-  const b = map.getBounds()
-  return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
-}
-
 /**
  * The Carte page's map (capture 4). Communes are drawn as the sales cells
  * they own, coloured by the commune's €/m²; orange bubbles count the active
@@ -199,33 +194,14 @@ export default function CommuneMap(props: Props) {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }))
     const moved = (live: boolean) => latest.current.onMove(bounds(map), map.getZoom(), live)
-    // A style (re)load drops our layers: put them back and repaint.
-    let styled = false
-    let patience: number | undefined
-    map.on('style.load', () => {
-      styled = true
-      // A tile that never answers, or a worker that never starts, would hold
-      // the picture of France up for good: past this delay the basemap fills
-      // in under the eyes instead, as before the picture.
-      window.clearTimeout(patience)
-      patience = window.setTimeout(() => setReady(true), TILES_PATIENCE_MS)
-      const now = latest.current
-      addLayers(map, now.base)
-      paint(map, now.data, now.selected)
-      moved(false)
-    })
-    // The picture of France fades out on the first complete draw: style and
-    // tiles, of the basemap or of the blank fallback below. Not on `style.load`,
-    // which comes before any tile and would bare an empty map; at the latest,
-    // TILES_PATIENCE_MS after it.
-    map.on('load', () => setReady(true))
-    // Only a style that never came up: a tile failing mid-zoom also leaves
-    // isStyleLoaded() false, and must not wipe a basemap that is on screen.
-    let fellBack = false
-    map.on('error', () => {
-      if (fellBack || styled) return
-      fellBack = true
-      map.setStyle(blank(), { diff: false })
+    const stopWaiting = watchBasemap(map, {
+      ready: () => setReady(true),
+      repaint: () => {
+        const now = latest.current
+        addLayers(map, now.base)
+        paint(map, now.data, now.selected)
+        moved(false)
+      },
     })
     // A drag (mouse or finger) and the glide after it: the box follows the
     // hand, not only where it lets go. A zoom of the wheel or the buttons, a
@@ -256,7 +232,7 @@ export default function CommuneMap(props: Props) {
       if (d) flyInto(map, d)
     })
     return () => {
-      window.clearTimeout(patience)
+      stopWaiting()
       map.remove()
       mapRef.current = null
     }

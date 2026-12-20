@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatDistance, poiLabel } from '../../lib/format'
-import { maplibregl, startMap } from '../../lib/maplibre'
-import { blank, styleFor } from '../map/basemap'
+import { maplibregl, startMap, watchBasemap } from '../../lib/maplibre'
+import { styleFor } from '../map/basemap'
 import { MapUnavailable } from '../map/MapUnavailable'
 import { pinName, type Near } from './location'
 
@@ -59,18 +59,7 @@ export default function LocationMap({
     }
     mapRef.current = map
     if (interactive) map.addControl(new maplibregl.NavigationControl({ showCompass: false }))
-    // The style of an unreachable basemap never loads: the pins still draw,
-    // on a plain background (see ResultsMap).
-    let styled = false
-    let fellBack = false
-    map.on('style.load', () => {
-      styled = true
-    })
-    map.on('error', () => {
-      if (fellBack || styled) return
-      fellBack = true
-      map.setStyle(blank(), { diff: false })
-    })
+    watchBasemap(map)
     return () => {
       mapRef.current = null
       map.remove()
