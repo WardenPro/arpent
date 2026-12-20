@@ -41,6 +41,7 @@ _PERSISTABLE_MODELS: dict[str, type[BaseModel]] = {
 
 def _encode(value: Any) -> Optional[str]:
     """JSON text for the disk tier, or None when the value can't round-trip."""
+    payload: dict[str, Any]
     if isinstance(value, BaseModel):
         name = type(value).__name__
         if name not in _PERSISTABLE_MODELS:

@@ -3,7 +3,14 @@ import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { vi } from 'vitest'
-import type { Agent, DocumentOut, Environs, ListingCard, SearchPage } from '../api/client'
+import type {
+  Agent,
+  ChatMessage,
+  DocumentOut,
+  Environs,
+  ListingCard,
+  SearchPage,
+} from '../api/client'
 
 /** Renders `ui` at `path` with a fresh query cache (no retries, no sharing between tests). */
 export function renderPage(ui: ReactElement, { path = '/', route = '*' } = {}) {
@@ -126,7 +133,7 @@ export function makeEnvirons(id: string, extra: Partial<Environs> = {}): Environ
     sources: [
       { name: 'rga', ok: true, error: null },
       { name: 'radon', ok: false, error: 'timeout after 12s' },
-      { name: 'overpass', ok: true, error: null },
+      { name: 'places', ok: true, error: null },
     ],
     notes: ['La position d’une annonce est floutée par le site.'],
     ...extra,
@@ -186,6 +193,24 @@ export function makeDocument(id: string, extra: Partial<DocumentOut> = {}): Docu
     memory: false,
     category: 'autre',
     note: '',
+    ...extra,
+  }
+}
+
+/**
+ * A stored chat message, whole as the API sends it: no tool, block or document,
+ * not stopped. Typed, so a test cannot hand the page a message the API never sends.
+ */
+export function makeMessage(id: number, extra: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id,
+    role: 'user',
+    content: '',
+    tools: [],
+    blocks: [],
+    documents: [],
+    stopped: false,
+    created_at: id,
     ...extra,
   }
 }

@@ -43,11 +43,18 @@ import asyncio
 import os
 import random
 import re
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from patchright.async_api import BrowserContext, Page, Route, async_playwright
+from patchright.async_api import (
+    BrowserContext,
+    Page,
+    Playwright,
+    Route,
+    async_playwright,
+)
 
 from . import paths
 
@@ -91,7 +98,7 @@ class BrowserPool:
         self.timezone = timezone
         self.proxy = proxy
         self.viewport = viewport
-        self._pw = None
+        self._pw: Optional[Playwright] = None
         self._ctx: Optional[BrowserContext] = None
         self._lock = asyncio.Lock()
 
@@ -102,7 +109,7 @@ class BrowserPool:
             if self._ctx:
                 return
             Path(self.user_data_dir).mkdir(parents=True, exist_ok=True)
-            self._pw = await async_playwright().start()
+            pw = self._pw = await async_playwright().start()
 
             launch_kwargs: dict = {
                 "user_data_dir": self.user_data_dir,
@@ -138,15 +145,25 @@ class BrowserPool:
 
             # Prefer real Chrome (better TLS/JA3 fingerprint than CfT).
             try:
-                self._ctx = await self._pw.chromium.launch_persistent_context(
+                self._ctx = await pw.chromium.launch_persistent_context(
                     channel="chrome",
                     **launch_kwargs,
                 )
             except Exception:
-                self._ctx = await self._pw.chromium.launch_persistent_context(
-                    user_agent=_FALLBACK_UA,
-                    **launch_kwargs,
-                )
+                try:
+                    self._ctx = await pw.chromium.launch_persistent_context(
+                        user_agent=_FALLBACK_UA,
+                        **launch_kwargs,
+                    )
+                except Exception:
+                    # No browser started: stop the driver too, or each retry
+                    # leaves one more node process running.
+                    self._pw = None
+                    try:
+                        await pw.stop()
+                    except Exception:
+                        pass
+                    raise
 
             # Suppress WebRTC at JS layer — belt-and-suspenders alongside
             # the --force-webrtc-ip-handling-policy Chrome flag above.
@@ -188,11 +205,18 @@ class BrowserPool:
                     pass
                 self._pw = None
 
+    def _context(self) -> BrowserContext:
+        """The open context, or an error when a concurrent `stop()` closed it
+        between `start()` and its use."""
+        if self._ctx is None:
+            raise RuntimeError("browser context closed")
+        return self._ctx
+
     @asynccontextmanager
-    async def page(self) -> Page:
+    async def page(self) -> AsyncIterator[Page]:
         await self.start()
         try:
-            p = await self._ctx.new_page()
+            p = await self._context().new_page()
         except Exception:
             # Context was closed externally — reset and reopen.
             async with self._lock:
@@ -204,7 +228,7 @@ class BrowserPool:
                     pass
                 self._pw = None
             await self.start()
-            p = await self._ctx.new_page()
+            p = await self._context().new_page()
         try:
             yield p
         finally:

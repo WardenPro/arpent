@@ -551,7 +551,9 @@ def price_trend(
     # dimension. A parking is priced whole, so it has nothing to bound.
     bounds = (
         surface_bounds(surface, surface_band)
-        if (surface or 0) > 0 and basis != UNIT else None
+        # equivalent mutant: `surface >= 0` differs from `> 0` only at 0, which
+        # the truth test before it already turns away
+        if surface and surface > 0 and basis != UNIT else None
     )
     rows = yearly_prices(lat, lng, property_type=property_type, bounds=bounds)
     cohorts: list[tuple[str, Optional[str]]] = (

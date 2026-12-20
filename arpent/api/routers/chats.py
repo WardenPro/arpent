@@ -193,7 +193,7 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
     return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body,
                                      form),
                              media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers={"X-Accel-Buffering": "no"})
 
 
 async def _stream(pool: turns.Turns, helper: service.Assistant, run_id: str, user_id: str,

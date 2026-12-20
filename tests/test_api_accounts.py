@@ -54,6 +54,8 @@ def test_data_needs_a_session(path):
     r = client().get(path)
     assert r.status_code == 401
     assert r.json() == {"detail": "connexion requise"}
+    if path.startswith("/api/"):
+        assert r.headers["cache-control"] == "private, no-store"
     # Security headers are on the refusal too (the middleware order matters).
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
 
@@ -73,7 +75,10 @@ def test_login_sets_a_locked_down_cookie_and_me_works():
     cookie = r.headers["set-cookie"].lower()
     for flag in ("httponly", "secure", "samesite=lax", "path=/"):
         assert flag in cookie
-    assert c.get("/api/v1/me").json()["csrf_token"] == me["csrf_token"]
+    assert r.headers["cache-control"] == "private, no-store"
+    profile = c.get("/api/v1/me")
+    assert profile.headers["cache-control"] == "private, no-store"
+    assert profile.json()["csrf_token"] == me["csrf_token"]
     assert c.get("/api/v1/listings").status_code != 401
 
 
@@ -96,10 +101,12 @@ def test_writes_need_the_csrf_header():
 def test_logout_revokes_the_session():
     c = logged_in("a@b.fr")
     cookie = c.cookies.get("arpent_session")
-    assert c.post("/api/v1/auth/logout").status_code == 204
     replay = client()
     replay.cookies.set("arpent_session", cookie, domain="testserver.local")
-    assert replay.get("/api/v1/me", cookies={"arpent_session": cookie}).status_code == 401
+    # The jar does send the copied cookie: the replay is accepted before logout.
+    assert replay.get("/api/v1/me").status_code == 200
+    assert c.post("/api/v1/auth/logout").status_code == 204
+    assert replay.get("/api/v1/me").status_code == 401
     assert actions() == ["login", "logout"]
 
 

@@ -230,6 +230,36 @@ def test_match_near_within_radius():
     assert not matches(reims, SearchFilters(near=near_metz))
 
 
+def test_match_near_keeps_a_listing_right_on_the_circle(monkeypatch):
+    """The radius is inclusive: an ad at exactly `radius_m` is inside."""
+    import arpent.filters as filters_module
+
+    monkeypatch.setattr(filters_module, "haversine_m", lambda *_: 1000.0)
+    on_the_circle = make(lat=48.69, lng=6.18)
+    assert matches(on_the_circle, SearchFilters(near=NearFilter(lat=48.7, lng=6.2, radius_m=1000)))
+    assert not matches(on_the_circle, SearchFilters(near=NearFilter(lat=48.7, lng=6.2, radius_m=999)))
+
+
+@pytest.mark.parametrize("radius_m,a,b", [(30001, 15001, 15000), (1, 1, 1)])
+def test_leboncoin_splits_the_radius_over_both_fields_of_its_token(radius_m, a, b):
+    """leboncoin's circle is the SUM of the token's last two numbers, and a 0 in
+    either turns the radius off: each field gets half, never less than 1 m."""
+    from urllib.parse import parse_qs, urlparse
+
+    from arpent.adapters import leboncoin
+
+    near = NearFilter(lat=49.1193, lng=6.1757, radius_m=radius_m, label="Metz")
+    url = leboncoin._build_url(None, SearchFilters(near=near), 1)
+    assert parse_qs(urlparse(url).query)["locations"] == [f"Metz__49.1193_6.1757_{a}_{b}"]
+
+
+def test_match_brand_rejects_another_make_and_an_ad_without_one():
+    toyota = SearchFilters(brand="Toyota")
+    assert matches(make(attrs={"Marque": "TOYOTA"}), toyota)
+    assert not matches(make(attrs={"Marque": "Renault"}), toyota)
+    assert not matches(make(), toyota)
+
+
 def test_match_near_skipped_when_no_coords():
     l = make(price=1000)
     # No location on listing -> the `near` filter is silently ignored.

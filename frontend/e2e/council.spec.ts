@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * The specialists’ model of « L’Agent général », end to end: its conversation offers the

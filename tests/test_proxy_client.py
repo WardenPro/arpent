@@ -162,6 +162,15 @@ async def test_the_session_impersonates_a_browser(monkeypatch):
     assert seen["verify"] is True
 
 
+@pytest.mark.parametrize("kwargs,timeout", [({}, 30.0), ({"timeout": 7.5}, 7.5)])
+async def test_the_session_is_built_with_the_client_timeout(monkeypatch, kwargs, timeout):
+    """The caller's timeout reaches curl, rather than curl_cffi's own default."""
+    seen = stub(monkeypatch, FakeResponse(b"x"), {})
+    async with ProxyClient(CFG, **kwargs):
+        pass
+    assert seen["timeout"] == timeout
+
+
 async def test_transport_error_does_not_expose_proxy_password(monkeypatch):
     cfg = ProxyConfig(customer="c", zone="z", password="p@ss:word")
 

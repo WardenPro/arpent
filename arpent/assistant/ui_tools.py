@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any, Optional
 
 from ..tools.cache_search import MAX_CARDS
+from ..tools.cashflow import LOT_KINDS, LOT_SOURCES, MAX_LOTS
 from .providers.base import ToolSpec
 
 # The deck scrolls through any number; past this the answer is a search, not a pick.
@@ -94,7 +95,9 @@ _AMOUNT = {"type": "number", "minimum": 0}
 # loan terms are the person's, shared by every property of the card.
 RENTAL_FIELDS = ("monthly_payment", "down_payment", "co_ownership_annual",
                  "property_tax_annual", "insurance_annual", "management_pct",
-                 "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost")
+                 "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost",
+                 "rent_charges_monthly", "units", "works_cost")
+PROPERTY_TYPES = ["apartment", "house", "building"]
 
 PRESENT_CASHFLOW = ToolSpec(
     "present_cashflow",
@@ -102,6 +105,17 @@ PRESENT_CASHFLOW = ToolSpec(
     "(cash-flow mensuel avant et après impôt, détail, rendements, hypothèses). Le site "
     "le calcule lui-même, comme rental_cashflow : passe les mêmes chiffres (prix, loyer "
     "hors charges, et ceux que la personne a donnés), jamais un chiffre inventé. "
+    "Un bien loué par lots (immeuble, appartement et son garage) : lots au lieu de "
+    "rent_monthly, un lot par loyer, tels que listing_facts les a lus dans l'annonce "
+    "(source « annonce » avec sa quote, et le listing_id du bien) ; un lot que l'annonce "
+    "ne chiffre pas : source « estime » (rent_estimate) ou « utilisateur ». Une quote "
+    "absente de l'annonce, ou qui ne contient pas le montant du lot, est refusée : ne "
+    "recopie ni n'additionne jamais les loyers toi-même. "
+    "Un seul loyer charges comprises, ou qui additionne des loyers HC et CC : le total en "
+    "rent_monthly et les charges qu'il contient en rent_charges_monthly. Plusieurs "
+    "logements vendus ensemble (immeuble) : leur nombre en units. Une maison : "
+    "property_type house. Des travaux à l'achat (annoncés, ou un DPE F ou G à rénover) : "
+    "works_cost, et works_financed false s'ils sont payés comptant. "
     "Un seul appel par réponse, avec tous les biens calculés.",
     {
         "type": "object",
@@ -120,7 +134,35 @@ PRESENT_CASHFLOW = ToolSpec(
                     "rent_note": {"type": "string", "maxLength": 80,
                                   "description": "d'où vient le loyer (« annonce : 460 € CC »)"},
                     **dict.fromkeys(RENTAL_FIELDS, _AMOUNT),
-                }, "required": ["label", "price", "rent_monthly"]},
+                    "rent_charges_monthly": {
+                        **_AMOUNT, "description": "charges récupérables comprises dans "
+                        "rent_monthly (loyer CC, ou somme de loyers HC et CC)"},
+                    "units": {"type": "integer", "minimum": 1, "maximum": 50,
+                              "description": "nombre de logements d'un immeuble vendu entier"},
+                    "property_type": {"type": "string", "enum": PROPERTY_TYPES,
+                                      "description": "maison : pas de copropriété, assurance "
+                                      "et entretien plus élevés ; building avec units"},
+                    "works_cost": {**_AMOUNT, "description": "travaux à l'achat (rénovation, DPE)"},
+                    "works_financed": {"type": "boolean",
+                                       "description": "travaux dans le prêt (défaut) ou "
+                                       "payés comptant"},
+                    "lots": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_LOTS,
+                        "description": "au lieu de rent_monthly : un loyer par lot",
+                        "items": {"type": "object", "properties": {
+                            "kind": {"type": "string", "enum": list(LOT_KINDS)},
+                            "label": {"type": "string", "maxLength": 60,
+                                      "description": "ex. « T2 (RDC) », « garage 1/3 »"},
+                            "rent_monthly": {"type": "number", "exclusiveMinimum": 0,
+                                             "description": "loyer hors charges du lot"},
+                            "charges_monthly": {**_AMOUNT, "description":
+                                                "charges récupérables payées en plus"},
+                            "source": {"type": "string", "enum": list(LOT_SOURCES)},
+                            "quote": {"type": "string", "maxLength": 400, "description":
+                                      "source annonce : le passage exact de l'annonce"},
+                        }, "required": ["kind", "rent_monthly", "source"]},
+                    },
+                }, "required": ["label", "price"]},
             },
             "tax_regime": {"type": "string",
                            "enum": ["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]},
@@ -138,7 +180,7 @@ PRESENT_CASHFLOW = ToolSpec(
 # message (`criteria_note`), checked by the API with the same bounds
 # (`api.schemas.SearchCriteria`, kept equal by a test).
 TRANSACTIONS = ("buy", "rent")
-PROPERTY_TYPES = ("apartment", "house", "land", "building", "parking")
+SEARCH_PROPERTY_TYPES = ("apartment", "house", "land", "building", "parking")
 GOALS = ("main_residence", "rental_investment")
 # The fields of the card, in the order it shows them. `place` comes with its
 # radius (`radius_km`), a value of the place and not a field of its own.
@@ -153,7 +195,7 @@ MAX_BUDGET = 50_000_000
 MAX_SURFACE = 100_000
 MAX_ROOMS = 20
 _ENUMS: dict[str, tuple[str, ...]] = {
-    "transaction": TRANSACTIONS, "property_type": PROPERTY_TYPES, "goal": GOALS}
+    "transaction": TRANSACTIONS, "property_type": SEARCH_PROPERTY_TYPES, "goal": GOALS}
 # (lowest, highest, whole number): `radius_km` 0 is the town alone.
 _BOUNDS: dict[str, tuple[float, float, bool]] = {
     "radius_km": (0, MAX_RADIUS_KM, True), "budget_max": (1, MAX_BUDGET, False),
@@ -162,7 +204,7 @@ _TEXTS = {"place": MAX_PLACE, "notes": MAX_NOTES}
 
 PRESENT_SEARCH_FORM = ToolSpec(
     "present_search_form",
-    "Affiche une carte de recherche que la personne remplit, quand sa demande de bien est "
+    "Affiche une carte de recherche que la personne remplit, quand sa demande de bien "
     "ne dit pas où chercher ou avec quel budget (prix ou loyer max). `fields` : ce "
     "qui manque, à demander ; `values` : ce qu'elle a déjà dit, prérempli. Sa réponse "
     "arrive comme son prochain message, avec les critères en JSON : transaction buy → "
@@ -184,7 +226,7 @@ PRESENT_SEARCH_FORM = ToolSpec(
                 "description": "ce que la personne a déjà dit",
                 "properties": {
                     "transaction": {"type": "string", "enum": list(TRANSACTIONS)},
-                    "property_type": {"type": "string", "enum": list(PROPERTY_TYPES)},
+                    "property_type": {"type": "string", "enum": list(SEARCH_PROPERTY_TYPES)},
                     "place": {"type": "string", "maxLength": MAX_PLACE,
                               "description": "commune, département ou zone"},
                     "radius_km": {"type": "integer", "minimum": 0, "maximum": MAX_RADIUS_KM},
@@ -208,6 +250,16 @@ UI_NAMES = frozenset(t.name for t in [*UI_TOOLS, PRESENT_SEARCH_FORM])
 
 # ids → those that exist in the cache (the API passes a real lookup).
 Exists = Callable[[list[str]], set[str]]
+# ids → the ad's title and description, to check the rents said to be read there.
+Texts = Callable[[list[str]], dict[str, str]]
+
+
+def _cached_texts(ids: list[str]) -> dict[str, str]:
+    from ..tools.cache_search import texts
+    try:
+        return texts(ids)
+    except Exception:  # noqa: BLE001 — no cache: the lots read in an ad cannot be checked
+        return {}
 
 
 def present_listings(args: dict[str, Any], exists: Exists) -> tuple[str, Optional[dict[str, Any]]]:
@@ -315,7 +367,8 @@ def _number(v: Any) -> Optional[float]:
     return float(v) if v == v and abs(v) < 1e12 else None  # NaN and absurd values out
 
 
-def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optional[dict[str, Any]]]:
+def present_cashflow(args: dict[str, Any], exists: Exists,
+                     texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
     """The site does the sums (`tools.cashflow`): the card never shows a figure
     the model computed, and its ads are checked like `present_listings`'."""
     from ..tools import borrowing, cashflow
@@ -334,7 +387,9 @@ def present_cashflow(args: dict[str, Any], exists: Exists) -> tuple[str, Optiona
         tax = cashflow.Tax(args.get("tax_regime"), args.get("tax_bracket_pct"))
         terms = borrowing.LoanTerms(int(args.get("years") or 25), _number(args.get("rate_pct")),
                                     new_build=args.get("new_build") is True)
-        items = [_rental(r, n, tax, terms) for n, r in enumerate(rentals, 1)]
+        items = [_rental(r, n, tax, terms, texts) for n, r in enumerate(rentals, 1)]
+    except _Refused as e:
+        return _error(str(e)), None
     except (ValueError, TypeError) as e:
         return _error(f"chiffres invalides : {e}"), None
     # What every property shares is said once, under the card; the rest per property.
@@ -361,24 +416,49 @@ def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
     return common
 
 
-def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any) -> dict[str, Any]:
+class _Refused(ValueError):
+    """Lots the ad does not back: said as they are, not as « chiffres invalides »."""
+
+
+def _rental(r: dict[str, Any], n: int, tax: Any, terms: Any,
+            texts: Texts = _cached_texts) -> dict[str, Any]:
+    from ..listing_facts import verify_lots
     from ..tools import cashflow
     price, rent = _number(r.get("price")), _number(r.get("rent_monthly"))
-    if price is None or rent is None:
-        raise ValueError(f"bien {n} : price et rent_monthly sont obligatoires")
-    given = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
+    lots = r.get("lots")
+    if price is None or (rent is None) == (lots is None):
+        raise ValueError(f"bien {n} : price, et rent_monthly ou lots (l'un des deux) sont "
+                         "obligatoires")
+    given: dict[str, Any] = {f: v for f in RENTAL_FIELDS if (v := _number(r.get(f))) is not None}
     loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
-    out = cashflow.rental_cashflow(cashflow.Rental(price, rent, **given), tax, terms,
-                                   loan["down_payment"], loan["monthly_payment"])
+    kind = r.get("property_type") if r.get("property_type") in PROPERTY_TYPES else None
+    listing_id = str(r["listing_id"]) if r.get("listing_id") else None
+    if rent is not None:
+        home = cashflow.Rental(price, rent, **given, property_type=kind)
+    else:
+        try:
+            parsed = cashflow.lots_from(lots)
+        except ValueError as e:
+            raise ValueError(f"bien {n}, {e}") from None
+        why = verify_lots(parsed, listing_id, texts)
+        if why:
+            raise _Refused(f"bien {n}, {why}")
+        home = cashflow.Rental.from_lots(price, parsed, **given, property_type=kind)
+    out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
+                                   loan["monthly_payment"],
+                                   works_financed=r.get("works_financed") is not False)
     return {
         "label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
-        "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,
+        "listing_id": listing_id,
+        **({"lots": out["lots"]} if "lots" in out else {}),
         "price": round(price), "rent_note": str(r.get("rent_note") or "").strip()[:80],
         "monthly": out["monthly"],
         "annual": {k: out["annual"][k] for k in
                    ("cashflow_before_tax", "cashflow_after_tax", "income_tax")},
         "owner_costs_detail": out["annual"]["owner_costs_detail"],
         "loan": out["loan"], "yields": out["yields"], "tax_regime": out["tax_regime"],
+        "regimes": out["regimes"],
+        **({"works": out["works"]} if "works" in out else {}),
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
     }
@@ -462,7 +542,8 @@ def criteria_note(form: dict[str, Any]) -> str:
 
 
 def handle(name: str, args: dict[str, Any], exists: Exists,
-           history: History = _price_history) -> tuple[str, Optional[dict[str, Any]]]:
+           history: History = _price_history,
+           texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
     if name == "present_search_form":
         return present_search_form(args)
     if name == "present_listings":
@@ -472,7 +553,7 @@ def handle(name: str, args: dict[str, Any], exists: Exists,
     if name == "present_chart":
         return present_chart(args)
     if name == "present_cashflow":
-        return present_cashflow(args, exists)
+        return present_cashflow(args, exists, texts)
     return _error(f"outil d'interface inconnu : {name}"), None
 
 
@@ -528,7 +609,34 @@ def _cashflow_line(i: dict[str, Any]) -> str:
             f"cash-flow {m.get('cashflow_after_tax')} €/mois après impôt "
             f"({m.get('cashflow_before_tax')} € avant impôt, impôt {m.get('income_tax')} €, "
             f"crédit {m.get('loan_payment')} €) ; rendement brut {y.get('gross_pct')} %, "
-            f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %")
+            f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %"
+            f"{_works_line(i.get('works'))}{_regimes_line(i.get('regimes'))}"
+            f"{_lots_line(i.get('lots'))}")
+
+
+def _works_line(works: Any) -> str:
+    """« ; travaux 20000 € financés par le prêt » — none on a card without works."""
+    if not isinstance(works, dict):
+        return ""
+    paid = "financés par le prêt" if works.get("financed", True) else "payés comptant"
+    return f" ; travaux {works.get('cost')} € {paid}"
+
+
+def _lots_line(lots: Any) -> str:
+    """« ; loyers par lot : T2 300 € (annonce), T3 585 € (estime) » — what the
+    rent was made of, so a later turn does not add the rents again."""
+    shown = [f"{lot.get('label')} {lot.get('rent_monthly')} € ({lot.get('source')})"
+             for lot in lots or [] if isinstance(lot, dict)]
+    return f" ; loyers par lot : {', '.join(shown)}" if shown else ""
+
+
+def _regimes_line(regimes: Any) -> str:
+    """« ; après impôt selon le régime : nu micro −87 €, … » — a card stored
+    before the comparison existed has none, and says nothing."""
+    shown = [f"{r.get('short')} {r.get('cashflow_after_tax')} €"
+             + ("" if r.get("available", True) else " (impossible ici)")
+             for r in regimes or [] if isinstance(r, dict)]
+    return f" ; après impôt selon le régime : {', '.join(shown)}" if shown else ""
 
 
 def ids_in_text(text: str) -> list[str]:

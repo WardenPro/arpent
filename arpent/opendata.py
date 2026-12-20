@@ -458,7 +458,7 @@ async def electricity_tariff(
         cells = ln.split(";")
         if len(cells) != len(header):
             continue
-        row = dict(zip(header, cells, strict=True))
+        row: dict[str, Any] = dict(zip(header, cells, strict=True))
         if puissance_kva is not None:
             try:
                 if int(row.get("p_souscrite", "-1")) != puissance_kva:
@@ -632,10 +632,10 @@ async def dpe_search(
         if r.status_code == 404:
             # ADEME moved the dataset again — find it and retry once.
             new_id = await _resolve_dpe_dataset(c)
-            if not new_id:
-                r.raise_for_status()
-            _DPE_DATASET = new_id
-            r = await c.get(f"{_DPE_BASE}/{new_id}/lines", params=params)
+            # Not found and no new home: the 404 below raises.
+            if new_id:
+                _DPE_DATASET = new_id
+                r = await c.get(f"{_DPE_BASE}/{new_id}/lines", params=params)
         r.raise_for_status()
         data = r.json()
 
@@ -710,10 +710,10 @@ async def _dpe_get(endpoint: str, params: dict[str, Any]) -> dict:
         r = await c.get(f"{_DPE_BASE}/{_DPE_DATASET}/{endpoint}", params=params)
         if r.status_code == 404:
             new_id = await _resolve_dpe_dataset(c)
-            if not new_id:
-                r.raise_for_status()
-            _DPE_DATASET = new_id
-            r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)
+            # Not found and no new home: the 404 below raises.
+            if new_id:
+                _DPE_DATASET = new_id
+                r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)
         r.raise_for_status()
         return dict(r.json() or {})
 

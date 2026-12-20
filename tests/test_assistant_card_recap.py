@@ -90,6 +90,44 @@ def test_every_kind_of_card_is_named():
            "impôt, impôt 5 €, crédit 6 €) ; rendement brut 7 %, net 8 %, après impôt 9 %]")
 
 
+def test_the_recap_keeps_every_regime_of_a_card():
+    """The model must know the furnished let beats the regime chosen, turns later."""
+    line = ui_tools.recap([{"type": "cashflow", "title": "C", "regime": "R", "items": [
+        {"label": "B", "price": 1, "monthly": {}, "yields": {}, "regimes": [
+            {"short": "nu micro", "cashflow_after_tax": -120, "available": False},
+            {"short": "LMNP réel", "cashflow_after_tax": 45, "available": True},
+            {"short": "nu réel", "cashflow_after_tax": 12},  # stored without the flag
+            "pas un régime"]}]}])
+    assert line.endswith("après impôt None % ; après impôt selon le régime : nu micro "
+                         "-120 € (impossible ici), LMNP réel 45 €, nu réel 12 €]")
+
+
+def test_the_recap_says_the_works_of_a_card_and_how_they_were_paid():
+    def line(works):
+        return ui_tools.recap([{"type": "cashflow", "title": "C", "regime": "R", "items": [
+            {"label": "B", "price": 1, "monthly": {}, "yields": {}, "works": works}]}])
+    assert line({"cost": 20000, "financed": True, "tax": "deducted"}).endswith(
+        "après impôt None % ; travaux 20000 € financés par le prêt]")
+    assert line({"cost": 5000, "financed": False}).endswith(
+        "après impôt None % ; travaux 5000 € payés comptant]")
+    # Stored without the flag: the default, works paid by the loan.
+    assert line({"cost": 8000}).endswith(
+        "après impôt None % ; travaux 8000 € financés par le prêt]")
+    # Stored without works (or malformed): nothing said.
+    assert line(None).endswith("après impôt None %]")
+    assert line("x").endswith("après impôt None %]")
+
+
+def test_the_recap_keeps_the_lots_and_their_origin():
+    """A later turn must not add the rents of the lots again (Mulhouse)."""
+    line = ui_tools.recap([{"type": "cashflow", "title": "C", "regime": "R", "items": [
+        {"label": "B", "price": 1, "monthly": {}, "yields": {}, "lots": [
+            {"label": "T2", "rent_monthly": 300, "source": "annonce"},
+            {"label": "T3", "rent_monthly": 585, "source": "estime"}, "pas un lot"]}]}])
+    assert line.endswith("après impôt None % ; loyers par lot : T2 300 € (annonce), "
+                         "T3 585 € (estime)]")
+
+
 def test_a_card_stored_without_title_or_regime_says_nothing_in_their_place():
     assert ui_tools.recap([{"type": "listings", "listing_ids": ["1"]},
                            {"type": "cashflow", "items": []}]) == (

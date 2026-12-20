@@ -1,5 +1,11 @@
 import { Link } from 'react-router'
-import type { CashflowBlock, CashflowItem } from '../../api/chats'
+import type {
+  CashflowBlock,
+  CashflowItem,
+  CashflowLot,
+  CashflowRegime,
+  CashflowWorks,
+} from '../../api/chats'
 import { eur, PCT, RATE, signed } from './money'
 
 function tone(v: number): string {
@@ -13,6 +19,51 @@ const COSTS: [keyof CashflowItem['owner_costs_detail'], string][] = [
   ['maintenance', 'entretien'],
   ['management', 'gestion'],
 ]
+
+/** The same property under each tax regime: the one chosen is rarely the only
+ * one worth seeing, and the furnished let often turns the result around. */
+function Regimes({ regimes }: { regimes: CashflowRegime[] }) {
+  return (
+    <p className="mt-1 text-xs text-muted">
+      Après impôt selon le régime :{' '}
+      {regimes.map((r, i) => (
+        <span key={r.regime} title={r.label}>
+          {i > 0 && ' · '}
+          {r.short}{' '}
+          {r.available ? (
+            <strong
+              aria-current={r.chosen ? 'true' : undefined}
+              className={['tabular-nums', tone(r.cashflow_after_tax), r.chosen && 'underline']
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {signed(r.cashflow_after_tax)}
+            </strong>
+          ) : (
+            <span>impossible ici</span>
+          )}
+        </span>
+      ))}
+    </p>
+  )
+}
+
+const WORKS_TAX: Record<CashflowWorks['tax'], string> = {
+  deducted: 'déduits des loyers la première année',
+  depreciated: 'amortis en LMNP au réel',
+  none: 'sans effet sur l’impôt en micro',
+}
+
+/** Works at purchase are no monthly flow: said under the month, with how
+ * they were paid and what the regime does with them. */
+function Works({ works }: { works: CashflowWorks }) {
+  return (
+    <p className="mt-1 text-muted">
+      Travaux à l’achat {eur(works.cost)},{' '}
+      {works.financed ? 'financés par le prêt' : 'payés comptant'}, {WORKS_TAX[works.tax]}
+    </p>
+  )
+}
 
 /** Where the month goes, from the rent to what is left after tax. */
 function Breakdown({ item }: { item: CashflowItem }) {
@@ -52,7 +103,9 @@ function Breakdown({ item }: { item: CashflowItem }) {
         </tr>
         <tr>
           <th scope="row" className="py-0.5 pr-2 text-left font-normal text-muted">
-            Impôt et prélèvements sociaux
+            {m.income_tax < 0
+              ? 'Économie d’impôt (déficit imputé sur le revenu global)'
+              : 'Impôt et prélèvements sociaux'}
           </th>
           <td className="py-0.5 text-right tabular-nums">{signed(-m.income_tax)}</td>
         </tr>
@@ -66,6 +119,41 @@ function Breakdown({ item }: { item: CashflowItem }) {
         </tr>
       </tbody>
     </table>
+  )
+}
+
+const ORIGIN: Record<CashflowLot['source'], [string, string]> = {
+  annonce: ['annonce', 'bg-success/15 text-success-fg'],
+  estime: ['estimé', 'bg-accent/15 text-accent-fg'],
+  utilisateur: ['donné', 'bg-panel-hover text-muted'],
+}
+
+/** The rent lot by lot, each with where it comes from: the ad (and its words), an estimate, the person. */
+function Lots({ lots }: { lots: CashflowLot[] }) {
+  return (
+    <ul aria-label="Loyers par lot" className="mt-2 flex flex-col gap-1 text-xs">
+      {lots.map((lot, i) => {
+        const [origin, colour] = ORIGIN[lot.source]
+        return (
+          // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
+          <li key={`${lot.label}-${i}`} className="flex flex-col">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate">{lot.label}</span>
+              <span className="shrink-0 tabular-nums">
+                {eur(lot.rent_monthly)} HC
+                {lot.charges_monthly > 0 && (
+                  <span className="text-muted"> + {eur(lot.charges_monthly)} ch.</span>
+                )}{' '}
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${colour}`}>
+                  {origin}
+                </span>
+              </span>
+            </span>
+            {lot.quote && <q className="text-[11px] italic text-muted">{lot.quote}</q>}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -88,7 +176,8 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">{label}</h3>
           <p className="text-xs text-muted">
-            {eur(item.price)} · loyer {eur(m.rent)}/mois
+            {eur(item.price)} · loyer {eur(m.rent)}
+            {m.rent_charges ? ` HC (+ ${eur(m.rent_charges)} de charges)` : null}/mois
             {item.rent_note && <span className="block">{item.rent_note}</span>}
           </p>
           {best && (
@@ -96,6 +185,7 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
               Meilleur cash-flow
             </span>
           )}
+          {item.lots && item.lots.length > 0 && <Lots lots={item.lots} />}
         </div>
         <div className="shrink-0 text-right">
           <p className={`text-lg font-bold tabular-nums ${tone(m.cashflow_after_tax)}`}>
@@ -131,9 +221,12 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
         <strong className="text-fg">{PCT.format(y.net_after_tax_pct)} %</strong>
       </p>
 
+      {item.regimes && item.regimes.length > 0 && <Regimes regimes={item.regimes} />}
+
       <details className="mt-1 text-xs">
         <summary className="cursor-pointer text-muted hover:text-fg">Détail du mois</summary>
         <Breakdown item={item} />
+        {item.works && <Works works={item.works} />}
         {[...item.assumptions, ...item.warnings].length > 0 && (
           <ul className="mt-2 list-disc pl-4 text-muted">
             {[...item.assumptions, ...item.warnings].map((a) => (

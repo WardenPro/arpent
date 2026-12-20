@@ -939,12 +939,15 @@ def decote(
         days_market = max(0, now - int(r["first_seen_at"])) / 86400.0
         last = moves[-1] if moves else None
         since = r["current_level_since"]
-        moved = current is not None and initial > 0
+        # Percent dropped from the first price, None when there is nothing to
+        # compare (no current price, or a zero first price).
+        drop_pct = ((initial - current) / initial * 100.0
+                    if current is not None and initial > 0 else None)
         out[r["id"]] = {
             "initial_price": initial,
             "current_price": current,
             "total_abs": round(initial - current, 2) if current is not None else None,
-            "total_pct": round((initial - current) / initial * 100.0, 2) if moved else None,
+            "total_pct": round(drop_pct, 2) if drop_pct is not None else None,
             "n_cuts": len(drops),
             "n_raises": len(moves) - len(drops),
             "last_cut_pct": last["cut_pct"] if last else None,
@@ -959,8 +962,8 @@ def decote(
             # Pace of capitulation. Only meaningful once the ad has some age:
             # a 5 % cut on day 2 does not annualise to 75 %/month.
             "pct_per_month": (
-                round((initial - current) / initial * 100.0 / (days_market / 30.44), 2)
-                if moved and days_market >= 14 else None),
+                round(drop_pct / (days_market / 30.44), 2)
+                if drop_pct is not None and days_market >= 14 else None),
             "stalled_days": (
                 round((now - int(since)) / 86400.0, 1) if since is not None else None),
         }

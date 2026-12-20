@@ -149,7 +149,7 @@ def test_the_api_schema_has_the_tools_keys_and_bounds():
     assert tuple(fields) == ui_tools.FORM_VALUES
     assert set(ui_tools.FORM_VALUES) == {*ui_tools.FORM_FIELDS, "radius_km"}
     for key, values in (("transaction", ui_tools.TRANSACTIONS),
-                        ("property_type", ui_tools.PROPERTY_TYPES), ("goal", ui_tools.GOALS)):
+                        ("property_type", ui_tools.SEARCH_PROPERTY_TYPES), ("goal", ui_tools.GOALS)):
         literal = typing.get_args(fields[key].annotation)[0]
         assert typing.get_args(literal) == values, key
     schema = schemas.SearchCriteria.model_json_schema()["properties"]

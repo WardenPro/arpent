@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * The phone layout: the folded rail is a single floating button, not a

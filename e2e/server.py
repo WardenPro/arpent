@@ -42,6 +42,7 @@ from autologin import AutoLogin  # noqa: E402
 from arpent import dossier, duck, geo, opendata  # noqa: E402
 from arpent.api import images, main  # noqa: E402
 from arpent.appdb import accounts, db  # noqa: E402
+from arpent.tools import environs  # noqa: E402
 from tests import h3_shim  # noqa: E402
 
 DEMO_EMAIL = "demo@arpent.test"
@@ -223,13 +224,16 @@ def _assistant(workdir: Path) -> object:
 
 def _offline_surroundings(patch: pytest.MonkeyPatch) -> None:
     """The « Environs » blocks of a listing, answered by the demo world: fixed
-    Géorisques payloads and places instead of the two public APIs."""
+    Géorisques payloads and places, the same around every ad, instead of the
+    public API and the reference tables (the demo DVF file has the stations
+    and schools of Nancy alone)."""
 
     async def no_overpass(query: str, timeout_s: float = 45.0) -> dict:
         raise RuntimeError("démo hors ligne : Overpass n'est jamais appelé")
 
     patch.setattr(opendata, "georisques", demo_world.georisques)
     patch.setattr(dossier, "od_georisques", demo_world.georisques)
+    patch.setattr(environs, "local_places", demo_world.local_places)
     patch.setattr(geo, "pois_many", demo_world.places)
     # Anything else reaching Overpass fails loudly instead of going out.
     patch.setattr(geo, "_overpass", no_overpass)

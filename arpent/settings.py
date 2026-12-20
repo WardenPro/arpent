@@ -134,4 +134,8 @@ def load() -> Settings:
     from . import brd_secrets
 
     site = {k.lower(): v for k, v in brd_secrets.stored()[0].items() if not os.getenv(k)}
-    return Settings(_env_file=os.getenv("ARPENT_ENV_FILE", ".env"), **site)
+    # Without pydantic's mypy plugin, mypy reads the fields' declared types as
+    # the __init__ signature: it knows neither BaseSettings' `_env_file`
+    # keyword nor that pydantic coerces the stored strings ("12.5", "true").
+    env_file = os.getenv("ARPENT_ENV_FILE", ".env")
+    return Settings(_env_file=env_file, **site)  # type: ignore[call-arg, arg-type]

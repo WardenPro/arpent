@@ -486,15 +486,13 @@ def nearby_sales(
     )
     # Band on the basis's own dimension: filtering a plot on `surface_bati`
     # would keep the rows that have none, which is all of them.
-    surface_filter = (
-        f"AND {pop['dim']} BETWEEN ? AND ?"
-        if surface and basis != market.UNIT else ""
-    )
+    band = surface if surface and basis != market.UNIT else None
+    surface_filter = f"AND {pop['dim']} BETWEEN ? AND ?" if band else ""
     params: list[Any] = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
     if type_filter:
         params.append(type_local)
-    if surface_filter:
-        params += [surface * 0.6, surface * 1.4]
+    if band:
+        params += [band * 0.6, band * 1.4]
     return query(
         f"""
         WITH near AS (

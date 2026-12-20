@@ -27,5 +27,5 @@ async def image(u: Annotated[str, Query(max_length=2048)]) -> Response:
     return Response(
         img.body,
         media_type=img.content_type,
-        headers={"Cache-Control": "public, max-age=604800, immutable"},
+        headers={"Cache-Control": "private, max-age=604800, immutable"},
     )

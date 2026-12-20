@@ -242,10 +242,14 @@ class Link:
             await asyncio.wait({task})
 
     async def _hold(self, ready: asyncio.Future[ClientSession], stop: asyncio.Event) -> None:
-        from mcp.client.streamable_http import streamablehttp_client
+        from mcp.client.streamable_http import streamable_http_client
+        from mcp.shared._httpx_utils import create_mcp_http_client
 
         try:
-            async with streamablehttp_client(self.url, headers=self.headers) as (read, write, _):
+            # The SDK's own client (30 s, 300 s to read the stream): what the
+            # deprecated `streamablehttp_client(url, headers=...)` built itself.
+            async with (create_mcp_http_client(headers=self.headers) as http,
+                        streamable_http_client(self.url, http_client=http) as (read, write, _)):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     ready.set_result(session)

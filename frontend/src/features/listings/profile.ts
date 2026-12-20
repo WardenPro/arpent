@@ -12,7 +12,7 @@ import { confidenceLabel, formatCount, formatDistance, formatPpsqm } from '../..
  * - there is no overall note: eight notes of different natures do not add up.
  *
  * Computed here rather than on the server: the two answers it reads are loaded
- * apart (a slow Overpass must not hold the price), nothing else needs these
+ * apart (a slow source must not hold the price), nothing else needs these
  * notes yet, and a pure function is the easiest thing to test.
  */
 export interface Axis {
@@ -192,11 +192,11 @@ function places(
   if (!environs) return { ...axis, score: null, basis: UNAVAILABLE }
   const categories = environs[axis.key]
   if (categories.length === 0) {
-    const overpass = environs.sources.find((s) => s.name === 'overpass')
+    const places = environs.sources.find((s) => s.name === 'places')
     const basis =
-      overpass?.error === 'annonce sans coordonnées'
+      places?.error === 'annonce sans coordonnées'
         ? 'position de l’annonce inconnue'
-        : 'OpenStreetMap n’a pas répondu'
+        : 'lieux à proximité indisponibles'
     return { ...axis, score: null, basis }
   }
   const scores = categories.flatMap((c) => {

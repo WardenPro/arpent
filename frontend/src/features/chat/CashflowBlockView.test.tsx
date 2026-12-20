@@ -198,4 +198,174 @@ describe('CashflowBlockView', () => {
     )
     expect(screen.queryAllByRole('region', { name: 'Cash-flow des F2' })).toHaveLength(cards)
   })
+
+  it('shows the property under every tax regime, the chosen one marked', () => {
+    const regimes = [
+      {
+        regime: 'micro_foncier',
+        short: 'nu micro',
+        label: 'location nue, micro-foncier',
+        chosen: false,
+        available: false,
+        income_tax: 250,
+        cashflow_after_tax: -120,
+      },
+      {
+        regime: 'reel',
+        short: 'nu réel',
+        label: 'location nue, régime réel',
+        chosen: true,
+        available: true,
+        income_tax: 178,
+        cashflow_after_tax: -149,
+      },
+      {
+        regime: 'lmnp_reel',
+        short: 'LMNP réel',
+        label: 'meublé LMNP, régime réel',
+        chosen: false,
+        available: true,
+        income_tax: 0,
+        cashflow_after_tax: 29,
+      },
+    ]
+    const card = draw({ ...BLOCK, items: [item('Immeuble', -149, { regimes })] })
+    const line = within(card).getByText(/Après impôt selon le régime/)
+    const flat = (t: string | null | undefined) => t?.replace(/\s/g, ' ')
+    expect(flat(line.textContent)).toBe(
+      flat(
+        `Après impôt selon le régime : nu micro impossible ici · nu réel ${signed(-149)} · ` +
+          `LMNP réel ${signed(29)}`,
+      ),
+    )
+    const marked = line.querySelectorAll('strong[aria-current="true"]')
+    expect(marked).toHaveLength(1)
+    expect(flat(marked[0]?.textContent)).toBe(flat(signed(-149)))
+    expect(marked[0]).toHaveClass('text-red-500', 'underline')
+    const others = [...line.querySelectorAll('strong:not([aria-current])')]
+    expect(others.map((e) => flat(e.textContent))).toEqual([flat(signed(29))])
+    expect(others[0]?.className).toBe('tabular-nums text-success-fg')
+    expect(marked[0]?.className).toBe('tabular-nums text-red-500 underline')
+    expect(within(line).getByTitle('meublé LMNP, régime réel')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['stored before they were compared', undefined],
+    ['with no regime at all', []],
+  ])('says nothing of regimes for a card %s', (_, regimes) => {
+    draw({ ...BLOCK, items: [item('A', 5, { regimes })] })
+    expect(screen.queryByText(/selon le régime/)).toBeNull()
+  })
+
+  it('says the rent is excluding charges once charges were taken out of it', () => {
+    const charged = item('F2', 5)
+    charged.monthly = { ...charged.monthly, rent: 1280, rent_charges: 55 }
+    const card = draw({ ...BLOCK, items: [charged, item('F2 bis', 3)] })
+    const [first, second] = within(card).getAllByRole('article') as [HTMLElement, HTMLElement]
+    expect(within(first).getByText(/loyer/).textContent?.replace(/\s/g, ' ')).toMatch(
+      new RegExp(
+        `loyer ${eur(1280).replace(/\s/g, ' ')} HC \\(\\+ ${eur(55).replace(/\s/g, ' ')} de charges\\)/mois`,
+      ),
+    )
+    expect(within(second).getByText(/loyer/).textContent?.replace(/\s/g, ' ')).toBe(
+      `${eur(44500)} · loyer ${eur(460)}/mois`.replace(/\s/g, ' '),
+    )
+  })
+
+  it.each([
+    [
+      { cost: 20000, financed: true, tax: 'deducted' as const },
+      'Travaux à l’achat 20 000 €, financés par le prêt, déduits des loyers la première année',
+    ],
+    [
+      { cost: 15000, financed: false, tax: 'depreciated' as const },
+      'Travaux à l’achat 15 000 €, payés comptant, amortis en LMNP au réel',
+    ],
+    [
+      { cost: 900, financed: true, tax: 'none' as const },
+      'Travaux à l’achat 900 €, financés par le prêt, sans effet sur l’impôt en micro',
+    ],
+  ])('says the works under the month: %o', (works, text) => {
+    draw({ ...BLOCK, items: [item('Maison', 4, { works }), item('F2', 3)] })
+    const line = within(article('Maison')).getByText(/^Travaux à l’achat/)
+    expect(line.tagName).toBe('P')
+    expect(line.closest('details')).not.toBeNull()
+    expect(flat(line)).toBe(text)
+    expect(within(article('F2')).queryByText(/Travaux/)).toBeNull()
+  })
+
+  it('calls a negative tax a saving on the other income', () => {
+    const saving = item('Maison', 4)
+    saving.monthly = { ...saving.monthly, income_tax: -268 }
+    draw({ ...BLOCK, items: [saving, item('F2', 3)] })
+    const table = within(article('Maison')).getByRole('table')
+    expect(
+      row(table, /^Économie d’impôt \(déficit imputé sur le revenu global\)$/),
+    ).toHaveTextContent('+268 €')
+    expect(within(table).queryByText(/prélèvements sociaux/)).toBeNull()
+    const other = within(article('F2')).getByRole('table')
+    expect(row(other, /^Impôt et prélèvements sociaux$/)).toHaveTextContent('−135 €')
+    expect(within(other).queryByText(/Économie/)).toBeNull()
+  })
+
+  it('calls no tax at all a tax, not a saving', () => {
+    const none = item('Maison', 4)
+    none.monthly = { ...none.monthly, income_tax: 0 }
+    draw({ ...BLOCK, items: [none] })
+    const table = within(article('Maison')).getByRole('table')
+    expect(row(table, /^Impôt et prélèvements sociaux$/)).toBeInTheDocument()
+    expect(within(table).queryByText(/Économie/)).toBeNull()
+  })
+
+  it('lists the lots with where each rent comes from, and the words of the ad', () => {
+    const lots: CashflowItem['lots'] = [
+      {
+        kind: 'logement',
+        label: 'T2 (RDC)',
+        rent_monthly: 300,
+        charges_monthly: 0,
+        source: 'annonce',
+        quote: 'Au RDC : T2 de 45 m² loué 300 € HC.',
+      },
+      {
+        kind: 'logement',
+        label: 'T3 (2e étage)',
+        rent_monthly: 585,
+        charges_monthly: 40,
+        source: 'estime',
+        quote: null,
+      },
+      {
+        kind: 'garage',
+        label: '3 garages',
+        rent_monthly: 150,
+        charges_monthly: 0,
+        source: 'utilisateur',
+        quote: null,
+      },
+    ]
+    const card = draw({ ...BLOCK, items: [item('Immeuble', 5, { lots }), item('F2', 3)] })
+    const [first, second] = within(card).getAllByRole('article') as [HTMLElement, HTMLElement]
+    const list = within(first).getByRole('list', { name: 'Loyers par lot' })
+    const rows = within(list).getAllByRole('listitem')
+    const flat = (t: string | null | undefined) => t?.replace(/\s/g, ' ')
+    expect(rows.map((r) => flat(r.textContent))).toEqual([
+      flat(`T2 (RDC)${eur(300)} HC annonceAu RDC : T2 de 45 m² loué 300 € HC.`),
+      flat(`T3 (2e étage)${eur(585)} HC + ${eur(40)} ch. estimé`),
+      flat(`3 garages${eur(150)} HC donné`),
+    ])
+    expect(within(rows[0] as HTMLElement).getByText('annonce')).toHaveClass('text-success-fg')
+    expect(within(rows[1] as HTMLElement).getByText('estimé')).toHaveClass('text-accent-fg')
+    expect(within(rows[2] as HTMLElement).getByText('donné')).toHaveClass('text-muted')
+    expect(rows[0]?.querySelector('q')?.textContent).toBe('Au RDC : T2 de 45 m² loué 300 € HC.')
+    expect(rows[1]?.querySelector('q')).toBeNull()
+    expect(within(rows[1] as HTMLElement).queryByText(/ch\./)).not.toBeNull()
+    expect(within(rows[0] as HTMLElement).queryByText(/ch\./)).toBeNull()
+    expect(within(second).queryByRole('list', { name: 'Loyers par lot' })).toBeNull()
+  })
+
+  it('shows no lot list for an empty one', () => {
+    const card = draw({ ...BLOCK, items: [item('Immeuble', 5, { lots: [] })] })
+    expect(within(card).queryByRole('list', { name: 'Loyers par lot' })).toBeNull()
+  })
 })

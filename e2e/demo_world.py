@@ -316,8 +316,9 @@ async def georisques(kind: str, **_where: object) -> dict:
     return RISKS.get(kind, {"results": 0, "data": []})
 
 
-async def places(categories: dict[str, int], lat: float, lng: float, **_opts: object) -> dict:
-    """`geo.pois_many` without Overpass: each place due north of the point."""
+def local_places(categories: dict[str, int], lat: float, lng: float) -> dict:
+    """`environs.local_places` without the reference tables: each place due
+    north of the point, the same around every ad."""
     from arpent.geo import POI
 
     return {
@@ -325,6 +326,11 @@ async def places(categories: dict[str, int], lat: float, lng: float, **_opts: ob
               for name, d in PLACES.get(cat, []) if d <= radius]
         for cat, radius in categories.items()
     }
+
+
+async def places(categories: dict[str, int], lat: float, lng: float, **_opts: object) -> dict:
+    """`geo.pois_many` without Overpass: the same places as `local_places`."""
+    return local_places(categories, lat, lng)
 
 
 def _cell(lat: float, lng: float) -> tuple[tuple, int, int] | None:

@@ -908,6 +908,22 @@
       "type": "object"
     }
   },
+  "listing_facts": {
+    "description_head": "What a cached ad says about its rents — read in its text, free.",
+    "input": {
+      "properties": {
+        "listing_id": {
+          "title": "Listing Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listing_id"
+      ],
+      "title": "listing_factsArguments",
+      "type": "object"
+    }
+  },
   "listings_gap": {
     "description_head": "Annotate each listing with its gap (%) vs. the median of `metric`.",
     "input": {
@@ -1367,6 +1383,34 @@
           "title": "Insurance Pct",
           "type": "number"
         },
+        "listing_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Listing Id"
+        },
+        "lots": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lots"
+        },
         "maintenance_pct": {
           "anyOf": [
             {
@@ -1424,6 +1468,18 @@
           "default": null,
           "title": "Property Tax Annual"
         },
+        "property_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Property Type"
+        },
         "rate_pct": {
           "anyOf": [
             {
@@ -1436,9 +1492,29 @@
           "default": null,
           "title": "Rate Pct"
         },
+        "rent_charges_monthly": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rent Charges Monthly"
+        },
         "rent_monthly": {
-          "title": "Rent Monthly",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rent Monthly"
         },
         "tax_bracket_pct": {
           "anyOf": [
@@ -1464,6 +1540,18 @@
           "default": null,
           "title": "Tax Regime"
         },
+        "units": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Units"
+        },
         "unpaid_pct": {
           "anyOf": [
             {
@@ -1488,6 +1576,16 @@
           "default": null,
           "title": "Vacancy Months"
         },
+        "works_cost": {
+          "default": 0.0,
+          "title": "Works Cost",
+          "type": "number"
+        },
+        "works_financed": {
+          "default": true,
+          "title": "Works Financed",
+          "type": "boolean"
+        },
         "years": {
           "default": 25,
           "title": "Years",
@@ -1495,8 +1593,7 @@
         }
       },
       "required": [
-        "price",
-        "rent_monthly"
+        "price"
       ],
       "title": "rental_cashflowArguments",
       "type": "object"
