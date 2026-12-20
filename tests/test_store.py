@@ -110,6 +110,29 @@ def test_price_change_is_recorded_and_missing_price_does_not_erase(db):
     assert store.query_cohort_cars(brand="RENAULT", path=db)[0]["price"] == 7000
 
 
+def test_only_the_first_known_price_is_backdated_to_the_first_sighting(db):
+    unpriced = car().model_copy(update={"price": None})
+    store.upsert_listings([(unpriced, FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM price_history").fetchone()[0] == 0
+        conn.execute("UPDATE listings SET first_seen_at=1")
+
+    # A half-euro change opens a distinct price level without counting as a price change.
+    result = store.upsert_listings(
+        ((car(price=price), FULL_EXTRA) for price in [8000, 7999.5, 8001]), path=db
+    )
+    assert result == {"inserted": 0, "updated": 3, "price_changed": 1}
+    with store._connect(db) as conn:
+        levels = conn.execute(
+            "SELECT price, observed_at, last_observed_at FROM price_history ORDER BY rowid"
+        ).fetchall()
+    now = levels[0]["last_observed_at"]
+    assert now > 1
+    assert [tuple(row) for row in levels] == [
+        (8000, 1, now), (7999.5, now, now), (8001, now, now)
+    ]
+
+
 def test_last_seen_at_always_advances(db):
     store.upsert_listings([(car(), FULL_EXTRA)], path=db)
     first = store.query_cohort_cars(brand="RENAULT", path=db)[0]

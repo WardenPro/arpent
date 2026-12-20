@@ -624,6 +624,49 @@ def _fill_proximity(rows: list[dict]) -> None:
         _log.warning("proximity: distances skipped (%s: %s)", type(e).__name__, e)
 
 
+def _assignment(col: str) -> str:
+    if col in _ALWAYS_OVERWRITE:
+        return f"{col}=?"
+    if col in _KEEP_IF_BLANK:
+        return f"{col}=COALESCE(NULLIF(?,''),{col})"
+    return f"{col}=COALESCE(?,{col})"
+
+
+def _record_price(
+    conn: sqlite3.Connection, listing_id: str, price: Optional[float],
+    existing: Optional[sqlite3.Row], now: int,
+) -> bool:
+    """Record the observation and report a change from a previously known price."""
+    if price is None:
+        return False
+
+    old_price = existing["price"] if existing is not None else None
+    changed = old_price is not None and abs(old_price - price) > 0.5
+    start = now
+    if existing is not None and not changed:
+        # Extending the current level narrows the time window of the next cut.
+        touched = conn.execute(
+            "UPDATE price_history SET last_observed_at=? "
+            "WHERE listing_id=? AND price=? AND observed_at=("
+            "  SELECT MAX(observed_at) FROM price_history WHERE listing_id=?)",
+            (now, listing_id, price, listing_id),
+        ).rowcount
+        if touched:
+            return False
+        # Backdate only an ad without history, or LAG would pair the wrong levels.
+        if not conn.execute(
+            "SELECT 1 FROM price_history WHERE listing_id=? LIMIT 1", (listing_id,)
+        ).fetchone():
+            start = int(existing["first_seen_at"])
+
+    conn.execute(
+        "INSERT OR IGNORE INTO price_history"
+        "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
+        (listing_id, start, price, now),
+    )
+    return changed
+
+
 def upsert_listings(
     items: Iterable[tuple[Listing, dict]],
     *,
@@ -643,14 +686,14 @@ def upsert_listings(
     Returns: {inserted, updated, price_changed}.
     """
     inserted = updated = price_changed = 0
-    rows = [(l, _listing_to_row(l, extra)) for l, extra in items]
+    rows = [_listing_to_row(listing, extra) for listing, extra in items]
     if not rows:
         return {"inserted": 0, "updated": 0, "price_changed": 0}
-    _fill_insee([row for _, row in rows])
-    _fill_proximity([row for _, row in rows])
+    _fill_insee(rows)
+    _fill_proximity(rows)
     now = int(time.time())
     with _connect(path) as conn:
-        for _, row in rows:
+        for row in rows:
             existing = conn.execute(
                 "SELECT price, first_seen_at FROM listings WHERE id=?", (row["id"],)
             ).fetchone()
@@ -661,75 +704,21 @@ def upsert_listings(
                     f"INSERT INTO listings({cols}) VALUES({placeholders})",
                     tuple(row.values()),
                 )
-                if row["price"] is not None:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO price_history"
-                        "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
-                        (row["id"], now, row["price"], now),
-                    )
                 inserted += 1
-                continue
-            # UPDATE: preserve first_seen_at; clear removed_at since we just saw it,
-            # and the photo check's votes with it (liveness.py).
-            # Every other column goes through COALESCE(?, col) so a caller that
-            # did not extract a field cannot erase one we already know — see
-            # _ALWAYS_OVERWRITE and _KEEP_IF_BLANK.
-            update_cols = [k for k in row if k not in ("id", "first_seen_at")]
-
-            def _assign(col: str) -> str:
-                if col in _ALWAYS_OVERWRITE:
-                    return f"{col}=?"
-                if col in _KEEP_IF_BLANK:
-                    return f"{col}=COALESCE(NULLIF(?,''),{col})"
-                return f"{col}=COALESCE(?,{col})"
-
-            set_clause = ",".join(_assign(k) for k in update_cols)
-            values = [row[k] for k in update_cols] + [row["id"]]
-            conn.execute(
-                f"UPDATE listings SET {set_clause}, removed_at=NULL, "
-            # equivalent mutant: SQL keywords and column names are case-insensitive
-            "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?",
-                values,
-            )
-            updated += 1
-            old_price = existing["price"]
-            new_price = row["price"]
-            if new_price is None:
-                continue
-            if old_price is not None and abs(old_price - new_price) > 0.5:
+            else:
+                # A sighting resets removal and photo votes while preserving first_seen_at.
+                update_cols = [k for k in row if k not in ("id", "first_seen_at")]
+                set_clause = ",".join(_assignment(k) for k in update_cols)
+                values = [row[k] for k in update_cols] + [row["id"]]
                 conn.execute(
-                    "INSERT OR IGNORE INTO price_history"
-                    "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
-                    (row["id"], now, new_price, now),
+                    f"UPDATE listings SET {set_clause}, removed_at=NULL, "
+                    # equivalent mutant: SQL keywords and column names are case-insensitive
+                    "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?",
+                    values,
                 )
+                updated += 1
+            if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
-                continue
-            # Price unchanged. This is the observation that used to be thrown
-            # away, and it is the one that dates the *next* cut: without it we
-            # know only that the price moved sometime between two sightings,
-            # however far apart. Extend the current level instead.
-            touched = conn.execute(
-                "UPDATE price_history SET last_observed_at=? "
-                "WHERE listing_id=? AND price=? AND observed_at=("
-                "  SELECT MAX(observed_at) FROM price_history WHERE listing_id=?)",
-                (now, row["id"], new_price, row["id"]),
-            ).rowcount
-            if not touched:
-                # Either no history at all (the listing predates this table), or
-                # a history whose newest level holds some other price. Backdate
-                # only in the first case: inserting at first_seen_at when later
-                # levels already exist would put a level out of order, and the
-                # view's LAG would then pair the wrong prices together.
-                has_any = conn.execute(
-                    "SELECT 1 FROM price_history WHERE listing_id=? LIMIT 1",
-                    (row["id"],),
-                ).fetchone()
-                start = now if has_any else int(existing["first_seen_at"])
-                conn.execute(
-                    "INSERT OR IGNORE INTO price_history"
-                    "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
-                    (row["id"], start, new_price, now),
-                )
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
 
 
