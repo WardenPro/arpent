@@ -316,4 +316,56 @@ describe('CashflowBlockView', () => {
     expect(row(table, /^Impôt et prélèvements sociaux$/)).toBeInTheDocument()
     expect(within(table).queryByText(/Économie/)).toBeNull()
   })
+
+  it('lists the lots with where each rent comes from, and the words of the ad', () => {
+    const lots: CashflowItem['lots'] = [
+      {
+        kind: 'logement',
+        label: 'T2 (RDC)',
+        rent_monthly: 300,
+        charges_monthly: 0,
+        source: 'annonce',
+        quote: 'Au RDC : T2 de 45 m² loué 300 € HC.',
+      },
+      {
+        kind: 'logement',
+        label: 'T3 (2e étage)',
+        rent_monthly: 585,
+        charges_monthly: 40,
+        source: 'estime',
+        quote: null,
+      },
+      {
+        kind: 'garage',
+        label: '3 garages',
+        rent_monthly: 150,
+        charges_monthly: 0,
+        source: 'utilisateur',
+        quote: null,
+      },
+    ]
+    const card = draw({ ...BLOCK, items: [item('Immeuble', 5, { lots }), item('F2', 3)] })
+    const [first, second] = within(card).getAllByRole('article') as [HTMLElement, HTMLElement]
+    const list = within(first).getByRole('list', { name: 'Loyers par lot' })
+    const rows = within(list).getAllByRole('listitem')
+    const flat = (t: string | null | undefined) => t?.replace(/\s/g, ' ')
+    expect(rows.map((r) => flat(r.textContent))).toEqual([
+      flat(`T2 (RDC)${eur(300)} HC annonceAu RDC : T2 de 45 m² loué 300 € HC.`),
+      flat(`T3 (2e étage)${eur(585)} HC + ${eur(40)} ch. estimé`),
+      flat(`3 garages${eur(150)} HC donné`),
+    ])
+    expect(within(rows[0] as HTMLElement).getByText('annonce')).toHaveClass('text-success-fg')
+    expect(within(rows[1] as HTMLElement).getByText('estimé')).toHaveClass('text-accent-fg')
+    expect(within(rows[2] as HTMLElement).getByText('donné')).toHaveClass('text-muted')
+    expect(rows[0]?.querySelector('q')?.textContent).toBe('Au RDC : T2 de 45 m² loué 300 € HC.')
+    expect(rows[1]?.querySelector('q')).toBeNull()
+    expect(within(rows[1] as HTMLElement).queryByText(/ch\./)).not.toBeNull()
+    expect(within(rows[0] as HTMLElement).queryByText(/ch\./)).toBeNull()
+    expect(within(second).queryByRole('list', { name: 'Loyers par lot' })).toBeNull()
+  })
+
+  it('shows no lot list for an empty one', () => {
+    const card = draw({ ...BLOCK, items: [item('Immeuble', 5, { lots: [] })] })
+    expect(within(card).queryByRole('list', { name: 'Loyers par lot' })).toBeNull()
+  })
 })
