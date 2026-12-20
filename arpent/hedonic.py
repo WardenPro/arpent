@@ -90,6 +90,7 @@ SIGMA_MIN, SIGMA_MAX = 0.02, 0.60
 
 # Trim threshold for the second pass, in robust σ.
 TRIM_SIGMA = 3.0
+_INTERVAL_SIGMAS = 1.96
 
 # Sanity band on prices entering a fit: below this it is a deposit or a scam,
 # above it a truck or a typo.
@@ -157,17 +158,24 @@ class Fit:
         """
         exp_price = self.expected(year, km, fuel, gearbox,
                                   trim=trim, department=department)
-        return (math.log(exp_price) - math.log(price)) / self.sigma
+        return self.residual_z(price, exp_price)
+
+    def residual_z(self, price: float, expected: float) -> float:
+        return (math.log(expected) - math.log(price)) / self.sigma
 
     def interval(self, year: int, km: float, fuel: Optional[str] = None,
-                 gearbox: Optional[str] = None, sigmas: float = 1.96, *,
+                 gearbox: Optional[str] = None, sigmas: float = _INTERVAL_SIGMAS, *,
                  trim: Optional[str] = None,
                  department: Optional[str] = None) -> tuple[float, float]:
         """Prediction interval in €, from the residual scale."""
         exp_price = self.expected(year, km, fuel, gearbox,
                                   trim=trim, department=department)
-        return (exp_price * math.exp(-sigmas * self.sigma),
-                exp_price * math.exp(sigmas * self.sigma))
+        return self.price_interval(exp_price, sigmas)
+
+    def price_interval(self, expected: float,
+                       sigmas: float = _INTERVAL_SIGMAS) -> tuple[float, float]:
+        return (expected * math.exp(-sigmas * self.sigma),
+                expected * math.exp(sigmas * self.sigma))
 
     def as_dict(self) -> dict:
         """The audit trail: nobody should act on a coefficient they cannot see.

@@ -275,13 +275,11 @@ def _grade(
     if fit:
         expected = fit.expected(c.year, c.km, c.fuel, c.gearbox,
                                 trim=c.trim, department=c.department)
-        interval = fit.interval(c.year, c.km, c.fuel, c.gearbox,
-                                trim=c.trim, department=c.department)
+        interval = fit.price_interval(expected)
         median = expected
         prices, n = fit.prices, fit.n
         cohort_kms, cohort_years = fit.kms, fit.years
-        z = fit.z(c.price, c.year, c.km, c.fuel, c.gearbox,
-                  trim=c.trim, department=c.department)
+        z = fit.residual_z(c.price, expected)
         reference_model = "hedonic"
     else:
         neighbours = sorted(

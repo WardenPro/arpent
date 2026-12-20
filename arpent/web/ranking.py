@@ -206,15 +206,13 @@ def score_one_car_fit(row: dict, fit: hedonic.Fit) -> dict:
     price = float(row["price"])
     expected = fit.expected(row["year"], row["mileage_km"], row.get("fuel"),
                             row.get("gearbox"))
-    z = fit.z(price, row["year"], row["mileage_km"], row.get("fuel"),
-              row.get("gearbox"))
+    z = fit.residual_z(price, expected)
     grade = scoring.grade_car(
         price=price, year=row["year"], mileage_km=row["mileage_km"], reference=expected, z=z,
         cohort_size=fit.n, prices=fit.prices, years=fit.years, kms=fit.kms,
         text=f"{row.get('title') or ''} {row.get('description') or ''}",
     )
-    low, high = fit.interval(row["year"], row["mileage_km"], row.get("fuel"),
-                             row.get("gearbox"))
+    low, high = fit.price_interval(expected)
     return {
         **_grade_fields(grade),
         "market": {
