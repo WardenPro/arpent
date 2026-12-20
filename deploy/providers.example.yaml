@@ -19,6 +19,13 @@
 #                                    reads at another multiple needs its own price here.
 # Model names below are examples: use the ones your account offers.
 #
+# A model may be named alone (`mistralai/mistral-5-nano:` or `{}`): its name,
+# context, longest reply (max_output), prices, vision and tools are then read from
+# the provider's model list (OpenRouter, Mistral and Anthropic give them; Ollama and
+# OpenAI only the ids). A value written here always wins over the one read. The
+# lists are kept a day in ~/.arpent/model_info.json; ARPENT_MODEL_INFO=0 turns
+# the lookup off. A name the provider does not list shows on the admin page.
+#
 # default_model: the picker's first choice. council_model: the model the general
 # agent's specialists run on (« L'Agent général » consults them). It is the place for
 # a cheaper model: the many small calls go there, and the general agent's synthesis
@@ -38,6 +45,7 @@ providers:
     apiKey: "{env:OPENROUTER_API_KEY}"
     models:
       mistralai/mistral-medium-3: {label: Mistral, context: 128000, vision: true}
+      mistralai/mistral-5-nano:       # everything read from OpenRouter
 
   anthropic:
     type: anthropic

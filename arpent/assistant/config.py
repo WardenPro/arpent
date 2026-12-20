@@ -35,6 +35,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .. import paths
+from . import catalog
 
 ProviderType = Literal["openai-compatible", "openai", "anthropic", "fake"]
 _ENV_REF = re.compile(r"^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$")
@@ -66,6 +67,8 @@ class ModelSpec(BaseModel):
     # Prompt-cache prices, same unit: a cached token read back, a token written.
     cache_read_in: Optional[float] = Field(None, ge=0)
     cache_write_in: Optional[float] = Field(None, ge=0)
+    # The settings read from the provider (`catalog.py`) rather than the file.
+    filled: frozenset[str] = Field(default_factory=frozenset, exclude=True)
 
     def cache_read_price(self) -> float:
         if self.cache_read_in is not None:
@@ -86,6 +89,12 @@ class ProviderSpec(BaseModel):
     api_key: Optional[str] = Field(None, alias="apiKey")
     models: dict[str, ModelSpec] = Field(min_length=1)
     timeout: float = Field(120.0, gt=0, le=900)
+
+    @field_validator("models", mode="before")
+    @classmethod
+    def _bare_names(cls, v: Any) -> Any:
+        """`mistralai/mistral-5-nano:` alone: its settings come from the provider."""
+        return {k: ({} if s is None else s) for k, s in v.items()} if isinstance(v, dict) else v
 
     @field_validator("api_key")
     @classmethod
@@ -192,13 +201,16 @@ def load(path: Optional[Path] = None) -> Config:
     """The configured providers, or an empty config that says why."""
     path = path or config_path()
     try:
-        return parse(path.read_text(encoding="utf-8"))
+        config = parse(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Config(problems=[f"aucun fichier {path} : assistant désactivé"])
     except (yaml.YAMLError, ValidationError, ValueError) as e:
         # A broken file disables the assistant rather than the whole site; the
         # admin page (lot 10) and the startup log show the reason.
         return Config(problems=[f"{path} invalide : {_first_line(e)}"])
+    if catalog.enabled():
+        catalog.complete(config)
+    return config
 
 
 def _first_line(e: Exception) -> str:

@@ -112,7 +112,11 @@ de la décote, loyers du rendement, bloc `asking_12m` du dossier.
 
 Pour l'assistant, lancez aussi le MCP en HTTP (`arpent-mcp --http`, écouté sur
 `ARPENT_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
-`~/.arpent/providers.yaml` (ou `ARPENT_PROVIDERS`).
+`~/.arpent/providers.yaml` (ou `ARPENT_PROVIDERS`). Un modèle peut y être
+nommé seul : son nom, son contexte, sa sortie maximale, ses prix, la vision et
+les outils sont lus dans la liste des modèles du fournisseur (OpenRouter,
+Mistral, Anthropic), gardée un jour dans `~/.arpent/model_info.json` ; une valeur
+écrite dans le fichier l'emporte. `ARPENT_MODEL_INFO=0` coupe cette lecture.
 
 Les comptes vivent dans une base séparée de `listings.db` :
 `ARPENT_APP_DB_URL` (SQLite `~/.arpent/app.db` par défaut, Postgres avec
