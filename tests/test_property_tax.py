@@ -560,3 +560,154 @@ async def test_a_building_let_by_lots_is_taxed_on_the_lots_dwellings(reference):
     # Without the commune, the month of rent of the lots, hors charges.
     bare = await server.rental_cashflow(240_000, lots=THREE_FLATS, monthly_payment=900)
     assert _tax(bare) == 3 * 450 + 60 and "property_tax_estimate" not in bare
+
+
+# ------------------------------------------------------- exact answers
+
+BASE_CAVEATS = [
+    "ESTIMATION : la valeur locative cadastrale du bien n'est pas publique ; c'est celle d'un "
+    "logement moyen de la commune (résidences secondaires et logements vacants taxés), ramenée "
+    "au m² — l'avis de taxe foncière du vendeur donne le vrai montant",
+    "un logement neuf, rénové ou de standing a souvent une valeur locative plus haute, un "
+    "logement ancien non rénové une plus basse",
+    "taux et valeurs locatives 2025 : l'année suivante, les bases sont revalorisées et les taux "
+    "peuvent être revotés",
+    "exonérations non comptées (construction neuve les 2 premières années, logement social, "
+    "propriétaires âgés ou modestes)",
+]
+TEOM_CAVEAT = ("TEOM au taux plein de la commune (certaines zones ont un taux réduit) ; elle se "
+               "récupère sur le locataire avec les charges")
+NO_TEOM_CAVEAT = ("pas de TEOM dans la commune : une redevance d'ordures ménagères est facturée "
+                  "à part, non comptée ici")
+FEW_SALES_CAVEAT = ("trop peu de ventes dans la commune : surface médiane des logements vendus "
+                    "dans le département")
+
+
+def _sql(db, *statements):
+    con = duckdb.connect(str(db))
+    try:
+        for s in statements:
+            con.execute(s)
+    finally:
+        con.close()
+
+
+def test_the_rates_are_the_notices_to_the_third_decimal():
+    row = {"rate_commune": 40.0, "rate_epci": 3.0, "rate_gemapi": 0.1,
+           "rate_syndicates": 1.5, "rate_tasa": 0.25, "rate_tse": 0.21234,
+           "rate_tse_other": 0.1, "rate_teom": 10.0}
+    # main 43.1 (+3 %), other 1.75 (+8 %), TSE 0.31234 (+9 %), TEOM +8 %.
+    assert property_tax._rates(row) == {
+        "commune": 40.0, "epci": 3.0, "syndicates": 1.5, "tse": 0.312, "gemapi": 0.1,
+        "tasa": 0.25, "property_tax": 45.162, "teom": 10.0,
+        "property_tax_with_fees": 46.623, "teom_with_fees": 10.8}
+
+
+def test_the_mean_vlc_takes_both_kinds_of_dwellings_and_its_edges():
+    vlc = property_tax._vlc
+    blank = {"n_second_homes": None, "n_vacant": None, "vlc_second_homes": None,
+             "vlc_vacant": None}
+    # Thirty dwellings, either kind alone, are enough; a masked cell counts nothing.
+    assert vlc({**blank, "n_vacant": 30, "vlc_vacant": 60_000.0}, None) == (2000.0, 30, "commune")
+    assert vlc({**blank, "n_second_homes": 30, "vlc_second_homes": 60_000.0}, None) == (
+        2000.0, 30, "commune")
+    assert vlc({**blank, "n_vacant": 29}, None) == (None, 29, "commune")
+    dept = {"n_dwellings": 30, "vlc_dwellings": 1800.0}
+    assert vlc({**blank, "n_vacant": 5}, dept) == (1800.0, 30, "departement")
+    assert vlc({**blank, "n_vacant": 5}, {**dept, "n_dwellings": 29}) == (None, 5, "commune")
+
+
+def test_thirty_sales_make_a_median():
+    surface = property_tax._surface
+    commune = {"surface_n": 30, "surface_median": 61.0}
+    dept = {"surface_n": 30, "surface_median": 70.0}
+    assert surface(commune, dept) == (61.0, "commune")
+    assert surface({**commune, "surface_n": 29}, dept) == (70.0, "departement")
+    assert surface({**commune, "surface_n": 29}, {**dept, "surface_n": 29}) == (
+        property_tax.NATIONAL_SURFACE, "national")
+
+
+def test_the_smallest_surface_and_a_single_dwelling_are_accepted(reference):
+    for kwargs in ({"surface": 1}, {"surface": 0.5}, {"units": 1}):
+        assert "error" not in property_tax.estimate(insee="68224", **kwargs)
+
+
+def test_mulhouse_whole(reference):
+    out = property_tax.estimate(insee="68224", surface=180.26, units=2)
+    assert out["epci"] == "CA Mulhouse Alsace Agglomération"
+    assert out["caveats"] == [*BASE_CAVEATS, TEOM_CAVEAT]
+    est = out["estimate"]
+    assert est["surface"] == 180.3 and est["units"] == 2 and est["spread_pct"] == 35
+    assert est["total_per_unit"] == round(est["total"] / 2)
+    assert property_tax.estimate(insee="68224", surface=180)["estimate"]["surface"] == 180.0
+
+
+def test_the_reference_surface_keeps_one_decimal(reference):
+    _sql(reference, "UPDATE ref_property_tax SET surface_median = 61.27 "
+                    "WHERE code_commune = '68224'")
+    out = property_tax.estimate(insee="68224", surface=60)
+    assert out["basis"]["surface_reference"] == 61.3
+    assert out["basis"]["base_ppsqm"] == round(MULHOUSE_VLC / 2 / 61.27, 2)
+
+
+def test_a_commune_without_teom_and_with_a_borrowed_vlc_says_all(reference):
+    _sql(reference, "UPDATE ref_property_tax SET n_second_homes = 5, n_vacant = 10 "
+                    "WHERE code_commune = '68002'")
+    out = property_tax.estimate(insee="68002", surface=100)
+    assert out["caveats"] == [
+        *BASE_CAVEATS, NO_TEOM_CAVEAT,
+        "seulement 15 logement(s) taxé(s) à la taxe d'habitation dans la commune : valeur "
+        "locative moyenne du département",
+        FEW_SALES_CAVEAT]
+    assert out["summary"] == (
+        "Taxe foncière estimée 497 € par an, fourchette 248 € – 745 € : taux Altenach 2025 "
+        "(29,65 % de foncier bâti) appliqués à la valeur locative moyenne d'un logement de la "
+        "commune.")
+
+
+def test_few_sales_and_an_arrondissement_say_so_word_for_word(reference):
+    assert property_tax.estimate(insee="68001", surface=100)["caveats"] == [
+        *BASE_CAVEATS, NO_TEOM_CAVEAT, FEW_SALES_CAVEAT]
+    assert property_tax.estimate(insee="75111", surface=45)["caveats"] == [
+        *BASE_CAVEATS, TEOM_CAVEAT,
+        "le REI ne détaille pas les arrondissements : taux et valeur locative de la ville "
+        "entière"]
+
+
+def test_the_national_surface_widens_the_range(reference):
+    out = property_tax.estimate(insee="15037", surface=65)
+    assert out["basis"]["vlc_scope"] == "commune"
+    assert out["estimate"]["spread_pct"] == 50
+
+
+def test_a_corsican_code_is_read_in_capitals(reference):
+    _sql(reference, "INSERT INTO ref_property_tax SELECT * REPLACE ('2A004' AS code_commune) "
+                    "FROM ref_property_tax WHERE code_commune = '68224'")
+    assert property_tax.city_code(" 2a004 ") == "2A004"
+    out = property_tax.estimate(insee="2a004", surface=60)
+    assert out["insee"] == "2A004"
+    assert not any("arrondissements" in c for c in out["caveats"])
+
+
+def test_resolve_names_and_departments(reference):
+    assert property_tax.resolve("Sainte-Colombe") == [
+        {"insee": "17319", "commune": "Sainte Colombe", "department": "17"},
+        {"insee": "69189", "commune": "Sainte-Colombe", "department": "69"}]
+    assert property_tax._name(None) is None
+    assert property_tax._name("SAINT ETIENNE") == "Saint Etienne"
+
+
+def test_percentages_are_written_the_french_way():
+    assert [property_tax._pct(v) for v in (46.916, 12.1, 20.0, 0.5)] == [
+        "46,92 %", "12,1 %", "20 %", "0,5 %"]
+
+
+def test_the_errors_say_what_to_do(reference):
+    assert property_tax.estimate(city="Atlantis") == {
+        "error": "commune inconnue du REI : Atlantis",
+        "hint": "passe le code INSEE (geocode le donne), ou construis la référence : "
+                "arpent-init --refresh"}
+    assert property_tax.estimate(insee="01053") == {
+        "error": "pas de taxe foncière de référence pour la commune 01053",
+        "hint": "le REI n'est peut-être pas encore construit dans ce fichier DVF "
+                "(arpent-init --status le dit)"}

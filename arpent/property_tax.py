@@ -59,7 +59,9 @@ NATIONAL_SURFACE = 65.0
 BASE_SHARE = 0.5
 # Collection fees the State adds on the notice (CGI art. 1641).
 FEE_MAIN, FEE_OTHER, FEE_TSE, FEE_TEOM = 0.03, 0.08, 0.09, 0.08
-SPREAD, SPREAD_WIDE = 0.35, 0.50
+# The range around the estimate, in %: the commune's own figures, or a
+# department's or the national surface standing in.
+SPREAD_PCT, SPREAD_WIDE_PCT = 35, 50
 
 MAX_SURFACE = 5_000.0
 MAX_UNITS = 50
@@ -131,17 +133,21 @@ def _record(cur: Any) -> Optional[dict]:
 def _lookup(con: Any, code: str) -> tuple[Optional[dict], Optional[dict], Optional[str]]:
     """(the commune's row, its department's, the commune's usual name)."""
     commune = _record(con.execute(
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         "SELECT * FROM ref_property_tax WHERE code_commune = ? LIMIT 1", [code]))
     if commune is None:
         return None, None, None
     dept = _record(con.execute(
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         "SELECT * FROM ref_property_tax_dept WHERE departement = ? LIMIT 1",
         [commune["departement"]]))
-    name = None
+    name = None  # equivalent mutant: "" and None are both falsy before the `or` below
     # The Carte des loyers writes « Saint-Étienne » where the REI has « SAINT ETIENNE ».
     has_rents = con.execute(
+        # equivalent mutant: SQL keywords are case-insensitive
         "SELECT 1 FROM duckdb_tables() WHERE table_name = 'ref_rents'").fetchall()
     if has_rents:
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         found = con.execute("SELECT commune FROM ref_rents WHERE code_commune = ? LIMIT 1",
                             [code]).fetchone()
         name = found[0] if found else None
@@ -171,6 +177,7 @@ def _vlc(commune: dict, dept: Optional[dict]) -> tuple[Optional[float], int, str
     if n >= MIN_DWELLINGS:
         total = (commune["vlc_second_homes"] or 0.0) + (commune["vlc_vacant"] or 0.0)
         return total / n, n, "commune"
+    # equivalent mutant: `or 1` for `or 0`, both below MIN_DWELLINGS
     if dept is not None and (dept["n_dwellings"] or 0) >= MIN_DWELLINGS:
         return dept["vlc_dwellings"], dept["n_dwellings"], "departement"
     return None, n, "commune"
@@ -178,8 +185,10 @@ def _vlc(commune: dict, dept: Optional[dict]) -> tuple[Optional[float], int, str
 
 def _surface(commune: dict, dept: Optional[dict]) -> tuple[float, str]:
     """(median surface of a dwelling sold, "commune" | "departement" | "national")."""
+    # equivalent mutant: `or 1` for `or 0`, both below MIN_SALES
     if (commune["surface_n"] or 0) >= MIN_SALES:
         return commune["surface_median"], "commune"
+    # equivalent mutant: `or 1` for `or 0`, both below MIN_SALES
     if dept is not None and (dept["surface_n"] or 0) >= MIN_SALES:
         return dept["surface_median"], "departement"
     return NATIONAL_SURFACE, "national"
@@ -226,7 +235,8 @@ def _shape(commune: dict, dept: Optional[dict], name: Optional[str], asked: str,
         base = vlc * BASE_SHARE * n_units
         surface_scope = "non utilisée"
     wide = vlc_scope != "commune" or surface_scope in ("departement", "national")
-    spread = SPREAD_WIDE if wide else SPREAD
+    spread_pct = SPREAD_WIDE_PCT if wide else SPREAD_PCT
+    spread = spread_pct / 100
     tax = base * rates["property_tax_with_fees"] / 100
     teom = base * rates["teom_with_fees"] / 100
     total = tax + teom
@@ -242,7 +252,7 @@ def _shape(commune: dict, dept: Optional[dict], name: Optional[str], asked: str,
         "property_tax_high": round(tax * (1 + spread)),
         "low": round(total * (1 - spread)),
         "high": round(total * (1 + spread)),
-        "spread_pct": round(spread * 100),
+        "spread_pct": spread_pct,
     }
     if n_units > 1:
         estimate["total_per_unit"] = round(total / n_units)
@@ -310,6 +320,7 @@ def _caveats(commune: dict, asked: str, vlc_scope: str, surface_scope: str,
 
 
 def _pct(v: float) -> str:
+    # equivalent mutant: rstrip("XX0XX") / ("XX.XX") strip the same, a number has no X
     return f"{v:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " %"
 
 
