@@ -13,7 +13,9 @@ First year of ownership, French rules (2026 orders of magnitude):
   total adding « HC » and « CC » rents) has its recoverable charges taken
   out first (`rent_charges_monthly`), as they pay the tenants' own bills;
 - rent collected = rent × (12 − vacant months) × (1 − unpaid provision);
-- owner's costs: taxe foncière, non-recoverable co-ownership charges,
+- owner's costs: taxe foncière (the one given; else the commune's estimate
+  from `arpent.property_tax`, when the caller passes it; else one month of
+  rent), non-recoverable co-ownership charges,
   landlord insurance (PNO), management fees, upkeep provision. A whole
   building (`units` ≥ 2) has no co-ownership: its owner insures and keeps up
   the whole of it, so the insurance and upkeep defaults are a building's; a
@@ -219,7 +221,11 @@ def _first_year_interest(loan: float, rate_pct: float, months: int) -> float:
 def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                     down_payment: Optional[float] = None,
                     monthly_payment: Optional[float] = None,
-                    works_financed: bool = True) -> dict[str, Any]:
+                    works_financed: bool = True,
+                    property_tax_estimate: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """`property_tax_estimate`: what `property_tax.estimate` answered for the
+    commune, used when no taxe foncière was given. Its TEOM is left out: the
+    tenant pays it back with the charges."""
     used: list[str] = []
     vacancy = _pick(home.vacancy_months, "vacancy_months", used)
     unpaid = _pick(home.unpaid_pct, "unpaid_pct", used)
@@ -233,10 +239,15 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             insurance = (DEFAULTS["building_insurance_per_unit"] * home.dwellings
                          if home.building else DEFAULTS["house_insurance_annual"])
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
+    estimated = None
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
-        # equivalent mutant: the default is one month, and × 1 and ÷ 1 are the same
-        property_tax = home.rent_hc * DEFAULTS["property_tax_months"]
+        if property_tax_estimate is not None:
+            estimated = property_tax_estimate
+            property_tax = float(estimated["estimate"]["property_tax"])
+        else:
+            # equivalent mutant: the default is one month, and × 1 and ÷ 1 are the same
+            property_tax = home.rent_hc * DEFAULTS["property_tax_months"]
     else:
         property_tax = home.property_tax_annual
     regime = _pick(tax.regime, "tax_regime", used)
@@ -362,6 +373,14 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     if works:
         out["works"] = {"cost": round(works), "financed": works_financed,
                         "tax": WORKS_TAX[regime]}
+    if estimated is not None:
+        est = estimated["estimate"]
+        out["property_tax_estimate"] = {
+            "commune": estimated["commune"], "insee": estimated["insee"],
+            "year": estimated["year"], "low": est["property_tax_low"],
+            "high": est["property_tax_high"], "teom": est["teom"],
+            "source": estimated["source"],
+        }
     out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(home, regime, collected, deficit, imputed, bracket,
@@ -416,7 +435,7 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
     lines += [
         f"Vacance {_num(vacancy)} mois par an et provision d'impayés {_num(unpaid)} % des loyers"
         f"{tag('vacancy_months', 'unpaid_pct')}.",
-        f"Taxe foncière {_eur(costs['property_tax'])} par an{tag('property_tax_annual')}.",
+        _property_tax_line(out, costs["property_tax"], tag("property_tax_annual")),
         co_ownership,
         f"Assurance {insured} {_eur(costs['insurance'])} par an{tag('insurance_annual')}.",
         f"Entretien {_num(maintenance)} % des loyers, gestion {_num(management)} %"
@@ -439,6 +458,15 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
     lines.append("Première année de détention : les intérêts baissent ensuite, "
                  "l'impôt au réel monte.")
     return lines
+
+
+def _property_tax_line(out: dict[str, Any], amount: float, tag: str) -> str:
+    est = out.get("property_tax_estimate")
+    if est is None:
+        return f"Taxe foncière {_eur(amount)} par an{tag}."
+    return (f"Taxe foncière estimée {_eur(amount)} par an (taux {est['commune']} "
+            f"{est['year']}, fourchette {_eur(est['low'])} – {_eur(est['high'])}), hors TEOM "
+            f"de {_eur(est['teom'])} récupérable sur les locataires.")
 
 
 def _works_lines(works: dict[str, Any], source: str) -> list[str]:

@@ -924,6 +924,57 @@ async def rent_estimate(
 
 
 @mcp.tool()
+async def property_tax_estimate(
+    city: Optional[str] = None,
+    insee: Optional[str] = None,
+    department: Optional[str] = None,
+    surface: Optional[float] = None,
+    units: Optional[int] = None,
+) -> dict:
+    """Taxe foncière a dwelling (or a whole building) likely pays, in any
+    commune of France, when the ad and the seller give none.
+
+    From the REI of the DGFiP built into the local DVF file: the rates voted
+    in the commune (commune, intercommunality, syndicates, TSE, GEMAPI, and
+    the TEOM apart), exact, applied to the mean cadastral rental value of a
+    dwelling of the commune brought to the m². An **estimate with a range**
+    (±35 %, ±50 % where the department stood in): the dwelling's own rental
+    value is not public. Say so, give `low`–`high`, and ask for the seller's
+    tax notice, which settles it. `rental_cashflow(insee=…, surface=…)` uses
+    it by itself when no `property_tax_annual` is given.
+
+    Args:
+        city:       commune name, accents optional
+        insee:      INSEE code — wins over `city` (an arrondissement of Paris,
+                    Lyon or Marseille is answered with its city)
+        department: narrows an ambiguous `city`
+        surface:    m² habitable, of all the dwellings together
+        units:      number of dwellings (a building sold whole); without a
+                    surface, that many dwellings of the commune's mean
+
+    Returns:
+        {commune, insee, year, rates_pct{commune, epci, syndicates, tse,
+         gemapi, tasa, property_tax, teom}, basis{vlc_per_dwelling,
+         dwellings_sampled, vlc_scope, surface_reference, base_ppsqm},
+         estimate{base, property_tax, teom, total, low, high,
+         property_tax_low, property_tax_high, total_per_unit?}, summary,
+         caveats[...]}, or {error, candidates?}.
+    """
+    from . import property_tax
+
+    try:
+        return await asyncio.to_thread(
+            property_tax.estimate, insee=insee, city=city, department=department,
+            surface=surface, units=units)
+    except Exception as e:
+        return {
+            "error": f"{type(e).__name__}: {e}",
+            "hint": "needs the local DVF DuckDB with its REI reference, "
+                    "built by arpent-init (arpent-init --status dates it)",
+        }
+
+
+@mcp.tool()
 async def list_georisques_kinds() -> list[str]:
     """List Géorisques endpoints exposed by `georisques`:
     flood (azi/tri/ppr/catnat), seismic, radon, retrait-gonflement
@@ -1368,6 +1419,8 @@ async def rental_cashflow(
     rent_monthly: float,
     rent_charges_monthly: Optional[float] = None,
     units: Optional[int] = None,
+    insee: Optional[str] = None,
+    surface: Optional[float] = None,
     monthly_payment: Optional[float] = None,
     down_payment: Optional[float] = None,
     co_ownership_annual: Optional[float] = None,
@@ -1414,6 +1467,10 @@ async def rental_cashflow(
       person mentions). works_financed (default true): in the loan, else paid
       on top of the down payment. First year: deducted in réel (the loss off
       the other income up to 10 700 €), depreciated in LMNP réel, nothing in micro
+    - insee, surface: the commune and the m² habitable (all dwellings): with
+      no property_tax_annual, the taxe foncière is the commune's estimate
+      (`property_tax_estimate`, TEOM left out as the tenant pays it back)
+      instead of one month of rent
     - monthly_payment: the loan payment if known (e.g. from
       `borrowing_capacity`); otherwise it is computed from the price,
       `down_payment` (default 10 % of the price), years, rate_pct, new_build
@@ -1435,10 +1492,36 @@ async def rental_cashflow(
             property_type=property_type, works_cost=works_cost)
         tax = cashflow.Tax(tax_regime, tax_bracket_pct)
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
-        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
-                                        works_financed=works_financed)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
+    estimate, missed = None, None
+    if property_tax_annual is None and insee:
+        estimate, missed = await _property_tax_for(insee, surface, units)
+    try:
+        out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
+                                       works_financed=works_financed,
+                                       property_tax_estimate=estimate)
+    except ValueError as e:
+        return {"error": f"invalid input: {e}"}
+    if missed:
+        out["warnings"].append(f"Taxe foncière non estimée ({missed}) : un mois de loyer "
+                               "retenu.")
+    return out
+
+
+async def _property_tax_for(insee: str, surface: Optional[float],
+                            units: Optional[int]) -> tuple[Optional[dict], Optional[str]]:
+    """(the commune's estimate, None), or (None, why there is none)."""
+    from . import property_tax
+
+    try:
+        found = await asyncio.to_thread(
+            property_tax.estimate, insee=insee, surface=surface, units=units)
+    except Exception as e:  # noqa: BLE001 — no reference file: the default stands
+        return None, f"{type(e).__name__}: {e}"
+    if "error" in found:
+        return None, found["error"]
+    return found, None
 
 
 @mcp.tool()

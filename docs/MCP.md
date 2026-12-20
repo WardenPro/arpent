@@ -235,6 +235,7 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |
 | `rental_yield` | Rendement locatif brut d'une commune + par maille (loyers du cache × DVF ; Carte des loyers faute de locations en cache) |
 | `rent_estimate` | Loyer de référence d'une commune et loyer mensuel pour une surface, ou pour plusieurs logements en un appel (`items`) (Carte des loyers, toutes communes, gratuit) |
+| `property_tax_estimate` | Taxe foncière estimée d'un logement ou d'un immeuble : taux votés de la commune × valeur locative moyenne d'un logement ramenée au m², avec sa fourchette (REI de la DGFiP, toutes communes, gratuit) |
 | `detect_underpriced_cars` | Analyse prix automobile : modèle de prix ajusté + cote externe |
 | `dvf` | Transactions notariales DVF par commune/code postal |
 | `dvf_stats` | Statistiques agrégées DVF |
