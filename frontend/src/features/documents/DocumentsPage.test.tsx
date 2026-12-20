@@ -192,4 +192,55 @@ describe('DocumentsPage', () => {
     expect(pdf).toBeEnabled()
     expect(pdf.getAttribute('title')).toMatch(/^En mémoire : /)
   })
+
+  it('shows the profile the assistant reads, and saves it', async () => {
+    let profile = { text: 'Salaire net : 2 650 €', updated_at: 1_766_000_000 }
+    const puts: unknown[] = []
+    stubApi({
+      'GET /api/v1/me/profile': () => ({ body: profile }),
+      'PUT /api/v1/me/profile': async (_u, req) => {
+        const body = (await req.json()) as { text: string }
+        puts.push(body)
+        profile = { text: body.text.trim(), updated_at: 1_766_100_000 }
+        return { body: profile }
+      },
+    })
+    renderPage(<DocumentsPage />)
+    const box = await screen.findByRole('textbox', { name: 'Votre profil' })
+    await waitFor(() => expect(box).toHaveValue('Salaire net : 2 650 €'))
+    expect(box).toHaveAttribute('maxLength', '4000')
+    expect(screen.getByText(/^Enregistré le /)).toBeInTheDocument()
+    const save = screen.getByRole('button', { name: 'Enregistrer' })
+    expect(save).toBeDisabled() // nothing changed yet
+    await userEvent.type(box, '\nApport : 40 000 €')
+    expect(screen.getByText(/^Modifications non enregistrées · 39 \/ 4000$/)).toBeInTheDocument()
+    // « Annuler » goes back to what is stored.
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(box).toHaveValue('Salaire net : 2 650 €')
+    await userEvent.type(box, '\nApport : 40 000 €  ')
+    await userEvent.click(save)
+    await waitFor(() => expect(save).toBeDisabled())
+    expect(puts).toEqual([{ text: 'Salaire net : 2 650 €\nApport : 40 000 €  ' }])
+    expect(box).toHaveValue('Salaire net : 2 650 €\nApport : 40 000 €')
+  })
+
+  it('says when the profile cannot be loaded or saved', async () => {
+    stubApi({
+      'PUT /api/v1/me/profile': () => ({ status: 422, body: { detail: 'trop long' } }),
+    })
+    renderPage(<DocumentsPage />)
+    const box = await screen.findByRole('textbox', { name: 'Votre profil' })
+    await waitFor(() => expect(box).toBeEnabled())
+    await userEvent.type(box, 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText(/^Non enregistré : /)).toBeInTheDocument()
+    expect(box).toHaveValue('x') // what was typed is not lost
+  })
+
+  it('says when the profile does not load', async () => {
+    stubApi({ 'GET /api/v1/me/profile': () => ({ status: 500, body: { detail: 'panne' } }) })
+    renderPage(<DocumentsPage />)
+    expect(await screen.findByText('Le profil ne se charge pas.')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Votre profil' })).toBeDisabled()
+  })
 })

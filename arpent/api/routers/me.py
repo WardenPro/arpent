@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from ...appdb import accounts, quota
 from ...appdb.db import get_db
 from ...appdb.models import Favorite, RecentView, SavedSearch, User, now
+from ...assistant import profile as user_profile
 from ...tools.cache_search import CacheQuery
 from .. import ratelimit
 from ..auth import client_ip, current_user
@@ -26,6 +27,8 @@ from ..schemas import (
     Me,
     MonthOut,
     PasswordIn,
+    ProfileIn,
+    ProfileOut,
     SavedListing,
     SavedSearchIn,
     SavedSearchOut,
@@ -65,6 +68,24 @@ def month_out(db: Session, user: User) -> MonthOut:
 def month(user: CurrentUser, db: DB) -> Any:
     """« Votre mois » : the assistant's cost so far this month against the quota."""
     return month_out(db, user)
+
+
+@router.get("/profile", response_model=ProfileOut)
+def get_profile(user: CurrentUser, db: DB) -> Any:
+    """« Mon profil » : ce que vous dites de vous à l'assistant (salaire, apport,
+    crédits…), qu'il lit dans toutes vos conversations."""
+    user = db.get(User, user.id) or user
+    return ProfileOut(text=user.profile, updated_at=user.profile_updated_at)
+
+
+@router.put("/profile", response_model=ProfileOut)
+def put_profile(body: ProfileIn, user: CurrentUser, db: DB) -> Any:
+    """Remplace le profil ; un texte vide l'efface."""
+    # The middleware's `user` belongs to its own database session, closed since.
+    user = db.get(User, user.id) or user
+    user_profile.save(user, body.text)
+    db.commit()
+    return ProfileOut(text=user.profile, updated_at=user.profile_updated_at)
 
 
 def _snapshots(rows: list[Any]) -> list[SavedListing]:

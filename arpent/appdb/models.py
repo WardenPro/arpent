@@ -47,6 +47,10 @@ class User(Base):
     # (ARPENT_QUOTA_USD / ARPENT_QUOTA_TOKENS), 0 = no limit on that measure.
     quota_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     quota_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # « Mon profil » : what the person tells the assistant about themselves
+    # (salaire, apport, crédits…), read in every conversation as data.
+    profile: Mapped[str] = mapped_column(Text, default="", server_default="")
+    profile_updated_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 class UserSession(Base):
@@ -287,6 +291,9 @@ class Document(Base):
     # whose text the assistant reads, or an image, which a model with vision sees.
     media_type: Mapped[str] = mapped_column(String(40), default="application/pdf",
                                             server_default="application/pdf")
+    # An image pasted in a chat: seen by the model in that conversation, but not
+    # one of the Documents page's, unless the person asks the assistant to keep it.
+    chat_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class Notification(Base):

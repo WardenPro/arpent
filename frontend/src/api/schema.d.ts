@@ -516,7 +516,8 @@ export interface paths {
     }
     /**
      * List Documents
-     * @description Vos documents, les plus récents d'abord.
+     * @description Vos documents, les plus récents d'abord ; sans les images collées dans
+     *     une conversation et que vous n'avez pas demandé à garder.
      */
     get: operations['list_documents_api_v1_documents_get']
     put?: never
@@ -946,6 +947,31 @@ export interface paths {
     put?: never
     /** Change Password */
     post: operations['change_password_api_v1_me_password_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/me/profile': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Profile
+     * @description « Mon profil » : ce que vous dites de vous à l'assistant (salaire, apport,
+     *     crédits…), qu'il lit dans toutes vos conversations.
+     */
+    get: operations['get_profile_api_v1_me_profile_get']
+    /**
+     * Put Profile
+     * @description Remplace le profil ; un texte vide l'efface.
+     */
+    put: operations['put_profile_api_v1_me_profile_put']
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -1410,6 +1436,12 @@ export interface components {
     /** Body_upload_document_api_v1_documents_post */
     Body_upload_document_api_v1_documents_post: {
       /**
+       * Chat Only
+       * @description une image collée dans une conversation : elle y reste, hors de la liste des documents
+       * @default false
+       */
+      chat_only: boolean
+      /**
        * File
        * Format: binary
        * @description un PDF (10 Mo au plus) ou une image PNG, JPEG, GIF ou WebP (5 Mo au plus)
@@ -1819,6 +1851,11 @@ export interface components {
       category: 'revenus' | 'financement' | 'epargne' | 'bien' | 'autre'
       /** Chars */
       chars: number
+      /**
+       * Chat Only
+       * @default false
+       */
+      chat_only: boolean
       /** Created At */
       created_at: number
       /** Error */
@@ -2592,6 +2629,22 @@ export interface components {
       unit: string
       /** Years */
       years: components['schemas']['TrendYear'][]
+    }
+    /** ProfileIn */
+    ProfileIn: {
+      /** Text */
+      text: string
+    }
+    /**
+     * ProfileOut
+     * @description What the person wrote about themselves, read by the assistant in every
+     *     conversation; `updated_at` None when never written.
+     */
+    ProfileOut: {
+      /** Text */
+      text: string
+      /** Updated At */
+      updated_at?: number | null
     }
     /** ProviderStatus */
     ProviderStatus: {
@@ -6455,6 +6508,77 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  get_profile_api_v1_me_profile_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ProfileOut']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  put_profile_api_v1_me_profile_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProfileIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ProfileOut']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
