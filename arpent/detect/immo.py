@@ -154,7 +154,6 @@ async def _live_rows(
     filters: dict[str, Any],
 ) -> list[tuple[Listing, dict[str, Any]]]:
     """Keep the entire page and return the selected ads with their fields for grading."""
-    stored_type = filters.get("property_type") or property_type
     adapter = registry.get("leboncoin")
     result = await adapter.search(
         query="immeuble de rapport" if property_type == "immeuble" else None,
@@ -163,7 +162,7 @@ async def _live_rows(
     # Only the ads we kept can inherit the requested property type.
     await search_index.index(result, filters, returned=False)
     rows = [(lst, {"kind": "for_sale", "department": department,
-                   **search_index.property_fields(lst, stored_type)})
+                   **search_index.property_fields(lst, property_type)})
             for lst in result.listings]
     if rows:
         await asyncio.to_thread(store.upsert_listings, rows)
@@ -190,10 +189,11 @@ async def run(
     """
     dvf_type = PT_TO_DVF.get(property_type)
     lbc_type = PT_TO_LBC.get(property_type, property_type)
+    stored_type = lbc_type or property_type  # an immeuble has no leboncoin filter
     basis = market.basis_for(property_type)
 
     rows = await _live_rows(
-        property_type=property_type,
+        property_type=stored_type,
         department=department,
         filters=_lbc_filters(
             city=city, lbc_type=lbc_type,
@@ -218,7 +218,7 @@ async def run(
         db_listings = [
             d for d in await asyncio.to_thread(
                 store.query_cohort_immo,
-                property_type=lbc_type or property_type, city=city,
+                property_type=stored_type, city=city,
                 department=department, surface_min=min_surface,
                 surface_max=max_surface,
             )

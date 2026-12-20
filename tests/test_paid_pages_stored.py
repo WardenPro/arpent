@@ -203,6 +203,27 @@ async def test_property_detector_scores_only_the_selected_ad_but_keeps_both(page
     assert result["market_reference"] == "dvf_commune"
 
 
+async def test_without_dvf_a_building_is_compared_only_to_other_buildings(paged, property_page):
+    city = f"Ville{paged.tag}"
+    building = property_page.listings[0]
+    flat = property_page.also_read[0]
+    for ad in (building, flat):
+        ad.location.city = city
+        ad.attributes["Surface"] = "100 m²"
+    peers = [_listing(f"{paged.tag}-{i}", price=200_000, type_de_bien="Immeuble") for i in range(5)]
+    for ad in peers:
+        ad.location.city = city
+    store.upsert_listings((ad, {"kind": "for_sale", "property_type": "immeuble", "surface": 100})
+                          for ad in peers)
+    immo.dvf_search.return_value = []
+
+    found = await immo.run(city=city, property_type="immeuble")
+    [result] = found["results"]
+    assert result["market_reference"] == "cache_listings"
+    assert result["cohort_size"] == 5  # excludes the building itself and the flat
+    assert result["decote_pct"] == 25
+
+
 async def test_house_search_uses_local_candidates_and_accounts_for_dpe(paged, property_page):
     def house(key, dpe=None):
         ad = _listing(f"{paged.tag}-{key}", price=150_000)
