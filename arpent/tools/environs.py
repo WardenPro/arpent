@@ -3,10 +3,14 @@ health and shops — the « Environs » blocks of the detail page.
 
 Built from the pieces `dossier` already fans out (`risk_query` for the
 Géorisques families, `_guard` for the per-source timeout and isolation), plus
-one Overpass round-trip for every POI category at once (`geo.pois_many`): a
-dozen separate `pois` calls would queue behind the 1.5 s courtesy delay.
+the places around the ad, read from the reference tables of the DVF file
+(`local_places`): stations and schools (docker/dvf/build_pois.py), shops,
+health and public-transport stops (docker/dvf/build_places.py). A few
+milliseconds, where Overpass took 15 to 60 s when it answered. A DVF file
+built before those tables still asks Overpass for what it lacks, in one
+round-trip for every category (`geo.pois_many`).
 
-The page loads this apart from the listing itself, so a slow Overpass never
+The page loads this apart from the listing itself, so a slow source never
 holds the photos and the price. Every source answers or fails on its own and
 `sources` says which did what; a failed source is never cached, an answered
 one is kept `CACHE_TTL_S` in memory (the listings database is read-only here,
@@ -19,22 +23,28 @@ else is left out rather than guessed.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from datetime import date, datetime
 from typing import Any, Optional
 
+import duckdb
+
 from .. import dossier, geo
 from ..cache import TTLCache
 from ..duck import query
+
+log = logging.getLogger(__name__)
 
 # Géorisques' point-based families (argiles, ICPE) look this far around the
 # listing. The position is blurred by the site anyway (see NOTES).
 RISK_RADIUS_M = 1_000
 # Risk zoning and the OSM map move over months, not visits.
 CACHE_TTL_S = 24 * 3600
-# The Overpass block: each mirror gets a little more than the 12 to 16 s a
-# busy public mirror took for the whole query, the block a little more than
-# two of them, so a busy first mirror still leaves time for the next one.
+# The places block, when it still falls back to Overpass: each mirror gets a
+# little more than the 12 to 16 s a busy public mirror took for the whole
+# query, the block a little more than two of them, so a busy first mirror
+# still leaves time for the next one.
 POI_MIRROR_TIMEOUT_S = 18.0
 POI_TIMEOUT_S = 2.25 * POI_MIRROR_TIMEOUT_S
 # How many of the nearest places each category lists by name.
@@ -89,9 +99,30 @@ NOTES = [
     "quelques centaines de mètres près.",
     "Zone sismique, radon, atlas des zones inondables et arrêtés CatNat sont des "
     "données communales : ils ne disent pas si le bien lui-même est exposé.",
-    "Les lieux viennent d'OpenStreetMap : un lieu que personne n'a cartographié "
-    "n'apparaît pas.",
+    "Les écoles viennent de l'annuaire de l'Éducation nationale, les gares de la "
+    "SNCF, les commerces et la santé de la base des équipements de l'Insee, les "
+    "arrêts de bus, de tramway et de métro d'OpenStreetMap : un lieu absent de "
+    "ces sources n'apparaît pas.",
 ]
+
+# category → (reference table, the value of its kind column). The schools'
+# levels are build_pois.py's; the other kinds build_places.py's.
+LOCAL_SOURCES: dict[str, tuple[str, Optional[str]]] = {
+    "rail_station": ("ref_stations", None),
+    "metro_station": ("ref_places", "metro_station"),
+    "tram_stop": ("ref_places", "tram_stop"),
+    "bus_stop": ("ref_places", "bus_stop"),
+    "nursery_school": ("ref_schools", "maternelle"),
+    "primary_school": ("ref_schools", "elementaire"),
+    "middle_school": ("ref_schools", "college"),
+    "high_school": ("ref_schools", "lycee"),
+    "doctor": ("ref_places", "doctor"),
+    "pharmacy": ("ref_places", "pharmacy"),
+    "supermarket": ("ref_places", "supermarket"),
+    "bakery": ("ref_places", "bakery"),
+}
+# The column each table files its kinds under (none: one kind per table).
+_KIND_COLUMN = {"ref_stations": None, "ref_schools": "level", "ref_places": "kind"}
 
 _cache = TTLCache(ttl_seconds=CACHE_TTL_S, max_entries=1024, persist=False)
 
@@ -308,12 +339,59 @@ async def _risk(kind: str, insee: Optional[str], lat: Optional[float],
     return summarize_risk(kind, payload, lat=lat, lng=lng)
 
 
+def local_places(categories: dict[str, int], lat: float,
+                 lng: float) -> dict[str, list[geo.POI]]:
+    """{category: radius_m} → {category: places within the radius, nearest
+    first}, read from the DVF file's reference tables. A category whose table
+    the file lacks (built before it, or no file at all) is left out: the
+    caller asks Overpass for it."""
+    by_table: dict[str, dict[str, int]] = {}
+    for cat, radius in categories.items():
+        if cat in LOCAL_SOURCES:
+            by_table.setdefault(LOCAL_SOURCES[cat][0], {})[cat] = radius
+    out: dict[str, list[geo.POI]] = {}
+    for table, cats in by_table.items():
+        column = _KIND_COLUMN[table]
+        s, w, n, e = geo.box(lat, lng, max(cats.values()))
+        sql = f"SELECT {column or 'NULL'} AS kind, name, lat, lng FROM {table} "  # nosec B608
+        params: list[Any] = []
+        if column:
+            kinds = [LOCAL_SOURCES[c][1] for c in cats]
+            sql += f"WHERE {column} IN ({', '.join('?' * len(kinds))}) AND "
+            params += kinds
+        else:
+            sql += "WHERE "
+        sql += "lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?"
+        try:
+            rows = query(sql, (*params, s, n, w, e))
+        except (duckdb.Error, OSError) as exc:
+            log.info("environs: %s unavailable (%s), Overpass instead", table, exc)
+            continue
+        for cat, radius in cats.items():
+            kind = LOCAL_SOURCES[cat][1]
+            found = []
+            for r in rows:
+                if column and r["kind"] != kind:
+                    continue
+                d = geo.haversine_m(lat, lng, float(r["lat"]), float(r["lng"]))
+                if d <= radius:
+                    found.append(geo.POI(name=r["name"], lat=float(r["lat"]),
+                                         lng=float(r["lng"]), distance_m=d))
+            out[cat] = sorted(found, key=lambda p: p.distance_m)
+    return out
+
+
 async def _pois(lat: float, lng: float) -> dict:
-    """Every POI category in one Overpass query, summarised, cached per point."""
+    """Every category, from the reference tables and, for what they lack, one
+    Overpass query; summarised, cached per point."""
     radii = {cat: radius for group in POI_GROUPS.values() for cat, _, radius in group}
 
     async def fetch() -> dict:
-        found = await geo.pois_many(radii, lat, lng, timeout_s=POI_MIRROR_TIMEOUT_S)
+        found = await asyncio.to_thread(local_places, radii, lat, lng)
+        missing = {cat: radius for cat, radius in radii.items() if cat not in found}
+        if missing:
+            found.update(await geo.pois_many(missing, lat, lng,
+                                             timeout_s=POI_MIRROR_TIMEOUT_S))
         return {cat: summarize_pois(found.get(cat, [])) for cat in radii}
 
     summary: dict = await _cache.get_or_set(f"pois:{_key_point(lat, lng)}", fetch)
@@ -370,16 +448,16 @@ async def build(row: dict) -> dict:
         else:
             jobs.append((kind, _risk(kind, insee, lat, lng), dossier.TIMEOUT_S))
     if lat is not None and lng is not None:
-        jobs.append(("overpass", _pois(lat, lng), POI_TIMEOUT_S))
+        jobs.append(("places", _pois(lat, lng), POI_TIMEOUT_S))
     else:
-        out["sources"].append({"name": "overpass", "ok": False,
+        out["sources"].append({"name": "places", "ok": False,
                                "error": "annonce sans coordonnées"})
 
     settled = await asyncio.gather(*(dossier._guard(name, coro, timeout)
                                      for name, coro, timeout in jobs))
     for name, payload, error in settled:
         out["sources"].append({"name": name, "ok": error is None, "error": error})
-        if name == "overpass":
+        if name == "places":
             if payload:
                 out.update(payload)
         elif error:
@@ -388,6 +466,6 @@ async def build(row: dict) -> dict:
             out["risks"].append(payload)
     order = {k: i for i, k in enumerate(dossier.RISK_KINDS)}
     out["risks"].sort(key=lambda r: order.get(r["kind"], len(order)))
-    names = [*dossier.RISK_KINDS, "overpass"]
+    names = [*dossier.RISK_KINDS, "places"]
     out["sources"].sort(key=lambda s: names.index(s["name"]))
     return out

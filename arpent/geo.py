@@ -229,15 +229,21 @@ def _union(filters: list[str], lat: float, lng: float, radius_m: int) -> str:
     )
 
 
-def _box(lat: float, lng: float, radius_m: int) -> str:
-    """The `(south,west,north,east)` square that holds the circle of
+def box(lat: float, lng: float, radius_m: float) -> tuple[float, float, float, float]:
+    """The (south, west, north, east) square that holds the circle of
     `radius_m` around (lat, lng)."""
     # The same sphere as `haversine_m`, and 1 % wider: east and west, the
     # great circle bends off the parallel and reaches past it.
     dlat = math.degrees(1.01 * radius_m / EARTH_RADIUS_M)
     # Clamped so a point near a pole still yields a finite box.
     dlng = dlat / max(math.cos(math.radians(lat)), 0.01)
-    return f"({lat - dlat:.6f},{lng - dlng:.6f},{lat + dlat:.6f},{lng + dlng:.6f})"
+    return lat - dlat, lng - dlng, lat + dlat, lng + dlng
+
+
+def _box(lat: float, lng: float, radius_m: int) -> str:
+    """`box` as an Overpass bounding box."""
+    s, w, n, e = box(lat, lng, radius_m)
+    return f"({s:.6f},{w:.6f},{n:.6f},{e:.6f})"
 
 
 async def _overpass(query: str, timeout_s: float = 45.0) -> dict:

@@ -37,7 +37,7 @@ export function EnvironsBlocks({ listingId }: { listingId: string }) {
     )
   }
   const data = query.data
-  const overpass = data.sources.find((s) => s.name === 'overpass')
+  const places = data.sources.find((s) => s.name === 'places')
   return (
     // Side by side once the page is wide enough for two readable columns.
     <div className="grid grid-cols-1 items-start gap-6 @6xl:grid-cols-2">
@@ -46,19 +46,19 @@ export function EnvironsBlocks({ listingId }: { listingId: string }) {
         id="transports"
         title="Transports à proximité"
         categories={data.transports}
-        source={overpass}
+        source={places}
       />
       <PlacesBlock
         id="ecoles"
         title="Écoles à proximité"
         categories={data.schools}
-        source={overpass}
+        source={places}
       />
       <PlacesBlock
         id="services"
         title="Santé et commerces"
         categories={[...data.health, ...data.shops]}
-        source={overpass}
+        source={places}
       />
       {data.notes.length > 0 && (
         <ul
@@ -159,7 +159,7 @@ export function PlacesBlock({
     empty =
       source?.error === 'annonce sans coordonnées'
         ? 'Position inconnue : pas de lieux à proximité à chercher.'
-        : 'OpenStreetMap n’a pas répondu ; réessayez plus tard.'
+        : 'Lieux à proximité indisponibles pour le moment ; réessayez plus tard.'
   }
   return (
     <section aria-labelledby={id}>
