@@ -14,18 +14,20 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from arpent import brd, store
+from arpent import brd, market, search_index, store
 from arpent.adapters import leboncoin as lbc
 from arpent.adapters.base import ScrapeAdapter, registry
 from arpent.adapters.leboncoin import LeboncoinAdapter, _build_api_body
+from arpent.detect import immo
 from arpent.filters import SearchFilters
+from arpent.opendata import DVFSale
 from arpent.schemas import Listing, Location, Money, SearchResult
 
 
 def _row(listing_id: str):
     with store._connect() as conn:
         return conn.execute(
-            "SELECT kind, property_type, price, surface, rooms, dpe FROM listings WHERE id=?",
+            "SELECT kind, property_type, department, price, surface, rooms, dpe FROM listings WHERE id=?",
             (listing_id,),
         ).fetchone()
 
@@ -163,20 +165,29 @@ def test_a_dossier_scrape_stores_the_whole_page(paged, monkeypatch):
     assert _row(f"{paged.tag}-flat")["property_type"] == "apartment"
 
 
-async def test_property_detector_scores_only_the_selected_ad_but_keeps_both(paged, monkeypatch):
-    from arpent.detect import immo
-    from arpent.opendata import DVFSale
-
+async def test_indexing_only_rejected_ads_leaves_selected_ones_to_the_detector(paged):
     page = await paged.search()
-    house = page.listings[0]
-    house.attributes.update({"Surface": "100 m²", "DPE": "C", "Pièces": "4"})
-    house.location.lat, house.location.lng = 49.1, 6.2
+    await search_index.index(page, {"kind": "for_sale", "property_type": "house"}, returned=False)
+    assert _row(page.listings[0].id) is None
+    assert _row(page.also_read[0].id)["property_type"] == "apartment"
+
+
+@pytest.fixture
+async def property_page(paged, monkeypatch):
+    page = await paged.search()
     monkeypatch.setattr(paged, "search", AsyncMock(return_value=page))
     monkeypatch.setattr(registry, "get", lambda site_id: paged)
     sales = [DVFSale(surface_reelle_bati=100, price_per_sqm=v) for v in range(1800, 2300, 100)]
     monkeypatch.setattr(immo, "dvf_search", AsyncMock(return_value=sales))
     monkeypatch.setattr(immo, "ods_market_stats", AsyncMock(return_value=None))
     monkeypatch.setattr(immo.market, "local_markets", AsyncMock(return_value={}))
+    return page
+
+
+async def test_property_detector_scores_only_the_selected_ad_but_keeps_both(paged, property_page):
+    house = property_page.listings[0]
+    house.attributes.update({"Surface": "100 m²", "DPE": "C", "Pièces": "4"})
+    house.location.lat, house.location.lng = 49.1, 6.2
 
     found = await immo.run(city="Metz", property_type="immeuble")
     assert paged.search.call_args.kwargs["query"] == "immeuble de rapport"
@@ -190,3 +201,48 @@ async def test_property_detector_scores_only_the_selected_ad_but_keeps_both(page
     assert result["price_per_sqm"] == 1500 and result["decote_pct"] == 25
     assert result["dpe"] == stored["dpe"] == "C"
     assert result["market_reference"] == "dvf_commune"
+
+
+async def test_house_search_uses_local_candidates_and_accounts_for_dpe(paged, property_page):
+    def house(key, dpe=None):
+        ad = _listing(f"{paged.tag}-{key}", price=150_000)
+        ad.title = "Maison à Metz"
+        ad.location = Location(city="Metz", lat=49.1, lng=6.2)
+        ad.attributes["Surface"] = "100 m²"
+        if dpe:
+            ad.attributes["DPE"] = dpe
+        return ad
+
+    good, poor, unknown = house("c", "C"), house("g", "G"), house("unknown")
+    unlocated, unsized = house("unlocated"), house("unsized")
+    unlocated.location.lat = None
+    del unsized.attributes["Surface"]
+    property_page.listings = [good, poor, unknown, unlocated, unsized]
+
+    found = await immo.run(city="Metz", property_type="house", department="57")
+    assert paged.search.call_args.kwargs["filters"]["property_type"] == "house"
+    stored = _row(good.id)
+    assert (stored["kind"], stored["property_type"], stored["department"]) == ("for_sale", "house", "57")
+    candidates = immo.market.local_markets.call_args.args[0]
+    assert [c.key for c in candidates] == [good.id, poor.id, unknown.id]
+    results = {r["url"]: r for r in found["results"]}
+    assert unsized.url not in results and results[unlocated.url]["market_reference"] == "dvf_commune"
+    assert results[unknown.url]["dpe"] == "—"
+    assert results[poor.url]["penalties"] != results[good.url]["penalties"]
+    assert results[poor.url]["score"] < results[good.url]["score"]
+
+
+async def test_a_parking_without_a_surface_is_still_priced_as_a_unit(property_page):
+    box = property_page.listings[0]
+    box.attributes["Type de bien"] = "Parking"
+    box.location.lat, box.location.lng = 49.1, 6.2
+    box.price = Money(amount=10_000)
+    immo.market.local_markets.return_value = {box.id: market.LocalMarket(
+        n=8, median_ppsqm=15_000, p25_ppsqm=14_000, p75_ppsqm=16_000,
+        radius_m=200, sample=[15_000] * 8, basis=market.UNIT,
+    )}
+    found = await immo.run(city="Metz", property_type="parking")
+    [candidate] = immo.market.local_markets.call_args.args[0]
+    assert (candidate.key, candidate.surface) == (box.id, 0)
+    [result] = found["results"]
+    assert result["basis"] == market.UNIT and result["price_per_sqm"] == 10_000
