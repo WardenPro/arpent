@@ -395,6 +395,19 @@ async def test_reverse_geocode_falls_back_from_city_to_county(monkeypatch, addre
     assert out["postcode"] == address.get("postcode")
 
 
+async def test_reverse_geocode_asks_for_the_point_at_commune_zoom(monkeypatch):
+    seen: list[httpx.Request] = []
+    reply = {"address": {"city": "Nancy", "postcode": "54000", "country_code": "fr"}}
+    stub_nominatim(monkeypatch, record(seen, lambda r: httpx.Response(200, json=reply)))
+    assert await geo.reverse_geocode(48.69, 6.18) == {
+        "city": "Nancy", "postcode": "54000", "country": "fr"}
+    params = seen[0].url.params
+    assert (params["lat"], params["lon"]) == ("48.69", "6.18")
+    # Zoom 14 answers with the commune, and only addressdetails carries it.
+    assert params["zoom"] == "14" and params["addressdetails"] == "1"
+    assert params["format"] == "jsonv2"
+
+
 @pytest.mark.parametrize("reply", [
     httpx.Response(200, json={"address": {"road": "Rue X"}}),
     httpx.Response(200, json={}),

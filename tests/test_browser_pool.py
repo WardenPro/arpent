@@ -399,7 +399,7 @@ async def test_page_raises_when_stop_closes_the_reopened_context_too(
 
 
 def test_context_raises_before_start(pool: BrowserPool) -> None:
-    with pytest.raises(RuntimeError, match="browser context closed"):
+    with pytest.raises(RuntimeError, match="^browser context closed$"):
         pool._context()
 
 
@@ -427,6 +427,8 @@ def test_defaults(tmp_path: Path) -> None:
     assert (pool.locale, pool.timezone) == ("fr-FR", "Europe/Paris")
     assert pool.viewport == (1366, 768)
     assert pool.proxy is None
+    # Nothing is started before the first page: no driver, no context.
+    assert pool._pw is None and pool._ctx is None
 
 
 # ---------- tracker blocking ----------

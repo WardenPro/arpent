@@ -702,6 +702,27 @@ def test_a_plot_dossier_lists_the_sales_it_was_priced_against(client):
     assert {s["type_local"] for s in sales} <= {"Vente terrain à bâtir", "Vente"}
 
 
+def test_nearby_sales_band_a_dwelling_on_its_surface(world):
+    """±40 % around the listing's surface: the flats run 60-71 m², so a 50 m²
+    listing keeps those up to 70 m² and drops the 71 m² ones."""
+    sales = data.nearby_sales(LAT, LNG, surface=50.0, property_type="apartment",
+                              radius_m=3000, limit=500)
+    surfaces = {s["surface"] for s in sales}
+    assert surfaces == {60.0 + j for j in range(11)}
+    unbanded = data.nearby_sales(LAT, LNG, property_type="apartment",
+                                 radius_m=3000, limit=500)
+    assert {s["surface"] for s in unbanded} == {60.0 + j for j in range(12)}
+
+
+def test_nearby_sales_put_no_surface_band_on_a_parking(world):
+    """A garage is priced whole and DVF gives it no surface: a band would keep
+    none of them, whatever surface the ad states."""
+    sales = data.nearby_sales(LAT, LNG, surface=12.0, property_type="parking",
+                              radius_m=3000, limit=500)
+    assert len(sales) == 8
+    assert {s["type_local"] for s in sales} == {"Dépendance"}
+
+
 def test_the_dwelling_path_is_untouched(client):
     """The whole point of a basis is that the built path keeps its meaning."""
     flat = _by_id(client, "&property_type=apartment")["bargain"]

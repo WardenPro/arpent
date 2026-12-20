@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from arpent import settings
 from arpent.settings import Settings
 
 
@@ -90,6 +91,32 @@ def test_env_vars_are_read(monkeypatch):
     cfg = Settings(_env_file=None)
     assert cfg.brd_token == "from-env"
     assert cfg.brd_max_usd_per_day == 7.5
+
+
+@pytest.fixture
+def no_site_values(tmp_path, monkeypatch):
+    """`load()` with nothing saved on the site and BRD_ZONE left to the files."""
+    monkeypatch.setenv("ARPENT_SECRETS_FILE", str(tmp_path / "none.secret"))
+    monkeypatch.delenv("BRD_ZONE", raising=False)
+    monkeypatch.delenv("ARPENT_ENV_FILE", raising=False)
+    return tmp_path
+
+
+def test_load_reads_the_env_file_named_by_arpent_env_file(no_site_values, monkeypatch):
+    elsewhere = no_site_values / "conf" / "prod.env"
+    elsewhere.parent.mkdir()
+    elsewhere.write_text("BRD_ZONE=from-named-file\n", encoding="utf-8")
+    # A .env in the working directory must not be the one read.
+    (no_site_values / ".env").write_text("BRD_ZONE=from-dotenv\n", encoding="utf-8")
+    monkeypatch.chdir(no_site_values)
+    monkeypatch.setenv("ARPENT_ENV_FILE", str(elsewhere))
+    assert settings.load().brd_zone == "from-named-file"
+
+
+def test_load_falls_back_to_the_dotenv_of_the_working_directory(no_site_values, monkeypatch):
+    (no_site_values / ".env").write_text("BRD_ZONE=from-dotenv\n", encoding="utf-8")
+    monkeypatch.chdir(no_site_values)
+    assert settings.load().brd_zone == "from-dotenv"
 
 
 def test_configured_paths_expand_the_home_directory():

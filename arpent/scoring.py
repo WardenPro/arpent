@@ -495,6 +495,8 @@ def grade_property(
     """
     if basis == "unit":
         value = price
+    # equivalent mutant: `surface >= 0` differs from `> 0` only at 0, which the
+    # truth test before it already turns away
     elif surface and surface > 0:
         value = price / surface
     else:

@@ -59,6 +59,7 @@ async def test_distribution_of_a_box_and_of_nothing(monkeypatch):
 
 async def test_a_moved_dataset_is_found_again(monkeypatch):
     monkeypatch.setattr(opendata, "_DPE_DATASET", "old-id")
+    seen: list = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -69,9 +70,14 @@ async def test_a_moved_dataset_is_found_again(monkeypatch):
                 {"id": "new-id", "title": "DPE Logements existants (depuis juillet 2021)"}]})
         return httpx.Response(200, json=AGGS)
 
-    stub(monkeypatch, opendata, handler)
+    stub(monkeypatch, opendata, handler, seen)
     out = await opendata.dpe_distribution(code_insee="33063")
     assert out["total"] == 120 and opendata._DPE_DATASET == "new-id"
+    # The retry on the new home asks the same question as the first try.
+    first, retry = seen[0], seen[-1]
+    assert "/new-id/" in retry.url.path and retry.url.path.endswith("/values_agg")
+    assert retry.url.params == first.url.params
+    assert retry.url.params["qs"] == 'code_insee_ban:"33063"'
 
 
 async def test_a_vanished_dataset_raises(monkeypatch):
