@@ -30,6 +30,9 @@ for _name in [n for n in os.environ if n.startswith(("BRD_", "ARPENT_", "LBC_"))
 
 # Nor the developer's `.env`, which the entry points (arpent-api, arpent-mcp) load.
 os.environ["ARPENT_DOTENV"] = "0"
+# Nor the network: providers.yaml is not completed from the providers' model
+# lists (`assistant/catalog.py`); tests that want it call catalog.complete.
+os.environ["ARPENT_MODEL_INFO"] = "0"
 
 _TMP = Path(tempfile.mkdtemp(prefix="arpent-tests-"))
 os.environ["ARPENT_CACHE_DB"] = str(_TMP / "listings.db")
