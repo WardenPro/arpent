@@ -116,6 +116,7 @@ def test_legacy_map_and_its_assets_stay_reachable(client):
 def test_security_headers_on_every_response(client):
     for path in ("/healthz", "/legacy", "/api/v1/meta"):
         h = client.get(path).headers
+        assert "form-action 'self'" in h["content-security-policy"], path
         assert "frame-ancestors 'none'" in h["content-security-policy"], path
         # MapLibre 6 loads its worker from our own origin: without 'self' here
         # no GeoJSON layer or vector tile is ever drawn.

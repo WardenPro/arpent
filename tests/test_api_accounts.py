@@ -54,6 +54,8 @@ def test_data_needs_a_session(path):
     r = client().get(path)
     assert r.status_code == 401
     assert r.json() == {"detail": "connexion requise"}
+    if path.startswith("/api/"):
+        assert r.headers["cache-control"] == "private, no-store"
     # Security headers are on the refusal too (the middleware order matters).
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
 
@@ -73,7 +75,10 @@ def test_login_sets_a_locked_down_cookie_and_me_works():
     cookie = r.headers["set-cookie"].lower()
     for flag in ("httponly", "secure", "samesite=lax", "path=/"):
         assert flag in cookie
-    assert c.get("/api/v1/me").json()["csrf_token"] == me["csrf_token"]
+    assert r.headers["cache-control"] == "private, no-store"
+    profile = c.get("/api/v1/me")
+    assert profile.headers["cache-control"] == "private, no-store"
+    assert profile.json()["csrf_token"] == me["csrf_token"]
     assert c.get("/api/v1/listings").status_code != 401
 
 
