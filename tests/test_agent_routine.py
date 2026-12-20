@@ -80,6 +80,39 @@ def test_an_admins_routine_searches_live_and_notifies_only_new_ads(listings, mon
         assert runs.notify_picks(s, run, "x", ["fresh"], T0) == 0
 
 
+def test_a_stop_accepted_just_before_finish_prevents_the_pick(listings, monkeypatch):  # noqa: F811
+    assistant, _ = _assistant(SHOW)
+    app, _ = app_with(SHOW)
+    client = login(app, "a@x.fr")
+    run_id = _run("a@x.fr")
+    with db.session() as s:
+        run = s.get(AgentRun, run_id)
+        run.status = "running"
+        chat_id = run.chat_id
+        s.commit()
+    finish = runs.finish
+
+    def stop_then_finish(*args):
+        assert client.post(f"/api/v1/chats/{chat_id}/stop").status_code == 204
+        assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "stopped"
+        return finish(*args)
+
+    monkeypatch.setattr(runs, "finish", stop_then_finish)
+    assert _execute(assistant, run_id) == "stopped"
+    assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "stopped"
+    assert _picks() == []
+
+
+def test_a_failed_routine_never_notifies_a_partial_selection(listings):  # noqa: F811
+    script = [SHOW[0], {"error": "interruption"}]
+    assistant, fake = _assistant(script)
+    app, _ = app_with(script)
+    login(app, "a@x.fr")
+    assert _execute(assistant, _run("a@x.fr")) == "error"
+    assert len(fake.seen) == 2  # the model already presented the listings
+    assert _picks() == []
+
+
 def test_a_members_routine_reads_the_recent_ads_of_the_cache(listings):  # noqa: F811
     assistant, fake = _assistant(SHOW)
     app, _ = app_with(SHOW)

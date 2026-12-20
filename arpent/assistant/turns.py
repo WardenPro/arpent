@@ -33,13 +33,12 @@ from sqlalchemy.orm import Session
 from ..appdb import db as appdb
 from ..appdb.models import AgentRun, Chat, Document, now
 from . import loop, runs, service
+from .runs import PENDING
 
 CHAT_BUDGET_S = 600.0
 CHAT_TIMEOUT_S = CHAT_BUDGET_S + runs.ANSWER_MARGIN_S
 
 log = logging.getLogger(__name__)
-
-PENDING = ("queued", "running")
 
 
 def pending(db: Session, chat_id: str) -> Optional[AgentRun]:
@@ -161,9 +160,9 @@ class Turns:
                 error = f"délai dépassé ({self.timeout:.0f} s)"
                 follower.put(loop.LoopEvent("error", {"message": error}))
             except asyncio.CancelledError:
-                if not runs.stopped(run_id):
+                if current is None or not runs.stopped(run_id):
                     raise  # the API is shutting down
-                current.uncancel()  # type: ignore[union-attr]
+                current.uncancel()
                 follower.put(loop.LoopEvent("stopped", {}))
             except Exception as e:  # noqa: BLE001 — the run must end, whatever broke
                 log.warning("turn %s failed: %s", run_id, type(e).__name__)
@@ -172,11 +171,7 @@ class Turns:
             finally:
                 if watcher is not None:
                     watcher.cancel()
-                db.rollback()
-                db.expire_all()  # read the run afresh: it may have been stopped meanwhile
-                run = db.get(AgentRun, run_id)
-                if run is not None and run.status == "running":
-                    runs.finish(db, run, error)
+                runs.finish(db, run_id, error)
                 # Last: the page refetches when the stream ends, and must not
                 # find the conversation still marked as being answered.
                 follower.put(None)

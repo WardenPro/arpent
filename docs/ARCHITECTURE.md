@@ -3,21 +3,20 @@
 ## Vue d'ensemble
 
 ```text
-Sites d'annonces ── adapters/ ──► Listing/SearchResult
-                         │                │
-                         │                ├──► cache.py ──► store.py (SQLite)
-                         │                └──► server.py (outils MCP)
-                         │
-DVF/DPE/Géorisques ── opendata.py ──► market.py / scoring.py / hedonic.py
-                              │                         │
-                              └──► duck.py ◄── web/ranking.py
-                                       │            │
-                                       └──► web/data.py ──► web/app.py ──► navigateur
+Sites ─► adapters/ ─► MCP ou indexeur ─► store.py ─► listings.db (SQLite)
+                                                         │
+Sources ouvertes ─► arpent-init ─► dvf.duckdb ─────► duck.py
+                                                         ├─► tools/cache_search.py ─► API et MCP
+                                                         └─► web/data.py ─► carte historique
+
+Navigateur ─► API ─┬─► assistant/ ─► MCP et fournisseurs de modèles
+                   └─► base applicative ◄─ worker (alertes, agents, planifications)
 ```
 
-Les annonces sont écrites par les outils MCP et l'indexeur. La carte lit la
-base SQLite et les ventes DVF sans lancer de scraping. Ce partage par fichiers
-est la frontière à préserver pour deux futurs services indépendants.
+L’explorateur et l’outil MCP `search_cache` lisent les annonces sans lancer de
+collecte. La carte du site et les alertes réutilisent les filtres SQL de
+`tools/cache_search.py`. Le cache de réponses à durée limitée (`cache.py`)
+est distinct du stockage des annonces et de leur historique (`store.py`).
 
 ## Où travailler
 
@@ -29,12 +28,14 @@ est la frontière à préserver pour deux futurs services indépendants.
 | Changer le classement | `scoring.py`, `hedonic.py`, `market.py` | Modèles réutilisés par MCP et carte. |
 | Adapter les scores à la carte | `web/ranking.py` | Cohortes et champs JSON de présentation. |
 | Changer les lectures de la carte | `web/data.py` et `duck.py` | SQL de lecture et connexion DuckDB. |
-| Changer l'API HTTP | `web/app.py` | Paramètres, réponses et protections HTTP. |
+| Changer la carte historique | `web/app.py`, `web/static/` | Routes Starlette et interface servie sur `/legacy`. |
 | Changer la recherche dans le cache | `tools/cache_search.py`, `tools/keywords.py` | Une seule fonction derrière l'outil MCP `search_cache` et `GET /api/v1/listings`. |
 | Changer le site web (API) | `api/main.py`, `api/routers/`, `api/spa.py` | Routes `/api/v1/*`, sondes, service de la SPA. |
 | Changer le site web (front) | `frontend/src/` | React + Vite + TS ; `npm run build` écrit dans `api/static/`. |
-| Changer la page | `web/static/index.html`, `app.css`, `map.js`, `panels.js`, `dossier.js`, `interactions.js` | Structure, style, carte, panneaux, dossiers et événements. |
-| Changer les écritures | `store.py`, `indexer/` | Schéma SQLite, historique, parcours des annonces. |
+| Changer les écritures | `search_index.py`, `store.py`, `indexer/` | Champs communs au MCP et à l’indexeur, historique des prix et retraits. |
+| Changer la gestion des comptes | `appdb/`, `api/auth.py`, `api/routers/` | Sessions, permissions, quotas, dépenses et migrations de la base applicative. |
+| Changer les réponses des agents | `assistant/turns.py`, `assistant/runs.py`, `assistant/service.py` | Suivi SSE, file de questions et exécution commune. |
+| Changer les traitements périodiques | `worker/`, `assistant/schedules.py`, `bootstrap.py`, `backup.py` | Alertes, échéances, renouvellement des données et sauvegardes. |
 | Changer quand `search` repaie une zone | `freshness.py` | Zones lues, fenêtre de fraîcheur, un bail par zone. |
 
 `web/data.py` conserve quelques réexports de `web/ranking.py` pour les
@@ -43,24 +44,31 @@ directement. La logique de notation reste dans `scoring.py` et `hedonic.py`.
 
 ## Entrées et données
 
-- **MCP** : `python -m arpent.server`, l'exécutable `arpent-mcp` ou
-  `run_mcp.sh`. Transport `stdio` par défaut.
-- **Site web** : `python -m arpent.api` ou `arpent-api`. Écoute
-  `127.0.0.1:8003` par défaut ; sert aussi la carte sur `/legacy`. Plan :
-  [PLAN-WEB.md](PLAN-WEB.md).
-- **Carte** : `python -m arpent.web`, `arpent-web` ou `ops/map.sh`. Écoute
-  `127.0.0.1:8002` par défaut.
-- **Indexeur** : `python -m arpent.indexer` ou `ops/index.sh`. Écrit dans
+- **MCP** — `python -m arpent.server`, `arpent-mcp` ou `run_mcp.sh`
+  utilisent `stdio` par défaut. L’assistant se connecte au service
+  `arpent-mcp --http` à l’adresse `ARPENT_MCP_URL`.
+- **[Site web](PLAN-WEB.md)** — `python -m arpent.api` ou `arpent-api` écoute sur
+  `127.0.0.1:8003` par défaut et sert aussi la carte sur `/legacy`.
+- **Carte historique** — `python -m arpent.web`, `arpent-web` ou `ops/map.sh`
+  sert la carte seule sur `127.0.0.1:8002` par défaut.
+- **Indexeur** — `python -m arpent.indexer` ou `ops/index.sh` écrit dans
   SQLite et peut consommer des crédits BrightData.
-- **Construction DVF** : `docker/dvf/` est un travail ponctuel produisant
-  `dvf.duckdb`. Ce travail n'a besoin ni du serveur MCP ni de la page.
+- **Traitements de fond** — `arpent-worker` lance aussi `arpent-init` dans un
+  processus séparé. Les scripts de `docker/dvf/` travaillent sur une copie de
+  `dvf.duckdb` avant son remplacement. `arpent-init --status` affiche l’âge des données.
 
-Les chemins `ARPENT_CACHE_DB` et `DVF_DB_PATH` sont configurables ; utiliser un
-volume SQLite accessible en écriture au MCP/indexeur et en lecture à la carte,
-et un volume DVF en lecture pour les deux. Chaque processus lit ses variables
-d'environnement au démarrage. Voir `.env.example` pour un jeu minimal sans
-identifiants. `BRD_PROXY_CA_BUNDLE` désigne le certificat de l'autorité du proxy
-si celui-ci intercepte HTTPS ; laisser la vérification activée en production.
+Les processus partagent les chemins `ARPENT_CACHE_DB` (annonces) et
+`DVF_DB_PATH` (référentiels). L’API et le worker partagent aussi la base
+applicative (`ARPENT_APP_DB_URL`, fichier SQLite `app.db` par défaut ou
+PostgreSQL). Elle contient notamment les comptes, les conversations et les
+recherches sauvegardées. Voir le [guide d’exploitation](EXPLOITATION.md)
+pour la sauvegarde des bases et des documents.
+
+`python -m arpent.indexer` charge le fichier `.env` avant d’importer les
+modules qui lisent le chemin du cache, les tarifs et les paramètres de
+collecte. Les valeurs non vides exportées dans le terminal restent prioritaires.
+`BRD_PROXY_CA_BUNDLE` désigne le certificat de l’autorité du proxy si celui-ci
+intercepte HTTPS. Garder la vérification TLS activée.
 
 ## Première contribution
 
@@ -99,56 +107,49 @@ La même image fait tourner trois processus, choisis par la commande :
 
 | Service  | Commande         | Rôle                                         | Réplicable |
 |----------|------------------|----------------------------------------------|------------|
-| `api`    | `arpent-api`        | site, API, boucle des agents (SSE)           | oui, sans état hors base |
+| `api`    | `arpent-api`        | site, API, boucle des agents (SSE)           | un seul processus, limites de débit en mémoire |
 | `mcp`    | `arpent-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
 | `worker` | `arpent-worker`     | alertes, sauvegardes, runs d'agents          | un seul pour les alertes ; les runs se partagent |
 
 ### Où tournent les agents aujourd'hui
 
 ```
-navigateur ──SSE──▶ api : loop.run_turn ──HTTP MCP──▶ mcp : outils ──▶ BrightData / open data
-                      │       │
-                      │       └──▶ fournisseur LLM (providers.yaml : Anthropic, OpenRouter, Ollama…)
-                      └── agent général : council.consult_agents
-                              └─ 1 à 3 spécialistes en asyncio.gather, même processus
+navigateur ◄── SSE ── turns.Turns ─┐
+                                   ├─► service.answer ─► loop.run ─┬─► modèle (providers.yaml)
+worker ────────────── runs.execute ┘                               ├─► outils MCP via HTTP
+                                                                   └─► Council.consult
 ```
 
-- Un **agent** est une ligne de la table `agents` : instructions, modèle,
-  liste d'outils. Ce n'est pas un processus : c'est une configuration
-  appliquée à la boucle (`assistant/loop.py`).
-- La **liste d'outils est un plafond appliqué côté serveur**
-  (`mcp_bridge.ToolPolicy`), jamais une consigne dans le prompt. Les outils
-  payants exigent un opt-in que le modèle ne peut pas s'accorder.
-- L'**agent général** n'a qu'un outil, `consult_agents`, qui lance les
-  spécialistes en sous-boucles bornées (`SUB_MAX_CALLS`, `TIMEOUT_S`, jamais
-  d'outil payant), deux tours au plus par question (`MAX_ROUNDS`). Il ne
-  calcule rien lui-même : son prompt de base remplace le guide des outils MCP
-  (qu'il ne peut pas appeler) par la consigne de déléguer, et la description
-  de `consult_agents` dit quel spécialiste détient quel calculateur.
-- Les **spécialistes tournent sur un modèle moins cher** quand on en a choisi
-  un : le sélecteur « Modèle des spécialistes » d'une conversation avec
-  l'agent général (`chats.council_model`), à défaut `council_model` de
-  `providers.yaml`, à défaut le modèle de la conversation. Le provider est
-  celui de ce modèle, pas forcément celui du modèle principal. La collecte
-  (outils et résumés) va sur ce modèle, la synthèse reste sur le modèle
-  principal. Chaque appel porte son modèle (`usage.model`, écrit par
-  `loop.Turn.model`) et `service.Recorder` le facture avec les prix de ce
-  modèle-là ; le coût rendu par le fournisseur l'emporte sur les prix du
-  fichier. Le navigateur ne reçoit que `price_level` (0 gratuit, 1 à 3 par
-  rapport au plus cher du fichier), jamais les prix.
+- Chaque **agent** a une ligne dans `agents`. Ses instructions, son modèle et
+  ses outils configurent la boucle de réponse (`assistant/loop.py`).
+- **Accès aux outils** — Le serveur applique `mcp_bridge.ToolPolicy`. Les
+  outils payants exigent un compte administrateur et un service BrightData
+  configuré (`service.paid_allowed`). Le modèle ne peut pas s’accorder ces droits.
+- **Délégation** — L’agent général utilise `consult_agents` pour réunir
+  jusqu’à trois spécialistes par consultation, au plus deux fois par question.
+  `assistant/council.py` limite leurs appels et leur durée. Les spécialistes
+  consultés n’ont jamais accès aux outils payants.
+- **Modèle des spécialistes** — Le choix de la conversation
+  (`chats.council_model`) prime sur `council_model` dans `providers.yaml`.
+  À défaut, les spécialistes utilisent le modèle principal, qui assure
+  aussi la synthèse. `service.Recorder` enregistre chaque appel dans
+  `usage` avec son modèle et son coût. Le montant indiqué par le fournisseur
+  prime sur le tarif configuré.
 
-Ce modèle convient tant qu'un tour tient dans une requête HTTP (≤ 4 min) :
-l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
+### Conversations et tâches de fond
 
-### Ce qui change quand ça ne tient plus
+L’API garde une tâche par conversation active. Le flux SSE suit la réponse.
+Fermer la page laisse la tâche en cours et les messages enregistrés restent
+consultables au retour. `CHAT_BUDGET_S` accorde 10 minutes aux outils, puis
+`ANSWER_MARGIN_S` réserve 2 minutes à la réponse. Une demande d’arrêt marque
+le tour `stopped` en base et conserve ce qui a déjà été écrit.
 
-1. **Tâches longues** (dossier complet sur 20 annonces, agent général) :
-   `POST /api/v1/agents/{id}/runs` met la question en file (table
-   `agent_runs`), et `arpent-worker` y répond dans une nouvelle conversation
-   (`assistant/runs.py`). La file est la base elle-même : un `UPDATE …
-   WHERE status = 'queued'` attribue un run à un seul worker, sous SQLite
-   comme sous Postgres. Un run interrompu finit en erreur, sans être rejoué :
-   il a pu dépenser des recherches payantes.
+1. **Questions en arrière-plan** — `POST /api/v1/agents/{agent_id}/runs` met
+   la question en file dans `agent_runs`. Le worker y répond dans une nouvelle
+   conversation. Sous SQLite et PostgreSQL, un `UPDATE … WHERE status = 'queued'`
+   réserve la question à un seul worker. Une tâche abandonnée par un worker
+   est déclarée en erreur après expiration du délai. Elle a pu consommer
+   des crédits, donc elle ne redémarre jamais automatiquement.
    Une **planification** (« chaque lundi, refais le point ») est une question
    à jours et heure fixes (`agent_schedules`, `assistant/schedules.py`). À
    chaque passage, le worker transforme l'occurrence due en run ordinaire :
@@ -162,20 +163,17 @@ l'API est sans état, on ajoute des réplicas `api` derrière Caddy.
    annonces neuves ; sinon `search_cache` limité aux annonces vues depuis
    (`seen_days`). Les 3 premières annonces montrées et apparues depuis
    deviennent des notifications « Sélection IA » (`runs.notify_picks`).
-2. **Plusieurs workers** : les runs et les planifications se répartissent déjà
-   seuls. Les alertes et la sauvegarde, elles, devront prendre un verrou
-   (consultatif Postgres) avant un second worker.
-3. **MCP** : il porte le coût réel (navigateur, BrightData). Le garder comme
-   service à part, avec ses limites mémoire/CPU, et le multiplier avant l'API.
-   Le plafond BrightData (`budget.py`) est déjà tenu en base, par jour, pour
-   tous les processus qui partagent `/data` ; sur plusieurs machines il
-   faudra le porter sur Postgres.
-4. **LLM locaux** : `--profile ollama` sur la même machine suffit pour
-   tester ; en production, Ollama/vLLM sur un hôte GPU séparé, référencé dans
-   `providers.yaml` par son `baseURL`. Le site ne change pas.
-5. **Isolation** : un agent n'exécute jamais de code. S'il le fallait un jour
-   (analyse de fichiers joints), ce serait dans un conteneur éphémère sans
-   réseau, lancé par le worker — pas dans `api`.
+2. **Concurrence** — La commande `arpent-api` refuse `WEB_CONCURRENCY` supérieur
+   à 1. Les limites de débit des connexions et du chat sont locales au
+   processus. Les questions et les planifications peuvent être réparties
+   entre plusieurs workers, mais les alertes et la sauvegarde nécessitent
+   une instance unique.
+3. **Plafond BrightData** — `budget.py` consulte les dépenses estimées du
+   jour UTC dans `listings.db`. Le MCP et l’indexeur doivent partager ce
+   fichier pour que `BRD_MAX_USD_PER_DAY` s’applique à leur consommation cumulée.
+4. **Modèles locaux** — Le profil Compose `--profile ollama` permet un essai
+   sur la même machine. Pour un serveur de modèles distant, indiquer son
+   adresse dans le champ `baseURL` du fournisseur dans `providers.yaml`.
 
 ### Le contexte : ce que coûte un agent
 
@@ -202,24 +200,7 @@ Pas de conteneur par agent pour cela : l'économie vient de ce qui entre dans
 le contexte, pas de l'isolation. Un conteneur sans réseau ne se justifie que
 le jour où un agent exécute du code (shell, Python) sur les documents.
 
-Ordre conseillé : (1) avec Postgres obligatoire pour les runs, puis (2) ; le
-reste seulement sur mesure de charge.
-
-## Découpage conseillé pour Docker ou des services séparés
-
-1. Construire une image **MCP/indexeur** avec le navigateur seulement si le
-   transport local est utilisé. Monter le volume SQLite en écriture.
-2. Construire une image **web** avec `arpent-web`, les fichiers statiques inclus
-   dans la roue, SQLite en lecture et DVF en lecture. Garder l'écoute interne
-   derrière un proxy authentifiant si elle sort de la machine.
-3. Conserver le constructeur **DVF** comme tâche batch distincte et publier
-   une base complète de façon atomique, après validation des extensions.
-4. Avant une exploitation multi-utilisateur, extraire les outils de `server.py`
-   par domaine (`scraping`, `analyse`, `données ouvertes`) et les écritures de
-   `store.py` par dépôt, tout en maintenant les contrats MCP et les migrations
-   SQL dans des tests d'intégration. Mesurer les requêtes DuckDB avant de
-   multiplier ses connexions.
-
-La branche actuelle prépare ces frontières et corrige le packaging web. Elle
-ne crée pas de Compose de production car le stockage partagé, le proxy
-d'authentification et les certificats BrightData dépendent du déploiement choisi.
+**Confidentialité des journaux** — La trace de diagnostic de l’assistant
+est active par défaut. Elle peut inclure des extraits de questions, de
+réponses et de résultats d’outils. Définir `ARPENT_ASSISTANT_TRACE=0` pour
+l’API et le worker afin de la désactiver.

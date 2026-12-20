@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from . import store
-from .filters import SearchFilters
+from .filters import FEATURE_HINTS, SearchFilters
 from .geo import haversine_m
 from .schemas import Listing, Location, Money, SearchResult, Seller
 from .text import fold
@@ -72,10 +72,16 @@ _M_PER_DEG_LAT = 111_320.0
 
 # Filters compared as bounds: a request is covered when it is at least as
 # narrow as the sweep on each of them.
-_MIN_KEYS = frozenset({"price_min", "surface_min", "rooms_min", "bedrooms_min",
-                       "mileage_min", "year_min"})
-_MAX_KEYS = frozenset({"price_max", "surface_max", "rooms_max", "bedrooms_max",
-                       "mileage_max", "year_max"})
+_COLUMN = {
+    "price_min": "price", "price_max": "price",
+    "surface_min": "surface", "surface_max": "surface",
+    "rooms_min": "rooms", "rooms_max": "rooms",
+    "bedrooms_min": "bedrooms", "bedrooms_max": "bedrooms",
+    "mileage_min": "mileage_km", "mileage_max": "mileage_km",
+    "year_min": "year", "year_max": "year",
+}
+_MIN_KEYS = frozenset(key for key in _COLUMN if key.endswith("_min"))
+_MAX_KEYS = frozenset(key for key in _COLUMN if key.endswith("_max"))
 # Lists: a request's DPE letters must all be letters the sweep accepted; its
 # features must include every feature the sweep required.
 _SUBSET_KEYS = frozenset({"dpe", "ges"})
@@ -86,26 +92,6 @@ _LOCATION_KEYS = frozenset({"city", "zipcode", "department", "near", "kind"})
 _TEXT_EQ = ("property_type", "brand", "fuel", "gearbox", "vehicle_type", "seller_kind")
 _SUPPORTED = (_MIN_KEYS | _MAX_KEYS | _SUBSET_KEYS | _SUPERSET_KEYS | _LOCATION_KEYS
               | frozenset(_TEXT_EQ) | {"model"})
-
-# Same hints as filters.FEATURE_HINTS, folded: the store has the description,
-# not the attribute table the live matcher reads.
-_FEATURE_HINTS: dict[str, tuple[str, ...]] = {
-    "garden": ("jardin", "garden"),
-    "balcony": ("balcon",),
-    "terrace": ("terrasse",),
-    "elevator": ("ascenseur",),
-    "parking": ("parking", "garage", "place de stationnement"),
-    "pool": ("piscine",),
-    "cellar": ("cave",),
-}
-_COLUMN = {
-    "price_min": "price", "price_max": "price",
-    "surface_min": "surface", "surface_max": "surface",
-    "rooms_min": "rooms", "rooms_max": "rooms",
-    "bedrooms_min": "bedrooms", "bedrooms_max": "bedrooms",
-    "mileage_min": "mileage_km", "mileage_max": "mileage_km",
-    "year_min": "year", "year_max": "year",
-}
 
 
 def max_age_days() -> float:
@@ -319,7 +305,7 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
     for key, column in _COLUMN.items():
         value = getattr(sf, key)
         if value is not None:
-            where += f" AND {column} {'>=' if key.endswith('_min') else '<='} ?"
+            where += f" AND {column} {'>=' if key in _MIN_KEYS else '<='} ?"
             params.append(value)
     for key in _TEXT_EQ:
         value = getattr(sf, key)
@@ -334,15 +320,18 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
         if letters:
             where += f" AND upper({key}) IN ({','.join('?' * len(letters))})"
             params += letters
+    # The cache has the title and description, without the live ad's attribute table.
+    # equivalent mutant: SQLite resolves function and column names regardless of ASCII case
+    contains = "instr(fold(coalesce(title,'') || ' ' || coalesce(description,'')), ?) > 0"
     for feature in sf.features or []:
-        hints = _FEATURE_HINTS.get(str(feature).lower(), (fold(str(feature)),))
-        where += " AND (" + " OR ".join(
-            "instr(fold(coalesce(title,'') || ' ' || coalesce(description,'')), ?) > 0"
-            for _ in hints) + ")"
-        params += list(hints)
+        hints = FEATURE_HINTS.get(feature.lower(), (feature,))
+        # equivalent mutant: SQLite accepts either case for AND and OR
+        where += " AND (" + " OR ".join([contains] * len(hints)) + ")"
+        params.extend(fold(hint) for hint in hints)
     for word in req.query.split():
         if len(word) >= 3:
-            where += " AND instr(fold(coalesce(title,'') || ' ' || coalesce(description,'')), ?) > 0"
+            # equivalent mutant: SQLite ignores the case of the AND operator
+            where += " AND " + contains
             params.append(word)
     return where, params
 

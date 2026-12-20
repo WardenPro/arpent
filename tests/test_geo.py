@@ -351,6 +351,8 @@ async def test_geocode_reads_a_recorded_nominatim_reply(monkeypatch):
     assert (point.lat, point.lng) == (48.6937223, 6.1834097)
     assert point.bbox == [48.6739, 48.7085, 6.1342, 6.2072]
     assert point.type == "city" and point.display_name.startswith("Nancy")
+    assert seen[0].headers["User-Agent"] == geo.DEFAULT_UA
+    assert seen[0].headers["Accept-Language"] == "fr"
     params = seen[0].url.params
     assert params["q"] == "Nancy" and params["countrycodes"] == "fr" and params["limit"] == "1"
 
@@ -401,6 +403,8 @@ async def test_reverse_geocode_asks_for_the_point_at_commune_zoom(monkeypatch):
     stub_nominatim(monkeypatch, record(seen, lambda r: httpx.Response(200, json=reply)))
     assert await geo.reverse_geocode(48.69, 6.18) == {
         "city": "Nancy", "postcode": "54000", "country": "fr"}
+    assert seen[0].headers["User-Agent"] == geo.DEFAULT_UA
+    assert seen[0].headers["Accept-Language"] == "fr"
     params = seen[0].url.params
     assert (params["lat"], params["lon"]) == ("48.69", "6.18")
     # Zoom 14 answers with the commune, and only addressdetails carries it.

@@ -199,6 +199,40 @@ def test_stopping_mid_answer_keeps_what_was_written():
     assert history[-1].role == "assistant" and history[-1].content.endswith(service.STOPPED_NOTE)
 
 
+async def test_a_late_stop_in_another_session_keeps_its_status_and_time(monkeypatch):
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    finish = runs.finish
+
+    def stop_then_finish(*args):
+        with db.session() as other:
+            assert runs.stop(other, run_id, at=12345)
+        return finish(*args)
+
+    monkeypatch.setattr(runs, "finish", stop_then_finish)
+    run_id, reading = _start(app, chat_id, turns.Turns())
+    async for _ in reading:
+        pass
+    with db.session() as s:
+        run = s.get(AgentRun, run_id)
+        assert (run.status, run.finished_at, run.error) == ("stopped", 12345, None)
+
+
+async def test_api_shutdown_propagates_cancellation_without_a_user_stop_event():
+    app = app_with(delay=30)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    pool = turns.Turns()
+    run_id, reading = _start(app, chat_id, pool)
+    assert (await anext(reading)).data["text"] == "Je regarde"
+    task = pool.by_run[run_id]
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [ev.type async for ev in reading] == []
+
+
 def test_a_stop_asked_of_another_process_is_seen_by_the_turn():
     """The run is marked stopped in the database only (another API process, or the
     page asking while a worker answers): the turn's watcher cancels it."""
@@ -252,10 +286,20 @@ def test_a_background_run_can_be_stopped(monkeypatch):
     queued = c.post(f"/api/v1/agents/{agent}/runs", json={"question": "Dossier ?"}).json()
 
     async def answer_then_stop():
+        first_word = asyncio.Event()
+        answer = service.answer
+
+        async def observed(*args, **kwargs):
+            async for event in answer(*args, **kwargs):
+                yield event
+                if event.type == "token":
+                    first_word.set()
+
+        monkeypatch.setattr(service, "answer", observed)
         with db.session() as s:
             run_id = runs.claim(s)
         task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(first_word.wait(), 5)
         assert c.post(f"/api/v1/chats/{queued['chat_id']}/stop").status_code == 204
         return await asyncio.wait_for(task, 2)
 

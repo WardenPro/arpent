@@ -6,24 +6,17 @@ intent ("find a flat near a primary school in Metz"), chains
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import sys
 import time
 from typing import Any, Optional
 
+from . import dotenv
 
-def _load_dotenv() -> None:
-    """Pick up BRD_TOKEN / BRD_ZONE… from `.env` when the MCP is launched via
-    SSH or Claude Desktop, without an extra dependency."""
-    from .dotenv import load
-
-    load()
-
-
-_load_dotenv()
-
-import asyncio
+# FastMCP and the cache read their settings at import time.
+dotenv.load()
 
 from mcp.server.fastmcp import FastMCP
 
@@ -533,22 +526,28 @@ async def search(
     adapter = registry.get(site)
     started = time.time()
     sf = SearchFilters(**(filters or {}))
-    # Stable cache key from filter dict (include backend so a forced
-    # retry via different transport doesn't return the cached payload).
-    fk = sf.model_dump(exclude_none=True)
-    key = f"search:{site}:{query}:{sorted(fk.items())}:{page}:{limit}:{backend}"
 
-    async def _do() -> SearchResult:
+    async def _search() -> SearchResult:
         return await adapter.search(
             query=query, filters=filters or {}, page=page, limit=limit, backend=backend,
         )
+
+    async def _fetch_and_index(*, reuse_response: bool) -> SearchResult:
+        if reuse_response:
+            # A retry via a different transport must not reuse the previous response.
+            fk = sf.model_dump(exclude_none=True)
+            key = f"search:{site}:{query}:{sorted(fk.items())}:{page}:{limit}:{backend}"
+            result = await _cache.get_or_set(key, _search)
+        else:
+            result = await _search()
+        await search_index.index(result, filters or {})
+        return result
 
     age = freshness.max_age_days() if max_age_days is None else max(0.0, max_age_days)
     refresh = refresh or age == 0
     req = freshness.request_of(site, query, sf, page, limit)
     if req is None:
-        result = await (_do() if refresh else _cache.get_or_set(key, _do))
-        await search_index.index(result, filters or {})
+        result = await _fetch_and_index(reuse_response=not refresh)
         return {**result.model_dump(), "source": "live"}
 
     since = started if refresh else started - age * freshness.DAY
@@ -564,8 +563,7 @@ async def search(
         # The response cache may hold this exact request for up to an hour:
         # fine inside a 5-day window, not inside a window shorter than that.
         reuse = not refresh and age * freshness.DAY >= max(_cache.ttl, _cache.disk_ttl)
-        result = await (_cache.get_or_set(key, _do) if reuse else _do())
-        await search_index.index(result, filters or {})
+        result = await _fetch_and_index(reuse_response=reuse)
         await asyncio.to_thread(freshness.record, req, result)
     return {**result.model_dump(), "source": "live"}
 
@@ -671,6 +669,25 @@ async def listings_gap(
 
 # ---------- open data ----------
 
+async def _cached_dvf(
+    code_postal: Optional[str], code_commune: Optional[str], nom_commune: Optional[str],
+    type_local: Optional[str], year_min: Optional[int], year_max: Optional[int], limit: int,
+    *, aggregate: bool,
+) -> Any:
+    # Keep the disk keys distinct: one stores transactions, the other only statistics.
+    prefix = "dvf_stats" if aggregate else "dvf"
+    key = f"{prefix}:{code_postal}:{code_commune}:{nom_commune}:{type_local}:{year_min}:{year_max}:{limit}"
+
+    async def read() -> dict | list[dict]:
+        sales = await dvf_search(
+            code_postal=code_postal, code_commune=code_commune, nom_commune=nom_commune,
+            type_local=type_local, year_min=year_min, year_max=year_max, limit=limit,
+        )
+        return dvf_aggregate(sales) if aggregate else [sale.model_dump() for sale in sales]
+
+    return await _cache.get_or_set(key, read)
+
+
 @mcp.tool()
 async def dvf(
     code_postal: Optional[str] = None,
@@ -694,21 +711,8 @@ async def dvf(
         year_min / year_max: filter sale year
         limit: max rows
     """
-    key = f"dvf:{code_postal}:{code_commune}:{nom_commune}:{type_local}:{year_min}:{year_max}:{limit}"
-
-    async def _do():
-        sales = await dvf_search(
-            code_postal=code_postal,
-            code_commune=code_commune,
-            nom_commune=nom_commune,
-            type_local=type_local,
-            year_min=year_min,
-            year_max=year_max,
-            limit=limit,
-        )
-        return [s.model_dump() for s in sales]
-
-    return await _cache.get_or_set(key, _do)
+    return await _cached_dvf(code_postal, code_commune, nom_commune, type_local,
+                             year_min, year_max, limit, aggregate=False)
 
 
 @mcp.tool()
@@ -723,21 +727,8 @@ async def dvf_stats(
 ) -> dict:
     """Aggregate DVF: count/mean/median/p25/p75 for price, surface
     and €/m² over the matched transactions. Same args as `dvf`."""
-    key = f"dvf_stats:{code_postal}:{code_commune}:{nom_commune}:{type_local}:{year_min}:{year_max}:{limit}"
-
-    async def _do():
-        sales = await dvf_search(
-            code_postal=code_postal,
-            code_commune=code_commune,
-            nom_commune=nom_commune,
-            type_local=type_local,
-            year_min=year_min,
-            year_max=year_max,
-            limit=limit,
-        )
-        return dvf_aggregate(sales)
-
-    return await _cache.get_or_set(key, _do)
+    return await _cached_dvf(code_postal, code_commune, nom_commune, type_local,
+                             year_min, year_max, limit, aggregate=True)
 
 
 @mcp.tool()
@@ -1339,12 +1330,12 @@ async def search_cache(
     """
     from .tools import cache_search
 
-    params = {k: v for k, v in locals().items() if k != "cache_search" and v is not None}
-    lat, lng = params.pop("near_lat", None), params.pop("near_lng", None)
-    if (lat is None) != (lng is None):
+    if (near_lat is None) != (near_lng is None):
         return {"error": "invalid filters: near_lat and near_lng go together"}
-    if lat is not None:
-        params["near"] = f"{lat},{lng}"
+    params = {k: v for k, v in locals().items()
+              if k in cache_search.CacheQuery.model_fields and v is not None}
+    if near_lat is not None:
+        params["near"] = f"{near_lat},{near_lng}"
     try:
         cq = cache_search.CacheQuery(**params)
     except ValueError as e:

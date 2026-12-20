@@ -19,7 +19,7 @@ import json
 import logging
 import re
 import statistics
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import quote, urlencode
 
 from .. import brd
@@ -129,6 +129,33 @@ def _build_lacentrale_url(
     return f"{_LACENTRALE_BASE}/listing?{urlencode(params, safe=':%')}"
 
 
+def _build_argus_url(brand: str, model: str, year: int) -> str:
+    slug_brand = brand.lower().replace(" ", "-")
+    slug_model = model.lower().replace(" ", "-") if model else ""
+    return f"{_ARGUS_BASE}/cote-automobile/{quote(slug_brand)}/{quote(slug_model)}/{year}/"
+
+
+def _sample(prices: list[int]) -> list[int]:
+    # Strip obvious outliers (vendor totals, addresses misread as prices).
+    return sorted(p for p in prices if 1000 <= p <= 200_000)
+
+
+def _reference(prices: list[int], url: str, source: Literal["lacentrale", "argus"]) -> dict:
+    """Keep the guide's full range. Only large samples of asking prices use deciles."""
+    n = len(prices)
+    asking = source == "lacentrale"
+    low, high = (n // 10, 9 * n // 10) if asking and n >= 10 else (0, -1)
+    return {
+        "price": int(statistics.median(prices)),
+        "source": source,
+        "kind": "asking_price" if asking else "cote",
+        "sample_size": n,
+        "low": prices[low],
+        "high": prices[high],
+        "url": url,
+    }
+
+
 class LaCentraleAdapter:
     """Price reference for cars. Public method: `reference_price`."""
 
@@ -169,62 +196,19 @@ class LaCentraleAdapter:
                 gearbox=gearbox,
             )
             html = await brd.fetch_html(url)
-            prices = _prices_from_jsonld(html) or _prices_from_text(html)
-            # Strip obvious outliers (vendor totals, addresses misread as prices).
-            prices = [p for p in prices if 1000 <= p <= 200_000]
+            prices = _sample(_prices_from_jsonld(html) or _prices_from_text(html))
             if len(prices) >= 5:
-                prices.sort()
-                return {
-                    "price": int(statistics.median(prices)),
-                    "source": "lacentrale",
-                    "kind": "asking_price",
-                    "sample_size": len(prices),
-                    "low": prices[len(prices) // 10] if len(prices) >= 10 else prices[0],
-                    "high": prices[-len(prices) // 10] if len(prices) >= 10 else prices[-1],
-                    "url": url,
-                }
+                return _reference(prices, url, "lacentrale")
             _log.info("lacentrale: too few prices (%d) for %s %s %d", len(prices), brand, model, year)
         except Exception as e:
             _log.warning("lacentrale fetch failed: %s — falling back to argus", e)
 
         # Fallback: argus.fr cote page (best-effort).
         try:
-            return await self._argus_cote(brand, model, year, fuel)
+            url = _build_argus_url(brand, model, year)
+            html = await brd.fetch_html(url)
+            prices = _sample(_prices_from_text(html))
+            return _reference(prices, url, "argus") if prices else None
         except Exception as e:
             _log.warning("argus cote failed: %s", e)
             return None
-
-    async def _argus_cote(
-        self,
-        brand: str,
-        model: str,
-        year: int,
-        fuel: Optional[str],
-    ) -> Optional[dict]:
-        """Argus cote scrape — last-resort reference.
-
-        argus.fr publishes "cote" pages by brand/model/year. The page
-        embeds a single private-sale price in the markup; we extract the
-        first €-amount inside the main content block.
-        """
-        slug_brand = brand.lower().replace(" ", "-")
-        slug_model = model.lower().replace(" ", "-") if model else ""
-        path = f"/cote-automobile/{quote(slug_brand)}/{quote(slug_model)}/{year}/"
-        url = f"{_ARGUS_BASE}{path}"
-        html = await brd.fetch_html(url)
-        prices = _prices_from_text(html)
-        prices = [p for p in prices if 1000 <= p <= 200_000]
-        if not prices:
-            return None
-        # Argus pages list a few prices (good/average/bad condition);
-        # the median is the "average" estimate.
-        prices.sort()
-        return {
-            "price": int(statistics.median(prices)),
-            "source": "argus",
-            "kind": "cote",
-            "sample_size": len(prices),
-            "low": prices[0],
-            "high": prices[-1],
-            "url": url,
-        }

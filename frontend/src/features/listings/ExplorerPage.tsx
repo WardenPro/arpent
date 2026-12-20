@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
 import { useListingCards } from '../../api/chats'
-import { parseQuery, useListingsSearch } from '../../api/listings'
+import { MAX_PAGE, parseQuery, useListingsSearch } from '../../api/listings'
 import { formatCount, formatPpsqm, type SchoolLevel } from '../../lib/format'
 import {
   applyParsed,
@@ -62,7 +62,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   const filters = useMemo(() => filtersFromParams(params), [params])
   const view: View = params.get('vue') === 'carte' ? 'map' : 'list'
   // The map view's numbered page; the list view scrolls instead.
-  const page = Math.min(Math.max(Math.trunc(Number(params.get('page'))) || 1, 1), 500)
+  const page = Math.min(Math.max(Math.trunc(Number(params.get('page'))) || 1, 1), MAX_PAGE)
   const [drawer, setDrawer] = useState(false)
   const [saving, setSaving] = useState(false)
   const picked = !!selection?.picked

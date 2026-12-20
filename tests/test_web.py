@@ -357,6 +357,14 @@ def test_res_follows_zoom():
     assert data.res_for_zoom(19) == 10
 
 
+def test_commune_search_returns_the_bounds_of_the_matching_grid(client):
+    assert client.get("/api/communes", params={"q": " n "}).json() == []
+    town, = client.get("/api/communes", params={"q": " nÀnC "}).json()
+    assert (town["commune"], town["code_commune"], town["sales"]) == ("Nancy", "54395", 144)
+    assert town["south"] <= town["lat"] <= town["north"]
+    assert town["west"] <= town["lng"] <= town["east"]
+
+
 def test_cells_are_geojson_with_ordered_breaks(client):
     r = client.get(f"/api/cells?bbox={BBOX}&zoom=13")
     assert r.status_code == 200
@@ -380,8 +388,24 @@ def test_cell_id_survives_the_round_trip(client):
     assert d["sales"] and d["cell"]["n"] == len(d["sales"])
 
 
-def test_unknown_cell_is_404(client):
-    assert client.get("/api/cell/8/1").status_code == 404
+def test_unknown_cell_is_404_including_at_the_limits(client):
+    for source in ("dvf", "listings"):
+        for res, cell_id in ((0, 0), (8, 1), (10, 2**64 - 1)):
+            r = client.get(f"/api/cell/{res}/{cell_id}?source={source}")
+            assert r.status_code == 404 and r.json()["error"] == "unknown cell"
+
+
+def test_malformed_cell_ids_are_rejected_before_the_database(client):
+    for source in ("dvf", "listings"):
+        for cell_id in ("zz", "-1", "1.5", "1_2", "1e2", "９", str(2**64), "0" * 100):
+            r = client.get(f"/api/cell/8/{cell_id}?source={source}")
+            assert r.status_code == 400 and "cell_id" in r.json()["error"]
+
+
+def test_listing_filters_drop_blanks_and_unrelated_keys_but_keep_zero(client, monkeypatch):
+    monkeypatch.setattr(data, "listings", lambda *args, **kw: kw["filters"])
+    r = client.get(f"/api/listings?bbox={BBOX}&city=&surface_min=0&zipcode=54000&other=x")
+    assert r.json() == {"surface_min": "0", "zipcode": "54000"}
 
 
 def test_bad_bbox_is_a_400_not_a_traceback(client):
@@ -391,7 +415,10 @@ def test_bad_bbox_is_a_400_not_a_traceback(client):
     assert client.get("/api/cells?bbox=-20,30,20,60").status_code == 400  # too wide
     assert client.get("/api/cells?bbox=nan,48,7,49").status_code == 400
     assert client.get(f"/api/cells?bbox={BBOX}&zoom=nan").status_code == 400
-    assert client.get(f"/api/cells?bbox={BBOX}&res=11").status_code == 400
+    for res in (-1, 11):
+        r = client.get(f"/api/cells?bbox={BBOX}&res={res}")
+        assert r.status_code == 400 and r.json()["error"] == "res must be 0..10"
+    assert client.get("/api/cell/11/1").status_code == 400
 
 
 def test_unknown_metric_falls_back_instead_of_reaching_sql(client):
@@ -441,6 +468,18 @@ def test_risks_requires_a_point(client):
     assert client.get("/api/risks").status_code == 400
     assert client.get("/api/risks?lat=nan&lng=6").status_code == 400
     assert client.get("/api/risks?lat=49&lng=6&insee=abc").status_code == 400
+
+
+def test_risks_keeps_the_other_sources_when_one_fails(client, monkeypatch):
+    async def fake(kind, **kwargs):
+        if kind == "radon":
+            raise TimeoutError
+        return {"code": kwargs["code_insee"]}
+
+    monkeypatch.setattr(opendata, "georisques", fake)
+    result = client.get("/api/risks?lat=49&lng=6&insee=54395")
+    assert result.status_code == 200
+    assert result.json() == {k: {"code": "54395"} for k in ("rga", "sismicite", "gaspar")}
 
 
 def test_index_serves_the_map(client):
@@ -709,9 +748,17 @@ def test_nearby_sales_band_a_dwelling_on_its_surface(world):
                               radius_m=3000, limit=500)
     surfaces = {s["surface"] for s in sales}
     assert surfaces == {60.0 + j for j in range(11)}
+    larger = data.nearby_sales(LAT, LNG, surface=110.0, property_type="apartment",
+                               radius_m=3000, limit=500)
+    assert {s["surface"] for s in larger} == set(range(66, 72))  # includes exactly −40 %
     unbanded = data.nearby_sales(LAT, LNG, property_type="apartment",
                                  radius_m=3000, limit=500)
     assert {s["surface"] for s in unbanded} == {60.0 + j for j in range(12)}
+
+
+def test_nearby_sales_band_a_plot_on_land_area(world):
+    sales = data.nearby_sales(LAT, LNG, surface=450, property_type="land")
+    assert {s["surface"] for s in sales} == {520, 565, 575, 610, 630}  # includes exactly +40 %
 
 
 def test_nearby_sales_put_no_surface_band_on_a_parking(world):

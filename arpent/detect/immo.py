@@ -13,11 +13,6 @@ from typing import Any, Optional
 
 from .. import market, scoring, search_index, store
 from ..adapters import registry
-from ..filters import (
-    listing_dpe as _listing_dpe,
-    listing_rooms as _listing_rooms,
-    listing_surface as _listing_surface,
-)
 from ..opendata import dvf_search, ods_market_stats
 from ..schemas import Listing
 from .discount import days_on_market, seller_discount
@@ -42,10 +37,7 @@ PT_TO_LBC: dict[str, Optional[str]] = {
 # before it stops being a reference at all.
 LIVE_PAGE_SIZE = 50
 MIN_CACHE_COHORT = 5
-# Surface band for a commune-wide or cache cohort, as a fraction of the
-# candidate's own surface. The local DVF cohort does not use it — `market`
-# selects on distance and applies its own band.
-SURFACE_BAND = (0.6, 1.4)
+SURFACE_BAND = market.surface_bounds(1.0)  # Keep the detector's public pair of multipliers.
 
 
 @dataclass(frozen=True)
@@ -62,7 +54,6 @@ def _lbc_filters(
     *,
     city: str,
     lbc_type: Optional[str],
-    property_type: str,
     max_price: Optional[float],
     min_surface: Optional[float],
     max_surface: Optional[float],
@@ -82,11 +73,6 @@ def _lbc_filters(
     return f
 
 
-def _band(surface: float) -> tuple[float, float]:
-    lo, hi = SURFACE_BAND
-    return surface * lo, surface * hi
-
-
 def _commune_cohort(
     dvf_sales: list, *, surface: float, property_type: str, k: int,
 ) -> Cohort:
@@ -96,7 +82,7 @@ def _commune_cohort(
         # it is compared against the commune's apartment €/m² outright.
         pool = dvf_sales
     else:
-        lo, hi = _band(surface)
+        lo, hi = market.surface_bounds(surface)
         pool = [s for s in dvf_sales
                 if s.surface_reelle_bati and lo <= s.surface_reelle_bati <= hi]
     recent = sorted(pool, key=lambda s: s.date or "", reverse=True)[:k]
@@ -111,13 +97,13 @@ def _cache_cohort(
     db_listings: list[dict], *, surface: float, self_id: str, k: int,
 ) -> Cohort:
     """Asking prices from our own cache. Only reached when DVF is empty."""
-    lo, hi = _band(surface)
+    lo, hi = market.surface_bounds(surface)
     pool = [d for d in db_listings
             if d["surface"] and lo <= d["surface"] <= hi and d["id"] != self_id]
     recent = sorted(pool, key=lambda d: d["last_seen_at"], reverse=True)[:k]
     return Cohort(
-        values=[d["price"] / d["surface"] for d in recent if d["surface"]],
-        surfaces=[d["surface"] for d in recent if d["surface"]],
+        values=[d["price"] / d["surface"] for d in recent],
+        surfaces=[d["surface"] for d in recent],
         reference="cache_listings",
     )
 
@@ -161,37 +147,26 @@ def _cohort_for(
     return _cache_cohort(db_listings, surface=surface, self_id=lst.id, k=k)
 
 
-async def _live_listings(
+async def _live_rows(
     *,
-    city: str,
     property_type: str,
-    lbc_type: Optional[str],
     department: Optional[str],
     filters: dict[str, Any],
-) -> list[Listing]:
-    """Search leboncoin, then persist so the next call has a wider cohort and
-    can score price drops since first post."""
+) -> list[tuple[Listing, dict[str, Any]]]:
+    """Keep the entire page and return the selected ads with their fields for grading."""
     adapter = registry.get("leboncoin")
     result = await adapter.search(
         query="immeuble de rapport" if property_type == "immeuble" else None,
         filters=filters, page=1, limit=LIVE_PAGE_SIZE,
     )
-    listings = result.listings
-    # The rest of the paid page (filtered out, or past the limit) is stored too.
+    # Only the ads we kept can inherit the requested property type.
     await search_index.index(result, filters, returned=False)
-    if listings:
-        await asyncio.to_thread(store.upsert_listings, [
-            (lst, {
-                "kind": "for_sale",
-                "property_type": lbc_type or property_type,
-                "surface": _listing_surface(lst),
-                "rooms": _listing_rooms(lst),
-                "dpe": _listing_dpe(lst),
-                "department": department,
-            })
-            for lst in listings
-        ])
-    return listings
+    rows = [(lst, {"kind": "for_sale", "department": department,
+                   **search_index.property_fields(lst, property_type)})
+            for lst in result.listings]
+    if rows:
+        await asyncio.to_thread(store.upsert_listings, rows)
+    return rows
 
 
 async def run(
@@ -214,13 +189,14 @@ async def run(
     """
     dvf_type = PT_TO_DVF.get(property_type)
     lbc_type = PT_TO_LBC.get(property_type, property_type)
+    stored_type = lbc_type or property_type  # an immeuble has no leboncoin filter
     basis = market.basis_for(property_type)
 
-    listings = await _live_listings(
-        city=city, property_type=property_type, lbc_type=lbc_type,
+    rows = await _live_rows(
+        property_type=stored_type,
         department=department,
         filters=_lbc_filters(
-            city=city, lbc_type=lbc_type, property_type=property_type,
+            city=city, lbc_type=lbc_type,
             max_price=max_price, min_surface=min_surface,
             max_surface=max_surface, exclude_renovation=exclude_renovation,
         ),
@@ -242,7 +218,7 @@ async def run(
         db_listings = [
             d for d in await asyncio.to_thread(
                 store.query_cohort_immo,
-                property_type=lbc_type or property_type, city=city,
+                property_type=stored_type, city=city,
                 department=department, surface_min=min_surface,
                 surface_max=max_surface,
             )
@@ -272,22 +248,22 @@ async def run(
         [
             market.Candidate(key=lst.id, lat=lst.location.lat,
                              lng=lst.location.lng,
-                             surface=_listing_surface(lst) or 0.0)
-            for lst in listings
+                             surface=fields["surface"] or 0.0)
+            for lst, fields in rows
             if lst.location and lst.location.lat and lst.location.lng
-            and (basis == market.UNIT or _listing_surface(lst))
+            and (basis == market.UNIT or fields["surface"])
         ],
         property_type=property_type,
     )
     # One batched freshness lookup up front — per-listing queries meant one
     # SQLite connection per result.
-    decote_by_id = await asyncio.to_thread(store.decote, [lst.id for lst in listings])
+    decote_by_id = await asyncio.to_thread(store.decote, [lst.id for lst, _ in rows])
 
     scored: list[dict] = []
     analyzed = 0
-    for lst in listings:
+    for lst, fields in rows:
         price = lst.price.amount if lst.price else None
-        surface = _listing_surface(lst)
+        surface = fields["surface"]
         if price is None:
             continue
         if basis != market.UNIT and (surface is None or surface <= 0):
@@ -307,7 +283,7 @@ async def run(
             cohort_values=cohort.values, cohort_surfaces=cohort.surfaces,
             radius_m=cohort.radius_m,
             text=f"{lst.title or ''} {lst.description or ''}",
-            dpe=_listing_dpe(lst),
+            dpe=fields["dpe"],
         )
         if grade.decote_pct < min_decote_pct:
             continue
@@ -337,7 +313,7 @@ async def run(
             "cohort_median_ppsqm": round(grade.cohort_median, 2),
             "cohort_radius_m": (round(cohort.radius_m)
                                 if cohort.radius_m is not None else None),
-            "dpe": _listing_dpe(lst) or "—",
+            "dpe": fields["dpe"] or "—",
             "url": lst.url,
             "first_seen_days_ago": days_on_market(disc),
             **disc,

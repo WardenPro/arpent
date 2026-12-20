@@ -6,6 +6,8 @@ The HTTP layer is stubbed: nothing leaves the machine.
 """
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from arpent import brd
@@ -46,3 +48,25 @@ async def test_the_argus_fallback_is_a_cote(monkeypatch):
     assert ref["source"] == "argus"
     assert ref["kind"] == "cote"
     assert ref["price"] == 9_800
+
+
+@pytest.mark.parametrize("size,low,high", [(9, 1000, 9000), (10, 2000, 10000), (11, 2000, 10000)])
+async def test_lacentrale_price_bounds_change_at_ten_valid_offers(monkeypatch, size, low, high):
+    html = " ".join(f"{n * 1000} €" for n in range(size, 0, -1)) + " 200001 €"
+    fetch = AsyncMock(return_value=html)
+    monkeypatch.setattr(brd, "fetch_html", fetch)
+    ref = await lacentrale.LaCentraleAdapter().reference_price("Peugeot", "208", 2018, 60_000)
+    assert ref["sample_size"] == size and ref["price"] == (size + 1) * 500
+    assert (ref["low"], ref["high"]) == (low, high)
+    fetch.assert_awaited_once_with(ref["url"])
+
+
+async def test_a_thin_sample_falls_back_to_the_full_argus_range(monkeypatch):
+    catalog = "1000 € 9000 € 9500 € 200000 € 200001 €"
+    guide = " ".join(f"{n * 1000} €" for n in range(1, 12))
+    fetch = AsyncMock(side_effect=[catalog, guide])
+    monkeypatch.setattr(brd, "fetch_html", fetch)
+    ref = await lacentrale.LaCentraleAdapter().reference_price("Peugeot", "208", 2018, 60_000)
+    assert fetch.await_count == 2
+    assert ref["source"] == "argus" and ref["kind"] == "cote"
+    assert (ref["low"], ref["price"], ref["high"]) == (1000, 6000, 11000)

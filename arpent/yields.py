@@ -7,7 +7,7 @@ dataset, no convention to sign.
 
     yield = median rent €/m² × 12 / median sale €/m²
 
-Three honest limits, each mitigated as far as the data allows:
+Limits of the estimate:
 
 * **Asking rents, notarial sales.** The numerator is what landlords ask, the
   denominator what buyers signed. Advertised rents run a few percent above
@@ -189,13 +189,14 @@ def commune_yield(
     # equivalent mutant: `if city` only narrows the type for mypy, since `city`
     # is always set when the code gets this far
     code = insee or rent.get("insee") or (_insee_of(city) if city else None)
+    commune = rent.get("city") or city
     n_rent = int(rent["n_rent"] or 0)
     # Too few rentals of ours: the « Carte des loyers » gives the commune's
     # rent instead, for flats unless told otherwise — and the sale side is
     # then priced on the same type, not on all dwellings.
     kind = property_type or rent.get("rent_type") or (
         "apartment" if n_rent < MIN_RENTS else None)
-    sale = _commune_sales(code, rent.get("city") or city, kind)
+    sale = _commune_sales(code, commune, kind)
     # equivalent mutant: rents.reference(None) raises, which _reference turns into None
     reference = _reference(code, kind) if code else None
 
@@ -228,7 +229,7 @@ def commune_yield(
                        f"(minimum {MIN_SALES})")
 
     return {
-        "commune": rent.get("city") or city,
+        "commune": commune,
         "insee": code,
         "gross_yield_pct": gross,
         "rents": {

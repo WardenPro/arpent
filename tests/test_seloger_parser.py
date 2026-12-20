@@ -343,9 +343,20 @@ def test_serp_card_without_id_is_dropped():
     assert _serp_card_to_listing("", "https://x", "a - b", "100 000 €") is None
 
 
+def test_serp_price_rejects_a_malformed_decimal_amount():
+    amount = re.fullmatch(r"([\d, ]+) €", "1 500,00,00 €")
+    assert amount and sl._serp_price(amount) is None
+
+
 def test_serp_card_price_beyond_float_range_is_no_price():
     assert _serp_card_to_listing("1", "", "", "9" * 400 + " €").price is None
     assert _serp_card_to_listing("1", "", "Maison - X - " + "9" * 400 + " €", "").price is None
+
+
+@pytest.mark.parametrize("visible,expected", [("000", 0), ("123", 123), ("   ", 999), ("9" * 400, 999)])
+def test_serp_card_uses_the_title_price_only_when_the_visible_price_is_invalid(visible, expected):
+    listing = _serp_card_to_listing("1", "", "Maison - X - 999 €", f"{visible} €")
+    assert listing.price.amount == expected
 
 
 def test_serp_html_reads_cards_in_order_and_the_total():
@@ -609,6 +620,11 @@ def test_parse_search_payload_falls_back_on_any_card_list():
     assert parse_search_payload(data) == ([CARD_ALT_NAMES, CARD_FULL], 2)
 
 
+def test_parse_search_payload_fallback_skips_zero_and_keeps_a_single_result():
+    data = {"facet": {"nbResults": 0}, "other": {"totalCount": 1}}
+    assert parse_search_payload(data) == ([], 1)
+
+
 @pytest.mark.parametrize("data", [None, [], "x", 3])
 def test_parse_search_payload_of_a_non_object(data):
     assert parse_search_payload(data) == ([], None)
@@ -637,6 +653,14 @@ def test_rendered_html_skips_invalid_json_in_a_window_state():
 def test_rendered_html_reads_an_inline_listings_object():
     html = f'<script>{json.dumps({"search": {"listings": [CARD_ALT_NAMES], "nbResults": 3}})}</script>'
     assert _extract_from_rendered_html(html) == ([CARD_ALT_NAMES], 3)
+
+
+def test_rendered_html_prefers_window_state_then_inline_listings_before_json_scripts():
+    script = f'<script type="application/json">{json.dumps(NEXT_DATA_SEARCH, indent=2)}</script>'
+    inline = f'<script>{json.dumps({"search": {"listings": [CARD_ALT_NAMES]}})}</script>'
+    state = window_state("APP_STATE", {"props": {"pageProps": {"ads": [CARD_MINIMAL]}}})
+    assert _extract_from_rendered_html(script + inline) == ([CARD_ALT_NAMES], None)
+    assert _extract_from_rendered_html(script + inline + state) == ([CARD_MINIMAL], None)
 
 
 def test_rendered_html_reads_an_application_json_script():

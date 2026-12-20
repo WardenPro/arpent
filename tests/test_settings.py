@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
-from arpent import settings
+from arpent import brd_secrets, settings
 from arpent.settings import Settings
 
 
@@ -117,6 +118,21 @@ def test_load_falls_back_to_the_dotenv_of_the_working_directory(no_site_values, 
     (no_site_values / ".env").write_text("BRD_ZONE=from-dotenv\n", encoding="utf-8")
     monkeypatch.chdir(no_site_values)
     assert settings.load().brd_zone == "from-dotenv"
+
+
+def test_load_prefers_environment_then_site_then_custom_file(monkeypatch, tmp_path):
+    env = tmp_path / "custom.env"
+    env.write_text("BRD_MAX_USD_PER_DAY=1.5\nCACHE_TTL_SECONDS=90\n", encoding="utf-8")
+    monkeypatch.setenv("ARPENT_ENV_FILE", str(env))
+    monkeypatch.setattr(brd_secrets, "stored", lambda: ({"BRD_MAX_USD_PER_DAY": "2.5"}, True))
+    cfg = settings.load()
+    assert cfg.cache_ttl_seconds == 90
+    assert cfg.brd_max_usd_per_day == 2.5
+    monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "3.5")
+    assert settings.load().brd_max_usd_per_day == 3.5
+    monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "invalid")
+    with pytest.raises(ValidationError):
+        settings.load()
 
 
 def test_configured_paths_expand_the_home_directory():

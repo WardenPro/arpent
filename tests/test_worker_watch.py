@@ -187,6 +187,11 @@ def test_a_failed_live_run_still_reads_the_index(listings, figures):  # noqa: F8
     assert (result.live, result.picked, result.failed) == (0, 2, [])
 
 
+def test_model_criteria_keep_zero_bounds_and_omit_sort_and_paging():
+    cq = CacheQuery(kind="car", mileage_max=0, sort="price_asc", page=2, page_size=50)
+    assert watch._criteria(cq) == {"kind": "car", "mileage_max": 0}
+
+
 def test_live_arguments_carry_every_filter():
     cq = CacheQuery(kind="for_sale", q="vue mer, piscine", department="2a", dpe_max="C",
                     near="43.17,5.6", radius_km=2.5, price_max=300000, rooms_min=3)

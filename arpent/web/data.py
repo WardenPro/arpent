@@ -361,6 +361,7 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 # Values we normalise ourselves at scrape time, so an exact match is right and
 # a substring one would let "A" (DPE) match every letter-A-containing label.
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
+FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS}
 
 # `sort` → ORDER BY. Server-side because the payload is capped at
 # LISTING_LIMIT: sorting only in the browser would sort the wrong 3000 rows.
@@ -476,23 +477,21 @@ def nearby_sales(
     actually priced against", filtered exactly like market.py so the list and
     the score come from the same population.
     """
-    dlat = radius_m / market.M_PER_DEG_LAT
-    dlng = radius_m / (market.M_PER_DEG_LAT * max(math.cos(math.radians(lat)), 0.01))
+    dlat, dlng = market.bbox_degrees(lat, radius_m)
     basis = market.basis_for(property_type)
     pop = market.population_sql(basis)
     type_local = market.DVF_TYPE_LOCAL.get(property_type or "", None)
     type_filter = (
         "AND d.type_local = ?" if type_local and basis == market.BUILT else ""
     )
-    # Band on the basis's own dimension: filtering a plot on `surface_bati`
-    # would keep the rows that have none, which is all of them.
-    band = surface if surface and basis != market.UNIT else None
-    surface_filter = f"AND {pop['dim']} BETWEEN ? AND ?" if band else ""
     params: list[Any] = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
     if type_filter:
         params.append(type_local)
-    if band:
-        params += [band * 0.6, band * 1.4]
+    surface_filter = ""
+    if surface and basis != market.UNIT:
+        # A plot is bounded by the land area, a dwelling by the floor area.
+        surface_filter = f"AND {pop['dim']} BETWEEN ? AND ?"
+        params.extend(market.surface_bounds(surface))
     return query(
         f"""
         WITH near AS (
@@ -511,10 +510,8 @@ def nearby_sales(
                dim AS surface, value AS ppsqm,
                coalesce(type_local, nature_mutation) AS type_local,
                nom_commune AS commune,
-               sqrt(pow((latitude - {float(lat)}) * {market.M_PER_DEG_LAT}, 2)
-                  + pow((longitude - {float(lng)}) * {market.M_PER_DEG_LAT}
-                        * cos(radians({float(lat)})), 2)) AS dist_m
-        FROM near WHERE lots = 1
+               {market.distance_sql(float(lat), float(lng))} AS dist_m
+        FROM near d WHERE lots = 1
         ORDER BY dist_m LIMIT {int(limit)}
         """,
         tuple(params),

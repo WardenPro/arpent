@@ -113,7 +113,7 @@ class ProxyConfig:
             customer=customer,
             zone=zone,
             password=password,
-            country=brd_secrets.get(f"BRD_{K}_COUNTRY") or os.getenv("BRD_PROXY_COUNTRY", "fr"),
+            country=brd_secrets.get(f"BRD_{K}_COUNTRY") or os.environ.get("BRD_PROXY_COUNTRY", "fr"),
         )
 
 
@@ -154,13 +154,13 @@ class ProxyClient:
         self._timeout = timeout
         # HTTPS interception needs the proxy's CA certificate. A caller may
         # deliberately opt out, but silent global verification bypass is unsafe.
-        self._verify = (
+        self._verify: bool | str = (
             verify if verify is not None else
             os.getenv("BRD_PROXY_CA_BUNDLE") or
             os.getenv("BRD_PROXY_INSECURE", "").lower() not in {"1", "true", "yes"}
         )
         self._impersonate = impersonate
-        self._client: Optional[curl_requests.AsyncSession] = None
+        self._client: curl_requests.AsyncSession[curl_requests.Response] | None = None
 
     async def __aenter__(self) -> ProxyClient:
         url = proxy_url(self.cfg, self.session)
@@ -184,7 +184,7 @@ class ProxyClient:
             self._client = None
 
     @property
-    def client(self):
+    def client(self) -> curl_requests.AsyncSession[curl_requests.Response]:
         if self._client is None:
             raise RuntimeError("ProxyClient must be used inside `async with`")
         return self._client

@@ -37,6 +37,33 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   )
 }
 
+const MIN_PASSWORD = 10
+
+export function NewPasswordField({
+  label = 'Mot de passe',
+  value,
+  onChange,
+}: {
+  label?: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <Field label={`${label} (${MIN_PASSWORD} caractères minimum)`}>
+      <input
+        type="password"
+        autoComplete="new-password"
+        required
+        minLength={MIN_PASSWORD}
+        maxLength={256}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={INPUT}
+      />
+    </Field>
+  )
+}
+
 export function FormError({ error }: { error: Error | null }) {
   if (!error) return null
   return (

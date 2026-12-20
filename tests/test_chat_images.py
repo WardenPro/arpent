@@ -156,6 +156,16 @@ def test_a_model_that_reads_images_sees_the_pasted_one():
     assert shown[1]["content"] == "Je vois 1 image (modèle factice)."
 
 
+def test_attachments_keep_the_first_occurrence_in_request_order():
+    app, fake = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    first, second = [upload(c, png(i, 1)).json()["id"] for i in (1, 2)]
+    chat = chat_with(c, "Compare", [second, first, second])
+    shown = c.get(f"/api/v1/chats/{chat}").json()["messages"][0]
+    assert [doc["id"] for doc in shown["documents"]] == [second, first]
+    assert len(fake.seen[0][-1].images) == 2
+
+
 def test_a_model_without_vision_is_told_the_image_did_not_reach_it():
     app, fake = app_with([{"text": "ok"}], vision=False)
     c = login(app, "a@x.fr")

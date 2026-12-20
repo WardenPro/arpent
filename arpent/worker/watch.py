@@ -49,7 +49,7 @@ from ..assistant.providers.base import Message, TextDelta, Usage as UsageEvent
 from ..assistant.service import Assistant, billed
 from ..filters import SearchFilters
 from ..tools import cache_search
-from ..tools.cache_search import CacheQuery
+from ..tools.cache_search import DPE_LETTERS, CacheQuery
 from . import alerts
 
 log = logging.getLogger(__name__)
@@ -126,7 +126,8 @@ def live_arguments(cq: CacheQuery, every_h: Optional[float] = None) -> dict[str,
     if cq.department:
         f["department"] = cq.department.upper()
     if cq.dpe_max:
-        f["dpe"] = list("ABCDEFG"[: "ABCDEFG".index(cq.dpe_max) + 1])
+        # equivalent mutant: each DPE letter occurs once, so index and rindex agree
+        f["dpe"] = list(DPE_LETTERS[: DPE_LETTERS.index(cq.dpe_max) + 1])
     if point := cq.near_point():
         f["near"] = {"lat": point[0], "lng": point[1], "radius_m": int(cq.radius_km * 1000)}
     try:
@@ -238,29 +239,22 @@ async def shortlist(events: list[alerts.Event]) -> list[Candidate]:
 
 # ------------------------------------------------------------- picking
 
-def _pct(value: float) -> str:
-    return f"{value:.1f}".removesuffix(".0").replace(".", ",")
-
-
 def figures_line(c: Candidate) -> str:
     """Why, from the figures alone: the fallback, and what the model may cite."""
     parts = []
     if c.decote_pct is not None:
         where = "sous le" if c.decote_pct >= 0 else "au-dessus du"
-        parts.append(f"{_pct(abs(c.decote_pct))} % {where} marché")
+        parts.append(f"{alerts.percent(abs(c.decote_pct))} % {where} marché")
     if c.event.kind == "price_drop":
         parts.append(f"prix en baisse ({c.event.detail.split(' · ')[0]})")
     if c.yield_pct is not None:
-        parts.append(f"rendement brut de la commune {_pct(c.yield_pct)} %")
+        parts.append(f"rendement brut de la commune {alerts.percent(c.yield_pct)} %")
     parts.append("risques : " + ", ".join(c.risks) if c.risks else "aucun risque majeur relevé")
     return ("; ".join(parts))[:WHY_CHARS]
 
 
 def _criteria(cq: CacheQuery) -> dict[str, Any]:
-    defaults = CacheQuery.model_validate({})
-    skip = {"sort", "page", "page_size"}
-    return {k: v for k, v in cq.model_dump().items()
-            if k == "kind" or (k not in skip and v != getattr(defaults, k))}
+    return {"kind": cq.kind, **cq.model_dump(include=alerts.FILTER_KEYS, exclude_defaults=True)}
 
 
 INSTRUCTIONS = """\

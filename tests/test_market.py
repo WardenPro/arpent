@@ -83,19 +83,19 @@ def cand(key="a", lat=48.6921, lng=6.1844, surface=65.0):
 # ------------------------------------------------------------------ geometry
 
 def test_bbox_grows_with_radius():
-    small, _ = M._bbox_degrees(48.69, 500)
-    big, _ = M._bbox_degrees(48.69, 5000)
+    small, _ = M.bbox_degrees(48.69, 500)
+    big, _ = M.bbox_degrees(48.69, 5000)
     assert big == pytest.approx(small * 10)
 
 
 def test_longitude_box_is_wider_than_latitude_in_france():
     """A degree of longitude is shorter at 48°N, so the box must span more."""
-    dlat, dlng = M._bbox_degrees(48.69, 1000)
+    dlat, dlng = M.bbox_degrees(48.69, 1000)
     assert dlng > dlat
 
 
 def test_bbox_does_not_explode_at_the_pole():
-    _, dlng = M._bbox_degrees(90.0, 1000)
+    _, dlng = M.bbox_degrees(90.0, 1000)
     assert dlng < 1e7
 
 
@@ -153,6 +153,18 @@ def test_nearest_sales_win_when_k_is_reached(dvf):
         dvf.add(lat=48.6921 + 20 * D500_LAT, lng=6.1844, ppsqm=8000)
     res = M.local_markets_sync([cand()], property_type="apartment", k=12)
     assert res["a"].median_ppsqm == pytest.approx(2000)
+
+
+def test_nearest_sixty_use_the_full_coordinates_and_surface(dvf):
+    c = cand(lat=48.692123456789, lng=6.184498765432, surface=65.432198765)
+    upper = M.surface_bounds(c.surface)[1]
+    for i in range(1, 62):
+        dvf.add(lat=c.lat + i * 0.00001, lng=c.lng, ppsqm=2000 + i, surface=upper - 1e-8)
+    # Even a sale at the exact address must stay outside the surface band.
+    dvf.add(lat=c.lat, lng=c.lng, ppsqm=9000, surface=upper + 1e-8)
+    lm = M.local_markets_sync([c], property_type="apartment")[c.key]
+    assert sorted(lm.sample) == list(range(2001, 2061))
+    assert lm.radius_m == pytest.approx(60 * 0.00001 * M.M_PER_DEG_LAT, abs=1e-7)
 
 
 def test_multilot_sale_is_dropped(dvf):
@@ -284,8 +296,25 @@ async def test_a_broken_dvf_file_is_not_fatal(monkeypatch):
 def test_the_detector_and_the_dossier_share_one_surface_band():
     import inspect
 
+    from arpent.detect import immo
+
     default = inspect.signature(M.local_markets_sync).parameters["surface_band"].default
     assert default == M.DEFAULT_SURFACE_BAND == 0.4
+    assert immo.SURFACE_BAND == (0.6, 1.4)
+
+
+def test_commune_and_cache_keep_the_same_surface_endpoints():
+    from arpent.detect import immo
+    from arpent.opendata import DVFSale
+
+    surfaces = [59, 60, 140, 141]
+    sales = [DVFSale(surface_reelle_bati=s, price_per_sqm=2000) for s in surfaces]
+    ads = [{"id": str(s), "surface": s, "price": 2000 * s, "last_seen_at": 1}
+           for s in surfaces]
+    commune = immo._commune_cohort(sales, surface=100, property_type="apartment", k=10)
+    cache = immo._cache_cohort(ads, surface=100, self_id="other", k=10)
+    assert commune.surfaces == cache.surfaces == [60, 140]
+    assert commune.values == cache.values == [2000, 2000]
 
 
 # ------------------------------------------------- zone_prices, surface band

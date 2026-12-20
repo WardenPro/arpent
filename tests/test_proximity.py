@@ -183,6 +183,17 @@ def test_indexing_fills_the_distances(reference_db, tmp_path):
     assert _row(db, "car")["proximity_at"] is None
 
 
+def test_mixed_updates_bind_the_right_values_with_and_without_distances(reference_db, tmp_path):
+    db = tmp_path / "listings.db"
+    store.upsert_listings([(_ad("car"), {"kind": "car"}),
+                           (_ad("flat", (45.76, 4.83)), {"kind": "for_sale"})], path=db)
+    store.upsert_listings([(_ad("flat"), {"kind": "for_sale", "rooms": 3}),
+                           (_ad("car"), {"kind": "car", "mileage_km": 42000})], path=db)
+    flat, car = _row(db, "flat"), _row(db, "car")
+    assert flat["rooms"] == 3 and flat["station_name"] == "Nancy-Ville"
+    assert car["mileage_km"] == 42000 and car["proximity_at"] is None
+
+
 def test_an_update_without_reference_keeps_the_distances(reference_db, tmp_path, monkeypatch):
     db = tmp_path / "listings.db"
     store.upsert_listings([(_ad("a"), {"kind": "for_sale"})], path=db)

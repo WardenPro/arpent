@@ -121,9 +121,8 @@ export function useApplyReset() {
 export function useChangePassword() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (body: { current_password: string; new_password: string }) => {
-      await done(api.POST('/api/v1/me/password', { body }))
-    },
+    mutationFn: (body: { current_password: string; new_password: string }) =>
+      done(api.POST('/api/v1/me/password', { body })),
     // The other sessions are gone: the list must say so.
     onSuccess: () => void client.invalidateQueries({ queryKey: SESSIONS }),
   })
@@ -138,11 +137,10 @@ export function useSessions() {
 export function useRevokeSession() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (id: string) => {
-      await done(
+    mutationFn: (id: string) =>
+      done(
         api.DELETE('/api/v1/me/sessions/{session_id}', { params: { path: { session_id: id } } }),
-      )
-    },
+      ),
     onSuccess: () => void client.invalidateQueries({ queryKey: SESSIONS }),
   })
 }
@@ -240,18 +238,6 @@ export function useSaveSearch() {
     mutationFn: (body: SaveSearchBody) => unwrap(api.POST('/api/v1/me/searches', { body })),
     onSuccess: (saved) =>
       client.setQueryData<SavedSearch[]>(SEARCHES, (list) => [saved, ...(list ?? [])]),
-  })
-}
-
-export function useDeleteSearch() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) =>
-      api.DELETE('/api/v1/me/searches/{search_id}', { params: { path: { search_id: id } } }),
-    onSuccess: (_r, id) =>
-      client.setQueryData<SavedSearch[]>(SEARCHES, (list) =>
-        (list ?? []).filter((s) => s.id !== id),
-      ),
   })
 }
 

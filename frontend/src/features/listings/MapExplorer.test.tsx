@@ -228,6 +228,17 @@ describe('Explorer — map view', () => {
     )
   })
 
+  it('caps both the page from the URL and the last page at the API limit', async () => {
+    const { spy } = await openMap('page=501&vue=carte', {
+      '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 500, total: 10_001 }) }),
+    })
+    const asked = requests(spy, '/api/v1/listings').at(-1)!.searchParams
+    expect(asked.get('page')).toBe('500')
+    expect(asked.get('page_size')).toBe('20')
+    expect(screen.getByRole('button', { name: 'Page 500' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Page suivante' })).toBeDisabled()
+  })
+
   it('pins the search inside the box shown, with its filters and not its page', async () => {
     const { spy } = await openMap('city=Bordeaux&price_max=500000&sort=price_asc&page=2&vue=carte')
     await screen.findByRole('button', { name: 'épingle far' })
@@ -473,6 +484,7 @@ describe('Explorer — map view', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: /Nouvelle recherche/ }))
     await waitFor(() => expect(location.current).toBe('/annonces?vue=carte'))
+    expect(screen.getByRole('button', { name: 'Filtres' })).toHaveTextContent(/^Filtres$/)
   })
 
   it('switches basemap, layers and tools; sunlight is said to be coming, not faked', async () => {
@@ -511,6 +523,35 @@ describe('Explorer — map view', () => {
     // Nothing compared yet: the count says so, and has nothing to show.
     expect(within(tools).getByRole('button', { name: '0 zone comparée' })).toBeDisabled()
   })
+
+  it.each([true, false])(
+    'keeps the other layers at city zoom (POIs available: %s)',
+    async (available) => {
+      const places = available
+        ? [{ kind: 'station', name: 'Nancy-Ville', lat: 48.69, lng: 6.17, levels: [] }]
+        : []
+      const { spy } = await openMap('vue=carte', {
+        '/api/v1/map/pois': () => ({ body: { available, places } }),
+      })
+      await userEvent.click(screen.getByRole('button', { name: 'Calques' }))
+      const schools = screen.getByRole('checkbox', { name: 'Gares et écoles' })
+      expect(schools).not.toBeChecked()
+      expect(screen.getByText(/Gares SNCF/)).toBeInTheDocument()
+      expect(screen.queryByText(/Zoomez sur une ville/)).not.toBeInTheDocument()
+      await userEvent.click(schools)
+      expect(screen.getByText('Zoomez sur une ville pour les voir')).toBeInTheDocument()
+      expect(requests(spy, '/api/v1/map/pois')).toHaveLength(0)
+      await userEvent.click(screen.getByRole('button', { name: 'zoomer au quartier' }))
+      if (available) {
+        await waitFor(() => expect(seen.props!.pois).toEqual(places))
+        expect(screen.getByText(/Gares SNCF/)).toBeInTheDocument()
+      } else {
+        expect(await screen.findByText('Référentiel pas encore construit')).toBeInTheDocument()
+      }
+      expect(screen.queryByText(/Zoomez sur une ville/)).not.toBeInTheDocument()
+      expect(seen.props!.layers).toEqual({ prices: true, pins: true, pois: true })
+    },
+  )
 
   it('drops the price legend when the map cannot start: no box will ever load', async () => {
     await openMap()
@@ -668,6 +709,19 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
   const map = () => screen.getByTestId('results-map')
   const legend = () => screen.getByRole('region', { name: 'Légende des prix' })
   const tools = () => screen.getByRole('group', { name: 'Outils de la carte' })
+
+  it('reuses section prices on hover and updates them for a new box', async () => {
+    let data = SECTIONS
+    await openMap('vue=carte', { '/api/v1/map/sections': () => ({ body: data }) })
+    await waitFor(() => expect(map()).toHaveAttribute('data-source', 'section'))
+    const prices = seen.props!.choropleth
+    await userEvent.hover(row('a'))
+    expect(seen.props!.choropleth).toBe(prices)
+
+    data = { ...SECTIONS, features: [section('13028000AD', 5500, 8)] }
+    await userEvent.click(screen.getByRole('button', { name: 'zoomer au quartier' }))
+    await waitFor(() => expect(seen.props!.choropleth?.zone?.medianPpsqm).toBe(5500))
+  })
 
   it('paints the communes zoomed out, then the sections once zoomed in to 12', async () => {
     seen.zoom = 11

@@ -32,6 +32,7 @@ import asyncio
 import logging
 import os
 import statistics
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Optional
 
@@ -139,34 +140,10 @@ def _to_int(x: Any) -> Optional[int]:
         return None
 
 
-def _normalize_dvf(row: dict) -> DVFSale:
-    vf = _to_float(row.get("valeur_fonciere"))
-    surf = _to_float(row.get("surface_reelle_bati"))
-    ppsqm = vf / surf if (vf and surf and surf > 5) else None
-    num = row.get("numero_voie") or ""
-    voie = " ".join(filter(None, [row.get("type_voie"), row.get("voie")]))
-    addr = " ".join(filter(None, [str(num).strip(), voie.strip()])) or None
-    return DVFSale(
-        date=row.get("date_mutation"),
-        nature=row.get("nature_mutation"),
-        type_local=row.get("type_local"),
-        valeur_fonciere=vf,
-        surface_reelle_bati=surf,
-        nombre_pieces_principales=_to_int(row.get("nombre_pieces_principales")),
-        surface_terrain=_to_float(row.get("surface_terrain")),
-        adresse=addr,
-        code_postal=row.get("code_postal"),
-        commune=row.get("nom_commune") or row.get("commune"),
-        lat=_to_float(row.get("lat")),
-        lng=_to_float(row.get("lon") or row.get("lng")),
-        price_per_sqm=ppsqm,
-    )
-
-
 def _open_duckdb():
     """Open the local DVF DuckDB file (lazy import: duckdb only needed
     when DVF is actually queried)."""
-    import duckdb  # type: ignore
+    import duckdb
 
     if not Path(DVF_DB_PATH).exists():
         raise RuntimeError(
@@ -234,13 +211,10 @@ def _dvf_query(
     """
     params.append(int(limit))
 
-    con = _open_duckdb()
-    try:
+    with closing(_open_duckdb()) as con:
         cur = con.execute(sql, params)
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
-    finally:
-        con.close()
 
 
 async def dvf_search(
@@ -287,17 +261,15 @@ def _datasets(con: Any) -> list[dict]:
 
 async def dvf_db_info() -> dict:
     """Return rows/year + freshness info about the local DuckDB."""
-    def _q():
-        con = _open_duckdb()
-        try:
+    def _q() -> dict:
+        with closing(_open_duckdb()) as con:
             years = con.execute(
                 "SELECT year, count(*) AS n, max(date_mutation) AS last_mutation "
                 "FROM dvf GROUP BY year ORDER BY year"
             ).fetchall()
-            total = con.execute("SELECT count(*) FROM dvf").fetchone()[0]
             return {
                 "db_path": DVF_DB_PATH,
-                "total_rows": total,
+                "total_rows": sum(n for _, n, _ in years),
                 "datasets": _datasets(con),
                 "by_year": [
                     {"year": y, "rows": n,
@@ -305,8 +277,6 @@ async def dvf_db_info() -> dict:
                     for y, n, lm in years
                 ],
             }
-        finally:
-            con.close()
 
     return await asyncio.to_thread(_q)
 
@@ -607,8 +577,6 @@ async def dpe_search(
     At least one of commune / code_postal is required.
     Results sorted by date DESC (most recent DPE first).
     """
-    global _DPE_DATASET
-
     qs_parts: list[str] = []
     if commune:
         # data-fair `qs` is a Lucene query — matching is case-insensitive.
@@ -627,18 +595,8 @@ async def dpe_search(
         params["q"] = address
         params["q_fields"] = "adresse_ban"
 
-    async with httpx.AsyncClient(timeout=_TIMEOUT, headers={"User-Agent": _UA}) as c:
-        r = await c.get(f"{_DPE_BASE}/{_DPE_DATASET}/lines", params=params)
-        if r.status_code == 404:
-            # ADEME moved the dataset again — find it and retry once.
-            new_id = await _resolve_dpe_dataset(c)
-            # Not found and no new home: the 404 below raises.
-            if new_id:
-                _DPE_DATASET = new_id
-                r = await c.get(f"{_DPE_BASE}/{new_id}/lines", params=params)
-        r.raise_for_status()
-        data = r.json()
-
+    response = await _dpe_get("lines", params)
+    data = response.json()
     results: list[DPERecord] = []
     for item in data.get("results", []):
         rec = _parse_dpe_row(item)
@@ -702,7 +660,7 @@ _DPE_ADDRESS_FIELDS = ",".join([
 ])
 
 
-async def _dpe_get(endpoint: str, params: dict[str, Any]) -> dict:
+async def _dpe_get(endpoint: str, params: dict[str, Any]) -> httpx.Response:
     """One call on the DPE dataset, following ADEME if it moved the dataset."""
     global _DPE_DATASET
 
@@ -715,7 +673,7 @@ async def _dpe_get(endpoint: str, params: dict[str, Any]) -> dict:
                 _DPE_DATASET = new_id
                 r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)
         r.raise_for_status()
-        return dict(r.json() or {})
+        return r
 
 
 @with_retry
@@ -737,7 +695,8 @@ async def dpe_distribution(
         params["qs"] = f'code_insee_ban:"{code_insee}"'
     if bbox is not None:
         params["bbox"] = ",".join(f"{v:.6f}" for v in bbox)
-    data = await _dpe_get("values_agg", params)
+    response = await _dpe_get("values_agg", params)
+    data = dict(response.json() or {})
     counts = dict.fromkeys(DPE_LABELS, 0)
     for agg in data.get("aggs") or []:
         label = str(agg.get("value") or "").strip().upper()
@@ -798,7 +757,8 @@ async def dpe_at_address(
         params["geo_distance"] = f"{lng:.6f},{lat:.6f},{int(radius_m)}m"
     else:
         raise ValueError("dpe_at_address: ban_ids or lat/lng is required")
-    data = await _dpe_get("lines", params)
+    response = await _dpe_get("lines", params)
+    data = dict(response.json() or {})
     return [_parse_dpe_address_row(item) for item in data.get("results") or []]
 
 

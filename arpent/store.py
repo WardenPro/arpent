@@ -23,6 +23,7 @@ import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -624,6 +625,66 @@ def _fill_proximity(rows: list[dict]) -> None:
         _log.warning("proximity: distances skipped (%s: %s)", type(e).__name__, e)
 
 
+def _assignment(col: str) -> str:
+    if col in _ALWAYS_OVERWRITE:
+        return f"{col}=?"
+    if col in _KEEP_IF_BLANK:
+        return f"{col}=COALESCE(NULLIF(?,''),{col})"
+    return f"{col}=COALESCE(?,{col})"
+
+
+@lru_cache(maxsize=2)  # rows with and without proximity columns
+def _update_sql(keys: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
+    """The merge statement and its parameter order, shared by rows with the same keys."""
+    cols = tuple(k for k in keys if k not in ("id", "first_seen_at"))
+    assignments = ",".join(_assignment(k) for k in cols)
+    # A sighting resets removal and photo votes while preserving first_seen_at.
+    sql = (f"UPDATE listings SET {assignments}, removed_at=NULL, "
+           # equivalent mutant: SQL keywords and column names are case-insensitive
+           "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?")
+    return sql, (*cols, "id")
+
+
+def _record_price(
+    conn: sqlite3.Connection, listing_id: str, price: Optional[float],
+    existing: Optional[sqlite3.Row], now: int,
+) -> bool:
+    """Record the observation and report a change from a previously known price."""
+    if price is None:
+        return False
+
+    # equivalent mutant: sqlite3.Row matches ASCII column names case-insensitively
+    old_price = existing["price"] if existing is not None else None
+    changed = old_price is not None and abs(old_price - price) > 0.5
+    start = now
+    if existing is not None and not changed:
+        # Extending the current level narrows the time window of the next cut.
+        touched = conn.execute(
+            # equivalent mutant: SQLite ignores case in keywords and identifiers
+            """UPDATE price_history SET last_observed_at=?
+               WHERE listing_id=? AND price=? AND observed_at=(
+                 SELECT MAX(observed_at) FROM price_history WHERE listing_id=?)""",
+            (now, listing_id, price, listing_id),
+        ).rowcount
+        if touched:
+            return False
+        # Backdate only an ad without history, or LAG would pair the wrong levels.
+        if not conn.execute(
+            # equivalent mutant: SQLite ignores case in keywords and identifiers
+            "SELECT 1 FROM price_history WHERE listing_id=? LIMIT 1", (listing_id,)
+        ).fetchone():
+            # equivalent mutant: sqlite3.Row matches FIRST_SEEN_AT to first_seen_at
+            start = int(existing["first_seen_at"])
+
+    conn.execute(
+        # equivalent mutant: SQLite ignores case in keywords and identifiers
+        """INSERT OR IGNORE INTO price_history
+           (listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)""",
+        (listing_id, start, price, now),
+    )
+    return changed
+
+
 def upsert_listings(
     items: Iterable[tuple[Listing, dict]],
     *,
@@ -643,14 +704,14 @@ def upsert_listings(
     Returns: {inserted, updated, price_changed}.
     """
     inserted = updated = price_changed = 0
-    rows = [(l, _listing_to_row(l, extra)) for l, extra in items]
+    rows = [_listing_to_row(listing, extra) for listing, extra in items]
     if not rows:
         return {"inserted": 0, "updated": 0, "price_changed": 0}
-    _fill_insee([row for _, row in rows])
-    _fill_proximity([row for _, row in rows])
+    _fill_insee(rows)
+    _fill_proximity(rows)
     now = int(time.time())
     with _connect(path) as conn:
-        for _, row in rows:
+        for row in rows:
             existing = conn.execute(
                 "SELECT price, first_seen_at FROM listings WHERE id=?", (row["id"],)
             ).fetchone()
@@ -661,75 +722,13 @@ def upsert_listings(
                     f"INSERT INTO listings({cols}) VALUES({placeholders})",
                     tuple(row.values()),
                 )
-                if row["price"] is not None:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO price_history"
-                        "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
-                        (row["id"], now, row["price"], now),
-                    )
                 inserted += 1
-                continue
-            # UPDATE: preserve first_seen_at; clear removed_at since we just saw it,
-            # and the photo check's votes with it (liveness.py).
-            # Every other column goes through COALESCE(?, col) so a caller that
-            # did not extract a field cannot erase one we already know — see
-            # _ALWAYS_OVERWRITE and _KEEP_IF_BLANK.
-            update_cols = [k for k in row if k not in ("id", "first_seen_at")]
-
-            def _assign(col: str) -> str:
-                if col in _ALWAYS_OVERWRITE:
-                    return f"{col}=?"
-                if col in _KEEP_IF_BLANK:
-                    return f"{col}=COALESCE(NULLIF(?,''),{col})"
-                return f"{col}=COALESCE(?,{col})"
-
-            set_clause = ",".join(_assign(k) for k in update_cols)
-            values = [row[k] for k in update_cols] + [row["id"]]
-            conn.execute(
-                f"UPDATE listings SET {set_clause}, removed_at=NULL, "
-            # equivalent mutant: SQL keywords and column names are case-insensitive
-            "gone_votes=0, gone_since=NULL, check_status=NULL WHERE id=?",
-                values,
-            )
-            updated += 1
-            old_price = existing["price"]
-            new_price = row["price"]
-            if new_price is None:
-                continue
-            if old_price is not None and abs(old_price - new_price) > 0.5:
-                conn.execute(
-                    "INSERT OR IGNORE INTO price_history"
-                    "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
-                    (row["id"], now, new_price, now),
-                )
+            else:
+                sql, params = _update_sql(tuple(row))
+                conn.execute(sql, [row[k] for k in params])
+                updated += 1
+            if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
-                continue
-            # Price unchanged. This is the observation that used to be thrown
-            # away, and it is the one that dates the *next* cut: without it we
-            # know only that the price moved sometime between two sightings,
-            # however far apart. Extend the current level instead.
-            touched = conn.execute(
-                "UPDATE price_history SET last_observed_at=? "
-                "WHERE listing_id=? AND price=? AND observed_at=("
-                "  SELECT MAX(observed_at) FROM price_history WHERE listing_id=?)",
-                (now, row["id"], new_price, row["id"]),
-            ).rowcount
-            if not touched:
-                # Either no history at all (the listing predates this table), or
-                # a history whose newest level holds some other price. Backdate
-                # only in the first case: inserting at first_seen_at when later
-                # levels already exist would put a level out of order, and the
-                # view's LAG would then pair the wrong prices together.
-                has_any = conn.execute(
-                    "SELECT 1 FROM price_history WHERE listing_id=? LIMIT 1",
-                    (row["id"],),
-                ).fetchone()
-                start = now if has_any else int(existing["first_seen_at"])
-                conn.execute(
-                    "INSERT OR IGNORE INTO price_history"
-                    "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
-                    (row["id"], start, new_price, now),
-                )
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
 
 
@@ -928,10 +927,10 @@ def decote(
         if r["initial_price"] is None:
             continue
         initial = float(r["initial_price"])
-        # A parse hiccup can null a known price (see upsert_listings). Age and
-        # cut history stay valid in that case; only the comparison to "now"
-        # does not, so those fields go None rather than the whole listing.
+        # A missing current price still leaves the age and history usable.
         current = float(r["current_price"]) if r["current_price"] is not None else None
+        discount = initial - current if current is not None else None
+        discount_pct = discount / initial * 100.0 if discount is not None and initial > 0 else None
         moves = cuts.get(r["id"], [])
         # A "cut" is a drop; a re-list upwards is counted separately rather
         # than averaged in, which would let a raise mask a cut.
@@ -939,15 +938,11 @@ def decote(
         days_market = max(0, now - int(r["first_seen_at"])) / 86400.0
         last = moves[-1] if moves else None
         since = r["current_level_since"]
-        # Percent dropped from the first price, None when there is nothing to
-        # compare (no current price, or a zero first price).
-        drop_pct = ((initial - current) / initial * 100.0
-                    if current is not None and initial > 0 else None)
         out[r["id"]] = {
             "initial_price": initial,
             "current_price": current,
-            "total_abs": round(initial - current, 2) if current is not None else None,
-            "total_pct": round(drop_pct, 2) if drop_pct is not None else None,
+            "total_abs": round(discount, 2) if discount is not None else None,
+            "total_pct": round(discount_pct, 2) if discount_pct is not None else None,
             "n_cuts": len(drops),
             "n_raises": len(moves) - len(drops),
             "last_cut_pct": last["cut_pct"] if last else None,
@@ -962,8 +957,8 @@ def decote(
             # Pace of capitulation. Only meaningful once the ad has some age:
             # a 5 % cut on day 2 does not annualise to 75 %/month.
             "pct_per_month": (
-                round(drop_pct / (days_market / 30.44), 2)
-                if drop_pct is not None and days_market >= 14 else None),
+                round(discount_pct / (days_market / 30.44), 2)
+                if discount_pct is not None and days_market >= 14 else None),
             "stalled_days": (
                 round((now - int(since)) / 86400.0, 1) if since is not None else None),
         }
@@ -1203,35 +1198,33 @@ def mark_missing(
     honest for a sweep that really did enumerate the whole scope.
     """
     cutoff = int(time.time()) - older_than_hours * 3600
-    where: list[str] = ["removed_at IS NULL", "last_seen_at < ?"]
-    params: list[Any] = [cutoff]
+    # equivalent mutant: SQLite ignores case in the column name and IS NULL
+    scope = "removed_at IS NULL"
+    scope_params: list[str] = []
     if kind:
-        where.append("kind = ?"); params.append(kind)
+        # equivalent mutant: SQLite ignores the case of AND and the kind column
+        scope += " AND kind = ?"
+        scope_params.append(kind)
     if department:
-        where.append("department = ?"); params.append(department)
+        # equivalent mutant: SQLite ignores the case of AND and the department column
+        scope += " AND department = ?"
+        scope_params.append(department)
+
+    # The ceiling applies to all active ads in scope, including fresh and seen ads.
+    # equivalent mutant: SQLite ignores the case of AND and the last_seen_at column
+    clause = scope + " AND last_seen_at < ?"
+    params: list[Any] = [*scope_params, cutoff]
     if seen_ids:
         ph = ",".join("?" * len(seen_ids))
-        where.append(f"id NOT IN ({ph})")
+        clause += f" AND id NOT IN ({ph})"
         params.extend(seen_ids)
-    clause = " AND ".join(where)
-
-    # Scope size uses the same kind/department restriction but ignores the
-    # seen-set and the staleness cutoff: the denominator is "how much this sweep
-    # claimed to cover", not "how much it is about to delete".
-    scope_where = ["removed_at IS NULL"]
-    scope_params: list[Any] = []
-    if kind:
-        scope_where.append("kind = ?"); scope_params.append(kind)
-    if department:
-        scope_where.append("department = ?"); scope_params.append(department)
 
     with _connect(path) as conn:
         would = conn.execute(
             f"SELECT COUNT(*) c FROM listings WHERE {clause}", params
         ).fetchone()["c"]
         active = conn.execute(
-            f"SELECT COUNT(*) c FROM listings WHERE {' AND '.join(scope_where)}",
-            scope_params,
+            f"SELECT COUNT(*) c FROM listings WHERE {scope}", scope_params
         ).fetchone()["c"]
         if would and active and (would / active) > max_fraction:
             _log.error(

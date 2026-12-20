@@ -11,9 +11,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from contextlib import closing
 from pathlib import Path
 
+import duckdb
 import pytest
+
+from arpent import opendata
 
 from .conftest import require_h3
 
@@ -134,11 +138,29 @@ def test_explicit_year_list_is_parsed(raw, expected):
     assert [int(y) for y in raw.split(",") if y.strip()] == expected
 
 
+async def test_search_reads_the_built_schema_and_limits_the_filtered_sales(tmp_path, monkeypatch):
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        con.execute("""
+            INSERT INTO dvf (date_mutation, year, nature_mutation, code_commune, code_postal,
+                             nom_commune, type_local, adresse_nom_voie, price_per_sqm) VALUES
+            ('2024-01-02', 2024, 'Vente', '54395', '54000', 'Nancy', 'Appartement', 'RUE A', 1800),
+            ('2024-06-03', 2024, 'Vente', '54395', '54000', 'Nancy', 'Appartement', 'RUE B', 2100),
+            ('2024-11-04', 2024, 'Vente', '54395', '54000', 'Nancy', 'Maison', 'RUE C', 2400)
+        """)
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", str(db))
+    sale, = await opendata.dvf_search(
+        code_insee="54395", code_postal="54000", nom_commune="nancy",
+        type_local="appartement", year_min=2024, year_max=2024, limit=1,
+    )
+    assert (sale.date, sale.adresse, sale.price_per_sqm) == ("2024-06-03", "RUE B", 2100)
+    assert await opendata.dvf_search(code_insee="99999") == []
+
+
 def test_rebuild_regenerates_the_h3_grid(tmp_path):
     """The map reads `dvf_h3`; a DVF rebuild has to refresh it in the same run,
     or the grid silently describes last year's sales."""
-    import duckdb
-
     require_h3()
 
     db = tmp_path / "dvf.duckdb"
@@ -172,6 +194,30 @@ def test_a_broken_grid_does_not_fail_the_sales_build(tmp_path, capsys):
     # not fatal.
     build_dvf._build_h3(tmp_path / "does-not-exist.duckdb")
     assert "H3" in capsys.readouterr().out
+
+
+def test_missing_builders_still_report_the_existing_sales(tmp_path, monkeypatch, capsys):
+    db = tmp_path / "dvf.duckdb"
+    con = duckdb.connect(str(db))
+    build_dvf._init_schema(con)
+    con.execute("INSERT INTO dvf (year) VALUES (2024), (2024), (2025)")
+    con.close()
+    monkeypatch.setattr(build_dvf, "__file__", str(tmp_path / "build_dvf.py"))
+    monkeypatch.setattr(build_dvf, "fetch_published_files", lambda: {2025: "unused"})
+    monkeypatch.setattr(build_dvf, "_download", lambda *a: False)
+    monkeypatch.setenv("DVF_DB_PATH", str(db))
+    monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path))
+    monkeypatch.setenv("DVF_YEARS", "auto")
+    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
+        monkeypatch.delenv(f"DVF_SKIP_{step}", raising=False)
+
+    assert build_dvf.main() == 0
+    out = capsys.readouterr().out
+    assert "build_h3.py missing — skipping the H3 grid" in out
+    assert "build_sections.py missing — skipping the cadastral sections" in out
+    assert "build_pois.py missing — skipping stations and schools" in out
+    assert "build_rents.py missing — skipping the rents per commune" in out
+    assert "DONE — DB total: 3 rows over 2 year(s)" in out
 
 
 def test_a_failed_rents_reference_does_not_fail_the_sales_build(monkeypatch, tmp_path, capsys):

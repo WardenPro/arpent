@@ -170,6 +170,21 @@ def test_match_surface_range():
     assert not matches(l, SearchFilters(surface_min=70))
 
 
+@pytest.mark.parametrize("field,value", [
+    ("price", 300_000), ("surface", 60.5), ("rooms", 3), ("bedrooms", 2),
+    ("mileage", 0), ("year", 2024),
+])
+def test_ranges_include_their_endpoints_and_require_a_value(field, value):
+    ad = make(price=300_000, attrs={"Surface": "60,5 m²", "Pièces": "3", "Chambres": "2",
+                                    "Kilométrage": "0 km", "Année": "2024"})
+    lower, upper = f"{field}_min", f"{field}_max"
+    assert matches(ad, SearchFilters(**{lower: value, upper: value}))
+    assert not matches(ad, SearchFilters(**{lower: value + 1}))
+    assert not matches(ad, SearchFilters(**{upper: value - 1}))
+    assert not matches(make(), SearchFilters(**{lower: 0}))
+    assert not matches(make(), SearchFilters(**{upper: value}))
+
+
 # ---------- bounds that are not finite numbers ----------
 # pydantic reads "inf", "nan" and "1e400" as floats. Such a bound is no bound at all, not an
 # OverflowError in a URL builder or a filter that nothing passes.

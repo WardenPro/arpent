@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import date
 
 import pytest
 
@@ -94,6 +95,19 @@ async def test_search_result_round_trips_as_a_model(db):
     assert [x.id for x in got.listings] == ["0", "1"]
     assert got.listings[0].price.amount == 1000
     assert got.listings[0].attributes["Kilométrage"] == "120 000 km"
+
+
+async def test_search_cache_writes_json_dates_and_preserves_accents_on_disk(db):
+    async def search():
+        return SearchResult(site="leboncoin", query={"city": "Épinal", "since": date(2026, 1, 2)})
+
+    key = "search:epinal"
+    await TTLCache(disk_ttl_seconds=3600).get_or_set(key, search)
+    blob, _ = store.cache_get(key)
+    assert "Épinal" in blob
+    restored = await TTLCache(disk_ttl_seconds=3600).get_or_set(key, search)
+    assert isinstance(restored, SearchResult)
+    assert restored.query == {"city": "Épinal", "since": "2026-01-02"}
 
 
 async def test_listing_round_trips_as_a_model(db):

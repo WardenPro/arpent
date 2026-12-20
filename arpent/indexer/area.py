@@ -49,21 +49,9 @@ from typing import Optional
 
 from .. import budget, freshness, paths, store
 from ..adapters.leboncoin import LeboncoinAdapter
-from ..filters import (
-    SearchFilters,
-    listing_brand,
-    listing_dpe,
-    listing_fuel,
-    listing_gearbox,
-    listing_mileage,
-    listing_model,
-    listing_property_type,
-    listing_rooms,
-    listing_surface,
-    listing_vehicle_type,
-    listing_year,
-)
+from ..filters import SearchFilters, listing_property_type
 from ..schemas import Listing
+from ..search_index import car_fields, property_fields
 
 log = logging.getLogger(__name__)
 
@@ -192,41 +180,10 @@ class Progress:
 
 
 def _extra(listing: Listing, kind: str, department: str) -> dict:
-    """Typed fields for `store.upsert_listings`, same shape the MCP tool sends.
-
-    The store never re-parses a Listing, so anything not put here stays NULL
-    and the listing is invisible to the map's scoring (which needs surface).
-
-    Which fields matter depends on the kind, and getting that wrong is silent:
-    a `--kind car` sweep used to record only the real-estate set, so every car
-    it swept landed with brand/year/mileage_km NULL — and `query_cohort_cars`
-    requires year AND mileage_km, so none of them ever joined a cohort. The
-    sweep reported thousands of rows inserted while `detect_underpriced_cars`
-    kept falling back to its self-pool.
-    """
-    base = {"kind": kind, "department": department}
-    if kind == "car":
-        brand = listing_brand(listing)
-        model = listing_model(listing)
-        return {
-            **base,
-            # Brand is upper-cased to match what `search` and the scripts
-            # write; the cohort query folds both sides anyway.
-            "brand": brand.upper() if brand else None,
-            "model": model.upper() if model else None,
-            "year": listing_year(listing),
-            "mileage_km": listing_mileage(listing),
-            "fuel": listing_fuel(listing),
-            "gearbox": listing_gearbox(listing),
-            "vehicle_type": listing_vehicle_type(listing),
-        }
-    return {
-        **base,
-        "property_type": listing_property_type(listing),
-        "surface": listing_surface(listing),
-        "rooms": listing_rooms(listing),
-        "dpe": listing_dpe(listing),
-    }
+    """Keep the sweep's scope even if the ad's URL suggests another category."""
+    fields = (car_fields(listing) if kind == "car"
+              else property_fields(listing, listing_property_type(listing)))
+    return {"kind": kind, "department": department, **fields}
 
 
 class Sweeper:
@@ -340,7 +297,7 @@ class Sweeper:
         while queue:
             band = queue.pop(0)
             listings, total, tier = await self._page(band, 1)
-            if self.stopped:
+            if tier is None:  # the spend ceiling stopped the sweep
                 break
             self._store(listings)
             if total is None or tier == "miss":
@@ -431,8 +388,8 @@ class Sweeper:
         t0 = time.monotonic()
         spend0 = budget.spent_usd()
         bands = await self.plan()
-        log.info("plan: %d bands, %d ads announced",
-                 len(bands), sum(b.total or 0 for b in bands))
+        announced = sum(b.total or 0 for b in bands)
+        log.info("plan: %d bands, %d ads announced", len(bands), announced)
         await asyncio.gather(*(self._band_pages(b) for b in bands))
         self._checkpoint(force=True)
         complete = not self.stopped and not self.failed and not self.truncated
@@ -445,7 +402,7 @@ class Sweeper:
             try:
                 freshness.record_department_sweep(
                     site=LeboncoinAdapter.id, kind=self.kind, department=self.department,
-                    announced=sum(b.total or 0 for b in bands),
+                    announced=announced,
                     seen=self.progress.ads, complete=complete,
                 )
             except Exception as e:  # bookkeeping must never fail a paid sweep
@@ -454,7 +411,7 @@ class Sweeper:
             "department": self.department,
             "kind": self.kind,
             "bands": len(bands),
-            "announced": sum(b.total or 0 for b in bands),
+            "announced": announced,
             "ads_seen": self.progress.ads,
             "inserted": self.progress.inserted,
             "updated": self.progress.updated,

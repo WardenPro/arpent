@@ -2,21 +2,25 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-qu
 import type { BudgetSettings } from '../lib/budget'
 import { api, unwrap, type SearchFilters } from './client'
 
-const PAGE_SIZE = 20
+export const PAGE_SIZE = 20
+export const MAX_PAGE = 500
+
+function fetchPage(filters: SearchFilters, page: number) {
+  return unwrap(
+    api.GET('/api/v1/listings', {
+      params: { query: { ...filters, page, page_size: PAGE_SIZE } },
+    }),
+  )
+}
 
 export function useListingsSearch(filters: SearchFilters, enabled = true) {
   return useInfiniteQuery({
     queryKey: ['listings', filters],
     enabled,
-    queryFn: ({ pageParam }) =>
-      unwrap(
-        api.GET('/api/v1/listings', {
-          params: { query: { ...filters, page: pageParam, page_size: PAGE_SIZE } },
-        }),
-      ),
+    queryFn: ({ pageParam }) => fetchPage(filters, pageParam),
     initialPageParam: 1,
     getNextPageParam: (last) =>
-      last.page * last.page_size < last.total && last.page < 500 ? last.page + 1 : undefined,
+      last.page * last.page_size < last.total && last.page < MAX_PAGE ? last.page + 1 : undefined,
     // Keeps the old results on screen while a new filter loads, instead of
     // flashing skeletons on every chip removal.
     placeholderData: keepPreviousData,
@@ -30,12 +34,7 @@ export function useListingsSearch(filters: SearchFilters, enabled = true) {
 export function useListingsPage(filters: SearchFilters, page: number) {
   return useQuery({
     queryKey: ['listings', 'page', filters, page],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/listings', {
-          params: { query: { ...filters, page, page_size: PAGE_SIZE } },
-        }),
-      ),
+    queryFn: () => fetchPage(filters, page),
     placeholderData: keepPreviousData,
   })
 }

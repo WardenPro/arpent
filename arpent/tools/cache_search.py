@@ -14,11 +14,10 @@ Two kinds of sort:
 
 * **SQL sorts** (recent, price, €/m², surface) paginate in the database and
   score only the page they return.
-* **Ranked sorts** (relevance, discount) need every candidate's market score
-  before they can order anything, so they score a bounded pool of the most
-  recent matches (`RANK_POOL`) and say so in `ranked_within` when the match
-  set is larger. Scoring the whole cache per request is what that bound
-  avoids.
+* **Ranked sorts** (relevance, discount) order the most recent matches
+  (`RANK_POOL`) and report `ranked_within` when the match set is larger.
+  Relevance needs full scores across the pool. For properties for sale,
+  discount needs only the rounded gap to DVF until the page is known.
 """
 from __future__ import annotations
 
@@ -112,10 +111,7 @@ class CacheFilters(BaseModel):
 
     def legacy_filters(self) -> dict:
         """The subset `web.data.filter_sql` already knows, in its own keys."""
-        keys = ("price_min", "price_max", "surface_min", "surface_max", "rooms_min",
-                "year_min", "year_max", "mileage_max", "seen_days", "brand", "model",
-                "fuel", "gearbox", "city", "property_type", "seller_kind", "zipcode")
-        return {k: getattr(self, k) for k in keys if getattr(self, k) is not None}
+        return self.model_dump(include=data.FILTER_KEYS, exclude_none=True)
 
     def school_column(self) -> str:
         """The stored distance the school filter and sort read — a whitelist."""
@@ -192,28 +188,9 @@ def _has_images_column() -> bool:
     return bool(rows)
 
 
-# listings.db path → (when last looked, found). A missing column is looked for
-# again after `_RECHECK_S`: the MCP server or the indexer migrates the file
-# while the site runs, and the site should not need a restart to see it. Once
-# found, it stays.
-_proximity_checked: dict[str, tuple[float, bool]] = {}
-_RECHECK_S = 60.0
-
-
 def _has_proximity_columns() -> bool:
-    """Whether listings.db is at schema v7 yet (see `_has_images_column`)."""
-    from .. import duck
-
-    key = str(duck.LISTINGS_DB)
-    at, found = _proximity_checked.get(key, (0.0, False))
-    if found or (at and time.monotonic() - at < _RECHECK_S):
-        return found
-    rows = query(
-        "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
-        "AND table_name = 'listings' AND column_name = 'proximity_at'"
-    )
-    _proximity_checked[key] = (time.monotonic(), bool(rows))
-    return bool(rows)
+    """Schema v7 adds the distances and their timestamp together."""
+    return has_listing_column("proximity_at")
 
 
 def _proximity_select() -> str:
@@ -270,9 +247,8 @@ def search(cq: CacheQuery) -> dict:
     summary = _summary(where, params)
     offset = (cq.page - 1) * cq.page_size
     if cq.sort in _RANKED:
-        rows = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
-        scores = ranking.score_rows(rows)
-        rows = _rank(rows, scores, cq)[offset: offset + cq.page_size]
+        pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
+        rows, scores = _ranked_page(pool, cq, offset)
         ranked_within = RANK_POOL if summary["total"] > RANK_POOL else None
     else:
         rows = _rows(where, params, _order(cq), cq.page_size, offset)
@@ -285,6 +261,21 @@ def search(cq: CacheQuery) -> dict:
         "ranked_within": ranked_within,
         "listings": [card(r, scores.get(r["id"])) for r in rows],
     }
+
+
+def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[dict], dict[str, dict]]:
+    page = slice(offset, offset + cq.page_size)
+    if cq.kind != "for_sale" or cq.sort != "discount":
+        scores = ranking.score_rows(pool)
+        return _rank(pool, scores, cq)[page], scores
+
+    if offset >= len(pool):
+        return [], {}
+    discounts, markets = ranking.property_discounts(pool)
+    rows = _rank(pool, discounts, cq)[page]
+    scores = {r["id"]: ranking.score_one(r, markets[r["id"]])
+              for r in rows if r["id"] in markets}
+    return rows, scores
 
 
 def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dict]:

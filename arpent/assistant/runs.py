@@ -1,8 +1,7 @@
-"""Agent runs: a question answered in the background by `arpent-worker`.
+"""Agent runs: chat turns in the API and questions queued for `arpent-worker`.
 
-A chat turn lives inside one HTTP request, bounded to a few minutes. A run
-is for what does not fit there — a dossier on twenty listings, the general
-agent consulting its specialists — and for answers nobody waits on.
+A chat turn starts in the API and outlives its SSE connection (`turns.py`).
+The worker claims queued questions, including scheduled ones.
 
 - **Queue = the app database.** No broker: a run is a row, `claim` takes it
   with a compare-and-set (`UPDATE … WHERE status = 'queued'`), which is
@@ -31,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from ..appdb import db as appdb, quota
 from ..appdb.models import Agent, AgentRun, Chat, Notification, Usage, User, now
+from ..appdb.spend import USAGE_SUMS
 from . import service
 
 log = logging.getLogger(__name__)
@@ -41,7 +41,8 @@ RUN_TIMEOUT_S = 900
 # turn is cut, answer or not.
 ANSWER_MARGIN_S = 120
 STOP_POLL_S = 1.0
-MAX_PENDING_PER_USER = 5  # queued + running
+PENDING = ("queued", "running")
+MAX_PENDING_PER_USER = 5
 INTERRUPTED = "interrompu : le worker s'est arrêté pendant la réponse, renvoyez la question"
 
 
@@ -51,7 +52,7 @@ class TooManyRuns(Exception):
 
 def pending(db: Session, user_id: str) -> int:
     return db.scalar(select(func.count()).select_from(AgentRun).where(
-        AgentRun.user_id == user_id, AgentRun.status.in_(("queued", "running")))) or 0
+        AgentRun.user_id == user_id, AgentRun.status.in_(PENDING))) or 0
 
 
 def open_run(db: Session, user: User, agent: Optional[Agent], question: str,
@@ -104,12 +105,7 @@ def spend(db: Session, rows: Sequence[AgentRun]) -> dict[str, Spend]:
     if not ids:
         return {}
     within_run = or_(AgentRun.finished_at.is_(None), Usage.at <= AgentRun.finished_at)
-    stmt = (select(AgentRun.id, func.count(Usage.id),
-                   func.coalesce(func.sum(Usage.input_tokens), 0),
-                   func.coalesce(func.sum(Usage.cache_read_tokens), 0),
-                   func.coalesce(func.sum(Usage.cache_write_tokens), 0),
-                   func.coalesce(func.sum(Usage.output_tokens), 0),
-                   func.coalesce(func.sum(Usage.cost_usd), 0.0))
+    stmt = (select(AgentRun.id, *USAGE_SUMS)
             .join(Usage, and_(Usage.chat_id == AgentRun.chat_id,
                               Usage.user_id == AgentRun.user_id,
                               within_run))
@@ -154,16 +150,20 @@ def stop(db: Session, run_id: str, at: Optional[int] = None) -> bool:
     claimed; a running one is cancelled by `watch` in whichever process answers it.
     False when it had already ended."""
     done = db.execute(update(AgentRun).where(AgentRun.id == run_id,
-                                             AgentRun.status.in_(("queued", "running")))
+                                             AgentRun.status.in_(PENDING))
                       .values(status="stopped", finished_at=now() if at is None else at))
     db.commit()
     return int(done.rowcount or 0) == 1  # type: ignore[attr-defined]
 
 
+def _status(db: Session, run_id: str) -> str:
+    return db.scalar(select(AgentRun.status).where(AgentRun.id == run_id)) or "gone"
+
+
 def stopped(run_id: str) -> bool:
     """Was this run stopped by its owner? Read afresh, from any process."""
     with appdb.session() as db:
-        return db.scalar(select(AgentRun.status).where(AgentRun.id == run_id)) == "stopped"
+        return _status(db, run_id) == "stopped"
 
 
 async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = None) -> None:
@@ -174,11 +174,16 @@ async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = N
     task.cancel()
 
 
-def finish(db: Session, run: AgentRun, error: Optional[str]) -> None:
-    run.status = "error" if error else "done"
-    run.error = error[:300] if error else None
-    run.finished_at = now()
+def finish(db: Session, run_id: str, error: Optional[str]) -> Optional[str]:
+    """Return the status we wrote, or None if a stop, timeout or deletion won."""
+    db.rollback()  # Keep only committed messages, even after a failed answer.
+    status = "error" if error else "done"
+    # Checking before the UPDATE would let a concurrent stop slip between the two.
+    result = db.execute(update(AgentRun).where(
+        AgentRun.id == run_id, AgentRun.status.in_(PENDING))
+        .values(status=status, error=error[:300] if error else None, finished_at=now()))
     db.commit()
+    return status if result.rowcount == 1 else None  # type: ignore[attr-defined]
 
 
 async def execute(assistant: service.Assistant, run_id: str,
@@ -188,17 +193,17 @@ async def execute(assistant: service.Assistant, run_id: str,
         run = db.get(AgentRun, run_id)
         if run is None:
             return "gone"
+        if run.status not in PENDING:
+            return run.status
         chat = db.get(Chat, run.chat_id) if run.chat_id else None
         user = db.get(User, run.user_id)
         if chat is None or user is None or user.disabled:
-            finish(db, run, "conversation ou compte supprimé")
-            return run.status
+            return finish(db, run_id, "conversation ou compte supprimé") or _status(db, run_id)
         # Checked when the run starts, like a chat turn: a queue that waited
         # past the end of the month's quota does not spend beyond it.
         month = quota.month(db, user)
         if month.exhausted:
-            finish(db, run, quota.refusal(month))
-            return run.status
+            return finish(db, run_id, quota.refusal(month)) or _status(db, run_id)
         error: Optional[str] = None
         routine = service.Routine(routine_since(db, run)) if run.schedule_id else None
         shown: list[str] = []
@@ -218,28 +223,25 @@ async def execute(assistant: service.Assistant, run_id: str,
         except (KeyError, StopIteration):
             error = "modèle inconnu ou assistant non configuré"
         except asyncio.CancelledError:
-            if not stopped(run_id):
+            if current is None or not stopped(run_id):
                 raise  # the worker itself is stopping
-            current.uncancel()  # type: ignore[union-attr]
+            current.uncancel()
         except Exception as e:  # noqa: BLE001 — one failed run never stops the worker
             log.warning("run %s failed: %s", run_id, type(e).__name__)
             error = f"échec : {type(e).__name__}"
         finally:
             if watcher is not None:
                 watcher.cancel()
-        db.rollback()  # whatever the turn left half-written; its saved rows are committed
-        db.expire_all()  # read the run afresh: it may have been stopped meanwhile
-        run = db.get(AgentRun, run_id) or run
-        if run.status == "stopped":
-            return run.status  # its owner stopped it: no pick is news, no status to write
-        if routine is not None and error is None and shown:
+        status = finish(db, run_id, error)
+        if status is None:
+            return _status(db, run_id)
+        if status == "done" and routine is not None and shown:
             try:
                 notify_picks(db, run, chat.title, shown, routine.since)
             except Exception as e:  # noqa: BLE001 — the answer stands without its notifications
                 db.rollback()
                 log.warning("run %s: picks not notified: %s", run_id, type(e).__name__)
-        finish(db, run, error)
-        return run.status
+        return status
 
 
 ROUTINE_FIRST_S = 7 * 86400  # a schedule's first occurrence looks back a week

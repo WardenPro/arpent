@@ -25,6 +25,7 @@ Env vars:
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -242,7 +243,7 @@ def main() -> int:
     missing = sorted(set(years) - {y for y, _ in covered})
     if missing:
         print(f"[dvf] WARNING — requested but absent: {missing}", flush=True)
-    db_total = con.execute("SELECT count(*) FROM dvf").fetchone()[0]
+    db_total = sum(n for _, n in covered)
     con.close()
 
     # The map reads `dvf_h3`, not `dvf`. Rebuilding the sales without the grid
@@ -279,76 +280,41 @@ def main() -> int:
     return 1 if missing else 0
 
 
-def _build_h3(db_path: Path) -> None:
-    """Aggregate the sales onto the H3 grid (build_h3.py, same directory).
+def _build_reference(db_path: Path, name: str, label: str, *,
+                     error_label: str, skip_label: str | None = None) -> None:
+    """Load a sibling script by path in the standalone Docker build context.
 
-    Imported by path rather than as a module: this directory is a Docker build
-    context, not an installed package. A failure here is reported but does not
-    fail the DVF build — the sales table is the valuable part, and the grid can
-    be rebuilt on its own.
+    Each reference can be rebuilt separately. Report failures and keep the sales.
     """
-    import importlib.util
-
-    script = Path(__file__).resolve().parent / "build_h3.py"
+    script = Path(__file__).resolve().with_name(f"build_{name}.py")
     if not script.exists():
-        print(f"[dvf] {script.name} missing — skipping the H3 grid", flush=True)
+        print(f"[dvf] {script.name} missing — skipping {skip_label or label}", flush=True)
         return
     try:
-        spec = importlib.util.spec_from_file_location("build_h3", script)
+        spec = importlib.util.spec_from_file_location(script.stem, script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        print("[dvf] building the H3 grid", flush=True)
-        module.build(db_path)
+        print(f"[dvf] building {label}", flush=True)
+        if name == "sections":
+            module.build(db_path, departments=module.departments_from_env())
+        else:
+            module.build(db_path)
     except Exception as e:
-        print(f"[dvf] H3 grid failed ({type(e).__name__}: {e}) — run "
+        print(f"[dvf] {error_label} failed ({type(e).__name__}: {e}) — run "
               f"`python {script} {db_path}` once the cause is fixed", flush=True)
+
+
+def _build_h3(db_path: Path) -> None:
+    _build_reference(db_path, "h3", "the H3 grid", error_label="H3 grid")
 
 
 def _build_sections(db_path: Path) -> None:
-    """Section medians and outlines (build_sections.py, same directory).
-
-    Same contract as `_build_h3`: loaded by path, and a failure is reported
-    without failing the sales build.
-    """
-    import importlib.util
-
-    script = Path(__file__).resolve().parent / "build_sections.py"
-    if not script.exists():
-        print(f"[dvf] {script.name} missing — skipping the cadastral sections", flush=True)
-        return
-    try:
-        spec = importlib.util.spec_from_file_location("build_sections", script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        print("[dvf] building the cadastral sections", flush=True)
-        module.build(db_path, departments=module.departments_from_env())
-    except Exception as e:
-        print(f"[dvf] sections failed ({type(e).__name__}: {e}) — run "
-              f"`python {script} {db_path}` once the cause is fixed", flush=True)
+    _build_reference(db_path, "sections", "the cadastral sections", error_label="sections")
 
 
 def _build_pois(db_path: Path) -> None:
-    """Stations and schools (build_pois.py, same directory).
-
-    Same contract as `_build_h3`: loaded by path, and a failure is reported
-    without failing the sales build — the previous reference stays.
-    """
-    import importlib.util
-
-    script = Path(__file__).resolve().parent / "build_pois.py"
-    if not script.exists():
-        print(f"[dvf] {script.name} missing — skipping stations and schools", flush=True)
-        return
-    try:
-        spec = importlib.util.spec_from_file_location("build_pois", script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        print("[dvf] building the stations and schools reference", flush=True)
-        module.build(db_path)
-    except Exception as e:
-        print(f"[dvf] stations and schools failed ({type(e).__name__}: {e}) — run "
-              f"`python {script} {db_path}` once the cause is fixed", flush=True)
-
+    _build_reference(db_path, "pois", "the stations and schools reference",
+                     error_label="stations and schools", skip_label="stations and schools")
 
 def _build_places(db_path: Path) -> None:
     """Shops, health and stops (build_places.py, same directory).
@@ -374,26 +340,7 @@ def _build_places(db_path: Path) -> None:
 
 
 def _build_rents(db_path: Path) -> None:
-    """Rents per commune (build_rents.py, same directory).
-
-    Same contract as `_build_h3`: loaded by path, and a failure is reported
-    without failing the sales build — the previous reference stays.
-    """
-    import importlib.util
-
-    script = Path(__file__).resolve().parent / "build_rents.py"
-    if not script.exists():
-        print(f"[dvf] {script.name} missing — skipping the rents per commune", flush=True)
-        return
-    try:
-        spec = importlib.util.spec_from_file_location("build_rents", script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        print("[dvf] building the rents per commune", flush=True)
-        module.build(db_path)
-    except Exception as e:
-        print(f"[dvf] rents failed ({type(e).__name__}: {e}) — run "
-              f"`python {script} {db_path}` once the cause is fixed", flush=True)
+    _build_reference(db_path, "rents", "the rents per commune", error_label="rents")
 
 
 if __name__ == "__main__":

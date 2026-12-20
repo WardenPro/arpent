@@ -408,24 +408,7 @@ def explain(penalties: Sequence[Penalty]) -> list[dict]:
     ]
 
 
-# ------------------------------------------------------- the property grade
-#
-# `detect_underpriced` and the map's `score_one` used to assemble the four
-# primitives above themselves, each with its own copy of the basis rules, under
-# a comment in both files promising "the map and the MCP tool cannot disagree".
-# They did. On an 800 m² plot against a tight cohort the dimension fit came out
-# 0.99 on the map and 0.20 in the tool, because only the map scaled the
-# tolerance with the parcel; on a parking the tool scored a dimension it had
-# already decided not to measure, and every box lost ~20 % of comparability for
-# having no habitable surface. A prose promise is not a mechanism, so the model
-# lives here once and both callers ask for it.
-
-
-# Below this the dimension term is dropped entirely rather than scored: see
-# `_dimension_tolerance`.
-_BUILT_SURFACE_TOLERANCE_M2 = 10.0
-_LAND_SURFACE_TOLERANCE_M2 = 50.0
-_LAND_SURFACE_TOLERANCE_PCT = 0.25
+# ------------------------------------------------------- map and MCP grades
 
 
 @dataclass(frozen=True)
@@ -449,6 +432,48 @@ class Grade:
     score: float
 
 
+def _grade(
+    *, value: float, reference: float, z: Optional[float], decote_pct: float,
+    comp: float, cohort_size: int, cohort_values: Sequence[float], penalties: list[Penalty],
+) -> Grade:
+    conf_raw, conf_label = confidence(
+        cohort_size=cohort_size, cohort_values=cohort_values, comparability_score=comp,
+    )
+    penalty_factor = combine_penalties(penalties)
+    return Grade(
+        value=value, cohort_median=reference, z=z, decote_pct=decote_pct,
+        comparability=comp, confidence_raw=conf_raw, confidence=conf_label,
+        penalties=penalties, penalty_factor=penalty_factor,
+        score=final_score(z=z, confidence_raw=conf_raw, penalty_factor=penalty_factor),
+    )
+
+
+def grade_car(
+    *, price: float, year: int, mileage_km: int, reference: float, z: Optional[float],
+    cohort_size: int, prices: Sequence[float], years: Sequence[int], kms: Sequence[int],
+    text: str,
+) -> Grade:
+    """Grade against a fitted price or a nearest-neighbour median.
+
+    Check both dimensions even with a fit: a model trained on 2015–2021
+    cars can still extrapolate a price for a 2004 car it never saw.
+    """
+    comp = comparability([
+        dimension_fit(mileage_km, kms, min_tolerance=20_000.0),
+        dimension_fit(year, years, min_tolerance=2.0),
+    ])
+    return _grade(
+        value=price, reference=reference, z=z, decote_pct=(reference - price) / reference * 100.0,
+        comp=comp, cohort_size=cohort_size, cohort_values=prices,
+        penalties=text_penalties(text, CAR_RULES),
+    )
+
+
+_BUILT_SURFACE_TOLERANCE_M2 = 10.0
+_LAND_SURFACE_TOLERANCE_M2 = 50.0
+_LAND_SURFACE_TOLERANCE_PCT = 0.25
+
+
 def _dimension_tolerance(basis: str, surface: Optional[float]) -> Optional[float]:
     """Floor for the surface fit, or None when surface is not a dimension here.
 
@@ -464,6 +489,19 @@ def _dimension_tolerance(basis: str, surface: Optional[float]) -> Optional[float
         return max(_LAND_SURFACE_TOLERANCE_M2,
                    (surface or 0.0) * _LAND_SURFACE_TOLERANCE_PCT)
     return _BUILT_SURFACE_TOLERANCE_M2
+
+
+def property_value(price: float, surface: Optional[float], basis: str) -> float:
+    """The asking price in the cohort's unit, before any scoring."""
+    if basis == "unit":
+        return price
+    if surface is not None and surface > 0:
+        return price / surface
+    raise ValueError(f"basis {basis!r} needs a positive surface, got {surface!r}")
+
+
+def property_discount_pct(value: float, median_value: float) -> float:
+    return (median_value - value) / median_value * 100.0 if median_value else 0.0
 
 
 def grade_property(
@@ -493,14 +531,7 @@ def grade_property(
     gradeable), so a missing one here is a caller bug and says so rather than
     silently dividing by a stand-in.
     """
-    if basis == "unit":
-        value = price
-    # equivalent mutant: `surface >= 0` differs from `> 0` only at 0, which the
-    # truth test before it already turns away
-    elif surface and surface > 0:
-        value = price / surface
-    else:
-        raise ValueError(f"basis {basis!r} needs a positive surface, got {surface!r}")
+    value = property_value(price, surface, basis)
     median_value = median(cohort_values) if cohort_median is None else cohort_median
 
     fits = [proximity_fit(radius_m)]
@@ -508,14 +539,6 @@ def grade_property(
     if tolerance is not None:
         fits.insert(0, dimension_fit(surface, cohort_surfaces,
                                      min_tolerance=tolerance))
-    comp = comparability(fits)
-
-    z = robust_z(value, cohort_values)
-    conf_raw, conf_label = confidence(
-        cohort_size=len(cohort_values), cohort_values=cohort_values,
-        comparability_score=comp,
-    )
-
     penalties = text_penalties(text, RULES_BY_BASIS[basis])
     # Only built property carries a diagnosis. A letter on a plot or a box came
     # from a mislabelled ad, not from a DPE.
@@ -523,19 +546,9 @@ def grade_property(
     if basis == "built" and letter in DPE_PENALTY:
         factor, note = DPE_PENALTY[letter]
         penalties.append(Penalty(f"dpe_{letter.lower()}", factor, note))
-    penalty_factor = combine_penalties(penalties)
-
-    return Grade(
-        value=value,
-        cohort_median=median_value,
-        z=z,
-        decote_pct=((median_value - value) / median_value * 100.0
-                    if median_value else 0.0),
-        comparability=comp,
-        confidence_raw=conf_raw,
-        confidence=conf_label,
-        penalties=penalties,
-        penalty_factor=penalty_factor,
-        score=final_score(z=z, confidence_raw=conf_raw,
-                          penalty_factor=penalty_factor),
+    return _grade(
+        value=value, reference=median_value, z=robust_z(value, cohort_values),
+        decote_pct=property_discount_pct(value, median_value),
+        comp=comparability(fits), cohort_size=len(cohort_values),
+        cohort_values=cohort_values, penalties=penalties,
     )

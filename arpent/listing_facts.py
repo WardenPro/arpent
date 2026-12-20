@@ -557,10 +557,11 @@ def _eur(v: float) -> str:
 
 # ------------------------------------------------------------------ check
 
+_QUOTES = str.maketrans("’‘`«»“”", "'" * 3 + '"' * 4)
+
+
 def _norm(s: str) -> str:
-    s = unicodedata.normalize("NFKC", s)
-    s = s.translate(str.maketrans({"’": "'", "‘": "'", "`": "'", "«": '"', "»": '"',
-                                   "“": '"', "”": '"'}))
+    s = unicodedata.normalize("NFKC", s).translate(_QUOTES)
     return " ".join(s.lower().split())
 
 

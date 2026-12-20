@@ -99,7 +99,8 @@ describe('NotificationsPage', () => {
   })
 
   it('switches a saved search’s alerts', async () => {
-    let search = SEARCH
+    const query = 'city=Nancy&q=avec%20terrasse&q=garage+double'
+    let search = { ...SEARCH, query }
     let patched: unknown = null
     stubApi({
       'GET /api/v1/me/searches': () => ({ body: [search] }),
@@ -112,6 +113,10 @@ describe('NotificationsPage', () => {
     renderPage(<NotificationsPage />)
     expect(await screen.findByText('Aucune notification pour l’instant.')).toBeInTheDocument()
     const drop = await screen.findByLabelText('Baisses de prix pour « Nancy »')
+    expect(screen.getByRole('link', { name: 'Nancy' })).toHaveAttribute(
+      'href',
+      `/annonces?${query}`,
+    )
     expect(drop).not.toBeChecked()
     await userEvent.click(drop)
     await waitFor(() => expect(drop).toBeChecked())

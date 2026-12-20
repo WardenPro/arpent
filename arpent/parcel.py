@@ -26,7 +26,8 @@ import asyncio
 import datetime as dt
 import json
 import os
-from typing import Any, Optional
+from collections.abc import Awaitable
+from typing import Any, Optional, TypeVar
 
 import httpx
 
@@ -152,6 +153,19 @@ async def zoning_at(lat: float, lng: float, insee: Optional[str] = None) -> dict
     return await _zone_layers(lat, lng) or await _no_plan_reading(insee)
 
 
+_T = TypeVar("_T")
+
+
+async def _both(first: Awaitable[_T], second: Awaitable[_T]) -> tuple[_T, _T]:
+    """Wait for both sources, then report errors in request order."""
+    left, right = await asyncio.gather(first, second, return_exceptions=True)
+    if isinstance(left, BaseException):
+        raise left
+    if isinstance(right, BaseException):
+        raise right
+    return left, right
+
+
 async def _zone_layers(lat: float, lng: float) -> Optional[dict]:
     """The PLU zone or carte communale sector under the point, or None.
 
@@ -160,14 +174,9 @@ async def _zone_layers(lat: float, lng: float) -> Optional[dict]:
     endpoint, which may hold the plan, is down.
     """
     geom = {"geom": _geom(lat, lng)}
-    zone_answer, sector_answer = await asyncio.gather(
+    zone_answer, sector_answer = await _both(
         _features(_ZONE_URBA, geom), _features(_SECTEUR_CC, geom),
-        return_exceptions=True,
     )
-    if isinstance(zone_answer, BaseException):
-        raise zone_answer
-    if isinstance(sector_answer, BaseException):
-        raise sector_answer
     if zone_answer:
         return _plu_reading(zone_answer[0].get("properties") or {})
     if sector_answer:
@@ -329,13 +338,7 @@ async def land_report(lat: float, lng: float, *, insee: Optional[str] = None,
     # out together: in series, with retries, they could outlast the dossier's
     # per-source timeout. Only the RNU check needs the parcel's commune, and it
     # is asked only when no zone answered.
-    parcel_answer, layers = await asyncio.gather(
-        parcel_at(lat, lng), _zone_layers(lat, lng), return_exceptions=True,
-    )
-    for answer in (parcel_answer, layers):
-        if isinstance(answer, BaseException):
-            raise answer
-    parcel: Optional[dict] = parcel_answer  # type: ignore[assignment]
+    parcel, layers = await _both(parcel_at(lat, lng), _zone_layers(lat, lng))
     zoning = layers or await _no_plan_reading(
         (parcel or {}).get("code_insee") or insee)
     report: dict[str, Any] = {"parcel": parcel, "zoning": zoning}

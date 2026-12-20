@@ -177,8 +177,13 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
                  user: CurrentUser) -> StreamingResponse:
     """Envoie un message ; la réponse arrive en flux SSE, et continue si on part."""
     chat = _own_chat(db, user, chat_id)
-    if len(_own_documents(db, user.id, body.document_ids)) != len(set(body.document_ids)):
-        raise HTTPException(status_code=404, detail="document introuvable")
+    # The detached turn reads the files in request order. Check ownership here by id only.
+    requested = set(body.document_ids)
+    if requested:
+        owned = db.scalars(select(Document.id).where(Document.user_id == user.id,
+                                                     Document.id.in_(requested)))
+        if set(owned) != requested:
+            raise HTTPException(status_code=404, detail="document introuvable")
     if CHAT.blocked(user.id):
         raise HTTPException(status_code=429, detail="trop de messages, réessayez dans quelques minutes")
     CHAT.hit(user.id)
@@ -294,15 +299,6 @@ def _criteria(body: MessageIn) -> Optional[dict[str, Any]]:
     if isinstance(form, str):  # the schema has the same bounds: kept as a last guard
         raise HTTPException(status_code=400, detail=form)
     return form or None
-
-
-def _own_documents(db: Session, user_id: str, ids: list[str]) -> list[Document]:
-    """The person's documents among `ids`, in the order given (T4)."""
-    if not ids:
-        return []
-    found = {d.id: d for d in db.scalars(select(Document).where(
-        Document.id.in_(ids), Document.user_id == user_id))}
-    return [found[i] for i in dict.fromkeys(ids) if i in found]
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:

@@ -22,7 +22,7 @@ export function legendClasses(breaks: number[], priced = true): LegendClass[] {
   }))
 }
 
-function stepOn(prop: string, breaks: number[]): ExpressionSpecification {
+export function stepOn(prop: 'value' | 'cell_value', breaks: number[]): ExpressionSpecification {
   const value: ExpressionSpecification = ['to-number', ['get', prop]]
   const classes: (number | string)[] = [PALETTE[0]!]
   breaks.forEach((b, i) => classes.push(b, PALETTE[Math.min(i + 1, PALETTE.length - 1)]!))

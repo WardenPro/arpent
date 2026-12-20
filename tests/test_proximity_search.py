@@ -7,6 +7,7 @@ tests/test_proximity.py's business, how they are searched is this file's.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
@@ -40,9 +41,7 @@ def near(explorer):  # noqa: F811
             "elementaire_m=?, college_m=?, lycee_m=?, proximity_at=1 WHERE id=?", (*d, lid))
     conn.commit()
     conn.close()
-    cache_search._proximity_checked.clear()
-    yield explorer
-    cache_search._proximity_checked.clear()
+    return explorer
 
 
 @pytest.fixture
@@ -112,12 +111,18 @@ def test_the_school_column_is_a_whitelist():
 
 # ----------------------------------------------- a cache not migrated yet
 
-def test_a_v6_cache_knows_no_distance(explorer, monkeypatch):  # noqa: F811
+def test_a_v6_cache_knows_no_distance(explorer):  # noqa: F811
     """The site reads listings.db without migrating it: until the MCP server
     or the indexer adds the columns, a distance filter matches nothing, a
     distance sort falls back to the newest, and no card claims a distance."""
-    cache_search._proximity_checked.clear()
-    monkeypatch.setattr(cache_search, "_has_proximity_columns", lambda: False)
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn:
+        # SQLite 3.46 can leave a broken CREATE statement after DROP COLUMN near a comment.
+        missing = {*cache_search.PROXIMITY_COLUMNS, "proximity_at"}
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(listings)") if r[1] not in missing]
+        conn.execute("ALTER TABLE listings RENAME TO source_v7")
+        conn.execute(f"CREATE TABLE listings AS SELECT {', '.join(cols)} FROM source_v7")
+        conn.execute("PRAGMA user_version = 6")
+        conn.commit()
     assert search(station_max_m=1000)["total"] == 0
     assert search(school_max_m=1000)["total"] == 0
     recent = ids(search(sort="recent"))
@@ -128,16 +133,13 @@ def test_a_v6_cache_knows_no_distance(explorer, monkeypatch):  # noqa: F811
 
 def test_a_missing_column_is_looked_for_again(explorer, monkeypatch):  # noqa: F811
     calls = []
-    monkeypatch.setattr(cache_search, "query", lambda sql, params=(): calls.append(sql) or [])
-    cache_search._proximity_checked.clear()
+    monkeypatch.setattr(duck, "query", lambda sql, params=(): calls.append(params) or [])
     assert cache_search._has_proximity_columns() is False
     assert cache_search._has_proximity_columns() is False   # cached for a while
-    assert len(calls) == 1
-    key = next(iter(cache_search._proximity_checked))
-    cache_search._proximity_checked[key] = (1.0, False)      # long ago
+    assert calls == [("proximity_at",)]
+    monkeypatch.setattr(duck, "_RECHECK_S", 0.0)
     assert cache_search._has_proximity_columns() is False
     assert len(calls) == 2
-    cache_search._proximity_checked.clear()
 
 
 # ------------------------------------------------------------------ API

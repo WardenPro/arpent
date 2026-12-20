@@ -221,6 +221,29 @@ async def test_an_http_error_is_raised_once_the_retries_are_spent(monkeypatch):
     assert len(seen) == 6
 
 
+@pytest.mark.parametrize("both_fail", [True, False])
+async def test_land_report_waits_for_both_sources_and_raises_in_order(monkeypatch, both_fail):
+    import asyncio
+
+    finished = []
+
+    async def cadastre(lat, lng):
+        await asyncio.sleep(0)
+        finished.append("cadastre")
+        if both_fail:
+            raise RuntimeError("cadastre")
+
+    async def zoning(lat, lng):
+        finished.append("zoning")
+        raise RuntimeError("zoning")
+
+    monkeypatch.setattr(parcel, "parcel_at", cadastre)
+    monkeypatch.setattr(parcel, "_zone_layers", zoning)
+    with pytest.raises(RuntimeError, match="cadastre" if both_fail else "zoning"):
+        await parcel.land_report(46.31, 6.44)
+    assert finished == ["zoning", "cadastre"]
+
+
 # ---------- surface check ----------
 
 @pytest.mark.parametrize("announced, cadastral, verdict", [

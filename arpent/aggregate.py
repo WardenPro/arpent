@@ -4,16 +4,12 @@ from __future__ import annotations
 import statistics
 from typing import Optional
 
-from .filters import listing_surface
+from .filters import listing_price, listing_surface
 from .schemas import Listing
 
 
-def _price(l: Listing) -> Optional[float]:
-    return l.price.amount if l.price else None
-
-
 def _price_per_sqm(l: Listing) -> Optional[float]:
-    p = _price(l)
+    p = listing_price(l)
     s = listing_surface(l)
     if p is None or s is None or s <= 0:
         return None
@@ -21,22 +17,20 @@ def _price_per_sqm(l: Listing) -> Optional[float]:
 
 
 _METRICS = {
-    "price": _price,
+    "price": listing_price,
     "price_per_sqm": _price_per_sqm,
     "surface": listing_surface,
 }
 
 
-def _quantile(values: list[float], q: float) -> Optional[float]:
-    if not values:
-        return None
-    if len(values) == 1:
-        return values[0]
-    s = sorted(values)
-    pos = q * (len(s) - 1)
-    lo, hi = int(pos), min(int(pos) + 1, len(s) - 1)
+def _quantile(ordered: list[float], q: float) -> float:
+    """Interpolate in a non-empty, sorted sample."""
+    if len(ordered) == 1:
+        return ordered[0]
+    pos = q * (len(ordered) - 1)
+    lo, hi = int(pos), min(int(pos) + 1, len(ordered) - 1)
     frac = pos - lo
-    return s[lo] * (1 - frac) + s[hi] * frac
+    return ordered[lo] * (1 - frac) + ordered[hi] * frac
 
 
 def stats(listings: list[Listing], metric: str = "price") -> dict:
@@ -50,12 +44,14 @@ def stats(listings: list[Listing], metric: str = "price") -> dict:
     values = [v for v in (fn(l) for l in listings) if v is not None and v > 0]
     if not values:
         return {"metric": metric, "count": 0}
+    mean = statistics.fmean(values)
+    values.sort()
     return {
         "metric": metric,
         "count": len(values),
-        "min": min(values),
-        "max": max(values),
-        "mean": statistics.fmean(values),
+        "min": values[0],
+        "max": values[-1],
+        "mean": mean,
         "median": statistics.median(values),
         "p25": _quantile(values, 0.25),
         "p75": _quantile(values, 0.75),
@@ -71,12 +67,13 @@ def with_gap_from_median(listings: list[Listing], metric: str = "price_per_sqm")
     if metric not in _METRICS:
         raise ValueError(f"unknown metric '{metric}'")
     fn = _METRICS[metric]
-    values = [v for v in (fn(l) for l in listings) if v is not None and v > 0]
-    median = statistics.median(values) if values else None
+    values = [fn(listing) for listing in listings]
+    positive = [v for v in values if v is not None and v > 0]
+    median = statistics.median(positive) if positive else None
     out: list[dict] = []
-    for l in listings:
-        v = fn(l)
-        d = l.model_dump()
+    # equivalent mutant: each listing contributes one value, so strict never sees a length mismatch
+    for listing, v in zip(listings, values, strict=True):
+        d = listing.model_dump()
         d["_metric"] = metric
         d["_value"] = v
         if v is not None and median:

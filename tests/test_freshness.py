@@ -139,6 +139,35 @@ def test_searches_the_cache_cannot_answer_are_left_alone():
     assert freshness.request_of("x", None, odd, 1, 20) is None
 
 
+def test_stored_search_includes_both_price_limits_and_the_minimum_area(city):
+    samples = [(99_999, 60), (100_000, 50), (110_000, 49), (120_000, 70), (120_001, 70)]
+    store.upsert_listings(
+        (Listing(site="fresh", id=f"{city}-{price}", url="u", title="Maison",
+                 price=Money(amount=price), location=Location(city=city)),
+         {"kind": "for_sale", "surface": area})
+        for price, area in samples
+    )
+    filters = SearchFilters(kind="for_sale", city=city, price_min=100_000, price_max=120_000,
+                            surface_min=50)
+    total, rows = freshness.stored(freshness.request_of("fresh", None, filters, 1, 10), 0)
+    assert total == 2 and {row["price"] for row in rows} == {100_000, 120_000}
+
+
+def test_stored_search_combines_keywords_synonyms_and_unknown_features(city):
+    descriptions = ["Vue, garage et véranda", "Vue et place de stationnement",
+                    "Vue et véranda", "Garage et véranda"]
+    store.upsert_listings(
+        (Listing(site="fresh", id=f"{city}-{i}", url="u", title="Maison",
+                 description=text, location=Location(city=city)), {"kind": "for_sale"})
+        for i, text in enumerate(descriptions)
+    )
+    filters = SearchFilters(kind="for_sale", city=city, features=["PARKING", "VERANDA"])
+    req = freshness.request_of("fresh", "Vue", filters, 1, 10)
+    total, rows = freshness.stored(req, 0)
+    assert total == 1
+    assert rows[0]["id"] == f"{city}-0"
+
+
 # ------------------------------------------------------------------ leases
 
 def test_a_lease_has_one_holder_until_released_or_expired(tmp_path):
@@ -270,6 +299,20 @@ async def test_a_search_without_kind_or_place_is_never_served_from_the_cache(sit
     a = await search(site="fresh", query="maison", limit=3)
     assert a["source"] == "live"
     assert freshness.request_of("fresh", "maison", SearchFilters(), 1, 3) is None
+
+
+async def test_response_cache_without_area_respects_backend_and_refresh(site, city):
+    from arpent.server import search
+
+    # No kind: only the exact-response cache can answer.
+    params = {"site": "fresh", "query": city, "filters": {"price_min": 0, "rooms_min": 1}}
+    first = await search(**params)
+    repeat = await search(site="fresh", query=city, filters={"rooms_min": 1, "price_min": 0})
+    assert first == repeat and site.calls == 1
+    await search(**params, backend="browser")
+    await search(**params, refresh=True)
+    await search(**params, max_age_days=0)
+    assert site.calls == 4
 
 
 async def test_a_held_lease_is_waited_for_then_ignored(site, city):

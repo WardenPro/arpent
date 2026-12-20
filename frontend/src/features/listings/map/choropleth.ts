@@ -1,4 +1,5 @@
 import type { Feature, FeatureCollection } from 'geojson'
+import { useMemo } from 'react'
 import type { CommunesMap } from '../../../api/client'
 import { useCommunes, type Bbox, type MapKind, type SectionsMap } from '../../../api/map'
 import { SECTIONS_MIN_ZOOM, useSections } from '../../map/sections'
@@ -139,11 +140,16 @@ export function useChoropleth(
   // Sale prices only, whatever the market shown: `kind` does not apply.
   const sections = useSections(source === 'section' ? bbox : null)
   const query = source === 'section' ? sections : communes
-  return {
-    data:
+  // A new object makes MapLibre reload every polygon, even on a row hover.
+  const data = useMemo(
+    () =>
       source === 'section'
         ? sections.data && fromSections(sections.data)
         : communes.data && fromCommunes(communes.data),
+    [source, sections.data, communes.data],
+  )
+  return {
+    data,
     loading: query.isFetching || (bbox !== null && query.isPending),
     error: query.isError,
   }

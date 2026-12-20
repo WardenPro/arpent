@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import unicodedata
+from contextlib import closing
 from typing import Any, Optional
 
 log = logging.getLogger(__name__)
@@ -92,8 +93,7 @@ def resolve(city: str, department: Optional[str] = None) -> list[dict]:
     for code, name in _CITY_NAMES.items():
         if _fold(city) == _fold(name):
             return [{"insee": code, "commune": name, "department": code[:2]}]
-    con = _connect()
-    try:
+    with closing(_connect()) as con:
         if not _available(con):
             return []
         rows = con.execute(
@@ -102,8 +102,6 @@ def resolve(city: str, department: Optional[str] = None) -> list[dict]:
                  AND (? IS NULL OR departement = ?)
                ORDER BY code_commune LIMIT 10""",
             [_fold(city), department, department]).fetchall()
-    finally:
-        con.close()
     return [{"insee": c, "commune": n, "department": d} for c, n, d in rows]
 
 
@@ -148,13 +146,10 @@ def reference(insee: str, property_type: Optional[str] = None,
     """
     insee = insee.strip().upper()
     asked = segment_for(property_type, rooms)
-    con = _connect()
-    try:
+    with closing(_connect()) as con:
         if not _available(con):
             return None
         row = _lookup(con, insee, asked)
-    finally:
-        con.close()
     if row is None:
         return None
     return _shape(row, asked, surface)
@@ -316,8 +311,7 @@ def estimate_many(items: list[dict], *, insee: Optional[str] = None,
     assert insee is not None
     insee = insee.strip().upper()
     entries: list[dict] = []
-    con = _connect()
-    try:
+    with closing(_connect()) as con:
         if not _available(con):
             return _no_reference(insee)
         rows: dict[str, Optional[dict]] = {}
@@ -344,8 +338,6 @@ def estimate_many(items: list[dict], *, insee: Optional[str] = None,
                                                   f"« {SEGMENT_LABELS[asked]} » ici"})
                 continue
             entries.append({**entry, **_shape(row, asked, surface)})
-    finally:
-        con.close()
     priced = [e for e in entries if "error" not in e]
     if not priced:
         return {**_no_reference(insee), "estimates": entries}

@@ -62,12 +62,18 @@ def logout(request: Request, response: Response, db: DB) -> None:
     auth.clear_session_cookie(response)
 
 
+def _check_link_rate(request: Request) -> str:
+    ip = auth.client_ip(request)
+    key = f"ip:{ip}"
+    if ratelimit.REGISTER.blocked(key):
+        raise HTTPException(status_code=429, detail="trop de tentatives")
+    ratelimit.REGISTER.hit(key)
+    return ip
+
+
 @router.get("/invite/{token}", response_model=InviteInfo, responses={404: {"model": ApiError}, **_429})
 def invite(token: Annotated[str, Path(max_length=100)], request: Request, db: DB) -> Any:
-    ip = f"ip:{auth.client_ip(request)}"
-    if ratelimit.REGISTER.blocked(ip):
-        raise HTTPException(status_code=429, detail="trop de tentatives")
-    ratelimit.REGISTER.hit(ip)
+    _check_link_rate(request)
     found = accounts.pending_invite(db, token)
     if found is None:
         raise HTTPException(status_code=404, detail="invitation invalide ou expirée")
@@ -78,10 +84,7 @@ def invite(token: Annotated[str, Path(max_length=100)], request: Request, db: DB
     400: {"model": ApiError}, 403: {"model": ApiError}, 404: {"model": ApiError},
     409: {"model": ApiError}, **_429})
 def register(body: RegisterIn, request: Request, response: Response, db: DB) -> Any:
-    ip = auth.client_ip(request)
-    if ratelimit.REGISTER.blocked(f"ip:{ip}"):
-        raise HTTPException(status_code=429, detail="trop de tentatives")
-    ratelimit.REGISTER.hit(f"ip:{ip}")
+    ip = _check_link_rate(request)
     try:
         user = accounts.accept_invite(db, body.token, body.email, body.name, body.password)
     except accounts.AccountError as e:
@@ -95,10 +98,7 @@ def register(body: RegisterIn, request: Request, response: Response, db: DB) -> 
 
 @router.get("/reset/{token}", response_model=ResetInfo, responses={404: {"model": ApiError}, **_429})
 def reset_info(token: Annotated[str, Path(max_length=100)], request: Request, db: DB) -> Any:
-    ip = f"ip:{auth.client_ip(request)}"
-    if ratelimit.REGISTER.blocked(ip):
-        raise HTTPException(status_code=429, detail="trop de tentatives")
-    ratelimit.REGISTER.hit(ip)
+    _check_link_rate(request)
     found = accounts.pending_reset(db, token)
     if found is None:
         raise HTTPException(status_code=404, detail="lien invalide ou expiré")
@@ -109,10 +109,7 @@ def reset_info(token: Annotated[str, Path(max_length=100)], request: Request, db
 @router.post("/reset", response_model=Me, responses={
     400: {"model": ApiError}, 404: {"model": ApiError}, **_429})
 def reset(body: ResetIn, request: Request, response: Response, db: DB) -> Any:
-    ip = auth.client_ip(request)
-    if ratelimit.REGISTER.blocked(f"ip:{ip}"):
-        raise HTTPException(status_code=429, detail="trop de tentatives")
-    ratelimit.REGISTER.hit(f"ip:{ip}")
+    ip = _check_link_rate(request)
     try:
         user = accounts.use_reset(db, body.token, body.password)
     except accounts.AccountError as e:

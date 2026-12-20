@@ -40,7 +40,6 @@ interface Props {
   model: string | null
   onModel: (id: string) => void
   specialists?: SpecialistsChoice
-  placeholder?: string
 }
 
 /** Pasted or dropped files: images and PDFs, joined as « + » would. */
@@ -69,7 +68,7 @@ function useDroppedFiles(attached: DocumentRef[], onAttached: (docs: DocumentRef
 
 /** « Répondre à Assistant… » with the model picker (« Rapide ») and the mic. */
 export function Composer(props: Props) {
-  const { onSend, busy, models, model, onModel, placeholder, attached, onAttached } = props
+  const { onSend, busy, models, model, onModel, attached, onAttached } = props
   const { specialists, onStop, draftKey } = props
   const [text, setShown] = useState(() => readDraft(draftKey))
   // Another conversation: its own draft, read while rendering rather than after.
@@ -103,6 +102,13 @@ export function Composer(props: Props) {
     setDragging(true)
   }
   const chosen = models.find((m) => m.id === model)
+  const modelOptions =
+    models.length > 1 &&
+    models.map((m) => (
+      <option key={m.id} value={m.id}>
+        {optionLabel(m, true)}
+      </option>
+    ))
   const unseen = attached.some((d) => d.image) && chosen && !chosen.vision ? chosen : null
   const [listening, setListening] = useState(false)
   const stop = useRef<(() => void) | null>(null)
@@ -194,28 +200,24 @@ export function Composer(props: Props) {
         rows={2}
         maxLength={4000}
         aria-label="Votre message"
-        placeholder={placeholder ?? 'Répondre à Assistant…'}
+        placeholder="Répondre à Assistant…"
         className="block w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-muted"
       />
       <div className="mt-1 flex items-center justify-end gap-1.5">
         <div className="mr-auto">
           <DocumentPicker attached={attached} onAttach={(d) => onAttached([...attached, d])} />
         </div>
-        {models.length > 1 && (
+        {modelOptions && (
           <select
             aria-label="Modèle"
             value={model ?? ''}
             onChange={(e) => onModel(e.target.value)}
             className="rounded-md bg-transparent px-1.5 py-1 text-xs text-muted hover:text-fg"
           >
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {optionLabel(m, true)}
-              </option>
-            ))}
+            {modelOptions}
           </select>
         )}
-        {specialists && models.length > 1 && (
+        {specialists && modelOptions && (
           <select
             aria-label="Modèle des spécialistes"
             title="Modèle des spécialistes : « $ » moins cher, « $$$ » plus cher"
@@ -224,11 +226,7 @@ export function Composer(props: Props) {
             className="rounded-md bg-transparent px-1.5 py-1 text-xs text-muted hover:text-fg"
           >
             <option value="">{specialists.defaultLabel}</option>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {optionLabel(m, true)}
-              </option>
-            ))}
+            {modelOptions}
           </select>
         )}
         {models.length === 1 && (

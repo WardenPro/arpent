@@ -54,15 +54,6 @@ export function useCreateChat() {
   })
 }
 
-export function useDeleteChat() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) =>
-      api.DELETE('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } } }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['chats'] }),
-  })
-}
-
 export function useListingCards(ids: string[]) {
   return useQuery({
     queryKey: ['cards', ids],

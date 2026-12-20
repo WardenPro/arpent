@@ -63,17 +63,13 @@ from ..browser import get_pool, human_move, human_pause, human_scroll
 from ..filters import SearchFilters, matches
 from ..schemas import Listing, Location, Money, SearchResult, Seller
 from .base import ScrapeAdapter, registry
+from .parsing import _JSON_ERRORS, _coordinate, _extract_next_data, _text, _walk
 
 log = logging.getLogger(__name__)
 
 BASE = "https://www.seloger.com"
 SERP_BASE = "https://www.seloger.com/classified-search"
 AUTOCOMPLETE_API = "https://www.seloger.com/search-mfe-bff/autocomplete"
-
-_NEXT_DATA_RE = re.compile(
-    r'<script id="__NEXT_DATA__" type="application/json">(.+?)</script>',
-    re.DOTALL,
-)
 
 # ---------- new SSR constants ----------
 
@@ -109,9 +105,6 @@ _CITY_ZIP_RE = re.compile(r'([^,\n]+),\s*([^(\n]+)\s*\((\d{5})\)')
 _DPE_RE     = re.compile(r'(?:^|\n)\s*([A-G])\s*(?:\n|$)')
 # Title attr: "Appartement à vendre - Annecy - 1 130 000 € - 3 pièces, 2 chambres, 103,8 m²"
 _TITLE_PRICE_RE   = re.compile(r'(' + _NUM_SP + r'+)\s*€')
-_TITLE_ROOMS_RE   = re.compile(r'(\d+)\s*pi[eè]ce', re.I)
-_TITLE_BEDS_RE    = re.compile(r'(\d+)\s*chambre', re.I)
-_TITLE_SURFACE_RE = re.compile(r'([\d,\.]+)\s*m[²2]', re.I)
 
 # ---------- French département code → URL slug ----------
 
@@ -374,6 +367,18 @@ async def _resolve_location_id_via_browser(query: str) -> Optional[str]:
 
 # ---------- new SSR card parser ----------
 
+def _serp_price(match: re.Match[str] | None) -> Optional[Money]:
+    if not match:
+        return None
+    raw = _clean_number_str(match.group(1))
+    if not raw:
+        return None
+    try:
+        return _eur(float(raw))
+    except (ValueError, TypeError):
+        return None
+
+
 def _serp_card_to_listing(
     card_id: str,
     url: str,
@@ -397,27 +402,9 @@ def _serp_card_to_listing(
     if not url:
         url = f"{BASE}/annonces/{card_id}.htm"
 
-    # ---- price from innerText (most reliable) ----
-    price: Optional[Money] = None
-    pm = _PRICE_RE.search(text)
-    if pm:
-        raw = _clean_number_str(pm.group(1))
-        if raw:
-            try:
-                price = _eur(float(raw))
-            except (ValueError, TypeError):
-                pass
-
-    # Fall back: parse from title_attr
+    price = _serp_price(_PRICE_RE.search(text))
     if price is None:
-        tm = _TITLE_PRICE_RE.search(title_attr)
-        if tm:
-            raw = _clean_number_str(tm.group(1))
-            if raw:
-                try:
-                    price = _eur(float(raw))
-                except (ValueError, TypeError):
-                    pass
+        price = _serp_price(_TITLE_PRICE_RE.search(title_attr))
 
     # ---- attributes ----
     attrs: dict[str, str] = {}
@@ -430,17 +417,17 @@ def _serp_card_to_listing(
             attrs["Prix/m²"] = f"{raw} €/m²"
 
     # Rooms — prefer innerText, fall back to title
-    rm = _ROOMS_RE.search(text) or _TITLE_ROOMS_RE.search(title_attr)
+    rm = _ROOMS_RE.search(text) or _ROOMS_RE.search(title_attr)
     if rm:
         attrs["Pièces"] = rm.group(1)
 
     # Bedrooms
-    bm = _BEDS_RE.search(text) or _TITLE_BEDS_RE.search(title_attr)
+    bm = _BEDS_RE.search(text) or _BEDS_RE.search(title_attr)
     if bm:
         attrs["Chambres"] = bm.group(1)
 
     # Surface
-    sm = _SURFACE_RE.search(text) or _TITLE_SURFACE_RE.search(title_attr)
+    sm = _SURFACE_RE.search(text) or _SURFACE_RE.search(title_attr)
     if sm:
         raw = _clean_number_str(sm.group(1))
         if raw:
@@ -451,38 +438,23 @@ def _serp_card_to_listing(
     if dpe_m:
         attrs["Classe énergie"] = dpe_m.group(1)
 
-    # ---- location from innerText ----
+    # The title starts with "Type à vendre - City - ...". Prefer the visible address.
+    # equivalent mutant: splitting beyond the second separator cannot change parts[0] or parts[1]
+    parts = title_attr.split(" - ", 2)
     location: Optional[Location] = None
     cz = _CITY_ZIP_RE.search(text)
     if cz:
-        # group(1) = district/neighbourhood, group(2) = city, group(3) = zipcode
-        city_part = cz.group(2).strip()
-        zipcode = cz.group(3)
-        location = Location(city=city_part, zipcode=zipcode)
-    else:
-        # Fall back: extract city name from title_attr second segment
-        # "Type à vendre - City - price - ..."
-        parts = title_attr.split(" - ")
-        if len(parts) >= 2:
-            location = Location(city=parts[1].strip())
-
-    # ---- category from title_attr first segment ----
-    category: Optional[str] = None
-    if title_attr:
-        first_seg = title_attr.split(" - ")[0].strip()
-        if first_seg:
-            category = first_seg
-
-    # ---- title ----
-    title = title_attr or card_id
+        location = Location(city=cz.group(2).strip(), zipcode=cz.group(3))
+    elif len(parts) >= 2:
+        location = Location(city=parts[1].strip())
 
     return Listing(
         site="seloger",
         id=card_id,
         url=url,
-        title=title,
+        title=title_attr or card_id,
         price=price,
-        category=category,
+        category=parts[0].strip() or None,
         location=location,
         attributes=attrs,
     )
@@ -570,14 +542,13 @@ def _parse_serp_html(html: str) -> tuple[list[Listing], Optional[int]]:
     # Cards
     listings: list[Listing] = []
     for div in soup.find_all(id=re.compile(r'^classified-card-')):
-        # bs4 types every attribute as `str | AttributeValueList`, but only
-        # multi-valued ones (class, rel…) are lists: `id` is always a str.
-        card_id = div["id"].replace("classified-card-", "")  # type: ignore[union-attr]
-        # bs4's `find` overloads want `name` passed whenever `attrs` is; it
-        # defaults to None at runtime, which is what this lookup means.
-        link = div.find(attrs={"data-testid": "card-mfe-covering-link-testid"})  # type: ignore[call-overload]
-        url = (link.get("href") or "") if link else ""
-        title_attr = (link.get("title") or "") if link else ""
+        # equivalent mutant: the id already matched the prefix, so the fallback string is unused
+        card_id = (_text(div.get("id")) or "").replace("classified-card-", "")
+        # equivalent mutant: name defaults to None at runtime but the typed attrs overload needs it
+        link = div.find(name=None, attrs={"data-testid": "card-mfe-covering-link-testid"})
+        attrs = link.attrs if link else {}
+        url = _text(attrs.get("href")) or ""
+        title_attr = _text(attrs.get("title")) or ""
         text = div.get_text("\n")
         listing = _serp_card_to_listing(card_id, url, title_attr, text)
         if listing:
@@ -621,38 +592,6 @@ async def _extract_cards_from_dom(page) -> tuple[list[Listing], Optional[int]]:
 
 # ---------- JSON extraction (legacy BFF path) ----------
 
-# What `json.loads` raises on a page it cannot decode: JSONDecodeError (a
-# ValueError), ValueError past 4 300 digits in a number, RecursionError for
-# arrays or objects nested too deep.
-_JSON_ERRORS = (ValueError, RecursionError)
-
-
-def _extract_next_data(html: str) -> Optional[dict]:
-    m = _NEXT_DATA_RE.search(html)
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(1))
-    except _JSON_ERRORS:
-        return None
-
-
-def _walk(obj: Any):
-    """Every dict and list inside `obj`, `obj` included, depth first.
-
-    Iterative: a payload nested deeper than the recursion limit must not raise.
-    """
-    stack = [obj]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            yield node
-            stack.extend(reversed(list(node.values())))
-        elif isinstance(node, list):
-            yield node
-            stack.extend(reversed(node))
-
-
 # Known paths to the listings array inside __NEXT_DATA__
 _LISTING_PATHS: list[tuple[str, ...]] = [
     ("props", "pageProps", "cards", "list"),
@@ -688,40 +627,21 @@ _INLINE_JSON_RE = re.compile(
     r'<script[^>]*>\s*(\{"[a-z].*?"listings"\s*:.+?)\s*</script>',
     re.DOTALL | re.IGNORECASE,
 )
+_JSON_SCRIPT_RE = re.compile(
+    r'<script[^>]+type="application/json"[^>]*>(.+?)</script>', re.DOTALL,
+)
 
 
 def _extract_from_rendered_html(html: str) -> tuple[list[dict], Optional[int]]:
-    """Fallback parser for BRD-rendered SeLoger pages (js_render=True)."""
-    for m in _WINDOW_STATE_RE.finditer(html):
-        try:
-            data = json.loads(m.group(1))
-            cards, total = parse_search_payload(data)
+    """Read embedded state first, then inline listings, then generic JSON scripts."""
+    for pattern in (_WINDOW_STATE_RE, _INLINE_JSON_RE, _JSON_SCRIPT_RE):
+        for match in pattern.finditer(html):
+            try:
+                cards, total = parse_search_payload(json.loads(match.group(1)))
+            except _JSON_ERRORS:
+                continue
             if cards:
                 return cards, total
-        except _JSON_ERRORS:
-            pass
-
-    for m in _INLINE_JSON_RE.finditer(html):
-        try:
-            data = json.loads(m.group(1))
-            cards, total = parse_search_payload(data)
-            if cards:
-                return cards, total
-        except _JSON_ERRORS:
-            pass
-
-    for m in re.finditer(
-        r'<script[^>]+type="application/json"[^>]*>(.+?)</script>', html, re.DOTALL
-    ):
-        try:
-            data = json.loads(m.group(1))
-            if isinstance(data, dict):
-                cards, total = parse_search_payload(data)
-                if cards:
-                    return cards, total
-        except _JSON_ERRORS:
-            pass
-
     return [], None
 
 
@@ -772,29 +692,22 @@ def parse_search_payload(data: Optional[dict]) -> tuple[list[dict], Optional[int
     if not cards:
         cards = _walk_for_card_list(data)
 
-    total: Optional[int] = None
     for path in _TOTAL_PATHS:
         result = _get_by_path(data, *path)
         if isinstance(result, int) and result > 0:
-            total = result
-            break
-    if total is None:
-        for node in _walk(data):
-            if isinstance(node, dict):
-                t = node.get("total") or node.get("totalCount") or node.get("nbResults")
-                if isinstance(t, int) and t > 0 and total is None:
-                    total = t
+            return cards, result
 
-    return cards, total
+    for node in _walk(data):
+        if isinstance(node, dict):
+            total = node.get("total") or node.get("totalCount") or node.get("nbResults")
+            if isinstance(total, int) and total > 0:
+                return cards, total
+    return cards, None
 
 
 # ---------- listing parsing (legacy JSON BFF cards) ----------
 # Pages are third-party input: a field whose value has another type than the one
 # read there reads as absent, and the rest of the card is still read.
-
-def _text(value: Any) -> Optional[str]:
-    return value if isinstance(value, str) else None
-
 
 def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
@@ -802,17 +715,6 @@ def _dict(value: Any) -> dict:
 
 def _list(value: Any) -> list:
     return value if isinstance(value, list) else []
-
-
-def _coordinate(value: Any) -> Optional[float]:
-    """A finite number, else None: text, a bool, NaN, an int past float range."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _amount(value: Any) -> Any:
@@ -883,8 +785,6 @@ def _parse_seller(card: dict) -> Optional[Seller]:
     return _seller_of(card.get("contact")) or _seller_of(card.get("seller"))
 
 
-_TAG_ROOMS_RE = re.compile(r"(\d+)\s*pi[eè]ce", re.I)
-_TAG_BED_RE   = re.compile(r"(\d+)\s*chambre", re.I)
 _TAG_SURF_RE  = re.compile(r"(\d+(?:[.,]\d+)?)\s*m[²2]", re.I)
 
 
@@ -927,10 +827,10 @@ def _parse_attributes(card: dict) -> dict[str, str]:
             attrs["piscine"] = "oui"
         elif "parking" in tl or "garage" in tl:
             attrs.setdefault("parking", tag)
-        m = _TAG_ROOMS_RE.search(tag)
+        m = _ROOMS_RE.search(tag)
         if m:
             attrs.setdefault("Pièces", m.group(1))
-        m = _TAG_BED_RE.search(tag)
+        m = _BEDS_RE.search(tag)
         if m:
             attrs.setdefault("Chambres", m.group(1))
         m = _TAG_SURF_RE.search(tag)
@@ -1012,8 +912,6 @@ _UFRN_RE = re.compile(
     r'window\["__UFRN_LIFECYCLE_SERVERREQUEST__"\]=JSON\.parse\("(.+?)"\);</script>',
     re.DOTALL,
 )
-
-_CLEAN_PRICE_RE = re.compile(r'(\d[\d\s\xa0 ]*)\s*€')
 
 
 def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:

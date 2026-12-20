@@ -112,6 +112,8 @@ def test_what_counts_as_a_miss(ads, total, first, hit):
 @pytest.mark.parametrize(("data", "expected"), [
     ({"total": 0}, 0),                              # a zero is kept, not read as unknown
     ({"a": {"total": 0}, "b": {"total": 12}}, 12),  # a stray facet cannot hide the count
+    ({"a": [{"total": 7}], "b": {"total": 12}}, 7),  # first positive, depth first
+    ({"total": -1}, 0),
     ({"a": {"total": 0}}, 0),
     ({"a": 1}, None),
     ({"total": "many"}, None),

@@ -1,7 +1,9 @@
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { liftDark } from '../features/map/basemap'
+import type { Bbox } from '../api/map'
+import { blank, liftDark } from '../features/map/basemap'
+import { TILES_PATIENCE_MS } from '../features/map/MapPlaceholder'
 
 /**
  * MapLibre, with its worker wired in. MapLibre 6 finds its worker next to its
@@ -13,6 +15,11 @@ import { liftDark } from '../features/map/basemap'
 maplibregl.setWorkerUrl(workerUrl)
 
 export { maplibregl }
+
+export function bounds(map: maplibregl.Map): Bbox {
+  const b = map.getBounds()
+  return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
+}
 
 /**
  * A map, or null when MapLibre cannot start in this browser. Its constructor
@@ -31,4 +38,29 @@ export function startMap(options: maplibregl.MapOptions): maplibregl.Map | null 
     console.warn('MapLibre ne démarre pas :', error)
     return null
   }
+}
+
+/** Rebuild overlays on each style load, reveal the map after its first complete draw. */
+export function watchBasemap(
+  map: maplibregl.Map,
+  view?: { repaint: () => void; ready: () => void },
+) {
+  let awaitingStyle = true
+  let patience: number | undefined
+  map.on('style.load', () => {
+    awaitingStyle = false
+    if (!view) return
+    // A tile that never answers must not leave the picture of France up forever.
+    window.clearTimeout(patience)
+    patience = window.setTimeout(view.ready, TILES_PATIENCE_MS)
+    view.repaint()
+  })
+  if (view) map.on('load', view.ready)
+  map.on('error', () => {
+    // Only fall back once, never for a tile failing mid-zoom.
+    if (!awaitingStyle) return
+    awaitingStyle = false
+    map.setStyle(blank(), { diff: false })
+  })
+  return () => window.clearTimeout(patience)
 }

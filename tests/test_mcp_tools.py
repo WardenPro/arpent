@@ -80,6 +80,34 @@ async def test_search_is_cached():
 
 
 @pytest.mark.asyncio
+async def test_dvf_rows_and_stats_have_distinct_caches_and_limits(monkeypatch, tmp_path):
+    from arpent import server, store
+    from arpent.opendata import DVFSale
+
+    calls = []
+    sale = DVFSale(valeur_fonciere=120_000, surface_reelle_bati=60, price_per_sqm=2000)
+
+    async def read(**params):
+        calls.append(params)
+        return [sale]
+
+    monkeypatch.setattr(server, "dvf_search", read)
+    monkeypatch.setattr(store, "_DEFAULT_PATH", tmp_path / "dvf-cache.db")
+    criteria = {"code_postal": "54000", "code_commune": "54395", "nom_commune": "Nancy",
+                "type_local": "Maison", "year_min": 2023, "year_max": 2025}
+    for _ in range(2):
+        # A restarted server must reuse both historical keys from disk.
+        monkeypatch.setattr(server, "_cache", server.TTLCache(disk_ttl_seconds=3600))
+        assert await server.dvf(**criteria) == [sale.model_dump()]
+        stats = await server.dvf_stats(**criteria)
+        assert stats["price_per_sqm"]["median"] == 2000
+        assert await server.dvf(**criteria, limit=500) == [sale.model_dump()]
+    assert calls == [{**criteria, "limit": n} for n in (200, 500, 500)]
+    for prefix in ("dvf", "dvf_stats"):
+        assert store.cache_get(f"{prefix}:54000:54395:Nancy:Maison:2023:2025:500") is not None
+
+
+@pytest.mark.asyncio
 async def test_get_listing_resolves_adapter_from_url():
     from arpent.server import get_listing
     result = await get_listing(url="https://example.test/ad/42")

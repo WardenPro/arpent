@@ -111,6 +111,51 @@ def test_price_change_is_recorded_and_missing_price_does_not_erase(db):
     assert store.query_cohort_cars(brand="RENAULT", path=db)[0]["price"] == 7000
 
 
+def test_partial_flat_updates_keep_the_body_and_count_only_real_price_changes(db, monkeypatch):
+    # Build the merge statement here even if a previous test used the same columns.
+    store._update_sql.cache_clear()
+    flat = Listing(site="leboncoin", id="flat", url="https://example.test/flat", title="T3 à Metz")
+
+    def observe(at, price, description):
+        monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: at))
+        flat.price = Money(amount=price) if price is not None else None
+        flat.description = description
+        return store.upsert_listings([(flat, {"kind": "for_sale"})], path=db)["price_changed"]
+
+    assert observe(1000, 120_000.777, "Balcon") == 0
+    assert observe(1100, 120_000.777, "") == 0
+    assert observe(1200, None, None) == 0
+    with store._connect(db) as conn:
+        row = conn.execute("SELECT price, description, last_seen_at FROM listings").fetchone()
+        assert tuple(row) == (120_000.777, "Balcon", 1200)
+    assert observe(1300, 110_000.25, "Balcon et cave") == 1
+    assert _description(db, "flat") == "Balcon et cave"
+    assert store.decote(["flat"], path=db)["flat"]["total_abs"] == 10_000.53
+
+
+def test_only_the_first_known_price_is_backdated_to_the_first_sighting(db):
+    unpriced = car().model_copy(update={"price": None})
+    store.upsert_listings([(unpriced, FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM price_history").fetchone()[0] == 0
+        conn.execute("UPDATE listings SET first_seen_at=1")
+
+    # A half-euro change opens a distinct price level without counting as a price change.
+    result = store.upsert_listings(
+        ((car(price=price), FULL_EXTRA) for price in [8000, 7999.5, 8001]), path=db
+    )
+    assert result == {"inserted": 0, "updated": 3, "price_changed": 1}
+    with store._connect(db) as conn:
+        levels = conn.execute(
+            "SELECT price, observed_at, last_observed_at FROM price_history ORDER BY rowid"
+        ).fetchall()
+    now = levels[0]["last_observed_at"]
+    assert now > 1
+    assert [tuple(row) for row in levels] == [
+        (8000, 1, now), (7999.5, now, now), (8001, now, now)
+    ]
+
+
 def test_last_seen_at_always_advances(db):
     store.upsert_listings([(car(), FULL_EXTRA)], path=db)
     first = store.query_cohort_cars(brand="RENAULT", path=db)[0]
@@ -287,6 +332,26 @@ def test_decote_compares_to_a_first_price_of_one_euro(priced):
     assert d["total_pct"] == 0.0 and d["pct_per_month"] == 0.0
 
 
+def test_decote_uses_the_unrounded_drop_for_the_monthly_rate(priced):
+    d = priced(first=30_000, current=20_000, days_on_market=14)
+    assert d["total_pct"] == 33.33
+    assert d["pct_per_month"] == 72.48
+
+
+def test_decote_keeps_the_amount_when_the_initial_price_is_zero(db):
+    store.upsert_listings([(car("zero", 0), FULL_EXTRA), (car("missing"), FULL_EXTRA)], path=db)
+    store.upsert_listings([(car("zero", 100), FULL_EXTRA)], path=db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE listings SET first_seen_at=1")
+        conn.execute("UPDATE listings SET price=NULL WHERE id='missing'")
+    results = store.decote(["zero", "missing"], path=db)
+    assert results["zero"]["total_abs"] == -100
+    assert results["missing"]["total_abs"] is None
+    for row in results.values():
+        assert row["total_pct"] is None
+        assert row["pct_per_month"] is None
+
+
 def test_price_history_timestamps_are_seconds_not_nanoseconds(db):
     """Mixed units in one file silently break every date comparison."""
     store.upsert_listings([(car("1", 100_000), FULL_EXTRA)], path=db)
@@ -397,6 +462,27 @@ def test_mark_missing_spares_listings_seen_in_this_very_pass(db):
     """A listing just upserted is not stale, whatever the seen-set says."""
     store.upsert_listings([(car("1", 10_000), FULL_EXTRA)], path=db)
     assert store.mark_missing(set(), kind="car", path=db) == 0
+
+
+def test_removal_ceiling_counts_only_active_ads_of_the_swept_kind_and_department(db):
+    with store._connect(db) as conn:
+        conn.executemany(
+            "INSERT INTO listings (id, site, kind, department, first_seen_at, last_seen_at) "
+            "VALUES (?, 'test', ?, ?, 1, 1)",
+            [(f"{kind}-{dept}-{i}", kind, dept)
+             for kind, dept in [("car", "54"), ("car", "57"), ("for_sale", "54")]
+             for i in range(5)],
+        )
+    seen = {"car-54-0", "car-54-1", "car-54-2"}
+    # Two missing out of five exceeds 20 %. One missing is exactly the ceiling.
+    assert store.mark_missing(seen, kind="car", department="54", path=db) == 0
+    seen.add("car-54-3")
+    assert store.mark_missing(seen, kind="car", department="54", path=db) == 1
+    seen.remove("car-54-3")
+    assert store.mark_missing(seen, kind="car", department="54", path=db) == 0  # one of four
+    with store._connect(db) as conn:
+        gone = [r["id"] for r in conn.execute("SELECT id FROM listings WHERE removed_at IS NOT NULL")]
+    assert gone == ["car-54-4"]
 
 
 # ---------- photos (schema v5) ----------

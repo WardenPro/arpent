@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from typing import Annotated, Optional
 
 from pydantic import AfterValidator, BaseModel, Field
@@ -143,6 +144,10 @@ def _extract_number(listing: Listing, *labels: str) -> Optional[float]:
                 except ValueError:
                     continue
     return None
+
+
+def listing_price(l: Listing) -> Optional[float]:
+    return l.price.amount if l.price else None
 
 
 def listing_surface(l: Listing) -> Optional[float]:
@@ -313,42 +318,35 @@ def _listing_matches_property_type(l: Listing, pt: str) -> bool:
     return False
 
 
+def _matches_range(
+    listing: Listing, read: Callable[[Listing], float | None],
+    minimum: float | None, maximum: float | None,
+) -> bool:
+    if minimum is None and maximum is None:
+        return True
+    value = read(listing)
+    if value is None:
+        return False
+    if minimum is not None and value < minimum:
+        return False
+    if maximum is not None and value > maximum:
+        return False
+    return True
+
+
 def matches(l: Listing, f: SearchFilters) -> bool:
     """Apply post-fetch filtering. Each None field skips its check."""
     if f.property_type and not _listing_matches_property_type(l, f.property_type):
         return False
 
-    if f.price_min is not None and (not l.price or l.price.amount is None or l.price.amount < f.price_min):
+    if not _matches_range(l, listing_price, f.price_min, f.price_max):
         return False
-    if f.price_max is not None and (not l.price or l.price.amount is None or l.price.amount > f.price_max):
+    if not _matches_range(l, listing_surface, f.surface_min, f.surface_max):
         return False
-
-    if f.surface_min is not None:
-        s = listing_surface(l)
-        if s is None or s < f.surface_min:
-            return False
-    if f.surface_max is not None:
-        s = listing_surface(l)
-        if s is None or s > f.surface_max:
-            return False
-
-    if f.rooms_min is not None:
-        r = listing_rooms(l)
-        if r is None or r < f.rooms_min:
-            return False
-    if f.rooms_max is not None:
-        r = listing_rooms(l)
-        if r is None or r > f.rooms_max:
-            return False
-
-    if f.bedrooms_min is not None:
-        b = listing_bedrooms(l)
-        if b is None or b < f.bedrooms_min:
-            return False
-    if f.bedrooms_max is not None:
-        b = listing_bedrooms(l)
-        if b is None or b > f.bedrooms_max:
-            return False
+    if not _matches_range(l, listing_rooms, f.rooms_min, f.rooms_max):
+        return False
+    if not _matches_range(l, listing_bedrooms, f.bedrooms_min, f.bedrooms_max):
+        return False
 
     if f.dpe:
         d = listing_dpe(l)
@@ -377,22 +375,10 @@ def matches(l: Listing, f: SearchFilters) -> bool:
         m = listing_model(l)
         if not m or fold(f.model) not in fold(m):
             return False
-    if f.mileage_min is not None or f.mileage_max is not None:
-        km = listing_mileage(l)
-        if km is None:
-            return False
-        if f.mileage_min is not None and km < f.mileage_min:
-            return False
-        if f.mileage_max is not None and km > f.mileage_max:
-            return False
-    if f.year_min is not None or f.year_max is not None:
-        y = listing_year(l)
-        if y is None:
-            return False
-        if f.year_min is not None and y < f.year_min:
-            return False
-        if f.year_max is not None and y > f.year_max:
-            return False
+    if not _matches_range(l, listing_mileage, f.mileage_min, f.mileage_max):
+        return False
+    if not _matches_range(l, listing_year, f.year_min, f.year_max):
+        return False
     if f.fuel:
         fl = listing_fuel(l)
         if not fl or fold(f.fuel) not in fold(fl):
@@ -412,8 +398,8 @@ def matches(l: Listing, f: SearchFilters) -> bool:
             return False
 
     if f.near and l.location and l.location.lat is not None and l.location.lng is not None:
-        dist = haversine_m(f.near.lat, f.near.lng, l.location.lat, l.location.lng)
-        if dist > f.near.radius_m:
+        distance = haversine_m(f.near.lat, f.near.lng, l.location.lat, l.location.lng)
+        if distance > f.near.radius_m:
             return False
 
     return True

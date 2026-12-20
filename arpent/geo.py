@@ -33,6 +33,7 @@ OVERPASS_MIRRORS = [
 ]
 DEFAULT_UA = "arpent/0.1 (contact: local-dev)"
 EARTH_RADIUS_M = 6_371_000.0
+_NOMINATIM_HEADERS = {"User-Agent": DEFAULT_UA, "Accept-Language": "fr"}
 
 
 class GeoPoint(BaseModel):
@@ -134,16 +135,15 @@ async def geocode(place: str, country: str = "fr") -> Optional[GeoPoint]:
     if not place or not place.strip():
         return None
     await _throttle("nominatim", 1.05)
-    params: dict[str, str | int | float] = {
+    params: dict[str, str | int] = {
         "q": place,
         "format": "jsonv2",
         "limit": 1,
         "addressdetails": 0,
         "countrycodes": country,
     }
-    headers = {"User-Agent": DEFAULT_UA, "Accept-Language": "fr"}
     async with httpx.AsyncClient(timeout=15.0) as cx:
-        r = await cx.get(NOMINATIM_URL, params=params, headers=headers)
+        r = await cx.get(NOMINATIM_URL, params=params, headers=_NOMINATIM_HEADERS)
         r.raise_for_status()
         data = r.json()
     if not data:
@@ -176,10 +176,9 @@ async def reverse_geocode(lat: float, lng: float) -> Optional[dict]:
         "zoom": 14,  # ~commune granularity
         "addressdetails": 1,
     }
-    headers = {"User-Agent": DEFAULT_UA, "Accept-Language": "fr"}
     async with httpx.AsyncClient(timeout=15.0) as cx:
         try:
-            r = await cx.get(NOMINATIM_REVERSE_URL, params=params, headers=headers)
+            r = await cx.get(NOMINATIM_REVERSE_URL, params=params, headers=_NOMINATIM_HEADERS)
             r.raise_for_status()
             data = r.json()
         except Exception:

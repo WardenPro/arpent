@@ -12,7 +12,7 @@ import {
   type MapKind,
 } from '../../api/map'
 import { useOnline } from '../../lib/useOnline'
-import type { Base } from './CommuneMap'
+import { BASES, type Base } from './basemap'
 import { CommunePanel } from './CommunePanel'
 import { Legend } from './Legend'
 import { useLiveMove, type View } from './liveMove'
@@ -23,11 +23,6 @@ const CommuneMap = lazy(() => import('./CommuneMap'))
 const KINDS: [MapKind, string][] = [
   ['for_sale', 'Vente'],
   ['for_rent', 'Location'],
-]
-const BASES: [Base, string][] = [
-  ['plan', 'Plan'],
-  ['satellite', 'Satellite'],
-  ['3d', '3D'],
 ]
 
 function Toggle<T extends string>(props: {

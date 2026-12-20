@@ -363,12 +363,12 @@ def _update(path: Path, refresh: bool, now: dt.datetime, rebuilt: set[str]) -> d
                     _record(work, ds, now, True)
             _swap(work, path)
         for ds in DATASETS:
-            state = read_state(path)[ds.name]
-            why = reason(ds, state, rebuilt, refresh, now)
+            states = read_state(path)
+            why = reason(ds, states[ds.name], rebuilt, refresh, now)
             if why is None:
                 done[ds.name] = ("adopté (déjà là, daté d'aujourd'hui)"
                                  if ds.name in adopted else "à jour")
-            elif ds.name != "dvf" and read_state(path)["dvf"].rows == 0:
+            elif ds.name != "dvf" and states["dvf"].rows == 0:
                 done[ds.name] = "remis à plus tard (pas encore de ventes DVF)"
             else:
                 done[ds.name] = _build_into(ds, why, path, work, tmp, now, rebuilt)

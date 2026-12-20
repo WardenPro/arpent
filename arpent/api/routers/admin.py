@@ -297,8 +297,7 @@ def usage(admin: Admin, db: DB, days: int = Query(30, ge=1, le=366)) -> Any:
               for run, label in report.runs])
 
 
-def _fields(label: str, s: Any) -> dict[str, Any]:
-    """The figures of one row: `s` has the counters of `spend.Line` or of `runs.Spend`."""
+def _fields(label: str, s: spend.Line | runs.Spend) -> dict[str, Any]:
     tokens_in = s.input_tokens
     return {"label": label, "calls": s.calls, "input_tokens": tokens_in,
             "cache_read_tokens": s.cache_read_tokens, "cache_write_tokens": s.cache_write_tokens,
