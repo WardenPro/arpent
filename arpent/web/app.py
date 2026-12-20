@@ -211,7 +211,7 @@ CSP = (
     "style-src 'self' 'unsafe-inline' https://unpkg.com; "
     "connect-src 'self' https:; img-src 'self' https: data: blob:; "
     "font-src 'self' https: data:; worker-src 'self' blob:; "
-    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 )
 
 
@@ -225,6 +225,10 @@ async def security_headers(request, call_next):
         response.headers["Content-Security-Policy"] = CSP
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    # API responses can carry account data, including on public auth routes.
+    # Keep explicit policies such as the private browser cache for photos.
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "private, no-store")
     return response
 
 

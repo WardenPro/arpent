@@ -9,15 +9,22 @@ say which figure to ask for next without holding the estimate back.
 
 First year of ownership, French rules (2026 orders of magnitude):
 
+- rent = the rent excluding charges: a rent given charges included (or a
+  total adding « HC » and « CC » rents) has its recoverable charges taken
+  out first (`rent_charges_monthly`), as they pay the tenants' own bills;
 - rent collected = rent × (12 − vacant months) × (1 − unpaid provision);
 - owner's costs: taxe foncière, non-recoverable co-ownership charges,
-  landlord insurance (PNO), management fees, upkeep provision;
+  landlord insurance (PNO), management fees, upkeep provision. A whole
+  building (`units` ≥ 2) has no co-ownership: its owner insures and keeps up
+  the whole of it, so the insurance and upkeep defaults are a building's;
 - loan: the payment given, or the one `borrowing.financing` gives for the
   price — the same formula as the listing page and `borrowing_capacity`;
 - tax: income tax at the marginal rate plus social levies on the taxable
   rental income of the chosen regime (micro-foncier 30 % allowance, réel
   with interest deducted, LMNP micro-BIC 50 %, LMNP réel with depreciation).
   A loss is taxed at zero; its carry-forward is mentioned, not computed.
+  The four regimes are computed side by side (`regimes`), and a better one
+  than the regime chosen is said.
 """
 from __future__ import annotations
 
@@ -35,6 +42,9 @@ REGIMES: dict[str, str] = {
     "lmnp_micro": "meublé LMNP, micro-BIC (abattement 50 %)",
     "lmnp_reel": "meublé LMNP, régime réel (amortissement du bien)",
 }
+# The card's words for a regime, side by side on one line.
+SHORT = {"micro_foncier": "nu micro", "reel": "nu réel", "lmnp_micro": "LMNP micro",
+         "lmnp_reel": "LMNP réel"}
 ALLOWANCE = {"micro_foncier": 0.30, "lmnp_micro": 0.50}
 MICRO_CEILING = {"micro_foncier": 15_000, "lmnp_micro": 77_700}
 TAX_BRACKETS = (0, 11, 30, 41, 45)
@@ -42,6 +52,8 @@ SOCIAL_PCT = 17.2
 # LMNP réel: the building (not the land, ~15 % of the price) over 30 years,
 # the furniture over 7.
 BUILDING_SHARE, BUILDING_YEARS, FURNITURE_YEARS = 0.85, 30, 7
+# A better regime is pointed out from this monthly gain on: below, it is noise.
+BETTER_REGIME_EUR = 10
 
 DEFAULTS: dict[str, Any] = {
     "vacancy_months": 1.0,
@@ -51,6 +63,11 @@ DEFAULTS: dict[str, Any] = {
     "maintenance_pct": 5.0,
     "management_pct": 0.0,
     "co_ownership_annual": 0.0,
+    # A whole building (several dwellings sold together, no co-ownership): the
+    # owner insures the building, lot by lot, and pays roof, front and pipes
+    # that a syndic would otherwise charge — a heavier upkeep provision.
+    "building_insurance_per_unit": 200.0,
+    "building_maintenance_pct": 8.0,
     "tax_regime": "micro_foncier",
     "tax_bracket_pct": 30,
 }
@@ -68,6 +85,23 @@ class Rental:
     vacancy_months: Optional[float] = None
     unpaid_pct: Optional[float] = None
     furniture_cost: float = 0.0
+    rent_charges_monthly: Optional[float] = None
+    units: Optional[float] = None  # a count of dwellings; JSON may send 3.0
+
+    @property
+    def dwellings(self) -> int:
+        """How many dwellings are sold together: one when not said."""
+        return int(self.units or 1)
+
+    @property
+    def building(self) -> bool:
+        """Several dwellings sold together: an immeuble de rapport, not a flat."""
+        return self.dwellings > 1
+
+    @property
+    def rent_hc(self) -> float:
+        """The rent the calculation runs on: charges taken out."""
+        return self.rent_monthly - (self.rent_charges_monthly or 0.0)
 
     def __post_init__(self) -> None:
         for name in ("price", "rent_monthly"):
@@ -85,6 +119,12 @@ class Rental:
                 raise ValueError(f"{name} entre 0 et 50 %")
         if self.vacancy_months is not None and not 0 <= self.vacancy_months <= 12:
             raise ValueError("vacancy_months entre 0 et 12")
+        charges = self.rent_charges_monthly
+        if charges is not None and (not math.isfinite(charges) or not 0 <= charges < self.rent_monthly):
+            raise ValueError("rent_charges_monthly : les charges comprises dans le loyer, "
+                             "entre 0 et le loyer")
+        if self.units is not None and (self.units != int(self.units) or not 1 <= self.units <= 50):
+            raise ValueError("units : nombre de logements, entier entre 1 et 50")
 
 
 @dataclass(frozen=True)
@@ -131,18 +171,24 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     maintenance = _pick(home.maintenance_pct, "maintenance_pct", used)
     management = _pick(home.management_pct, "management_pct", used)
     insurance = _pick(home.insurance_annual, "insurance_annual", used)
+    if home.building:
+        if home.maintenance_pct is None:
+            maintenance = DEFAULTS["building_maintenance_pct"]
+        if home.insurance_annual is None:
+            insurance = DEFAULTS["building_insurance_per_unit"] * home.dwellings
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
         # equivalent mutant: the default is one month, and × 1 and ÷ 1 are the same
-        property_tax = home.rent_monthly * DEFAULTS["property_tax_months"]
+        property_tax = home.rent_hc * DEFAULTS["property_tax_months"]
     else:
         property_tax = home.property_tax_annual
     regime = _pick(tax.regime, "tax_regime", used)
     bracket = _pick(tax.bracket_pct, "tax_bracket_pct", used)
 
-    rent_year = home.rent_monthly * 12
-    collected = home.rent_monthly * (12 - vacancy) * (1 - unpaid / 100)
+    rent = home.rent_hc
+    rent_year = rent * 12
+    collected = rent * (12 - vacancy) * (1 - unpaid / 100)
     costs = {
         "property_tax": property_tax,
         "co_ownership": co_ownership,
@@ -170,25 +216,42 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     interest = _first_year_interest(loan, terms.rate, months)
     loan_insurance = loan * terms.insurance_pct / 100
 
-    if regime in ALLOWANCE:
-        taxable = collected * (1 - ALLOWANCE[regime])
-    else:
-        taxable = collected - owner_costs - interest - loan_insurance
-        if regime == "lmnp_reel":
-            depreciation = (home.price * BUILDING_SHARE / BUILDING_YEARS
-                            + home.furniture_cost / FURNITURE_YEARS)
-            # Depreciation cannot create a loss: it only brings the result to zero.
-            taxable -= min(max(0.0, taxable), depreciation)
-    deficit = max(0.0, -taxable)
-    taxable = max(0.0, taxable)
-    income_tax = taxable * (bracket + tax.social_pct) / 100
+    def taxed(regime: str) -> tuple[float, float]:
+        """The taxable income and the loss of one regime, first year."""
+        if regime in ALLOWANCE:
+            taxable = collected * (1 - ALLOWANCE[regime])
+        else:
+            taxable = collected - owner_costs - interest - loan_insurance
+            if regime == "lmnp_reel":
+                depreciation = (home.price * BUILDING_SHARE / BUILDING_YEARS
+                                + home.furniture_cost / FURNITURE_YEARS)
+                # Depreciation cannot create a loss: it only brings the result to zero.
+                taxable -= min(max(0.0, taxable), depreciation)
+        return max(0.0, taxable), max(0.0, -taxable)
+
+    rate = (bracket + tax.social_pct) / 100
+    taxable, deficit = taxed(regime)
+    income_tax = taxable * rate
 
     before_tax = collected - owner_costs - payment * 12
     after_tax = before_tax - income_tax
+    # Every regime on the same figures, so that the one chosen is not the only
+    # one seen: the regime moves the result more than most of the defaults.
+    regimes = []
+    for name in REGIMES:
+        other = taxed(name)[0] * rate
+        regimes.append({
+            "regime": name, "label": REGIMES[name], "short": SHORT[name],
+            "chosen": name == regime,
+            "available": collected <= MICRO_CEILING.get(name, math.inf),
+            "income_tax": round(other / 12),
+            "cashflow_after_tax": round((before_tax - other) / 12),
+        })
     invested = home.price + notary + home.furniture_cost
     out: dict[str, Any] = {
         "monthly": {
-            "rent": round(home.rent_monthly),
+            "rent": round(rent),
+            "rent_charges": round(home.rent_charges_monthly or 0),
             "rent_collected": round(collected / 12),
             "owner_costs": round(owner_costs / 12),
             "loan_payment": round(payment),
@@ -217,11 +280,20 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                                        / invested * 100, 2),
         },
         "tax_regime": regime,
+        "regimes": regimes,
         "defaults_used": used,
     }
-    out["assumptions"] = _assumptions(terms, out, used, vacancy, unpaid, maintenance,
+    out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(regime, collected, deficit, before_tax, used)
+    best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
+    gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
+    if gain >= BETTER_REGIME_EUR:
+        furnished = (" ; en meublé, le loyer et le mobilier ne sont pas ajustés"
+                     if best["regime"].startswith("lmnp") else "")
+        out["warnings"].append(
+            f"Régime le plus favorable ici : {best['label']}, {_eur(best['cashflow_after_tax'])} "
+            f"par mois après impôt ({_eur(gain)} de plus){furnished}.")
     sign = "positif" if after_tax >= 0 else "négatif"
     out["summary"] = (
         f"Cash-flow {sign} de {_eur(abs(after_tax) / 12)} par mois après impôt "
@@ -233,7 +305,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     return out
 
 
-def _assumptions(terms: borrowing.LoanTerms, out: dict[str, Any],
+def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
                  used: list[str], vacancy: float, unpaid: float, maintenance: float,
                  management: float, regime: str, bracket: int, social: float,
                  notary: float) -> list[str]:
@@ -242,14 +314,25 @@ def _assumptions(terms: borrowing.LoanTerms, out: dict[str, Any],
 
     costs = out["annual"]["owner_costs_detail"]
     loan = out["loan"]
-    lines = [
+    lines = []
+    if home.rent_charges_monthly:
+        lines.append(f"Loyer {_eur(home.rent_monthly)} charges comprises, dont "
+                     f"{_eur(home.rent_charges_monthly)} de charges récupérables retirées : "
+                     f"{_eur(home.rent_hc)} hors charges retenus.")
+    if home.building and "co_ownership_annual" in used:
+        co_ownership = (f"Immeuble entier de {home.dwellings} logements : pas de copropriété, "
+                        "le gros entretien des parties communes (toiture, façade, réseaux) "
+                        "est compté dans l'entretien.")
+    else:
+        co_ownership = (f"Charges de copropriété non récupérables {_eur(costs['co_ownership'])} "
+                        f"par an{tag('co_ownership_annual')}.")
+    insured = "de l'immeuble" if home.building else "propriétaire non occupant"
+    lines += [
         f"Vacance {_num(vacancy)} mois par an et provision d'impayés {_num(unpaid)} % des loyers"
         f"{tag('vacancy_months', 'unpaid_pct')}.",
         f"Taxe foncière {_eur(costs['property_tax'])} par an{tag('property_tax_annual')}.",
-        f"Charges de copropriété non récupérables {_eur(costs['co_ownership'])} par an"
-        f"{tag('co_ownership_annual')}.",
-        f"Assurance propriétaire non occupant {_eur(costs['insurance'])} par an"
-        f"{tag('insurance_annual')}.",
+        co_ownership,
+        f"Assurance {insured} {_eur(costs['insurance'])} par an{tag('insurance_annual')}.",
         f"Entretien {_num(maintenance)} % des loyers, gestion {_num(management)} %"
         f"{tag('maintenance_pct', 'management_pct')}.",
     ]

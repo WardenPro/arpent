@@ -1,4 +1,4 @@
-import { expect, test as setup } from '@playwright/test'
+import { expect, test as setup } from './base'
 import { DEMO, STATE } from './demo'
 
 /** Signs in once as the demo user (e2e/server.py) and shares the cookie with every spec. */

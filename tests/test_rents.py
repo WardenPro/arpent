@@ -220,8 +220,8 @@ SOURCE = ("Carte des loyers (ANIL / ministère du Logement), "
           "loyers d'annonce leboncoin et SeLoger")
 ALWAYS = [
     "loyer d'annonce CHARGES COMPRISES : pour rental_cashflow (loyer hors charges), "
-    "retire les charges récupérables, ou compte les charges de copropriété entières "
-    "dans co_ownership_annual",
+    "passe ses charges récupérables en rent_charges_monthly, ou compte les charges "
+    "de copropriété entières dans co_ownership_annual",
     "location VIDE (non meublée) : un meublé se loue plus cher, ce chiffre ne le dit pas",
     "modèle statistique sur les annonces, pas un bail signé : les loyers signés "
     "sont en général un peu plus bas",

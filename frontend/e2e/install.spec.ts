@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * « Installer l'application » : Chrome must find the site installable (it

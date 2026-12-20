@@ -90,6 +90,18 @@ def test_every_kind_of_card_is_named():
            "impôt, impôt 5 €, crédit 6 €) ; rendement brut 7 %, net 8 %, après impôt 9 %]")
 
 
+def test_the_recap_keeps_every_regime_of_a_card():
+    """The model must know the furnished let beats the regime chosen, turns later."""
+    line = ui_tools.recap([{"type": "cashflow", "title": "C", "regime": "R", "items": [
+        {"label": "B", "price": 1, "monthly": {}, "yields": {}, "regimes": [
+            {"short": "nu micro", "cashflow_after_tax": -120, "available": False},
+            {"short": "LMNP réel", "cashflow_after_tax": 45, "available": True},
+            {"short": "nu réel", "cashflow_after_tax": 12},  # stored without the flag
+            "pas un régime"]}]}])
+    assert line.endswith("après impôt None % ; après impôt selon le régime : nu micro "
+                         "-120 € (impossible ici), LMNP réel 45 €, nu réel 12 €]")
+
+
 def test_a_card_stored_without_title_or_regime_says_nothing_in_their_place():
     assert ui_tools.recap([{"type": "listings", "listing_ids": ["1"]},
                            {"type": "cashflow", "items": []}]) == (

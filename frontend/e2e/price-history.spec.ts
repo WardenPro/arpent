@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * The detail page's « Historique du prix », over the demo world's price

@@ -125,7 +125,9 @@ export interface CashflowItem {
   price: number
   rent_note?: string
   monthly: {
+    /** Excluding charges: those a rent included are taken out (`rent_charges`). */
     rent: number
+    rent_charges?: number
     rent_collected: number
     owner_costs: number
     loan_payment: number
@@ -143,9 +145,24 @@ export interface CashflowItem {
   }
   loan: { amount: number; monthly_payment: number; rate_pct: number; years: number }
   yields: { gross_pct: number; net_pct: number; net_after_tax_pct: number }
+  /** The four tax regimes on the same figures; absent from cards stored before. */
+  regimes?: CashflowRegime[]
   /** What only this property assumed; the shared lines are the block's. */
   assumptions: string[]
   warnings: string[]
+}
+
+/** One tax regime of a property, side by side with the others (euros a month). */
+export interface CashflowRegime {
+  regime: string
+  /** « nu micro », « LMNP réel » */
+  short: string
+  label: string
+  chosen: boolean
+  /** A micro regime over its ceiling cannot be chosen. */
+  available: boolean
+  income_tax: number
+  cashflow_after_tax: number
 }
 
 /** The cash-flow of one or more rentals, computed by the site (`present_cashflow`). */

@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 import { DEMO } from './demo'
 
 /** Lot 3 scenarios, from a signed-out browser. */
