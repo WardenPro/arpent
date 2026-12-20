@@ -256,16 +256,20 @@ def _price(name: str, value: float) -> None:
         raise ValueError(f"{name} doit être un montant positif")
 
 
-def financing(price: float, down_payment: float, terms: LoanTerms) -> dict[str, Any]:
+def financing(price: float, down_payment: float, terms: LoanTerms,
+              works: float = 0.0) -> dict[str, Any]:
     """`capacity` the other way round: the loan and the monthly payment a
-    price asks for, with the same fees, insurance and debt ratio."""
+    price asks for, with the same fees, insurance and debt ratio. `works`
+    done at purchase are paid out too, by the loan or the down payment; they
+    bear no notary fees."""
     _price("price", price)
     _amount("down_payment", down_payment)
+    _amount("works", works)
     months = terms.years * 12
     notary = price * terms.notary_pct
-    # Same balance as `capacity`: price + notary + guarantee = loan + apport,
-    # and the guarantee is a share of the loan it secures.
-    loan = max(0.0, price + notary - down_payment) / (1 - terms.guarantee_pct / 100)
+    # Same balance as `capacity`: price + notary + works + guarantee = loan +
+    # apport, and the guarantee is a share of the loan it secures.
+    loan = max(0.0, price + notary + works - down_payment) / (1 - terms.guarantee_pct / 100)
     guarantee = loan * terms.guarantee_pct / 100
     credit_part = loan * annuity_factor(terms.rate, months)
     insurance = loan * terms.insurance_pct / 100 / 12
