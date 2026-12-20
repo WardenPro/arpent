@@ -64,9 +64,9 @@ PostgreSQL). Elle contient notamment les comptes, les conversations et les
 recherches sauvegardées. Voir le [guide d’exploitation](EXPLOITATION.md)
 pour la sauvegarde des bases et des documents.
 
-Exporter les variables avant de lancer `python -m arpent.indexer`. Ses
-imports lisent notamment `ARPENT_CACHE_DB`, `BRD_UNLOCKER_USD_PER_REQ` et
-`ARPENT_UNLOCKER_TIMEOUT` avant le chargement du fichier `.env`.
+`python -m arpent.indexer` charge le fichier `.env` avant d’importer les
+modules qui lisent le chemin du cache, les tarifs et les paramètres de
+collecte. Les valeurs non vides exportées dans le terminal restent prioritaires.
 `BRD_PROXY_CA_BUNDLE` désigne le certificat de l’autorité du proxy si celui-ci
 intercepte HTTPS. Garder la vérification TLS activée.
 

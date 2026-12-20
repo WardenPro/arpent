@@ -16,7 +16,13 @@ import sys
 from pathlib import Path
 
 from .. import dotenv
-from .area import sweep
+
+# Before `area`: the store, the budget and the leboncoin adapter read their
+# settings (ARPENT_CACHE_DB, BRD_*_USD_PER_*, ARPENT_PROXY_ATTEMPTS…) when they
+# are imported, and a value that is only in `.env` must reach them.
+dotenv.load()
+
+from .area import sweep  # noqa: E402
 
 
 def main() -> int:
@@ -40,7 +46,6 @@ def main() -> int:
         level=logging.INFO if a.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    dotenv.load()
 
     depts = [d.strip() for d in a.department.split(",") if d.strip()]
     if len(depts) > 1 and a.checkpoint:
