@@ -233,3 +233,15 @@ def test_each_line_is_priced_at_its_model_and_the_admin_report_adds_up():
     assert by_label["L'Analyste foncier"]["calls"] == 1
     assert by_label["L'Analyste foncier"]["cost_usd"] == pytest.approx(foncier_cost)
     assert body["total"]["cost_usd"] == pytest.approx(general_cost + foncier_cost)
+
+
+def test_the_specialists_may_write_as_long_as_their_model_allows(monkeypatch):
+    """A 2 048-token cap left a model that reasons first with nothing to write."""
+    monkeypatch.setattr(service.agents, "is_general", lambda agent: True)
+    made = []
+    monkeypatch.setattr(service.council, "Council", lambda *a, **kw: made.append(kw) or type(
+        "C", (), {"consult": None})())
+    assistant = service.Assistant(config=config.parse(PROVIDERS), tools=memory_tools, exists=lambda ids: set())
+    spec = config.ModelSpec(max_output=262_144)
+    service._council(assistant, None, "eco/petit", FakeProvider(SCRIPT), spec)
+    assert made[0]["max_tokens"] == 262_144
