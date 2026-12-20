@@ -138,15 +138,19 @@ def test_pending_invites_are_listed_and_revoked():
 
 
 def test_status_shows_providers_mcp_and_databases_without_secrets(monkeypatch):
+    monkeypatch.setenv("ARPENT_RELEASE", "v0.1.90")
     monkeypatch.setenv("SECRET_KEY_VAR", "sk-live-123")
     app, _ = app_with([{"text": "OK"}])
     admin = login(app, "boss@x.fr", admin=True)
     body = admin.get("/api/v1/admin/status").json()
+    assert body["release"] == "v0.1.90"
     assert body["providers"] == [{"name": "local", "type": "fake", "models": ["local/rapide"], "labels": ["Rapide"],
                                   "vision": [False], "key_set": True}]
     assert body["mcp"]["ok"] and body["mcp"]["tools"] > 10
     assert set(body["databases"]) >= {"listings_db", "dvf_db"}
     assert "sk-live" not in str(body)
+    monkeypatch.delenv("ARPENT_RELEASE")
+    assert admin.get("/api/v1/admin/status").json()["release"] is None
 
 
 def test_status_when_the_mcp_is_down():

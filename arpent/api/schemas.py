@@ -772,6 +772,7 @@ class McpStatus(BaseModel):
 class ServiceStatus(BaseModel):
     """The admin's dashboard: what the site depends on, and what it spends."""
 
+    release: Optional[str] = None
     providers: list[ProviderStatus]
     problems: list[str]
     default_model: Optional[str] = None

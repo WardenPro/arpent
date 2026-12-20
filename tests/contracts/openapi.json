@@ -5922,6 +5922,17 @@
             },
             "title": "Providers",
             "type": "array"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
           }
         },
         "required": [

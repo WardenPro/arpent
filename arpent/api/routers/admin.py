@@ -192,7 +192,8 @@ async def status(request: Request, admin: Admin) -> Any:
                                 key_set=spec.env_var is None or spec.key() is not None)
                  for name, spec in config.providers.items()]
     spent, ceiling = _brightdata()
-    return ServiceStatus(providers=providers, problems=config.problems,
+    return ServiceStatus(release=os.getenv("ARPENT_RELEASE") or None,
+                         providers=providers, problems=config.problems,
                          default_model=config.default_model, mcp=await _mcp(request),
                          databases=_checks(), brightdata_today_usd=spent,
                          brightdata_max_usd=ceiling)

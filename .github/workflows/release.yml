@@ -129,6 +129,7 @@ jobs:
           echo "APT_REFRESH=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
           docker buildx build -f deploy/Dockerfile --load \
             --build-arg "APT_REFRESH=$(date -u +%Y-%m-%d)" \
+            --build-arg "ARPENT_RELEASE=$TAG" \
             --cache-from "type=registry,ref=$IMAGE:buildcache" \
             -t arpent:release .
       # Trivy's vulnerability database (~30 s to download) is kept between
@@ -152,6 +153,7 @@ jobs:
         run: |
           docker buildx build -f deploy/Dockerfile --push --provenance=mode=max \
             --build-arg "APT_REFRESH=$APT_REFRESH" \
+            --build-arg "ARPENT_RELEASE=$TAG" \
             --cache-from "type=registry,ref=$IMAGE:buildcache" \
             --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max" \
             --attest "type=sbom,generator=$SBOM_SCANNER" \

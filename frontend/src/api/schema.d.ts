@@ -3368,6 +3368,8 @@ export interface components {
       problems: string[]
       /** Providers */
       providers: components['schemas']['ProviderStatus'][]
+      /** Release */
+      release?: string | null
     }
     /** SessionOut */
     SessionOut: {
