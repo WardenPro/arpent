@@ -262,6 +262,11 @@ describe('ChatPage', () => {
     const column = container.querySelector('.empty-chat')
     expect(column).toHaveClass('flex', 'h-full', 'flex-col')
     expect(await screen.findByText('Rapide')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Modèle')).toBeNull()
+    expect(screen.getByLabelText('Votre message')).toHaveAttribute(
+      'placeholder',
+      'Répondre à Assistant…',
+    )
     await userEvent.type(screen.getByLabelText('Votre message'), 'Salut')
     await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
     await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
@@ -429,6 +434,7 @@ describe('ChatPage', () => {
     })
     const view = page()
     expect(await screen.findByText(/Aucun modèle n’est configuré/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Modèle')).toBeNull()
     await userEvent.type(screen.getByLabelText('Votre message'), 'x{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('assistant non configuré')
     view.unmount()
