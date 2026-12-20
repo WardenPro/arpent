@@ -382,3 +382,27 @@ def test_the_cached_texts_are_read_once_and_a_broken_cache_reads_as_none(monkeyp
     text, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [BUILDING]},
                                   exists)
     assert block is None and "introuvable dans le cache" in text
+
+
+def test_the_card_estimates_the_tax_of_a_building_let_by_lots(reference):  # noqa: F811
+    _, block = show_lots([{**BUILDING, "insee": "68224"}])
+    item = block["items"][0]
+    # No `units`: the three dwellings of the lots; the garage is no dwelling.
+    est = property_tax.estimate(insee="68224", units=3)
+    assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
+    assert item["property_tax_estimate"]["commune"] == "Mulhouse" and len(item["lots"]) == 4
+    _, block = show_lots([{**BUILDING, "insee": "68224", "surface": 180}])
+    sized = property_tax.estimate(insee="68224", surface=180, units=3)["estimate"]
+    assert block["items"][0]["owner_costs_detail"]["property_tax"] == sized["property_tax"]
+    assert block["items"][0]["property_tax_estimate"]["high"] == sized["property_tax_high"]
+
+
+def test_the_card_estimates_the_tax_of_a_house(reference):  # noqa: F811
+    house = {"label": "Maison", "price": 200000, "rent_monthly": 1100,
+             "property_type": "house", "insee": "68224", "surface": 110, "works_cost": 30000}
+    _, block = show({"title": "Maison", "rentals": [house]})
+    item = block["items"][0]
+    est = property_tax.estimate(insee="68224", surface=110)["estimate"]
+    assert item["owner_costs_detail"]["property_tax"] == est["property_tax"]
+    assert item["works"]["cost"] == 30000
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])

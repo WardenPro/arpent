@@ -501,3 +501,62 @@ async def test_without_an_estimate_the_month_of_rent_stays_and_says_why(referenc
     assert out["error"].startswith("RuntimeError") and "arpent-init" in out["hint"]
     bad = await server.rental_cashflow(150_000, 1_500, insee="68224", units=0)
     assert bad["error"].startswith("invalid input")
+
+
+# ------------------------------------------- houses, buildings, lots, works
+
+THREE_FLATS = [{"kind": "logement", "label": f"T{n}", "rent_monthly": 450, "source": "estime"}
+               for n in (2, 3, 4)] + [
+    {"kind": "garage", "label": "garage", "rent_monthly": 60, "source": "utilisateur"}]
+
+
+def _tax(flow):
+    return flow["annual"]["owner_costs_detail"]["property_tax"]
+
+
+async def test_a_house_is_taxed_on_its_own_surface_as_one_dwelling(reference):
+    from arpent import server
+
+    house = await server.rental_cashflow(200_000, 1_100, property_type="house", insee="68224",
+                                         surface=110, monthly_payment=900)
+    est = property_tax.estimate(insee="68224", surface=110)["estimate"]
+    assert _tax(house) == est["property_tax"] == round(MULHOUSE_VLC / 2 / 60 * 110
+                                                       * MULHOUSE_FB / 100)
+    assert house["property_type"] == "house" and est["units"] == 1
+    assumptions = " ".join(house["assumptions"])
+    assert "Maison : pas de copropriété" in assumptions
+    assert f"Taxe foncière estimée {property_tax._eur(est['property_tax'])}" in assumptions
+    # Works at purchase move the loan, not the taxe foncière of the commune.
+    worked = await server.rental_cashflow(200_000, 1_100, property_type="house", insee="68224",
+                                          surface=110, works_cost=30_000)
+    assert _tax(worked) == _tax(house) and worked["works"]["cost"] == 30_000
+
+
+async def test_a_building_without_a_surface_counts_its_dwellings(reference):
+    from arpent import server
+
+    one = property_tax.estimate(insee="68224")["estimate"]["property_tax"]
+    three = property_tax.estimate(insee="68224", units=3)["estimate"]["property_tax"]
+    assert three == round(MULHOUSE_VLC / 2 * 3 * MULHOUSE_FB / 100) and three > one
+    building = await server.rental_cashflow(240_000, 1_400, units=3, property_type="building",
+                                            insee="68224", monthly_payment=900)
+    assert building["property_type"] == "building" and _tax(building) == three
+
+
+async def test_a_building_let_by_lots_is_taxed_on_the_lots_dwellings(reference):
+    from arpent import server
+
+    # No `units`: the three dwellings of the lots make it, the garage does not.
+    flow = await server.rental_cashflow(240_000, lots=THREE_FLATS, insee="68224",
+                                        monthly_payment=900)
+    assert flow["property_type"] == "building" and len(flow["lots"]) == 4
+    assert _tax(flow) == property_tax.estimate(insee="68224", units=3)["estimate"]["property_tax"]
+    assert flow["property_tax_estimate"]["commune"] == "Mulhouse"
+    sized = await server.rental_cashflow(240_000, lots=THREE_FLATS, insee="68224", surface=180,
+                                         monthly_payment=900)
+    est = property_tax.estimate(insee="68224", surface=180, units=3)["estimate"]
+    assert _tax(sized) == est["property_tax"]
+    assert sized["property_tax_estimate"]["low"] == est["property_tax_low"]
+    # Without the commune, the month of rent of the lots, hors charges.
+    bare = await server.rental_cashflow(240_000, lots=THREE_FLATS, monthly_payment=900)
+    assert _tax(bare) == 3 * 450 + 60 and "property_tax_estimate" not in bare
