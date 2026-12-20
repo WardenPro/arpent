@@ -12,7 +12,7 @@ from sqlalchemy import update
 from arpent.api import main
 from arpent.appdb import db
 from arpent.appdb.models import AgentRun, Chat
-from arpent.assistant import config, runs, service, turns
+from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
 from .test_api_chats import PROVIDERS, login, memory_tools
@@ -135,6 +135,34 @@ def test_the_stream_ends_with_its_turn_even_a_broken_one(monkeypatch):
 
     said = asyncio.run(asyncio.wait_for(follow(), 5))
     assert said == ["token", "token", "usage", "usage", "done"]
+
+
+def test_a_turn_passes_on_what_it_was_given(monkeypatch):
+    """The question, the model, the tools' time budget and the search form's
+    criteria reach the answer as the page sent them."""
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    got = []
+
+    async def answer(helper, db, chat, text, model, **kw):
+        got.append((helper, chat.id, text, model, kw))
+        yield loop.LoopEvent("done", {"text": ""})
+
+    monkeypatch.setattr(turns.service, "answer", answer)
+    form = {"place": "Lyon"}
+
+    async def follow():
+        pool = turns.Turns(budget=12.5)
+        with db.session() as s:
+            run = turns.begin(s, s.get(Chat, chat_id), "Lyon ?", "local/rapide")
+        follower = pool.start(app.state.assistant, run.id, run.user_id, chat_id, "Lyon ?",
+                              "local/rapide", [], form)
+        return [ev.type async for ev in follower.events()]
+
+    assert asyncio.run(asyncio.wait_for(follow(), 5)) == ["done"]
+    assert got == [(app.state.assistant, chat_id, "Lyon ?", "local/rapide",
+                    {"documents": (), "budget": 12.5, "form": form})]
 
 
 def _start(app, chat_id: str, pool: turns.Turns, text: str = "Dossier complet ?"):
