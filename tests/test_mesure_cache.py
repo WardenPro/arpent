@@ -30,9 +30,10 @@ async def test_the_cache_makes_every_run_cheaper_on_the_same_input():
         # Le 11/12/2026 : ×3,9 à ×4,95 préfixe déjà écrit (×5,02 sur la CI). Le facteur
         # chaud croît avec le préfixe mis en cache, dont la doc des outils MCP : une
         # doc plus longue le pousse vers le haut sans que rien ne soit faux. La borne
-        # haute n'attrape qu'un calcul aberrant.
-        assert 1.5 < run["facteur"] < 3.6
-        assert run["facteur"] < run["facteur_chaud"] < 6
+        # haute n'attrape qu'un calcul aberrant. Le 20/12/2026, avec la règle et l'outil
+        # de la carte de recherche : ×3,62 à froid, ×6,02 préfixe déjà écrit.
+        assert 1.5 < run["facteur"] < 4
+        assert run["facteur"] < run["facteur_chaud"] < 7
 
 
 async def test_a_consultation_is_charged_to_the_specialist_who_made_it():

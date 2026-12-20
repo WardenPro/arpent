@@ -182,8 +182,78 @@ PRESENT_CASHFLOW = ToolSpec(
     },
 )
 
+# The search form: what a search needs, asked in a card the person fills in
+# rather than in a list of questions. Its answer comes back as their next
+# message (`criteria_note`), checked by the API with the same bounds
+# (`api.schemas.SearchCriteria`, kept equal by a test).
+TRANSACTIONS = ("buy", "rent")
+SEARCH_PROPERTY_TYPES = ("apartment", "house", "land", "building", "parking")
+GOALS = ("main_residence", "rental_investment")
+# The fields of the card, in the order it shows them. `place` comes with its
+# radius (`radius_km`), a value of the place and not a field of its own.
+FORM_FIELDS = ("transaction", "property_type", "place", "budget_max", "surface_min",
+               "rooms_min", "goal", "notes")
+FORM_VALUES = ("transaction", "property_type", "place", "radius_km", "budget_max",
+               "surface_min", "rooms_min", "goal", "notes")
+MAX_PLACE = 80
+MAX_NOTES = 300
+MAX_RADIUS_KM = 100
+MAX_BUDGET = 50_000_000
+MAX_SURFACE = 100_000
+MAX_ROOMS = 20
+_ENUMS: dict[str, tuple[str, ...]] = {
+    "transaction": TRANSACTIONS, "property_type": SEARCH_PROPERTY_TYPES, "goal": GOALS}
+# (lowest, highest, whole number): `radius_km` 0 is the town alone.
+_BOUNDS: dict[str, tuple[float, float, bool]] = {
+    "radius_km": (0, MAX_RADIUS_KM, True), "budget_max": (1, MAX_BUDGET, False),
+    "surface_min": (1, MAX_SURFACE, False), "rooms_min": (1, MAX_ROOMS, True)}
+_TEXTS = {"place": MAX_PLACE, "notes": MAX_NOTES}
+
+PRESENT_SEARCH_FORM = ToolSpec(
+    "present_search_form",
+    "Affiche une carte de recherche que la personne remplit, quand sa demande de bien "
+    "ne dit pas où chercher ou avec quel budget (prix ou loyer max). `fields` : ce "
+    "qui manque, à demander ; `values` : ce qu'elle a déjà dit, prérempli. Sa réponse "
+    "arrive comme son prochain message, avec les critères en JSON : transaction buy → "
+    "search_cache kind for_sale, rent → for_rent ; budget_max → price_max (loyer par mois "
+    "en location) ; place → city, ou geocode puis near + radius_km ; building → "
+    "property_type other et q « immeuble ». Après l'appel, une phrase courte et aucun "
+    "autre outil.",
+    {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "maxLength": 80,
+                      "description": "ex. « Votre recherche d'appartement »"},
+            "subtitle": {"type": "string", "maxLength": 120},
+            "fields": {"type": "array", "minItems": 1, "maxItems": len(FORM_FIELDS),
+                       "items": {"type": "string", "enum": list(FORM_FIELDS)},
+                       "description": "les critères à demander ; place inclut le rayon"},
+            "values": {
+                "type": "object", "additionalProperties": False,
+                "description": "ce que la personne a déjà dit",
+                "properties": {
+                    "transaction": {"type": "string", "enum": list(TRANSACTIONS)},
+                    "property_type": {"type": "string", "enum": list(SEARCH_PROPERTY_TYPES)},
+                    "place": {"type": "string", "maxLength": MAX_PLACE,
+                              "description": "commune, département ou zone"},
+                    "radius_km": {"type": "integer", "minimum": 0, "maximum": MAX_RADIUS_KM},
+                    "budget_max": {"type": "number", "minimum": 1, "maximum": MAX_BUDGET,
+                                   "description": "prix max, ou loyer max par mois"},
+                    "surface_min": {"type": "number", "minimum": 1, "maximum": MAX_SURFACE},
+                    "rooms_min": {"type": "integer", "minimum": 1, "maximum": MAX_ROOMS},
+                    "goal": {"type": "string", "enum": list(GOALS)},
+                    "notes": {"type": "string", "maxLength": MAX_NOTES,
+                              "description": "critères libres (balcon, proche gare…)"},
+                },
+            },
+        },
+        "required": ["fields"],
+    },
+)
+
 UI_TOOLS = [PRESENT_LISTINGS, PRESENT_PRICE_CHART, PRESENT_CHART, PRESENT_CASHFLOW]
-UI_NAMES = frozenset(t.name for t in UI_TOOLS)
+# The search form is offered apart (`loop.Turn.form`): only where a person answers.
+UI_NAMES = frozenset(t.name for t in [*UI_TOOLS, PRESENT_SEARCH_FORM])
 
 # ids → those that exist in the cache (the API passes a real lookup).
 Exists = Callable[[list[str]], set[str]]
@@ -570,6 +640,83 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
     }
 
 
+FORM_TITLE = "Précisez votre recherche"
+FORM_SHOWN = ("La carte est affichée sous ta réponse : termine par une phrase courte qui "
+              "invite à la remplir, sans reposer ses questions en texte et sans autre outil. "
+              "Ses critères arriveront dans le prochain message de la personne.")
+
+
+def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
+    """The fields to ask, those already known prefilled; refused when the request
+    can already be searched (a place and a budget), so the card never stands in
+    the way of an answer. Without a budget a search is not worth running: « appart
+    à Mulhouse » gets the card, the type and the town filled in."""
+    raw = args.get("fields")
+    asked = [str(f) for f in raw] if isinstance(raw, list) else []
+    # The radius is asked with its place: a model naming it alone means the place.
+    asked = ["place" if f == "radius_km" else f for f in asked]
+    if not asked:
+        return _error("fields : au moins un critère à demander"), None
+    unknown = [f for f in asked if f not in FORM_FIELDS]
+    if unknown:
+        return _error(f"critères inconnus : {', '.join(unknown[:5])} — critères possibles : "
+                      f"{', '.join(FORM_FIELDS)}"), None
+    values = criteria(args.get("values") or {})
+    if isinstance(values, str):
+        return _error(values), None
+    if "place" in values and "budget_max" in values:
+        return _error("la demande a déjà une zone et un budget : cherche directement "
+                      "(search_cache), sans formulaire"), None
+    if all(f in values for f in asked):
+        return _error("tout ce que tu demandes est déjà connu : cherche directement"), None
+    known = {"place" if k == "radius_km" else k for k in values}
+    fields = [f for f in FORM_FIELDS if f in asked or f in known]
+    title = str(args.get("title") or "").strip()[:80] or FORM_TITLE
+    block = {"type": "search_form", "title": title,
+             "subtitle": str(args.get("subtitle") or "").strip()[:120],
+             "fields": fields, "values": values}
+    answer = {"shown": title, "champs": fields, "consigne": FORM_SHOWN}
+    return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
+
+
+def criteria(values: Any) -> dict[str, Any] | str:
+    """Search criteria, checked: the known keys only, within their bounds, the
+    empty ones dropped; or why they are refused."""
+    if not isinstance(values, dict):
+        return "values doit être un objet"
+    unknown = [str(k) for k in values if k not in FORM_VALUES]
+    if unknown:
+        return (f"valeurs inconnues : {', '.join(unknown[:5])} — valeurs possibles : "
+                f"{', '.join(FORM_VALUES)}")
+    out: dict[str, Any] = {}
+    for key in FORM_VALUES:
+        v = values.get(key)
+        if v is None or v == "":
+            continue
+        if key in _ENUMS:
+            if v not in _ENUMS[key]:
+                return f"{key} : {v!r} n'est pas une valeur possible ({', '.join(_ENUMS[key])})"
+            out[key] = v
+        elif key in _TEXTS:
+            text = " ".join(str(v).split())[:_TEXTS[key]]
+            if text:
+                out[key] = text
+        else:
+            low, high, whole = _BOUNDS[key]
+            n = _number(v)
+            if n is None or not low <= n <= high or (whole and n != int(n)):
+                kind = "un entier" if whole else "un nombre"
+                return f"{key} : {kind} de {low:g} à {high:g} attendu"
+            out[key] = int(n) if whole or n == int(n) else n
+    return out
+
+
+def criteria_note(form: dict[str, Any]) -> str:
+    """The criteria a person sent from the search form, as the model reads them
+    under their message (`service.to_message`): the words are for people."""
+    return f"[Critères saisis dans la carte de recherche : {json.dumps(form, ensure_ascii=False)}]"  # equivalent mutant: ensure_ascii=None is as falsy as False
+
+
 def _property_tax(r: dict[str, Any], home: Any) -> Optional[dict[str, Any]]:
     """The commune's estimate, when the model gave the commune and no tax."""
     insee = r.get("insee")
@@ -661,6 +808,8 @@ def readable(message: str) -> str:
 def handle(name: str, args: dict[str, Any], exists: Exists,
            history: History = _price_history,
            texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
+    if name == "present_search_form":
+        return present_search_form(args)
     if name == "present_listings":
         return present_listings(args, exists)
     if name == "present_price_chart":
@@ -708,6 +857,10 @@ def _card_line(b: dict[str, Any]) -> str:
         items = [i for i in b.get("items") or [] if isinstance(i, dict)]
         return "\n".join([f"- Cash-flow « {title} » ({b.get('regime') or ''}), "
                           "calculé par le site :", *map(_cashflow_line, items)])
+    if kind == "search_form":
+        # Its answer, if any, is the next message: the criteria come with it.
+        fields = ", ".join(str(f) for f in b.get("fields") or [])
+        return f"- Formulaire de recherche « {title} » à remplir (critères : {fields})"
     # A chart (present_chart, present_price_chart): its figures came back to the
     # model in a short result, never masked; the title says it was shown.
     return f"- Graphique « {title} »" if kind == "chart" else ""

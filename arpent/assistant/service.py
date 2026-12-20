@@ -96,7 +96,8 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
     if row.role == "user" and row.meta:
         # Joined documents are re-read at every turn: one deleted since is
         # said to be gone rather than replayed from an old copy.
-        refs = json.loads(row.meta).get("documents", [])
+        asked = json.loads(row.meta)
+        refs = asked.get("documents", [])
         framed: list[str] = []
         for r in refs:
             doc = (docs or {}).get(r["id"])
@@ -106,6 +107,9 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
             why = _image(doc, vision, sent is None or row.id in sent, images)
             framed.append(attachments.frame_image(doc, r, why))
         content = attachments.with_documents(content, framed)
+        if asked.get("search_form"):
+            # Sent from the search form: the words for people, the criteria for the model.
+            content = f"{content}\n\n{ui_tools.criteria_note(asked['search_form'])}"
     meta = json.loads(row.meta) if row.role == "assistant" and row.meta else {}
     # The cards shown under this answer: their results are masked once the turn
     # is over (`compact`), and the text leaves the figures to them.
@@ -254,12 +258,16 @@ class Recorder:
         self.chat.updated_at = now()
         self.db.commit()
 
-    def save_user(self, text: str, documents: list[Document]) -> None:
+    def save_user(self, text: str, documents: list[Document],
+                  form: Optional[dict[str, Any]] = None) -> None:
+        """`form`: the criteria, when the message was sent from the search form."""
         refs = [{"id": d.id, "name": d.name, **({"image": True} if doc_store.is_image(d.media_type)
                                                 else {})} for d in documents]
+        meta: dict[str, Any] = {"documents": refs} if refs else {}
+        if form:
+            meta["search_form"] = form
         self.db.add(ChatMessage(chat_id=self.chat.id, role="user", content=text,
-                                meta=json.dumps({"documents": refs}, ensure_ascii=False)
-                                if refs else None))
+                                meta=json.dumps(meta, ensure_ascii=False) if meta else None))  # equivalent mutant: ensure_ascii=None is as falsy as False
         self.chat.updated_at = now()
         self.db.commit()
 
@@ -405,11 +413,13 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  documents: tuple[Document, ...] = (),
                  routine: Optional[Routine] = None,
                  budget: Optional[float] = None,
+                 form: Optional[dict[str, Any]] = None,
                  ) -> AsyncIterator[loop.LoopEvent]:
     """Store the user's message, run the loop, store everything it produced.
     A `routine` (a scheduled occurrence) looks for what is new since the last
     one, live when the person may pay for it: the agent then also gets `search`.
-    `budget`: seconds the turn's tools may take in all (`loop.Turn.deadline`)."""
+    `budget`: seconds the turn's tools may take in all (`loop.Turn.deadline`).
+    `form`: the criteria of a message sent from the search form (`ui_tools.criteria`)."""
     deadline = None if budget is None else time.monotonic() + budget
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
     own = chat.model if chat.model in assistant.config.model_ids() else None
@@ -427,7 +437,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                                   else assistant.provider(chosen))
     rec = Recorder(db, chat, model_name, spec, specialists=agents.provided_ids(db),
                    priced={} if chosen is None else {s_name: s_spec})
-    rec.save_user(text, list(documents))
+    rec.save_user(text, list(documents), form)
     docs = joined_documents(db, chat)
     remembered = memory.load(db, chat.user_id)
     # What read_document and grep_documents may reach: this conversation's
@@ -458,6 +468,8 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              keeper=_keeper(db, chat, docs, routine),
                              consult=_council(assistant, agent, s_name, s_provider, s_spec),
                              shelf=shelf, deadline=deadline, check=True,
+                             # A scheduled run has nobody to fill in a form.
+                             form=routine is None,
                              trace_id=f"chat={chat.id} agent={agent.name if agent else '-'}")
             async for ev in loop.run(turn, msgs):
                 rec.event(ev, pending)

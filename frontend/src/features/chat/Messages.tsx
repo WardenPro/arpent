@@ -2,7 +2,7 @@ import { FileText } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ListingsBlock, UiBlock } from '../../api/chats'
-import type { ChatMessage, DocumentRef, PendingAnswer } from '../../api/client'
+import type { ChatMessage, DocumentRef, PendingAnswer, SearchCriteria } from '../../api/client'
 import { fileUrl } from '../../api/documents'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { elapsed } from '../../lib/elapsed'
@@ -14,6 +14,7 @@ import { ChatImage } from './ChatImage'
 import { joinAnswers } from './joinAnswers'
 import { blockKey } from './links'
 import { ListingsBlockView } from './ListingsBlockView'
+import { SearchFormBlockView } from './SearchFormBlockView'
 import { Thinking } from './Thinking'
 import { ToolsDisclosure } from './ToolsDisclosure'
 import type { LiveAnswer } from './useChatStream'
@@ -28,10 +29,23 @@ interface Props {
   onOpenRight: (block: ListingsBlock | null) => void
   /** `blockKey` of the card shown on the right, if any. */
   opened?: string | null
+  /** Sends what a search form says as the person's next message. */
+  onSearch?: (text: string, criteria: SearchCriteria) => void
+  /** An answer is on its way: a search form waits for it to end. */
+  busy?: boolean
 }
 
 /** The conversation: stored messages, then the answer being streamed. */
-export function Messages({ chatId, messages, live, pending, onOpenRight, opened = null }: Props) {
+export function Messages({
+  chatId,
+  messages,
+  live,
+  pending,
+  onOpenRight,
+  opened = null,
+  onSearch,
+  busy = false,
+}: Props) {
   // The question is stored first, the answer only as the stream ends. A fetch
   // mid-stream may bring the question alone: the live answer stays until the
   // stream has finished and the refetch holds more than the question. Only a
@@ -44,9 +58,18 @@ export function Messages({ chatId, messages, live, pending, onOpenRight, opened 
   // Each card keeps its place in its stored message: one bubble joins several.
   const shown = joinAnswers(messages.map(withPlaces))
   const timing = answerTimes(shown, writing)
+  // How the person answered each answer's search form: the message after it
+  // (its criteria, or null when typed), the question being sent, or not yet.
+  const replyTo = (i: number): SearchCriteria | null | undefined => {
+    const next = shown[i + 1]
+    // Answers are joined (`joinAnswers`): the message after one is a question.
+    if (next) return next.search_form ?? null
+    return live && !asked ? (live.form ?? null) : undefined
+  }
+  const form = { onSearch, busy }
   return (
     <ol className="flex flex-col gap-6" aria-live="polite">
-      {shown.map((m) =>
+      {shown.map((m, i) =>
         m.role === 'user' ? (
           <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} at={m.created_at} />
         ) : (
@@ -61,6 +84,7 @@ export function Messages({ chatId, messages, live, pending, onOpenRight, opened 
             at={m.created_at}
             took={timing.get(m.id)}
             stopped={m.stopped}
+            form={{ ...form, sent: replyTo(i) }}
           />
         ),
       )}
@@ -79,6 +103,7 @@ export function Messages({ chatId, messages, live, pending, onOpenRight, opened 
             pending={!live.error && !live.finished}
             since={live.started}
             error={live.error}
+            form={form}
           />
         </>
       )}
@@ -186,6 +211,12 @@ interface AnswerProps {
   took?: number
   /** Cut short: stopped by the person, or past its time. */
   stopped?: boolean
+  /** What a search form in it needs (`SearchFormBlockView`). */
+  form: {
+    onSearch?: (text: string, criteria: SearchCriteria) => void
+    busy: boolean
+    sent?: SearchCriteria | null
+  }
 }
 
 const MARKDOWN = { img: ChatImage }
@@ -203,6 +234,7 @@ function Answer({
   at,
   took,
   stopped,
+  form,
 }: AnswerProps) {
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
@@ -229,6 +261,15 @@ function Answer({
           <ChartBlockView key={i} block={b} />
         ) : b.type === 'cashflow' ? (
           <CashflowBlockView key={i} block={b} chatId={chatId} />
+        ) : b.type === 'search_form' ? (
+          <SearchFormBlockView
+            key={i}
+            block={b}
+            sent={form.sent}
+            // Until it is stored, the answer that shows it is still being written.
+            busy={form.busy || !!pending}
+            onSubmit={form.onSearch}
+          />
         ) : null,
       )}
       {/* Under what is already written: the turn may go on with more tools
