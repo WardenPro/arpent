@@ -164,9 +164,10 @@ async def _zone_layers(lat: float, lng: float) -> Optional[dict]:
         _features(_ZONE_URBA, geom), _features(_SECTEUR_CC, geom),
         return_exceptions=True,
     )
-    for answer in (zone_answer, sector_answer):
-        if isinstance(answer, BaseException):
-            raise answer
+    if isinstance(zone_answer, BaseException):
+        raise zone_answer
+    if isinstance(sector_answer, BaseException):
+        raise sector_answer
     if zone_answer:
         return _plu_reading(zone_answer[0].get("properties") or {})
     if sector_answer:
