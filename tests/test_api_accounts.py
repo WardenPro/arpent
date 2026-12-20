@@ -123,6 +123,17 @@ def test_wrong_password_is_vague_throttled_and_audited():
     assert c.post("/api/v1/auth/login", json={"email": "a@b.fr", "password": PASSWORD}).status_code == 200
 
 
+def test_invites_and_resets_share_the_same_ip_limit(monkeypatch):
+    monkeypatch.setattr(ratelimit.REGISTER, "limit", 4)
+    c = client()
+    body = {"token": "expired", "password": PASSWORD}
+    for status in (404, 429):
+        assert c.get("/api/v1/auth/invite/expired").status_code == status
+        assert c.get("/api/v1/auth/reset/expired").status_code == status
+        assert c.post("/api/v1/auth/register", json={**body, "email": "a@b.fr"}).status_code == status
+        assert c.post("/api/v1/auth/reset", json=body).status_code == status
+
+
 def test_invite_flow_end_to_end():
     admin = logged_in("admin@b.fr", admin=True)
     r = admin.post("/api/v1/admin/invites", json={"email": "Guest@b.fr", "days": 3})
