@@ -331,6 +331,16 @@ def _commune(insee: Optional[str], city: Optional[str],
     return str(found[0]["insee"])
 
 
+def for_cashflow(insee: str, surface: Optional[float] = None,
+                 units: Optional[float] = None) -> dict:
+    """What `rental_cashflow` and the cash-flow card pass on: the estimate, or
+    {"error": why} — a reference file missing is no failure of the cash-flow."""
+    try:
+        return estimate(insee=insee, surface=surface, units=units)
+    except Exception as e:  # noqa: BLE001 — no reference file: the month of rent stands
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
 def estimate(*, insee: Optional[str] = None, city: Optional[str] = None,
              department: Optional[str] = None, surface: Optional[float] = None,
              units: Optional[float] = None) -> dict:

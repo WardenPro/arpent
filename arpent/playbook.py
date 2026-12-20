@@ -183,7 +183,8 @@ _LOCATION = """\
    Au réel, ils créent un déficit foncier imputé sur le revenu global la
    première année : compare les régimes (`regimes`).
    **Taxe foncière non donnée** : passe `insee=…` et `surface=…` (m² de tous
-   les logements) ; elle est alors estimée sur les taux de la commune
+   les logements), à `rental_cashflow` comme à chaque bien de la carte
+   `present_cashflow` ; elle est alors estimée sur les taux de la commune
    (`property_tax_estimate`) au lieu d'un mois de loyer. C'est une
    estimation : cite sa fourchette et demande l'avis de taxe foncière.
 5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la

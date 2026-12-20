@@ -223,9 +223,10 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                     monthly_payment: Optional[float] = None,
                     works_financed: bool = True,
                     property_tax_estimate: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """`property_tax_estimate`: what `property_tax.estimate` answered for the
-    commune, used when no taxe foncière was given. Its TEOM is left out: the
-    tenant pays it back with the charges."""
+    """`property_tax_estimate`: what `property_tax.for_cashflow` answered for
+    the commune, used when no taxe foncière was given. Its TEOM is left out:
+    the tenant pays it back with the charges. An answer with an `error` keeps
+    the month of rent, and says why."""
     used: list[str] = []
     vacancy = _pick(home.vacancy_months, "vacancy_months", used)
     unpaid = _pick(home.unpaid_pct, "unpaid_pct", used)
@@ -239,10 +240,12 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             insurance = (DEFAULTS["building_insurance_per_unit"] * home.dwellings
                          if home.building else DEFAULTS["house_insurance_annual"])
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
-    estimated = None
+    estimated, missed = None, None
     if home.property_tax_annual is None:
         used.append("property_tax_annual")
-        if property_tax_estimate is not None:
+        if property_tax_estimate is not None and "error" in property_tax_estimate:
+            missed = property_tax_estimate["error"]
+        if property_tax_estimate is not None and missed is None:
             estimated = property_tax_estimate
             property_tax = float(estimated["estimate"]["property_tax"])
         else:
@@ -385,6 +388,9 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                                       management, regime, bracket, tax.social_pct, notary)
     out["warnings"] = _warnings(home, regime, collected, deficit, imputed, bracket,
                                 before_tax, used)
+    if missed:
+        out["warnings"].append(f"Taxe foncière non estimée ({missed}) : un mois de loyer "
+                               "retenu.")
     best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
     gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
     if gain >= BETTER_REGIME_EUR:

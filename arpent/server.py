@@ -1494,34 +1494,17 @@ async def rental_cashflow(
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
-    estimate, missed = None, None
+    estimate = None
     if property_tax_annual is None and insee:
-        estimate, missed = await _property_tax_for(insee, surface, units)
+        from . import property_tax
+
+        estimate = await asyncio.to_thread(property_tax.for_cashflow, insee, surface, units)
     try:
-        out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
-                                       works_financed=works_financed,
-                                       property_tax_estimate=estimate)
+        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
+                                        works_financed=works_financed,
+                                        property_tax_estimate=estimate)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
-    if missed:
-        out["warnings"].append(f"Taxe foncière non estimée ({missed}) : un mois de loyer "
-                               "retenu.")
-    return out
-
-
-async def _property_tax_for(insee: str, surface: Optional[float],
-                            units: Optional[int]) -> tuple[Optional[dict], Optional[str]]:
-    """(the commune's estimate, None), or (None, why there is none)."""
-    from . import property_tax
-
-    try:
-        found = await asyncio.to_thread(
-            property_tax.estimate, insee=insee, surface=surface, units=units)
-    except Exception as e:  # noqa: BLE001 — no reference file: the default stands
-        return None, f"{type(e).__name__}: {e}"
-    if "error" in found:
-        return None, found["error"]
-    return found, None
 
 
 @mcp.tool()

@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from arpent import property_tax
 from arpent.assistant import loop, ui_tools
 from arpent.assistant.providers import Message
 from arpent.assistant.providers.fake import FakeProvider
 from arpent.tools import borrowing, cashflow
+
+from .test_property_tax import reference  # noqa: F401 — the REI built into a DVF file
 
 F2 = {"label": "F2 rue Danseuse", "listing_id": "a1", "price": 44500, "rent_monthly": 460,
       "rent_note": "annonce : 460 € CC"}
@@ -223,3 +228,50 @@ def test_the_card_refuses_a_building_without_its_dwellings():
 def test_the_card_refuses_charges_larger_than_the_rent():
     text, block = show({"title": "x", "rentals": [{**F2_BIS, "rent_charges_monthly": 500}]})
     assert block is None and "rent_charges_monthly" in text
+
+
+BUILDING = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
+            "rent_charges_monthly": 55, "units": 3}
+
+
+def test_the_card_estimates_the_taxe_fonciere_of_the_commune(reference):  # noqa: F811
+    _, block = show({"title": "Cash-flow de l'immeuble",
+                     "rentals": [{**BUILDING, "insee": " 68224 ", "surface": 180}]})
+    est = property_tax.estimate(insee="68224", surface=180, units=3)
+    item = block["items"][0]
+    assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(165000, 1335, rent_charges_monthly=55, units=3), cashflow.Tax(),
+        borrowing.LoanTerms(), property_tax_estimate=est)
+    assert item["monthly"] == own["monthly"]
+    assert item["property_tax_estimate"] == own["property_tax_estimate"]
+    assert item["property_tax_estimate"]["commune"] == "Mulhouse"
+    line = next(a for a in block["assumptions"] if a.startswith("Taxe foncière"))
+    assert line.startswith("Taxe foncière estimée") and "taux Mulhouse 2025" in line
+
+
+def test_a_given_tax_or_no_commune_asks_nothing(reference, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(property_tax, "for_cashflow", lambda *a: pytest.fail("looked up"))
+    for rental in ({**BUILDING, "insee": "68224", "property_tax_annual": 2000},
+                   {**BUILDING, "insee": "  "}, {**BUILDING, "insee": 68224}, BUILDING):
+        _, block = show({"title": "x", "rentals": [rental]})
+        item = block["items"][0]
+        assert item["property_tax_estimate"] is None
+        assert item["owner_costs_detail"]["property_tax"] == rental.get(
+            "property_tax_annual", 1280)
+
+
+def test_a_commune_without_reference_keeps_the_month_and_says_why(reference):  # noqa: F811
+    _, block = show({"title": "x", "rentals": [{**BUILDING, "insee": "99999"}]})
+    item = block["items"][0]
+    assert item["owner_costs_detail"]["property_tax"] == 1280
+    warnings = item["warnings"] + block["warnings"]
+    assert ("Taxe foncière non estimée (pas de taxe foncière de référence pour la commune "
+            "99999) : un mois de loyer retenu.") in warnings
+
+
+def test_the_card_offers_the_commune_and_the_surface():
+    schema = ui_tools.PRESENT_CASHFLOW.input_schema["properties"]["rentals"]["items"]
+    assert schema["properties"]["insee"]["type"] == "string"
+    assert schema["properties"]["surface"]["exclusiveMinimum"] == 0
+    assert "insee" in ui_tools.PRESENT_CASHFLOW.description
