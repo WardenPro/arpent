@@ -1516,9 +1516,10 @@ def _serve_http() -> None:
     mcp.settings.port = int(os.getenv("MCP_HTTP_PORT", "8000"))
     mcp.settings.host = os.getenv("MCP_HTTP_HOST", mcp.settings.host)
     # FastMCP's DNS-rebinding guard only admits localhost Host headers, so a
-    # proxied or compose service name must be allowed too.
+    # proxied or compose service name must be allowed too. Without settings
+    # (FastMCP built for a non-loopback host) there is no guard: every Host
+    # header is already admitted, there is nothing to add.
     extra = [h for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h]
-    # None means FastMCP runs no Host check at all: nothing to widen.
     security = mcp.settings.transport_security
     if security is not None:
         security.allowed_hosts += extra
