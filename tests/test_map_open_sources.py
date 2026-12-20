@@ -57,7 +57,8 @@ async def test_distribution_of_a_box_and_of_nothing(monkeypatch):
         await opendata.dpe_distribution()
 
 
-async def test_a_moved_dataset_is_found_again(monkeypatch):
+@pytest.mark.parametrize("search_first", [False, True])
+async def test_a_moved_dataset_is_found_again(monkeypatch, search_first):
     monkeypatch.setattr(opendata, "_DPE_DATASET", "old-id")
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -67,11 +68,22 @@ async def test_a_moved_dataset_is_found_again(monkeypatch):
         if path.endswith("/datasets"):
             return httpx.Response(200, json={"results": [
                 {"id": "new-id", "title": "DPE Logements existants (depuis juillet 2021)"}]})
+        if path.endswith("/lines"):
+            return httpx.Response(200, json=LINES)
         return httpx.Response(200, json=AGGS)
 
-    stub(monkeypatch, opendata, handler)
+    seen = []
+    stub(monkeypatch, opendata, handler, seen)
+    if search_first:
+        records = await opendata.dpe_search(commune="Bordeaux", surface_min=25, etiquettes=["d"])
+        assert [(r.surface, r.etiquette_dpe) for r in records] == [(25, "D")]
+        assert seen[0].url.path.endswith("/old-id/lines")
+        assert seen[2].url.path.endswith("/new-id/lines")
     out = await opendata.dpe_distribution(code_insee="33063")
     assert out["total"] == 120 and opendata._DPE_DATASET == "new-id"
+    assert seen[0].url.params == seen[2].url.params
+    assert seen[-1].url.path.endswith("/new-id/values_agg")
+    assert len(seen) == (4 if search_first else 3)
 
 
 async def test_a_vanished_dataset_raises(monkeypatch):

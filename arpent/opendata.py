@@ -139,30 +139,6 @@ def _to_int(x: Any) -> Optional[int]:
         return None
 
 
-def _normalize_dvf(row: dict) -> DVFSale:
-    vf = _to_float(row.get("valeur_fonciere"))
-    surf = _to_float(row.get("surface_reelle_bati"))
-    ppsqm = vf / surf if (vf and surf and surf > 5) else None
-    num = row.get("numero_voie") or ""
-    voie = " ".join(filter(None, [row.get("type_voie"), row.get("voie")]))
-    addr = " ".join(filter(None, [str(num).strip(), voie.strip()])) or None
-    return DVFSale(
-        date=row.get("date_mutation"),
-        nature=row.get("nature_mutation"),
-        type_local=row.get("type_local"),
-        valeur_fonciere=vf,
-        surface_reelle_bati=surf,
-        nombre_pieces_principales=_to_int(row.get("nombre_pieces_principales")),
-        surface_terrain=_to_float(row.get("surface_terrain")),
-        adresse=addr,
-        code_postal=row.get("code_postal"),
-        commune=row.get("nom_commune") or row.get("commune"),
-        lat=_to_float(row.get("lat")),
-        lng=_to_float(row.get("lon") or row.get("lng")),
-        price_per_sqm=ppsqm,
-    )
-
-
 def _open_duckdb():
     """Open the local DVF DuckDB file (lazy import: duckdb only needed
     when DVF is actually queried)."""
@@ -458,7 +434,7 @@ async def electricity_tariff(
         cells = ln.split(";")
         if len(cells) != len(header):
             continue
-        row = dict(zip(header, cells, strict=True))
+        row: dict[str, Any] = dict(zip(header, cells, strict=True))
         if puissance_kva is not None:
             try:
                 if int(row.get("p_souscrite", "-1")) != puissance_kva:
@@ -607,8 +583,6 @@ async def dpe_search(
     At least one of commune / code_postal is required.
     Results sorted by date DESC (most recent DPE first).
     """
-    global _DPE_DATASET
-
     qs_parts: list[str] = []
     if commune:
         # data-fair `qs` is a Lucene query — matching is case-insensitive.
@@ -627,18 +601,8 @@ async def dpe_search(
         params["q"] = address
         params["q_fields"] = "adresse_ban"
 
-    async with httpx.AsyncClient(timeout=_TIMEOUT, headers={"User-Agent": _UA}) as c:
-        r = await c.get(f"{_DPE_BASE}/{_DPE_DATASET}/lines", params=params)
-        if r.status_code == 404:
-            # ADEME moved the dataset again — find it and retry once.
-            new_id = await _resolve_dpe_dataset(c)
-            if not new_id:
-                r.raise_for_status()
-            _DPE_DATASET = new_id
-            r = await c.get(f"{_DPE_BASE}/{new_id}/lines", params=params)
-        r.raise_for_status()
-        data = r.json()
-
+    response = await _dpe_get("lines", params)
+    data = response.json()
     results: list[DPERecord] = []
     for item in data.get("results", []):
         rec = _parse_dpe_row(item)
@@ -702,7 +666,7 @@ _DPE_ADDRESS_FIELDS = ",".join([
 ])
 
 
-async def _dpe_get(endpoint: str, params: dict[str, Any]) -> dict:
+async def _dpe_get(endpoint: str, params: dict[str, Any]) -> httpx.Response:
     """One call on the DPE dataset, following ADEME if it moved the dataset."""
     global _DPE_DATASET
 
@@ -710,12 +674,11 @@ async def _dpe_get(endpoint: str, params: dict[str, Any]) -> dict:
         r = await c.get(f"{_DPE_BASE}/{_DPE_DATASET}/{endpoint}", params=params)
         if r.status_code == 404:
             new_id = await _resolve_dpe_dataset(c)
-            if not new_id:
-                r.raise_for_status()
-            _DPE_DATASET = new_id
-            r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)
+            if new_id:
+                _DPE_DATASET = new_id
+                r = await c.get(f"{_DPE_BASE}/{new_id}/{endpoint}", params=params)
         r.raise_for_status()
-        return dict(r.json() or {})
+        return r
 
 
 @with_retry
@@ -737,7 +700,8 @@ async def dpe_distribution(
         params["qs"] = f'code_insee_ban:"{code_insee}"'
     if bbox is not None:
         params["bbox"] = ",".join(f"{v:.6f}" for v in bbox)
-    data = await _dpe_get("values_agg", params)
+    response = await _dpe_get("values_agg", params)
+    data = dict(response.json() or {})
     counts = dict.fromkeys(DPE_LABELS, 0)
     for agg in data.get("aggs") or []:
         label = str(agg.get("value") or "").strip().upper()
@@ -798,7 +762,8 @@ async def dpe_at_address(
         params["geo_distance"] = f"{lng:.6f},{lat:.6f},{int(radius_m)}m"
     else:
         raise ValueError("dpe_at_address: ban_ids or lat/lng is required")
-    data = await _dpe_get("lines", params)
+    response = await _dpe_get("lines", params)
+    data = dict(response.json() or {})
     return [_parse_dpe_address_row(item) for item in data.get("results") or []]
 
 
