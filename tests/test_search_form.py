@@ -298,7 +298,12 @@ def test_the_router_refuses_what_the_schema_let_through(monkeypatch):
     assert r.status_code == 400 and r.json()["detail"] == "budget_max : trop"
 
 
-def test_a_scheduled_run_gets_no_form(monkeypatch):
+def test_a_chat_may_show_the_form_a_scheduled_run_may_not(monkeypatch):
+    import asyncio
+
+    from arpent.appdb import db
+    from arpent.appdb.models import Chat
+
     seen = []
     real = loop.Turn
 
@@ -311,7 +316,15 @@ def test_a_scheduled_run_gets_no_form(monkeypatch):
     c = login(app, "a@x.fr")
     chat = c.post("/api/v1/chats", json={}).json()
     c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x"})
-    assert seen == [True]
+
+    async def scheduled():
+        with db.session() as s:
+            row = s.get(Chat, chat["id"])
+            return [ev async for ev in service.answer(app.state.assistant, s, row, "y", None,
+                                                      routine=service.Routine(0))]
+
+    assert asyncio.run(scheduled())[-1].type == "done"
+    assert seen == [True, False]
 
 
 def test_the_scripted_model_plays_one_script_per_question():
