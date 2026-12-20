@@ -357,6 +357,14 @@ def test_res_follows_zoom():
     assert data.res_for_zoom(19) == 10
 
 
+def test_commune_search_returns_the_bounds_of_the_matching_grid(client):
+    assert client.get("/api/communes", params={"q": " n "}).json() == []
+    town, = client.get("/api/communes", params={"q": " nÀnC "}).json()
+    assert (town["commune"], town["code_commune"], town["sales"]) == ("Nancy", "54395", 144)
+    assert town["south"] <= town["lat"] <= town["north"]
+    assert town["west"] <= town["lng"] <= town["east"]
+
+
 def test_cells_are_geojson_with_ordered_breaks(client):
     r = client.get(f"/api/cells?bbox={BBOX}&zoom=13")
     assert r.status_code == 200
