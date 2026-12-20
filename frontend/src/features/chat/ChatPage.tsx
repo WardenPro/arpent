@@ -9,7 +9,7 @@ import {
   useStopAnswer,
   type ListingsBlock,
 } from '../../api/chats'
-import type { Agent, DocumentRef } from '../../api/client'
+import type { Agent, DocumentRef, SearchCriteria } from '../../api/client'
 import { useDocuments } from '../../api/documents'
 import { Skeleton } from '../../components/Skeleton'
 import { wideScreen } from '../../lib/screen'
@@ -139,6 +139,13 @@ export function ChatPage() {
     })
   }
 
+  // A search form's answer: its line and criteria, without the composer's documents.
+  const onSearch = (text: string, criteria: SearchCriteria) => {
+    if (!id) return
+    const council = consults ? councilChosen : undefined
+    void send(text, explicitModel, [], chat.data?.messages.length ?? 0, council, criteria)
+  }
+
   if (id && chat.isError) {
     return (
       <div className="px-8 py-16 text-center">
@@ -174,6 +181,8 @@ export function ChatPage() {
             pending={chat.data?.pending}
             onOpenRight={setRight}
             opened={right ? blockKey(right) : null}
+            onSearch={onSearch}
+            busy={busy || !!chat.data?.pending}
           />
         )
       )}

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { readSse } from '../lib/sse'
-import { ApiError, api, getCsrfToken, unwrap } from './client'
+import { ApiError, api, getCsrfToken, unwrap, type SearchCriteria } from './client'
 
 export function useModels() {
   return useQuery({
@@ -160,7 +160,28 @@ export interface CashflowBlock {
   warnings: string[]
 }
 
-export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock
+/** A criterion of the search form; `place` comes with its radius (`radius_km`). */
+export type SearchField =
+  | 'transaction'
+  | 'property_type'
+  | 'place'
+  | 'budget_max'
+  | 'surface_min'
+  | 'rooms_min'
+  | 'goal'
+  | 'notes'
+
+/** A search form the person fills in (`present_search_form`): the criteria
+ * missing from their request, what they already said prefilled. */
+export interface SearchFormBlock {
+  type: 'search_form'
+  title: string
+  subtitle?: string
+  fields: SearchField[]
+  values: SearchCriteria
+}
+
+export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock | SearchFormBlock
 
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(
@@ -170,6 +191,8 @@ export async function streamMessage(
     model?: string | null
     document_ids?: string[]
     council_model?: string
+    /** Sent from the search form: `text` says it for people, this for the model. */
+    search_form?: SearchCriteria
   },
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,

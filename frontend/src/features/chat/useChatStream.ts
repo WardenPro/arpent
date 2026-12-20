@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { streamMessage, type StreamEvent, type UiBlock } from '../../api/chats'
-import type { ChatDetail, DocumentRef } from '../../api/client'
+import type { ChatDetail, DocumentRef, SearchCriteria } from '../../api/client'
 
 export interface LiveTool {
   id: string
@@ -14,6 +14,8 @@ export interface LiveTool {
 export interface LiveAnswer {
   question: string
   documents: DocumentRef[]
+  /** The criteria, when the question was sent from a search form. */
+  form?: SearchCriteria
   /** Stored messages when it was sent: more than that = the question is stored. */
   baseline: number
   /** The stream ended: the refetch that follows carries the stored answer. */
@@ -26,9 +28,15 @@ export interface LiveAnswer {
   error: string | null
 }
 
-const EMPTY = (question: string, documents: DocumentRef[], baseline: number): LiveAnswer => ({
+const EMPTY = (
+  question: string,
+  documents: DocumentRef[],
+  baseline: number,
+  form?: SearchCriteria,
+): LiveAnswer => ({
   question,
   documents,
+  form,
   baseline,
   finished: false,
   started: Date.now() / 1000,
@@ -91,18 +99,26 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       baseline = 0,
       // Undefined: the conversation keeps the specialists' model it already has.
       council?: string,
+      // Sent from a search form: its criteria, with `text` as their line.
+      form?: SearchCriteria,
     ) => {
       if (!chatId) return
       const controller = new AbortController()
       abort.current = controller
-      let current = EMPTY(text, documents, baseline)
+      let current = EMPTY(text, documents, baseline, form)
       // The connection dropped (a proxy, a network change): not the answer.
       let cut = false
       setLive(current)
       try {
         await streamMessage(
           chatId,
-          { text, model, document_ids: documents.map((d) => d.id), council_model: council },
+          {
+            text,
+            model,
+            document_ids: documents.map((d) => d.id),
+            council_model: council,
+            ...(form ? { search_form: form } : {}),
+          },
           (e) => {
             current = reduce(current, e)
             setLive(current)

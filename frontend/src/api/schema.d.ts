@@ -1672,6 +1672,7 @@ export interface components {
       id: number
       /** Role */
       role: string
+      search_form?: components['schemas']['SearchCriteria'] | null
       /**
        * Stopped
        * @default false
@@ -2329,6 +2330,7 @@ export interface components {
       document_ids?: string[]
       /** Model */
       model?: string | null
+      search_form?: components['schemas']['SearchCriteria'] | null
       /** Text */
       text: string
     }
@@ -3043,6 +3045,31 @@ export interface components {
       watch?: boolean | null
       /** Watch Every H */
       watch_every_h?: (1 | 3 | 6 | 12 | 24) | null
+    }
+    /**
+     * SearchCriteria
+     * @description What a person filled in the assistant's search form. Same keys and
+     *     bounds as `assistant.ui_tools.criteria` (a test keeps them equal).
+     */
+    SearchCriteria: {
+      /** Budget Max */
+      budget_max?: number | null
+      /** Goal */
+      goal?: ('main_residence' | 'rental_investment') | null
+      /** Notes */
+      notes?: string | null
+      /** Place */
+      place?: string | null
+      /** Property Type */
+      property_type?: ('apartment' | 'house' | 'land' | 'building' | 'parking') | null
+      /** Radius Km */
+      radius_km?: number | null
+      /** Rooms Min */
+      rooms_min?: number | null
+      /** Surface Min */
+      surface_min?: number | null
+      /** Transaction */
+      transaction?: ('buy' | 'rent') | null
     }
     /** SearchPage */
     SearchPage: {
