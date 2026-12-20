@@ -48,7 +48,7 @@ def test_a_worked_example_can_be_checked_by_hand():
     assert out["yields"] == {"gross_pct": 7.2, "net_pct": round(6600 / 1075, 2),
                              "net_after_tax_pct": round((6600 - 5040 * 0.282) / 1075, 2)}
     assert out["defaults_used"] == [] and out["tax_regime"] == "micro_foncier"
-    assert out["summary"] == ("Cash-flow positif de 32 € par mois après impôt (150 € avant "
+    assert out["summary"] == ("Cash-flow positif de 32 € par mois après impôt (+150 € avant "
                               "impôt), soit 379 € sur la première année.")
     assert out["warnings"] == [
         "Régime le plus favorable ici : meublé LMNP, régime réel (amortissement du bien), "
@@ -729,3 +729,14 @@ def test_the_location_playbook_says_when_to_pass_a_house_and_works():
     sheet = playbook.PLAYBOOKS["location"]
     assert 'property_type="house"' in sheet and "works_cost" in sheet
     assert "DPE G" in sheet and "2028" in sheet
+
+
+def test_the_summary_signs_the_cashflow_before_tax():
+    """Négatif after tax, positive before: « (241 € avant impôt) » read as a loss."""
+    def summary(payment):
+        return run(regime="micro_foncier", bracket=45, payment=payment)["summary"]
+    assert "(+80 € avant impôt)" in summary(470.0) and summary(470.0).startswith(
+        "Cash-flow négatif")
+    assert "(−100 € avant impôt)" in summary(650.0)
+    assert "(0 € avant impôt)" in summary(550.0) and "(0 € avant impôt)" in summary(550.4)
+    assert "(+1 € avant impôt)" in summary(549.4)

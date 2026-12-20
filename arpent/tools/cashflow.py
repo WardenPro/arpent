@@ -377,7 +377,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     sign = "positif" if after_tax >= 0 else "négatif"
     out["summary"] = (
         f"Cash-flow {sign} de {_eur(abs(after_tax) / 12)} par mois après impôt "
-        f"({_eur(before_tax / 12)} avant impôt), soit {_eur(after_tax)} sur la première année."
+        f"({_signed(before_tax / 12)} avant impôt), soit {_eur(after_tax)} sur la première année."
     )
     out["next"] = ("Ces chiffres sont un calcul, pas un avis : dis ce que tu en penses "
                    "(le bien vaut-il le coup, quoi négocier, quel régime choisir) et quels "
@@ -511,6 +511,13 @@ def _num(v: float, decimals: Optional[int] = None) -> str:
     """« 17,2 », « 3,45 », « 1 » : a French decimal comma, never « 17.2 »."""
     text = f"{v:.{decimals}f}" if decimals is not None else f"{v:g}"
     return text.replace(".", ",")
+
+
+def _signed(v: float) -> str:
+    """« +150 € », « −241 € », « 0 € »: next to a cash-flow called négatif, a
+    positive figure before tax must not read as a loss."""
+    euros = round(v)
+    return f"+{_eur(euros)}" if euros > 0 else _eur(euros) if euros else "0 €"
 
 
 def _eur(v: float) -> str:
