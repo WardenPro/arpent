@@ -63,6 +63,31 @@ def _kind(listing: Listing, f: dict[str, Any]) -> Optional[str]:
     return None
 
 
+def property_fields(listing: Listing, property_type: str | None = None) -> dict[str, Any]:
+    return {
+        "property_type": property_type or listing_property_type(listing),
+        "surface": listing_surface(listing),
+        "rooms": listing_rooms(listing),
+        "dpe": listing_dpe(listing),
+    }
+
+
+def car_fields(listing: Listing, *, brand: str | None = None,
+               model: str | None = None) -> dict[str, Any]:
+    # A car indexed without both year and mileage never joins a pricing cohort.
+    brand = listing_brand(listing) or brand
+    model = listing_model(listing) or model
+    return {
+        "brand": brand.upper() if brand else None,
+        "model": model.upper() if model else None,
+        "year": listing_year(listing),
+        "mileage_km": listing_mileage(listing),
+        "fuel": listing_fuel(listing),
+        "gearbox": listing_gearbox(listing),
+        "vehicle_type": listing_vehicle_type(listing),
+    }
+
+
 def typed_fields(listing: Listing, f: dict[str, Any]) -> dict[str, Any]:
     """The typed columns `store.upsert_listings` takes for one ad.
 
@@ -75,23 +100,9 @@ def typed_fields(listing: Listing, f: dict[str, Any]) -> dict[str, Any]:
     if kind:
         extra["kind"] = kind
     if kind in ("for_sale", "for_rent"):
-        extra["property_type"] = f.get("property_type") or listing_property_type(listing)
-        extra["surface"] = listing_surface(listing)
-        extra["rooms"] = listing_rooms(listing)
-        extra["dpe"] = listing_dpe(listing)
+        extra.update(property_fields(listing, f.get("property_type")))
     elif kind == "car":
-        # The same field set as `detect_underpriced_cars`: `query_cohort_cars`
-        # requires year AND mileage_km, so a car indexed without them never
-        # joins a cohort.
-        brand = listing_brand(listing) or f.get("brand")
-        model = listing_model(listing) or f.get("model")
-        extra["brand"] = brand.upper() if brand else None
-        extra["model"] = model.upper() if model else None
-        extra["year"] = listing_year(listing)
-        extra["mileage_km"] = listing_mileage(listing)
-        extra["fuel"] = listing_fuel(listing)
-        extra["gearbox"] = listing_gearbox(listing)
-        extra["vehicle_type"] = listing_vehicle_type(listing)
+        extra.update(car_fields(listing, brand=f.get("brand"), model=f.get("model")))
     if f.get("department"):
         extra["department"] = f["department"]
     return extra

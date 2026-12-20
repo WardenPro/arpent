@@ -51,7 +51,7 @@ from .. import budget, freshness, paths, store
 from ..adapters.leboncoin import LeboncoinAdapter
 from ..filters import SearchFilters
 from ..schemas import Listing
-from ..search_index import typed_fields
+from ..search_index import car_fields, property_fields
 
 log = logging.getLogger(__name__)
 
@@ -180,8 +180,9 @@ class Progress:
 
 
 def _extra(listing: Listing, kind: str, department: str) -> dict:
-    """Only the category and department apply to every ad, even outside the band."""
-    return typed_fields(listing, {"kind": kind, "department": department})
+    """Keep the sweep's scope even if the ad's URL suggests another category."""
+    fields = car_fields(listing) if kind == "car" else property_fields(listing)
+    return {"kind": kind, "department": department, **fields}
 
 
 class Sweeper:

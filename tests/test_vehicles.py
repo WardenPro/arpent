@@ -265,12 +265,15 @@ def test_a_car_sweep_records_the_fields_a_cohort_needs():
     assert extra["gearbox"] == "manuelle"
 
 
-def test_a_for_sale_sweep_still_records_real_estate_fields():
+@pytest.mark.parametrize("kind", ["for_sale", "for_rent", "other", ""])
+def test_non_car_sweep_preserves_its_scope_and_records_real_estate_fields(kind):
     l = Listing(site="leboncoin", id="9", url="u", title="Maison",
                 price=Money(amount=200000),
                 attributes={"Surface habitable": "120 m²",
                             "Nombre de pièces": "5", "Classe énergie": "D"})
-    extra = _extra(l, "for_sale", "57")
+    extra = _extra(l, kind, "57")
+    assert extra["kind"] == kind
+    assert extra["department"] == "57"
     assert extra["surface"] == 120.0
     assert extra["rooms"] == 5
     assert extra["dpe"] == "D"
