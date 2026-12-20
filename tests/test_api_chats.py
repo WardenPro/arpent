@@ -80,6 +80,8 @@ def test_a_conversation_streams_and_is_stored():
     chat = c.post("/api/v1/chats", json={}).json()
     r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Mon budget avec 3000 net ?"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "private, no-store"
+    assert r.headers["x-accel-buffering"] == "no"
     evs = events(r)
     types = [t for t, _ in evs]
     assert types[0] == "token" and types[-1] == "done"
