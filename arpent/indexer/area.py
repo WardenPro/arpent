@@ -49,7 +49,7 @@ from typing import Optional
 
 from .. import budget, freshness, paths, store
 from ..adapters.leboncoin import LeboncoinAdapter
-from ..filters import SearchFilters
+from ..filters import SearchFilters, listing_property_type
 from ..schemas import Listing
 from ..search_index import car_fields, property_fields
 
@@ -181,7 +181,8 @@ class Progress:
 
 def _extra(listing: Listing, kind: str, department: str) -> dict:
     """Keep the sweep's scope even if the ad's URL suggests another category."""
-    fields = car_fields(listing) if kind == "car" else property_fields(listing)
+    fields = (car_fields(listing) if kind == "car"
+              else property_fields(listing, listing_property_type(listing)))
     return {"kind": kind, "department": department, **fields}
 
 

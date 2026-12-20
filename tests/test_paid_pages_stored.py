@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -24,7 +25,8 @@ from arpent.schemas import Listing, Location, Money, SearchResult
 def _row(listing_id: str):
     with store._connect() as conn:
         return conn.execute(
-            "SELECT kind, property_type, price FROM listings WHERE id=?", (listing_id,),
+            "SELECT kind, property_type, price, surface, rooms, dpe FROM listings WHERE id=?",
+            (listing_id,),
         ).fetchone()
 
 
@@ -159,3 +161,32 @@ def test_a_dossier_scrape_stores_the_whole_page(paged, monkeypatch):
     assert out["n"] == 1
     assert _row(f"{paged.tag}-house") is not None
     assert _row(f"{paged.tag}-flat")["property_type"] == "apartment"
+
+
+async def test_property_detector_scores_only_the_selected_ad_but_keeps_both(paged, monkeypatch):
+    from arpent.detect import immo
+    from arpent.opendata import DVFSale
+
+    page = await paged.search()
+    house = page.listings[0]
+    house.attributes.update({"Surface": "100 m²", "DPE": "C", "Pièces": "4"})
+    house.location.lat, house.location.lng = 49.1, 6.2
+    monkeypatch.setattr(paged, "search", AsyncMock(return_value=page))
+    monkeypatch.setattr(registry, "get", lambda site_id: paged)
+    sales = [DVFSale(surface_reelle_bati=100, price_per_sqm=v) for v in range(1800, 2300, 100)]
+    monkeypatch.setattr(immo, "dvf_search", AsyncMock(return_value=sales))
+    monkeypatch.setattr(immo, "ods_market_stats", AsyncMock(return_value=None))
+    monkeypatch.setattr(immo.market, "local_markets", AsyncMock(return_value={}))
+
+    found = await immo.run(city="Metz", property_type="immeuble")
+    assert paged.search.call_args.kwargs["query"] == "immeuble de rapport"
+    assert paged.search.call_args.kwargs["filters"] == {"kind": "for_sale", "city": "Metz"}
+    assert immo.market.local_markets.call_args.args[0][0].surface == 100
+    stored = _row(house.id)
+    assert stored["property_type"] == "immeuble" and stored["rooms"] == 4
+    assert _row(f"{paged.tag}-flat")["property_type"] == "apartment"
+    result, = found["results"]
+    assert result["surface"] == stored["surface"] == 100
+    assert result["price_per_sqm"] == 1500 and result["decote_pct"] == 25
+    assert result["dpe"] == stored["dpe"] == "C"
+    assert result["market_reference"] == "dvf_commune"

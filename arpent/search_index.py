@@ -63,9 +63,9 @@ def _kind(listing: Listing, f: dict[str, Any]) -> Optional[str]:
     return None
 
 
-def property_fields(listing: Listing, property_type: str | None = None) -> dict[str, Any]:
+def property_fields(listing: Listing, property_type: str | None) -> dict[str, Any]:
     return {
-        "property_type": property_type or listing_property_type(listing),
+        "property_type": property_type,
         "surface": listing_surface(listing),
         "rooms": listing_rooms(listing),
         "dpe": listing_dpe(listing),
@@ -100,7 +100,8 @@ def typed_fields(listing: Listing, f: dict[str, Any]) -> dict[str, Any]:
     if kind:
         extra["kind"] = kind
     if kind in ("for_sale", "for_rent"):
-        extra.update(property_fields(listing, f.get("property_type")))
+        property_type = f.get("property_type") or listing_property_type(listing)
+        extra.update(property_fields(listing, property_type))
     elif kind == "car":
         extra.update(car_fields(listing, brand=f.get("brand"), model=f.get("model")))
     if f.get("department"):
