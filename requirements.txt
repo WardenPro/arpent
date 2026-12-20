@@ -2,7 +2,8 @@
 # which is the source of truth — `pip install -e ".[dev]"` also pulls the
 # test + lint tooling.
 # <2: mcp 2.0 removed `mcp.server.fastmcp`, which server.py imports.
-mcp[cli]>=1.2.0,<2
+# >=1.24: `streamable_http_client`, which the assistant's bridge uses.
+mcp[cli]>=1.24.0,<2
 patchright>=1.48
 pydantic>=2.5
 anyio>=4.0
