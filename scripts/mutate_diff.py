@@ -73,6 +73,8 @@ TITLE = "### Mutation du diff (Python)\n\n"
 JUSTIFICATION = re.compile(r"#\s*equivalent mutant:\s*(\S.*?)\s*$")
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 _QUOTED = re.compile(r'"(.+)"')
+# A full commit SHA, as `git merge-base` prints it: the only base shortened.
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True)
@@ -235,13 +237,19 @@ def failing_on_changed(mutants: Iterable[Mutant], changed: set[int]) -> list[Mut
     return [m for m in mutants if m.status in FAILING and not m.lines.isdisjoint(changed)]
 
 
+def base_label(base: str) -> str:
+    """How the report names `base`: a full commit SHA cut to 12 characters, a
+    named ref (`origin/main`, a branch, `HEAD~1`) or a short SHA left whole."""
+    return base[:12] if _SHA.fullmatch(base) else base
+
+
 def summary(survivors: list[Mutant], *, total: int, base: str,
             excused: Iterable[Mutant] = ()) -> str:
     """Markdown for the run's summary on GitHub (in French, like the other ones).
 
     `survivors` fail the run; `excused` are the survivors whose equivalence the
     code explains, listed with their reason so that the review reads each one."""
-    head = f"{TITLE}Base `{base[:12]}` : {total} mutants dans les fonctions modifiées"
+    head = f"{TITLE}Base `{base_label(base)}` : {total} mutants dans les fonctions modifiées"
     excused = list(excused)
     if survivors:
         plural = "s" if len(survivors) > 1 else ""
@@ -399,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"git failed: {' '.join(e.cmd)}\n{e.stderr}", file=sys.stderr)
         return 2
     if not changed:
-        _report(f"{TITLE}Aucun module Python de `{PACKAGE}` modifié depuis `{base[:12]}` : rien à muter.")
+        _report(f"{TITLE}Aucun module Python de `{PACKAGE}` modifié depuis `{base_label(base)}` : rien à muter.")
         return 0
 
     targets: dict[str, list[Function]] = {}

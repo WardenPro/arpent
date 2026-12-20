@@ -309,12 +309,32 @@ def test_only_survivors_on_changed_lines_are_kept():
     assert mutate_diff.failing_on_changed(dropped + kept, {3, 4, 8, 9}) == kept
 
 
+SHA = "0123456789abcdef0123456789abcdef01234567"
 HEAD = "### Mutation du diff (Python)\n\nBase `0123456789ab` : 12 mutants dans les fonctions modifiées"
+
+
+@pytest.mark.parametrize(("base", "label"), [
+    (SHA, "0123456789ab"),                                   # a full SHA, as merge-base prints it
+    ("origin/claude/mypy-tri", "origin/claude/mypy-tri"),    # a branch: never cut
+    ("origin/main", "origin/main"),
+    ("HEAD~1", "HEAD~1"),
+    ("abc123", "abc123"),                                    # a short SHA, already short
+    (SHA[:39], SHA[:39]),                                    # hex, but not a whole SHA
+    (SHA + "8", SHA + "8"),
+    ("0123456789abcdef0123456789abcdef0123456g", "0123456789abcdef0123456789abcdef0123456g"),
+])
+def test_the_base_is_shortened_only_when_it_is_a_full_sha(base, label):
+    assert mutate_diff.base_label(base) == label
+
+
+def test_the_summary_names_a_branch_base_whole():
+    text = mutate_diff.summary([], total=12, base="origin/claude/mypy-tri")
+    assert text.startswith("### Mutation du diff (Python)\n\nBase `origin/claude/mypy-tri` : 12 mutants")
 
 
 def test_the_summary_lists_each_survivor_with_its_diff():
     survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "-    return 1\n+    return 2")
-    assert mutate_diff.summary([survivor], total=12, base="0123456789abcdef") == (
+    assert mutate_diff.summary([survivor], total=12, base=SHA) == (
         f"{HEAD}, **1 survivant** sur les lignes modifiées "
         "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
         "`# equivalent mutant: <raison>`) :\n"
@@ -323,13 +343,13 @@ def test_the_summary_lists_each_survivor_with_its_diff():
 
 def test_the_summary_counts_the_survivors():
     two = [Mutant(f"arpent.x.x_f__mutmut_{n}", "no tests", frozenset({4}), "d") for n in (1, 2)]
-    text = mutate_diff.summary(two, total=12, base="0123456789abcdef")
+    text = mutate_diff.summary(two, total=12, base=SHA)
     assert text.startswith(f"{HEAD}, **2 survivants** sur")
     assert "```\n\n`arpent.x.x_f__mutmut_2` (no tests)" in text
 
 
 def test_the_summary_says_so_when_nothing_survives():
-    assert mutate_diff.summary([], total=12, base="0123456789abcdef") == (
+    assert mutate_diff.summary([], total=12, base=SHA) == (
         f"{HEAD}, aucun ne survit sur les lignes modifiées.\n")
 
 
@@ -338,7 +358,7 @@ EXCUSED = Mutant("arpent.x.x_f__mutmut_7", "survived", frozenset({4}),
 
 
 def test_the_summary_lists_the_excused_survivors_with_their_reason():
-    assert mutate_diff.summary([], total=12, base="0123456789abcdef", excused=[EXCUSED]) == (
+    assert mutate_diff.summary([], total=12, base=SHA, excused=[EXCUSED]) == (
         f"{HEAD}, aucun survivant non justifié sur les lignes modifiées.\n"
         "\n1 mutant équivalent, justifié dans le code :\n"
         "\n`arpent.x.x_f__mutmut_7` (survived) : SQL keywords are case-insensitive\n"
@@ -347,7 +367,7 @@ def test_the_summary_lists_the_excused_survivors_with_their_reason():
 
 def test_the_summary_lists_both_the_failing_and_the_excused():
     survivor = Mutant("arpent.x.x_f__mutmut_3", "survived", frozenset({4}), "d")
-    text = mutate_diff.summary([survivor], total=12, base="0123456789abcdef",
+    text = mutate_diff.summary([survivor], total=12, base=SHA,
                                excused=[EXCUSED, EXCUSED])
     assert text.startswith(f"{HEAD}, **1 survivant** sur")
     assert "\n2 mutants équivalents, justifiés dans le code :\n" in text
@@ -584,6 +604,7 @@ MODULE = textwrap.dedent("""\
     """)
 F_KEY = "arpent.m.x_f__mutmut_*"
 TITLE = "### Mutation du diff (Python)\n\n"
+MERGE_BASE = "feedc0ffee0123456789feedc0ffee0123456789"
 
 
 @pytest.fixture
@@ -598,7 +619,7 @@ def command(tmp_path, monkeypatch):
 
     def git(args: list[str], cwd: Path) -> str:
         run.git.append((args, cwd))
-        return "feedc0ffee0123456789\n"
+        return MERGE_BASE + "\n"
 
     def changed_lines(base: str, cwd: Path, paths: Iterable[str] = ()) -> dict[str, set[int]]:
         run.diffs.append((base, cwd, list(paths)))
@@ -675,10 +696,19 @@ def test_the_command_diffs_against_the_merge_base_by_default(command, tmp_path):
     command.changed = {"README.md": {1}, "arpent/tests/test_m.py": {1}}
     assert mutate_diff.main([]) == 0
     assert command.git == [(["merge-base", "HEAD", "origin/main"], tmp_path)]
-    assert command.diffs[0][0] == "feedc0ffee0123456789"
+    assert command.diffs[0][0] == MERGE_BASE
     assert command.mutmut == []
     assert command.summary.read_text(encoding="utf-8") == (
         f"{TITLE}Aucun module Python de `arpent/` modifié depuis `feedc0ffee01` : rien à muter.\n")
+
+
+def test_the_command_names_a_branch_base_whole(command):
+    command.changed = {}
+    assert mutate_diff.main(["--base", "origin/claude/mypy-tri"]) == 0
+    assert command.diffs[0][0] == "origin/claude/mypy-tri"
+    assert command.summary.read_text(encoding="utf-8") == (
+        f"{TITLE}Aucun module Python de `arpent/` modifié depuis `origin/claude/mypy-tri` : "
+        "rien à muter.\n")
 
 
 def test_the_command_has_nothing_to_do_without_a_function_mutmut_mutates(command, capsys):
