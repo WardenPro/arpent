@@ -111,6 +111,7 @@ def test_the_profile_heads_every_conversation_before_the_memory():
     assert first.startswith("<profil>\n") and first.endswith("Mon budget ?")
     assert "\n</profil>\n\n<memoire>\n" in first
     assert "Salaire net : 2 650 €" in first
+    assert "écrit sur lui-même le " in first  # dated: an old salary reads as old
     system = fake.seen[1][0].content
     assert "<profil>" in system and "2 650" not in system  # the rules never carry the data
     assert {"update_profile", "keep_document"} <= set(fake.offered[1])

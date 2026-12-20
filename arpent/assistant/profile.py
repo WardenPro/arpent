@@ -110,7 +110,7 @@ def block(text: str, updated_at: Optional[int]) -> str:
 
 
 def _result(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False)
+    return json.dumps(payload, ensure_ascii=False)  # equivalent mutant: ensure_ascii=None is as falsy as False
 
 
 @dataclass
