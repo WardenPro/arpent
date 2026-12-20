@@ -22,6 +22,7 @@ import asyncio
 import logging
 import math
 from collections.abc import Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -391,11 +392,8 @@ def zone_prices(
     """
     # The band's `?` come first: they sit in the SELECT list, before the WHERE.
     params = [*(bounds or ()), lat - dlat, lat + dlat, lng - dlng, lng + dlng]
-    con = _open_duckdb()
-    try:
+    with closing(_open_duckdb()) as con:
         row = con.execute(sql, params).fetchone()
-    finally:
-        con.close()
     r = dict(zip(_ZONE_COLUMNS, row, strict=True))
 
     suffix, scope, filtered = _choose_cohort(r, basis, banded=bounds is not None)
@@ -495,11 +493,8 @@ def yearly_prices(
         params.append(type_local)
     if bounds:
         params += bounds
-    con = _open_duckdb()
-    try:
+    with closing(_open_duckdb()) as con:
         rows = con.execute(sql, params).fetchall()
-    finally:
-        con.close()
     return [
         {"radius": radius, "year": year, "n": n, "median": median, "n_f": n_f, "median_f": median_f}
         for radius, year, n, median, n_f, median_f in rows
@@ -706,11 +701,8 @@ def local_markets_sync(
     if basis != UNIT:
         params += [surface_band, surface_band]
 
-    con = _open_duckdb()
-    try:
+    with closing(_open_duckdb()) as con:
         rows = con.execute(sql, params).fetchall()
-    finally:
-        con.close()
 
     out: dict[str, LocalMarket] = {}
     for row in rows:

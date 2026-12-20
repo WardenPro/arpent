@@ -694,9 +694,16 @@ def test_dvf_db_info_without_dates(tmp_path, monkeypatch):
     path = tmp_path / "dvf.duckdb"
     con = duckdb.connect(str(path))
     con.execute("CREATE TABLE dvf AS SELECT 2025 AS year, DATE '2025-03-01' AS date_mutation")
+    con.execute("INSERT INTO dvf VALUES (2024, '2024-01-01'), (2025, '2025-10-01')")
     con.close()
     monkeypatch.setattr(opendata, "DVF_DB_PATH", str(path))
-    assert asyncio.run(opendata.dvf_db_info())["datasets"] == []
+    info = asyncio.run(opendata.dvf_db_info())
+    assert info["datasets"] == []
+    assert info["total_rows"] == 3
+    assert info["by_year"] == [
+        {"year": 2024, "rows": 1, "last_mutation": "2024-01-01"},
+        {"year": 2025, "rows": 2, "last_mutation": "2025-10-01"},
+    ]
 
 
 # ------------------------------------------------------------------ worker

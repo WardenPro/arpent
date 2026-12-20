@@ -32,6 +32,7 @@ import asyncio
 import logging
 import os
 import statistics
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Optional
 
@@ -142,7 +143,7 @@ def _to_int(x: Any) -> Optional[int]:
 def _open_duckdb():
     """Open the local DVF DuckDB file (lazy import: duckdb only needed
     when DVF is actually queried)."""
-    import duckdb  # type: ignore
+    import duckdb
 
     if not Path(DVF_DB_PATH).exists():
         raise RuntimeError(
@@ -210,13 +211,10 @@ def _dvf_query(
     """
     params.append(int(limit))
 
-    con = _open_duckdb()
-    try:
+    with closing(_open_duckdb()) as con:
         cur = con.execute(sql, params)
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
-    finally:
-        con.close()
 
 
 async def dvf_search(
@@ -263,17 +261,15 @@ def _datasets(con: Any) -> list[dict]:
 
 async def dvf_db_info() -> dict:
     """Return rows/year + freshness info about the local DuckDB."""
-    def _q():
-        con = _open_duckdb()
-        try:
+    def _q() -> dict:
+        with closing(_open_duckdb()) as con:
             years = con.execute(
                 "SELECT year, count(*) AS n, max(date_mutation) AS last_mutation "
                 "FROM dvf GROUP BY year ORDER BY year"
             ).fetchall()
-            total = con.execute("SELECT count(*) FROM dvf").fetchone()[0]
             return {
                 "db_path": DVF_DB_PATH,
-                "total_rows": total,
+                "total_rows": sum(n for _, n, _ in years),
                 "datasets": _datasets(con),
                 "by_year": [
                     {"year": y, "rows": n,
@@ -281,8 +277,6 @@ async def dvf_db_info() -> dict:
                     for y, n, lm in years
                 ],
             }
-        finally:
-            con.close()
 
     return await asyncio.to_thread(_q)
 
