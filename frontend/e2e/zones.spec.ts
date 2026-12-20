@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * The explorer's map view on the demo world: Nancy's four cadastral sections
@@ -79,8 +80,6 @@ async function zoomOut(page: Page, map: Locator, steps: number) {
 
 /** The map view framed on Nancy's ads, the pins put away: the clicks are for the land. */
 async function nancy(page: Page) {
-  // The basemap is someone else's server: cut it off, as map.spec does.
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await page.goto('/annonces?city=Nancy&vue=carte')
   const map = page.getByTestId('results-map')
   // The first box is flown to once the map has drawn: wait for the end of the flight.

@@ -198,4 +198,77 @@ describe('CashflowBlockView', () => {
     )
     expect(screen.queryAllByRole('region', { name: 'Cash-flow des F2' })).toHaveLength(cards)
   })
+
+  it('shows the property under every tax regime, the chosen one marked', () => {
+    const regimes = [
+      {
+        regime: 'micro_foncier',
+        short: 'nu micro',
+        label: 'location nue, micro-foncier',
+        chosen: false,
+        available: false,
+        income_tax: 250,
+        cashflow_after_tax: -120,
+      },
+      {
+        regime: 'reel',
+        short: 'nu réel',
+        label: 'location nue, régime réel',
+        chosen: true,
+        available: true,
+        income_tax: 178,
+        cashflow_after_tax: -149,
+      },
+      {
+        regime: 'lmnp_reel',
+        short: 'LMNP réel',
+        label: 'meublé LMNP, régime réel',
+        chosen: false,
+        available: true,
+        income_tax: 0,
+        cashflow_after_tax: 29,
+      },
+    ]
+    const card = draw({ ...BLOCK, items: [item('Immeuble', -149, { regimes })] })
+    const line = within(card).getByText(/Après impôt selon le régime/)
+    const flat = (t: string | null | undefined) => t?.replace(/\s/g, ' ')
+    expect(flat(line.textContent)).toBe(
+      flat(
+        `Après impôt selon le régime : nu micro impossible ici · nu réel ${signed(-149)} · ` +
+          `LMNP réel ${signed(29)}`,
+      ),
+    )
+    const marked = line.querySelectorAll('strong[aria-current="true"]')
+    expect(marked).toHaveLength(1)
+    expect(flat(marked[0]?.textContent)).toBe(flat(signed(-149)))
+    expect(marked[0]).toHaveClass('text-red-500', 'underline')
+    const others = [...line.querySelectorAll('strong:not([aria-current])')]
+    expect(others.map((e) => flat(e.textContent))).toEqual([flat(signed(29))])
+    expect(others[0]?.className).toBe('tabular-nums text-success-fg')
+    expect(marked[0]?.className).toBe('tabular-nums text-red-500 underline')
+    expect(within(line).getByTitle('meublé LMNP, régime réel')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['stored before they were compared', undefined],
+    ['with no regime at all', []],
+  ])('says nothing of regimes for a card %s', (_, regimes) => {
+    draw({ ...BLOCK, items: [item('A', 5, { regimes })] })
+    expect(screen.queryByText(/selon le régime/)).toBeNull()
+  })
+
+  it('says the rent is excluding charges once charges were taken out of it', () => {
+    const charged = item('F2', 5)
+    charged.monthly = { ...charged.monthly, rent: 1280, rent_charges: 55 }
+    const card = draw({ ...BLOCK, items: [charged, item('F2 bis', 3)] })
+    const [first, second] = within(card).getAllByRole('article') as [HTMLElement, HTMLElement]
+    expect(within(first).getByText(/loyer/).textContent?.replace(/\s/g, ' ')).toMatch(
+      new RegExp(
+        `loyer ${eur(1280).replace(/\s/g, ' ')} HC \\(\\+ ${eur(55).replace(/\s/g, ' ')} de charges\\)/mois`,
+      ),
+    )
+    expect(within(second).getByText(/loyer/).textContent?.replace(/\s/g, ' ')).toBe(
+      `${eur(44500)} · loyer ${eur(460)}/mois`.replace(/\s/g, ' '),
+    )
+  })
 })

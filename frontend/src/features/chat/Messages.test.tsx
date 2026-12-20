@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatMessage } from '../../api/client'
+import type { ChatMessage, ToolUse } from '../../api/client'
+import { makeMessage } from '../../test/utils'
 import { answerTimes } from './answerTimes'
 import { joinAnswers } from './joinAnswers'
 import { Messages, MessagesSkeleton } from './Messages'
@@ -250,23 +251,13 @@ describe('answerTimes', () => {
 
 describe('joinAnswers', () => {
   const msg = (id: number, role: string, content: string, extra: Partial<ChatMessage> = {}) =>
-    ({
-      id,
-      role,
-      content,
-      tools: [],
-      blocks: [],
-      documents: [],
-      stopped: false,
-      created_at: id,
-      ...extra,
-    }) as ChatMessage
+    makeMessage(id, { role, content, ...extra })
 
   it('joins the pieces of each answer, never across a question', () => {
-    const tool = { id: 't1', name: 'search', ok: true, duration_ms: 3 }
+    const tool: ToolUse = { name: 'search', ok: true, duration_ms: 3 }
     const out = joinAnswers([
       msg(1, 'user', 'Q1'),
-      msg(2, 'assistant', 'A', { tools: [tool] as never }),
+      msg(2, 'assistant', 'A', { tools: [tool] }),
       msg(3, 'assistant', '  '),
       msg(4, 'assistant', 'B', { stopped: true }),
       msg(5, 'user', 'Q2'),

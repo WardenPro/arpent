@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import type { CashflowBlock, CashflowItem } from '../../api/chats'
+import type { CashflowBlock, CashflowItem, CashflowRegime } from '../../api/chats'
 import { eur, PCT, RATE, signed } from './money'
 
 function tone(v: number): string {
@@ -13,6 +13,34 @@ const COSTS: [keyof CashflowItem['owner_costs_detail'], string][] = [
   ['maintenance', 'entretien'],
   ['management', 'gestion'],
 ]
+
+/** The same property under each tax regime: the one chosen is rarely the only
+ * one worth seeing, and the furnished let often turns the result around. */
+function Regimes({ regimes }: { regimes: CashflowRegime[] }) {
+  return (
+    <p className="mt-1 text-xs text-muted">
+      Après impôt selon le régime :{' '}
+      {regimes.map((r, i) => (
+        <span key={r.regime} title={r.label}>
+          {i > 0 && ' · '}
+          {r.short}{' '}
+          {r.available ? (
+            <strong
+              aria-current={r.chosen ? 'true' : undefined}
+              className={['tabular-nums', tone(r.cashflow_after_tax), r.chosen && 'underline']
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {signed(r.cashflow_after_tax)}
+            </strong>
+          ) : (
+            <span>impossible ici</span>
+          )}
+        </span>
+      ))}
+    </p>
+  )
+}
 
 /** Where the month goes, from the rent to what is left after tax. */
 function Breakdown({ item }: { item: CashflowItem }) {
@@ -88,7 +116,8 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">{label}</h3>
           <p className="text-xs text-muted">
-            {eur(item.price)} · loyer {eur(m.rent)}/mois
+            {eur(item.price)} · loyer {eur(m.rent)}
+            {m.rent_charges ? ` HC (+ ${eur(m.rent_charges)} de charges)` : null}/mois
             {item.rent_note && <span className="block">{item.rent_note}</span>}
           </p>
           {best && (
@@ -130,6 +159,8 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
         <strong className="text-fg">{PCT.format(y.net_pct)} %</strong> · après impôt{' '}
         <strong className="text-fg">{PCT.format(y.net_after_tax_pct)} %</strong>
       </p>
+
+      {item.regimes && item.regimes.length > 0 && <Regimes regimes={item.regimes} />}
 
       <details className="mt-1 text-xs">
         <summary className="cursor-pointer text-muted hover:text-fg">Détail du mois</summary>

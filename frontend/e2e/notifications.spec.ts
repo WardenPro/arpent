@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * Lot 9: e2e/server.py saves « La Ciotat » with its alerts on and runs one

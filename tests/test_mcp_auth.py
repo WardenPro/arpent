@@ -58,11 +58,42 @@ def test_the_bridge_sends_the_token_only_when_configured(monkeypatch):
     assert mcp_auth.headers() == {"Authorization": "Bearer abc"}
 
 
-def test_serving_on_all_interfaces_without_a_token_exits(monkeypatch):
+@pytest.fixture
+def http_settings(monkeypatch):
+    """_serve_http writes into the module's FastMCP settings: each test gets
+    them back as they were, guard included, and stops before uvicorn starts."""
+    settings = server.mcp.settings
+    for name in ("host", "port"):
+        monkeypatch.setattr(settings, name, getattr(settings, name))
+    guard = settings.transport_security
+    monkeypatch.setattr(settings, "transport_security",
+                        guard.model_copy(deep=True) if guard else None)
     monkeypatch.setenv("MCP_HTTP_HOST", "0.0.0.0")
     monkeypatch.delenv("ARPENT_MCP_TOKEN", raising=False)
+    return settings
+
+
+def test_serving_on_all_interfaces_without_a_token_exits(http_settings):
     with pytest.raises(SystemExit, match="ARPENT_MCP_TOKEN"):
         server._serve_http()
+
+
+def test_the_extra_allowed_hosts_join_the_dns_rebinding_guard(http_settings, monkeypatch):
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "mcp:8000,,arpent.example.ts.net")
+    before = list(http_settings.transport_security.allowed_hosts)
+    with pytest.raises(SystemExit):
+        server._serve_http()
+    assert http_settings.transport_security.allowed_hosts == [
+        *before, "mcp:8000", "arpent.example.ts.net"]
+
+
+def test_without_a_guard_the_server_still_starts(http_settings, monkeypatch):
+    # FastMCP sets no guard for a non-loopback host: every Host is admitted.
+    monkeypatch.setattr(http_settings, "transport_security", None)
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "mcp:8000")
+    with pytest.raises(SystemExit, match="ARPENT_MCP_TOKEN"):
+        server._serve_http()
+    assert http_settings.transport_security is None
 
 
 def test_the_guarded_server_can_be_set_up_twice_in_one_process():

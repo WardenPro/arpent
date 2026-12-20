@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * The detail page's « Environs »: Géorisques and the places around the ad.
