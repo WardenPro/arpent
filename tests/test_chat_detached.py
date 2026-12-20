@@ -286,10 +286,20 @@ def test_a_background_run_can_be_stopped(monkeypatch):
     queued = c.post(f"/api/v1/agents/{agent}/runs", json={"question": "Dossier ?"}).json()
 
     async def answer_then_stop():
+        first_word = asyncio.Event()
+        answer = service.answer
+
+        async def observed(*args, **kwargs):
+            async for event in answer(*args, **kwargs):
+                yield event
+                if event.type == "token":
+                    first_word.set()
+
+        monkeypatch.setattr(service, "answer", observed)
         with db.session() as s:
             run_id = runs.claim(s)
         task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(first_word.wait(), 5)
         assert c.post(f"/api/v1/chats/{queued['chat_id']}/stop").status_code == 204
         return await asyncio.wait_for(task, 2)
 
