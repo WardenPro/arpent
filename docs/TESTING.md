@@ -80,6 +80,13 @@ serveur de démo neuf qui ne sert qu'à elles. Le workflow manuel
 *README screenshots* les refait sur un runner GitHub, où les fonds de carte se
 chargent ; l'artefact `screenshots` contient les fichiers à committer.
 
+Les scénarios, eux, ne sortent jamais du serveur de démo : chaque spec importe
+`test` et `expect` de `e2e/base.ts`, pas de `@playwright/test`. Sa fixture
+automatique coupe toute requête vers un autre hôte, dans chaque contexte du
+navigateur. Les fonds de carte (OpenFreeMap, Esri) sont coupés en silence, et
+les cartes se dessinent sur leur fond uni ; tout autre hôte fait échouer le
+test qui l'a appelé, avec l'URL en cause.
+
 ### Refaire les captures de référence
 
 Les références de `visual.spec.ts` (`frontend/e2e/__snapshots__/`) sont rendues

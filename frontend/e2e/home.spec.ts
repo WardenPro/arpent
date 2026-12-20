@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * Lot 10: the home page, Tarifs and the admin page (the demo account is the
