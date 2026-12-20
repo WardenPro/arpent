@@ -18,6 +18,7 @@ import { useChats, useCreateChat } from '../../api/chats'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
+import { listingsUrl } from '../../lib/nav'
 import { AgentAvatar } from '../agents/AgentAvatar'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
@@ -243,7 +244,7 @@ function Searches() {
         <ul className="divide-y divide-line">
           {searches.map((s) => (
             <li key={s.id}>
-              <Link to={`/annonces${s.query ? `?${s.query}` : ''}`} className={ROW}>
+              <Link to={listingsUrl(s.query)} className={ROW}>
                 <Search size={14} aria-hidden="true" className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
               </Link>

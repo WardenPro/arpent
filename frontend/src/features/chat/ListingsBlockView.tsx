@@ -2,9 +2,10 @@ import { Layers, List, PanelRight } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { useListingCards, type ListingsBlock } from '../../api/chats'
+import { listingsUrl } from '../../lib/nav'
 import { ListingCardSkeleton, ListingCardView } from '../listings/ListingCardView'
 import { DeckArrows, FocusDeck } from './FocusDeck'
-import { explorerLink } from './links'
+import { blockParams } from './links'
 import { useFocusDeck } from './useFocusDeck'
 
 const LABEL = 'Annonces choisies, la meilleure en premier'
@@ -102,7 +103,7 @@ export function ListingsBlockView({
           </button>
         )}
         <Link
-          to={explorerLink(block)}
+          to={listingsUrl(blockParams(block).toString())}
           className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover"
         >
           Voir les {total} annonces

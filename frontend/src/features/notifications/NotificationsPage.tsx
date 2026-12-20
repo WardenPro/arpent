@@ -5,6 +5,7 @@ import { useSearches, useSetAlerts, WATCH_EVERY, type AlertSwitches } from '../.
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
+import { listingsUrl } from '../../lib/nav'
 import { DevicePush } from './DevicePush'
 
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
@@ -55,7 +56,7 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
       <Link
-        to={`/annonces${search.query ? `?${search.query}` : ''}`}
+        to={listingsUrl(search.query)}
         // Its own line on a phone: sharing one with the switches, it shrank to a letter.
         className="-my-1 min-w-0 basis-full truncate py-1 text-sm font-medium hover:underline sm:flex-1"
       >

@@ -113,6 +113,15 @@ describe('SplitPanel', () => {
     expect(fullScreen()).toHaveAttribute('href', '/annonces')
   })
 
+  it('sorts the filters and encodes them once, keeping zero and omitting empty values', async () => {
+    const filters = { q: 'T2 + jardin ?', city: 'La Ciotat', price_min: 0, near: null, brand: '' }
+    const { fullScreen } = await open({ ...BLOCK, filters })
+    expect(fullScreen()).toHaveAttribute(
+      'href',
+      '/annonces?city=La+Ciotat&price_min=0&q=T2+%2B+jardin+%3F',
+    )
+  })
+
   it('leaves the rest of the explorer alone: a click elsewhere opens nothing', async () => {
     const { panel, list } = await open()
     // The click stays the button's own: not cancelled on its way down.

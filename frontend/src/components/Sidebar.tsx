@@ -13,7 +13,7 @@ import { useClearRecent, useFavorites, useMonth, useRecent, useSearches } from '
 import { useChats } from '../api/chats'
 import { useNotifications } from '../api/notifications'
 import type { Me } from '../api/client'
-import { EXPLORER, NOTIFICATIONS, PRICING } from '../lib/nav'
+import { EXPLORER, listingsUrl, NOTIFICATIONS, PRICING } from '../lib/nav'
 import { AccountMenu } from './AccountMenu'
 import { NavEntry } from './NavEntry'
 import { SavedList } from './SavedList'
@@ -313,7 +313,7 @@ function PersonalBlocks() {
             {shownSearches.map((s) => (
               <li key={s.id}>
                 <Link
-                  to={`/annonces${s.query ? `?${s.query}` : ''}`}
+                  to={listingsUrl(s.query)}
                   className="block truncate rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover md:py-1"
                 >
                   {s.name}

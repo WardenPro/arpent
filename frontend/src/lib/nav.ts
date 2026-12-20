@@ -1,5 +1,9 @@
 import { Bell, Bot, FileText, Home, Map, Newspaper, Tag, type LucideIcon } from 'lucide-react'
 
+export function listingsUrl(query: string): string {
+  return query ? `/annonces?${query}` : '/annonces'
+}
+
 export interface NavItem {
   to: string
   label: string

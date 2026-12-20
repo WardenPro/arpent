@@ -2,10 +2,11 @@ import { ExternalLink, LayoutGrid, X } from 'lucide-react'
 import { useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 import type { ListingsBlock } from '../../api/chats'
+import { listingsUrl } from '../../lib/nav'
 import { Explorer } from '../listings/ExplorerPage'
 import { ListingView } from '../listings/ListingPage'
 import { ListingOpener, listingIdOf } from '../listings/opener'
-import { explorerLink } from './links'
+import { blockParams } from './links'
 
 /**
  * The right half of the split view: the explorer, beside the conversation.
@@ -19,10 +20,9 @@ import { explorerLink } from './links'
  * is the browser's.
  */
 export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: () => void }) {
-  const [params, setParams] = useState(() => new URLSearchParams(explorerLink(block).split('?')[1]))
+  const [params, setParams] = useState(() => blockParams(block))
   const [picked, setPicked] = useState(true)
   const city = params.get('city')
-  const query = params.toString()
   const [opened, setOpened] = useState<string | null>(null)
   const openHere = (e: MouseEvent) => {
     // React hands over the main button's clicks only.
@@ -46,7 +46,7 @@ export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: 
             to={
               opened !== null
                 ? `/annonces/${encodeURIComponent(opened)}`
-                : `/annonces${query ? `?${query}` : ''}`
+                : listingsUrl(params.toString())
             }
             aria-label="Ouvrir en plein écran"
             className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
