@@ -143,6 +143,26 @@ def test_car_page_two_is_requested_as_page_two():
 
 # ------------------------------------------------------- finder API body
 
+@pytest.mark.parametrize("radius,a,b", [(1, 1, 1), (2500, 1250, 1250), (2501, 1251, 1250)])
+def test_url_and_api_use_the_same_two_positive_radii(radius, a, b):
+    filters = SearchFilters(near={"lat": 49.1, "lng": 6.2, "radius_m": radius})
+    assert _params(_build_url(None, filters, 1))["locations"] == f"France__49.1_6.2_{a}_{b}"
+    body = json.loads(_build_api_body(None, filters, 0))
+    assert body["filters"]["location"]["area"] == {
+        "lat": 49.1, "lng": 6.2, "default_radius": a, "radius": b,
+    }
+
+
+def test_url_and_api_use_the_same_vehicle_codes():
+    filters = SearchFilters(kind="car", city="Metz", zipcode="57000",
+                            fuel="Diesel", gearbox="auto", vehicle_type="SUV")
+    params = _params(_build_url(None, filters, 1))
+    enums = json.loads(_build_api_body(None, filters, 0))["filters"]["enums"]
+    for key, code in {"fuel": "2", "gearbox": "2", "vehicle_type": "suv"}.items():
+        assert params[key] == code
+        assert enums[key] == [code]
+
+
 def test_api_body_for_cars_uses_category_2_and_car_enums():
     raw = _build_api_body(
         None,

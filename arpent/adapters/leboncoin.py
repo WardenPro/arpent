@@ -255,6 +255,25 @@ def _car_model_token(filters: SearchFilters) -> str:
     return f"{brand}_{model}" if brand else model
 
 
+def _vehicle_codes(filters: SearchFilters) -> dict[str, str]:
+    codes = {}
+    fuel = _URL_FUEL.get((filters.fuel or "").lower())
+    if fuel:
+        codes["fuel"] = fuel
+    gearbox = _URL_GEARBOX.get((filters.gearbox or "").lower())
+    if gearbox:
+        codes["gearbox"] = gearbox
+    if filters.vehicle_type:
+        codes["vehicle_type"] = filters.vehicle_type.lower()
+    return codes
+
+
+def _split_radius(radius_m: int) -> tuple[int, int]:
+    """The URL and JSON API add both radii. A zero disables the circle."""
+    radius = max(radius_m // 2, 1)
+    return max(radius_m - radius, 1), radius
+
+
 def _build_url(query: Optional[str], filters: SearchFilters, page: int) -> str:
     params: dict[str, Any] = {}
 
@@ -303,16 +322,7 @@ def _build_url(query: Optional[str], filters: SearchFilters, page: int) -> str:
         r = _range(filters.year_min, filters.year_max)
         if r:
             params["regdate"] = r
-        if filters.fuel:
-            code = _URL_FUEL.get(filters.fuel.lower())
-            if code:
-                params["fuel"] = code
-        if filters.gearbox:
-            code = _URL_GEARBOX.get(filters.gearbox.lower())
-            if code:
-                params["gearbox"] = code
-        if filters.vehicle_type:
-            params["vehicle_type"] = filters.vehicle_type.lower()
+        params.update(_vehicle_codes(filters))
 
     if filters.features:
         outside = [f for f in filters.features if f in _OUTSIDE_ACCESS]
@@ -350,10 +360,8 @@ def _build_url(query: Optional[str], filters: SearchFilters, page: int) -> str:
     if filters.near:
         n = filters.near
         label = n.label or filters.city or "France"
-        r = int(n.radius_m)
-        b = max(r // 2, 1)
-        a = max(r - b, 1)   # a + b == r (within 1 of the requested radius)
-        loc_token = f"{label}__{n.lat}_{n.lng}_{a}_{b}"
+        default_radius, radius = _split_radius(n.radius_m)
+        loc_token = f"{label}__{n.lat}_{n.lng}_{default_radius}_{radius}"
     elif filters.city and filters.zipcode:
         loc_token = f"{filters.city}_{filters.zipcode}"
     elif filters.city:
@@ -420,12 +428,8 @@ def _api_location(filters: SearchFilters) -> Optional[dict]:
     department is not reliably accepted)."""
     if filters.near:
         n = filters.near
-        r = int(n.radius_m)
-        # Same A+B≈R semantics as the HTML token: split the radius so the
-        # effective circle matches the requested radius_m.
-        b = max(r // 2, 1)
-        a = max(r - b, 1)
-        return {"area": {"lat": n.lat, "lng": n.lng, "default_radius": a, "radius": b}}
+        default_radius, radius = _split_radius(n.radius_m)
+        return {"area": {"lat": n.lat, "lng": n.lng, "default_radius": default_radius, "radius": radius}}
     if filters.city and filters.zipcode:
         return {"locations": [{
             "locationType": "city",
@@ -472,8 +476,6 @@ def _build_api_body(
     if (rng := _range(filters.rooms_min, filters.rooms_max)): ranges["rooms"] = rng
     if (rng := _range(filters.bedrooms_min, filters.bedrooms_max)): ranges["bedrooms"] = rng
 
-    # Vehicle ranges + enums (kind="car"). Brand/model enums use uppercase
-    # underscore-joined strings, same shape as the LBC URL params.
     if filters.kind == "car":
         if (rng := _range(filters.mileage_min, filters.mileage_max)): ranges["mileage"] = rng
         if (rng := _range(filters.year_min, filters.year_max)): ranges["regdate"] = rng
@@ -481,16 +483,8 @@ def _build_api_body(
             enums["u_car_brand"] = [filters.brand.upper().replace(" ", "_")]
         if filters.model:
             enums["u_car_model"] = [_car_model_token(filters)]
-        if filters.fuel:
-            code = _URL_FUEL.get(filters.fuel.lower())
-            if code:
-                enums["fuel"] = [code]
-        if filters.gearbox:
-            code = _URL_GEARBOX.get(filters.gearbox.lower())
-            if code:
-                enums["gearbox"] = [code]
-        if filters.vehicle_type:
-            enums["vehicle_type"] = [filters.vehicle_type.lower()]
+        for name, code in _vehicle_codes(filters).items():
+            enums[name] = [code]
 
     filt: dict[str, Any] = {
         "category": {"id": cat},
