@@ -116,9 +116,9 @@ def describe(raw: dict[str, Any]) -> dict[str, Any]:
 
 def _request(spec: ProviderSpec) -> tuple[str, dict[str, str]]:
     key = spec.key()
-    # equivalent mutant: header names are not case-sensitive (httpx)
     if spec.type == "anthropic":
         return (f"{spec.url}/v1/models?limit=1000",
+                # equivalent mutant: header names are not case-sensitive (httpx)
                 {"anthropic-version": "2023-06-01", **({"x-api-key": key} if key else {})})
     # equivalent mutant: header names are not case-sensitive (httpx)
     return f"{spec.url}/models", ({"Authorization": f"Bearer {key}"} if key else {})
@@ -177,6 +177,7 @@ def complete(config: Config, path: Optional[Path] = None, now: Optional[float] =
     path = path or cache_path()
     now = time.time() if now is None else now
     cached = _read(path)
+    # equivalent mutant: copy.copy too, as models() replaces whole entries, never edits one
     before = copy.deepcopy(cached)
     for name, spec in config.providers.items():
         listed = models(spec, cached, now, transport) if spec.type != "fake" else None

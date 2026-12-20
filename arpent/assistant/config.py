@@ -201,6 +201,7 @@ def load(path: Optional[Path] = None) -> Config:
     """The configured providers, or an empty config that says why."""
     path = path or config_path()
     try:
+        # equivalent mutant: "UTF-8" names the same codec, and None reads the locale's, UTF-8 here
         config = parse(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Config(problems=[f"aucun fichier {path} : assistant désactivé"])

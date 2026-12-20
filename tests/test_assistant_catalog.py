@@ -192,6 +192,10 @@ def test_a_label_keeps_what_follows_the_first_colon_and_forty_characters():
     assert catalog.describe({"name": "x" * 50})["label"] == "x" * 40
 
 
+def test_a_flag_that_is_not_a_boolean_is_ignored():
+    assert catalog.describe({"capabilities": {"vision": "oui", "function_calling": 1}}) == {}
+
+
 def test_cache_writes_are_priced_too():
     assert catalog.describe({"pricing": {"input_cache_write": "0.00000375"}}) == {"cache_write_in": 3.75}
 
