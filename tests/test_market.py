@@ -165,6 +165,21 @@ def test_nearest_sales_win_when_k_is_reached(dvf):
     assert res["a"].median_ppsqm == pytest.approx(2000)
 
 
+@pytest.mark.parametrize("plots, expected", [(4, 3.0), (5, 120.0), (7, 120.0)])
+def test_building_plots_have_their_own_nearest_five_even_beyond_the_fields(dvf, plots, expected):
+    c = cand(surface=700)
+    for i in range(5 + plots):
+        price = 3 if i < 5 else 120
+        dvf.add(lat=c.lat + i * 0.0001, lng=c.lng, type_local=None, surface=None,
+                ppsqm=None, price=price * c.surface)
+    dvf.execute("ALTER TABLE dvf ADD COLUMN surface_terrain DOUBLE DEFAULT 700")
+    dvf.execute("UPDATE dvf SET nature_mutation = 'Vente terrain à bâtir' WHERE valeur_fonciere > 2100")
+    lm = M.local_markets_sync([c], property_type="land", k=5)[c.key]
+    assert lm.sample == [expected] * 5
+    assert lm.surfaces == [700] * 5
+    assert lm.scope == ("terrain à bâtir" if plots >= 5 else "terrain nu, tous usages")
+
+
 def test_nearest_sixty_use_the_full_coordinates_and_surface(dvf):
     c = cand(lat=48.692123456789, lng=6.184498765432, surface=65.432198765)
     upper = M.surface_bounds(c.surface)[1]
