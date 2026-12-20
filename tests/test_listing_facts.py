@@ -281,6 +281,8 @@ PLACES = "Trois places de parking louées 40 € chacune."
 PLACES_EACH = "Places de parking louées 40 € l'unité."
 CC_EQUAL = "Parking loué 30 € charges comprises dont 30 € de charges."
 UNITS_TWICE = "Immeuble de 3 appartements, dont 2 logements loués."
+SECOND = "Un T2 loué 450 € HC, le second loué 480 € HC."
+MISSING = "Loyers : T2 450 € HC, T3 520 € HC. Total des loyers 1 200 € par mois."
 TOTAL_DIFF = "Revenus locatifs : 1 333,50 €/mois, soit 16 020 € par an."
 
 # (title, description, what `extract` reads there beside NOTHING); `summary` aside.
@@ -387,6 +389,16 @@ ADS = {
         "lots": [read("appartement", 400, ENUM_TOTAL, basis="hc"),
                  read("appartement", 450, ENUM_TOTAL, basis="hc")],
         "rent_total": total(850, ENUM_TOTAL)}),
+    # The second rent of « un T2 » is another lot, of a kind the ad does not say.
+    "a-second-rent-after-one-lot": (None, SECOND, {
+        "lots": [read("T2", 450, SECOND, basis="hc"), read("logement", 480, SECOND, basis="hc")]}),
+    "lots-that-do-not-make-their-total": (None, MISSING, {
+        "lots": [read("T2", 450, "Loyers : T2 450 € HC, T3 520 € HC.", basis="hc"),
+                 read("T3", 520, "Loyers : T2 450 € HC, T3 520 € HC.", basis="hc")],
+        "rent_total": total(1200, "Total des loyers 1 200 € par mois."),
+        "unclear": [doubt("loyer total", "Total des loyers 1 200 € par mois.",
+                          "la somme des loyers par lot (970 € par mois) ne fait pas le total "
+                          "annoncé (1\u202f200 € par mois)")]}),
     "a-yearly-total-in-cents": (None, "Loyer annuel 16 025 € HC.", {
         "rent_total": total(1335.42, "Loyer annuel 16 025 € HC.", amount=16025, period="an",
                             basis="hc")}),

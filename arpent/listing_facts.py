@@ -43,13 +43,15 @@ _COUNT = r"(\d{1,2}|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)"
 # not the 3 of « T3 » (a letter right before), not a surface.
 _NUM = r"\d{1,3}(?:[ \u00a0\u202f.]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?"
 _SPACES = re.compile(r"[ \u00a0\u202f]")
-_DOTTED = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")  # 1.250 or 1.250,50: dots of thousands
+# 1.250 or 1.250,50: dots of thousands, not decimals.
+_DOTTED = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
 _MONEY = re.compile(
     rf"(?<![\w.,])({_NUM})\s?(k\s?)?(?:€|euros?\b|eur\b|e\b(?!\s*(?:étage|etage|ét\b|et\b)))",
     re.I)
 
 _HC = re.compile(r"\bh\.?\s?c\b\.?|hors[\s-]+charges?", re.I)
-_CC = re.compile(r"\bc\.?\s?c\b\.?|charges?\s+(?:compris|inclus)\w*|\bcac\b|tout\s+compris|\bttc\b", re.I)
+_CC = re.compile(r"\bc\.?\s?c\b\.?|charges?\s+(?:compris|inclus)\w*|\bcac\b|tout\s+compris|"
+                 r"\bttc\b", re.I)
 _YEAR = re.compile(r"par\s+an\b|/\s*an\b|annuel\w*|l'an\b|par\s+ann[ée]e|/\s*ann[ée]e", re.I)
 _MONTH = re.compile(r"par\s+mois|/\s*mois|mensuel\w*|/\s*m\b", re.I)
 _EACH = re.compile(r"chacune?s?\b|l'unit[ée]|pi[eè]ce\b|par\s+(?:garage|box|place|lot|cave)", re.I)
@@ -221,8 +223,9 @@ def _role(gap: str) -> Optional[str]:
     # equivalent mutant: any filler instead of " ", as no basis word is glued
     # to the letters of a role word (« HCprix »)
     plain = _CC.sub(" ", _HC.sub(" ", gap))
+    # (where its keyword ends, role): no word is the keyword of two roles.
     found = [(m.end(), role) for role, pattern in _ROLES.items() if (m := _last(pattern, plain))]
-    return max(found, key=lambda f: f[0])[1] if found else None
+    return max(found)[1] if found else None
 
 
 def _kind(gap: str) -> Optional[tuple[str, str, int]]:
