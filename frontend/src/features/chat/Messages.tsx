@@ -58,7 +58,8 @@ export function Messages({
   // (its criteria, or null when typed), the question being sent, or not yet.
   const replyTo = (i: number): SearchCriteria | null | undefined => {
     const next = shown[i + 1]
-    if (next) return next.role === 'user' ? (next.search_form ?? null) : undefined
+    // Answers are joined (`joinAnswers`): the message after one is a question.
+    if (next) return next.search_form ?? null
     return live && !asked ? (live.form ?? null) : undefined
   }
   const form = { onSearch, busy }
@@ -196,7 +197,7 @@ interface AnswerProps {
   /** Cut short: stopped by the person, or past its time. */
   stopped?: boolean
   /** What a search form in it needs (`SearchFormBlockView`). */
-  form?: {
+  form: {
     onSearch?: (text: string, criteria: SearchCriteria) => void
     busy: boolean
     sent?: SearchCriteria | null
@@ -248,10 +249,10 @@ function Answer({
           <SearchFormBlockView
             key={i}
             block={b}
-            sent={form?.sent}
+            sent={form.sent}
             // Until it is stored, the answer that shows it is still being written.
-            busy={!!form?.busy || !!pending}
-            onSubmit={form?.onSearch}
+            busy={form.busy || !!pending}
+            onSubmit={form.onSearch}
           />
         ) : null,
       )}

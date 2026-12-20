@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -70,6 +70,12 @@ describe('summary', () => {
     expect(summary({ property_type: 'parking' })).toBe('Parking')
     expect(summary({})).toBe('')
   })
+
+  it('writes a kind it does not know as it came', () => {
+    // From a server newer than the page: no label yet, the word itself.
+    const castle = 'castle' as SearchCriteria['property_type']
+    expect(summary({ property_type: castle, place: 'Lyon' })).toBe('Castle · Lyon')
+  })
 })
 
 describe('the draft', () => {
@@ -78,8 +84,12 @@ describe('the draft', () => {
     expect(parseNumber('150\u202f000')).toBe(150000)
     expect(parseNumber('62,5')).toBe(62.5)
     expect(parseNumber('  ')).toBeNull()
+    expect(parseNumber('62,55')).toBe(62.55)
     expect(parseNumber('150k')).toBeNaN()
     expect(parseNumber('-3')).toBeNaN()
+    // Only digits: not the other ways JavaScript reads a number.
+    expect(parseNumber('1e5')).toBeNaN()
+    expect(parseNumber('0x1A')).toBeNaN()
   })
 
   it('keeps what is filled, tidied, and says what is out of bounds', () => {
@@ -134,6 +144,29 @@ describe('the draft', () => {
       budget_max: 150000,
       surface_min: 62.5,
     })
+    // A budget may have cents, a radius is whole.
+    expect(fromDraft({ ...toDraft({}), budget_max: '850,5', radius_km: '2,5' })).toEqual({
+      criteria: { budget_max: 850.5 },
+      errors: { radius_km: 'Un rayon de 0 à 100 km.' },
+    })
+  })
+
+  it('starts empty, and writes a figure with two decimals at most', () => {
+    expect(toDraft({})).toEqual({
+      transaction: '',
+      property_type: '',
+      place: '',
+      radius_km: '',
+      budget_max: '',
+      surface_min: '',
+      rooms_min: '',
+      goal: '',
+      notes: '',
+    })
+    expect(toDraft({ budget_max: null, surface_min: 10.1234 })).toMatchObject({
+      budget_max: '',
+      surface_min: '10,12',
+    })
   })
 })
 
@@ -141,7 +174,8 @@ describe('SearchFormBlockView', () => {
   it('asks the missing criteria, labelled, with what was said already chosen', () => {
     const { card } = draw()
     expect(within(card).getByRole('heading', { name: 'Votre appartement' })).toBeInTheDocument()
-    expect(within(card).getByText('Quelques précisions')).toBeInTheDocument()
+    expect(within(card).getByText('Quelques précisions').tagName).toBe('P')
+    expect(within(card).getByRole('status')).toBeEmptyDOMElement()
     const type = within(card).getByRole('group', { name: 'Type de bien' })
     expect(within(type).getByRole('radio', { name: 'Appartement' })).toBeChecked()
     expect(within(type).getAllByRole('radio')).toHaveLength(5)
@@ -149,13 +183,88 @@ describe('SearchFormBlockView', () => {
     expect(within(project).getByRole('radio', { name: 'Achat' })).not.toBeChecked()
     expect(within(card).getByLabelText('Commune ou zone')).toHaveValue('')
     expect(within(card).getByLabelText('Rayon')).toHaveValue('0')
-    expect(within(card).getByLabelText('Budget max (€)')).toHaveAttribute('inputmode', 'numeric')
+    const budget = within(card).getByLabelText('Budget max (€)')
+    expect(budget).toHaveAttribute('inputmode', 'numeric')
+    expect(budget).toHaveAttribute('placeholder', 'ex. 150 000')
+    // Drawn red once wrong.
+    expect(budget).toHaveClass('aria-invalid:border-red-500')
     expect(within(card).getByLabelText('Pièces min')).toBeInTheDocument()
     // Only the fields asked for.
     expect(within(card).queryByLabelText('Surface min (m²)')).toBeNull()
     expect(within(card).queryByRole('group', { name: 'Objectif' })).toBeNull()
     expect(within(card).queryByLabelText('Autres critères')).toBeNull()
     expect(launch()).toBeEnabled()
+  })
+
+  it('groups each choice under its own name', () => {
+    const { card } = draw({}, { ...BLOCK, fields: ['transaction', 'property_type', 'goal'] })
+    const names = ['Projet', 'Type de bien', 'Objectif'].map((group) => {
+      const radios = within(within(card).getByRole('group', { name: group })).getAllByRole('radio')
+      const [name, ...others] = new Set(radios.map((r) => r.getAttribute('name')))
+      expect(others).toEqual([])
+      return name
+    })
+    expect(names.every(Boolean)).toBe(true)
+    expect(new Set(names).size).toBe(3)
+    const type = within(card).getByRole('group', { name: 'Type de bien' })
+    expect(
+      within(type)
+        .getAllByRole('radio')
+        .map((r) => r.getAttribute('value')),
+    ).toEqual(['apartment', 'house', 'land', 'building', 'parking'])
+    expect(within(type).getByRole('radio', { name: 'Parking' })).toHaveAttribute('value', 'parking')
+  })
+
+  it('sends every kind of field as it was changed', async () => {
+    const { card, onSubmit } = draw(
+      {},
+      { ...BLOCK, fields: ['property_type', 'place', 'surface_min', 'goal', 'notes'] },
+    )
+    await userEvent.click(within(card).getByRole('radio', { name: 'Maison' }))
+    await userEvent.type(within(card).getByLabelText('Commune ou zone'), 'Colmar')
+    await userEvent.type(within(card).getByLabelText('Surface min (m²)'), '62,5')
+    await userEvent.click(within(card).getByRole('radio', { name: 'Investissement locatif' }))
+    await userEvent.type(within(card).getByLabelText('Autres critères'), 'balcon')
+    await userEvent.click(launch())
+    const criteria: SearchCriteria = {
+      property_type: 'house',
+      place: 'Colmar',
+      surface_min: 62.5,
+      goal: 'rental_investment',
+      notes: 'balcon',
+    }
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(summary(criteria), criteria)
+  })
+
+  it('keeps the page where it is when sent', () => {
+    const { card } = draw()
+    const form = card.querySelector('form')!
+    // false: the browser's own submission was prevented.
+    expect(fireEvent.submit(form)).toBe(false)
+  })
+
+  it('sends nothing while busy, once answered, or with nowhere to send', () => {
+    const values = { property_type: 'apartment' as const, place: 'Lyon' }
+    for (const props of [{ busy: true }, { sent: null }, { sent: values }]) {
+      const onSubmit = vi.fn()
+      const { container, unmount } = render(
+        <SearchFormBlockView block={{ ...BLOCK, values }} onSubmit={onSubmit} {...props} />,
+      )
+      fireEvent.submit(container.querySelector('form')!)
+      expect(onSubmit).not.toHaveBeenCalled()
+      unmount()
+    }
+    // Without a conversation, nothing is called: no error is reported.
+    const reported: unknown[] = []
+    const onError = (e: ErrorEvent) => {
+      reported.push(e.error)
+      e.preventDefault()
+    }
+    window.addEventListener('error', onError)
+    const { container } = render(<SearchFormBlockView block={{ ...BLOCK, values }} />)
+    fireEvent.submit(container.querySelector('form')!)
+    window.removeEventListener('error', onError)
+    expect(reported).toEqual([])
   })
 
   it('sends its line and its criteria, from the keyboard too', async () => {
@@ -197,6 +306,8 @@ describe('SearchFormBlockView', () => {
       },
     )
     expect(screen.queryByText('Quelques précisions')).toBeNull()
+    // No empty line under the title.
+    expect(screen.getByRole('heading').nextElementSibling?.tagName).toBe('FORM')
     expect(screen.getByLabelText('Commune ou zone')).toHaveValue('Annecy')
     const radius = screen.getByLabelText('Rayon')
     expect(radius).toHaveValue('15')
@@ -209,6 +320,7 @@ describe('SearchFormBlockView', () => {
     const goal = screen.getByRole('group', { name: 'Objectif' })
     expect(within(goal).getByRole('radio', { name: 'Résidence principale' })).not.toBeChecked()
     expect(screen.getByLabelText('Autres critères')).toHaveValue('calme')
+    expect(screen.getByLabelText('Autres critères')).toHaveClass('resize-y', 'border-line')
     expect(screen.getByLabelText('Autres critères')).toHaveAttribute('maxlength', '300')
     expect(screen.getByLabelText('Commune ou zone')).toHaveAttribute('maxlength', '80')
   })
@@ -242,7 +354,40 @@ describe('SearchFormBlockView', () => {
     await userEvent.type(rooms, '3')
     await userEvent.click(launch())
     expect(rooms).not.toHaveAttribute('aria-invalid')
+    // Nothing left under it.
+    expect(rooms.closest('label')).toHaveTextContent(/^Pièces min$/)
     expect(onSubmit).toHaveBeenCalledOnce()
+  })
+
+  it('says a wrong budget or surface on its own field', async () => {
+    const { card, onSubmit } = draw({}, { ...BLOCK, fields: ['budget_max', 'surface_min'] })
+    const budget = within(card).getByLabelText('Budget max (€)')
+    const surface = within(card).getByLabelText('Surface min (m²)')
+    await userEvent.type(budget, '0')
+    await userEvent.type(surface, '200000')
+    await userEvent.click(launch())
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(budget).toHaveAttribute('aria-invalid', 'true')
+    expect(budget).toHaveAccessibleDescription('Un montant de 1 à 50 000 000 €.')
+    expect(surface).toHaveAttribute('aria-invalid', 'true')
+    expect(surface).toHaveAccessibleDescription('Une surface de 1 à 100 000 m².')
+    expect(budget).toHaveFocus()
+    await userEvent.clear(budget)
+    await userEvent.type(budget, '150000')
+    await userEvent.click(launch())
+    expect(surface).toHaveFocus()
+  })
+
+  it('once answered, no longer says what was wrong', async () => {
+    const onSubmit = vi.fn()
+    const { rerender } = render(<SearchFormBlockView block={BLOCK} onSubmit={onSubmit} />)
+    const rooms = screen.getByLabelText('Pièces min')
+    await userEvent.type(rooms, '2,5')
+    await userEvent.click(launch())
+    expect(rooms).toHaveAccessibleDescription('Un nombre entier de pièces, de 1 à 20.')
+    rerender(<SearchFormBlockView block={BLOCK} onSubmit={onSubmit} sent={null} />)
+    expect(rooms).not.toHaveAttribute('aria-invalid')
+    expect(rooms.closest('label')).toHaveTextContent(/^Pièces min$/)
   })
 
   it('asks for at least one criterion', async () => {
@@ -393,16 +538,41 @@ describe('Messages and the search form', () => {
 })
 
 describe('ChatPage and the search form', () => {
+  const CHAT = {
+    id: 'c'.repeat(32),
+    title: 'Cherche-moi un appart',
+    model: null,
+    council_model: null,
+    agent_id: null,
+    created_at: 1,
+    updated_at: 1,
+  }
+
+  it('waits for an answer written while the page was closed', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({
+        body: { models: [], council_default: null, problems: [] },
+      }),
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+        body: {
+          chat: CHAT,
+          pending: { status: 'running', created_at: 1, started_at: 1 },
+          messages: [
+            message(1, 'user', { content: 'Cherche-moi un appart' }),
+            message(2, 'assistant', {
+              content: 'Précisez votre recherche.',
+              blocks: [BLOCK as unknown as Record<string, unknown>],
+            }),
+          ],
+        },
+      }),
+    })
+    renderPage(<ChatPage />, { path: `/chat/${CHAT.id}`, route: '/chat/:id' })
+    const card = await screen.findByRole('region', { name: 'Votre appartement' })
+    expect(within(card).getByRole('button', { name: 'Lancer la recherche' })).toBeDisabled()
+  })
+
   it('sends the line and the criteria, then shows the card as sent', async () => {
-    const CHAT = {
-      id: 'c'.repeat(32),
-      title: 'Cherche-moi un appart',
-      model: null,
-      council_model: null,
-      agent_id: null,
-      created_at: 1,
-      updated_at: 1,
-    }
     let stored: ChatMessage[] = [
       message(1, 'user', { content: 'Cherche-moi un appart' }),
       {

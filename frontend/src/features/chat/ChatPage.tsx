@@ -139,13 +139,6 @@ export function ChatPage() {
     })
   }
 
-  // A search form's answer: its line and criteria, without the composer's documents.
-  const onSearch = (text: string, criteria: SearchCriteria) => {
-    if (!id) return
-    const council = consults ? councilChosen : undefined
-    void send(text, explicitModel, [], chat.data?.messages.length ?? 0, council, criteria)
-  }
-
   if (id && chat.isError) {
     return (
       <div className="px-8 py-16 text-center">
@@ -160,6 +153,12 @@ export function ChatPage() {
   const loading = !!id && chat.isPending
   const messages = chat.data?.messages ?? []
   const empty = !loading && (!id || (messages.length === 0 && !live))
+  // A search form's answer: its line and criteria, without the composer's documents.
+  // Only drawn in a stored answer, so in a conversation already loaded.
+  const onSearch = (text: string, criteria: SearchCriteria) => {
+    const council = consults ? councilChosen : undefined
+    void send(text, explicitModel, [], messages.length, council, criteria)
+  }
   const conversation = (
     <Conversation
       title={chat.data?.chat.title ?? 'Nouvelle conversation'}
@@ -182,6 +181,7 @@ export function ChatPage() {
             onOpenRight={setRight}
             opened={right ? blockKey(right) : null}
             onSearch={onSearch}
+            // Stryker disable next-line OptionalChaining: the messages are drawn once the conversation is loaded
             busy={busy || !!chat.data?.pending}
           />
         )

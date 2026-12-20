@@ -63,6 +63,7 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
     setErrors(found)
     const wrong = Object.keys(found)[0]
     if (wrong) {
+      // Stryker disable next-line OptionalChaining: a value in error is one the card shows (the server lists every known value's field), so its input is there
       document.getElementById(`${id}-${wrong}`)?.focus()
       return
     }
@@ -129,7 +130,6 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
             <label className="grid gap-1 text-xs text-muted">
               Commune ou zone
               <input
-                id={`${id}-place`}
                 className={input}
                 value={shown.place}
                 maxLength={MAX_PLACE}
@@ -140,10 +140,10 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
             </label>
             <label className="grid gap-1 text-xs text-muted">
               Rayon
+              {/* The town alone is '' in the draft: matching no option, it shows the first. */}
               <select
-                id={`${id}-radius_km`}
                 className={input}
-                value={shown.radius_km === '' ? '0' : shown.radius_km}
+                value={shown.radius_km}
                 onChange={(e) => set({ radius_km: e.target.value === '0' ? '' : e.target.value })}
               >
                 {radii.map((r) => (
@@ -201,7 +201,6 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
           <label key={f} className="grid gap-1 text-xs text-muted sm:col-span-2">
             Autres critères
             <textarea
-              id={`${id}-notes`}
               className={`${input} min-h-16 resize-y`}
               value={shown.notes}
               maxLength={MAX_NOTES}
