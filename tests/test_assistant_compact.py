@@ -60,7 +60,9 @@ def test_an_unknown_id_is_answered_with_the_ids_that_exist():
     _, shelf = compact.compact(conversation())
     text, ok = shelf.handle("read_result", {"tool_call_id": "call_inventé"})
     answer = json.loads(text)
-    assert not ok and "reprends" in answer["error"]
+    assert not ok and answer["error"] == ("résultat inconnu : reprends un tool_call_id de cette "
+                                          "liste (ceux des résultats masqués)")
+    assert "résultat" in text  # written as is, not \u00e9
     assert answer["results"] == [{"tool_call_id": "t1", "tool": "dvf_stats"}]
     many = {f"c{i}": ("dossier", "x") for i in range(40)}
     listed = json.loads(compact.Shelf(many).handle("read_result", {"tool_call_id": "?"})[0])
@@ -115,3 +117,18 @@ async def test_a_turn_greps_an_earlier_result_back():
     assert end["name"] == "read_result" and end["ok"]
     # The first call saw the stub, not the 10 kB result.
     assert all(len(m.content) < 1000 for m in fake.seen[0])
+
+
+def test_a_result_without_its_call_is_named_outil_and_stubbed_as_a_tool():
+    msgs = [Message("user", "a"), Message("tool", "y" * (compact.STUB_OVER + 1), tool_call_id="x1"),
+            Message("tool", "court", tool_call_id="x2"), Message("user", "b")]
+    out, shelf = compact.compact(msgs)
+    assert out[1].role == "tool" and out[1].tool_call_id == "x1"
+    assert shelf.results["x1"][0] == "outil" and shelf.kept == (("x2", "outil", "court"),)
+
+
+def test_a_result_of_exactly_the_threshold_stays_whole():
+    msgs = [Message("user", "a"), Message("tool", "y" * compact.STUB_OVER, tool_call_id="x1"),
+            Message("user", "b")]
+    out, shelf = compact.compact(msgs)
+    assert out[1].content == "y" * compact.STUB_OVER and not shelf.results

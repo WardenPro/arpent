@@ -301,6 +301,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     # Replies with neither text nor tool call, sent back with `EMPTY` (at most
     # `MAX_EMPTY`): `retry` for the call after one, `boost` when it hit the
     # output limit.
+    # equivalent mutant: boost is read only with retry, and both are set again after each call
     empties, retry, boost = 0, False, False
     for n in range(turn.max_calls):
         last = n > 0 and n == turn.max_calls - 1
@@ -348,7 +349,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                tools=[{"name": c.name, "args": c.arguments, "invalid": c.invalid}
                       for c in reply.tool_calls])
         reply.content = reply.content.rstrip() if said else reply.content
-        retry = boost = False
+        retry = boost = False  # equivalent mutant: None is as false
         if not reply.tool_calls and not reply.content[len(said):].strip():
             # Seen in production: a small model spent its 4 096 output tokens
             # thinking, then stopped with nothing; the turn ended on that blank,

@@ -66,6 +66,7 @@ class Shelf:
         return [READ_RESULT]
 
     def handle(self, _name: str, args: dict[str, Any]) -> tuple[str, bool]:
+        # equivalent mutant: any id that is not on the shelf is refused alike
         cid = str(args.get("tool_call_id") or "").strip()
         known = {**{k: (n, t) for k, n, t in self.kept}, **self.results}
         if cid not in known:
@@ -74,6 +75,7 @@ class Shelf:
             listed = [{"tool_call_id": k, "tool": n} for k, (n, _) in self.results.items()]
             return json.dumps({"error": "résultat inconnu : reprends un tool_call_id de cette liste "
                                         "(ceux des résultats masqués)",
+                               # equivalent mutant: ensure_ascii=None is falsy too
                                "results": listed[-MAX_LISTED:]}, ensure_ascii=False), False
         name, text = known[cid]
         if args.get("query") and terms(str(args["query"])):
@@ -140,6 +142,7 @@ def compact(msgs: list[Message]) -> tuple[list[Message], Shelf]:
     out: list[Message] = []
     for i, m in enumerate(msgs):
         call_id = m.tool_call_id
+        # equivalent mutant: <= adds the last user message, which is no tool result
         if i < last_user and m.role == "tool" and call_id:
             name = names.get(call_id, "outil")
             if len(m.content) > STUB_OVER:

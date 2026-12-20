@@ -640,3 +640,18 @@ def test_more_room_never_means_less():
     assert loop.boosted(loop.BOOST_TOKENS // 2 + 1) == loop.BOOST_TOKENS
     assert loop.boosted(256_000) == 256_000  # a big limit is kept, not cut to the ceiling
     assert loop.boosted(loop.BOOST_TOKENS) == loop.BOOST_TOKENS
+
+
+async def test_an_announcement_then_blank_replies_keeps_both():
+    events, history, _ = await blank_play([{"text": ANNOUNCE}, {"blank": "length"}])
+    note = loop.EMPTY_FAILED.format(limit="la limite de longueur")
+    assert history[-1].content == ANNOUNCE + "\n\n" + note
+    assert [e.data["text"] for e in events if e.type == "token"][-1] == "\n\n" + note
+
+
+async def test_the_trace_shows_blank_retries(caplog):
+    caplog.set_level("INFO", logger="arpent.assistant.trace")
+    await blank_play([{"blank": "length"}, {"blank": "end"}, {"text": "ok"}])
+    retries = [{k: v for k, v in json.loads(r.getMessage()).items() if k in ("call", "empties", "boost")}
+               for r in caplog.records if json.loads(r.getMessage())["event"] == "empty_retry"]
+    assert retries == [{"call": 1, "empties": 1, "boost": True}, {"call": 2, "empties": 2, "boost": False}]
