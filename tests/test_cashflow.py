@@ -7,7 +7,15 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from arpent.tools import borrowing
-from arpent.tools.cashflow import DEFAULTS, Rental, Tax, _first_year_interest, rental_cashflow
+from arpent.tools.cashflow import (
+    BETTER_REGIME_EUR,
+    DEFAULTS,
+    REGIMES,
+    Rental,
+    Tax,
+    _first_year_interest,
+    rental_cashflow,
+)
 from tests.hypothesis_profiles import examples
 
 # Every figure given, nothing left to a default: the sums can be done by hand.
@@ -42,7 +50,10 @@ def test_a_worked_example_can_be_checked_by_hand():
     assert out["defaults_used"] == [] and out["tax_regime"] == "micro_foncier"
     assert out["summary"] == ("Cash-flow positif de 32 € par mois après impôt (150 € avant "
                               "impôt), soit 379 € sur la première année.")
-    assert out["warnings"] == []
+    assert out["warnings"] == [
+        "Régime le plus favorable ici : meublé LMNP, régime réel (amortissement du bien), "
+        "129 € par mois après impôt (97 € de plus) ; en meublé, le loyer et le mobilier ne "
+        "sont pas ajustés."]
     assert "avis" in out["next"]
 
 
@@ -257,6 +268,9 @@ def test_every_line_of_a_default_answer_is_worded():
     assert out["warnings"] == [
         "Effort d'épargne : le loyer ne couvre pas le crédit et les charges.",
         "Tranche d'imposition non donnée : 30 % retenue, à confirmer.",
+        "Régime le plus favorable ici : meublé LMNP, régime réel (amortissement du bien), "
+        "−74 € par mois après impôt (176 € de plus) ; en meublé, le loyer et le mobilier ne "
+        "sont pas ajustés.",
     ]
     assert out["next"] == (
         "Ces chiffres sont un calcul, pas un avis : dis ce que tu en penses (le bien vaut-il "
@@ -331,3 +345,161 @@ def test_assumptions_write_french_decimals():
     text = " ".join(rental_cashflow(home, Tax(), borrowing.LoanTerms(rate_pct=3.2))["assumptions"])
     assert "Vacance 1,5 mois" in text and "impayés 2,5 %" in text
     assert "à 3,20 %" in text and "17,2 %" in text
+
+
+# ------------------------------------------------- rent charges, whole building
+
+
+def test_charges_inside_the_rent_are_taken_out_before_anything():
+    """« 410 € HC + 625 € CC » summed to 1 035 €: the 55 € of charges pay the
+    tenant's own bills, they are no income — nor a yield, nor a taxe foncière."""
+    out = run(rent=1035, rent_charges_monthly=55, property_tax_annual=None)
+    same = run(rent=980, property_tax_annual=None)
+    for key in ("cashflow_before_tax", "cashflow_after_tax", "income_tax", "rent"):
+        assert out["monthly"][key] == same["monthly"][key]
+    assert out["yields"] == same["yields"]
+    assert out["annual"]["owner_costs_detail"]["property_tax"] == 980
+    assert (out["monthly"]["rent_charges"], same["monthly"]["rent_charges"]) == (55, 0)
+    assert out["assumptions"][0] == ("Loyer 1\u202f035 € charges comprises, dont 55 € de "
+                                     "charges récupérables retirées : 980 € hors charges retenus.")
+    assert not same["assumptions"][0].startswith("Loyer")
+
+
+@pytest.mark.parametrize("charges", [-1, 600, 601, float("nan"), float("inf")])
+def test_charges_must_fit_inside_the_rent(charges):
+    with pytest.raises(ValueError) as refused:
+        Rental(100_000, 600, rent_charges_monthly=charges)
+    assert str(refused.value) == ("rent_charges_monthly : les charges comprises dans le loyer, "
+                                  "entre 0 et le loyer")
+
+
+def test_zero_charges_change_nothing():
+    assert run(rent_charges_monthly=0) == {**run(), "monthly": {**run()["monthly"]}}
+    assert Rental(100_000, 600, rent_charges_monthly=599.99).rent_hc == pytest.approx(0.01)
+
+
+def test_a_whole_building_has_a_building_insurance_and_upkeep():
+    out = rental_cashflow(Rental(165_000, 1335, units=3), Tax("reel", 30),
+                          borrowing.LoanTerms(), None, None)
+    flat = rental_cashflow(Rental(165_000, 1335), Tax("reel", 30),
+                           borrowing.LoanTerms(), None, None)
+    detail = out["annual"]["owner_costs_detail"]
+    assert detail["insurance"] == 3 * DEFAULTS["building_insurance_per_unit"] == 600
+    assert detail["maintenance"] == round(1335 * 12 * 0.08)
+    assert flat["annual"]["owner_costs_detail"]["insurance"] == 150
+    assert out["monthly"]["cashflow_after_tax"] < flat["monthly"]["cashflow_after_tax"]
+    assert out["defaults_used"] == flat["defaults_used"]
+    assert out["assumptions"][1:5] == [
+        "Taxe foncière 1\u202f335 € par an (hypothèse par défaut).",
+        "Immeuble entier de 3 logements : pas de copropriété, le gros entretien des parties "
+        "communes (toiture, façade, réseaux) est compté dans l'entretien.",
+        "Assurance de l'immeuble 600 € par an (hypothèse par défaut).",
+        "Entretien 8 % des loyers, gestion 0 % (hypothèse par défaut).",
+    ]
+
+
+def test_a_building_keeps_the_figures_the_person_gave():
+    out = run(units=2, co_ownership_annual=400, insurance_annual=900, maintenance_pct=6)
+    detail = out["annual"]["owner_costs_detail"]
+    assert (detail["co_ownership"], detail["insurance"], detail["maintenance"]) == (400, 900, 432)
+    assert out["defaults_used"] == []
+    assert out["assumptions"][2:5] == [
+        "Charges de copropriété non récupérables 400 € par an.",
+        "Assurance de l'immeuble 900 € par an.",
+        "Entretien 6 % des loyers, gestion 0 %.",
+    ]
+
+
+def test_one_dwelling_is_not_a_building():
+    assert run(units=1) == run()
+    assert not Rental(1, 1, units=1).building and Rental(1, 1, units=2).building
+
+
+@pytest.mark.parametrize("units", [0, 51, 2.5, -3])
+def test_units_are_a_count_of_dwellings(units):
+    with pytest.raises(ValueError) as refused:
+        Rental(100_000, 600, units=units)
+    assert str(refused.value) == "units : nombre de logements, entier entre 1 et 50"
+
+
+def test_fifty_dwellings_are_still_a_building():
+    assert Rental(100_000, 600, units=50).dwellings == 50
+    assert Rental(100_000, 600, units=3.0).dwellings == 3 and Rental(1, 1).dwellings == 1
+
+
+async def test_mcp_tool_takes_the_charges_and_the_building():
+    from arpent import server
+    out = await server.rental_cashflow(price=165_000, rent_monthly=1335,
+                                       rent_charges_monthly=55, units=3)
+    assert out["monthly"]["rent"] == 1280
+    assert out["annual"]["owner_costs_detail"]["insurance"] == 600
+
+
+# ------------------------------------------------------------ regimes compared
+
+
+def test_every_regime_is_computed_on_the_same_figures():
+    out = run(regime="reel", bracket=30, payment=400.0, property_tax_annual=600)
+    by = {r["regime"]: r for r in out["regimes"]}
+    assert list(by) == ["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]
+    assert [r["chosen"] for r in out["regimes"]] == [False, True, False, False]
+    assert all(r["label"] == REGIMES[n] and r["available"] for n, r in by.items())
+    assert [r["short"] for r in out["regimes"]] == ["nu micro", "nu réel", "LMNP micro",
+                                                     "LMNP réel"]
+    m = out["monthly"]
+    assert (by["reel"]["income_tax"], by["reel"]["cashflow_after_tax"]) == (
+        m["income_tax"], m["cashflow_after_tax"])
+    for name, r in by.items():
+        alone = run(regime=name, bracket=30, payment=400.0, property_tax_annual=600)["monthly"]
+        assert (r["income_tax"], r["cashflow_after_tax"]) == (
+            alone["income_tax"], alone["cashflow_after_tax"])
+        assert r["cashflow_after_tax"] == m["cashflow_before_tax"] - r["income_tax"] or abs(
+            r["cashflow_after_tax"] - (m["cashflow_before_tax"] - r["income_tax"])) <= 1
+
+
+def test_a_micro_regime_at_its_ceiling_is_still_available():
+    # 1 250 € × 12, nothing vacant nor unpaid: exactly the 15 000 € of micro-foncier.
+    at = {r["regime"]: r["available"] for r in run(rent=1250)["regimes"]}
+    over = {r["regime"]: r["available"] for r in run(rent=1250.01)["regimes"]}
+    assert at["micro_foncier"] and not over["micro_foncier"]
+
+
+def test_a_micro_regime_over_its_ceiling_is_not_available_nor_advised():
+    out = run(rent=1400, regime="reel", bracket=45, payment=0.0, property_tax_annual=0)
+    by = {r["regime"]: r for r in out["regimes"]}
+    assert not by["micro_foncier"]["available"] and by["lmnp_micro"]["available"]
+    assert not any("micro-foncier" in w for w in out["warnings"])
+
+
+def test_a_better_regime_is_said_only_from_ten_euros_a_month():
+    # Micro-foncier on 7 200 € at 0 %: 5 040 × 17,2 % = 72 €/month; réel with every
+    # cost given is lower, LMNP réel zero: the gain is the whole tax.
+    out = run(regime="lmnp_reel", payment=0.0)
+    assert not any(w.startswith("Régime le plus favorable") for w in out["warnings"])
+    near = run(regime="reel", bracket=0, payment=0.0, property_tax_annual=6900)
+    by = {r["regime"]: r["cashflow_after_tax"] for r in near["regimes"]}
+    gain = max(by.values()) - by["reel"]
+    assert gain < BETTER_REGIME_EUR
+    assert not any(w.startswith("Régime le plus favorable") for w in near["warnings"])
+
+
+@pytest.mark.parametrize("monthly_tax,said", [(10, True), (9, False)])
+def test_a_better_regime_is_said_from_exactly_ten_euros(monthly_tax, said):
+    # Costs eat the rent: réel pays nothing; micro-foncier pays 70 % × 7 200 € at
+    # the levies chosen so that its tax is `monthly_tax` € a month.
+    social = monthly_tax * 12 / 5040 * 100
+    out = rental_cashflow(Rental(100_000, 600, **{**BARE, "property_tax_annual": 7200}),
+                          Tax("micro_foncier", 0, social_pct=social),
+                          borrowing.LoanTerms(rate_pct=3.5), None, 0.0)
+    assert out["monthly"]["income_tax"] == monthly_tax
+    best = [w for w in out["warnings"] if w.startswith("Régime le plus favorable")]
+    assert bool(best) is said
+
+
+def test_a_better_unfurnished_regime_has_no_furniture_note():
+    # Costs eat the whole rent: réel and LMNP réel both pay nothing, and the
+    # unfurnished let, listed first, is the one advised.
+    out = run(regime="micro_foncier", bracket=30, payment=0.0, property_tax_annual=7200)
+    best = [w for w in out["warnings"] if w.startswith("Régime le plus favorable")]
+    assert best == ["Régime le plus favorable ici : location nue, régime réel (charges et "
+                    "intérêts déduits), 0 € par mois après impôt (198 € de plus)."]
