@@ -150,9 +150,10 @@ export function ChatPage() {
     )
   }
   // An existing conversation still on its way: its title and messages are placeholders.
-  const loading = !!id && chat.isPending
   const messages = chat.data?.messages ?? []
-  const empty = !loading && (!id || (messages.length === 0 && !live))
+  const blank = messages.length === 0 && !live && !chat.data?.pending
+  const loading = !!id && (chat.isPending || (blank && chat.isFetching))
+  const empty = !loading && (!id || blank)
   // A search form's answer: its line and criteria, without the composer's documents.
   // Only drawn in a stored answer, so in a conversation already loaded.
   const onSearch = (text: string, criteria: SearchCriteria) => {
@@ -193,7 +194,7 @@ export function ChatPage() {
         onAttached={setPicked}
         // One answer at a time: the composer waits, also for one written
         // while the page was closed — and offers to stop it.
-        busy={busy || create.isPending || !!chat.data?.pending}
+        busy={(blank && chat.isRefetching) || busy || create.isPending || !!chat.data?.pending}
         onStop={id && (busy || chat.data?.pending) ? () => stop.mutate() : undefined}
         // A new conversation's draft is per agent: « /chat?agent=… » keeps its own.
         draftKey={id ?? `new:${agentId ?? ''}`}

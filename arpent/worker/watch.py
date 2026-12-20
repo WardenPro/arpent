@@ -214,7 +214,7 @@ async def shortlist(events: list[alerts.Event]) -> list[Candidate]:
     found = []
     for lid, e in latest.items():
         card = cards.get(lid)
-        if card is None:
+        if card is None or card.get("price_warning"):
             continue
         decote = (card.get("market") or {}).get("decote_pct")
         found.append(Candidate(e, card, float(decote) if decote is not None else None))

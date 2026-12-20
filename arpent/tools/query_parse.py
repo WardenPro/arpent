@@ -10,7 +10,7 @@ the assistant (lot 4) is where open-ended phrasing goes. What the rules do not
 recognise is not dropped silently: leftover words become keywords, so they
 still narrow the search and appear as a chip the user can remove.
 
-City detection checks candidate phrases against the communes of the DVF grid,
+City detection checks candidate phrases against the DVF grid and cached listings,
 so « la » in « La Ciotat » is kept while « à la plage » is not read as a town.
 
 Distances to a station or a school (« à moins de 10 min à pied d'une gare »,
@@ -45,11 +45,12 @@ PROPERTY_WORDS = {
                   "studios", "duplex", "loft", "lofts", "t1", "t2", "t3", "t4",
                   "t5", "f1", "f2", "f3", "f4", "f5"),
     "house": ("maison", "maisons", "villa", "villas", "pavillon", "pavillons"),
+    "immeuble": ("immeuble", "immeubles"),
     "land": ("terrain", "terrains", "parcelle", "parcelles"),
     "parking": ("parking", "parkings", "garage", "garages", "box"),
 }
 PROPERTY_LABELS = {"apartment": "Appartement", "house": "Maison", "land": "Terrain",
-                   "parking": "Parking"}
+                   "parking": "Parking", "immeuble": "Immeuble"}
 RENT_WORDS = ("location", "louer", "loyer", "locations")
 # A car query switches the mode, like a rent word: without it the search runs
 # on real estate and finds nothing. A brand also says « car », and stays a
@@ -319,21 +320,20 @@ def _words_filters(words: list[str], filters: dict, chips: list) -> list[str]:
     return rest
 
 
-def _city(words: list[str], lookup: CommuneLookup) -> tuple[Optional[tuple[str, str]], list[str]]:
-    """Longest run of words (stop words allowed inside: « la ciotat ») that names
-    a commune. Returns ((query value, display name), remaining words)."""
-    for size in range(min(4, len(words)), 0, -1):
-        for i in range(len(words) - size + 1):
-            phrase = " ".join(words[i: i + size])
-            if words[i] in STOP and size == 1:
-                continue
-            name = lookup(phrase)
-            if name:
-                return (phrase, name), words[:i] + words[i + size:]
+def _city(words: list[str], lookup: Optional[CommuneLookup]) -> tuple[Optional[tuple[str, str]], list[str]]:
+    """Longest run of words naming a commune, keeping « la » in « La Ciotat »."""
+    runs = [(" ".join(words[i:i + size]).replace("œ", "oe"), i, i + size)
+            for size in range(min(4, len(words)), 0, -1)
+            for i in range(len(words) - size + 1) if size > 1 or words[i] not in STOP]
+    if lookup is None:
+        lookup = _communes([phrase for phrase, _, _ in runs]).get
+    for phrase, start, end in runs:
+        if name := lookup(phrase):
+            return (phrase, name), words[:start] + words[end:]
     return None, words
 
 
-def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
+def parse(text: str, lookup: Optional[CommuneLookup] = None) -> dict[str, Any]:
     """`{"filters": {...CacheQuery fields}, "chips": [{field, label, value?}]}`."""
     filters: dict[str, Any] = {}
     chips: list[dict[str, str]] = []
@@ -347,9 +347,7 @@ def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
     words = _words_filters(words, filters, chips)
     city, words = _city(words, lookup)
     if city:
-        # The commune's own spelling, not the folded phrase: the city filter is
-        # a substring match that ignores case and accents but not hyphens, so
-        # « boulogne billancourt » would miss every Boulogne-Billancourt ad.
+        # Keep the commune's own spelling in the chip and in saved searches.
         filters["city"] = city[1]
         chips.append({"field": "city", "label": city[1]})
     chips += near_chips
@@ -367,20 +365,40 @@ def parse(text: str, lookup: CommuneLookup) -> dict[str, Any]:
     return {"filters": filters, "chips": chips}
 
 
-def dvf_commune_lookup(phrase: str) -> Optional[str]:
-    """A commune name from the DVF grid matching `phrase` exactly, or an
-    arrondissement of it (« paris » → the Paris arrondissements)."""
-    from ..duck import query
+def _communes(phrases: list[str]) -> dict[str, str]:
+    """Look up all phrases together. Normalize each distinct town once, rather
+    than every cell of the grid once per phrase. Outside DVF (e.g. Mulhouse),
+    active listings supply the spelling. The longest match still wins in _city."""
+    if not phrases:
+        return {}
+    from ..duck import commune_sql, query
 
+    # Only the fixed SQL for the column is interpolated. The phrases are bound below.
+    name = commune_sql("commune", parent=True)  # equivalent mutant: DuckDB ignores identifier case
     rows = query(
-        """SELECT any_value(commune) AS commune FROM dvf_h3
-           WHERE res = 8 AND (
-               replace(lower(strip_accents(commune)), '-', ' ') = ?
-               OR replace(lower(strip_accents(commune)), '-', ' ') LIKE ? || ' %arrondissement')
-           GROUP BY code_commune ORDER BY sum(n) DESC LIMIT 1""",
-        (phrase, phrase),
+        f"""WITH names AS MATERIALIZED (
+                SELECT commune, sum(n) AS weight, 0 AS source
+                FROM dvf_h3 WHERE res = 8 GROUP BY commune
+                UNION ALL
+                SELECT city, count(*), 1 FROM lbc.listings
+                WHERE kind IN ('for_sale', 'for_rent') AND removed_at IS NULL GROUP BY city
+            )
+            SELECT commune, {name} AS name FROM names
+            WHERE name IN (SELECT unnest(?))
+            ORDER BY source, weight DESC, commune""",  # nosec B608
+        (phrases,),
     )
-    if not rows:
-        return None
-    name = rows[0]["commune"]
-    return re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "", name, flags=re.I)
+    names: dict[str, str] = {}
+    for r in rows:
+        # equivalent mutant: re.I ignores the case of the arrondissement suffix in the pattern.
+        names.setdefault(r["name"], re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "",
+                                           r["commune"], flags=re.I))
+    return names
+
+
+def dvf_commune_lookup(phrase: str) -> Optional[str]:
+    """Single-name lookup for callers outside the parser."""
+    from ..duck import commune_key
+
+    key = commune_key(phrase)
+    return _communes([key]).get(key)

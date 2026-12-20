@@ -1,5 +1,8 @@
-"""The map page's choropleth (capture 4): sale prices by commune, plus the
-number of active ads per commune for the orange bubbles.
+"""The map page's choropleth (capture 4): sale prices or monthly asking rents
+by commune, plus the number of active ads for the orange bubbles.
+
+Rents use active listings, including in areas without DVF. An ad outside the
+same €/m² band as the yield calculation still has a pin but no market weight.
 
 « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE »: every commune with sales in
 the visible box, coloured by its €/m² in six quantile classes.
@@ -25,8 +28,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from .. import departements
-from ..duck import query
+from .. import departements, yields
+from ..duck import commune_key, commune_match, query
 from ..web import data
 from . import cache_search
 
@@ -90,6 +93,61 @@ GROUP BY insee_code
 """
 
 
+# A cell, a commune and the whole visible area each have their own median.
+# Use the underlying rents at every scale, never a median of medians.
+_RENT_BOUNDS = (yields.RENT_PPSQM_MIN, yields.RENT_PPSQM_MAX)
+_RENTS = """
+SELECT insee_code, city, lat, lng,
+       CASE WHEN surface > 0 AND price / surface BETWEEN ? AND ?
+            THEN price / surface END AS rent
+FROM lbc.listings
+WHERE removed_at IS NULL AND kind = 'for_rent' AND insee_code IS NOT NULL
+  AND lat IS NOT NULL AND lng IS NOT NULL
+"""
+
+_RENT_CELLS = f"""
+WITH points AS ({_RENTS} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?),
+bins AS (
+    SELECT h3_latlng_to_cell(lat, lng, 8) AS cell, insee_code, rent
+    FROM points WHERE rent IS NOT NULL
+)
+SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
+       mode(insee_code ORDER BY insee_code) AS code_commune,
+       round(median(rent), 2) AS median_ppsqm, count(*) AS n
+FROM bins GROUP BY cell ORDER BY n DESC, cell LIMIT ?
+"""  # nosec B608 — only the fixed _RENTS fragment, all values bound
+
+
+def _rent_stats(bbox: tuple[float, float, float, float],
+                departments: Optional[list[str]] = None) -> tuple[dict, dict]:
+    if departments is None:
+        code = "insee_code"  # equivalent mutant: DuckDB ignores identifier case
+        # equivalent mutant: SQL keywords and column names are case-insensitive
+        where = "lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?"
+        params: tuple[Any, ...] = _box(bbox)
+    else:
+        code = """CASE WHEN insee_code LIKE '97%' THEN substr(insee_code, 1, 3)
+                       ELSE substr(insee_code, 1, 2) END"""
+        # equivalent mutant: DuckDB ignores the case of SQL keywords, columns and function names
+        where = "code_commune IN (SELECT unnest(?))"
+        params = (departments,)
+    rows = query(f"""
+        WITH points AS (SELECT *, {code} AS code_commune FROM ({_RENTS}))
+        SELECT code_commune, mode(city ORDER BY city) AS commune, avg(lat) AS lat,
+               avg(lng) AS lng, count(*) AS ads, count(rent) AS rents, 0 AS sales,
+               round(median(rent), 2) AS median_ppsqm
+        FROM points WHERE {where}
+        GROUP BY GROUPING SETS ((code_commune), ())
+        """, _RENT_BOUNDS + params)  # nosec B608 — only fixed fragments, all values bound
+    areas = {r["code_commune"]: r for r in rows}
+    total = areas.pop(None)
+    zone = {k: total[k] for k in ("ads", "rents", "sales", "median_ppsqm")}
+    zone["communes"] = 0
+    zone["communes" if departments is None else "departments"] = sum(
+        1 for r in areas.values() if r["rents"])
+    return areas, zone
+
+
 # The ads themselves, one pin each. The explorer's map pins every ad of its
 # current search inside the box, at every zoom, and groups on screen the pins
 # that overlap; the Carte page asks once zoomed in to the street. Every active
@@ -113,25 +171,45 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
     w, s, e, n = bbox
     if e - w > MAX_SPAN_DEG or n - s > MAX_SPAN_DEG:
         return overview(bbox, kind)
+    rental = kind == "for_rent"
+    if rental:
+        by_code, zone = _rent_stats(bbox)
+        cells = query(_RENT_CELLS, (*_RENT_BOUNDS, *_box(bbox), CELL_LIMIT))
+        found = sorted(by_code.values(), key=lambda c: (-c["ads"], c["code_commune"]))
+    else:
+        by_code, found = _sale_communes(bbox, kind)
+        cells = query(_CELLS_SQL, (*_box(bbox), CELL_LIMIT))
+        zone = _zone(found)
+    features = []
+    for cell in cells:
+        c = by_code.get(cell["code_commune"])
+        if c is None:
+            continue
+        props = {"code_commune": c["code_commune"], "commune": c["commune"],
+                 "value": c["median_ppsqm"],
+                 "cell_value": cell["median_ppsqm"] if rental else _round(cell["median_ppsqm"]),
+                 "cell_sales": 0 if rental else int(cell["n"])}
+        if rental:
+            props["cell_rents"] = int(cell["n"])
+        features.append({
+            "type": "Feature", "id": cell["cell"],
+            "geometry": {"type": "Polygon", "coordinates": [data._polygon(cell["wkt"])]},
+            "properties": props,
+        })
+    return {
+        "type": "FeatureCollection", "features": features, "communes": found,
+        "breaks": data.quantile_breaks([c["median_ppsqm"] for c in found]),
+        "too_wide": False, "truncated": len(features) >= CELL_LIMIT,
+        "value_kind": "median_asking_rent" if rental else "weighted_cell_medians", "zone": zone,
+    }
+
+
+def _sale_communes(bbox: tuple[float, float, float, float], kind: str) -> tuple[dict, list[dict]]:
     rows = query(_COMMUNES_SQL, _box(bbox))
     ads = {r["code_commune"]: r for r in _ads(kind, bbox)}
     by_code = {r["code_commune"]: {**r, "ads": int(ads[r["code_commune"]]["ads"])
                                    if r["code_commune"] in ads else 0,
                                    "median_ppsqm": _round(r["median_ppsqm"])} for r in rows}
-    features = []
-    for cell in query(_CELLS_SQL, (*_box(bbox), CELL_LIMIT)):
-        c = by_code.get(cell["code_commune"])
-        if c is None:
-            continue
-        features.append({
-            "type": "Feature", "id": cell["cell"],
-            "geometry": {"type": "Polygon", "coordinates": [data._polygon(cell["wkt"])]},
-            # `value` paints the commune; `cell_value` is the cell's own median,
-            # which the page switches to once zoomed in to street level.
-            "properties": {"code_commune": c["code_commune"], "commune": c["commune"],
-                           "value": c["median_ppsqm"], "cell_value": _round(cell["median_ppsqm"]),
-                           "cell_sales": int(cell["n"])},
-        })
     # Ads the sales cells do not account for still get their bubble, at their
     # own barycentre: zoomed in, a box can hold ads but no cell centre, and an
     # ad's INSEE code is not always the one DVF files the sales under (Paris
@@ -142,12 +220,7 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
                 for code, a in ads.items() if code not in by_code]
     found = sorted(by_code.values(), key=lambda c: -c["sales"]) + sorted(
         ads_only, key=lambda c: (-c["ads"], c["code_commune"]))
-    return {
-        "type": "FeatureCollection", "features": features, "communes": found,
-        "breaks": data.quantile_breaks([c["median_ppsqm"] for c in found]),
-        "too_wide": False, "truncated": len(features) >= CELL_LIMIT,
-        "value_kind": "weighted_cell_medians", "zone": _zone(found),
-    }
+    return by_code, found
 
 
 def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, Any]:
@@ -157,28 +230,40 @@ def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, An
     outlines = departements.outlines()
     shown = sorted(code for code, d in outlines.items()
                    if d.bbox[0] <= e and d.bbox[2] >= w and d.bbox[1] <= n and d.bbox[3] >= s)
-    prices = {r["code"]: r for r in query(_DEPARTMENT_PRICES_SQL)}
-    ads = {r["code"]: int(r["ads"]) for r in _department_ads(kind)}
-    found: list[dict[str, Any]] = [
-        {"code": code, "nom": outlines[code].nom,
-         "sales": int(prices[code]["sales"]) if code in prices else 0,
-         "median_ppsqm": _round(prices[code]["median_ppsqm"]) if code in prices else None,
-         "ads": ads.get(code, 0), "lng": outlines[code].label[0], "lat": outlines[code].label[1],
-         "bbox": list(outlines[code].bbox)}
-        for code in shown]
+    rental = kind == "for_rent"
+    if rental:
+        # equivalent mutant: for full departments _rent_stats filters by code alone and never reads bbox.
+        prices, zone = _rent_stats(bbox, shown)
+        ads = {code: r["ads"] for code, r in prices.items()}
+    else:
+        prices = {r["code"]: r for r in query(_DEPARTMENT_PRICES_SQL)}
+        ads = {r["code"]: int(r["ads"]) for r in _department_ads(kind)}
+    found: list[dict[str, Any]] = []
+    for code in shown:
+        area = outlines[code]
+        stats = prices.get(code, {})
+        value = stats.get("median_ppsqm")
+        found.append({
+            "code": code, "nom": area.nom, "bbox": list(area.bbox),
+            "lng": area.label[0], "lat": area.label[1], "ads": ads.get(code, 0),
+            "sales": int(stats.get("sales", 0)),
+            "median_ppsqm": value if rental else _round(value),
+            **({"rents": stats.get("rents", 0)} if rental else {}),
+        })
     features = [{
         "type": "Feature", "id": f["code"], "geometry": outlines[f["code"]].geometry,
         "properties": {"departement": f["code"], "nom": f["nom"], "value": f["median_ppsqm"],
                        "ads": f["ads"]},
     } for f in found]
-    sales = sum(f["sales"] for f in found)
-    ppsqm = sum(f["sales"] * f["median_ppsqm"] for f in found if f["sales"]) / sales if sales else None
+    if not rental:
+        zone = _zone(found)
+        zone["departments"] = zone["communes"]
+        zone["communes"] = 0
     return {
         "type": "FeatureCollection", "features": features, "communes": [], "departments": found,
         "breaks": data.quantile_breaks([f["median_ppsqm"] for f in found]),
-        "too_wide": True, "truncated": False, "value_kind": "weighted_cell_medians",
-        "zone": {"communes": 0, "departments": sum(1 for f in found if f["sales"]), "sales": sales,
-                 "ads": sum(f["ads"] for f in found), "median_ppsqm": _round(ppsqm)},
+        "too_wide": True, "truncated": False,
+        "value_kind": "median_asking_rent" if rental else "weighted_cell_medians", "zone": zone,
     }
 
 
@@ -205,19 +290,28 @@ def listings(bbox: tuple[float, float, float, float],
             "total": total, "truncated": total > len(rows), "too_wide": False}
 
 
-_PLACE_SQL = """
+_PLACE_SQL = f"""
 SELECT any_value(commune) AS commune, min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
        sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng
 FROM dvf_h3
-WHERE res = 8 AND (lower(strip_accents(commune)) = lower(strip_accents(?))
-                   OR lower(strip_accents(commune)) LIKE lower(strip_accents(?)) || ' %arrondissement')
-"""
+WHERE res = 8 AND {commune_match("commune")}
+"""  # nosec B608 — fixed column, bound name
 
 
 def place(name: str) -> Optional[dict[str, Any]]:
     """Where to centre the map for a commune the search bar recognised: the
     extent of its sales cells (all arrondissements for Paris, Lyon, Marseille)."""
-    rows = query(_PLACE_SQL, (name, name))
+    params = (commune_key(name),) * 2
+    rows = query(_PLACE_SQL, params)
+    if not rows or rows[0]["lat"] is None:
+        city = commune_match("city")  # equivalent mutant: DuckDB ignores identifier case
+        rows = query(
+            f"""SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
+                       avg(lat) AS lat, avg(lng) AS lng
+                FROM lbc.listings WHERE removed_at IS NULL AND kind IN ('for_sale', 'for_rent')
+                  AND lat IS NOT NULL AND lng IS NOT NULL AND {city}""",  # nosec B608
+            params,
+        )
     row = rows[0] if rows else None
     if not row or row["lat"] is None:
         return None

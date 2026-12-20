@@ -380,6 +380,9 @@ function renderList() {
   const body = rows.map(l => `<tr data-action="open-listing" data-id="${esc(l.id)}">${
     cols.map(col => {
       const v = l[col.key];
+      if (col.key === 'title' && l.price_warning) {
+        return `<td class="t"><b>${esc(l.price_warning)}</b> · ${esc(v)}</td>`;
+      }
       const cell = col.text ? esc(v ?? '—')
         : (v === null || v === undefined ? '—' : col.fmt(v));
       return `<td class="${col.text && col.key === 'title' ? 't' : ''}">${cell}</td>`;
@@ -498,9 +501,13 @@ function compareMetrics() {
       lo: z => z.d.cell.p25_price, mid: z => z.d.cell.median_price,
       hi: z => z.d.cell.p75_price },
     { label:'Annonces', fmt: f0, mid: z => z.d.cell.n },
-    { label:'Kilométrage médian', fmt: km, mid: z => z.d.cell.median_mileage },
-    { label:'Année médiane', fmt: yr, nodelta: true,
-      mid: z => z.d.cell.median_year },
+    ...(state.compare.every(z => z.d.kind === 'car') ? [
+      { label:'Kilométrage médian', fmt: km, mid: z => z.d.cell.median_mileage },
+      { label:'Année médiane', fmt: yr, nodelta: true,
+        mid: z => z.d.cell.median_year },
+    ] : [
+      { label:'Loyer mensuel médian au m²', fmt: ppm, mid: z => z.d.cell.median_ppsqm },
+    ]),
     { label:'Surface médiane', fmt: m2, mid: z => z.d.cell.median_surface },
   ];
 }

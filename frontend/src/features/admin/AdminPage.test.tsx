@@ -31,6 +31,7 @@ const STATUS = {
   ],
   problems: ['anthropic : variable ANTHROPIC_API_KEY absente, fournisseur ignoré'],
   default_model: 'local/rapide',
+  release: 'v0.1.90',
   mcp: { ok: true, tools: 28 },
   databases: { listings_db: true, dvf_db: false, frontend: true },
   brightdata_today_usd: 0.42,
@@ -146,6 +147,7 @@ describe('AdminPage', () => {
     )
 
     expect(await screen.findByText(/Serveur MCP \(28 outils\)/)).toBeInTheDocument()
+    expect(screen.getByText('Arpent v0.1.90')).toBeInTheDocument()
     expect(screen.getByText('Ventes DVF')).toHaveTextContent('Ventes DVF')
     expect(screen.getAllByText(/en panne/)).toHaveLength(2) // DVF, and the config problem
     expect(screen.getByText(/ANTHROPIC_API_KEY absente/)).toBeInTheDocument()
@@ -196,13 +198,16 @@ describe('AdminPage', () => {
 
   it('says when the status does not load or a model fails', async () => {
     stubAdmin({
-      'GET /api/v1/admin/status': () => ({ body: { ...STATUS, mcp: { ok: false, tools: 0 } } }),
+      'GET /api/v1/admin/status': () => ({
+        body: { ...STATUS, release: null, mcp: { ok: false, tools: 0 } },
+      }),
       'POST /api/v1/admin/providers/test': () => ({
         body: { ok: false, duration_ms: 3, error: 'le fournisseur a répondu 401' },
       }),
     })
     renderPage(<AdminPage me={ADMIN} />)
     expect(await screen.findByText(/Serveur MCP injoignable/)).toBeInTheDocument()
+    expect(screen.getByText('Version non renseignée')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }))
     expect(await screen.findByRole('status')).toHaveTextContent(
       'échec : le fournisseur a répondu 401',

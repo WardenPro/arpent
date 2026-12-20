@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 
 from arpent import market, scoring
-from arpent.tools import cache_search
+from arpent.tools import cache_search, query_parse
 from arpent.tools.cache_search import CacheQuery
 
 from .test_cache_search import NOW, explorer, ids  # noqa: F401 — fixture re-export
@@ -90,6 +90,28 @@ def found(**kw) -> set[str]:
 
 # ------------------------------------------------------------ filtres prix/surface
 
+def test_all_15225_properties_can_be_paged_in_price_order(reg):
+    _insert(reg / "listings.db", [_row(f"deep-{n}", city="Test", price=100_000 + n)
+                                 for n in range(15_225)])
+
+    def page(number):
+        return cache_search.search(CacheQuery(offset=(number - 1) * 20, city="Test", sort="price_asc"))
+
+    assert ids(page(501)) == [f"deep-{i}" for i in range(10_000, 10_020)]
+    last = page(762)
+    assert last["total"] == 15_225 and last["page"] == 762
+    assert ids(last) == [f"deep-{i}" for i in range(15_220, 15_225)]
+    with patch.object(cache_search, "_rows", side_effect=AssertionError):
+        assert not page(763)["listings"]
+        assert not cache_search.search(CacheQuery(offset=2**31 - 1))["listings"]
+
+
+def test_offset_wins_over_page_and_reports_the_page_of_the_first_result(reg):
+    result = cache_search.search(CacheQuery(sort="price_asc", offset=3, page=8, page_size=2))
+    assert result["page"] == 2
+    assert ids(result) == ids(search(sort="price_asc"))[3:5]
+
+
 def test_price_bounds_are_inclusive(reg):
     # 90 000 et 95 000 sont des prix exacts du jeu : une borne égale les garde.
     inside = found(price_min=90_000, price_max=95_000)
@@ -124,15 +146,16 @@ def test_rooms_min_is_a_floor(reg):
 
 # ------------------------------------------------------------- filtres de lieu
 
-@pytest.mark.parametrize("city", ["Nancy", "nancy", "NANCY", "nan"])
-def test_city_is_a_case_insensitive_substring(reg, city):
+@pytest.mark.parametrize("city", ["Nancy", "nancy", "NANCY"])
+def test_city_is_a_case_insensitive_commune(reg, city):
     got = found(city=city)
-    assert {"seaview", "bargain", "vandoeuvre"} <= got
-    assert "far-away" not in got
+    assert {"seaview", "bargain"} <= got
+    assert not {"far-away", "vandoeuvre"} & got
+    assert not found(city="nan")
 
 
 def test_city_folds_accents_both_ways(reg):
-    assert "vandoeuvre" in found(city="vandœuvre-lès")
+    assert "vandoeuvre" in found(city="vandoeuvre les nancy")
     assert "vandoeuvre" in found(city="Vandœuvre-LÈS-Nancy")
     assert found(city="Strasbourg") == {"far-away"}
 
@@ -366,11 +389,10 @@ def test_discount_sort_ranks_within_a_bounded_pool(reg, monkeypatch):
     assert out["ranked_within"] == 3
     assert len(out["listings"]) == 3
     assert out["total"] > 3
-    with patch.object(market, "local_markets_sync") as dvf:
+    with patch.object(cache_search, "_rows", side_effect=AssertionError):
         assert not cache_search.search(CacheQuery(sort="discount", page=2, page_size=3))["listings"]
-        dvf.assert_not_called()
-    # Sous le plafond, aucune mention.
-    monkeypatch.setattr(cache_search, "RANK_POOL", 1000)
+    # À la limite exacte, aucun résultat n'est écarté.
+    monkeypatch.setattr(cache_search, "RANK_POOL", out["total"])
     assert search(sort="discount")["ranked_within"] is None
 
 
@@ -396,6 +418,77 @@ def test_discount_pagination_has_no_overlap(reg):
         seen += got
         page += 1
     assert len(seen) == len(set(seen)) == total
+
+
+def test_a_viager_warning_overrides_a_previously_computed_score():
+    card = cache_search.card(_row("special", title="Viager occupé"), {"score": 99, "decote_pct": 79})
+    assert card["price_warning"] == "Viager" and card["market"] is None
+
+
+def test_non_comparable_prices_are_identified_and_never_graded(reg):
+    _insert(reg / "listings.db", [
+        _row("wanted", title="Recherche appartement T2 ou T3 récent", price=1),
+        _row("buyer", title="Je cherche une maison", price=130_000),
+        _row("symbolic", title="Appartement 65 m²", price=1),
+        _row("term", description="Vente à terme, bouquet et mensualités"),
+        _row("bid", description="Vente sur licitation"),
+        _row("regular", title="Appartement recherché", description="Aucune sollicitation d’agences"),
+    ])
+    cases = {"viager": "Viager", "wanted": "Demande", "buyer": "Demande",
+             "symbolic": "Prix symbolique", "term": "Vente à terme", "bid": "Vente aux enchères"}
+    for sort in ("price_asc", "discount", "relevance"):
+        rows = search(sort=sort)["listings"]
+        cards = {r["id"]: r for r in rows}
+        assert cards["regular"]["market"] and not cards["regular"].get("price_warning")
+        for lid, warning in cases.items():
+            assert cards[lid]["price_warning"].startswith(warning)
+            assert cards[lid]["market"] is None and cards[lid]["price_per_sqm"] is None
+            if sort == "discount":
+                assert rows.index(cards[lid]) > rows.index(cards["regular"])
+    for card in cache_search.cards(list(cases)):
+        detail = cache_search.detail(card["id"])
+        assert card["price_warning"] == detail["listing"]["price_warning"]
+        assert card["market"] is detail["listing"]["market"] is None
+        assert not detail.get("trend") or detail["trend"]["listing_value"] is None
+    symbol = search(price_max=1)
+    assert symbol["total"] == 2 and symbol["median_price"] is symbol["median_ppsqm"] is None
+    by_unit = search(sort="ppsqm_asc")["listings"]
+    assert all(r["price_per_sqm"] is None for r in by_unit[-len(cases):])
+
+
+def test_city_is_a_commune_not_a_substring(reg):
+    _insert(reg / "listings.db", [
+        _row("cluses", city="Nancy-sur-Cluses", zipcode="74300"),
+        _row("st", city="Saint-Étienne"),
+        _row("paris15", city="Paris 15e Arrondissement"),
+        _row("haÿ", city="L'Haÿ-les-Roses"),
+    ])
+    assert found(city="Nancy").isdisjoint({"cluses", "vandoeuvre"})
+    for town in ("Vandœuvre-lès-Nancy", "Vandoeuvre les Nancy"):
+        assert query_parse.parse(f"appartement à {town}")["filters"] == {
+            "property_type": "apartment", "city": "Vandœuvre-lès-Nancy"}
+    assert "bargain" in found(city="nAnCy")
+    assert found(city="Nancy-sur-Cluses") == {"cluses"}
+    assert found(city="saint etienne") == {"st"}
+    assert found(city="L’Haÿ les Roses") == {"haÿ"}
+    assert found(city="Paris 15e Arrondissement") == {"paris15"}
+    assert found(city="Paris") == {"paris15"}
+    assert query_parse.parse("appartement à Paris")["filters"] == {
+        "property_type": "apartment", "city": "Paris"}
+
+
+def test_property_types_in_a_city_outside_dvf(reg):
+    _insert(reg / "listings.db", [
+        _row("flat68", title="Appartement dans un bel immeuble", city="Mulhouse"),
+        _row("block68", title="Immeuble de rapport", city="Mulhouse", property_type="immeuble"),
+        _row("other68", title="Immeuble proche Mulhouse", city="Cernay", property_type="immeuble"),
+    ])
+    for words, kind, expected in (("appartements", "apartment", "flat68"),
+                                  ("immeuble", "immeuble", "block68"),
+                                  ("immeubles", "immeuble", "block68")):
+        parsed = query_parse.parse(f"{words} à Mulhouse")
+        assert parsed["filters"] == {"property_type": kind, "city": "Mulhouse"}
+        assert found(**parsed["filters"]) == {expected}
 
 
 def test_discount_ties_keep_recency_across_pages(reg):
@@ -653,7 +746,7 @@ def test_accepts_the_edges_of_the_contract(good):
 
 
 @pytest.mark.parametrize("bad", [
-    {"radius_km": 100.5}, {"page": 501}, {"seen_days": 0}, {"seen_days": 3651},
+    {"radius_km": 100.5}, {"page": 501}, {"offset": -1}, {"offset": 2**31}, {"seen_days": 0}, {"seen_days": 3651},
     {"price_min": -1}, {"surface_max": -1}, {"rooms_min": 51}, {"year_min": 1899},
     {"property_type": "castle"}, {"seller_kind": "agency"}, {"sort": "random"},
     {"city": "x" * 81}, {"zipcode": "5400A"}, {"department": "2C"},

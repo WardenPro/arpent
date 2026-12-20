@@ -22,8 +22,8 @@ export function useCommunes(bbox: Bbox | null, kind: MapKind) {
     queryFn: ({ signal }) =>
       unwrap(api.GET('/api/v1/map/communes', { params: { query: { bbox: key, kind } }, signal })),
     enabled: bbox !== null,
-    // The previous colours stay on screen while the next box loads.
-    placeholderData: keepPreviousData,
+    // Keep colours while panning, never across a change of market or units.
+    placeholderData: (data, previous) => (previous?.queryKey[3] === kind ? data : undefined),
   })
 }
 
@@ -43,8 +43,7 @@ export function useMapListings(bbox: Bbox | null, kind: MapKind, enabled: boolea
     queryFn: ({ signal }) =>
       unwrap(api.GET('/api/v1/map/listings', { params: { query: { bbox: key, kind } }, signal })),
     enabled: enabled && bbox !== null,
-    // The pins of the previous box stay put while the next one loads.
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[3] === kind ? data : undefined),
   })
 }
 
@@ -71,13 +70,12 @@ export function useSearchPins(filters: SearchFilters, bbox: Bbox | null) {
   const kind: MapKind = rest.kind === 'for_rent' ? 'for_rent' : 'for_sale'
   const key = bbox ? bboxParam(padBbox(bbox)) : ''
   return useQuery({
-    queryKey: ['map', 'pins', key, { ...rest, kind }],
+    queryKey: ['map', 'pins', key, kind, rest],
     queryFn: () =>
       unwrap(api.GET('/api/v1/map/listings', { params: { query: { ...rest, kind, bbox: key } } })),
     // A car has no place on the price map: the route refuses that kind.
     enabled: bbox !== null && rest.kind !== 'car',
-    // The pins of the previous box stay put while the next one loads.
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[3] === kind ? data : undefined),
   })
 }
 

@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { COMPARE, zone } from '../../../test/mapFixtures'
 import { holdReplies, renderPage, sent, stubApi } from '../../../test/utils'
@@ -127,6 +128,76 @@ describe('ZoneComparePanel', () => {
     expect(screen.getByRole('tab', { name: 'Médecins' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{Home}')
     expect(screen.getByRole('tab', { name: 'Médecins' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('recomputes price gaps and percentage point differences when the reference moves', async () => {
+    const zones = [2325, 2248].map((median, i) =>
+      zone(CODES[i]!, {
+        prices: { n: 12, p25: 2000, p75: 2500, median },
+        evolution: { years: [], change_pct: i ? 3 : -1, from_year: 2020, to_year: 2024 },
+      }),
+    )
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    function Panel() {
+      const [codes, change] = useState(CODES)
+      return <ZoneComparePanel codes={codes} onCodesChange={change} onClose={vi.fn()} />
+    }
+    renderPage(<Panel />)
+    expect(await screen.findByText(/−3,31 % par rapport/)).toBeVisible()
+    expect(screen.getAllByText(/par rapport à la réf/)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
+    expect(screen.getByText(/\+4,00 points par rapport/)).toBeVisible()
+    expect(screen.getAllByText(/par rapport à la réf/)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Prendre 33281 comme référence' }))
+    expect(screen.getByText(/−4,00 points par rapport/)).toBeVisible()
+    await userEvent.click(screen.getByRole('tab', { name: 'Prix' }))
+    expect(screen.getByText(/\+3,43 % par rapport/)).toBeVisible()
+  })
+
+  it.each([
+    [2022, 2024],
+    [2021, 2023],
+  ])('skips a zero reference and a different period (%i–%i)', async (from_year, to_year) => {
+    const zones = [
+      zone(CODES[0]!, { prices: { n: 0, median: 0 } }),
+      zone(CODES[1]!, { evolution: { years: [], change_pct: 10, from_year, to_year } }),
+    ]
+    stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show()
+    await screen.findByText('pas de vente retenue')
+    expect(screen.queryByText(/par rapport/)).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
+    expect(screen.getByText(/Période différente/)).toBeVisible()
+  })
+
+  it.each([
+    {
+      name: 'no price for the reference',
+      zones: [zone(CODES[0]!, { prices: null }), zone(CODES[1]!)],
+    },
+    {
+      name: 'no price for the other zone',
+      zones: [zone(CODES[0]!), zone(CODES[1]!, { prices: null })],
+    },
+    {
+      name: 'no median for the other zone',
+      zones: [zone(CODES[0]!), zone(CODES[1]!, { prices: { n: 0 } })],
+    },
+    { name: 'incomplete response', zones: [] },
+    { name: 'reference not found', zones: [zone(CODES[0]!, { found: false }), zone(CODES[1]!)] },
+    {
+      name: 'reference source failed',
+      zones: [zone(CODES[0]!, { errors: { dvf: 'indisponible' } }), zone(CODES[1]!)],
+    },
+  ])('does not infer price gaps with $name', async ({ zones }) => {
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show()
+    await screen.findByText(/Prix ventes €/i)
+    expect(screen.queryByText(/par rapport/)).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
+    expect(await screen.findByText(/Évolution du prix/)).toBeVisible()
+    if (!zones[0]?.found || zones[0].errors.dvf)
+      expect(screen.queryByText(/par rapport/)).toBeNull()
   })
 
   it('makes a zone the reference, removes one, and closes on the last', async () => {

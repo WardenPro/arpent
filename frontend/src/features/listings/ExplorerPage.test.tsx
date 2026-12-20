@@ -143,19 +143,23 @@ describe('ExplorerPage', () => {
   it.each([
     { first: 1, total: 21, next: 2 },
     { first: 1, total: 25, next: 2 },
-    { first: 499, total: 12000, next: 500 },
+    { first: 500, total: 10001, next: 501 },
+    { first: 761, total: 15225, next: 762 },
   ])('loads page $next on demand and stops with $total results', async ({ first, total, next }) => {
     const spy = stubApi({
       '/api/v1/listings': (url) => {
-        // Start near the API cap without having to fetch hundreds of pages.
-        const page = Math.max(first, Number(url.searchParams.get('page')))
+        // Start near the last page without having to fetch hundreds of pages.
+        const p = url.searchParams
+        const page = Math.max(first, Number(p.get('page') ?? Number(p.get('offset')) / 20 + 1))
         return { body: makePage([makeCard(`p${page}`)], { total, page, page_size: 20 }) }
       },
     })
     renderPage(<ExplorerPage />, { path: '/annonces' })
     await userEvent.click(await screen.findByRole('button', { name: 'Afficher plus' }))
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
-    expect(queries(spy).map((u) => Number(u.searchParams.get('page')))).toEqual([1, next])
+    const request = queries(spy).at(-1)!.searchParams
+    if (next <= 500) expect(request.get('page')).toBe(String(next))
+    else expect(request.get('offset')).toBe(String((next - 1) * 20))
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
@@ -387,6 +391,18 @@ describe('ExplorerPage — URL, API et vue', () => {
     const dialog = screen.getByRole('dialog', { name: 'Filtres' })
     expect(within(dialog).getByLabelText('Prix (€) maximum')).toHaveValue(250000)
     expect(within(dialog).getByLabelText('DPE au plus')).toHaveValue('B')
+  })
+
+  it('flags a non-comparable price on the card even when the whole selection is ranked', async () => {
+    const cards = [makeCard('special', { price_warning: 'Viager' }), makeCard('ordinary')]
+    stubApi({
+      '/api/v1/listings': () => ({ body: makePage(cards, { total: 2, ranked_within: 2 }) }),
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?sort=discount' })
+    const rows = await screen.findAllByRole('article')
+    expect(rows[0]).toHaveTextContent('Viager · prix non comparable')
+    expect(rows[1]).not.toHaveTextContent('prix non comparable')
+    expect(screen.queryByText(/Tri calculé/)).toBeNull()
   })
 
   it('says when a ranked sort only looked at the most recent ads', async () => {

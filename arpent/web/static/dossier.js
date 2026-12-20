@@ -60,7 +60,9 @@ function listingHTML(d) {
   let score = `<div class="sec empty">${l.kind === 'for_rent'
     ? 'Une location n\'est pas notée : DVF enregistre des ventes, pas des loyers.'
     : `Pas assez de ventes DVF ${POP[l.property_type] || 'comparables'} autour de ce bien pour le noter.`}</div>`;
-  if (s) {
+  if (l.price_warning) {
+    score = `<div class="sec empty">${esc(l.price_warning)} · prix non comparable à une vente classique.</div>`;
+  } else if (s) {
     // A dwelling is compared per m² habitable, a plot per m² of terrain, a
     // garage as a whole. The cohort says which; printing "€/m²" on a garage
     // would be a made-up number.
@@ -190,12 +192,14 @@ function cellHTML(res, id, d) {
   const rows = d.source === 'listings' ? [
     ['Commune dominante', esc(c.commune || '—')],
     ['Annonces', f0(c.n)],
-    ['Prix médian', eur(c.median_price)],
+    [d.kind === 'for_rent' ? 'Loyer médian mensuel' : 'Prix médian', eur(c.median_price)],
     ['Quartiles', `${f0(c.p25_price)} – ${f0(c.p75_price)} €`],
-    ['Kilométrage médian', km(c.median_mileage)],
-    ['Année médiane', yr(c.median_year)],
+    ...(d.kind === 'car' ? [
+      ['Kilométrage médian', km(c.median_mileage)],
+      ['Année médiane', yr(c.median_year)],
+    ] : []),
     ['Surface médiane', c.median_surface ? m2(c.median_surface) : '—'],
-    ['Loyer / prix médian au m²', c.median_ppsqm ? ppm(c.median_ppsqm) : '—'],
+    [d.kind === 'for_rent' ? 'Loyer mensuel médian au m²' : 'Loyer / prix médian au m²', c.median_ppsqm ? ppm(c.median_ppsqm) : '—'],
   ] : [
     ['Commune', `${esc(c.commune || '')} (${esc(c.code_commune || '')})`],
     ['Médiane €/m²', ppm(c.median_ppsqm)],

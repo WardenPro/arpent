@@ -32,6 +32,7 @@ group('format', () => {
     expect(formatPrice(null)).toBe('Prix non communiqué')
     expect(nbsp(formatPpsqm(4321.6) ?? '')).toBe('4 322 €/m²')
     expect(formatPpsqm(null)).toBeNull()
+    expect(formatPpsqm(12.356, 'for_rent')).toBe('12,36 €/m²/mois')
   })
 
   it('describes a flat and a car', () => {

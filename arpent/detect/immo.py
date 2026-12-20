@@ -166,7 +166,11 @@ async def _live_rows(
             for lst in result.listings]
     if rows:
         await asyncio.to_thread(store.upsert_listings, rows)
-    return rows
+    # Keep every ad indexed, but only value comparable asking prices.
+    return [(lst, fields) for lst, fields in rows if lst.price and not scoring.sale_warning({
+        "kind": "for_sale", "price": lst.price.amount, "title": lst.title,
+        "description": lst.description,
+    })]
 
 
 async def run(
@@ -222,7 +226,7 @@ async def run(
                 department=department, surface_min=min_surface,
                 surface_max=max_surface,
             )
-            if d.get("price") and d.get("surface")
+            if not scoring.sale_warning(d)
         ]
         if len(db_listings) < MIN_CACHE_COHORT:
             return {

@@ -32,6 +32,7 @@ vi.mock('./CommuneMap', async () => {
             glisser encore
           </button>
           <button onClick={() => props.onSelect('54395')}>choisir Nancy</button>
+          <button onClick={() => props.onSelect('54547')}>choisir Vandœuvre</button>
           <button onClick={() => props.onOpen('ad/1')}>ouvrir</button>
           <button onClick={() => props.onUnavailable()}>sans WebGL</button>
         </div>
@@ -89,13 +90,19 @@ describe('MapPage', () => {
     const box = legend.parentElement as HTMLElement
     expect(box).toHaveClass('absolute', 'bottom-8')
     expect(box).not.toHaveClass('hidden')
+    await userEvent.click(screen.getByRole('button', { name: 'choisir Vandœuvre' }))
+    expect(seen.props.selected).toBe('54547')
+    expect(screen.getByRole('complementary', { name: 'Commune : Vandœuvre' })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'choisir Nancy' }))
+    expect(seen.props.selected).toBe('54395')
     expect(box).toHaveClass('hidden', '@3xl/workspace:block')
     const panel = screen.getByRole('complementary', { name: 'Commune : Nancy' })
-    expect(within(panel).getByRole('link', { name: 'Voir les 12 annonces' })).toHaveAttribute(
-      'href',
-      '/annonces?kind=for_sale&city=Nancy',
-    )
+    expect(panel).toHaveTextContent('Prix de vente')
+    expect(panel).toHaveTextContent('Ventes (DVF)120')
+    expect(panel).toHaveTextContent('Ventes en ligne12')
+    expect(
+      within(panel).getByRole('link', { name: 'Voir les annonces de la commune' }),
+    ).toHaveAttribute('href', '/annonces?kind=for_sale&city=Nancy')
     await userEvent.click(within(panel).getByRole('button', { name: 'Fermer' }))
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     expect(box).not.toHaveClass('hidden')
@@ -107,6 +114,97 @@ describe('MapPage', () => {
     expect(await screen.findByRole('region', { name: 'Légende' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'sans WebGL' }))
     expect(screen.queryByRole('region', { name: 'Légende' })).not.toBeInTheDocument()
+  })
+
+  it('changes the selected commune and the legend to monthly asking rents, even if none', async () => {
+    let count = 7
+    stubApi({
+      'GET /api/v1/map/communes': (url) => ({
+        body:
+          url.searchParams.get('kind') === 'for_sale'
+            ? MAP
+            : {
+                ...MAP,
+                value_kind: 'median_asking_rent',
+                breaks: count ? [12.5] : [],
+                communes: count
+                  ? [{ ...NANCY, sales: 0, rents: count, ads: count, median_ppsqm: 12.35 }]
+                  : [],
+                zone: {
+                  communes: count ? 1 : 0,
+                  sales: 0,
+                  rents: count,
+                  ads: count,
+                  median_ppsqm: count ? 12.35 : null,
+                },
+              },
+      }),
+    })
+    renderPage(<MapPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'bouger' }))
+    await screen.findByText(/2\s350 €\/m²/)
+    await userEvent.click(screen.getByRole('button', { name: 'choisir Nancy' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+    const legend = screen.getByRole('region', { name: 'Légende' })
+    expect(await within(legend).findByText('12,35 €/m²/mois')).toBeInTheDocument()
+    expect(legend).toHaveTextContent('Loyers demandés (€/m²/mois)')
+    expect(legend).toHaveTextContent('7 loyers')
+    expect(legend).toHaveTextContent('12,5 €/m²/mois')
+    const panel = screen.getByRole('complementary', { name: 'Commune : Nancy' })
+    expect(panel).toHaveTextContent('12,35 €/m²/mois')
+    expect(panel).toHaveTextContent('Loyers retenus7')
+    expect(panel).toHaveTextContent('Locations en ligne7')
+    expect(panel).not.toHaveTextContent(/vente|DVF/i)
+    expect(within(panel).getByRole('link')).toHaveAttribute(
+      'href',
+      '/annonces?kind=for_rent&city=Nancy',
+    )
+    count = 0
+    await userEvent.click(screen.getByRole('button', { name: 'zoomer' }))
+    expect(await within(legend).findByText('Aucun loyer exploitable dans la zone.')).toBeVisible()
+    expect(screen.getByRole('complementary')).toHaveTextContent('Loyer médian—')
+  })
+
+  it.each([
+    [6.19, 48.7, true],
+    [6.17, 48.7, false],
+    [6.2, 48.7, false],
+    [6.19, 48.68, false],
+    [6.19, 48.71, false],
+  ] as const)(
+    'keeps a selected town without ads only within the new box (%s, %s)',
+    async (lng, lat, inside) => {
+      const empty = { ...MAP, communes: [], zone: null }
+      stubApi({
+        '/api/v1/map/communes': (url) => ({
+          body: url.searchParams.get('bbox')?.startsWith('6.100')
+            ? { ...MAP, communes: [{ ...NANCY, lng, lat }] }
+            : empty,
+        }),
+        '/api/v1/map/listings': () => ({ body: PINS }),
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('bouger'))
+      await screen.findByText(/240 ventes/)
+      await userEvent.click(screen.getByText('choisir Nancy'))
+      expect(screen.getByRole('complementary')).toHaveTextContent('Ventes en ligne12')
+      await userEvent.click(screen.getByText('zoomer'))
+      await vi.waitFor(() => expect(seen.props.data).toEqual(empty))
+      if (inside) expect(screen.getByRole('complementary')).toHaveTextContent('Ventes en ligne0')
+      else expect(screen.queryByRole('complementary')).toBeNull()
+    },
+  )
+
+  it('ignores a click made while the map data is still on the way', async () => {
+    const hold = holdReplies()
+    stubApi({ '/api/v1/map/communes': hold.reply(MAP) })
+    renderPage(<MapPage />)
+    await userEvent.click(await screen.findByText('bouger'))
+    await userEvent.click(screen.getByText('choisir Nancy'))
+    expect(seen.props.selected).toBeNull()
+    hold.release()
+    await screen.findByText(/240 ventes/)
+    expect(screen.queryByRole('complementary')).toBeNull()
   })
 
   it('switches market and basemap', async () => {
@@ -141,8 +239,9 @@ describe('MapPage', () => {
     expect(seen.props.focus).toEqual([6.1, 48.6, 6.3, 48.8])
     await userEvent.click(screen.getByRole('button', { name: 'bouger' }))
     await userEvent.click(await screen.findByRole('button', { name: 'choisir Nancy' }))
+    expect(await screen.findByText(/Total de la commune.*tous critères confondus/)).toBeVisible()
     // The description's other filters follow the user into the explorer.
-    expect(await screen.findByRole('link', { name: /Voir les 12 annonces/ })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: /Voir les annonces filtrées/ })).toHaveAttribute(
       'href',
       '/annonces?property_type=house&rooms_min=4&kind=for_sale&city=Nancy',
     )
@@ -163,7 +262,9 @@ describe('MapPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'bouger' }))
     expect(await screen.findByText(/^Vue par département/)).toBeInTheDocument()
     await userEvent.type(screen.getByRole('textbox', { name: 'Décrire le bien' }), 'Nulle{Enter}')
-    expect(await screen.findByText('Aucune vente connue dans cette commune.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Commune introuvable dans les ventes et annonces disponibles.'),
+    ).toBeInTheDocument()
     first.unmount()
     down = true
     renderPage(<MapPage />)

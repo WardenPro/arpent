@@ -1,3 +1,4 @@
+import type { MapKind } from '../../../api/map'
 import { formatPpsqm } from '../../../lib/format'
 import { legendClasses } from '../../map/palette'
 import type { Choropleth } from './choropleth'
@@ -6,14 +7,15 @@ const count = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 const plural = (n: number, [one, many]: [string, string]) =>
   `${count.format(n)} ${n > 1 ? many : one}`
 
-function range(from: number | null, to: number | null): string {
+function range(from: number | null, to: number | null, kind?: MapKind): string {
+  const format = (n: number) => formatPpsqm(n, kind)
   if (from == null && to == null) return 'Un seul prix dans la zone'
-  if (from == null) return `moins de ${count.format(to!)} €/m²`
-  if (to == null) return `${count.format(from)} €/m² et plus`
-  return `${count.format(from)} à ${count.format(to)} €/m²`
+  if (from == null) return `moins de ${format(to!)}`
+  if (to == null) return `${format(from)} et plus`
+  return `${kind === 'for_rent' ? from.toLocaleString('fr-FR') : count.format(from)} à ${format(to)}`
 }
 
-type Props = { data?: Choropleth; loading: boolean; error: boolean }
+type Props = { kind?: MapKind; data?: Choropleth; loading: boolean; error: boolean }
 
 /**
  * « PRIX DE VENTE (€/M², VENTES) · PAR COMMUNE » (or « PAR SECTION », zoomed
@@ -21,7 +23,8 @@ type Props = { data?: Choropleth; loading: boolean; error: boolean }
  * joins, and the figures of the zone shown. The ranges are a list for screen
  * readers; the bar is decoration.
  */
-export function PriceRamp({ data, loading, error }: Props) {
+export function PriceRamp({ data, loading, error, kind }: Props) {
+  const rental = kind === 'for_rent'
   const zone = data?.zone
   const classes = data && zone ? legendClasses(data.breaks, zone.medianPpsqm != null) : []
   return (
@@ -31,7 +34,8 @@ export function PriceRamp({ data, loading, error }: Props) {
       className="w-72 max-w-full rounded-xl border border-line bg-bg/95 p-3 text-xs shadow-lg backdrop-blur"
     >
       <h2 className="font-semibold tracking-wide text-muted uppercase">
-        Prix de vente (€/m², ventes) · {data ? `par ${data.unit[0]}` : 'zone affichée'}
+        {rental ? 'Loyers demandés (€/m²/mois)' : 'Prix de vente (€/m², ventes)'} ·{' '}
+        {data ? `par ${data.unit[0]}` : 'zone affichée'}
       </h2>
       {error ? (
         <p className="mt-2">Données de prix indisponibles.</p>
@@ -51,26 +55,32 @@ export function PriceRamp({ data, loading, error }: Props) {
                 className="absolute -translate-x-1/2 tabular-nums"
                 style={{ left: `${((i + 1) / classes.length) * 100}%` }}
               >
-                {count.format(b)}
+                {rental ? b.toLocaleString('fr-FR') : count.format(b)}
               </span>
             ))}
           </div>
           <ul className="sr-only">
             {classes.map((c) => (
-              <li key={c.color}>{range(c.from, c.to)}</li>
+              <li key={c.color}>{range(c.from, c.to, kind)}</li>
             ))}
           </ul>
           <p className="mt-1">
-            <strong className="text-sm">{formatPpsqm(zone.medianPpsqm) ?? '—'}</strong>{' '}
+            <strong className="text-sm">{formatPpsqm(zone.medianPpsqm, kind) ?? '—'}</strong>{' '}
             <span className="text-muted">
-              · {plural(zone.sales, ['vente', 'ventes'])} · {plural(zone.units, data.unit)}
+              ·{' '}
+              {rental
+                ? plural(zone.rents ?? 0, ['loyer', 'loyers'])
+                : plural(zone.sales, ['vente', 'ventes'])}{' '}
+              · {plural(zone.units, data.unit)}
             </span>
           </p>
         </>
       ) : loading ? (
         <p className="mt-2 text-muted">Chargement des prix…</p>
       ) : (
-        <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
+        <p className="mt-2 text-muted">
+          {rental ? 'Aucun loyer exploitable dans la zone.' : 'Aucune vente dans la zone.'}
+        </p>
       )}
     </section>
   )

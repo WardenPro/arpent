@@ -106,7 +106,7 @@ IMMO_RULES: tuple[_Rule, ...] = (
           r"|local\s+professionnel|\bbureaux\b|entrep[ôo]t",
           "local commercial: autre marché que le logement"),
     _rule("adjudication", 0.20,
-          r"adjudication|vente\s+aux\s+ench[èe]res|ench[èe]res\s+publiques|licitation",
+          r"adjudication|vente\s+aux\s+ench[èe]res|ench[èe]res\s+publiques|\blicitation\b",
           "vente aux enchères: prix affiché = mise à prix, pas un prix de marché"),
     _rule("parking_cave", 0.05,
           r"^\s*(?:vends?\s+|vente\s+)?(?:parking|garage|box|cave|emplacement)\b"
@@ -148,6 +148,39 @@ _ENCUMBRANCES = (
     "occupe_loue", "indivision",
 )
 _shared = tuple(r for r in IMMO_RULES if r.flag in _ENCUMBRANCES)
+
+# A bouquet, a starting bid or a buyer's budget is not the price of a home.
+_SPECIAL_SALES = {
+    "viager": "Viager",
+    "vente_a_terme": "Vente à terme",
+    "nue_propriete": "Nue-propriété",
+    "adjudication": "Vente aux enchères",
+}
+SPECIAL_SALES = [(r.pattern, _SPECIAL_SALES[r.flag]) for r in _shared if r.flag in _SPECIAL_SALES]
+BUYER_TITLE = re.compile(
+    r"^\s*(?:(?:je|nous)\s+)?(?:re)?cherch(?:e|ons)\s+(?:[àa]\s+acheter\s+)?"
+    r"(?:(?:un|une|des)\s+)?(?:appart(?:ement)?s?|maisons?|studios?|terrains?|"
+    r"immeubles?|garages?|parkings?|[tf]\d|bien immobilier)\b", re.I,
+)
+
+
+def sale_warning(row: dict) -> Optional[str]:
+    """Why the advertised amount cannot be valued or financed as a sale."""
+    if row.get("kind") != "for_sale":
+        return None
+    # equivalent mutant: the fallback "XXXX" matches neither a buyer request nor a special sale.
+    title = row.get("title") or ""
+    if BUYER_TITLE.match(title):
+        return "Demande d’achat"
+    if row.get("price") is not None and row["price"] <= 1:
+        return "Prix symbolique"
+    # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
+    text = f"{title} {row.get('description') or ''}"
+    for pattern, label in SPECIAL_SALES:
+        if pattern.search(text):
+            return label
+    return None
+
 
 LAND_RULES: tuple[_Rule, ...] = _shared + (
     # The single biggest value cliff in French land, and it is almost always

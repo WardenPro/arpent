@@ -1314,7 +1314,7 @@ async def search_cache(
     - kind: "for_sale" | "for_rent" | "car"
     - q: keywords, comma-separated terms, words in order (« vue mer, piscine »
       matches « vue sur la mer » but not « commerce »)
-    - property_type: apartment | house | land | parking | other
+    - property_type: apartment | house | immeuble | land | parking | other
     - dpe_max: worst acceptable label ("C" → A, B or C)
     - seller_kind: "private" | "pro"
     - near_lat/near_lng + radius_km: a circle (geocode a place first)

@@ -16,7 +16,7 @@ import { lazy, Suspense, useCallback, useContext, useState, type ReactNode } fro
 import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
 import { ApiError, type Chip, type MapListings, type SearchFilters } from '../../api/client'
-import { MAX_PAGE, PAGE_SIZE, useListingsPage } from '../../api/listings'
+import { useListingsPage } from '../../api/listings'
 import { POIS_ZOOM, useMapPois, useSearchPins, type Bbox, type MapKind } from '../../api/map'
 import { narrowScreen } from '../../lib/screen'
 import {
@@ -108,11 +108,12 @@ export function MapExplorer(p: MapExplorerProps) {
     if (zoom < POIS_ZOOM) poisNote = 'Zoomez sur une ville pour les voir'
     else if (pois.data?.available === false) poisNote = 'Référentiel pas encore construit'
   }
-  const autoSource = useAutoSource(p.choroplethSource ? null : bbox, zoom)
-  const choropleth = useChoropleth(bbox, kind, p.choroplethSource ?? autoSource)
+  // Cadastral sections only have sale prices. Rents use the active ads' cells at every zoom.
+  const source = kind === 'for_rent' ? 'commune' : p.choroplethSource
+  const autoSource = useAutoSource(source ? null : bbox, zoom)
+  const choropleth = useChoropleth(bbox, kind, source ?? autoSource)
   const listings = search.data?.listings ?? []
   const total = search.data?.total ?? null
-  const pages = total == null ? 0 : Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGE)
 
   // A new search (not a new page or sort): frame its ads once they arrive,
   // and forget the previous selection.
@@ -171,10 +172,8 @@ export function MapExplorer(p: MapExplorerProps) {
   return (
     <div className="relative flex h-full min-h-[480px] w-full overflow-hidden">
       <ResultsColumn
-        total={total}
+        result={search.data}
         page={page}
-        pages={pages}
-        listings={listings}
         loading={search.isPending}
         busy={search.isFetching}
         error={error}
@@ -380,6 +379,7 @@ export function MapExplorer(p: MapExplorerProps) {
           {!noMap && (
             <div className="pointer-events-auto flex max-w-full flex-col gap-1.5">
               <PriceRamp
+                kind={kind}
                 data={choropleth.data}
                 loading={choropleth.loading}
                 error={choropleth.error}

@@ -50,7 +50,14 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
   const answered = sent !== undefined
   // What was sent is what the card shows, also after the page is reloaded.
   const shown = sent ? toDraft(sent) : draft
-  const fields = FIELD_ORDER.filter((f) => block.fields.includes(f))
+  // The type may only become known when the person makes their choice.
+  const rooms = (type: Draft['property_type']) =>
+    type === 'apartment' ||
+    type === 'house' ||
+    (type !== 'land' && type !== 'parking' && block.fields.includes('rooms_min'))
+  const fields = FIELD_ORDER.filter((f) =>
+    f === 'rooms_min' ? rooms(shown.property_type) : block.fields.includes(f),
+  )
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
     setEmpty(false)
@@ -59,7 +66,9 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (answered || busy || !onSubmit) return
-    const { criteria, errors: found } = fromDraft(draft)
+    const { criteria, errors: found } = fromDraft(
+      rooms(draft.property_type) ? draft : { ...draft, rooms_min: '' },
+    )
     setErrors(found)
     const wrong = Object.keys(found)[0]
     if (wrong) {
@@ -107,7 +116,7 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
             name={`${id}-type`}
             options={PROPERTY_TYPES}
             value={shown.property_type}
-            onChange={(v) => set({ property_type: v })}
+            onChange={(v) => set({ property_type: v, rooms_min: rooms(v) ? draft.rooms_min : '' })}
           />
         )
       case 'goal':

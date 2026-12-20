@@ -30,7 +30,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from .. import market, store
+from .. import market, scoring, store
 from ..duck import has_listing_column, query
 from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
@@ -69,7 +69,7 @@ class CacheFilters(BaseModel):
 
     kind: Kind = "for_sale"
     q: Optional[str] = Field(None, max_length=200, description="Mots-clés, termes séparés par des virgules (« vue mer, piscine »)")
-    property_type: Optional[Literal["apartment", "house", "land", "parking", "other"]] = None
+    property_type: Optional[Literal["apartment", "house", "immeuble", "land", "parking", "other"]] = None
     city: Optional[str] = Field(None, max_length=80)
     zipcode: Optional[str] = Field(None, pattern=r"^[0-9]{5}$")
     department: Optional[str] = Field(None, pattern=r"^(?:[0-9]{2,3}|2[ABab])$")
@@ -124,6 +124,10 @@ class CacheQuery(CacheFilters):
     sort: Sort = "recent"
     page: int = Field(1, ge=1, le=500)
     page_size: int = Field(20, ge=1, le=100)
+    offset: Optional[int] = Field(
+        None, ge=0, le=2_147_483_647,
+        description="Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page.",
+    )
 
 
 # ------------------------------------------------------------------ SQL
@@ -132,7 +136,7 @@ def where_clause(cq: CacheFilters) -> tuple[str, list]:
     """WHERE body (without the keyword) and its params, for count and rows alike."""
     where = "removed_at IS NULL AND kind = ?"
     params: list[Any] = [cq.kind]
-    fsql, fparams = data.filter_sql(cq.legacy_filters())
+    fsql, fparams = data.filter_sql(cq.legacy_filters(), kind=cq.kind)
     where += fsql
     params += fparams
     if cq.department:
@@ -219,8 +223,9 @@ def _order(cq: CacheQuery) -> str:
 # through a `?` binding, and `order` comes from the SORTS whitelist.
 def _summary(where: str, params: list) -> dict:
     row = query(
-        f"""SELECT count(*) AS total, median(price) AS median_price,
-                   median(price / surface) FILTER (WHERE surface > 0) AS median_ppsqm
+        f"""SELECT count(*) AS total,
+                   median(price) FILTER (WHERE {data.COMPARABLE_PRICE}) AS median_price,
+                   median(price / surface) FILTER (WHERE surface > 0 AND {data.COMPARABLE_PRICE}) AS median_ppsqm
             FROM lbc.listings WHERE {where}""",  # nosec B608
         tuple(params),
     )[0]
@@ -246,17 +251,23 @@ def search(cq: CacheQuery) -> dict:
     where, params = where_clause(cq)
     summary = _summary(where, params)
     offset = (cq.page - 1) * cq.page_size
-    if cq.sort in _RANKED:
+    if cq.kind in ("for_sale", "for_rent") and cq.offset is not None:
+        offset = cq.offset
+    ranked = cq.sort in _RANKED
+    ranked_within = RANK_POOL if ranked and summary["total"] > RANK_POOL else None
+    # Never give SQL an offset outside the set we just counted.
+    if offset >= (ranked_within or summary["total"]):
+        rows: list[dict] = []
+        scores: dict[str, dict] = {}  # equivalent mutant: an empty page never reads scores
+    elif ranked:
         pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
         rows, scores = _ranked_page(pool, cq, offset)
-        ranked_within = RANK_POOL if summary["total"] > RANK_POOL else None
     else:
         rows = _rows(where, params, _order(cq), cq.page_size, offset)
         scores = ranking.score_rows(rows)
-        ranked_within = None
     return {
         **summary,
-        "page": cq.page,
+        "page": offset // cq.page_size + 1,
         "page_size": cq.page_size,
         "ranked_within": ranked_within,
         "listings": [card(r, scores.get(r["id"])) for r in rows],
@@ -308,9 +319,12 @@ def card(row: dict, scored: Optional[dict]) -> dict:
     }
     out["images"] = parse_images(row.get("images"))
     out["excerpt"] = _excerpt(desc)
-    out["price_per_sqm"] = _round(price / surface) if price and surface else None
+    warning = scoring.sale_warning(row)
+    if warning:
+        out["price_warning"] = warning
+    out["price_per_sqm"] = _round(price / surface) if price and surface and not warning else None
     out["is_new"] = bool(first_seen) and time.time() - first_seen < NEW_DAYS * 86400
-    out["market"] = _market(scored)
+    out["market"] = None if warning else _market(scored)
     out["proximity"] = proximity(row)
     return out
 

@@ -40,7 +40,12 @@ test('a vague request gets a search form; filled in, it starts the search', asyn
   // Reloaded, the card still shows what was sent, and cannot be sent again.
   await page.reload()
   const stored = page.getByRole('region', { name: "Votre recherche d'appartement" })
+  await expect(stored.getByRole('radio', { name: 'Achat' })).toBeChecked()
+  await expect(stored.getByRole('radio', { name: 'Appartement' })).toBeChecked()
   await expect(stored.getByLabel('Commune ou zone')).toHaveValue('La Ciotat')
+  await expect(stored.getByLabel('Rayon')).toHaveValue('10')
+  await expect(stored.getByLabel('Budget max (€)')).toHaveValue(/250\s?000/)
+  await expect(stored.getByLabel('Pièces min')).toHaveValue('2')
   await expect(stored.getByLabel('Commune ou zone')).toBeDisabled()
   await expect(stored.getByRole('button', { name: 'Lancer la recherche' })).toHaveCount(0)
 })

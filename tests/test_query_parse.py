@@ -58,7 +58,8 @@ def test_unknown_words_become_keywords_not_noise():
 
 
 def test_a_stop_word_alone_is_not_a_town():
-    assert "city" not in parse("appartement à la plage", lookup)["filters"]
+    # Even a match in the index cannot turn an isolated article into a town.
+    assert "city" not in parse("appartement à la plage", {"la": "La"}.get)["filters"]
 
 
 def test_empty_text():
@@ -291,7 +292,7 @@ def test_lookup_strips_the_arrondissement_suffix(monkeypatch):
 
     def fake(sql, params):
         seen.append(params)
-        return [{"commune": answers[params[0]]}] if params[0] in answers else []
+        return [{"commune": answers[key], "name": key} for key in params[0] if key in answers]
 
     monkeypatch.setattr(duck, "query", fake)
     assert dvf_commune_lookup("paris") == "Paris"
@@ -300,8 +301,11 @@ def test_lookup_strips_the_arrondissement_suffix(monkeypatch):
     assert dvf_commune_lookup("nancy") == "Nancy"
     assert dvf_commune_lookup("saint etienne") == "Saint-Étienne"
     assert dvf_commune_lookup("tombouctou") is None
-    # La même phrase sert au nom exact et au préfixe d'arrondissement.
-    assert seen[0] == ("paris", "paris")
+    seen.clear()
+    result = parse("Maison au calme avec jardin à Saint-Étienne")
+    assert result["filters"]["city"] == "Saint-Étienne"
+    assert len(seen) == 1 and "saint etienne" in seen[0][0]
+    assert all(len(phrase.split()) <= 4 for phrase in seen[0][0])
 
 
 # -------------------------------------------------- bugs corrigés : nombres, mots vides, voitures

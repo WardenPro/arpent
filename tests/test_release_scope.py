@@ -178,3 +178,7 @@ def test_release_yml_asks_the_script_and_skips_the_image_without_a_tag() -> None
     assert 'python3 scripts/release_scope.py "$last" "$sha"' in text
     image = text.split("\n  image:\n", 1)[1].split("\n  staging:\n", 1)[0]
     assert "if: needs.version.outputs.tag != ''" in image
+    # Both the image tested before publication and the one pushed carry the same tag.
+    assert image.count('--build-arg "ARPENT_RELEASE=$TAG"') == 2
+    recipe = (ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+    assert 'ARPENT_DEFAULT_RELEASE=$ARPENT_RELEASE' in recipe

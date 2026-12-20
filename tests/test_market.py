@@ -80,6 +80,16 @@ def cand(key="a", lat=48.6921, lng=6.1844, surface=65.0):
     return M.Candidate(key=key, lat=lat, lng=lng, surface=surface)
 
 
+def test_tied_distances_keep_the_latest_sales_even_in_a_batch(dvf):
+    a = cand()
+    for day in range(1, 25):
+        dvf.add(lat=a.lat, lng=a.lng, ppsqm=2000 + day, date=f"2025-01-{day:02d}")
+    for batch in ([a], [cand("b", lat=a.lat + 0.001), a]):
+        lm = M.local_markets_sync(batch, property_type="apartment", k=12)["a"]
+        assert sorted(lm.sample) == list(range(2013, 2025))
+        assert lm.median_ppsqm == 2018.5
+
+
 # ------------------------------------------------------------------ geometry
 
 def test_bbox_grows_with_radius():

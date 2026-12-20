@@ -1,7 +1,7 @@
 import { Search, WifiOff } from 'lucide-react'
 import { lazy, Suspense, useCallback, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { ApiError } from '../../api/client'
+import { ApiError, type Commune } from '../../api/client'
 import { parseQuery } from '../../api/listings'
 import {
   fetchPlace,
@@ -79,7 +79,7 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
     } catch (e) {
       setStatus(
         e instanceof ApiError && e.status === 404
-          ? 'Aucune vente connue dans cette commune.'
+          ? 'Commune introuvable dans les ventes et annonces disponibles.'
           : 'La recherche a échoué.',
       )
     }
@@ -103,7 +103,7 @@ export function MapPage() {
   const bbox = view?.bbox ?? null
   const zoom = view?.zoom ?? 0
   const [focus, setFocus] = useState<Bbox | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Commune | null>(null)
   const [text, setText] = useState('')
   // No WebGL2: no map, so no box will ever load and the legend has nothing to show.
   const [noMap, setNoMap] = useState(false)
@@ -124,7 +124,20 @@ export function MapPage() {
     (id: string) => navigate(`/annonces/${encodeURIComponent(id)}`),
     [navigate],
   )
-  const commune = communes.data?.communes.find((c) => c.code_commune === selected)
+  const listed = communes.data?.communes.find((c) => c.code_commune === selected?.code_commune)
+  // Keep the selected town on a market change, even if it has no active rentals.
+  const inside =
+    selected &&
+    bbox &&
+    selected.lng >= bbox[0] &&
+    selected.lng <= bbox[2] &&
+    selected.lat >= bbox[1] &&
+    selected.lat <= bbox[3]
+  const commune =
+    listed ??
+    (inside && selected && communes.data && !communes.data.too_wide
+      ? { ...selected, sales: 0, rents: 0, ads: 0, median_ppsqm: null }
+      : undefined)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -142,9 +155,11 @@ export function MapPage() {
             listings={pins}
             base={base}
             focus={focus}
-            selected={selected}
+            selected={selected?.code_commune ?? null}
             onMove={onMove}
-            onSelect={setSelected}
+            onSelect={(code) =>
+              setSelected(communes.data?.communes.find((c) => c.code_commune === code) ?? null)
+            }
             onOpen={onOpen}
             onUnavailable={() => setNoMap(true)}
           />
@@ -189,7 +204,7 @@ export function MapPage() {
               Données de prix indisponibles.
             </p>
           ) : (
-            <Legend data={communes.data} pins={pins} loading={loading} />
+            <Legend kind={kind} data={communes.data} pins={pins} loading={loading} />
           )}
         </div>
       )}

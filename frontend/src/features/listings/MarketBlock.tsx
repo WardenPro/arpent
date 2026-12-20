@@ -250,8 +250,8 @@ function Sales({ sales, listing }: { sales: Row[]; listing: ListingFull }) {
     <div className="flex flex-col gap-2">
       {mid != null && (
         <p className="text-sm text-muted">
-          {formatCount(values.length, 'vente', 'ventes')} · médiane{' '}
-          <span className="font-medium text-fg">{formatPpsqm(mid)}</span>
+          {formatCount(values.length, 'vente affichée', 'ventes affichées')} · médiane de cet
+          échantillon <span className="font-medium text-fg">{formatPpsqm(mid)}</span>
           {own != null && (
             <>
               {' '}

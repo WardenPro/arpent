@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -122,7 +123,7 @@ describe('ChatPage', () => {
     expect(container.querySelector('.empty-chat')).toBeNull()
     expect(screen.getByText('1 appel d’outil')).toBeInTheDocument()
     const card = await screen.findByRole('region', { name: 'Annonces à Nancy' })
-    expect(within(card).getByRole('link', { name: 'Voir les 12 annonces' })).toHaveAttribute(
+    expect(within(card).getByRole('link', { name: 'Voir tous les résultats' })).toHaveAttribute(
       'href',
       '/annonces?city=Nancy&property_type=apartment',
     )
@@ -240,11 +241,12 @@ describe('ChatPage', () => {
   })
 
   it('a first message creates the conversation, then sends it there', async () => {
+    const creating = holdReplies()
     const spy = stubApi({
       'GET /api/v1/assistant/models': () => ({
         body: { models: [MODELS.models[0]], problems: [] },
       }),
-      'POST /api/v1/chats': () => ({ status: 201, body: CHAT }),
+      'POST /api/v1/chats': creating.reply(CHAT),
       [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
       [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
         sse: [
@@ -269,6 +271,11 @@ describe('ChatPage', () => {
     )
     await userEvent.type(screen.getByLabelText('Votre message'), 'Salut')
     await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Suite{Enter}')
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+    expect(sent(spy).filter((path) => path === 'POST /api/v1/chats')).toHaveLength(1)
+    expect(sent(spy).some((path) => path.startsWith('GET /api/v1/chats/'))).toBe(false)
+    creating.release()
     await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
     await waitFor(() => expect(sent(spy)).toContain(`POST /api/v1/chats/${CHAT.id}/messages`))
   })
@@ -541,6 +548,31 @@ describe('ChatPage', () => {
     hold.release()
   })
 
+  it('checks a cached empty conversation before accepting a second question', async () => {
+    const client = new QueryClient()
+    client.setQueryData(['chat', CHAT.id], { chat: CHAT, messages: [], pending: null })
+    const hold = holdReplies()
+    const spy = stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      [`GET /api/v1/chats/${CHAT.id}`]: hold.reply({
+        chat: CHAT,
+        messages: [makeMessage(1, { content: 'Où investir ?' })],
+        pending: null,
+      }),
+    })
+    renderPage(<ChatPage />, { client, path: `/chat/${CHAT.id}`, route: '/chat/:id' })
+    expect(
+      screen.getByRole('status', { name: 'Chargement de la conversation…' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Que cherchez-vous ?')).toBeNull()
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Suite{Enter}')
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+    expect(sent(spy)).not.toContain(`POST /api/v1/chats/${CHAT.id}/messages`)
+    hold.release()
+    expect(await screen.findByText('Où investir ?')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+  })
+
   it('draws the conversation as placeholders while it loads, then shows it', async () => {
     const hold = holdReplies()
     stubApi({
@@ -600,7 +632,10 @@ describe('ChatPage', () => {
               },
         }),
       })
-      page()
+      // The first GET, before the question was stored, is still fresh on return.
+      const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
+      client.setQueryData(['chat', CHAT.id], { chat: CHAT, pending: null, messages: [] })
+      renderPage(<ChatPage />, { client, path: `/chat/${CHAT.id}`, route: '/chat/:id' })
       expect(await screen.findByText(/L’agent réfléchit depuis 1 min 1\d s/)).toBeInTheDocument()
       // The next question can be typed, not sent: one answer at a time, which can be stopped.
       await userEvent.type(screen.getByLabelText('Votre message'), 'Et Metz ?')
@@ -646,7 +681,11 @@ describe('stopping the agent', () => {
     })
     page()
     await userEvent.type(await screen.findByLabelText('Votre message'), 'Dossier complet ?{Enter}')
-    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter la réponse' }))
+    const stop = await screen.findByRole('button', { name: 'Arrêter la réponse' })
+    const field = screen.getByLabelText('Votre message')
+    await userEvent.type(field, 'Suite{Enter}')
+    expect(field).toHaveValue('Suite')
+    await userEvent.click(stop)
     expect(await screen.findByText('Réponse interrompue.')).toBeInTheDocument()
     expect(screen.getByText('Je regarde')).toBeInTheDocument()
     expect(sent(spy)).toContain(`POST /api/v1/chats/${CHAT.id}/stop`)
@@ -674,7 +713,11 @@ describe('stopping the agent', () => {
       },
     })
     page()
-    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter la réponse' }))
+    const stop = await screen.findByRole('button', { name: 'Arrêter la réponse' })
+    const field = screen.getByLabelText('Votre message')
+    await userEvent.type(field, 'Suite{Enter}')
+    expect(field).toHaveValue('Suite')
+    await userEvent.click(stop)
     expect(await screen.findByText('Réponse interrompue.')).toBeInTheDocument()
     expect(screen.queryByText(/réfléchit depuis/)).not.toBeInTheDocument()
   })

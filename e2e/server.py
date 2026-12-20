@@ -170,7 +170,7 @@ SEARCH_FORM_SCRIPT = {"questions": [
         {"tool_calls": [{"name": "present_search_form", "arguments": {
             "title": "Votre recherche d'appartement",
             "subtitle": "Quelques critères, et je cherche",
-            "fields": ["transaction", "place", "budget_max", "rooms_min", "goal"],
+            "fields": ["transaction", "place", "budget_max", "goal"],
             "values": {"property_type": "apartment"}}}]},
         {"text": "Pour chercher utilement, il me manque la zone et le budget : remplissez "
                  "la carte ci-dessous."},

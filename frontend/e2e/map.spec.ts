@@ -37,9 +37,11 @@ test('describe a place → the map centres on it → a commune → its ads', asy
   await bubble.click()
   const panel = page.getByRole('complementary', { name: 'Commune : Nancy' })
   await expect(panel).toContainText('€/m²')
-  await panel.getByRole('link', { name: /Voir les \d+ annonces/ }).click()
+  await expect(panel).toContainText('tous critères confondus')
+  await panel.getByRole('link', { name: 'Voir les annonces filtrées' }).click()
   await expect(page).toHaveURL(/\/annonces\?.*city=Nancy/)
   await expect(page).toHaveURL(/property_type=apartment/)
+  await expect(page).toHaveURL(/rooms_min=3/)
   await expect(page.getByRole('article').first()).toContainText('Nancy')
 })
 
@@ -158,6 +160,12 @@ test('market and basemap toggles, and the page is accessible', async ({ page }) 
   await expect(page.getByTestId('commune-map').locator('canvas')).toBeAttached()
   for (const name of ['Location', 'Satellite', '3D', 'Plan', 'Vente']) {
     await page.getByRole('button', { name, exact: true }).click()
+    if (name === 'Location') {
+      const legend = page.getByRole('region', { name: 'Légende' })
+      await expect(legend).toHaveAttribute('aria-busy', 'false')
+      await expect(legend).toContainText('Loyers demandés (€/m²/mois)')
+      await expect(legend).not.toContainText(/vente/i)
+    }
     await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',

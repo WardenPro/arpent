@@ -1,4 +1,5 @@
 import type { CommunesMap, MapListings } from '../../api/client'
+import type { MapKind } from '../../api/map'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { formatPpsqm } from '../../lib/format'
 import { legendClasses } from './palette'
@@ -7,23 +8,26 @@ const count = new Intl.NumberFormat('fr-FR')
 const short = (v: number) => count.format(Math.round(v))
 
 /** `single`: the one class there is when a single unit (commune, département) is priced. */
-function range(from: number | null, to: number | null, single: string): string {
+function range(from: number | null, to: number | null, single: string, rental: boolean): string {
+  const amount = (v: number) => (rental ? count.format(v) : short(v))
+  const unit = rental ? '€/m²/mois' : '€/m²'
   if (from == null && to == null) return single
-  if (from == null) return `< ${short(to!)} €/m²`
-  if (to == null) return `≥ ${short(from)} €/m²`
-  return `${short(from)} – ${short(to)} €/m²`
+  if (from == null) return `< ${amount(to!)} ${unit}`
+  if (to == null) return `≥ ${amount(from)} ${unit}`
+  return `${amount(from)} – ${amount(to)} ${unit}`
 }
 
 const plural = (n: number, word: string) => `${count.format(n)} ${word}${n > 1 ? 's' : ''}`
 
-type Props = { data?: CommunesMap; pins?: MapListings; loading: boolean }
+type Props = { kind?: MapKind; data?: CommunesMap; pins?: MapListings; loading: boolean }
 
 /**
  * « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE », the zone's totals and the
  * six classes. Zoomed out past a region, the same for the overview's
  * départements, and how to get down to their communes.
  */
-export function Legend({ data, pins, loading }: Props) {
+export function Legend({ data, pins, loading, kind }: Props) {
+  const rental = kind === 'for_rent'
   const zone = data?.zone
   const overview = data?.too_wide === true
   return (
@@ -33,14 +37,14 @@ export function Legend({ data, pins, loading }: Props) {
       className="mosaic-warm w-72 max-w-full rounded-2xl border border-line p-3 md:w-80 md:p-5 text-xs shadow-lg backdrop-blur"
     >
       <h2 className="font-semibold tracking-wide text-muted uppercase">
-        Prix de vente (€/m², ventes) · zone affichée
+        {rental ? 'Loyers demandés (€/m²/mois)' : 'Prix de vente (€/m², ventes)'} · zone affichée
       </h2>
       {zone && (overview ? zone.departments : zone.communes) > 0 ? (
         <>
           <p className="mt-2 text-sm">
-            <strong className="text-base">{formatPpsqm(zone.median_ppsqm) ?? '—'}</strong>{' '}
+            <strong className="text-base">{formatPpsqm(zone.median_ppsqm, kind) ?? '—'}</strong>{' '}
             <span className="text-muted">
-              · {plural(zone.sales, 'vente')} ·{' '}
+              · {rental ? plural(zone.rents ?? 0, 'loyer') : plural(zone.sales, 'vente')} ·{' '}
               {overview
                 ? plural(zone.departments, 'département')
                 : plural(zone.communes, 'commune')}{' '}
@@ -59,6 +63,7 @@ export function Legend({ data, pins, loading }: Props) {
                   c.from,
                   c.to,
                   overview ? 'Un seul département avec un prix' : 'Une seule commune avec un prix',
+                  rental,
                 )}
               </li>
             ))}
@@ -66,12 +71,15 @@ export function Legend({ data, pins, loading }: Props) {
         </>
       ) : loading ? (
         <LegendSkeleton />
+      ) : rental ? (
+        <p className="mt-2 text-muted">Aucun loyer exploitable dans la zone.</p>
       ) : (
         !overview && <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
       )}
       {overview && (
         <p className="mt-2">
-          Vue par département. Cliquez sur un département, ou zoomez, pour les prix par commune.
+          Vue par département. Cliquez sur un département, ou zoomez, pour les{' '}
+          {rental ? 'loyers' : 'prix'} par commune.
         </p>
       )}
       {pins && (

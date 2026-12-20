@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { pageLimit } from '../../api/listings'
 import type { MapListing } from '../../api/client'
 import type { SectionsMap } from '../../api/map'
 import { SHEET, TABS, zone } from '../../test/mapFixtures'
@@ -228,15 +229,42 @@ describe('Explorer — map view', () => {
     )
   })
 
-  it('caps both the page from the URL and the last page at the API limit', async () => {
-    const { spy } = await openMap('page=501&vue=carte', {
-      '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 500, total: 10_001 }) }),
+  it('retains the page parameter through page 500 and the limits of each query type', async () => {
+    expect(pageLimit('car')).toBe(500)
+    expect(pageLimit('for_rent')).toBe(107374183)
+    const { spy } = await openMap('page=500&vue=carte', {
+      '/api/v1/listings': () => ({
+        body: makePage([makeCard('special', { price_warning: 'Prix symbolique' })], {
+          page: 500,
+          total: 15225,
+        }),
+      }),
+    })
+    const query = requests(spy, '/api/v1/listings')[0]!.searchParams
+    expect(query.get('page')).toBe('500')
+    expect(query.has('offset')).toBe(false)
+    expect(row('special')).toHaveTextContent('Prix symbolique · prix non comparable')
+  })
+
+  it('opens the last page of all 15,225 results in price order', async () => {
+    const { spy } = await openMap('sort=price_asc&page=762&vue=carte', {
+      '/api/v1/listings': () => ({ body: makePage(CARDS, { page: 762, total: 15_225 }) }),
     })
     const asked = requests(spy, '/api/v1/listings').at(-1)!.searchParams
-    expect(asked.get('page')).toBe('500')
+    expect(asked.get('offset')).toBe('15220')
+    expect(asked.has('page')).toBe(false)
     expect(asked.get('page_size')).toBe('20')
-    expect(screen.getByRole('button', { name: 'Page 500' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Page 762' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: 'Page suivante' })).toBeDisabled()
+  })
+
+  it('never offers an empty page beyond the ranked pool', async () => {
+    await openMap('sort=discount&vue=carte', {
+      '/api/v1/listings': () => ({ body: makePage(CARDS, { total: 15_225, ranked_within: 1000 }) }),
+    })
+    expect(screen.getByText(/Tri calculé sur les 1000/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Page 50' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Page 500' })).toBeNull()
   })
 
   it('pins the search inside the box shown, with its filters and not its page', async () => {
@@ -584,6 +612,13 @@ describe('Explorer — map view', () => {
     ).toBeInTheDocument()
   })
 
+  it('still offers to clear the filters when the response has no page', async () => {
+    world({ '/api/v1/listings': () => ({ body: null }) })
+    renderPage(<ExplorerPage />, { path: '/annonces?city=Exemple&vue=carte' })
+    expect(await screen.findByText('Aucune annonce ne correspond')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retirer les filtres' })).toBeEnabled()
+  })
+
   it('has its empty and error states in the column', async () => {
     world({ '/api/v1/listings': () => ({ body: makePage([]) }) })
     const empty = renderPage(<ExplorerPage />, { path: '/annonces?city=Nulle&vue=carte' })
@@ -601,8 +636,11 @@ describe('Explorer — map view', () => {
     })
     renderPage(<ExplorerPage />, { path: '/annonces?vue=carte' })
     expect(await screen.findByText('Données indisponibles')).toBeInTheDocument()
+    const column = within(screen.getByRole('complementary', { name: 'Liste des annonces' }))
+    expect(column.getByRole('heading', { level: 2 })).toBeEmptyDOMElement()
     await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByRole('link', { name: 'Appartement à vendre' })).toBeInTheDocument()
+    expect(column.getByRole('heading', { name: '1 bien' })).toBeInTheDocument()
   })
 })
 
@@ -710,6 +748,28 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
   const legend = () => screen.getByRole('region', { name: 'Légende des prix' })
   const tools = () => screen.getByRole('group', { name: 'Outils de la carte' })
 
+  it('keeps rent units when zoomed into a neighbourhood with cadastral sales', async () => {
+    seen.zoom = 16
+    const { spy } = await openMap('kind=for_rent&vue=carte', {
+      ...COMPARE_ROUTES,
+      '/api/v1/map/communes': () => ({
+        body: {
+          features: [],
+          breaks: [11.25, 16.25],
+          too_wide: false,
+          value_kind: 'median_asking_rent',
+          zone: { communes: 3, sales: 0, rents: 12, ads: 13, median_ppsqm: 15.75 },
+        },
+      }),
+    })
+    await waitFor(() => expect(legend()).toHaveTextContent('15,75 €/m²/mois'))
+    expect(legend()).toHaveTextContent('12 loyers')
+    expect(legend()).toHaveTextContent('Loyers demandés (€/m²/mois) · par commune')
+    expect(legend()).toHaveTextContent('11,25 à 16,25 €/m²/mois')
+    expect(legend()).not.toHaveTextContent(/vente/i)
+    expect(requests(spy, '/api/v1/map/sections')).toHaveLength(0)
+  })
+
   it('reuses section prices on hover and updates them for a new box', async () => {
     let data = SECTIONS
     await openMap('vue=carte', { '/api/v1/map/sections': () => ({ body: data }) })
@@ -759,6 +819,27 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
     await waitFor(() => expect(requests(spy, '/api/v1/map/sections')).toHaveLength(1))
     await waitFor(() => expect(legend()).toHaveTextContent('120 ventes · 4 communes'))
     expect(map()).toHaveAttribute('data-source', 'commune')
+  })
+
+  it('closes the old zone on market change and labels the next median in rent units', async () => {
+    await openMap('vue=carte')
+    const select = (value: number) =>
+      act(() =>
+        seen.props?.onMapClick?.({
+          lng: 5.6,
+          lat: 43.2,
+          zoom: seen.zoom,
+          zone: { source: 'commune', code: '13028', label: 'La Ciotat', value },
+        }),
+      )
+    const panel = () => screen.queryByRole('region', { name: 'Zone : La Ciotat' })
+    select(5200)
+    expect(panel()).toHaveTextContent('Médiane 5 200 €/m²')
+    expect(panel()).not.toHaveTextContent('/mois')
+    await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+    expect(panel()).toBeNull()
+    select(15.75)
+    expect(panel()).toHaveTextContent('Médiane 15,75 €/m²/mois')
   })
 
   it('compares the zones clicked on: the first is the reference, four at most', async () => {

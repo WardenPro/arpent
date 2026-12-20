@@ -105,6 +105,12 @@ def test_ordinary_listing_trips_nothing():
     assert S.text_penalties(text, S.IMMO_RULES) == []
 
 
+def test_symbolic_sale_price_has_a_one_euro_threshold():
+    assert S.sale_warning({"kind": "for_sale", "price": 1}) == "Prix symbolique"
+    assert S.sale_warning({"kind": "for_sale", "price": 2}) is None
+    assert S.sale_warning({"kind": "for_rent", "price": 1}) is None
+
+
 def test_viager_is_punished_far_harder_than_travaux():
     """User's rule: travaux is an actionable discount, viager never is."""
     viager = S.combine_penalties(S.text_penalties("vendu en viager", S.IMMO_RULES))

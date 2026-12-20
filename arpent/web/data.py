@@ -16,8 +16,8 @@ import statistics
 import time
 from typing import Any, Optional
 
-from .. import market, yields
-from ..duck import query
+from .. import market, scoring, yields
+from ..duck import commune_key, commune_match, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -254,7 +254,7 @@ def _listing_cell_where(
     if kind:
         where += " AND kind = ?"
         params.append(kind)
-    fsql, fparams = filter_sql(filters)
+    fsql, fparams = filter_sql(filters, kind=kind)
     return where + fsql, params + fparams
 
 
@@ -306,7 +306,7 @@ def yield_cells(
     and call the ratio a yield.
     """
     col = YIELD_CELL_METRICS.get(metric, "yield_pct")
-    fsql, fparams = filter_sql(filters)
+    fsql, fparams = filter_sql(filters, kind="for_rent")
     rows = yields.cell_yields(
         bbox, res, filters_sql=fsql, filters_params=fparams, limit=CELL_LIMIT,
     )
@@ -363,6 +363,13 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
 FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS}
 
+# The same fixed patterns as sale_warning, before SQL pagination or aggregation.
+_SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALES)
+COMPARABLE_PRICE = f"""(kind <> 'for_sale' OR (
+    price > 1 AND NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
+    AND NOT regexp_matches(concat_ws(' ', title, description), '{_SPECIAL_TERMS}', 'i')))"""
+_PPSQM = f"CASE WHEN surface > 0 AND {COMPARABLE_PRICE} THEN price / surface END"
+
 # `sort` → ORDER BY. Server-side because the payload is capped at
 # LISTING_LIMIT: sorting only in the browser would sort the wrong 3000 rows.
 # `score` and `decote_pct` are computed in Python and so are absent here —
@@ -371,15 +378,15 @@ SORTS = {
     "recent":       "last_seen_at DESC",
     "price_asc":    "price ASC NULLS LAST",
     "price_desc":   "price DESC NULLS LAST",
-    "ppsqm_asc":    "CASE WHEN surface > 0 THEN price / surface END ASC NULLS LAST",
-    "ppsqm_desc":   "CASE WHEN surface > 0 THEN price / surface END DESC NULLS LAST",
+    "ppsqm_asc":    f"{_PPSQM} ASC NULLS LAST",
+    "ppsqm_desc":   f"{_PPSQM} DESC NULLS LAST",
     "surface_desc": "surface DESC NULLS LAST",
     "mileage_asc":  "mileage_km ASC NULLS LAST",
     "year_desc":    "year DESC NULLS LAST",
 }
 
 
-def filter_sql(filters: Optional[dict]) -> tuple[str, list]:
+def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[str, list]:
     """`{key: value}` → (` AND …` fragment, params), unknown keys ignored."""
     if not filters:
         return "", []
@@ -394,7 +401,11 @@ def filter_sql(filters: Optional[dict]) -> tuple[str, list]:
             params.append(value)
     for key in _LIKE_FILTERS:
         raw = filters.get(key)
-        if raw:
+        if raw and key == "city" and kind in ("for_sale", "for_rent"):
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            sql += " AND " + commune_match("city")
+            params.extend([commune_key(str(raw))] * 2)
+        elif raw:
             # strpos treats % and _ as literal characters; ILIKE would allow
             # a user-supplied wildcard to silently broaden the result set.
             sql += f" AND strpos(lower(strip_accents({key})), lower(strip_accents(?))) > 0"
@@ -434,7 +445,7 @@ def listings(
     if kind:
         where += " AND kind = ?"
         params.append(kind)
-    fsql, fparams = filter_sql(filters)
+    fsql, fparams = filter_sql(filters, kind=kind)
     where += fsql
     params += fparams
     if cell:
@@ -453,6 +464,8 @@ def listings(
     scores = score_rows(rows) if scored else {}
     out = []
     for r in rows:
+        if warning := scoring.sale_warning(r):
+            r["price_warning"] = warning
         # The body is the bulk of the payload and the map points do not use it;
         # the atlas export does, hence the switch.
         if not keep_description:
@@ -512,7 +525,7 @@ def nearby_sales(
                nom_commune AS commune,
                {market.distance_sql(float(lat), float(lng))} AS dist_m
         FROM near d WHERE lots = 1
-        ORDER BY dist_m LIMIT {int(limit)}
+        ORDER BY dist_m, {market.SALE_TIEBREAK} LIMIT {int(limit)}
         """,
         tuple(params),
     )
@@ -540,6 +553,8 @@ def listing(listing_id: str) -> Optional[dict]:
     # A rental is not scored, for the reason `score_rows` gives — but the DVF
     # context around it is still worth showing, so the blocks below run anyway.
     if row.get("kind") == "for_sale":
+        if warning := scoring.sale_warning(row):
+            row["price_warning"] = warning
         scored = score_batch([row]).get(listing_id)
         if scored:
             detail["scoring"] = scored
@@ -551,7 +566,7 @@ def listing(listing_id: str) -> Optional[dict]:
         detail["cells"] = cell_stack(row["lat"], row["lng"])
         # DVF records sales: the curve of a rental's neighbourhood would be read
         # as the trend of rents, which nothing here measures.
-        if row.get("kind") == "for_sale":
+        if row.get("kind") == "for_sale" and not row.get("price_warning"):
             trend = neighbourhood_trend(row)
             if trend:
                 detail["trend"] = trend

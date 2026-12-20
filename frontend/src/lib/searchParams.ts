@@ -38,7 +38,7 @@ const STRINGS = [
 ] as const
 const ENUMS = {
   kind: ['for_sale', 'for_rent', 'car'],
-  property_type: ['apartment', 'house', 'land', 'parking', 'other'],
+  property_type: ['apartment', 'house', 'immeuble', 'land', 'parking', 'other'],
   dpe_max: ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
   seller_kind: ['private', 'pro'],
   school_level: ['maternelle', 'elementaire', 'college', 'lycee'],

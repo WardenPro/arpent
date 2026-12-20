@@ -52,7 +52,7 @@ async def search_listings(cq: Annotated[CacheQuery, Query()]) -> Any:
 @router.get("/parse", response_model=ParsedQuery, responses=_UNAVAILABLE)
 async def parse_query(text: Annotated[str, Query(max_length=300)] = "") -> Any:
     """Texte libre de la barre de recherche → filtres + puces retirables."""
-    return await _run(query_parse.parse, text, query_parse.dvf_commune_lookup)
+    return await _run(query_parse.parse, text)
 
 
 @router.get("/cards", response_model=list[ListingCard], responses=_UNAVAILABLE)

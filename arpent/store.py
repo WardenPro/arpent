@@ -834,12 +834,12 @@ def query_cohort_immo(
         where.append("surface <= ?"); params.append(surface_max)
 
     sql = f"""
-        SELECT id, title, url, price, surface, rooms, bedrooms, dpe, ges,
+        SELECT id, kind, title, description, url, price, surface, rooms, bedrooms, dpe, ges,
                property_type, city, zipcode, department, region,
                first_seen_at, last_seen_at
         FROM listings
         WHERE {' AND '.join(where)}
-        ORDER BY last_seen_at DESC
+        ORDER BY last_seen_at DESC, id
         LIMIT ?
     """
     params.append(limit)

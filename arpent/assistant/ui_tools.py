@@ -217,7 +217,8 @@ PRESENT_SEARCH_FORM = ToolSpec(
     "arrive comme son prochain message, avec les critères en JSON : transaction buy → "
     "search_cache kind for_sale, rent → for_rent ; budget_max → price_max (loyer par mois "
     "en location) ; place → city, ou geocode puis near + radius_km ; building → "
-    "property_type other et q « immeuble ». Après l'appel, une phrase courte et aucun "
+    "property_type immeuble. Place inclut le rayon. Pour un appartement ou une maison, "
+    "la carte propose aussi un minimum de pièces. Après l'appel, une phrase courte et aucun "
     "autre outil.",
     {
         "type": "object",
@@ -643,6 +644,7 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
 FORM_TITLE = "Précisez votre recherche"
 FORM_SHOWN = ("La carte est affichée sous ta réponse : termine par une phrase courte qui "
               "invite à la remplir, sans reposer ses questions en texte et sans autre outil. "
+              "Le champ place inclut le choix du rayon. "
               "Ses critères arriveront dans le prochain message de la personne.")
 
 
@@ -669,8 +671,15 @@ def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, A
                       "(search_cache), sans formulaire"), None
     if all(f in values for f in asked):
         return _error("tout ce que tu demandes est déjà connu : cherche directement"), None
-    known = {"place" if k == "radius_km" else k for k in values}
-    fields = [f for f in FORM_FIELDS if f in asked or f in known]
+    visible = set(asked) | {"place" if k == "radius_km" else k for k in values}
+    if "property_type" in visible or {"place", "budget_max"} <= set(asked):
+        visible.update(("transaction", "property_type", "place", "budget_max"))
+    if values.get("property_type") in {"apartment", "house"}:
+        visible.add("rooms_min")
+    if values.get("property_type") in {"land", "parking"}:
+        values.pop("rooms_min", None)
+        visible.discard("rooms_min")
+    fields = [f for f in FORM_FIELDS if f in visible]
     title = str(args.get("title") or "").strip()[:80] or FORM_TITLE
     block = {"type": "search_form", "title": title,
              "subtitle": str(args.get("subtitle") or "").strip()[:120],

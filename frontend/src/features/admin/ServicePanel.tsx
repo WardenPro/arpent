@@ -235,6 +235,9 @@ export function ServicePanel() {
         <div className="mt-3 grid gap-5 rounded-xl border border-line bg-panel p-4 md:grid-cols-2">
           <Providers status={s} />
           <div className="space-y-4">
+            <p className="text-sm">
+              {s.release ? `Arpent ${s.release}` : 'Version non renseignée'}
+            </p>
             <ul className="space-y-1">
               <State ok={s.mcp.ok}>
                 Serveur MCP {s.mcp.ok ? `(${s.mcp.tools} outils)` : 'injoignable'}

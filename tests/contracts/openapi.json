@@ -1763,6 +1763,17 @@
             ],
             "title": "Median Ppsqm"
           },
+          "rents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rents"
+          },
           "sales": {
             "title": "Sales",
             "type": "integer"
@@ -1936,6 +1947,17 @@
           "nom": {
             "title": "Nom",
             "type": "string"
+          },
+          "rents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rents"
           },
           "sales": {
             "title": "Sales",
@@ -2589,6 +2611,17 @@
             ],
             "title": "Price Per Sqm"
           },
+          "price_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Warning"
+          },
           "property_type": {
             "anyOf": [
               {
@@ -3023,6 +3056,17 @@
             ],
             "title": "Price Per Sqm"
           },
+          "price_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Warning"
+          },
           "property_type": {
             "anyOf": [
               {
@@ -3435,6 +3479,17 @@
               }
             ],
             "title": "Median Ppsqm"
+          },
+          "rents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rents"
           },
           "sales": {
             "title": "Sales",
@@ -5867,6 +5922,17 @@
             },
             "title": "Providers",
             "type": "array"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
           }
         },
         "required": [
@@ -9769,6 +9835,7 @@
                   "enum": [
                     "apartment",
                     "house",
+                    "immeuble",
                     "land",
                     "parking",
                     "other"
@@ -10243,6 +10310,26 @@
               "title": "Page Size",
               "type": "integer"
             }
+          },
+          {
+            "description": "Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pour l’immobilier, nombre d’annonces à sauter. Prioritaire sur page.",
+              "title": "Offset"
+            }
           }
         ],
         "responses": {
@@ -10713,7 +10800,7 @@
     },
     "/api/v1/map/communes": {
       "get": {
-        "description": "Prix de vente au m² par commune dans la zone affichée, et annonces actives par commune.",
+        "description": "Prix de vente ou loyers mensuels demandés au m² et annonces actives par commune.",
         "operationId": "communes_api_v1_map_communes_get",
         "parameters": [
           {
@@ -10830,6 +10917,7 @@
                   "enum": [
                     "apartment",
                     "house",
+                    "immeuble",
                     "land",
                     "parking",
                     "other"
@@ -11313,7 +11401,7 @@
     },
     "/api/v1/map/place": {
       "get": {
-        "description": "Emprise d'une commune (là où elle a des ventes), pour centrer la carte.",
+        "description": "Emprise des ventes ou des annonces d’une commune, pour centrer la carte.",
         "operationId": "place_api_v1_map_place_get",
         "parameters": [
           {

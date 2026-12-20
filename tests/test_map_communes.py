@@ -25,13 +25,23 @@ def test_cells_carry_their_communes_value(explorer):  # noqa: F811
     out = map_communes.communes(BOX)
     nancy = next(c for c in out["communes"] if c["code_commune"] == "54395")
     assert nancy["commune"] == "Nancy" and nancy["sales"] > 0 and nancy["median_ppsqm"] > 0
+    assert isinstance(nancy["median_ppsqm"], int)
+    assert not out["truncated"] and out["type"] == "FeatureCollection"
     # The map world's Nancy sales ads plus the explorer's four (Strasbourg is outside).
     assert nancy["ads"] >= 4
     in_nancy = [f for f in out["features"] if f["properties"]["code_commune"] == "54395"]
     assert in_nancy and {f["properties"]["value"] for f in in_nancy} == {nancy["median_ppsqm"]}
     assert in_nancy[0]["geometry"]["type"] == "Polygon"
+    assert all(f["properties"]["commune"] == "Nancy" for f in in_nancy)
+    assert all("cell_rents" not in f["properties"] for f in in_nancy)
     assert out["zone"]["ads"] == sum(c["ads"] for c in out["communes"])
     assert out["value_kind"] == "weighted_cell_medians" and not out["too_wide"]
+
+
+def test_reaching_the_cell_cap_warns_the_map(explorer, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(map_communes, "CELL_LIMIT", 1)
+    result = map_communes.communes(BOX)
+    assert len(result["features"]) == 1 and result["truncated"]
 
 
 def test_tap_compare_with_the_legacy_grid(explorer):  # noqa: F811
@@ -55,10 +65,61 @@ def test_rent_bubbles_and_wide_boxes(explorer):  # noqa: F811
     assert {d["code"]: d["ads"] for d in wide["departments"] if d["ads"]} == {"54": len(_rentals())}
 
 
+def test_rents_use_monthly_asking_prices_at_every_scale(api):
+    for box, key in [(BOX, "communes"), ((0, 40, 8, 50), "departments")]:
+        result = api.get("/api/v1/map/communes", params={
+            "kind": "for_rent", "bbox": ",".join(map(str, box))}).json()
+        assert result["value_kind"] == "median_asking_rent"
+        assert result["zone"][key] == 1
+        if key == "departments":
+            assert result["zone"]["communes"] == 0
+            assert all(d["rents"] == 0 for d in result[key] if not d["ads"])
+        area = next(c for c in result[key] if c["ads"])
+        for stats in (area, result["zone"]):
+            # The holiday let contributes to the count but not to a monthly rate.
+            assert stats["ads"] == 8 and stats["rents"] == 7 and stats["sales"] == 0
+            assert stats["median_ppsqm"] == 12
+        drawn = [f["properties"] for f in result["features"]]
+        assert {p["value"] for p in drawn if p["value"] is not None} == {12}
+        if key == "communes":
+            assert all(11 < p["cell_value"] < 13 and not p["cell_sales"] for p in drawn)
+            assert sum(p["cell_rents"] for p in drawn) == 7
+
+
+def test_rent_decimals_survive_from_the_cell_to_the_department(explorer):  # noqa: F811
+    _add_ads(explorer, [_map_ad("rent68", 47.75, 7.33, price=787, kind="for_rent",
+                               insee="68224", city="Mulhouse")])
+    city = map_communes.communes((7.32, 47.74, 7.34, 47.76), "for_rent")
+    assert city["features"][0]["properties"]["cell_value"] == 15.74
+    assert city["communes"][0]["median_ppsqm"] == 15.74
+    wide = map_communes.communes(FRANCE, "for_rent")
+    area = next(d for d in wide["departments"] if d["code"] == "68")
+    assert area["median_ppsqm"] == 15.74 and area["rents"] == 1
+
+
+def test_rent_zone_is_over_ads_not_commune_medians(explorer):  # noqa: F811
+    _add_ads(explorer, [_map_ad("expensive", *LONELY, kind="for_rent", price=2000,
+                               insee="54001", city="Example")])
+    result = map_communes.communes(BOX, "for_rent")
+    assert result["zone"]["median_ppsqm"] == 12.08
+    assert result["zone"]["rents"] == 8 and result["zone"]["communes"] == 2
+    assert [c["median_ppsqm"] for c in result["communes"]] == [12, 40]
+
+
+def test_no_monthly_reference_never_falls_back_to_sales(explorer):  # noqa: F811
+    _add_ads(explorer, [_map_ad("only-holiday", *LONELY, price=8000, kind="for_rent")])
+    result = map_communes.communes(ZOOMED, "for_rent")
+    assert result["zone"]["ads"] == 1 and not result["zone"]["rents"]
+    assert not result["zone"]["communes"]
+    assert result["zone"]["median_ppsqm"] is None
+    assert not result["breaks"] and not result["features"]
+
+
 def test_no_listings_cache_still_draws_prices(explorer, monkeypatch):  # noqa: F811
     monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query))
     out = map_communes.communes(BOX)
     assert out["features"] and all(c["ads"] == 0 for c in out["communes"])
+    assert map_communes.place("Nancy") is not None
 
 
 def _failing_on_listings(real):
@@ -93,6 +154,7 @@ def test_cells_keep_their_own_median_for_street_level(explorer):  # noqa: F811
         assert props["cell_sales"] == old[f["id"]]["n"]
         legacy = old[f["id"]]["median_ppsqm"]
         assert props["cell_value"] == (round(legacy) if legacy is not None else None)
+        assert props["cell_value"] is None or isinstance(props["cell_value"], int)
 
 
 def test_place_centres_the_map_on_a_commune(api):
@@ -137,6 +199,19 @@ def _add_ads(world_dir, ads):
     conn.executemany(f"INSERT INTO listings ({_AD_COLUMNS}) VALUES ({','.join('?' * 18)})", ads)
     conn.commit()
     conn.close()
+
+
+def test_place_outside_dvf_uses_only_active_housing_in_that_town(explorer):  # noqa: F811
+    _add_ads(explorer, [
+        _map_ad("flat68", 47.74, 7.32, city="Mulhouse"),
+        _map_ad("rent68", 47.76, 7.34, city="Mulhouse", kind="for_rent"),
+        _map_ad("other68", 47.9, 7.42, city="Mulhouse-sur-Test"),
+        _map_ad("removed68", 47.5, 7.11, city="Mulhouse", removed=123),
+        _map_ad("auto68", 47.4, 7.22, city="Mulhouse", kind="car"),
+    ])
+    point = map_communes.place("MULHOUSE")
+    assert point["bbox"] == pytest.approx([7.32, 47.74, 7.34, 47.76])
+    assert (point["lat"], point["lng"]) == pytest.approx((47.75, 7.33))
 
 
 def _active_in_box(world_dir, box, kind):

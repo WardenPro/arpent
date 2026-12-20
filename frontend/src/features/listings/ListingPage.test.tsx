@@ -186,8 +186,8 @@ describe('ListingPage', () => {
       ['mars 2024', '120 m', '60 m²', '240 000 €', '4 000 €/m²', '0 %'],
       ['janv. 2023', '—', '—', 'Prix non communiqué', '—', '—'],
     ])
-    expect(screen.getByText(/1 vente · médiane/)).toHaveTextContent(
-      '1 vente · médiane 4 000 €/m² · ce bien est au même niveau',
+    expect(screen.getByText(/1 vente affichée · médiane de cet échantillon/)).toHaveTextContent(
+      '1 vente affichée · médiane de cet échantillon 4 000 €/m² · ce bien est au même niveau',
     )
     expect(screen.getByText('Chambres').nextSibling).toHaveTextContent('2')
     // Stored with the ad, shown on its page only.
@@ -306,6 +306,29 @@ describe('ListingPage', () => {
       .slice(2)
       .map((r) => within(r).getAllByRole('cell').at(-1)!.textContent)
 
+  it.each(['Viager', 'Prix symbolique', 'Demande d’achat'])(
+    'reports %s without a deal badge, a comparison or a loan request',
+    async (price_warning) => {
+      const listing = { ...flat, price: 1, price_per_sqm: null, market: null, price_warning }
+      const spy = stubApi({
+        '/api/v1/listings/a1': () => ({
+          body: {
+            listing,
+            sales: [{ price: 250000, surface: 50, ppsqm: 5000 }],
+          },
+        }),
+        '/api/v1/listings/a1/environs': () => ({ body: makeEnvirons('a1') }),
+        '/api/v1/map/pois': () => ({ body: pois }),
+      })
+      page()
+      const warning = await screen.findByText(/montant non comparable/)
+      expect(warning).toHaveTextContent(price_warning)
+      expect(screen.queryByText(/sous le marché|ce bien est|Opportunité/)).toBeNull()
+      expect(screen.queryByLabelText('Position sur le marché')).toBeNull()
+      expect(sent(spy).some((r) => r.includes('/budget'))).toBe(false)
+    },
+  )
+
   it('says how far each sale is from the ad, above or below', async () => {
     stubApi({
       '/api/v1/listings/a1': () => ({
@@ -326,8 +349,8 @@ describe('ListingPage', () => {
       ['left: 32%;', 'left: 92%;'],
     ])
     // An even count: the median is the mean of the two middle sales.
-    expect(screen.getByText(/4 ventes · médiane/)).toHaveTextContent(
-      /^4 ventes · médiane 4.620 €\/m² · ce bien est 13 % en dessous$/,
+    expect(screen.getByText(/4 ventes affichées · médiane de cet échantillon/)).toHaveTextContent(
+      /^4 ventes affichées · médiane de cet échantillon 4.620 €\/m² · ce bien est 13 % en dessous$/,
     )
   })
 
@@ -339,8 +362,8 @@ describe('ListingPage', () => {
     })
     page()
     await screen.findByRole('heading', { level: 1 })
-    expect(screen.getByText(/3 ventes · médiane/)).toHaveTextContent(
-      /^3 ventes · médiane 3.200 €\/m² · ce bien est 25 % au-dessus$/,
+    expect(screen.getByText(/3 ventes affichées · médiane de cet échantillon/)).toHaveTextContent(
+      /^3 ventes affichées · médiane de cet échantillon 3.200 €\/m² · ce bien est 25 % au-dessus$/,
     )
     // The ad is on the scale too: dearer than every sale, it is the far end.
     expect(strips().map((s) => s[0])).toEqual(['left: 92%;', 'left: 92%;', 'left: 92%;'])
@@ -363,7 +386,7 @@ describe('ListingPage', () => {
     expect(rows).toHaveLength(17)
     expect(within(rows[1]!).getAllByRole('cell')[2]).toHaveTextContent(/^—$/)
     expect(within(rows[2]!).getAllByRole('cell')[0]).toHaveTextContent(/^mai 2024$/)
-    expect(screen.queryByText(/ventes? · médiane/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/ventes? affichées? · médiane/)).not.toBeInTheDocument()
   })
 
   it('shows the price at every scale when no sale is known around the ad', async () => {
@@ -446,8 +469,8 @@ describe('ListingPage', () => {
     ])
     expect(sales.queryByText(/Ce bien/)).not.toBeInTheDocument()
     expect(sales.getByText('inconnue')).toBeInTheDocument()
-    expect(screen.getByText(/1 vente · médiane/)).toHaveTextContent(
-      /^1 vente · médiane 4.400 €\/m²$/,
+    expect(screen.getByText(/1 vente affichée · médiane de cet échantillon/)).toHaveTextContent(
+      /^1 vente affichée · médiane de cet échantillon 4.400 €\/m²$/,
     )
     expect(screen.queryByText(/€\/m² de ce bien/)).not.toBeInTheDocument()
     // A rent is not a price per m² to set against sales.

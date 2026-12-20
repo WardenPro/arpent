@@ -54,7 +54,7 @@ def test_a_place_without_a_budget_gets_the_card_prefilled():
     """« appart à Mulhouse » : the type and the town are known, the budget is not."""
     _, block = show({"fields": ["budget_max", "surface_min", "rooms_min"],
                      "values": {"property_type": "apartment", "place": "Mulhouse"}})
-    assert block["fields"] == ["property_type", "place", "budget_max", "surface_min",
+    assert block["fields"] == ["transaction", "property_type", "place", "budget_max", "surface_min",
                                "rooms_min"]
     assert block["values"] == {"property_type": "apartment", "place": "Mulhouse"}
     # A budget without a place: the place is asked.
@@ -62,9 +62,30 @@ def test_a_place_without_a_budget_gets_the_card_prefilled():
     assert block["fields"] == ["place", "budget_max"]
 
 
+@pytest.mark.parametrize("kind", ["apartment", "house", "land", "parking"])
+def test_homes_offer_a_minimum_room_count_even_when_the_model_omits_it(kind):
+    text, block = show({"fields": ["place", "budget_max"], "values": {"property_type": kind}})
+    assert ("rooms_min" in block["fields"]) == (kind in {"apartment", "house"})
+    assert json.loads(text)["champs"] == block["fields"]
+    assert "rayon" in json.loads(text)["consigne"]
+
+
+def test_a_type_only_prompt_also_asks_for_location_and_budget():
+    _, block = show({"fields": ["property_type"]})
+    assert block["fields"] == ["transaction", "property_type", "place", "budget_max"]
+
+
+@pytest.mark.parametrize("kind", ["land", "parking"])
+def test_the_card_drops_inapplicable_room_counts(kind):
+    _, block = show({"fields": ["place", "rooms_min"],
+                     "values": {"property_type": kind, "rooms_min": 3}})
+    assert "rooms_min" not in block["fields"] and "rooms_min" not in block["values"]
+
+
 def test_the_radius_is_asked_with_its_place():
     _, block = show({"fields": ["radius_km", "budget_max"], "values": {"radius_km": 10}})
-    assert block["fields"] == ["place", "budget_max"] and block["values"] == {"radius_km": 10}
+    assert block["fields"] == ["transaction", "property_type", "place", "budget_max"]
+    assert block["values"] == {"radius_km": 10}
     # A radius already said shows its place, even when the place is not asked.
     _, block = show({"fields": ["budget_max"], "values": {"radius_km": 10}})
     assert block["fields"] == ["place", "budget_max"]
@@ -180,7 +201,7 @@ def test_the_recap_names_the_form_and_its_fields():
     block = show({"title": "Votre recherche", "fields": ["place", "budget_max"]})[1]
     assert ui_tools.recap([block]) == (
         f"{ui_tools.RECAP_HEAD}\n"
-        "- Formulaire de recherche « Votre recherche » à remplir (critères : place, budget_max)]")
+        "- Formulaire de recherche « Votre recherche » à remplir (critères : transaction, property_type, place, budget_max)]")
 
 
 # --- In the loop -------------------------------------------------------------
@@ -228,7 +249,7 @@ async def test_the_form_ends_the_turn_on_one_line():
                                     form=True, check=True)
     blocks = [e.data for e in evs if e.type == "ui_block"]
     assert [b["type"] for b in blocks] == ["search_form"]
-    assert blocks[0]["fields"] == ["property_type", "place", "budget_max"]
+    assert blocks[0]["fields"] == ["transaction", "property_type", "place", "budget_max", "rooms_min"]
     # The next call only writes its line: no tool, no nudge, nothing marked unfinished.
     assert fake.answer_only == [False, True]
     assert evs[-1].type == "done" and evs[-1].data["text"] == line
@@ -244,7 +265,7 @@ async def test_a_town_without_a_budget_gets_the_card_not_a_search():
     evs, history, fake = await play([{"tool_calls": [mulhouse]}, {"text": "Votre budget ?"}],
                                     form=True, check=True)
     block = next(e.data for e in evs if e.type == "ui_block")
-    assert block["fields"] == ["property_type", "place", "budget_max", "rooms_min"]
+    assert block["fields"] == ["transaction", "property_type", "place", "budget_max", "rooms_min"]
     assert block["values"] == {"property_type": "apartment", "place": "Mulhouse",
                                "radius_km": 10}
     assert fake.answer_only == [False, True] and evs[-1].type == "done"

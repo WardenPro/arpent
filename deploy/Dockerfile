@@ -93,7 +93,10 @@ RUN if [ "$DUCKDB_EXTENSIONS" = "1" ]; then \
       python -c "import duckdb; c = duckdb.connect(); c.sql('INSTALL h3 FROM community'); c.sql('INSTALL sqlite')" \
       && chmod -R a+rX /home/arpent/.duckdb && chmod 755 /home/arpent; \
     fi
-ENV ARPENT_DEFAULT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions \
+# Keep the release tag even when the image is pulled as :latest.
+ARG ARPENT_RELEASE=""
+ENV ARPENT_DEFAULT_RELEASE=$ARPENT_RELEASE \
+    ARPENT_DEFAULT_DUCKDB_EXTENSION_DIR=/home/arpent/.duckdb/extensions \
     ARPENT_DEFAULT_BUILDERS_DIR=/opt/arpent/builders
 VOLUME ["/data"]
 EXPOSE 8003 8000

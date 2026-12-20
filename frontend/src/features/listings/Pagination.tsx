@@ -1,5 +1,15 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { SearchPage } from '../../api/client'
 import { pageItems } from '../../lib/pagination'
+
+export function ResultLimit({ result }: { result?: SearchPage }) {
+  if (result?.ranked_within == null || result.total <= result.ranked_within) return null
+  return (
+    <p className="text-xs text-muted">
+      Tri calculé sur les {result.ranked_within} annonces les plus récentes de la sélection.
+    </p>
+  )
+}
 
 interface Props {
   page: number

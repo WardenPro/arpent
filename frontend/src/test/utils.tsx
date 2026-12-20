@@ -13,8 +13,14 @@ import type {
 } from '../api/client'
 
 /** Renders `ui` at `path` with a fresh query cache (no retries, no sharing between tests). */
-export function renderPage(ui: ReactElement, { path = '/', route = '*' } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+export function renderPage(
+  ui: ReactElement,
+  {
+    path = '/',
+    route = '*',
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  } = {},
+) {
   const location: { current: string; state: unknown } = { current: '', state: null }
   function Spy() {
     const loc = useLocation()
