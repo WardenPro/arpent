@@ -188,6 +188,25 @@ async def test_the_bargain_comes_out_on_top(world):
     assert best["decote_pct"] > 25 and best["robust_z"] > 3
 
 
+def test_map_keeps_other_models_for_the_brand_fallback_without_fitting_them(monkeypatch):
+    from arpent.web import ranking
+
+    pool = [dict(row, brand="Peugeot", model="208") for row in _fleet(40)]
+    rare = pool[-1]
+    rare["model"] = "2008"
+    fit = ranking.hedonic.fit_cohort
+
+    def fit_visible(rows):
+        assert all(row["model"] == "2008" for row in rows)
+        return fit(rows)
+
+    monkeypatch.setattr(ranking.hedonic, "fit_cohort", fit_visible)
+    monkeypatch.setattr(ranking, "car_pool", lambda brands: pool)
+    result = ranking.score_cars_batch([rare])["deal"]
+    assert result["market"]["scope"] == "brand"
+    assert result["market"]["n_sales"] == ranking.CAR_COHORT_K
+
+
 @pytest.mark.asyncio
 async def test_an_inflated_cohort_costs_confidence_not_price(world, monkeypatch):
     """The whole point of the anchor: a cohort that asks 25 % over the going

@@ -498,6 +498,11 @@ def anchor_decote(price: float, anchor_price: Optional[float]) -> Optional[float
     return round((anchor_price - price) / anchor_price * 100.0, 2)
 
 
+def model_key(row: dict) -> tuple[str, str]:
+    """Use the same spelling for the fit and its fallback cohort."""
+    return fold(row.get("brand")), fold(row.get("model"))
+
+
 def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Fit]:
     """Fit every (brand, model) group a batch contains, in one pass.
 
@@ -506,12 +511,16 @@ def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Fit]:
     """
     groups: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
-        key = (fold(r.get("brand")), fold(r.get("model")))
-        if not key[0]:
-            continue
-        groups.setdefault(key, []).append(r)
+        groups.setdefault(model_key(r), []).append(r)
+    return fit_groups(groups)
+
+
+def fit_groups(groups: dict[tuple[str, str], list[dict]]) -> dict[tuple[str, str], Fit]:
+    """Use groups already assembled for the nearest-neighbour comparisons."""
     out: dict[tuple[str, str], Fit] = {}
     for key, group in groups.items():
+        if not key[0]:
+            continue
         fit = fit_cohort(group)
         if fit:
             out[key] = fit

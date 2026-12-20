@@ -14,7 +14,6 @@ from typing import Any, Optional
 
 from .. import hedonic, market, scoring
 from ..duck import query
-from ..text import fold
 
 log = logging.getLogger(__name__)
 
@@ -118,21 +117,11 @@ CAR_POOL_LIMIT = 20_000      # ceiling on the pool query
 CAR_POOL_DAYS = 90           # a two-year-old asking price is not a reference
 
 
-def _car_key(row: dict) -> tuple[str, str]:
-    """Folded (brand, model) — "Citroën C3" and "citroen c3" are one car.
-
-    `text.fold` on both sides of the grouping, never SQL's `strip_accents`: the
-    two agree on every real brand name, but only one of them can be the
-    authority on what counts as the same model.
-    """
-    return fold(row.get("brand")), fold(row.get("model"))
-
-
 def car_pool(brands: list[str]) -> list[dict]:
     """Every gradeable car ad of these folded brands, in one query.
 
     The SQL fold is a prefilter, not the grouping key: it narrows 200 000 rows
-    to the handful of brands on screen, and `_car_key` decides what is
+    to the handful of brands on screen, and `hedonic.model_key` decides what is
     comparable to what.
     """
     if not brands:
@@ -157,7 +146,7 @@ def _cohort_of(row: dict, by_model: dict, by_brand: dict) -> tuple[list[dict], s
     Model first — a 208 is not a 3008 — and brand only when the model cohort is
     too thin to hold a median.
     """
-    bkey, mkey = _car_key(row)
+    bkey, mkey = hedonic.model_key(row)
     same_model = [c for c in by_model.get((bkey, mkey), []) if c["id"] != row["id"]]
     if mkey and len(same_model) >= CAR_COHORT_MIN:
         return same_model, "model"
@@ -173,28 +162,25 @@ def score_cars_batch(rows: list[dict]) -> dict[str, dict]:
     if not gradeable:
         return {}
     try:
-        pool = car_pool(sorted({_car_key(r)[0] for r in gradeable if _car_key(r)[0]}))
+        wanted = {hedonic.model_key(r) for r in gradeable}
+        pool = car_pool(sorted({brand for brand, _ in wanted if brand}))
     except Exception as e:  # a locked or missing cache must not blank the map
         log.warning("car cohort lookup failed (%s: %s)", type(e).__name__, e)
         return {}
 
     by_model: dict[tuple[str, str], list[dict]] = defaultdict(list)
     by_brand: dict[str, list[dict]] = defaultdict(list)
-    for c in pool:
-        bkey, mkey = _car_key(c)
-        by_model[(bkey, mkey)].append(c)
-        by_brand[bkey].append(c)
-
-    # One price model per (brand, model) the pool can support. A fit prices the
-    # exact car — mileage and age included — where the k-nearest median prices
-    # the middle of a neighbourhood of cars (see arpent.hedonic).
-    fits = hedonic.fits_by_model([
-        {**c, "brand": c.get("brand"), "model": c.get("model")} for c in pool
-    ])
+    for car in pool:
+        key = hedonic.model_key(car)
+        if key in wanted:
+            by_model[key].append(car)
+        # A rare model still needs every car of the brand as a fallback.
+        by_brand[key[0]].append(car)
+    fits = hedonic.fit_groups(by_model)
 
     out: dict[str, dict] = {}
     for row in gradeable:
-        fit = fits.get(_car_key(row))
+        fit = fits.get(hedonic.model_key(row))
         if fit:
             out[row["id"]] = score_one_car_fit(row, fit)
             continue
@@ -312,7 +298,7 @@ def comparable_cars(row: dict, limit: int = 40) -> list[dict]:
     """The ads this car was priced against, nearest first — the car equivalent
     of `nearby_sales`, and filtered the same way as the cohort so the list and
     the score come from one population."""
-    bkey, mkey = _car_key(row)
+    bkey, mkey = hedonic.model_key(row)
     if not bkey:
         return []
     since = int(time.time()) - CAR_POOL_DAYS * 86400
