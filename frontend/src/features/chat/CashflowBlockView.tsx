@@ -1,5 +1,11 @@
 import { Link } from 'react-router'
-import type { CashflowBlock, CashflowItem, CashflowRegime, CashflowWorks } from '../../api/chats'
+import type {
+  CashflowBlock,
+  CashflowItem,
+  CashflowLot,
+  CashflowRegime,
+  CashflowWorks,
+} from '../../api/chats'
 import { eur, PCT, RATE, signed } from './money'
 
 function tone(v: number): string {
@@ -116,6 +122,41 @@ function Breakdown({ item }: { item: CashflowItem }) {
   )
 }
 
+const ORIGIN: Record<CashflowLot['source'], [string, string]> = {
+  annonce: ['annonce', 'bg-success/15 text-success-fg'],
+  estime: ['estimé', 'bg-accent/15 text-accent-fg'],
+  utilisateur: ['donné', 'bg-panel-hover text-muted'],
+}
+
+/** The rent lot by lot, each with where it comes from: the ad (and its words), an estimate, the person. */
+function Lots({ lots }: { lots: CashflowLot[] }) {
+  return (
+    <ul aria-label="Loyers par lot" className="mt-2 flex flex-col gap-1 text-xs">
+      {lots.map((lot, i) => {
+        const [origin, colour] = ORIGIN[lot.source]
+        return (
+          // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
+          <li key={`${lot.label}-${i}`} className="flex flex-col">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate">{lot.label}</span>
+              <span className="shrink-0 tabular-nums">
+                {eur(lot.rent_monthly)} HC
+                {lot.charges_monthly > 0 && (
+                  <span className="text-muted"> + {eur(lot.charges_monthly)} ch.</span>
+                )}{' '}
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${colour}`}>
+                  {origin}
+                </span>
+              </span>
+            </span>
+            {lot.quote && <q className="text-[11px] italic text-muted">{lot.quote}</q>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
   const m = item.monthly
   const y = item.yields
@@ -144,6 +185,7 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
               Meilleur cash-flow
             </span>
           )}
+          {item.lots && item.lots.length > 0 && <Lots lots={item.lots} />}
         </div>
         <div className="shrink-0 text-right">
           <p className={`text-lg font-bold tabular-nums ${tone(m.cashflow_after_tax)}`}>

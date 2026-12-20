@@ -908,6 +908,22 @@
       "type": "object"
     }
   },
+  "listing_facts": {
+    "description_head": "What a cached ad says about its rents — read in its text, free.",
+    "input": {
+      "properties": {
+        "listing_id": {
+          "title": "Listing Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listing_id"
+      ],
+      "title": "listing_factsArguments",
+      "type": "object"
+    }
+  },
   "listings_gap": {
     "description_head": "Annotate each listing with its gap (%) vs. the median of `metric`.",
     "input": {
@@ -1448,6 +1464,34 @@
           "title": "Insurance Pct",
           "type": "number"
         },
+        "listing_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Listing Id"
+        },
+        "lots": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lots"
+        },
         "maintenance_pct": {
           "anyOf": [
             {
@@ -1542,8 +1586,16 @@
           "title": "Rent Charges Monthly"
         },
         "rent_monthly": {
-          "title": "Rent Monthly",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rent Monthly"
         },
         "surface": {
           "anyOf": [
@@ -1634,8 +1686,7 @@
         }
       },
       "required": [
-        "price",
-        "rent_monthly"
+        "price"
       ],
       "title": "rental_cashflowArguments",
       "type": "object"

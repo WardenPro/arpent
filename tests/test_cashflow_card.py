@@ -230,13 +230,13 @@ def test_the_card_refuses_charges_larger_than_the_rent():
     assert block is None and "rent_charges_monthly" in text
 
 
-BUILDING = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
+TAXED = {"label": "Mulhouse, 3 appartements", "price": 165000, "rent_monthly": 1335,
             "rent_charges_monthly": 55, "units": 3}
 
 
 def test_the_card_estimates_the_taxe_fonciere_of_the_commune(reference):  # noqa: F811
     _, block = show({"title": "Cash-flow de l'immeuble",
-                     "rentals": [{**BUILDING, "insee": " 68224 ", "surface": 180}]})
+                     "rentals": [{**TAXED, "insee": " 68224 ", "surface": 180}]})
     est = property_tax.estimate(insee="68224", surface=180, units=3)
     item = block["items"][0]
     assert item["owner_costs_detail"]["property_tax"] == est["estimate"]["property_tax"]
@@ -252,8 +252,8 @@ def test_the_card_estimates_the_taxe_fonciere_of_the_commune(reference):  # noqa
 
 def test_a_given_tax_or_no_commune_asks_nothing(reference, monkeypatch):  # noqa: F811
     monkeypatch.setattr(property_tax, "for_cashflow", lambda *a: pytest.fail("looked up"))
-    for rental in ({**BUILDING, "insee": "68224", "property_tax_annual": 2000},
-                   {**BUILDING, "insee": "  "}, {**BUILDING, "insee": 68224}, BUILDING):
+    for rental in ({**TAXED, "insee": "68224", "property_tax_annual": 2000},
+                   {**TAXED, "insee": "  "}, {**TAXED, "insee": 68224}, TAXED):
         _, block = show({"title": "x", "rentals": [rental]})
         item = block["items"][0]
         assert item["property_tax_estimate"] is None
@@ -262,7 +262,7 @@ def test_a_given_tax_or_no_commune_asks_nothing(reference, monkeypatch):  # noqa
 
 
 def test_a_commune_without_reference_keeps_the_month_and_says_why(reference):  # noqa: F811
-    _, block = show({"title": "x", "rentals": [{**BUILDING, "insee": "99999"}]})
+    _, block = show({"title": "x", "rentals": [{**TAXED, "insee": "99999"}]})
     item = block["items"][0]
     assert item["owner_costs_detail"]["property_tax"] == 1280
     warnings = item["warnings"] + block["warnings"]
@@ -275,3 +275,110 @@ def test_the_card_offers_the_commune_and_the_surface():
     assert schema["properties"]["insee"]["type"] == "string"
     assert schema["properties"]["surface"]["exclusiveMinimum"] == 0
     assert "insee" in ui_tools.PRESENT_CASHFLOW.description
+
+
+# ------------------------------------------------------------ lots
+
+MULHOUSE = ("Immeuble de rapport 3 appartements\nVendu loué. Au RDC : T2 loué 300 € HC.\n"
+            "Au 1er étage : T3 loué 410 € HC + 30 € de charges.\n3 garages loués 50 € chacun.")
+BUILDING = {"label": "Mulhouse, 3 appartements", "listing_id": "a1", "price": 165000,
+            "lots": [
+                {"kind": "logement", "label": "T2", "rent_monthly": 300, "source": "annonce",
+                 "quote": "T2 loué 300 € HC"},
+                {"kind": "logement", "label": "T3", "rent_monthly": 410, "charges_monthly": 30,
+                 "source": "annonce", "quote": "T3 loué 410 € HC + 30 € de charges"},
+                {"kind": "logement", "label": "T3 libre", "rent_monthly": 585,
+                 "charges_monthly": 40, "source": "estime"},
+                {"kind": "garage", "label": "3 garages", "rent_monthly": 150,
+                 "source": "utilisateur"}]}
+
+
+def texts(ids):
+    return {i: MULHOUSE for i in ids if i == "a1"}
+
+
+def show_lots(rentals, **args):
+    return ui_tools.handle("present_cashflow", {"title": "Immeuble", "rentals": rentals, **args},
+                           exists, texts=texts)
+
+
+def test_the_card_takes_the_lots_read_in_the_ad():
+    text, block = show_lots([BUILDING], tax_regime="reel", tax_bracket_pct=30)
+    item = block["items"][0]
+    own = cashflow.rental_cashflow(
+        cashflow.Rental.from_lots(165000, cashflow.lots_from(BUILDING["lots"])),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    assert item["monthly"] == own["monthly"] and item["monthly"]["rent"] == 1445
+    assert item["lots"] == own["lots"] and item["lots"][0]["quote"] == "T2 loué 300 € HC"
+    assert [lot["source"] for lot in item["lots"]] == ["annonce", "annonce", "estime",
+                                                       "utilisateur"]
+    assert item["owner_costs_detail"]["insurance"] == 600  # 3 logements: a building
+    assert block["assumptions"][0].startswith("Loyers par lot : T2 300 € (annonce)")
+    assert "Loyers estimés" in " ".join(block["warnings"])
+    assert "lots" not in show({"title": "T", "rentals": [F2_BIS]})[1]["items"][0]
+
+
+def test_a_lot_the_ad_does_not_back_is_refused_with_why():
+    added = {**BUILDING, "lots": [{"kind": "logement", "rent_monthly": 1335,
+                                   "source": "annonce", "quote": "T2 loué 300 € HC"}]}
+    text, block = show_lots([added])
+    assert block is None and json.loads(text)["error"].startswith(
+        "bien 1, lot 1 (logement) : aucun montant de « T2 loué 300 € HC » ne fait 1\u202f335 €")
+    invented = {**BUILDING, "lots": [{"kind": "garage", "rent_monthly": 150,
+                                      "source": "annonce", "quote": "3 garages loués 150 €"}]}
+    assert "ne figure pas dans l'annonce" in show_lots([invented])[0]
+    unsourced = {**BUILDING, "listing_id": None}
+    assert "source « annonce » sans listing_id" in show_lots([unsourced])[0]
+    text, block = show_lots([{**BUILDING, "listing_id": "a2"}])  # in the cache, no text
+    assert block is None and "annonce a2 introuvable dans le cache" in text
+
+
+def test_a_house_let_by_lots_keeps_its_type_and_the_figures_given():
+    house = {"label": "Maison et son garage", "price": 150000, "property_type": "house",
+             "insurance_annual": 300, "works_cost": 20000,
+             "lots": [{"kind": "logement", "rent_monthly": 900, "source": "estime"},
+                      {"kind": "garage", "rent_monthly": 60, "source": "utilisateur"}]}
+    _, block = show_lots([house], tax_regime="reel", tax_bracket_pct=30)
+    own = cashflow.rental_cashflow(
+        cashflow.Rental.from_lots(150000, cashflow.lots_from(house["lots"]),
+                                  insurance_annual=300, works_cost=20000,
+                                  property_type="house"),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    item, = block["items"]
+    assert item["monthly"] == own["monthly"] and item["works"] == own["works"]
+    assert item["owner_costs_detail"]["insurance"] == 300
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])
+
+
+@pytest.mark.parametrize("rental", [{**BUILDING, "rent_monthly": 1445},
+                                    {**F2_BIS, "rent_monthly": None},
+                                    {**BUILDING, "price": None}])
+def test_a_price_and_a_rent_or_lots_are_needed(rental):
+    text, block = show_lots([rental])
+    assert block is None and json.loads(text)["error"] == (
+        "chiffres invalides : bien 1 : price, et rent_monthly ou lots (l'un des deux) sont "
+        "obligatoires")
+
+
+def test_lots_or_a_rent_and_valid_lots():
+    text, block = show_lots([{**BUILDING, "rent_monthly": 1445}])
+    assert block is None and "rent_monthly ou lots (l'un des deux)" in text
+    text, block = show_lots([{**BUILDING, "lots": [{"kind": "logement", "source": "estime"}]}])
+    assert block is None and json.loads(text)["error"].startswith(
+        "chiffres invalides : bien 1, lot 1 : rent_monthly (hors charges) est obligatoire")
+
+
+def test_the_cached_texts_are_read_once_and_a_broken_cache_reads_as_none(monkeypatch):
+    from arpent.tools import cache_search
+    monkeypatch.setattr(cache_search, "texts", lambda ids: dict.fromkeys(ids, MULHOUSE))
+    assert ui_tools._cached_texts(["a1"]) == {"a1": MULHOUSE}
+
+    def broken(ids):
+        raise RuntimeError("no listings.db")
+
+    monkeypatch.setattr(cache_search, "texts", broken)
+    assert ui_tools._cached_texts(["a1"]) == {}
+    # The default lookup is the cache's: with it gone, an ad lot is not checked.
+    text, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [BUILDING]},
+                                  exists)
+    assert block is None and "introuvable dans le cache" in text
