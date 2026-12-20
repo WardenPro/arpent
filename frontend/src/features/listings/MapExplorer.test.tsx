@@ -669,6 +669,19 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
   const legend = () => screen.getByRole('region', { name: 'Légende des prix' })
   const tools = () => screen.getByRole('group', { name: 'Outils de la carte' })
 
+  it('reuses section prices on hover and updates them for a new box', async () => {
+    let data = SECTIONS
+    await openMap('vue=carte', { '/api/v1/map/sections': () => ({ body: data }) })
+    await waitFor(() => expect(map()).toHaveAttribute('data-source', 'section'))
+    const prices = seen.props!.choropleth
+    await userEvent.hover(row('a'))
+    expect(seen.props!.choropleth).toBe(prices)
+
+    data = { ...SECTIONS, features: [section('13028000AD', 5500, 8)] }
+    await userEvent.click(screen.getByRole('button', { name: 'zoomer au quartier' }))
+    await waitFor(() => expect(seen.props!.choropleth?.zone?.medianPpsqm).toBe(5500))
+  })
+
   it('paints the communes zoomed out, then the sections once zoomed in to 12', async () => {
     seen.zoom = 11
     const { spy } = await openMap('city=Bordeaux&vue=carte', COMPARE_ROUTES)
