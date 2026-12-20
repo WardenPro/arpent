@@ -69,12 +69,17 @@ export async function shrinkImage(file: File, name = file.name): Promise<File> {
   return new File([blob], withSuffix(name, type), { type })
 }
 
-/** A file for the chat: an image shrunk first, then kept with the documents. */
+/**
+ * A file for the chat. A PDF joins the documents; an image, shrunk first, stays
+ * in its conversation and out of the Documents page, unless you ask the
+ * assistant to keep it.
+ */
 export async function uploadForChat(file: File): Promise<DocumentOut> {
-  return uploadDocument(isImageFile(file) ? await shrinkImage(file, pastedName(file)) : file)
+  if (!isImageFile(file)) return uploadDocument(file)
+  return uploadDocument(await shrinkImage(file, pastedName(file)), { chatOnly: true })
 }
 
-/** `uploadForChat` as a mutation: the Documents page lists the new file. */
+/** `uploadForChat` as a mutation: the Documents page lists a new PDF. */
 export function useUploadForChat() {
   const client = useQueryClient()
   return useMutation({

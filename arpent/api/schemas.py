@@ -626,6 +626,24 @@ class Me(BaseModel):
     csrf_token: str
 
 
+# « Mon profil » : `assistant.profile.MAX_CHARS` (a test keeps them equal).
+PROFILE_MAX = 4000
+
+
+class ProfileOut(BaseModel):
+    """What the person wrote about themselves, read by the assistant in every
+    conversation; `updated_at` None when never written."""
+
+    text: str
+    updated_at: Optional[int] = None
+
+
+class ProfileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(max_length=PROFILE_MAX)
+
+
 class LoginIn(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=256)
@@ -1049,6 +1067,8 @@ class DocumentOut(BaseModel):
     note: str = ""
     # application/pdf, or image/png, image/jpeg, image/gif, image/webp.
     media_type: str = "application/pdf"
+    # Pasted in a chat and not kept: absent from the Documents page.
+    chat_only: bool = False
 
 
 class DocumentPatch(BaseModel):

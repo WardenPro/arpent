@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { reduce, type LiveAnswer } from './useChatStream'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stubApi } from '../../test/utils'
+import { reduce, useChatStream, type LiveAnswer } from './useChatStream'
+
+afterEach(() => vi.restoreAllMocks())
 
 const tool = (id: string, name: string) =>
   ({ event: 'tool_start', data: { id, name, arguments: {} } }) as const
@@ -26,5 +32,24 @@ describe('reduce', () => {
     live = reduce(live, { event: 'token', data: { text: 'Page 1 récupérée.' } })
     expect(live.text).toBe('Je cherche.\n\nPage 1 récupérée.')
     expect(live.tools.map((t) => t.id)).toEqual(['t0', 't1', 't2'])
+  })
+})
+
+describe('useChatStream', () => {
+  it('refreshes the profile and the documents the assistant may have written', async () => {
+    stubApi({
+      'POST /api/v1/chats/c1/messages': () => ({
+        sse: [['done', { text: 'C’est noté.' }]],
+      }),
+      'GET /api/v1/chats/c1': () => ({ body: { id: 'c1', messages: [], pending: false } }),
+    })
+    const client = new QueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children)
+    const { result } = renderHook(() => useChatStream('c1'), { wrapper })
+    await act(() => result.current.send('Retiens mon apport : 40 000 €'))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['me', 'profile'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['documents'] })
   })
 })

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .. import playbook
-from . import attachments, compact, mcp_bridge, ui_tools
+from . import attachments, compact, mcp_bridge, profile, ui_tools
 from .mcp_bridge import ToolBox
 from .providers.base import (
     CHECK_MARK,
@@ -157,6 +157,11 @@ Règles :
   dedans avec grep_documents (« net à payer|net imposable », « mensualité »…)
   au lieu de la lui redemander, lis autour avec read_document, et cite le
   document et la page d'où vient chaque chiffre.
+- <profil> est ce que l'utilisateur a écrit sur lui (salaire, apport, crédits,
+  foyer) : pars de ces chiffres au lieu de les lui redemander. Tu ne retiens
+  rien de toi-même : seulement s'il le demande (« retiens », « garde en
+  mémoire »), update_profile pour une information, keep_document pour garder
+  un document ou une capture joints.
 
 {instructions}"""
 
@@ -181,6 +186,8 @@ class Turn:
     model: Optional[str] = None
     # Set when documents are joined to the conversation (lot 8) or in memory (lot 16).
     documents: Optional[attachments.Library] = None
+    # `update_profile` and `keep_document`, in a conversation with a person.
+    keeper: Optional[profile.Keeper] = None
     # The general agent's sub-agents (`council.py`): its tool and the handler
     # that answers it, with the sub-agents' own events (their usage).
     consult: Optional[tuple[ToolSpec, Consult]] = None
@@ -245,6 +252,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     """Stream one answer; `history` grows with what the model and tools said."""
     tools = [*(await turn.toolbox.tools() if turn.toolbox else []), *ui_tools.UI_TOOLS,
              *(turn.documents.tools if turn.documents else []),
+             *(turn.keeper.tools if turn.keeper else []),
              *(turn.shelf.tools if turn.shelf and turn.shelf.results else []),
              *([turn.consult[0]] if turn.consult else [])]
     asked = next((m.content for m in reversed(history) if m.role == "user"), "")
@@ -464,6 +472,9 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
         failed = block is None
     elif call.name in attachments.NAMES and turn.documents:
         text, ok = turn.documents.handle(call.name, call.arguments)
+        failed = not ok
+    elif call.name in profile.NAMES and turn.keeper:
+        text, ok = turn.keeper.handle(call.name, call.arguments)
         failed = not ok
     elif call.name in compact.NAMES and turn.shelf:
         text, ok = turn.shelf.handle(call.name, call.arguments)
