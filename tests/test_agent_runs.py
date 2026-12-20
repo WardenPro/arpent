@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from arpent.appdb import db
-from arpent.appdb.models import AgentRun, ChatMessage
+from arpent.appdb.models import AgentRun, ChatMessage, Usage, User
 from arpent.assistant import loop, runs
 from arpent.worker import __main__ as worker_main
 
@@ -72,6 +72,31 @@ def test_a_failing_model_ends_the_run_in_error():
         run_id = runs.claim(s)
     assert _await(runs.execute(app.state.assistant, run_id)) == "error"
     assert c.get(f"/api/v1/runs/{run['id']}").json()["error"]
+
+
+@pytest.mark.parametrize("reason", ["disabled", "deleted_chat", "quota"])
+async def test_worker_rechecks_access_and_quota_after_waiting_in_the_queue(reason):
+    app, fake = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    queued = _queue(c)
+    if reason == "deleted_chat":
+        assert c.delete(f"/api/v1/chats/{queued['chat_id']}").status_code == 204
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == "a@x.fr"))
+        if reason == "disabled":
+            user.disabled = True
+        elif reason == "quota":
+            user.quota_usd = 1
+            s.add(Usage(user_id=user.id, model="m", cost_usd=1))
+        s.commit()
+        assert runs.claim(s) == queued["id"]
+
+    assert await runs.execute(app.state.assistant, queued["id"]) == "error"
+    assert not fake.seen
+    with db.session() as s:
+        run = s.get(AgentRun, queued["id"])
+        message = "quota du mois" if reason == "quota" else "conversation ou compte supprimé"
+        assert run.status == "error" and run.finished_at and message in run.error
 
 
 def test_stopping_one_run_preserves_other_runs_and_their_owners_quota():
