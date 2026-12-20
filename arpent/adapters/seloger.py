@@ -541,10 +541,11 @@ def _parse_serp_html(html: str) -> tuple[list[Listing], Optional[int]]:
     # Cards
     listings: list[Listing] = []
     for div in soup.find_all(id=re.compile(r'^classified-card-')):
-        card_id = div["id"].replace("classified-card-", "")
-        link = div.find(attrs={"data-testid": "card-mfe-covering-link-testid"})
-        url = (link.get("href") or "") if link else ""
-        title_attr = (link.get("title") or "") if link else ""
+        card_id = (_text(div.get("id")) or "").replace("classified-card-", "")
+        link = div.find(name=None, attrs={"data-testid": "card-mfe-covering-link-testid"})
+        attrs = link.attrs if link else {}
+        url = _text(attrs.get("href")) or ""
+        title_attr = _text(attrs.get("title")) or ""
         text = div.get_text("\n")
         listing = _serp_card_to_listing(card_id, url, title_attr, text)
         if listing:

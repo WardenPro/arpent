@@ -43,11 +43,12 @@ import asyncio
 import os
 import random
 import re
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from patchright.async_api import BrowserContext, Page, Route, async_playwright
+from patchright.async_api import BrowserContext, Page, Playwright, Route, async_playwright
 
 from . import paths
 
@@ -91,7 +92,7 @@ class BrowserPool:
         self.timezone = timezone
         self.proxy = proxy
         self.viewport = viewport
-        self._pw = None
+        self._pw: Optional[Playwright] = None
         self._ctx: Optional[BrowserContext] = None
         self._lock = asyncio.Lock()
 
@@ -188,11 +189,15 @@ class BrowserPool:
                     pass
                 self._pw = None
 
+    async def _new_page(self) -> Page:
+        assert self._ctx is not None  # start() has completed.
+        return await self._ctx.new_page()
+
     @asynccontextmanager
-    async def page(self) -> Page:
+    async def page(self) -> AsyncIterator[Page]:
         await self.start()
         try:
-            p = await self._ctx.new_page()
+            p = await self._new_page()
         except Exception:
             # Context was closed externally — reset and reopen.
             async with self._lock:
@@ -204,7 +209,7 @@ class BrowserPool:
                     pass
                 self._pw = None
             await self.start()
-            p = await self._ctx.new_page()
+            p = await self._new_page()
         try:
             yield p
         finally:
