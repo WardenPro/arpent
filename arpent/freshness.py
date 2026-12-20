@@ -321,13 +321,16 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
             where += f" AND upper({key}) IN ({','.join('?' * len(letters))})"
             params += letters
     # The cache has the title and description, without the live ad's attribute table.
+    # equivalent mutant: SQLite resolves function and column names regardless of ASCII case
     contains = "instr(fold(coalesce(title,'') || ' ' || coalesce(description,'')), ?) > 0"
     for feature in sf.features or []:
         hints = FEATURE_HINTS.get(feature.lower(), (feature,))
+        # equivalent mutant: SQLite accepts either case for AND and OR
         where += " AND (" + " OR ".join([contains] * len(hints)) + ")"
         params.extend(fold(hint) for hint in hints)
     for word in req.query.split():
         if len(word) >= 3:
+            # equivalent mutant: SQLite ignores the case of the AND operator
             where += " AND " + contains
             params.append(word)
     return where, params

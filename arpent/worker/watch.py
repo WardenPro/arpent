@@ -126,6 +126,7 @@ def live_arguments(cq: CacheQuery, every_h: Optional[float] = None) -> dict[str,
     if cq.department:
         f["department"] = cq.department.upper()
     if cq.dpe_max:
+        # equivalent mutant: each DPE letter occurs once, so index and rindex agree
         f["dpe"] = list(DPE_LETTERS[: DPE_LETTERS.index(cq.dpe_max) + 1])
     if point := cq.near_point():
         f["near"] = {"lat": point[0], "lng": point[1], "radius_m": int(cq.radius_km * 1000)}

@@ -71,6 +71,7 @@ def with_gap_from_median(listings: list[Listing], metric: str = "price_per_sqm")
     positive = [v for v in values if v is not None and v > 0]
     median = statistics.median(positive) if positive else None
     out: list[dict] = []
+    # equivalent mutant: each listing contributes one value, so strict never sees a length mismatch
     for listing, v in zip(listings, values, strict=True):
         d = listing.model_dump()
         d["_metric"] = metric

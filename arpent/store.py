@@ -653,28 +653,33 @@ def _record_price(
     if price is None:
         return False
 
+    # equivalent mutant: sqlite3.Row matches ASCII column names case-insensitively
     old_price = existing["price"] if existing is not None else None
     changed = old_price is not None and abs(old_price - price) > 0.5
     start = now
     if existing is not None and not changed:
         # Extending the current level narrows the time window of the next cut.
         touched = conn.execute(
-            "UPDATE price_history SET last_observed_at=? "
-            "WHERE listing_id=? AND price=? AND observed_at=("
-            "  SELECT MAX(observed_at) FROM price_history WHERE listing_id=?)",
+            # equivalent mutant: SQLite ignores case in keywords and identifiers
+            """UPDATE price_history SET last_observed_at=?
+               WHERE listing_id=? AND price=? AND observed_at=(
+                 SELECT MAX(observed_at) FROM price_history WHERE listing_id=?)""",
             (now, listing_id, price, listing_id),
         ).rowcount
         if touched:
             return False
         # Backdate only an ad without history, or LAG would pair the wrong levels.
         if not conn.execute(
+            # equivalent mutant: SQLite ignores case in keywords and identifiers
             "SELECT 1 FROM price_history WHERE listing_id=? LIMIT 1", (listing_id,)
         ).fetchone():
+            # equivalent mutant: sqlite3.Row matches FIRST_SEEN_AT to first_seen_at
             start = int(existing["first_seen_at"])
 
     conn.execute(
-        "INSERT OR IGNORE INTO price_history"
-        "(listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)",
+        # equivalent mutant: SQLite ignores case in keywords and identifiers
+        """INSERT OR IGNORE INTO price_history
+           (listing_id, observed_at, price, last_observed_at) VALUES(?,?,?,?)""",
         (listing_id, start, price, now),
     )
     return changed
@@ -1193,16 +1198,20 @@ def mark_missing(
     honest for a sweep that really did enumerate the whole scope.
     """
     cutoff = int(time.time()) - older_than_hours * 3600
+    # equivalent mutant: SQLite ignores case in the column name and IS NULL
     scope = "removed_at IS NULL"
     scope_params: list[str] = []
     if kind:
+        # equivalent mutant: SQLite ignores the case of AND and the kind column
         scope += " AND kind = ?"
         scope_params.append(kind)
     if department:
+        # equivalent mutant: SQLite ignores the case of AND and the department column
         scope += " AND department = ?"
         scope_params.append(department)
 
     # The ceiling applies to all active ads in scope, including fresh and seen ads.
+    # equivalent mutant: SQLite ignores the case of AND and the last_seen_at column
     clause = scope + " AND last_seen_at < ?"
     params: list[Any] = [*scope_params, cutoff]
     if seen_ids:

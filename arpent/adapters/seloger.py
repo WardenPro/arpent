@@ -439,6 +439,7 @@ def _serp_card_to_listing(
         attrs["Classe énergie"] = dpe_m.group(1)
 
     # The title starts with "Type à vendre - City - ...". Prefer the visible address.
+    # equivalent mutant: splitting beyond the second separator cannot change parts[0] or parts[1]
     parts = title_attr.split(" - ", 2)
     location: Optional[Location] = None
     cz = _CITY_ZIP_RE.search(text)
@@ -541,7 +542,9 @@ def _parse_serp_html(html: str) -> tuple[list[Listing], Optional[int]]:
     # Cards
     listings: list[Listing] = []
     for div in soup.find_all(id=re.compile(r'^classified-card-')):
+        # equivalent mutant: the id already matched the prefix, so the fallback string is unused
         card_id = (_text(div.get("id")) or "").replace("classified-card-", "")
+        # equivalent mutant: name defaults to None at runtime but the typed attrs overload needs it
         link = div.find(name=None, attrs={"data-testid": "card-mfe-covering-link-testid"})
         attrs = link.attrs if link else {}
         url = _text(attrs.get("href")) or ""

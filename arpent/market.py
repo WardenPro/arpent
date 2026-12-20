@@ -601,6 +601,7 @@ def _query(
     "nearest plots" and "nearest building plots" from a single scan.
     """
     b = _BASIS_SQL[basis]
+    # equivalent mutant: DuckDB resolves C.LAT and c.lat to the same column
     dist = distance_sql("c.lat", "c.lng")
     type_filter = (
         f"AND d.type_local = '{type_local}'" if type_local and basis == BUILT else ""
