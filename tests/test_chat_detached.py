@@ -199,6 +199,26 @@ def test_stopping_mid_answer_keeps_what_was_written():
     assert history[-1].role == "assistant" and history[-1].content.endswith(service.STOPPED_NOTE)
 
 
+async def test_a_late_stop_in_another_session_keeps_its_status_and_time(monkeypatch):
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    finish = runs.finish
+
+    def stop_then_finish(*args):
+        with db.session() as other:
+            assert runs.stop(other, run_id, at=12345)
+        return finish(*args)
+
+    monkeypatch.setattr(runs, "finish", stop_then_finish)
+    run_id, reading = _start(app, chat_id, turns.Turns())
+    async for _ in reading:
+        pass
+    with db.session() as s:
+        run = s.get(AgentRun, run_id)
+        assert (run.status, run.finished_at, run.error) == ("stopped", 12345, None)
+
+
 async def test_api_shutdown_propagates_cancellation_without_a_user_stop_event():
     app = app_with(delay=30)
     c = login(app, "a@x.fr")

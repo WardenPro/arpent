@@ -171,9 +171,7 @@ class Turns:
             finally:
                 if watcher is not None:
                     watcher.cancel()
-                run = runs.reload_after_answer(db, run_id)
-                if run is not None and run.status == "running":
-                    runs.finish(db, run, error)
+                runs.finish(db, run_id, error)
                 # Last: the page refetches when the stream ends, and must not
                 # find the conversation still marked as being answered.
                 follower.put(None)

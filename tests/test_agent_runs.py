@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 
+import pytest
 from sqlalchemy import select
 
 from arpent.appdb import db
 from arpent.appdb.models import AgentRun, ChatMessage
-from arpent.assistant import runs
+from arpent.assistant import loop, runs
 from arpent.worker import __main__ as worker_main
 
 from .test_api_chats import app_with, login
@@ -72,8 +74,51 @@ def test_a_failing_model_ends_the_run_in_error():
     assert c.get(f"/api/v1/runs/{run['id']}").json()["error"]
 
 
-def test_a_run_left_running_by_a_dead_worker_is_ended_not_replayed():
+def test_stopping_one_run_preserves_other_runs_and_their_owners_quota():
     app, _ = app_with(SCRIPT)
+    alice, bob = login(app, "a@x.fr"), login(app, "b@x.fr")
+    first = _queue(alice)["id"]
+    with db.session() as s:
+        assert runs.claim(s) == first
+    second, other = _queue(alice)["id"], _queue(bob)["id"]
+    with db.session() as s:
+        a = s.get(AgentRun, first).user_id
+        b = s.get(AgentRun, other).user_id
+        assert (runs.pending(s, a), runs.pending(s, b)) == (2, 1)
+        assert runs.stop(s, second, at=100)
+        assert not runs.stop(s, second, at=101)
+        assert (runs.pending(s, a), runs.pending(s, b)) == (1, 1)
+        assert runs.stop(s, first)
+        assert (runs.pending(s, a), runs.pending(s, b)) == (0, 1)
+    with db.session() as s:
+        assert s.get(AgentRun, second).finished_at == 100
+        assert runs.claim(s) == other
+
+
+async def test_worker_shutdown_propagates_cancellation_without_finishing_the_run(monkeypatch):
+    app, _ = app_with(SCRIPT)
+    run_id = _queue(login(app, "a@x.fr"))["id"]
+    with db.session() as s:
+        assert runs.claim(s) == run_id
+    started = asyncio.Event()
+
+    async def answering(*args, **kwargs):
+        yield loop.LoopEvent("token", {"text": "Je regarde"})
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(runs.service, "answer", answering)
+    task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with db.session() as s:
+        assert s.get(AgentRun, run_id).status == "running"  # recovered by sweep
+
+
+def test_a_run_left_running_by_a_dead_worker_is_ended_not_replayed():
+    app, fake = app_with(SCRIPT)
     c = login(app, "a@x.fr")
     run = _queue(c)
     with db.session() as s:
@@ -81,6 +126,9 @@ def test_a_run_left_running_by_a_dead_worker_is_ended_not_replayed():
         assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S) == 0
         assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S + 61) == 1
         assert runs.claim(s) is None
+        assert runs.finish(s, run["id"], None) is None
+    assert _await(runs.execute(app.state.assistant, run["id"])) == "error"
+    assert not fake.seen
     got = c.get(f"/api/v1/runs/{run['id']}").json()
     assert got["status"] == "error" and "interrompu" in got["error"]
 
@@ -105,7 +153,6 @@ def test_runs_can_be_turned_off(monkeypatch):
 
 
 def _await(coro):
-    import asyncio
     return asyncio.run(coro)
 
 

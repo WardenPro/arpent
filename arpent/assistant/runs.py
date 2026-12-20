@@ -156,10 +156,14 @@ def stop(db: Session, run_id: str, at: Optional[int] = None) -> bool:
     return int(done.rowcount or 0) == 1  # type: ignore[attr-defined]
 
 
+def _status(db: Session, run_id: str) -> str:
+    return db.scalar(select(AgentRun.status).where(AgentRun.id == run_id)) or "gone"
+
+
 def stopped(run_id: str) -> bool:
     """Was this run stopped by its owner? Read afresh, from any process."""
     with appdb.session() as db:
-        return db.scalar(select(AgentRun.status).where(AgentRun.id == run_id)) == "stopped"
+        return _status(db, run_id) == "stopped"
 
 
 async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = None) -> None:
@@ -170,18 +174,16 @@ async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = N
     task.cancel()
 
 
-def reload_after_answer(db: Session, run_id: str) -> Optional[AgentRun]:
-    """Keep committed messages and check for a stop requested during the answer."""
-    db.rollback()
-    db.expire_all()
-    return db.get(AgentRun, run_id)
-
-
-def finish(db: Session, run: AgentRun, error: Optional[str]) -> None:
-    run.status = "error" if error else "done"
-    run.error = error[:300] if error else None
-    run.finished_at = now()
+def finish(db: Session, run_id: str, error: Optional[str]) -> Optional[str]:
+    """Return the status we wrote, or None if a stop, timeout or deletion won."""
+    db.rollback()  # Keep only committed messages, even after a failed answer.
+    status = "error" if error else "done"
+    # Checking before the UPDATE would let a concurrent stop slip between the two.
+    result = db.execute(update(AgentRun).where(
+        AgentRun.id == run_id, AgentRun.status.in_(PENDING))
+        .values(status=status, error=error[:300] if error else None, finished_at=now()))
     db.commit()
+    return status if result.rowcount == 1 else None  # type: ignore[attr-defined]
 
 
 async def execute(assistant: service.Assistant, run_id: str,
@@ -191,17 +193,17 @@ async def execute(assistant: service.Assistant, run_id: str,
         run = db.get(AgentRun, run_id)
         if run is None:
             return "gone"
+        if run.status not in PENDING:
+            return run.status
         chat = db.get(Chat, run.chat_id) if run.chat_id else None
         user = db.get(User, run.user_id)
         if chat is None or user is None or user.disabled:
-            finish(db, run, "conversation ou compte supprimé")
-            return run.status
+            return finish(db, run_id, "conversation ou compte supprimé") or _status(db, run_id)
         # Checked when the run starts, like a chat turn: a queue that waited
         # past the end of the month's quota does not spend beyond it.
         month = quota.month(db, user)
         if month.exhausted:
-            finish(db, run, quota.refusal(month))
-            return run.status
+            return finish(db, run_id, quota.refusal(month)) or _status(db, run_id)
         error: Optional[str] = None
         routine = service.Routine(routine_since(db, run)) if run.schedule_id else None
         shown: list[str] = []
@@ -230,17 +232,16 @@ async def execute(assistant: service.Assistant, run_id: str,
         finally:
             if watcher is not None:
                 watcher.cancel()
-        run = reload_after_answer(db, run_id) or run
-        if run.status == "stopped":
-            return run.status  # its owner stopped it: no pick is news, no status to write
-        if routine is not None and error is None and shown:
+        status = finish(db, run_id, error)
+        if status is None:
+            return _status(db, run_id)
+        if status == "done" and routine is not None and shown:
             try:
                 notify_picks(db, run, chat.title, shown, routine.since)
             except Exception as e:  # noqa: BLE001 — the answer stands without its notifications
                 db.rollback()
                 log.warning("run %s: picks not notified: %s", run_id, type(e).__name__)
-        finish(db, run, error)
-        return run.status
+        return status
 
 
 ROUTINE_FIRST_S = 7 * 86400  # a schedule's first occurrence looks back a week
