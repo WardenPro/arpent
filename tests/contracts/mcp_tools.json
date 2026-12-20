@@ -1424,6 +1424,18 @@
           "default": null,
           "title": "Property Tax Annual"
         },
+        "property_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Property Type"
+        },
         "rate_pct": {
           "anyOf": [
             {
@@ -1511,6 +1523,16 @@
           ],
           "default": null,
           "title": "Vacancy Months"
+        },
+        "works_cost": {
+          "default": 0.0,
+          "title": "Works Cost",
+          "type": "number"
+        },
+        "works_financed": {
+          "default": true,
+          "title": "Works Financed",
+          "type": "boolean"
         },
         "years": {
           "default": 25,

@@ -173,6 +173,15 @@ _LOCATION = """\
    dis-le, et cite-le parmi les chiffres à obtenir. **Immeuble entier**
    (plusieurs logements vendus ensemble) : `units=<nombre de logements>`,
    l'assurance et l'entretien par défaut sont alors ceux d'un immeuble.
+   **Maison** (annonce de maison) : `property_type="house"` — pas de
+   copropriété, mais assurance et entretien d'une maison. **Travaux** :
+   `works_cost=<montant>` dès que l'annonce ou la personne en annonce, ou
+   qu'un DPE G (interdit à la location depuis 2025) ou F (à partir de 2028)
+   impose une rénovation pour louer ; montant inconnu : calcule sans, dis que
+   les travaux manquent au calcul et demande un devis. `works_financed=false`
+   s'ils sont payés comptant.
+   Au réel, ils créent un déficit foncier imputé sur le revenu global la
+   première année : compare les régimes (`regimes`).
 5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la
    fragilise (vacance, travaux, DPE), le régime fiscal le plus favorable, ce
    que tu négocierais. Les outils chiffrent, c'est toi qui juges.

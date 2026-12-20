@@ -191,6 +191,35 @@ def test_the_card_takes_the_charges_inside_the_rent_and_a_whole_building():
     assert block["assumptions"][0].startswith("Loyer 1\u202f335 € charges comprises")
 
 
+def test_the_card_takes_a_house_and_its_works():
+    house = {"label": "Maison 4 pièces", "price": 150000, "rent_monthly": 900,
+             "property_type": "house", "works_cost": 20000}
+    cash = {**house, "label": "Même maison, travaux comptant", "works_financed": False}
+    _, block = show({"title": "Maison", "rentals": [house, cash],
+                     "tax_regime": "reel", "tax_bracket_pct": 30})
+    own = cashflow.rental_cashflow(
+        cashflow.Rental(150000, 900, property_type="house", works_cost=20000),
+        cashflow.Tax("reel", 30), borrowing.LoanTerms())
+    first, second = block["items"]
+    assert first["monthly"] == own["monthly"] and first["works"] == own["works"] == {
+        "cost": 20000, "financed": True, "tax": "deducted"}
+    assert first["owner_costs_detail"]["insurance"] == 250
+    assert second["works"]["financed"] is False
+    assert second["loan"]["amount"] < first["loan"]["amount"]
+    assert any(a.startswith("Maison : pas de copropriété") for a in block["assumptions"])
+    # A flat has no works key: the card says nothing of them.
+    _, flat = show({"title": "F2", "rentals": [F2_BIS]})
+    assert "works" not in flat["items"][0]
+
+
+def test_the_card_refuses_a_building_without_its_dwellings():
+    text, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "building"}]})
+    assert block is None and "units" in text
+    # A type the schema does not know is left out, not an error.
+    _, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "parking"}]})
+    assert block is not None and block["items"][0]["monthly"] == _own(440)["monthly"]
+
+
 def test_the_card_refuses_charges_larger_than_the_rent():
     text, block = show({"title": "x", "rentals": [{**F2_BIS, "rent_charges_monthly": 500}]})
     assert block is None and "rent_charges_monthly" in text
