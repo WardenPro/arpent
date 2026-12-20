@@ -94,6 +94,8 @@ CHECK_CHARS = 800
 CHECK_TOKENS = 256
 # Added to a reply that still ends on a promise when no call is left to keep it:
 # the person sees the answer is unfinished and how to get the rest.
+MODEL_FAILED = ("_Le modèle a renvoyé une erreur avant la réponse finale ({error}). "
+                "Écris « continue » pour qu'il reprenne._")
 CUT_SHORT = ("_Arrêt après {n} appels au modèle, avant la réponse finale. Écris « continue » "
              "pour qu'il reprenne là où il en est._")
 UNFINISHED = ("_Réponse incomplète : l'assistant a annoncé une suite sans la faire. "
@@ -312,7 +314,14 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 yield ev
         except ProviderError as e:
             _trace(turn, "provider_error", call=n + 1, error=str(e))
-            if said:  # a whole reply, already shown: kept as it was
+            if turn.check:
+                # A person reads it: the failure is written in the stored answer
+                # (not streamed: the error event shows it live). The error event
+                # alone was lost when the page read the conversation back,
+                # leaving « je calcule… » and no word of why.
+                note = MODEL_FAILED.format(error=str(e)[:200])
+                history.append(Message("assistant", f"{said}\n\n{note}" if said else note))
+            elif said:  # a whole reply, already shown: kept as it was
                 history.append(Message("assistant", said))
             yield LoopEvent("error", {"message": str(e)})
             return

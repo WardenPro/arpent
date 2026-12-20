@@ -30,6 +30,7 @@ HEAD_CHARS = 300
 GREP_RESULTS = 6
 GREP_WINDOW = 400
 GREP_WINDOWS = 500
+MAX_LISTED = 30
 
 READ_RESULT = ToolSpec(
     "read_result",
@@ -56,18 +57,26 @@ class Shelf:
     """The results taken out of the context: tool_call_id → (tool, full text)."""
 
     results: dict[str, tuple[str, str]]
+    # The earlier turns' short results, kept whole in the context: a model that
+    # asks for one anyway gets it, rather than an error to retry on.
+    kept: tuple[tuple[str, str, str], ...] = ()
 
     @property
     def tools(self) -> list[ToolSpec]:
         return [READ_RESULT]
 
     def handle(self, _name: str, args: dict[str, Any]) -> tuple[str, bool]:
-        cid = str(args.get("tool_call_id") or "")
-        if cid not in self.results:
-            return _error("résultat inconnu : seuls ceux masqués dans cette "
-                          "conversation se relisent"), False
-        name, text = self.results[cid]
-        if args.get("query"):
+        cid = str(args.get("tool_call_id") or "").strip()
+        known = {**{k: (n, t) for k, n, t in self.kept}, **self.results}
+        if cid not in known:
+            # Seen in production: eight failed reads in a row, the model trying
+            # ids it guessed. The error lists the ones that exist.
+            listed = [{"tool_call_id": k, "tool": n} for k, (n, _) in self.results.items()]
+            return json.dumps({"error": "résultat inconnu : reprends un tool_call_id de cette liste "
+                                        "(ceux des résultats masqués)",
+                               "results": listed[-MAX_LISTED:]}, ensure_ascii=False), False
+        name, text = known[cid]
+        if args.get("query") and terms(str(args["query"])):
             return grep(cid, name, text, str(args["query"]))
         total = max(1, -(-len(text) // PART_CHARS))
         try:
@@ -127,16 +136,19 @@ def compact(msgs: list[Message]) -> tuple[list[Message], Shelf]:
     last_user = max((i for i, m in enumerate(msgs) if m.role == "user"), default=-1)
     names = {c.id: c.name for m in msgs[:last_user] for c in m.tool_calls}
     shelf: dict[str, tuple[str, str]] = {}
+    kept: list[tuple[str, str, str]] = []
     out: list[Message] = []
     for i, m in enumerate(msgs):
-        if (i < last_user and m.role == "tool" and m.tool_call_id
-                and len(m.content) > STUB_OVER):
+        if i < last_user and m.role == "tool" and m.tool_call_id:
             name = names.get(m.tool_call_id, "outil")
-            shelf[m.tool_call_id] = (name, m.content)
-            m = Message("tool", stub(m.tool_call_id, name, m.content),
-                        tool_call_id=m.tool_call_id)
+            if len(m.content) > STUB_OVER:
+                shelf[m.tool_call_id] = (name, m.content)
+                m = Message("tool", stub(m.tool_call_id, name, m.content),
+                            tool_call_id=m.tool_call_id)
+            else:
+                kept.append((m.tool_call_id, name, m.content))
         out.append(m)
-    return out, Shelf(shelf)
+    return out, Shelf(shelf, tuple(kept))
 
 
 def _error(msg: str) -> str:

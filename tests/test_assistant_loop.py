@@ -525,3 +525,22 @@ async def test_the_trace_shows_nudges_and_unfinished_answers(caplog):
     events = [json.loads(r.getMessage()) for r in caplog.records]
     assert [x["nudges"] for x in events if x["event"] == "nudge"] == [1, 2]
     assert events[-1]["reason"] == "unfinished"
+
+
+async def test_a_model_failure_is_written_in_the_stored_answer():
+    """A provider error mid-turn ended on an error event only: shown while
+    streaming, lost on reload, leaving « je calcule… » with no word of why."""
+    script = [{"text": "Je calcule.", "tool_calls": [{"name": "nothing_here", "arguments": {}}]},
+              {"error": "le fournisseur a répondu 429 : rate limit"}]
+    events, history, _ = await check_play(script, [])
+    note = loop.MODEL_FAILED.format(error="le fournisseur a répondu 429 : rate limit")
+    assert history[-1].role == "assistant" and history[-1].content == note
+    # Shown live by the error event, not streamed a second time.
+    assert events[-1].type == "error" and events[-2].type != "token"
+    # After a nudge, the announcement and the note make one stored answer.
+    events, history, _ = await check_play([{"text": ANNOUNCE}, {"error": "503"}], [])
+    assert history[-1].content == ANNOUNCE + "\n\n" + loop.MODEL_FAILED.format(error="503")
+    assert history[-2].role == "user"
+    # A long error is cut in the note.
+    _, history, _ = await check_play([{"error": "x" * 500}], [])
+    assert history[-1].content == loop.MODEL_FAILED.format(error="x" * 200)
