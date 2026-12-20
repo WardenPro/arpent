@@ -343,6 +343,11 @@ def test_serp_card_without_id_is_dropped():
     assert _serp_card_to_listing("", "https://x", "a - b", "100 000 €") is None
 
 
+def test_serp_price_rejects_a_malformed_decimal_amount():
+    amount = re.fullmatch(r"([\d, ]+) €", "1 500,00,00 €")
+    assert amount and sl._serp_price(amount) is None
+
+
 def test_serp_card_price_beyond_float_range_is_no_price():
     assert _serp_card_to_listing("1", "", "", "9" * 400 + " €").price is None
     assert _serp_card_to_listing("1", "", "Maison - X - " + "9" * 400 + " €", "").price is None
