@@ -150,10 +150,20 @@ class BrowserPool:
                     **launch_kwargs,
                 )
             except Exception:
-                self._ctx = await pw.chromium.launch_persistent_context(
-                    user_agent=_FALLBACK_UA,
-                    **launch_kwargs,
-                )
+                try:
+                    self._ctx = await pw.chromium.launch_persistent_context(
+                        user_agent=_FALLBACK_UA,
+                        **launch_kwargs,
+                    )
+                except Exception:
+                    # No browser started: stop the driver too, or each retry
+                    # leaves one more node process running.
+                    self._pw = None
+                    try:
+                        await pw.stop()
+                    except Exception:
+                        pass
+                    raise
 
             # Suppress WebRTC at JS layer — belt-and-suspenders alongside
             # the --force-webrtc-ip-handling-policy Chrome flag above.
