@@ -348,6 +348,12 @@ def test_serp_card_price_beyond_float_range_is_no_price():
     assert _serp_card_to_listing("1", "", "Maison - X - " + "9" * 400 + " €", "").price is None
 
 
+@pytest.mark.parametrize("visible,expected", [("000", 0), ("123", 123), ("9" * 400, 999)])
+def test_serp_card_uses_the_title_price_only_when_the_visible_price_is_invalid(visible, expected):
+    listing = _serp_card_to_listing("1", "", "Maison - X - 999 €", f"{visible} €")
+    assert listing.price.amount == expected
+
+
 def test_serp_html_reads_cards_in_order_and_the_total():
     listings, total = _parse_serp_html(SERP_HTML)
     assert total == 2148
@@ -637,6 +643,14 @@ def test_rendered_html_skips_invalid_json_in_a_window_state():
 def test_rendered_html_reads_an_inline_listings_object():
     html = f'<script>{json.dumps({"search": {"listings": [CARD_ALT_NAMES], "nbResults": 3}})}</script>'
     assert _extract_from_rendered_html(html) == ([CARD_ALT_NAMES], 3)
+
+
+def test_rendered_html_prefers_window_state_then_inline_listings_before_json_scripts():
+    script = f'<script type="application/json">{json.dumps(NEXT_DATA_SEARCH, indent=2)}</script>'
+    inline = f'<script>{json.dumps({"search": {"listings": [CARD_ALT_NAMES]}})}</script>'
+    state = window_state("APP_STATE", {"props": {"pageProps": {"ads": [CARD_MINIMAL]}}})
+    assert _extract_from_rendered_html(script + inline) == ([CARD_ALT_NAMES], None)
+    assert _extract_from_rendered_html(script + inline + state) == ([CARD_MINIMAL], None)
 
 
 def test_rendered_html_reads_an_application_json_script():
