@@ -180,6 +180,13 @@ async def test_transport_error_does_not_expose_proxy_password(monkeypatch):
     assert "p%40ss%3Aword" not in str(exc.value)
 
 
+async def test_custom_ca_path_reaches_the_real_session_without_a_request(monkeypatch, tmp_path):
+    bundle = str(tmp_path / "custom-ca.pem")
+    monkeypatch.setenv("BRD_PROXY_CA_BUNDLE", bundle)
+    async with ProxyClient(CFG) as proxy:
+        assert proxy.client.verify == bundle
+
+
 async def test_response_bytes_are_metered_per_zone(monkeypatch):
     body = b"x" * 4096
     stub(monkeypatch, FakeResponse(body), {})
