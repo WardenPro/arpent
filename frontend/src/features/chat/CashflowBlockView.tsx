@@ -272,8 +272,8 @@ function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?
             onClick={() => setOpen((o) => !o)}
             className="mt-2 rounded-md border border-line px-2 py-1 text-xs hover:bg-panel-hover"
           >
-            {open ? 'Fermer' : 'Modifier'}
-            <span className="sr-only"> les chiffres de {item.label}</span>
+            {open ? 'Fermer' : 'Modifier'}{' '}
+            <span className="sr-only">les chiffres de {item.label}</span>
           </button>
           {open && (
             <CashflowEditor
@@ -321,6 +321,7 @@ function EditableCard({
   const editOf = (n: number): Edit => ({
     terms: block.terms ?? {},
     save: async (figures) => {
+      // Stryker disable next-line UpdateOperator: only equality with the last one sent counts
       const sent = ++latest.current
       try {
         const card = await saveCashflowFigures(chatId, place, n, figures)

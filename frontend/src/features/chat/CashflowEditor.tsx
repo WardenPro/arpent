@@ -22,6 +22,11 @@ import {
   type Field,
 } from './cashflowDraft'
 
+/** Being computed, kept, or refused with the server's reason. */
+type Status = 'busy' | 'saved' | { refused: string }
+
+const refused = (e: unknown): Status => ({ refused: e instanceof Error ? e.message : 'erreur' })
+
 const FIGURE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
 
 /** How a field left empty is computed, said next to its label. */
@@ -31,6 +36,7 @@ function defaultNote(name: Amount, used: unknown, item: CashflowItem, lots: bool
   if (name === 'down_payment' && used == null) return 'inutile avec une mensualité'
   if (name === 'property_tax_annual' && item.property_tax_estimate) return 'estimée (commune)'
   if (name === 'units' && lots) return 'selon les lots'
+  if (name === 'surface') return 'facultative'
   return 'par défaut'
 }
 
@@ -55,11 +61,8 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
   const [draft, setDraft] = useState(() => draftOf(item.edited ?? { ...terms, ...item.inputs }))
   // The figures the card already shows: nothing to send for them.
   const sent = useRef(JSON.stringify(figuresOf(draft)))
-  const [state, setState] = useState<{ busy: boolean; error: string | null; saved: boolean }>({
-    busy: false,
-    error: null,
-    saved: false,
-  })
+  // Nothing yet, being computed, kept, or refused (and why).
+  const [status, setStatus] = useState<Status | null>(null)
   const figures = figuresOf(draft)
   const late = useDebounced(figures, 400)
   const save = useRef(onSave)
@@ -73,11 +76,10 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
     const key = JSON.stringify(late)
     if (!late || key === sent.current) return
     sent.current = key
-    setState({ busy: true, error: null, saved: false })
+    setStatus('busy')
     save.current(late).then(
-      () => setState({ busy: false, error: null, saved: true }),
-      (e: unknown) =>
-        setState({ busy: false, error: e instanceof Error ? e.message : 'erreur', saved: false }),
+      () => setStatus('saved'),
+      (e: unknown) => setStatus(refused(e)),
     )
   }, [late])
 
@@ -96,11 +98,10 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
     const theirs = draftOf({ ...terms, ...item.inputs })
     sent.current = JSON.stringify(figuresOf(theirs))
     setDraft(theirs)
-    setState({ busy: true, error: null, saved: false })
+    setStatus('busy')
     onReset().then(
-      () => setState({ busy: false, error: null, saved: false }),
-      (e: unknown) =>
-        setState({ busy: false, error: e instanceof Error ? e.message : 'erreur', saved: false }),
+      () => setStatus(null),
+      (e: unknown) => setStatus(refused(e)),
     )
   }
 
@@ -120,11 +121,13 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
           {f.label}
           {f.unit && ` (${f.unit})`}
         </span>
-        {empty && !required && ' '}
         {empty && !required && (
-          <span className="ml-1 rounded bg-panel-hover px-1 text-[10px] text-muted">
-            {defaultNote(f.name, shown, item, !!lots)}
-          </span>
+          <>
+            {' '}
+            <span className="ml-1 rounded bg-panel-hover px-1 text-[10px] text-muted">
+              {defaultNote(f.name, shown, item, !!lots)}
+            </span>
+          </>
         )}
         <input
           type="number"
@@ -318,16 +321,16 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
           {PROBLEMS[problem]}
         </p>
       )}
-      {state.error && (
+      {typeof status === 'object' && status && (
         <p role="alert" className="text-accent-fg">
-          Chiffres refusés : {state.error}
+          Chiffres refusés : {status.refused}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p role="status" aria-live="polite" className="text-muted">
-          {state.busy
+          {status === 'busy'
             ? 'Recalcul…'
-            : state.saved
+            : status === 'saved'
               ? 'Carte recalculée : l’assistant lira vos chiffres.'
               : ''}
         </p>
@@ -345,6 +348,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
   )
 }
 
+// Stryker disable next-line StringLiteral: the fields' look only, no behaviour hangs on it
 const INPUT = 'mt-0.5 w-full rounded-md border border-line bg-bg px-2 py-1 text-xs'
 
 function Group({ legend, children }: { legend: string; children: ReactNode }) {

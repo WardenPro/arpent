@@ -254,10 +254,11 @@ def _set_figures(db: Session, user: User, chat_id: str, message_id: int, index: 
     row = db.scalar(select(ChatMessage).where(ChatMessage.id == message_id,
                                               ChatMessage.chat_id == chat.id,
                                               ChatMessage.role == "assistant"))
-    meta = json.loads(row.meta or "{}") if row is not None else {}
+    if row is None:
+        raise HTTPException(status_code=404, detail="carte introuvable")
+    meta = json.loads(row.meta or "{}")
     blocks = meta.get("blocks")
-    if row is None or not isinstance(blocks, list) or index >= len(blocks) \
-            or not isinstance(blocks[index], dict):
+    if not isinstance(blocks, list) or index >= len(blocks) or not isinstance(blocks[index], dict):
         raise HTTPException(status_code=404, detail="carte introuvable")
     try:
         block = ui_tools.edit_cashflow(blocks[index], item, figures)

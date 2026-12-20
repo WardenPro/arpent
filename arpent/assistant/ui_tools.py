@@ -336,6 +336,7 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
         return _error(f"chiffres invalides : {e}"), None
     answer = {"shown": title, "biens": [
         {"bien": i["label"], "resume": s, "rendements": i["yields"], "alertes": i["warnings"]}
+        # equivalent mutant: one summary per item, popped from that same list
         for i, s in zip(block["items"], summaries, strict=True)],
         "hypotheses": block["assumptions"], "alertes": block["warnings"], "consigne": (
             "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le texte, "
@@ -418,8 +419,8 @@ def calculate(figures: dict[str, Any], n: int = 1, *, listing_id: Optional[str] 
     given: dict[str, Any] = {f: v for f in RENTAL_FIELDS
                              if (v := _number(figures.get(f))) is not None}
     loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
-    kind = figures.get("property_type") if figures.get("property_type") in PROPERTY_TYPES \
-        else None
+    # An unknown type is the calculator's to refuse (`_inputs` and the API keep none).
+    kind = figures.get("property_type")
     if rent is not None:
         home = cashflow.Rental(price, rent, **given, property_type=kind)
     else:
@@ -452,9 +453,9 @@ def _lots(raw: Any, n: int, listing_id: Optional[str], texts: Optional[Texts],
     from ..listing_facts import verify_lots
     from ..tools import cashflow
     if checked is not None and isinstance(raw, list):
-        # The person's lots carry no source: theirs, unless `_own_lots` finds one checked.
-        raw = [{**lot, "source": "utilisateur", "quote": None} if isinstance(lot, dict) else lot
-               for lot in raw]
+        # The person's lots carry no source: theirs, unless `_own_lots` finds one
+        # checked. A lot that is no object is refused by `{**lot}` (TypeError).
+        raw = [{**lot, "source": "utilisateur", "quote": None} for lot in raw]
     try:
         lots = cashflow.lots_from(raw)
     except ValueError as e:
@@ -542,7 +543,7 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
     theirs = {**terms, **entry["inputs"]}
     out = calculate(theirs, n, listing_id=entry["listing_id"], texts=texts)
     mine = entry.get("edited")
-    changes: list[str] = []
+    changes: list[str] = []  # equivalent mutant: None is as empty as [] where it is read
     if mine:
         checked = tuple(cashflow.Lot(**lot) for lot in out.get("lots", []))
         own = calculate(mine, n, checked=checked)
@@ -644,8 +645,6 @@ def _figure(name: str, v: Any) -> str:
         return KINDS.get(str(v), str(v))
     if isinstance(v, bool):
         return "oui" if v else "non"
-    if v is None:
-        return "aucun"
     if isinstance(v, str):
         return v
     text = cashflow._eur(v).removesuffix(" €") if "€" in FIGURES[name][1] else cashflow._num(v)

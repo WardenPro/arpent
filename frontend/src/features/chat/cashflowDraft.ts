@@ -114,7 +114,7 @@ export const PROBLEMS = {
 }
 export type Problem = keyof typeof PROBLEMS
 
-const positive = (v: string) => v !== '' && Number(v) > 0
+const positive = (v: string) => Number(v) > 0
 
 /** Why the draft cannot be computed yet, or `null`. */
 export function problemOf(draft: Draft): Problem | null {

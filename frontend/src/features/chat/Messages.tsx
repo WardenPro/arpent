@@ -96,8 +96,8 @@ export function Messages({ chatId, messages, live, pending, onOpenRight, opened 
 
 /** The message's cash-flow cards, each told where it is stored (`CashflowBlock.place`). */
 function withPlaces(m: ChatMessage): ChatMessage {
-  if (m.role !== 'assistant' || !m.blocks) return m
   const blocks = m.blocks.map((b, index) =>
+    // Stryker disable next-line ConditionalExpression: nothing but a cash-flow card reads its place
     b.type === 'cashflow' ? { ...b, place: { message: m.id, index } } : b,
   )
   return { ...m, blocks }

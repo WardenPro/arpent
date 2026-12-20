@@ -276,3 +276,31 @@ def test_a_lot_changed_on_the_card_is_no_longer_the_ads():
         msgs, _ = compact.compact(service.history(s, s.get(Chat, chat_id)))
     assert ("loyers par lot : T2 300.0 € (annonce), T3 480.0 € (utilisateur), garage "
             "60.0 € (utilisateur)") in msgs[-1].content
+
+
+def test_only_a_card_of_the_assistant_and_said_so():
+    block = _card()
+    c, chat_id, message_id = _chat_with([block])
+    body = {"price": 44500, "rent_monthly": 460}
+    with db.session() as s:
+        # A question whose meta holds a card (it never does): not one of the answer's.
+        asked = ChatMessage(chat_id=chat_id, role="user", content="?",
+                            meta=json.dumps({"blocks": [block]}))
+        bare = ChatMessage(chat_id=chat_id, role="assistant", content="Bonjour.", meta=None)
+        s.add_all([asked, bare])
+        s.commit()
+        asked_id, bare_id = asked.id, bare.id
+    for url in (_url(chat_id, asked_id), _url(chat_id, bare_id), _url(chat_id, message_id + 99),
+                _url(chat_id, message_id, index=1)):
+        r = c.put(url, json=body)
+        assert (r.status_code, r.json()["detail"]) == (404, "carte introuvable")
+    r = c.put(_url(chat_id, message_id, item=2), json=body)
+    assert (r.status_code, r.json()["detail"]) == (404, "bien introuvable sur cette carte")
+
+
+def test_the_card_is_stored_readable():
+    c, chat_id, message_id = _chat_with([_card()])
+    c.put(_url(chat_id, message_id), json={"price": 44500, "rent_monthly": 460,
+                                           "property_tax_annual": 1200})
+    with db.session() as s:
+        assert "taxe foncière" in s.get(ChatMessage, message_id).meta
