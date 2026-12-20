@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { expect, test } from './base'
 
 /** Acceptance scenarios of capture 3 (explorer) and the detail page, on the demo world. */
 
@@ -98,7 +99,6 @@ test('filters drawer narrows the results', async ({ page }) => {
 })
 
 test('list ↔ map', async ({ page }) => {
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await openExplorer(page, '?city=Nancy')
   await page.getByRole('button', { name: /Carte/ }).click()
   await expect(page.getByTestId('results-map')).toBeVisible()
@@ -213,7 +213,6 @@ test('a reload keeps the search, its chips and its sort', async ({ page }) => {
 })
 
 test('?vue=carte opens the map; list, back and reload round-trip', async ({ page }) => {
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await page.goto('/annonces?city=Nancy&vue=carte')
   const map = page.getByTestId('results-map')
   await expect(map).toBeVisible()
@@ -272,7 +271,6 @@ async function onePin(map: Locator) {
 }
 
 async function openMapView(page: Page, query: string, { drawer = true } = {}) {
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await page.goto(`/annonces?${query}&vue=carte`)
   // Framed on the search (the first box is flown to once the map has drawn),
   // its pins drawn.
@@ -389,7 +387,6 @@ test('map view: numbered pages, the counter, and the URL keeping it all', async 
 
 test('map view on a phone: the list is a drawer over the map', async ({ page }) => {
   test.skip(!isMobile(page), 'phone layout')
-  await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
   await page.goto('/annonces?city=Nancy&vue=carte')
   const column = page.getByRole('complementary', { name: 'Liste des annonces' })
   await expect(page.getByRole('button', { name: 'Afficher la liste' })).toHaveAttribute(

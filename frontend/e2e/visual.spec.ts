@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * Regression snapshots of each built page, dark and light. Dates and the
@@ -47,9 +47,6 @@ for (const theme of ['dark', 'light'] as const) {
     })
 
     test('detail', async ({ page }) => {
-      // The basemap is another site's: without it the location map is the
-      // same picture on every run, the ad's pin on a plain background.
-      await page.route(/openfreemap\.org|arcgisonline\.com/, (route) => route.abort())
       await page.goto('/annonces/demo011')
       await expect(page.getByRole('heading', { name: 'Marché' })).toBeVisible()
       await expect(page.getByTitle('Ce bien')).toBeVisible()

@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './base'
 
 /**
  * Agents planifiés: a question made to recur on the agents page, paused, and
