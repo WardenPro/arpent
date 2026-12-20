@@ -19,7 +19,6 @@ that pays for a page indexes the result through here:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
 from typing import Any, Optional
 
 from . import store
@@ -112,18 +111,14 @@ def rows(result: SearchResult, filters: Optional[dict[str, Any]] = None,
     return out
 
 
-def _upsert(items: Iterable[tuple[Listing, dict[str, Any]]]) -> None:
-    items = list(items)
-    if items:
-        store.upsert_listings(items)
-
-
 async def index(result: SearchResult, filters: Optional[dict[str, Any]] = None,
                 *, returned: bool = True) -> None:
     """Store every ad `result` read (see `rows`)."""
-    await asyncio.to_thread(_upsert, rows(result, filters, returned=returned))
+    items = rows(result, filters, returned=returned)
+    if items:
+        await asyncio.to_thread(store.upsert_listings, items)
 
 
 async def index_detail(listing: Listing) -> None:
     """Store one ad fetched on its own page (`get_listing`), typed from itself."""
-    await asyncio.to_thread(_upsert, [(listing, typed_fields(listing, {}))])
+    await asyncio.to_thread(store.upsert_listings, [(listing, typed_fields(listing, {}))])

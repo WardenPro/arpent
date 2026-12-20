@@ -67,11 +67,11 @@ class FakeLBC:
 @pytest.fixture
 def sweeper(tmp_path, monkeypatch):
     """Sweeper wired to a fake adapter and a stubbed store."""
-    stored: list[Listing] = []
+    stored: list[tuple[Listing, dict]] = []
 
     def fake_upsert(items, **kw):
         rows = list(items)
-        stored.extend(l for l, _ in rows)
+        stored.extend(rows)
         return {"inserted": len(rows), "updated": 0, "price_changed": 0}
 
     monkeypatch.setattr(sw.store, "upsert_listings", fake_upsert)
@@ -88,6 +88,17 @@ def sweeper(tmp_path, monkeypatch):
     build.stored = stored
     build.recorded = recorded
     return build
+
+
+def test_a_rental_sweep_keeps_the_property_fields_and_department(sweeper):
+    ad = _listing(1)
+    ad.attributes = {"Type de bien": "Appartement", "Surface habitable": "48 m²",
+                     "Nombre de pièces": "2", "Classe énergie": "B"}
+    sweeper(lambda lo, hi: 1, kind="for_rent")._store([ad])
+    assert sweeper.stored == [(ad, {
+        "kind": "for_rent", "department": "74", "property_type": "apartment",
+        "surface": 48, "rooms": 2, "dpe": "B",
+    })]
 
 
 def test_small_bands_are_not_split(sweeper):
