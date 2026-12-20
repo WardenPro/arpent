@@ -5,13 +5,12 @@
 
 Takes the Python modules of `arpent/` changed since `--base` (default: the
 merge base with origin/main; committed, uncommitted and untracked work alike),
-has mutmut run the mutants of the functions that contain a changed line whose
-mutated code takes in a changed line (a mutant of an unchanged line of such a
-function could fail nothing, so it is not run), and fails on every mutant left
-undetected on a changed line. Each one is printed with
-`mutmut show`: kill it with a test or, when no test can (the same behaviour
-for every input), say why next to the code, on the mutated line or in the
-comment right above it:
+has mutmut run, in the functions that contain a changed line, the mutants whose
+mutated code takes in one (a mutant of an unchanged line could fail nothing, so
+it is not run), and fails on every mutant left undetected on a changed line.
+Each one is printed with `mutmut show`: kill it with a test or, when no test
+can (the same behaviour for every input), say why next to the code, on the
+mutated line or in the comment right above it:
 
     # equivalent mutant: SQL keywords are case-insensitive
 
