@@ -33,7 +33,10 @@ export function ProfileEditor() {
   }
   const updated = profile.data?.updated_at
   return (
-    <section aria-labelledby="profile-title" className="profile-card">
+    <section
+      aria-labelledby="profile-title"
+      className="profile-card mt-6 flex flex-col rounded-xl border border-line bg-panel p-4"
+    >
       <h2
         id="profile-title"
         className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold"
@@ -43,11 +46,7 @@ export function ProfileEditor() {
           lu par l’assistant dans toutes vos conversations
         </span>
       </h2>
-      <form
-        onSubmit={submit}
-        className="mt-2 rounded-xl border border-line bg-panel p-3"
-        aria-busy={profile.isPending}
-      >
+      <form onSubmit={submit} className="mt-3 flex flex-1 flex-col" aria-busy={profile.isPending}>
         <textarea
           value={value}
           onChange={(e) => setDraft(e.target.value)}
@@ -57,7 +56,7 @@ export function ProfileEditor() {
           aria-label="Votre profil"
           aria-describedby="profile-help"
           placeholder={EXAMPLE}
-          className="w-full resize-y rounded-md border border-line bg-bg px-3 py-2 text-sm leading-relaxed outline-none focus:border-accent"
+          className="min-h-40 w-full flex-1 resize-y rounded-md border border-line bg-bg px-3 py-2 text-sm leading-relaxed outline-none focus:border-accent"
         />
         <p id="profile-help" className="mt-1 text-xs text-muted">
           Revenus, apport, crédits, foyer, projet : l’assistant part de ces chiffres sans vous les

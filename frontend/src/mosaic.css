@@ -253,17 +253,22 @@ main > article aside a.bg-accent-strong:hover {
   .notification-columns {
     grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
   }
-  .workspace-page.documents-page > :is(section, p.inline-flex) {
-    grid-column: 2;
-  }
+  /* Sending a PDF and the profile side by side, one height, one top line;
+     the memory and the shelves below, across the page. */
   .workspace-page.documents-page > div.border-dashed {
     grid-column: 1;
-    grid-row: 3/6;
-    padding-block: 6rem;
+    grid-row: 3;
+    align-self: stretch;
+    justify-content: center;
+  }
+  .workspace-page.documents-page > .profile-card {
+    grid-column: 2;
+    grid-row: 3;
+    align-self: stretch;
   }
   .workspace-page.documents-page > p[role='status'] {
     grid-column: 1;
-    grid-row: 6;
+    grid-row: 4;
   }
   .notification-columns > div {
     min-width: 0;
