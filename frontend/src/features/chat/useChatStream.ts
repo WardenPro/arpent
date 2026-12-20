@@ -1,5 +1,5 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef } from 'react'
 import { streamMessage, type StreamEvent, type UiBlock } from '../../api/chats'
 import type { ChatDetail, DocumentRef, SearchCriteria } from '../../api/client'
 
@@ -81,25 +81,26 @@ export function reduce(live: LiveAnswer, e: StreamEvent): LiveAnswer {
  */
 export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBlock) => void) {
   const client = useQueryClient()
-  // The page's latest handler, read when a block arrives mid-stream.
-  const blockHandler = useRef(onBlock)
-  useEffect(() => {
-    blockHandler.current = onBlock
+  // One in-memory stream per conversation. Leaving the page unsubscribes its
+  // view, not the reader. Signing out clears it with the other user data.
+  const { data: live = null } = useQuery<LiveAnswer | null>({
+    queryKey: ['chat-stream', chatId],
+    queryFn: skipToken,
+    structuralSharing: false,
   })
-  const [live, setLive] = useState<LiveAnswer | null>(null)
-  const abort = useRef<AbortController | null>(null)
-  const [liveFor, setLiveFor] = useState(chatId)
-  if (liveFor !== chatId) {
-    setLiveFor(chatId)
-    setLive(null)
-  }
+  // Only the visible conversation may open a side panel.
+  const page = useRef<{ chatId?: string; onBlock?: typeof onBlock } | null>(null)
+  useEffect(() => {
+    page.current = { chatId, onBlock }
+    return () => {
+      page.current = null
+    }
+  })
   useEffect(
     () => () => {
-      if (!abort.current) return
-      // Leaving detaches the reader. Only the Stop button stops the server.
-      abort.current.abort()
-      abort.current = null
-      void client.invalidateQueries({ queryKey: ['chats'] })
+      if (client.getQueryData(['chat-stream', chatId])) {
+        void client.invalidateQueries({ queryKey: ['chats'] })
+      }
     },
     [chatId, client],
   )
@@ -116,12 +117,19 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       form?: SearchCriteria,
     ) => {
       if (!chatId) return
+      const key = ['chat-stream', chatId]
+      if (client.getQueryData<LiveAnswer>(key)?.error === null) return
       const controller = new AbortController()
-      abort.current = controller
       let current = EMPTY(text, documents, baseline, form)
+      // A late event must never restore data cleared on logout, or replace a new turn.
+      const active = () => client.getQueryData(key) === current
+      const publish = (next: LiveAnswer) => {
+        current = next
+        client.setQueryData(key, current)
+      }
       // The connection dropped (a proxy, a network change): not the answer.
       let cut = false
-      setLive(current)
+      publish(current)
       try {
         await streamMessage(
           chatId,
@@ -133,28 +141,30 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
             ...(form ? { search_form: form } : {}),
           },
           (e) => {
-            if (controller.signal.aborted) return
-            current = reduce(current, e)
-            setLive(current)
-            if (e.event === 'ui_block') blockHandler.current?.(e.data)
+            if (!active()) return controller.abort()
+            publish(reduce(current, e))
+            if (e.event === 'ui_block' && page.current?.chatId === chatId) {
+              page.current.onBlock?.(e.data)
+            }
           },
           controller.signal,
         )
       } catch (err) {
-        if (controller.signal.aborted) return
+        if (!active()) return
         cut = true
-        current = { ...current, error: err instanceof Error ? err.message : 'Erreur réseau' }
-        setLive(current)
+        publish({ ...current, error: err instanceof Error ? err.message : 'Erreur réseau' })
       }
-      if (controller.signal.aborted) return
-      current = { ...current, finished: true }
-      setLive(current)
+      if (!active()) return
+      publish({ ...current, finished: true })
       // On a new conversation the page's first fetch can still be in flight,
       // started before the answer was stored; invalidating would reuse it (a
       // query with no data yet is not refetched over), and the answer would
       // vanish. Cancel it so the refetch below reads the stored turn.
       await client.cancelQueries({ queryKey: ['chat', chatId] })
-      await client.invalidateQueries({ queryKey: ['chat', chatId] })
+      await client.invalidateQueries({
+        queryKey: ['chat', chatId],
+        refetchType: cut ? 'all' : 'active',
+      })
       void client.invalidateQueries({ queryKey: ['chats'] })
       void client.invalidateQueries({ queryKey: ['me', 'month'] })
       // The assistant may have written your profile or kept a document, when
@@ -165,11 +175,10 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
       // (`turns.py`): the stored copy, polled while it is pending, takes over
       // rather than a frozen live copy drawn above it. Keep a failure visible
       // otherwise: there may be no stored answer to show instead.
-      if (controller.signal.aborted) return
-      abort.current = null
+      if (!active()) return
       const stored = client.getQueryData<ChatDetail>(['chat', chatId])
       const goesOn = cut && (!!stored?.pending || (stored?.messages.length ?? 0) > baseline + 1)
-      setLive(current.error && !goesOn ? current : null)
+      if (!current.error || goesOn) client.setQueryData(key, null)
     },
     [chatId, client],
   )

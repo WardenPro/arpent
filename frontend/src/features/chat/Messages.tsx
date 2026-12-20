@@ -47,17 +47,16 @@ export function Messages({
   onSearch,
   busy = false,
 }: Props) {
-  // The question is stored first, the answer only as the stream ends. A fetch
-  // mid-stream may bring the question alone: the live answer stays until the
-  // stream has finished and the refetch holds more than the question. Only a
-  // failure (which may not be stored) stays after that.
+  // A read on return may already contain the answer, or only some steps.
+  // Show the live turn once until the server confirms the answer is stored.
   const asked = !!live && messages.length > live.baseline
-  const answered = !!live && live.finished && messages.length > live.baseline + 1
+  const answered = !!live && !pending && messages.length > live.baseline + 1
+  const history = live && pending ? messages.slice(0, live.baseline + 1) : messages
   // The last answer is still being written: no « répondu en » on it yet.
   const writing = (!!live && !answered) || (!live && !!pending)
   // Counted above on the stored messages, drawn below one bubble per answer.
   // Each card keeps its place in its stored message: one bubble joins several.
-  const shown = joinAnswers(messages.map(withPlaces))
+  const shown = joinAnswers(history.map(withPlaces))
   const timing = answerTimes(shown, writing)
   // How the person answered each answer's search form: the message after it
   // (its criteria, or null when typed), the question being sent, or not yet.
