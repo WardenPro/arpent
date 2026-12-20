@@ -615,6 +615,11 @@ def test_parse_search_payload_falls_back_on_any_card_list():
     assert parse_search_payload(data) == ([CARD_ALT_NAMES, CARD_FULL], 2)
 
 
+def test_parse_search_payload_fallback_skips_zero_and_keeps_a_single_result():
+    data = {"facet": {"nbResults": 0}, "other": {"totalCount": 1}}
+    assert parse_search_payload(data) == ([], 1)
+
+
 @pytest.mark.parametrize("data", [None, [], "x", 3])
 def test_parse_search_payload_of_a_non_object(data):
     assert parse_search_payload(data) == ([], None)

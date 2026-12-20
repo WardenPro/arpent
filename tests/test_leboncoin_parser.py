@@ -10,6 +10,7 @@ from hypothesis import given, settings, strategies as st
 from arpent.adapters.leboncoin import (
     _extract_next_data_from_html,
     _money,
+    _next_data_total,
     _walk_for_ads,
     listing_from_ad,
 )
@@ -281,6 +282,16 @@ def test_walk_for_ads_finds_search_state():
     found = _walk_for_ads(blob)
     assert len(found) == 2
     assert found[0]["list_id"] == 2812345678
+
+
+def test_deep_decoded_search_keeps_the_ad_and_its_total_after_an_empty_facet():
+    ad = {"list_id": 123}
+    data = {"ads": [ad], "total": 1}
+    for _ in range(5000):
+        data = {"child": [data]}
+    payload = {"facet": {"total": 0}, "search": data}
+    assert _walk_for_ads(payload) == [ad]
+    assert _next_data_total(payload) == 1
 
 
 def test_walk_for_ads_ignores_unrelated_keys_named_ads():
