@@ -169,7 +169,11 @@ fichiers non suivis.
   `mutants-diff/`, vidé à chaque lancement. Il commence par passer la suite une
   fois (hors fuzz schemathesis et benchmarks) pour savoir quels tests couvrent
   quelles fonctions : compter un quart d'heure dans Coder pour une fonction
-  modifiée (la suite elle-même en prend l'essentiel). mutmut ne mute ni le code
+  modifiée (la suite elle-même en prend l'essentiel). Il lance deux workers
+  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant qui
+  fait attendre un test sans fin garde son worker, sans CPU, jusqu'à la limite
+  de temps de mutmut (15 fois le temps des tests qui couvrent sa fonction, soit
+  des minutes), et les autres occupent les CPU pendant ce temps. mutmut ne mute ni le code
   hors fonction ni les fonctions décorées (hors `@staticmethod` et
   `@classmethod`) : ces lignes sont listées, sans échec.
 - Front : `npm run mutate:diff` passe à StrykerJS (`stryker.config.mjs`, runner

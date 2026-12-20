@@ -760,11 +760,13 @@ def test_an_excused_survivor_does_not_fail_the_command(command, capsys):
         mutate_diff.summary([], total=2, base="abc123", excused=[excused]) + "\n")
 
 
-def test_the_command_passes_when_nothing_survives_on_a_changed_line(command):
+def test_the_command_passes_when_nothing_survives_on_a_changed_line(command, monkeypatch):
     command.mutants = [Mutant("arpent.m.x_f__mutmut_1", "survived", frozenset({1}), "diff"),
                        Mutant("arpent.m.x_f__mutmut_2", "killed", frozenset())]
+    monkeypatch.setattr(mutate_diff.os, "cpu_count", lambda: 4)
     assert mutate_diff.main(["--base", "abc123"]) == 0
-    assert command.mutmut == [("run", "arpent.m.x_f__mutmut_1", "arpent.m.x_f__mutmut_2")]
+    # Two workers per CPU, by default.
+    assert command.mutmut == [("run", "--max-children", "8", "arpent.m.x_f__mutmut_1", "arpent.m.x_f__mutmut_2")]
     assert command.summary.read_text(encoding="utf-8") == (
         mutate_diff.summary([], total=2, base="abc123") + "\n")
 
@@ -843,7 +845,7 @@ def test_the_command_explains_itself(capsys):
     usage = " ".join(capsys.readouterr().out.split())   # argparse wraps to the terminal
     assert "] Mutation testing of the lines a branch changed (mutmut 3, Linux only). options:" in usage
     assert "--base BASE commit to diff against (default: merge base with origin/main)" in usage
-    assert "--max-children MAX_CHILDREN mutmut workers (default: one per CPU)" in usage
+    assert "--max-children MAX_CHILDREN mutmut workers (default: 2 per CPU)" in usage
 
 
 def test_the_command_wants_a_number_of_workers(capsys):

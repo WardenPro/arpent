@@ -65,6 +65,13 @@ ALSO_COPY = [".github/", ".devcontainer/", ".dockerignore", ".env.example", "dep
 TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_benchmarks.py",
          "--ignore=tests/test_verify.py",
          "--deselect=tests/test_config_files.py::test_env_example_lists_every_variable_the_code_reads"]
+# mutmut's workers, per CPU. A mutant that hangs a test (a task that never ends,
+# say) holds its worker, without CPU, until mutmut's time limit: 15 times the
+# time of the tests that cover its function, nine minutes each for eight mutants
+# of one PR. With twice as many workers as CPUs, the others keep the CPUs busy
+# meanwhile. The limit is wall-clock time, so a busy CPU stretches it: at most
+# twice, where a survivor ran up to 2.5 times its estimate on its own, far from 15.
+WORKERS_PER_CPU = 2
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests", "not checked"})
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name
@@ -419,7 +426,7 @@ def _ranges(numbers: list[int]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--base", help="commit to diff against (default: merge base with origin/main)")
-    parser.add_argument("--max-children", type=int, help="mutmut workers (default: one per CPU)")
+    parser.add_argument("--max-children", type=int, help=f"mutmut workers (default: {WORKERS_PER_CPU} per CPU)")
     args = parser.parse_args(argv)
     if sys.platform == "win32":
         print("mutmut forks one process per mutant: run this on Linux, e.g. in Coder", file=sys.stderr)
@@ -466,8 +473,8 @@ def main(argv: list[str] | None = None) -> int:
         _report(f"{TITLE}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.")
         return 0
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
-    options = ["--max-children", str(args.max_children)] if args.max_children else []
-    code = mutmut("run", *options, *(key for found in selected.values() for key in found))
+    workers = args.max_children or WORKERS_PER_CPU * (os.cpu_count() or 1)
+    code = mutmut("run", "--max-children", str(workers), *(key for found in selected.values() for key in found))
     by_path = {path: load_mutants(path, found) for path, found in selected.items()}
     mutants = [m for found in by_path.values() for m in found or []]
     if (None in by_path.values() or code != 0
