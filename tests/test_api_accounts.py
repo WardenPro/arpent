@@ -101,10 +101,12 @@ def test_writes_need_the_csrf_header():
 def test_logout_revokes_the_session():
     c = logged_in("a@b.fr")
     cookie = c.cookies.get("arpent_session")
-    assert c.post("/api/v1/auth/logout").status_code == 204
     replay = client()
     replay.cookies.set("arpent_session", cookie, domain="testserver.local")
-    assert replay.get("/api/v1/me", cookies={"arpent_session": cookie}).status_code == 401
+    # The jar does send the copied cookie: the replay is accepted before logout.
+    assert replay.get("/api/v1/me").status_code == 200
+    assert c.post("/api/v1/auth/logout").status_code == 204
+    assert replay.get("/api/v1/me").status_code == 401
     assert actions() == ["login", "logout"]
 
 
