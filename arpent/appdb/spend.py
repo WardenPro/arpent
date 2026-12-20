@@ -18,11 +18,14 @@ from sqlalchemy.orm import Session
 from .models import Agent, AgentRun, Usage
 
 RUNS_SHOWN = 50
-_SUMS = (func.count(Usage.id), func.coalesce(func.sum(Usage.input_tokens), 0),
-         func.coalesce(func.sum(Usage.cache_read_tokens), 0),
-         func.coalesce(func.sum(Usage.cache_write_tokens), 0),
-         func.coalesce(func.sum(Usage.output_tokens), 0),
-         func.coalesce(func.sum(Usage.cost_usd), 0.0))
+USAGE_SUMS = (
+    func.count(Usage.id),
+    func.coalesce(func.sum(Usage.input_tokens), 0),
+    func.coalesce(func.sum(Usage.cache_read_tokens), 0),
+    func.coalesce(func.sum(Usage.cache_write_tokens), 0),
+    func.coalesce(func.sum(Usage.output_tokens), 0),
+    func.coalesce(func.sum(Usage.cost_usd), 0.0),
+)
 
 
 @dataclass(frozen=True)
@@ -59,9 +62,9 @@ def report(db: Session, since: int) -> Report:
             return "Sans agent"
         return names.get(agent_id, "Agent supprimé")
 
-    total = _line("Total", db.execute(select(*_SUMS).where(Usage.at >= since)).one())
+    total = _line("Total", db.execute(select(*USAGE_SUMS).where(Usage.at >= since)).one())
     per_agent = [_line(label(aid), row) for aid, *row in db.execute(
-        select(Usage.agent_id, *_SUMS).where(Usage.at >= since).group_by(Usage.agent_id)).all()]
+        select(Usage.agent_id, *USAGE_SUMS).where(Usage.at >= since).group_by(Usage.agent_id)).all()]
     per_agent.sort(key=lambda line: line.cost_usd, reverse=True)
     runs = db.scalars(select(AgentRun).where(AgentRun.created_at >= since)
                       .order_by(AgentRun.created_at.desc(), AgentRun.id).limit(RUNS_SHOWN)).all()

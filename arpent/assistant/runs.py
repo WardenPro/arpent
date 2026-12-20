@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from ..appdb import db as appdb, quota
 from ..appdb.models import Agent, AgentRun, Chat, Notification, Usage, User, now
+from ..appdb.spend import USAGE_SUMS
 from . import service
 
 log = logging.getLogger(__name__)
@@ -104,12 +105,7 @@ def spend(db: Session, rows: Sequence[AgentRun]) -> dict[str, Spend]:
     if not ids:
         return {}
     within_run = or_(AgentRun.finished_at.is_(None), Usage.at <= AgentRun.finished_at)
-    stmt = (select(AgentRun.id, func.count(Usage.id),
-                   func.coalesce(func.sum(Usage.input_tokens), 0),
-                   func.coalesce(func.sum(Usage.cache_read_tokens), 0),
-                   func.coalesce(func.sum(Usage.cache_write_tokens), 0),
-                   func.coalesce(func.sum(Usage.output_tokens), 0),
-                   func.coalesce(func.sum(Usage.cost_usd), 0.0))
+    stmt = (select(AgentRun.id, *USAGE_SUMS)
             .join(Usage, and_(Usage.chat_id == AgentRun.chat_id,
                               Usage.user_id == AgentRun.user_id,
                               within_run))
