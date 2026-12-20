@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  baseLabel,
   cli,
   code,
   excused,
@@ -82,8 +83,27 @@ describe('code', () => {
   })
 })
 
+const SHA = '0123456789abcdef0123456789abcdef01234567'
+const MERGE_BASE = 'feedc0ffee0123456789feedc0ffee0123456789'
+
+describe('baseLabel', () => {
+  it.each([
+    [SHA, '0123456789ab'], // a full SHA, as merge-base prints it
+    ['origin/claude/mypy-tri', 'origin/claude/mypy-tri'], // a branch: never cut
+    ['origin/main', 'origin/main'],
+    ['HEAD~1', 'HEAD~1'],
+    ['abc123', 'abc123'], // a short SHA, already short
+    [SHA.slice(0, 39), SHA.slice(0, 39)], // hex, but not a whole SHA
+    [`${SHA}8`, `${SHA}8`],
+    [`x${SHA}`, `x${SHA}`],
+    ['0123456789abcdef0123456789abcdef0123456g', '0123456789abcdef0123456789abcdef0123456g'],
+  ])('names %s as %s', (base, label) => {
+    expect(baseLabel(base)).toBe(label)
+  })
+})
+
 describe('summary', () => {
-  const base = '0123456789abcdef'
+  const base = SHA
 
   it('lists each survivor with its place and its replacement', () => {
     const text = summary([mutant('Survived', 12)], { base, total: 7 })
@@ -138,6 +158,12 @@ describe('summary', () => {
     expect(text.indexOf(':9:5')).toBeLessThan(text.indexOf(':1:5'))
   })
 
+  it('names a branch base whole', () => {
+    expect(summary([], { base: 'origin/claude/mypy-tri', total: 7 })).toMatch(
+      /^### Mutation du diff \(front\)\n\nBase `origin\/claude\/mypy-tri` : 7 mutants/,
+    )
+  })
+
   it('says so when nothing survives', () => {
     expect(summary([], { base, total: 7 })).toBe(
       '### Mutation du diff (front)\n\nBase `0123456789ab` : 7 mutants sur les lignes modifiées, tous détectés.\n',
@@ -184,7 +210,7 @@ const setup = (results, gitDiff = diff) => {
     cwd: '/repo/frontend',
     run: (args) => {
       calls.git.push(args)
-      if (args[0] === 'merge-base') return 'feedc0ffee0123456789\n'
+      if (args[0] === 'merge-base') return `${MERGE_BASE}\n`
       return args[0] === 'diff' ? gitDiff : ''
     },
     stryker: async (entries) => {
@@ -230,11 +256,19 @@ describe('mutateDiff', () => {
     ])
   })
 
+  it('names a branch base whole when no front line changed', async () => {
+    const { calls, deps } = setup([], '')
+    expect(await mutateDiff('origin/claude/mypy-tri', deps)).toBe(0)
+    expect(calls.say).toEqual([
+      '### Mutation du diff (front)\n\nAucune ligne du front modifiée depuis `origin/claude/mypy-tri` : rien à muter.',
+    ])
+  })
+
   it('diffs against the merge base with origin/main by default', async () => {
     const { calls, deps } = setup([mutant('Killed')])
     await mutateDiff(undefined, deps)
     expect(calls.git[0]).toEqual(['merge-base', 'HEAD', 'origin/main'])
-    expect(calls.git[1]).toContain('feedc0ffee0123456789')
+    expect(calls.git[1]).toContain(MERGE_BASE)
   })
 })
 
