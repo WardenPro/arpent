@@ -6,11 +6,13 @@ import {
   makeAgent,
   makeCard,
   makeDocument,
+  makeMessage,
   makePage,
   renderPage,
   sent,
   stubApi,
 } from '../../test/utils'
+import type { Chat, ChatDetail, ChatMessage } from '../../api/client'
 import { ShellContext } from '../../lib/shell'
 import { ChatPage } from './ChatPage'
 
@@ -36,12 +38,13 @@ const MODELS = {
   council_default: null as string | null,
   problems: [],
 }
-const CHAT = {
+const CHAT: Chat = {
   id: 'c'.repeat(32),
   title: 'Budget Nancy',
-  model: null as string | null,
-  council_model: null as string | null,
-  agent_id: null as string | null,
+  model: null,
+  council_model: null,
+  agent_id: null,
+  pending: false,
   created_at: 1,
   updated_at: 1,
 }
@@ -76,7 +79,7 @@ describe('ChatPage', () => {
     onTestFinished(() => {
       vi.unstubAllGlobals()
     })
-    let stored: unknown[] = []
+    let stored: ChatMessage[] = []
     const spy = stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),
       [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
@@ -87,15 +90,13 @@ describe('ChatPage', () => {
         expect(req.headers.get('X-CSRF-Token')).toBeDefined()
         expect(await req.json()).toEqual({ text: 'Budget ?', model: 'ant/deep', document_ids: [] })
         stored = [
-          { id: 1, role: 'user', content: 'Budget ?', tools: [], blocks: [], created_at: 1 },
-          {
-            id: 2,
+          makeMessage(1, { content: 'Budget ?' }),
+          makeMessage(2, {
             role: 'assistant',
             content: 'Votre budget : **182 600 €**.',
             tools: [{ name: 'borrowing_capacity', ok: true, duration_ms: 40 }],
             blocks: [BLOCK],
-            created_at: 2,
-          },
+          }),
         ]
         return {
           sse: [
@@ -170,7 +171,7 @@ describe('ChatPage', () => {
         removeEventListener: () => {},
       }))
       const foldRail = vi.fn()
-      let stored: unknown[] = []
+      let stored: ChatMessage[] = []
       const spy = stubApi({
         'GET /api/v1/assistant/models': () => ({ body: MODELS }),
         [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
@@ -185,15 +186,8 @@ describe('ChatPage', () => {
         }),
         [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
           stored = [
-            { id: 1, role: 'user', content: 'À Nancy ?', tools: [], blocks: [], created_at: 1 },
-            {
-              id: 2,
-              role: 'assistant',
-              content: 'Voici.',
-              tools: [],
-              blocks: [BLOCK],
-              created_at: 2,
-            },
+            makeMessage(1, { content: 'À Nancy ?' }),
+            makeMessage(2, { role: 'assistant', content: 'Voici.', blocks: [BLOCK] }),
           ]
           return {
             sse: [
@@ -312,7 +306,7 @@ describe('ChatPage', () => {
     ]
     const ids = (names: string[]) => names.map((n) => n.padEnd(32, '0'))
     let body: unknown = null
-    let stored: unknown[] = []
+    let stored: ChatMessage[] = []
     stubApi({
       'GET /api/v1/assistant/models': () => ({
         body: { models: [MODELS.models[0]], problems: [] },
@@ -323,13 +317,10 @@ describe('ChatPage', () => {
       [`POST /api/v1/chats/${CHAT.id}/messages`]: async (_u, req) => {
         body = await req.json()
         stored = [
-          {
-            id: 1,
-            role: 'user',
+          makeMessage(1, {
             content: 'Relis',
-            documents: [{ id: ids(['dpe'])[0], name: 'dpe.pdf' }],
-            created_at: 1,
-          },
+            documents: [{ id: ids(['dpe'])[0]!, name: 'dpe.pdf', image: false }],
+          }),
         ]
         return { sse: [['done', { text: 'Lu.' }]] }
       },
@@ -465,18 +456,10 @@ describe('ChatPage', () => {
   })
 
   it('a dropped connection hands over to the answer the server goes on writing', async () => {
-    const question = {
-      id: 1,
-      role: 'user',
-      content: 'Annonces à Nancy ?',
-      tools: [],
-      blocks: [],
-      documents: [],
-      stopped: false,
-      created_at: 1,
-    }
-    const piece = (id: number, content: string) => ({ ...question, id, role: 'assistant', content })
-    let stored: unknown = { chat: CHAT, messages: [] }
+    const question = makeMessage(1, { content: 'Annonces à Nancy ?' })
+    const piece = (id: number, content: string) =>
+      makeMessage(id, { role: 'assistant', content, created_at: 1 })
+    let stored: ChatDetail = { chat: CHAT, messages: [] }
     stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),
       [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: stored }),
@@ -515,8 +498,8 @@ describe('ChatPage', () => {
   it('shows the new question while it is answered in a conversation that already has some', async () => {
     const hold = holdReplies()
     const earlier = [
-      { id: 1, role: 'user', content: 'Budget ?', tools: [], blocks: [], created_at: 1 },
-      { id: 2, role: 'assistant', content: 'Voici.', tools: [], blocks: [], created_at: 2 },
+      makeMessage(1, { content: 'Budget ?' }),
+      makeMessage(2, { role: 'assistant', content: 'Voici.' }),
     ]
     stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),
@@ -590,15 +573,7 @@ describe('ChatPage', () => {
     it('shows the thinking time, then the answer once it is stored', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       const now = Date.now() / 1000
-      const question = {
-        id: 1,
-        role: 'user',
-        content: 'Dossier complet ?',
-        tools: [],
-        blocks: [],
-        documents: [],
-        created_at: 1,
-      }
+      const question = makeMessage(1, { content: 'Dossier complet ?' })
       let done = false
       stubApi({
         'GET /api/v1/assistant/models': () => ({ body: MODELS }),
@@ -607,7 +582,10 @@ describe('ChatPage', () => {
             ? {
                 chat: CHAT,
                 pending: null,
-                messages: [question, { ...question, id: 2, role: 'assistant', content: 'Voici.' }],
+                messages: [
+                  question,
+                  makeMessage(2, { role: 'assistant', content: 'Voici.', created_at: 1 }),
+                ],
               }
             : {
                 chat: { ...CHAT, pending: true },
@@ -631,21 +609,17 @@ describe('ChatPage', () => {
 })
 
 describe('stopping the agent', () => {
-  const question = {
-    id: 1,
-    role: 'user',
-    content: 'Dossier complet ?',
-    tools: [],
-    blocks: [],
-    documents: [],
-    stopped: false,
+  const question = makeMessage(1, { content: 'Dossier complet ?' })
+  const cut = makeMessage(2, {
+    role: 'assistant',
+    content: 'Je regarde',
+    stopped: true,
     created_at: 1,
-  }
-  const cut = { ...question, id: 2, role: 'assistant', content: 'Je regarde', stopped: true }
+  })
 
   it('stops the answer being streamed and keeps what it said', async () => {
     const hold = holdReplies()
-    let stored: unknown[] = []
+    let stored: ChatMessage[] = []
     const spy = stubApi({
       'GET /api/v1/assistant/models': () => ({ body: MODELS }),
       [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: stored } }),
@@ -1077,16 +1051,13 @@ describe('images pasted or dropped in the composer', () => {
         body: {
           chat: CHAT,
           messages: [
-            {
-              id: 1,
-              role: 'user',
+            makeMessage(1, {
               content: 'Mes dépenses',
               documents: [
                 { id: IMAGE.id, name: 'dépenses.png', image: true },
                 { id: 'p'.repeat(32), name: 'offre.pdf', image: false },
               ],
-              created_at: 1,
-            },
+            }),
           ],
         },
       }),
