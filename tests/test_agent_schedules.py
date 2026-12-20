@@ -327,6 +327,32 @@ def test_the_api_creates_lists_pauses_and_deletes_a_schedule():
     assert c.get("/api/v1/schedules").json() == []
 
 
+def test_schedules_keep_their_own_last_run_and_cost_in_display_order():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == "a@x.fr"))
+        first, second = agents.visible(s, user.id)[:2]
+        a, b = [schedules.create(s, user, agent, "Point", None, [1], "08:00", "Europe/Paris", at=T_CREATE)
+                for agent in (first, second)]
+        latest = _schedule(s, "a@x.fr", days=(2,), at=T_CREATE + 1)
+        schedules.fire_due(s, at=MON, offered_models=no_models)
+        s.refresh(a)
+        run = s.get(AgentRun, a.last_run_id)
+        s.add(Usage(user_id=user.id, chat_id=run.chat_id, model="m", cost_usd=0.25))
+        s.commit()
+
+    rows = c.get("/api/v1/schedules").json()
+    assert [r["id"] for r in rows] == [latest.id, *sorted([a.id, b.id])]
+    assert rows[0]["last_run"] is None
+    by_id = {r["id"]: r for r in rows}
+    for sched, agent, cost in [(a, first, 0.25), (b, second, None)]:
+        assert by_id[sched.id]["agent_name"] == agent.name
+        last = by_id[sched.id]["last_run"]
+        assert last["schedule_id"] == sched.id and last["cost_usd"] == cost
+        assert c.patch(f"/api/v1/schedules/{sched.id}", json={"active": False}).json()["last_run"] == last
+
+
 def test_a_schedule_is_private_and_its_input_is_checked():
     app, _ = app_with(SCRIPT)
     alice, bob = login(app, "a@x.fr"), login(app, "b@x.fr")

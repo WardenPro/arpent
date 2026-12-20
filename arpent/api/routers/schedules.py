@@ -31,16 +31,13 @@ _400: dict[int | str, dict[str, Any]] = {400: {"model": ApiError}}
 _404: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
 
 
-def _out(db: Session, sched: AgentSchedule) -> ScheduleOut:
-    agent = db.get(Agent, sched.agent_id)
-    last = db.get(AgentRun, sched.last_run_id) if sched.last_run_id else None
-    last_out = run_out(last, runs.costs(db, [last]).get(last.id)) if last is not None else None
+def _out(sched: AgentSchedule, agent_name: str, last_run: RunOut | None = None) -> ScheduleOut:
     return ScheduleOut(
-        id=sched.id, agent_id=sched.agent_id, agent_name=agent.name if agent else "",
+        id=sched.id, agent_id=sched.agent_id, agent_name=agent_name,
         question=sched.question, model=sched.model,
         days=[int(d) for d in sched.days.split(",")], time=sched.at_time, tz=sched.tz,
         active=sched.active, next_run_at=sched.next_run_at, last_fired_at=sched.last_fired_at,
-        skipped=sched.skipped, last_run=last_out)
+        skipped=sched.skipped, last_run=last_run)
 
 
 def _own(db: Session, user: User, schedule_id: str) -> AgentSchedule:
@@ -54,9 +51,15 @@ def _own(db: Session, user: User, schedule_id: str) -> AgentSchedule:
 @router.get("/schedules", response_model=list[ScheduleOut])
 def list_schedules(db: DB, user: CurrentUser) -> Any:
     """Vos planifications, les plus récentes d'abord."""
-    rows = db.scalars(select(AgentSchedule).where(AgentSchedule.user_id == user.id)
-                      .order_by(AgentSchedule.created_at.desc(), AgentSchedule.id))
-    return [_out(db, s) for s in rows]
+    rows = db.execute(
+        select(AgentSchedule, Agent.name, AgentRun)
+        .outerjoin(Agent, Agent.id == AgentSchedule.agent_id)
+        .outerjoin(AgentRun, AgentRun.id == AgentSchedule.last_run_id)
+        .where(AgentSchedule.user_id == user.id)
+        .order_by(AgentSchedule.created_at.desc(), AgentSchedule.id)).all()
+    costs = runs.costs(db, [last for _, _, last in rows if last])
+    return [_out(sched, name or "", run_out(last, costs.get(last.id)) if last else None)
+            for sched, name, last in rows]
 
 
 @router.post("/schedules", response_model=ScheduleOut, status_code=201,
@@ -73,7 +76,7 @@ def create_schedule(body: ScheduleIn, request: Request, db: DB, user: CurrentUse
                                  body.time, body.tz)
     except schedules.ScheduleError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
-    return _out(db, sched)
+    return _out(sched, agent.name)
 
 
 @router.patch("/schedules/{schedule_id}", response_model=ScheduleOut,
@@ -88,7 +91,10 @@ def update_schedule(schedule_id: Id, body: SchedulePatch, db: DB, user: CurrentU
             schedules.pause(db, sched)
     except schedules.ScheduleError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
-    return _out(db, sched)
+    agent = db.get(Agent, sched.agent_id)
+    last = db.get(AgentRun, sched.last_run_id) if sched.last_run_id else None
+    last_out = run_out(last, runs.costs(db, [last]).get(last.id)) if last is not None else None
+    return _out(sched, agent.name if agent else "", last_out)
 
 
 @router.delete("/schedules/{schedule_id}", status_code=204, responses=_404)
