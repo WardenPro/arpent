@@ -3,9 +3,8 @@ import { useChangePassword, useRevokeSession, useSessions } from '../../api/acco
 import type { Me, SessionOut } from '../../api/client'
 import { Skeleton } from '../../components/Skeleton'
 import { browser } from '../../lib/userAgent'
-import { Field, FormError, INPUT } from '../auth/AuthLayout'
+import { Field, FormError, INPUT, NewPasswordField } from '../auth/AuthLayout'
 
-const MIN_PASSWORD = 10
 const WHEN = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
 const BUTTON =
   'rounded-md bg-accent-strong px-3 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60'
@@ -57,18 +56,7 @@ function PasswordForm() {
             className={INPUT}
           />
         </Field>
-        <Field label={`Nouveau mot de passe (${MIN_PASSWORD} caractères minimum)`}>
-          <input
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={MIN_PASSWORD}
-            maxLength={256}
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-            className={INPUT}
-          />
-        </Field>
+        <NewPasswordField label="Nouveau mot de passe" value={next} onChange={setNext} />
         <FormError error={change.error} />
         {change.isSuccess && (
           <p role="status" className="text-sm">

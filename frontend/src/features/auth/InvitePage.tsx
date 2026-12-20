@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useParams } from 'react-router'
 import { useInvite, useRegister } from '../../api/account'
-import { AuthLayout, Field, FormError, INPUT, PRIMARY } from './AuthLayout'
-
-const MIN_PASSWORD = 10
+import { AuthLayout, Field, FormError, INPUT, NewPasswordField, PRIMARY } from './AuthLayout'
 
 /** `/invitation/:token` — create an account from an invite link. */
 export function InvitePage() {
@@ -54,18 +52,7 @@ export function InvitePage() {
             className={INPUT}
           />
         </Field>
-        <Field label={`Mot de passe (${MIN_PASSWORD} caractères minimum)`}>
-          <input
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={MIN_PASSWORD}
-            maxLength={256}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className={INPUT}
-          />
-        </Field>
+        <NewPasswordField value={password} onChange={setPassword} />
         <FormError error={register.error} />
         <button type="submit" disabled={register.isPending} className={PRIMARY}>
           Créer mon compte

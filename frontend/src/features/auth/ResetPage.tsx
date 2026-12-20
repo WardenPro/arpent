@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useParams } from 'react-router'
 import { useReset, useApplyReset } from '../../api/account'
-import { AuthLayout, Field, FormError, INPUT, PRIMARY } from './AuthLayout'
-
-const MIN_PASSWORD = 10
+import { AuthLayout, Field, FormError, INPUT, NewPasswordField, PRIMARY } from './AuthLayout'
 
 /** `/reinitialiser/:token` — a new password from the link an admin made. */
 export function ResetPage() {
@@ -43,18 +41,7 @@ export function ResetPage() {
             className={INPUT}
           />
         </Field>
-        <Field label={`Mot de passe (${MIN_PASSWORD} caractères minimum)`}>
-          <input
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={MIN_PASSWORD}
-            maxLength={256}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className={INPUT}
-          />
-        </Field>
+        <NewPasswordField value={password} onChange={setPassword} />
         <FormError error={apply.error} />
         <button type="submit" disabled={apply.isPending} className={PRIMARY}>
           Enregistrer et me connecter
