@@ -74,8 +74,9 @@ def test_a_failing_model_ends_the_run_in_error():
     assert c.get(f"/api/v1/runs/{run['id']}").json()["error"]
 
 
-@pytest.mark.parametrize("reason", ["disabled", "deleted_chat", "quota"])
-async def test_worker_rechecks_access_and_quota_after_waiting_in_the_queue(reason):
+@pytest.fixture(params=["disabled", "deleted_chat", "quota"])
+def blocked_run(request):
+    reason = request.param
     app, fake = app_with(SCRIPT)
     c = login(app, "a@x.fr")
     queued = _queue(c)
@@ -90,13 +91,37 @@ async def test_worker_rechecks_access_and_quota_after_waiting_in_the_queue(reaso
             s.add(Usage(user_id=user.id, model="m", cost_usd=1))
         s.commit()
         assert runs.claim(s) == queued["id"]
+    return app.state.assistant, fake, queued["id"], reason
 
-    assert await runs.execute(app.state.assistant, queued["id"]) == "error"
+
+async def test_worker_rechecks_access_and_quota_after_waiting_in_the_queue(blocked_run):
+    assistant, fake, run_id, reason = blocked_run
+    assert await runs.execute(assistant, run_id) == "error"
     assert not fake.seen
     with db.session() as s:
-        run = s.get(AgentRun, queued["id"])
-        message = "quota du mois" if reason == "quota" else "conversation ou compte supprimé"
-        assert run.status == "error" and run.finished_at and message in run.error
+        run = s.get(AgentRun, run_id)
+        assert run.status == "error" and run.finished_at
+        if reason == "quota":
+            assert "quota du mois" in run.error
+        else:
+            assert run.error == "conversation ou compte supprimé"
+
+
+async def test_a_stop_wins_over_a_concurrent_worker_refusal(blocked_run, monkeypatch):
+    assistant, fake, run_id, _ = blocked_run
+    finish = runs.finish
+
+    def stop_then_finish(*args):
+        with db.session() as other:
+            assert runs.stop(other, run_id, at=12345)
+        return finish(*args)
+
+    monkeypatch.setattr(runs, "finish", stop_then_finish)
+    assert await runs.execute(assistant, run_id) == "stopped"
+    assert not fake.seen
+    with db.session() as s:
+        run = s.get(AgentRun, run_id)
+        assert (run.status, run.finished_at, run.error) == ("stopped", 12345, None)
 
 
 def test_stopping_one_run_preserves_other_runs_and_their_owners_quota():
@@ -140,6 +165,38 @@ async def test_worker_shutdown_propagates_cancellation_without_finishing_the_run
         await task
     with db.session() as s:
         assert s.get(AgentRun, run_id).status == "running"  # recovered by sweep
+
+
+def test_a_failure_is_limited_to_its_run_and_the_first_300_characters():
+    app, _ = app_with(SCRIPT)
+    client = login(app, "a@x.fr")
+    first = _queue(client)["id"]
+    with db.session() as s:
+        assert runs.claim(s) == first
+    second = _queue(client)["id"]
+    with db.session() as s:
+        assert runs.finish(s, first, "é" * 300 + "!") == "error"
+    with db.session() as s:
+        assert s.get(AgentRun, first).error == "é" * 300
+        assert s.get(AgentRun, second).status == "queued"
+
+
+async def test_a_run_deleted_during_the_answer_stays_gone(monkeypatch):
+    app, _ = app_with(SCRIPT)
+    run_id = _queue(login(app, "a@x.fr"))["id"]
+    with db.session() as s:
+        assert runs.claim(s) == run_id
+
+    async def answer(*args, **kwargs):
+        with db.session() as other:
+            other.delete(other.get(AgentRun, run_id))
+            other.commit()
+        yield loop.LoopEvent("done", {})
+
+    monkeypatch.setattr(runs.service, "answer", answer)
+    assert await runs.execute(app.state.assistant, run_id) == "gone"
+    with db.session() as s:
+        assert s.get(AgentRun, run_id) is None
 
 
 def test_a_run_left_running_by_a_dead_worker_is_ended_not_replayed():

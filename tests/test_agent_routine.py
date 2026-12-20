@@ -103,6 +103,16 @@ def test_a_stop_accepted_just_before_finish_prevents_the_pick(listings, monkeypa
     assert _picks() == []
 
 
+def test_a_failed_routine_never_notifies_a_partial_selection(listings):  # noqa: F811
+    script = [SHOW[0], {"error": "interruption"}]
+    assistant, fake = _assistant(script)
+    app, _ = app_with(script)
+    login(app, "a@x.fr")
+    assert _execute(assistant, _run("a@x.fr")) == "error"
+    assert len(fake.seen) == 2  # the model already presented the listings
+    assert _picks() == []
+
+
 def test_a_members_routine_reads_the_recent_ads_of_the_cache(listings):  # noqa: F811
     assistant, fake = _assistant(SHOW)
     app, _ = app_with(SHOW)
