@@ -155,6 +155,18 @@ def test_nearest_sales_win_when_k_is_reached(dvf):
     assert res["a"].median_ppsqm == pytest.approx(2000)
 
 
+def test_nearest_sixty_use_the_full_coordinates_and_surface(dvf):
+    c = cand(lat=48.692123456789, lng=6.184498765432, surface=65.432198765)
+    upper = M.surface_bounds(c.surface)[1]
+    for i in range(1, 62):
+        dvf.add(lat=c.lat + i * 0.00001, lng=c.lng, ppsqm=2000 + i, surface=upper - 1e-8)
+    # Even a sale at the exact address must stay outside the surface band.
+    dvf.add(lat=c.lat, lng=c.lng, ppsqm=9000, surface=upper + 1e-8)
+    lm = M.local_markets_sync([c], property_type="apartment")[c.key]
+    assert sorted(lm.sample) == list(range(2001, 2061))
+    assert lm.radius_m == pytest.approx(60 * 0.00001 * M.M_PER_DEG_LAT, abs=1e-7)
+
+
 def test_multilot_sale_is_dropped(dvf):
     """THE DVF pitfall: a building sold as one mutation repeats the total
     price on every lot, inflating €/m² by the number of lots. ~29% of the

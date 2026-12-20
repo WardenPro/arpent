@@ -625,8 +625,13 @@ def _query(
             ("list(dim)", f"dims{suffix}"),
         )
     ).format(k=int(k))
+    # DuckDB infers DECIMAL for the VALUES literals. Convert each candidate
+    # once instead of repeating the casts for every nearby sale in the join.
     return f"""
-        WITH cand(cid, lat, lng, dim) AS (VALUES {_values_clause(candidates)}),
+        WITH cand AS (
+            SELECT cid, lat::DOUBLE AS lat, lng::DOUBLE AS lng, dim::DOUBLE AS dim
+            FROM (VALUES {_values_clause(candidates)}) AS v(cid, lat, lng, dim)
+        ),
         near AS (
             SELECT d.latitude, d.longitude,
                    {b['value']} AS value,
