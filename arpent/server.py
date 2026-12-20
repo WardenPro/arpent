@@ -591,7 +591,10 @@ async def get_listing(url: str, backend: str = "auto") -> dict:
         return listing
 
     result = await _cache.get_or_set(key, _do)
-    return result.model_dump()
+    from .listing_facts import extract
+    # The rental facts read in the ad, each with its passage (`listing_facts`).
+    return {**result.model_dump(),
+            "facts": extract(result.title, result.description, result.attributes)}
 
 
 # ---------- geo ----------
@@ -1365,7 +1368,9 @@ async def rent_capacity(
 @mcp.tool()
 async def rental_cashflow(
     price: float,
-    rent_monthly: float,
+    rent_monthly: Optional[float] = None,
+    lots: Optional[list[dict]] = None,
+    listing_id: Optional[str] = None,
     rent_charges_monthly: Optional[float] = None,
     units: Optional[int] = None,
     monthly_payment: Optional[float] = None,
@@ -1391,13 +1396,24 @@ async def rental_cashflow(
     """Cash-flow of a rental investment, first year, before and after tax:
     rent minus vacancy and unpaid rent, owner's costs, loan and income tax.
 
-    Only `price` and `rent_monthly` (excluding charges) are required — no rent
-    in the ad: take `estimate.rent_monthly` of `rent_estimate` and say so. Pass
+    Only `price` and the rent are required: `rent_monthly` (excluding
+    charges), or `lots` — no rent in the ad: take `estimate.rent_monthly` of
+    `rent_estimate` and say so. Pass
     every other figure the person gave and leave out the rest — each missing
     one gets a stated default (`defaults_used`, `assumptions`). Compute first,
     then ask for the figures that would move the result most; never hold the
     estimate back for want of a detail.
 
+    - lots: instead of `rent_monthly`, the property let lot by lot — a
+      building, a flat with its garage: [{kind: logement|garage|local|autre,
+      rent_monthly (hors charges), charges_monthly, source:
+      annonce|estime|utilisateur, quote, label}]. A rent from an ad comes from
+      `listing_facts(listing_id)`, lot by lot with its `quote` (the passage of
+      the ad); pass `listing_id` with it: a lot « annonce » whose quote is not
+      in the ad, or does not hold its amount, is refused. A lot the ad does
+      not price: `source: "estime"` (rent_estimate) or "utilisateur". The
+      total rent and charges are the lots'; several « logement » make a
+      building (`units`)
     - rent_charges_monthly: the recoverable charges inside `rent_monthly` when
       that rent is charges included (« CC », or `rent_estimate`), or when it
       adds a « HC » rent and a « CC » one (« 410 € HC + 625 € CC »): pass the
@@ -1425,20 +1441,68 @@ async def rental_cashflow(
     Quote `summary`, the `assumptions` and every `warnings`. The numbers are a
     calculation, not an opinion: give yours as well (`next`).
     """
+    from .listing_facts import verify_lots
     from .tools import borrowing, cashflow
 
     try:
-        home = cashflow.Rental(
-            price, rent_monthly, co_ownership_annual, property_tax_annual,
-            insurance_annual, management_pct, maintenance_pct, vacancy_months,
-            unpaid_pct, furniture_cost, rent_charges_monthly, units,
-            property_type=property_type, works_cost=works_cost)
+        given: dict[str, Any] = {
+            "co_ownership_annual": co_ownership_annual, "property_tax_annual": property_tax_annual,
+            "insurance_annual": insurance_annual, "management_pct": management_pct,
+            "maintenance_pct": maintenance_pct, "vacancy_months": vacancy_months,
+            "unpaid_pct": unpaid_pct, "furniture_cost": furniture_cost,
+            "rent_charges_monthly": rent_charges_monthly, "units": units,
+            "property_type": property_type, "works_cost": works_cost}
+        if (rent_monthly is None) == (lots is None):
+            raise ValueError("rent_monthly ou lots, l'un des deux (pas les deux : un loyer "
+                             "par lot ne s'ajoute pas à un total)")
+        if lots is not None:
+            parsed = cashflow.lots_from(lots)
+            why = await asyncio.to_thread(verify_lots, parsed, listing_id, _cached_texts)
+            if why:
+                return {"error": f"invalid lots: {why}"}
+            home = cashflow.Rental.from_lots(price, parsed, **given)
+        else:
+            assert rent_monthly is not None
+            home = cashflow.Rental(price, rent_monthly, **given)
         tax = cashflow.Tax(tax_regime, tax_bracket_pct)
         terms = borrowing.LoanTerms(years, rate_pct, insurance_pct, new_build=new_build)
-        return cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
-                                        works_financed=works_financed)
+        out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
+                                       works_financed=works_financed)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
+    if listing_id:
+        out["listing_id"] = listing_id
+    return out
+
+
+def _cached_texts(ids: list[str]) -> dict[str, str]:
+    from .tools import cache_search
+    try:
+        return cache_search.texts(ids)
+    except Exception:  # noqa: BLE001 — no cache: nothing can be checked, said as missing
+        return {}
+
+
+@mcp.tool()
+async def listing_facts(listing_id: str) -> dict:
+    """What a cached ad says about its rents — read in its text, free.
+
+    For the cash-flow of an ad (a building, a flat « vendu loué »): its lots
+    and their rents (HC or CC), charges, rented garages, taxe foncière,
+    « vendu loué », DPE, each with `quote`, the exact passage of the ad.
+    Pass `facts.lots` as they are to `rental_cashflow(lots=…, listing_id=…)`
+    (and `units`, `property_tax_annual`); add the lots the ad does not price
+    with `source: "estime"`. `unclear` lists what the ad leaves open (a CC
+    rent without its charges, an estimated rent, a total that is not the sum
+    of the lots): say each one, never settle it yourself. Also returns the
+    whole description, to read what the extraction missed.
+    """
+    from .tools import cache_search
+
+    found = await asyncio.to_thread(cache_search.facts, listing_id)
+    if found is None:
+        return {"error": f"annonce inconnue : {listing_id} — reprends un id de search_cache"}
+    return found
 
 
 @mcp.tool()

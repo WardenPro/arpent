@@ -838,3 +838,61 @@ def test_from_lots_refuses_charges_twice_and_no_lot():
         Rental.from_lots(90_000, ())
     home = Rental.from_lots(90_000, lots_from(MULHOUSE_LOTS), rent_charges_monthly=None)
     assert home.rent_charges_monthly == 70
+
+
+AD = "Immeuble de rapport\nT2 loué 300 € HC.\n3 garages loués 50 € chacun."
+
+
+async def test_the_mcp_tool_takes_lots_checked_against_the_ad(monkeypatch):
+    from arpent import server
+    from arpent.tools import cache_search
+
+    asked = []
+
+    def texts(ids):
+        asked.append(ids)
+        return {"m1": AD} if ids == ["m1"] else {}
+
+    monkeypatch.setattr(cache_search, "texts", texts)
+    lots = [{"kind": "logement", "label": "T2", "rent_monthly": 300, "source": "annonce",
+             "quote": "T2 loué 300 € HC"},
+            {"kind": "garage", "rent_monthly": 50, "source": "annonce",
+             "quote": "3 garages loués 50 € chacun"},
+            {"kind": "logement", "label": "T3", "rent_monthly": 500, "source": "estime"}]
+    out = await server.rental_cashflow(120_000, lots=lots, listing_id="m1")
+    assert out["monthly"]["rent"] == 850 and len(out["lots"]) == 3
+    assert out["listing_id"] == "m1" and asked == [["m1"]]
+    assert "units" not in out and "Immeuble entier de 2 logements" in " ".join(out["assumptions"])
+
+    bad = [{**lots[0], "rent_monthly": 850}]
+    refused = await server.rental_cashflow(120_000, lots=bad, listing_id="m1")
+    assert refused["error"].startswith("invalid lots: lot 1 (T2) : aucun montant")
+    gone = await server.rental_cashflow(120_000, lots=lots, listing_id="zz")
+    assert "annonce zz introuvable dans le cache" in gone["error"]
+    for args in ({"rent_monthly": 850, "lots": lots}, {}):
+        error = (await server.rental_cashflow(120_000, **args))["error"]
+        assert error.startswith("invalid input: rent_monthly ou lots")
+    assert (await server.rental_cashflow(120_000, lots=[{"kind": "x"}]))["error"].startswith(
+        "invalid input: lot 1 : rent_monthly")
+    twice = await server.rental_cashflow(120_000, lots=lots[2:], rent_charges_monthly=40)
+    assert "avec lots, les charges vont dans chaque lot" in twice["error"]
+    plain = await server.rental_cashflow(120_000, 850)
+    assert "lots" not in plain and "listing_id" not in plain
+
+    def broken(ids):
+        raise RuntimeError("no listings.db")
+
+    monkeypatch.setattr(cache_search, "texts", broken)
+    lost = await server.rental_cashflow(120_000, lots=lots, listing_id="m1")
+    assert "introuvable dans le cache" in lost["error"]
+
+
+async def test_the_listing_facts_tool(monkeypatch):
+    from arpent import server
+    from arpent.tools import cache_search
+
+    found = {"listing": {"id": "m1"}, "description": AD, "facts": {"lots": []}}
+    monkeypatch.setattr(cache_search, "facts", lambda i: found if i == "m1" else None)
+    assert await server.listing_facts("m1") == found
+    assert (await server.listing_facts("zz")) == {
+        "error": "annonce inconnue : zz — reprends un id de search_cache"}
