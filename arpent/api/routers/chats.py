@@ -25,6 +25,7 @@ from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import Chat, ChatMessage, Document, User
 from ...assistant import agents, runs, service, turns, ui_tools
+from ...documents import store as doc_store
 from ..auth import current_user
 from ..ratelimit import CHAT
 from ..schemas import (
@@ -145,9 +146,15 @@ def rename_chat(chat_id: ChatId, body: ChatIn, db: DB, user: CurrentUser) -> Any
 @router.delete("/chats/{chat_id}", status_code=204, responses=_404)
 def delete_chat(chat_id: ChatId, db: DB, user: CurrentUser) -> Response:
     chat = _own_chat(db, user, chat_id)
+    # The images pasted here and never kept live only in this conversation.
+    pasted = [d for d in service.joined_documents(db, chat).values() if d.chat_only]
+    for doc in pasted:
+        db.delete(doc)
     db.execute(delete(ChatMessage).where(ChatMessage.chat_id == chat.id))
     db.delete(chat)
     db.commit()
+    for doc in pasted:
+        doc_store.remove(user.id, doc.id)
     return Response(status_code=204)
 
 

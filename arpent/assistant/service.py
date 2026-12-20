@@ -31,6 +31,7 @@ from . import (
     loop,
     mcp_bridge,
     memory,
+    profile,
     ui_tools,
 )
 from .providers import Image, Message, Provider, ToolCall, make
@@ -212,8 +213,13 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
     while msgs and msgs[0].role != "user":
         msgs.pop(0)
     msgs = well_formed(msgs)
-    # The knowledge base heads the conversation, framed as data (lot 16).
-    kept = memory.block(memory.load(db, chat.user_id) if remembered is None else remembered)
+    # The person's profile and knowledge base head the conversation, framed
+    # as data (lot 16).
+    user = db.get_one(User, chat.user_id)
+    kept = "\n\n".join(b for b in (
+        profile.block(user.profile, user.profile_updated_at),
+        memory.block(memory.load(db, chat.user_id) if remembered is None else remembered),
+    ) if b)
     if kept and msgs:
         first = msgs[0]
         msgs[0] = Message(first.role, f"{kept}\n\n{first.content}", first.tool_calls,
@@ -392,6 +398,15 @@ def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: 
     return council.CONSULT_AGENTS, c.consult
 
 
+def _keeper(db: Session, chat: Chat, docs: dict[str, Document],
+            routine: Optional[Routine]) -> Optional[profile.Keeper]:
+    """The profile and keep tools, for a person's question only: a scheduled
+    occurrence has nobody asking it to remember anything."""
+    if routine is not None:
+        return None
+    return profile.Keeper(db, db.get_one(User, chat.user_id), docs)
+
+
 async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  model_id: Optional[str],
                  disconnected: Callable[[], Awaitable[bool]] | None = None,
@@ -450,6 +465,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
             turn = loop.Turn(provider, box, assistant.exists, max_tokens=spec.max_output,
                              model=model_name,
                              documents=attachments.Library(library) if library else None,
+                             keeper=_keeper(db, chat, docs, routine),
                              consult=_council(assistant, agent, s_name, s_provider, s_spec),
                              shelf=shelf, deadline=deadline, check=True,
                              # A scheduled run has nobody to fill in a form.

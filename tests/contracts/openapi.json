@@ -275,6 +275,12 @@
       },
       "Body_upload_document_api_v1_documents_post": {
         "properties": {
+          "chat_only": {
+            "default": false,
+            "description": "une image collée dans une conversation : elle y reste, hors de la liste des documents",
+            "title": "Chat Only",
+            "type": "boolean"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "un PDF (10 Mo au plus) ou une image PNG, JPEG, GIF ou WebP (5 Mo au plus)",
@@ -1608,6 +1614,11 @@
           "chars": {
             "title": "Chars",
             "type": "integer"
+          },
+          "chat_only": {
+            "default": false,
+            "title": "Chat Only",
+            "type": "boolean"
           },
           "created_at": {
             "title": "Created At",
@@ -3918,6 +3929,46 @@
           "change_pct"
         ],
         "title": "PriceTrend",
+        "type": "object"
+      },
+      "ProfileIn": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ProfileIn",
+        "type": "object"
+      },
+      "ProfileOut": {
+        "description": "What the person wrote about themselves, read by the assistant in every\nconversation; `updated_at` None when never written.",
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ProfileOut",
         "type": "object"
       },
       "ProviderStatus": {
@@ -8585,7 +8636,7 @@
     },
     "/api/v1/documents": {
       "get": {
-        "description": "Vos documents, les plus récents d'abord.",
+        "description": "Vos documents, les plus récents d'abord ; sans les images collées dans\nune conversation et que vous n'avez pas demandé à garder.",
         "operationId": "list_documents_api_v1_documents_get",
         "responses": {
           "200": {
@@ -11138,6 +11189,98 @@
           }
         },
         "summary": "Change Password",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "get": {
+        "description": "« Mon profil » : ce que vous dites de vous à l'assistant (salaire, apport,\ncrédits…), qu'il lit dans toutes vos conversations.",
+        "operationId": "get_profile_api_v1_me_profile_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Get Profile",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "Remplace le profil ; un texte vide l'efface.",
+        "operationId": "put_profile_api_v1_me_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Profile",
         "tags": [
           "me"
         ]
