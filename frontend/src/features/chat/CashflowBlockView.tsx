@@ -27,7 +27,9 @@ function Regimes({ regimes }: { regimes: CashflowRegime[] }) {
           {r.available ? (
             <strong
               aria-current={r.chosen ? 'true' : undefined}
-              className={`tabular-nums ${tone(r.cashflow_after_tax)} ${r.chosen ? 'underline' : ''}`}
+              className={['tabular-nums', tone(r.cashflow_after_tax), r.chosen && 'underline']
+                .filter(Boolean)
+                .join(' ')}
             >
               {signed(r.cashflow_after_tax)}
             </strong>
@@ -115,7 +117,7 @@ function Rental({ item, best }: { item: CashflowItem; best: boolean }) {
           <h3 className="text-sm font-semibold">{label}</h3>
           <p className="text-xs text-muted">
             {eur(item.price)} · loyer {eur(m.rent)}
-            {m.rent_charges ? ` HC (+ ${eur(m.rent_charges)} de charges)` : ''}/mois
+            {m.rent_charges ? ` HC (+ ${eur(m.rent_charges)} de charges)` : null}/mois
             {item.rent_note && <span className="block">{item.rent_note}</span>}
           </p>
           {best && (

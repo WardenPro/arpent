@@ -244,13 +244,16 @@ describe('CashflowBlockView', () => {
     expect(marked[0]).toHaveClass('text-red-500', 'underline')
     const others = [...line.querySelectorAll('strong:not([aria-current])')]
     expect(others.map((e) => flat(e.textContent))).toEqual([flat(signed(29))])
-    expect(others[0]).toHaveClass('text-success-fg')
-    expect(others[0]).not.toHaveClass('underline')
+    expect(others[0]?.className).toBe('tabular-nums text-success-fg')
+    expect(marked[0]?.className).toBe('tabular-nums text-red-500 underline')
     expect(within(line).getByTitle('meublé LMNP, régime réel')).toBeInTheDocument()
   })
 
-  it('says nothing of regimes for a card stored before they were compared', () => {
-    draw(BLOCK)
+  it.each([
+    ['stored before they were compared', undefined],
+    ['with no regime at all', []],
+  ])('says nothing of regimes for a card %s', (_, regimes) => {
+    draw({ ...BLOCK, items: [item('A', 5, { regimes })] })
     expect(screen.queryByText(/selon le régime/)).toBeNull()
   })
 
@@ -264,6 +267,8 @@ describe('CashflowBlockView', () => {
         `loyer ${eur(1280).replace(/\s/g, ' ')} HC \\(\\+ ${eur(55).replace(/\s/g, ' ')} de charges\\)/mois`,
       ),
     )
-    expect(within(second).getByText(/loyer/).textContent).not.toMatch(/HC|charges/)
+    expect(within(second).getByText(/loyer/).textContent?.replace(/\s/g, ' ')).toBe(
+      `${eur(44500)} · loyer ${eur(460)}/mois`.replace(/\s/g, ' '),
+    )
   })
 })
