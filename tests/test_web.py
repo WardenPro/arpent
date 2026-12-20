@@ -392,6 +392,7 @@ def test_bad_bbox_is_a_400_not_a_traceback(client):
     assert client.get("/api/cells?bbox=nan,48,7,49").status_code == 400
     assert client.get(f"/api/cells?bbox={BBOX}&zoom=nan").status_code == 400
     assert client.get(f"/api/cells?bbox={BBOX}&res=11").status_code == 400
+    assert client.get("/api/cell/11/1").status_code == 400
 
 
 def test_unknown_metric_falls_back_instead_of_reaching_sql(client):
@@ -441,6 +442,18 @@ def test_risks_requires_a_point(client):
     assert client.get("/api/risks").status_code == 400
     assert client.get("/api/risks?lat=nan&lng=6").status_code == 400
     assert client.get("/api/risks?lat=49&lng=6&insee=abc").status_code == 400
+
+
+def test_risks_keeps_the_other_sources_when_one_fails(client, monkeypatch):
+    async def fake(kind, **kwargs):
+        if kind == "radon":
+            raise TimeoutError
+        return {"code": kwargs["code_insee"]}
+
+    monkeypatch.setattr(opendata, "georisques", fake)
+    result = client.get("/api/risks?lat=49&lng=6&insee=54395")
+    assert result.status_code == 200
+    assert result.json() == {k: {"code": "54395"} for k in ("rga", "sismicite", "gaspar")}
 
 
 def test_index_serves_the_map(client):

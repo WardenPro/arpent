@@ -361,6 +361,7 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 # Values we normalise ourselves at scrape time, so an exact match is right and
 # a substring one would let "A" (DPE) match every letter-A-containing label.
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
+FILTER_KEYS = frozenset(_NUM_FILTERS).union(_LIKE_FILTERS, _EXACT_FILTERS)
 
 # `sort` → ORDER BY. Server-side because the payload is capped at
 # LISTING_LIMIT: sorting only in the browser would sort the wrong 3000 rows.

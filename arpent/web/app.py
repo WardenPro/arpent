@@ -1,7 +1,4 @@
-"""Starlette app serving the map and its JSON.
-
-Starlette + uvicorn rather than FastAPI because both already ship with `mcp`:
-six read-only endpoints do not justify a new dependency.
+"""Starlette app serving the standalone map and the site's legacy map routes.
 
 Every DuckDB call goes through `asyncio.to_thread` — DuckDB is synchronous and
 holds the GIL for the duration of a scan, so calling it inline would stall the
@@ -13,12 +10,13 @@ import asyncio
 import logging
 import math
 import re
+from functools import wraps
 from pathlib import Path
-from typing import Optional
 
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import FileResponse, JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -37,10 +35,10 @@ RISK_KINDS = ("rga", "radon", "sismicite", "gaspar")
 MAX_SPAN_DEG = 12.0
 
 
-def _bbox(request) -> tuple[float, float, float, float]:
+def _bbox(request: Request) -> tuple[float, float, float, float]:
     """`bbox=west,south,east,north` → tuple, validated.
 
-    Raises ValueError, which `_json` turns into a 400 — the browser is a
+    Raises ValueError, which `_guard` turns into a 400 — the browser is a
     trust boundary like any other.
     """
     raw = request.query_params.get("bbox")
@@ -61,53 +59,52 @@ def _bbox(request) -> tuple[float, float, float, float]:
     return w, s, e, n
 
 
-def _res(request) -> int:
+def _checked_res(raw: str | int) -> int:
+    res = int(raw)
+    if not 0 <= res <= data.MAX_RES:
+        raise ValueError(f"res must be 0..{data.MAX_RES}")
+    return res
+
+
+def _res(request: Request) -> int:
     """Explicit `res`, else derived from `zoom`."""
     raw = request.query_params.get("res")
     if raw is not None:
-        res = int(raw)
-        if not 0 <= res <= data.MAX_RES:
-            raise ValueError(f"res must be 0..{data.MAX_RES}")
-        return res
+        return _checked_res(raw)
     zoom = float(request.query_params.get("zoom", 8))
     if not math.isfinite(zoom):
         raise ValueError("zoom must be finite")
     return data.res_for_zoom(zoom)
 
 
-async def _run(fn, *args, **kwargs):
-    return await asyncio.to_thread(fn, *args, **kwargs)
-
-
-def _guard(handler):
+def _guard(handler: RequestResponseEndpoint) -> RequestResponseEndpoint:
     """Turn a bad query string into a 400 instead of a 500 traceback."""
-    async def wrapped(request):
+    @wraps(handler)
+    async def wrapped(request: Request) -> Response:
         try:
             return await handler(request)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
-    wrapped.__name__ = handler.__name__
     return wrapped
 
 
-def _filters(request) -> dict:
+def _filters(request: Request) -> dict[str, str]:
     """The listing filters carried by this query string, and only those.
 
     `data.filter_sql` whitelists the keys again on its side; picking them out
     here keeps `bbox`, `zoom` and friends from ever looking like filters.
     """
-    keys = set(data._NUM_FILTERS) | set(data._LIKE_FILTERS) | set(data._EXACT_FILTERS)
-    return {k: v for k, v in request.query_params.items() if k in keys and v != ""}
+    return {k: v for k, v in request.query_params.items() if k in data.FILTER_KEYS and v != ""}
 
 
 @_guard
-async def cells(request):
+async def cells(request: Request) -> JSONResponse:
     """The mesh. `source=dvf` colours notarial sales, `source=listings` colours
     the ads themselves — the only mesh a car map can have."""
     source = request.query_params.get("source", "dvf")
     default = "median_price" if source == "listings" else "median_ppsqm"
     metric = request.query_params.get("metric", default)
-    payload = await _run(
+    payload = await asyncio.to_thread(
         data.mesh, _bbox(request), _res(request), metric,
         source=source, kind=request.query_params.get("kind") or None,
         filters=_filters(request),
@@ -116,10 +113,10 @@ async def cells(request):
 
 
 @_guard
-async def listings(request):
+async def listings(request: Request) -> JSONResponse:
     kind = request.query_params.get("kind", "for_sale")
     scored = request.query_params.get("scored", "1") != "0"
-    payload = await _run(
+    payload = await asyncio.to_thread(
         data.listings, _bbox(request), kind or None, scored=scored,
         filters=_filters(request), sort=request.query_params.get("sort"),
     )
@@ -127,48 +124,47 @@ async def listings(request):
 
 
 @_guard
-async def listing(request):
-    detail = await _run(data.listing, request.path_params["listing_id"])
+async def listing(request: Request) -> JSONResponse:
+    detail = await asyncio.to_thread(data.listing, request.path_params["listing_id"])
     if detail is None:
         return JSONResponse({"error": "unknown listing"}, status_code=404)
     return JSONResponse(detail)
 
 
 @_guard
-async def cell(request):
-    res, cell_id = int(request.path_params["res"]), request.path_params["cell_id"]
-    if not 0 <= res <= data.MAX_RES:
-        raise ValueError(f"res must be 0..{data.MAX_RES}")
+async def cell(request: Request) -> JSONResponse:
+    res = _checked_res(request.path_params["res"])
+    cell_id = request.path_params["cell_id"]
     if request.query_params.get("source") == "listings":
-        detail = await _run(
+        detail = await asyncio.to_thread(
             data.listing_cell, res, cell_id,
             kind=request.query_params.get("kind") or None, filters=_filters(request),
         )
     else:
-        detail = await _run(data.cell, res, cell_id)
+        detail = await asyncio.to_thread(data.cell, res, cell_id)
     if detail is None:
         return JSONResponse({"error": "unknown cell"}, status_code=404)
     return JSONResponse(detail)
 
 
 @_guard
-async def communes(request):
+async def communes(request: Request) -> JSONResponse:
     """Name search for the map's go-to box. No bbox: the point is to leave the
     view you are looking at."""
-    payload = await _run(data.communes, request.query_params.get("q", ""))
+    payload = await asyncio.to_thread(data.communes, request.query_params.get("q", ""))
     return JSONResponse(payload)
 
 
 @_guard
-async def summary(request):
-    payload = await _run(
+async def summary(request: Request) -> JSONResponse:
+    payload = await asyncio.to_thread(
         data.summary, _bbox(request), _res(request),
         kind=request.query_params.get("kind") or None, filters=_filters(request),
     )
     return JSONResponse(payload)
 
 
-async def risks(request):
+async def risks(request: Request) -> JSONResponse:
     """Géorisques for one point. Network-bound and best-effort: a dossier that
     renders without the risk block is better than one that fails to render."""
     try:
@@ -179,13 +175,13 @@ async def risks(request):
     if not (math.isfinite(lat) and math.isfinite(lng) and -90 <= lat <= 90
             and -180 <= lng <= 180):
         return JSONResponse({"error": "invalid coordinates"}, status_code=400)
-    insee: Optional[str] = request.query_params.get("insee")
+    insee = request.query_params.get("insee")
     if insee and not re.fullmatch(r"(?:[0-9]{5}|2[AB][0-9]{3})", insee, re.I):
         return JSONResponse({"error": "invalid INSEE code"}, status_code=400)
 
     from .. import opendata
 
-    async def one(kind: str):
+    async def one(kind: str) -> tuple[str, dict | None]:
         try:
             return kind, await asyncio.wait_for(
                 opendata.georisques(kind, code_insee=insee, lat=lat, lng=lng, limit=10),
@@ -199,7 +195,7 @@ async def risks(request):
     return JSONResponse({k: v for k, v in results if v is not None})
 
 
-async def index(request):
+async def index(request: Request) -> FileResponse:
     return FileResponse(STATIC / "index.html")
 
 
@@ -215,7 +211,7 @@ CSP = (
 )
 
 
-async def security_headers(request, call_next):
+async def security_headers(request: Request, call_next: RequestResponseEndpoint) -> Response:
     response = await call_next(request)
     # MapLibre's tiles/styles come from several HTTPS hosts. Executable
     # scripts are limited to this app and the pinned MapLibre CDN origin.
