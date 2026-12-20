@@ -46,6 +46,7 @@ scope = _load()
     "deploy/compose.yml",
     "deploy/Caddyfile",
     "docker/dvf/build_rents.py",
+    "docker/dvf/build_property_tax.py",
     "docker/dvf/build_dvf.py",
 ])
 def test_what_a_release_ships(path: str) -> None:

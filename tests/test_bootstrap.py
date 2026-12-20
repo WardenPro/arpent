@@ -104,6 +104,12 @@ def build(path):
                "UNION ALL SELECT 2024")
     return code
 """,
+    "build_property_tax.py": """
+def build(path):
+    code = _note("property_tax")
+    _sql(path, "CREATE OR REPLACE TABLE ref_property_tax AS SELECT 2025 AS year")
+    return code
+""",
 }
 
 
@@ -137,7 +143,8 @@ def world(tmp_path, monkeypatch):
     calls = tmp_path / "calls.jsonl"
     monkeypatch.setenv("ARPENT_BUILDERS_DIR", str(builders))
     monkeypatch.setenv("FAKE_CALLS", str(calls))
-    for name in ("DVF", "H3", "SECTIONS", "POIS", "RENTS", "DVF_EMPTY", "CRASH"):
+    for name in ("DVF", "H3", "SECTIONS", "POIS", "RENTS", "PROPERTY_TAX", "DVF_EMPTY",
+                 "CRASH"):
         monkeypatch.delenv(f"FAKE_{name}", raising=False)
     backfills = []
     monkeypatch.setattr(bootstrap, "backfill",
@@ -181,7 +188,7 @@ def world(tmp_path, monkeypatch):
     return World()
 
 
-ALL = ["dvf", "h3", "sections", "pois", "places", "rents"]
+ALL = ["dvf", "h3", "sections", "pois", "places", "rents", "property_tax"]
 
 
 # ------------------------------------------------------------------- runs
@@ -192,8 +199,8 @@ def test_an_empty_disk_gets_everything_in_order_and_dated(world):
     assert done == {
         "dvf": "construit (absent)", "h3": "construit (absent)",
         "sections": "construit (absent)", "pois": "construit (absent)",
-        "places": "construit (absent)", "rents": "construit (absent)", "insee": "fait",
-        "distances": "fait",
+        "places": "construit (absent)", "rents": "construit (absent)",
+        "property_tax": "construit (absent)", "insee": "fait", "distances": "fait",
     }
     assert world.dates() == {
         "dvf": ("2026-06-30", NOW, 2, True),
@@ -202,6 +209,7 @@ def test_an_empty_disk_gets_everything_in_order_and_dated(world):
         "pois": ("2026-12-01", NOW, 1, True),
         "places": ("2026-12-02", NOW, 1, True),
         "rents": ("2025", NOW, 2, True),
+        "property_tax": ("2025", NOW, 1, True),
     }
     assert world.backfills == [True]
 
@@ -587,7 +595,7 @@ def test_backfill_fills_the_ads_and_reports_a_failure(monkeypatch):
 
 def test_status_without_a_file_says_nothing_is_there(tmp_path):
     rows = bootstrap.status(tmp_path / "none.duckdb")
-    assert [r["rows"] for r in rows] == [0] * 6
+    assert [r["rows"] for r in rows] == [0] * 7
     assert bootstrap.describe(rows[0]) == (
         "ventes DVF                        0 lignes  données non datées, jamais daté")
 
@@ -598,7 +606,7 @@ def test_undated_data_is_not_called_incomplete(world):
     con.execute("DROP TABLE arpent_datasets")
     con.close()
     rows = bootstrap.status(world.path)
-    assert [r["complete"] for r in rows] == [True] * 6
+    assert [r["complete"] for r in rows] == [True] * 7
     assert bootstrap.describe(rows[5]) == (
         "loyers par commune                2 lignes  données non datées, jamais daté")
 
@@ -693,8 +701,8 @@ def test_dvf_db_info_returns_the_dates(world, monkeypatch):
     assert info["datasets"][-1] == {
         "name": "sections", "data_until": "2026-06-30",
         "built_at": "2026-12-19 08:00:00", "complete": True}
-    assert [d["name"] for d in info["datasets"]] == ["dvf", "h3", "places", "pois", "rents",
-                                                   "sections"]
+    assert [d["name"] for d in info["datasets"]] == ["dvf", "h3", "places", "pois",
+                                                   "property_tax", "rents", "sections"]
 
 
 def test_dvf_db_info_without_dates(tmp_path, monkeypatch):
