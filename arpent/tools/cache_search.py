@@ -231,10 +231,12 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
     """Share keyword matches between the totals and the recent pool without storing the bodies."""
     if with_pool:
         order = data.SORTS["recent"]
+        # equivalent mutant: DuckDB resolves COMPARABLE and comparable to the same column.
+        totals = _TOTALS.format(comparable="comparable")
         sql = f"""WITH matches AS MATERIALIZED (
                 SELECT id, last_seen_at, price, surface, {data.COMPARABLE_PRICE} AS comparable
                 FROM lbc.listings WHERE {where}
-            ), totals AS (SELECT {_TOTALS.format(comparable="comparable")} FROM matches),
+            ), totals AS (SELECT {totals} FROM matches),
             recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(RANK_POOL)})
             SELECT {_columns()}, totals.*
             FROM lbc.listings JOIN recent USING (id) CROSS JOIN totals
@@ -323,7 +325,8 @@ def _relevant_properties(pool: list[dict], q: Optional[str], page: slice) -> tup
     queue = []
     for i, row in enumerate(pool):
         estimate = pending.get(row["id"])
-        ceiling = round(estimate[1].score, 4) if estimate else -1.0
+        ceiling = round(estimate[1].score, 4) if estimate else -math.inf
+        # equivalent mutant: with a query every id has a hit count, without one all ids tie.
         queue.append((-hits.get(row["id"], 0), -ceiling, i))  # i breaks ties by recency, then id.
     heapq.heapify(queue)
     ranked: list[dict] = []

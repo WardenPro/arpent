@@ -123,6 +123,19 @@ def test_sale_warning_keeps_unicode_boundaries_and_rule_priority(text, expected)
     assert S.sale_warning({"kind": "for_sale", "title": "Lot", "description": text}) == expected
 
 
+def test_common_sale_skips_the_full_regexes_but_case_exceptions_still_reach_them(monkeypatch):
+    from unittest.mock import Mock
+
+    pattern, label = S.SPECIAL_SALES[0]
+    guard = Mock(wraps=pattern)
+    monkeypatch.setattr(S, "SPECIAL_SALES", [(guard, label)])
+    row = {"kind": "for_sale", "title": "Appartement T3, EXCLUSIVITÉ"}
+    assert S.sale_warning(row) is None
+    guard.search.assert_not_called()
+    assert S.sale_warning({**row, "description": "VİAGER occupé ı ſ"}) == "Viager"
+    guard.search.assert_called_once()
+
+
 def test_symbolic_sale_price_has_a_one_euro_threshold():
     assert S.sale_warning({"kind": "for_sale", "price": 1}) == "Prix symbolique"
     assert S.sale_warning({"kind": "for_sale", "price": 2}) is None
@@ -499,6 +512,28 @@ def test_text_can_only_reduce_a_property_score_and_keeps_dpe_last():
     assert [p.flag for p in final.penalties] == ["occupe_loue", "travaux", "dpe_f"]
     assert final.penalty_factor == 0.35 * 0.90 * 0.94
     assert 0 < final.score < base.score
+
+
+def test_listing_scoring_reuses_dvf_median_and_reads_both_text_fields(monkeypatch):
+    from unittest.mock import Mock
+
+    from arpent import market
+    from arpent.web import ranking
+
+    lm = market.LocalMarket(n=len(NANCY), median_ppsqm=2550, p25_ppsqm=2300, p75_ppsqm=2900,
+                            radius_m=400, sample=NANCY, surfaces=[45.0] * len(NANCY))
+    grade = Mock(wraps=S.grade_property)
+    finish = Mock(wraps=S.with_property_text)
+    monkeypatch.setattr(S, "grade_property", grade)
+    monkeypatch.setattr(S, "with_property_text", finish)
+    row = {"price": 70_000, "surface": 45, "title": "Appartement vendu loué",
+           "description": "Gros travaux", "dpe": "F"}
+    result = ranking.score_one(row, lm)
+    assert grade.call_args.kwargs["cohort_median"] == lm.median_ppsqm
+    assert result["price_per_sqm"] == 1555.56
+    assert [p["flag"] for p in result["penalties"]] == ["occupe_loue", "travaux_lourds", "dpe_f"]
+    ranking.score_one({"price": 70_000, "surface": 45}, lm)
+    assert finish.call_args.args[-1] == " "
 
 
 def test_the_map_and_the_detector_grade_the_same_listing_identically():

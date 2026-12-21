@@ -172,6 +172,19 @@ def test_selecting_a_single_market_preserves_the_full_batch_search_box(dvf):
     assert M.local_markets_sync(batch, property_type="apartment", only_keys=set()) == {}
 
 
+@pytest.mark.parametrize("basis", [M.BUILT, M.UNIT, M.LAND])
+def test_second_ranking_is_reserved_for_building_plots(basis):
+    sql = M._query([cand()], basis=basis, type_local=None, k=12).lower()
+    assert sql.count("row_number()") == (2 if basis == M.LAND else 1)
+    assert "where rn <= 12" in sql
+    if basis == M.LAND:
+        assert "or (flagged and rn_flag <= 12)" in sql
+        assert sql.count("filter (where rn <= 12)") == 7
+        assert sql.count("filter (where flagged and rn_flag <= 12)") == 7
+    else:
+        assert "rn_flag" not in sql and "filter (where" not in sql
+
+
 def test_nearest_sales_win_when_k_is_reached(dvf):
     """k-nearest, not "everything in the box": the close cluster decides."""
     for _ in range(12):

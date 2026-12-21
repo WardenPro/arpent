@@ -427,6 +427,32 @@ def test_ranked_keyword_without_matches_has_empty_totals(reg):
     assert result["median_price"] is result["median_ppsqm"] is result["ranked_within"] is None
 
 
+@pytest.mark.parametrize("params, use_pool", [
+    ({}, True),
+    ({"kind": "for_rent"}, False),
+    ({"sort": "recent"}, False),
+    ({"q": None}, False),
+    ({"offset": cache_search.RANK_POOL - 1}, True),
+    ({"offset": cache_search.RANK_POOL}, False),
+])
+def test_only_ranked_sales_with_a_keyword_fetch_the_pool_in_the_summary(params, use_pool):
+    cq = CacheQuery(**({"sort": "relevance", "q": "piscine"} | params))
+    with patch.object(cache_search, "_summary", return_value=({"total": 0}, [])) as summary:
+        assert cache_search.search(cq)["listings"] == []
+    assert summary.call_args.kwargs["with_pool"] is use_pool
+
+
+def test_relevance_breaks_rounded_ties_by_recency_and_skips_lower_estimates():
+    pool = [_row(key) for key in ("unscored", "lower", "new", "old")]
+    estimates = {key: (None, SimpleNamespace(score=value))
+                 for key, value in (("lower", 0.57), ("new", 0.65001), ("old", 0.65004))}
+    with patch.object(cache_search.ranking, "property_estimates", return_value=estimates), \
+            patch.object(cache_search.ranking, "score_one", return_value={"score": 0.65}) as finish:
+        rows, _ = cache_search._relevant_properties(pool, None, slice(0, 1))
+    assert rows == [pool[2]]
+    finish.assert_called_once_with(pool[2], None, SimpleNamespace(score=0.65001))
+
+
 def test_relevance_falls_back_to_the_deal_score_without_keywords(reg):
     listings = search(sort="relevance", property_type="apartment", city="Nancy")["listings"]
     scores = [(l["market"] or {}).get("score") for l in listings]

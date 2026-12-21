@@ -590,6 +590,13 @@ def population_sql(basis: str) -> dict[str, str]:
     return dict(_BASIS_SQL[basis])
 
 
+# One group in _pick's column order, repeated for building plots on land.
+_NEAREST_STATS = (
+    "count(*)", "median(value)", "quantile_cont(value, 0.25)", "quantile_cont(value, 0.75)",
+    "max(dist_m)", "list(value)", "list(dim)",
+)
+
+
 def _query(
     candidates: Sequence[Candidate],
     *,
@@ -617,16 +624,15 @@ def _query(
     band = "" if b["dim"] == "NULL" else (
         "AND d.dim BETWEEN c.dim * (1 - ?) AND c.dim * (1 + ?)"
     )
-    stats = ("count(*)", "median(value)", "quantile_cont(value, 0.25)",
-             "quantile_cont(value, 0.75)", "max(dist_m)", "list(value)", "list(dim)")
     order = f"{dist}, {SALE_TIEBREAK}"
     nearest = f"rn <= {int(k)}"
     plot_rank = ""
-    agg = ", ".join(stats)
+    agg = ", ".join(_NEAREST_STATS)
     if basis == LAND:
         plot_rank = f", row_number() OVER (PARTITION BY c.cid, d.flagged ORDER BY {order}) AS rn_flag"
         building = f"flagged AND rn_flag <= {int(k)}"
-        agg = ", ".join(f"{fn} FILTER (WHERE {cond})" for cond in (nearest, building) for fn in stats)
+        agg = ", ".join(f"{fn} FILTER (WHERE {cond})"
+                        for cond in (nearest, building) for fn in _NEAREST_STATS)
         nearest = f"{nearest} OR ({building})"
     # DuckDB infers DECIMAL for the VALUES literals. Convert each candidate
     # once instead of repeating the casts for every nearby sale in the join.
