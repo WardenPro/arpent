@@ -38,6 +38,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 
+from ..tools import keywords
 from .providers.base import ToolSpec
 
 NEVER = frozenset({"proxy_fetch", "proxy_probe", "shutdown_browser", "scrape_backends"})
@@ -45,6 +46,8 @@ PAID = frozenset({"search", "get_listing"})
 # Tools that scrape live once paid tools are allowed (dossier: scrape=True).
 LIVE = PAID | {"dossier"}
 MAX_RESULT_CHARS = 12_000
+PROPERTY_PAGE_CHARS = 32_000
+MIN_EXCERPT_CHARS = 128
 # While a call runs, the server is pinged this often; a ping that fails means
 # it is gone. One that only times out does not: a busy server is still there.
 PING_EVERY_S = 10.0
@@ -67,7 +70,7 @@ def mcp_url() -> str:
 class ToolPolicy:
     allow_paid: bool = False
     allowlist: Optional[frozenset[str]] = None  # None = every safe tool
-    max_chars: int = MAX_RESULT_CHARS
+    max_chars: Optional[int] = None
 
     def permits(self, name: str) -> bool:
         if name in NEVER or (name in PAID and not self.allow_paid):
@@ -132,7 +135,7 @@ class ToolBox:
         for attempt in range(2):
             try:
                 result = await self._watched(self.session.call_tool(name, args))
-                return clip(render(result), self.policy.max_chars), bool(result.isError)
+                return _answer(name, args, result, self.policy.max_chars)
             except Exception as e:
                 lost = _lost(e)
                 if lost is None:
@@ -272,6 +275,88 @@ def render(result: CallToolResult) -> str:
             data = data["result"]
         return json.dumps(data, ensure_ascii=False, default=str)
     return "\n".join(c.text for c in result.content if isinstance(c, TextContent))
+
+
+def _answer(name: str, args: dict, result: CallToolResult, limit: Optional[int]) -> tuple[str, bool]:
+    text = render(result)
+    properties = name == "search_cache" and args.get("kind") != "car"
+    if result.isError or not (properties or name in {"detect_underpriced", "listing_facts"}):
+        return clip(text, MAX_RESULT_CHARS if limit is None else limit), bool(result.isError)
+    budget = PROPERTY_PAGE_CHARS if limit is None else limit
+    try:
+        page = json.loads(text)
+    except ValueError:
+        page = None  # equivalent mutant: both None and "" fail the object check below.
+    if not isinstance(page, dict):
+        return _error(name, "réponse illisible"), True
+    answer = _property_page(page, args.get("q"), budget)
+    if len(answer) <= budget:
+        return answer, False
+    if name == "listing_facts":
+        # A long list of quoted rents can outweigh the original ad itself.
+        page.pop("facts", None)
+        page["note"] = "Données locatives extraites trop volumineuses. Lis la description originale."
+        answer = _json(page)
+        if len(answer) <= budget:
+            return answer, False
+        return _error(name, "extrait trop volumineux"), True
+    return _error(name, "résultat trop volumineux, demande moins de biens"), True
+
+
+def _json(data: dict) -> str:
+    # equivalent mutant: ensure_ascii=None is falsy too.
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def _property_page(page: dict, q: Optional[str], limit: int) -> str:
+    """Keep the whole page in the model's context, sharing space between descriptions."""
+    rows = page.get("listings")
+    if not rows:
+        return _json(page)
+    # present_listings fetches photos by id. URLs can outweigh the whole description.
+    for row in rows:
+        row.pop("images", None)
+    result = _json(page)
+    if len(result) <= limit:
+        return result
+
+    descriptions = [row["excerpt"] for row in rows]
+    if fitted := _fit(page, descriptions, q, limit):
+        return fitted
+
+    # On a crowded page even the metadata can be too large. Keep a way to
+    # read every ad and use any space left for the matching passages.
+    page["note"] = "Résultats abrégés. Relance search_cache avec page_size=5 pour lire les fiches."
+    page["listings"] = [_brief(row) for row in rows]
+    return _fit(page, descriptions, q, limit) or _json(page)
+
+
+def _fit(page: dict, descriptions: list[str], q: Optional[str], limit: int) -> Optional[str]:
+    rows = page["listings"]
+    for row in rows:
+        row["excerpt"] = ""
+    size = (limit - len(_json(page))) // len(rows)
+    while size >= MIN_EXCERPT_CHARS:
+        for i, row in enumerate(rows):
+            row["excerpt"] = keywords.excerpt(descriptions[i], q, size)
+        result = _json(page)
+        if len(result) <= limit:
+            return result
+        size //= 2  # Quotes, backslashes and control characters expand in JSON.
+
+    for row in rows:
+        del row["excerpt"]
+    return None
+
+
+def _brief(row: dict) -> dict:
+    keys = ("id", "price", "surface", "city", "dpe", "price_warning")
+    brief = {key: row[key] for key in keys if row.get(key) is not None}
+    if title := row.get("title"):
+        brief["title"] = keywords.excerpt(title, None, 100)
+    if market := row.get("market"):
+        brief["market"] = {"score": market["score"], "decote_pct": market["decote_pct"]}
+    return brief
 
 
 def clip(text: str, limit: int) -> str:

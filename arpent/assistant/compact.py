@@ -1,7 +1,7 @@
 """What earlier turns read stays out of the context; the model greps it back.
 
 A conversation is re-sent in full at every model call. A `dossier` or a
-`search_cache` answer (up to `mcp_bridge.MAX_RESULT_CHARS`) read three
+`search_cache` answer (up to `mcp_bridge.PROPERTY_PAGE_CHARS`) read three
 messages ago would otherwise be paid for again at every call of every later
 turn, though the model already drew its conclusions from it.
 

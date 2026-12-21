@@ -39,6 +39,11 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   OpenAI, OpenRouter…) — qui interroge ce MCP. Les fournisseurs se déclarent
   dans `providers.yaml`, à la façon d'opencode (voir
   `deploy/providers.example.yaml`) ; les clés restent dans l'environnement.
+  Pour les recherches immobilières en cache, le chat partage un budget de
+  32 000 caractères entre les annonces de la page, données de marché comprises.
+  Les grandes pages peuvent donc contenir des fiches abrégées. Le Chasseur
+  d'affaires peut relire une description complète avec `listing_facts`.
+  Les photos sont chargées par le site à partir des identifiants des annonces.
   Le site ne déclenche jamais de scraping payant ;
 - **la carte** sur `/carte` (`GET /api/v1/map/communes?bbox=`) : prix de
   vente au m² par commune dans la zone affichée (six classes), bulles orange

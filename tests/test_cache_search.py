@@ -317,6 +317,36 @@ async def test_mcp_tool_wraps_the_same_search(explorer):
     assert out["listings"][0]["id"] == "pro-flat"
 
 
+async def test_chat_reads_every_listing_including_late_matches(explorer):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from arpent import server
+    from arpent.assistant.mcp_bridge import ToolBox
+
+    intro = "Maison familiale avec un grand terrain arboré. "
+    details = "Sans piscine mais avec possibilité de construction."
+    photos = [f"https://example.org/{i}/" + "a" * 250 for i in range(20)]
+    ads = [_ad(f"p{i}", 85_000 + i, title="Jardin", desc=intro * 180 + details, images=photos)
+           for i in range(10)]
+    with sqlite3.connect(explorer / "listings.db") as db:
+        db.executemany(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", ads)
+    filters = {"q": "piscine", "sort": "relevance"}
+    page = cache_search.search(CacheQuery(**filters, page_size=10))
+    assert len(page["listings"][0]["excerpt"]) <= 281
+    assert page["listings"][0]["images"] == photos
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        text, error = await ToolBox(session).call("search_cache", filters)
+    assert not error and len(text) <= 32_000
+    model = json.loads(text)
+    assert model["total"] == 10 and ids(model) == ids(page)
+    for shown, listing in zip(model["listings"], page["listings"], strict=True):
+        assert shown["market"] == listing["market"]
+        assert shown["price"] == listing["price"]
+        assert len(shown["excerpt"]) > 1000
+        assert shown["excerpt"].startswith(intro)
+        assert details in shown["excerpt"]
+
+
 async def test_hunter_can_read_the_complete_description_in_parts(explorer):
     from mcp.shared.memory import create_connected_server_and_client_session
 
