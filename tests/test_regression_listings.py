@@ -442,12 +442,26 @@ def test_only_ranked_sales_with_a_keyword_fetch_the_pool_in_the_summary(params, 
     assert summary.call_args.kwargs["with_pool"] is use_pool
 
 
+def test_chat_excerpts_reach_late_keywords_without_changing_explorer_cards():
+    ending = "Sans piscine."
+    row = _row("d", lat=None, description="Maison avec jardin. " * 400 + ending)
+    cq = CacheQuery(q="piscine")
+    with patch.object(cache_search, "_summary", return_value=({"total": 1}, None)), \
+            patch.object(cache_search, "_rows", return_value=[row]):
+        [card] = cache_search.search(cq)["listings"]
+        [chat] = cache_search.search(cq, for_assistant=True)["listings"]
+    assert len(card.pop("excerpt")) <= 281
+    body = chat.pop("excerpt")
+    assert 5000 < len(body) <= 6000 and body.endswith(ending)
+    assert card == chat
+
+
 def test_relevance_breaks_rounded_ties_by_recency_and_skips_lower_estimates():
     pool = [_row(key) for key in ("unscored", "lower", "new", "old")]
     estimates = {key: (None, SimpleNamespace(score=value))
                  for key, value in (("lower", 0.57), ("new", 0.65001), ("old", 0.65004))}
     with patch.object(cache_search.ranking, "property_estimates", return_value=estimates), \
-            patch.object(cache_search.ranking, "score_one", return_value={"score": 0.65}) as finish:
+            patch.object(cache_search.ranking, "score_one", autospec=True, return_value={"score": 0.65}) as finish:
         rows, _ = cache_search._relevant_properties(pool, None, slice(0, 1))
     assert rows == [pool[2]]
     finish.assert_called_once_with(pool[2], None, SimpleNamespace(score=0.65001))
