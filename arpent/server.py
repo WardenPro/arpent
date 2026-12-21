@@ -1324,6 +1324,10 @@ async def search_cache(
       ppsqm_asc | ppsqm_desc | surface_desc | station_asc | school_asc
 
     Results carry `proximity` in metres, approximate (blurred ad point).
+    For properties, `excerpt` includes the description or selected passages
+    around the keywords. Check the wording before claiming an amenity exists
+    (e.g. "sans piscine"). Use `listing_facts(listing_id)` when available
+    to read the original text, or request a smaller page for more detail.
 
     An empty result means "not indexed here yet", not "nothing on the market":
     say so, and offer `search` (paid) only if the user wants live results.
@@ -1340,7 +1344,7 @@ async def search_cache(
         cq = cache_search.CacheQuery(**params)
     except ValueError as e:
         return {"error": f"invalid filters: {e}"}
-    return await asyncio.to_thread(cache_search.search, cq)
+    return await asyncio.to_thread(cache_search.search, cq, for_assistant=cq.kind != "car")
 
 
 @mcp.tool()
@@ -1542,8 +1546,11 @@ def _cached_texts(ids: list[str]) -> dict[str, str]:
 
 
 @mcp.tool()
-async def listing_facts(listing_id: str) -> dict:
-    """What a cached ad says about its rents — read in its text, free.
+async def listing_facts(listing_id: str, part: int = 1) -> dict:
+    """Read a cached property's original description and rental facts, free.
+
+    Check details missing from a search excerpt here. Read `description`
+    from part 1 through `parts` in order. Facts always cover the entire ad.
 
     For the cash-flow of an ad (a building, a flat « vendu loué »): its lots
     and their rents (HC or CC), charges, rented garages, taxe foncière,
@@ -1552,12 +1559,11 @@ async def listing_facts(listing_id: str) -> dict:
     (and `units`, `property_tax_annual`); add the lots the ad does not price
     with `source: "estime"`. `unclear` lists what the ad leaves open (a CC
     rent without its charges, an estimated rent, a total that is not the sum
-    of the lots): say each one, never settle it yourself. Also returns the
-    whole description, to read what the extraction missed.
+    of the lots): say each one, never settle it yourself.
     """
     from .tools import cache_search
 
-    found = await asyncio.to_thread(cache_search.facts, listing_id)
+    found = await asyncio.to_thread(cache_search.facts, listing_id, part)
     if found is None:
         return {"error": f"annonce inconnue : {listing_id} — reprends un id de search_cache"}
     return found

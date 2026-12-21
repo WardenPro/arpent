@@ -65,6 +65,7 @@
       "dossier",
       "dvf_stats",
       "geocode",
+      "listing_facts",
       "listings_gap",
       "search_cache"
     ]

@@ -909,12 +909,17 @@
     }
   },
   "listing_facts": {
-    "description_head": "What a cached ad says about its rents — read in its text, free.",
+    "description_head": "Read a cached property's original description and rental facts, free.",
     "input": {
       "properties": {
         "listing_id": {
           "title": "Listing Id",
           "type": "string"
+        },
+        "part": {
+          "default": 1,
+          "title": "Part",
+          "type": "integer"
         }
       },
       "required": [

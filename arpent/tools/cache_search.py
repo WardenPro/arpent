@@ -41,6 +41,7 @@ log = logging.getLogger(__name__)
 
 RANK_POOL = 1000
 EXCERPT_CHARS = 280
+DESCRIPTION_CHARS = 6000
 # "Nouvelle annonce" badge: first seen by us within this window.
 NEW_DAYS = 3
 DPE_LETTERS = "ABCDEFG"
@@ -265,7 +266,7 @@ def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list
 
 # ------------------------------------------------------------ assembly
 
-def search(cq: CacheQuery) -> dict:
+def search(cq: CacheQuery, *, for_assistant: bool = False) -> dict:
     """One page of matches, each with its market position, plus a summary."""
     where, params = where_clause(cq)
     offset = (cq.page - 1) * cq.page_size
@@ -291,7 +292,8 @@ def search(cq: CacheQuery) -> dict:
         "page": offset // cq.page_size + 1,
         "page_size": cq.page_size,
         "ranked_within": ranked_within,
-        "listings": [card(r, scores.get(r["id"])) for r in rows],
+        "listings": [card(r, scores.get(r["id"]), assistant=cq if for_assistant else None)
+                     for r in rows],
     }
 
 
@@ -360,7 +362,7 @@ def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dic
     return sorted(rows, key=discount if cq.sort == "discount" else relevance)
 
 
-def card(row: dict, scored: Optional[dict]) -> dict:
+def card(row: dict, scored: Optional[dict], *, assistant: Optional[CacheQuery] = None) -> dict:
     """The explorer card's payload: listing fields, photos, excerpt, market."""
     desc = row.get("description") or ""
     first_seen = row.get("first_seen_at") or 0
@@ -374,7 +376,8 @@ def card(row: dict, scored: Optional[dict]) -> dict:
         )
     }
     out["images"] = parse_images(row.get("images"))
-    out["excerpt"] = _excerpt(desc)
+    out["excerpt"] = (keywords.excerpt(desc, assistant.q, DESCRIPTION_CHARS)
+                      if assistant else _excerpt(desc))
     warning = scoring.sale_warning(row)
     if warning:
         out["price_warning"] = warning
@@ -524,11 +527,10 @@ def texts(ids: list[str]) -> dict[str, str]:
 # the ad and read its quotes in their place.
 FACTS_FIELDS = ("id", "title", "url", "price", "surface", "rooms", "property_type", "dpe",
                 "city", "zipcode", "insee_code")
-DESCRIPTION_CHARS = 6000
 
 
-def facts(listing_id: str) -> Optional[dict]:
-    """One cached ad's rental facts (`listing_facts.extract`), with its text."""
+def facts(listing_id: str, part: int = 1) -> Optional[dict]:
+    """Read the whole ad for rental facts, returning one part of its original text."""
     from ..listing_facts import extract
 
     sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?"  # nosec B608 — fixed columns
@@ -537,5 +539,10 @@ def facts(listing_id: str) -> Optional[dict]:
         return None
     row = rows[0]
     desc = row.pop("description") or ""
-    return {"listing": row, "description": desc[:DESCRIPTION_CHARS],
+    parts = max(1, math.ceil(len(desc) / DESCRIPTION_CHARS))
+    if not 1 <= part <= parts:
+        return {"error": f"description : partie hors limites (1 à {parts})"}
+    start = (part - 1) * DESCRIPTION_CHARS
+    return {"listing": row, "description": desc[start:start + DESCRIPTION_CHARS],
+            "part": part, "parts": parts,
             "facts": extract(row.get("title"), desc, dpe=row.get("dpe"))}

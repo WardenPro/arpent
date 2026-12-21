@@ -95,6 +95,92 @@ def test_terms_fold_and_cap():
     assert len(keywords.terms(",".join(["a"] * 50))) == keywords.MAX_TERMS
 
 
+def test_long_excerpts_preserve_separate_matches_in_source_order():
+    msg = ("Début du texte. " * 120 + "Vue imprenable sur la MÉR. " + "Jardin. " * 250
+           + "Piscine interdite par la copropriété.")
+    excerpt = keywords.excerpt(msg, "piscine, vue mer, piscine", 1000)
+    assert 990 <= len(excerpt) <= 1000 and excerpt.startswith("Début du texte.")
+    assert excerpt.index("Vue imprenable sur la MÉR.") < excerpt.index("Piscine interdite")
+    assert excerpt.count("Piscine") == 1
+    assert keywords.excerpt(msg, "Début, absent", 1000) == keywords.excerpt(msg, None, 1000)
+
+
+def test_excerpt_limits_preserve_short_text_and_compact_whitespace_only_if_needed():
+    assert keywords.excerpt("T3\n  à Nancy", None, 12) == "T3\n  à Nancy"
+    assert keywords.excerpt("T3\n  à Nancy", None, 10) == "T3 à Nancy"
+    assert keywords.excerpt("1234567890", None, 8) == "1234567…"
+
+
+@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150])
+def test_excerpt_points_into_the_original_text_after_folding(prefix):
+    detail = "Sans piscine. "
+    text = prefix + " " + detail + "Jardin. " * 200
+    result = keywords.excerpt(text, "piscine", 500)
+    assert detail in result and len(result) <= 500
+    text = prefix + " piscine"
+    assert keywords._matches(text, "piscine") == [(len(text), len(prefix) + 1)]
+
+
+def test_excerpt_spends_space_on_distinct_passages_only():
+    msg = "x" * 400 + " Bord de mer. " + "y" * 400 + " Commerces. Sans piscine. Terrasse."
+    out = keywords.excerpt(msg, "mer, terrasse, piscine", 400)
+    assert out.index("Bord de mer.") < out.index("Sans piscine.")
+    assert out.count("Terrasse.") == 1 and out.endswith("Terrasse.")
+    assert out.count("…") == 2
+    assert len(out) == 400
+
+
+def test_overlapping_passages_preserve_negation_and_words_at_their_join():
+    # At 192 characters the 2nd window starts on "piscine". Its own
+    # window must still reach back to "Sans", without duplicating text.
+    detail = "Sans piscine en bois terrasse plein sud."
+    text = "a" * 300 + " " + detail
+    out = keywords.excerpt(text, "piscine, terrasse", 192)
+    assert out.endswith(detail) and out.count("piscine") == 1
+    assert len(out) <= 192
+    # A passage that reaches the exact end needs no trailing ellipsis.
+    edge = "a" * 300 + " piscine " + "b" * 56
+    assert keywords.excerpt(edge, "piscine", 192).endswith(" piscine " + "b" * 56)
+
+
+def test_long_phrase_keeps_the_last_word_in_a_narrow_passage():
+    phrase = "piscine extérieure entièrement rénovée"
+    text = "x" * 300 + " " + phrase + " " + "y" * 300 + " garage"
+    assert phrase in keywords.excerpt(text, "piscine rénovée, garage", 192)
+
+
+def test_excerpt_preserves_as_much_of_the_opening_as_the_matching_passage_allows():
+    text = "a" * 1300 + " Sans piscine. " + "z" * 400
+    # One third of the passage gives context before the keyword. Both
+    # ellipses and the separator count towards the character limit.
+    for limit, width in ((200, 100), (1000, 240)):
+        start = text.index("piscine") - width // 3
+        expected = "a" * (limit - width - 3) + "… " + text[start:start + width] + "…"
+        assert keywords.excerpt(text, "piscine", limit) == expected
+    on_edge = "x" * 152 + " piscine" + " y" * 120
+    assert keywords.excerpt(on_edge, "piscine", 161) == on_edge[:160] + "…"
+    assert "… " in keywords.excerpt(on_edge, "piscine", 160)
+    assert keywords.excerpt("1234 6789", None, 6) == "1234…"
+
+
+def test_excerpt_does_not_fold_a_long_description_without_keywords(monkeypatch):
+    def unexpected(text):
+        pytest.fail("A description without a keyword needs no accent folding")
+
+    monkeypatch.setattr(keywords, "fold", unexpected)
+    assert keywords.excerpt("a" * 4000, None, 256) == "a" * 255 + "…"
+
+
+def test_excerpt_folds_the_long_body_only_once_when_offsets_are_aligned(monkeypatch):
+    from unittest.mock import Mock
+
+    spy = Mock(wraps=keywords.fold)
+    monkeypatch.setattr(keywords, "fold", spy)
+    text = "é" * 5000 + " SANS PISCINE"
+    assert keywords.excerpt(text, "piscine", 400).endswith("SANS PISCINE")
+    assert [c.args[0] for c in spy.call_args_list if len(c.args[0]) > 200] == [text]
+
+
 @given(st.text(max_size=300))
 @settings(max_examples=examples(200), deadline=None)
 def test_any_query_yields_metacharacter_free_patterns(q):
@@ -231,6 +317,35 @@ async def test_mcp_tool_wraps_the_same_search(explorer):
     assert out["listings"][0]["id"] == "pro-flat"
 
 
+async def test_hunter_can_read_the_complete_description_in_parts(explorer):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from arpent import server
+    from arpent.assistant import agents
+    from arpent.assistant.mcp_bridge import ToolBox, ToolPolicy
+
+    body = 'Maison. "Jardin".\n' * 700 + "Taxe foncière : 900 €."
+    with sqlite3.connect(explorer / "listings.db") as db:
+        db.execute("UPDATE listings SET description=? WHERE id='seaview'", (body,))
+    hunter = agents.specialist("chasseur-affaires")
+    policy = ToolPolicy(allowlist=frozenset(hunter.tools))
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        box = ToolBox(session, policy)
+        parts = []
+        for n in (1, 2, 3):
+            text, error = await box.call("listing_facts", {"listing_id": "seaview", "part": n})
+            assert not error
+            result = json.loads(text)
+            assert (result["part"], result["parts"]) == (n, 3)
+            assert result["facts"]["property_tax_annual"]["amount"] == 900
+            parts.append(result["description"])
+        assert len(parts[0]) == len(parts[1]) == 6000
+        assert "".join(parts) == body
+        for n in (0, 4):
+            text, _ = await box.call("listing_facts", {"listing_id": "seaview", "part": n})
+            assert json.loads(text)["error"] == "description : partie hors limites (1 à 3)"
+
+
 async def test_mcp_tool_reports_bad_filters_instead_of_raising(explorer):
     from arpent import server
     assert "invalid filters" in (await server.search_cache(kind="boat"))["error"]
@@ -320,6 +435,7 @@ def test_the_facts_of_an_ad_without_description(explorer):
     conn.close()
     found = cache_search.facts("titled")
     assert found["description"] == ""
+    assert found["parts"] == found["part"] == 1
     assert [lot["quote"] for lot in found["facts"]["lots"]] == ["Studio loué 380 € HC"]
 
 

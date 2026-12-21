@@ -71,7 +71,7 @@ SEED: tuple[Seed, ...] = (
          "Trouve les annonces sous le prix du marché, et pourquoi elles le sont.",
          "Tu cherches les bonnes affaires parmi les annonces en cache et tu expliques "
          "chaque décote (viager, travaux, erreur de surface…) avant de la vanter.",
-         "logement", ("search_cache", "detect_underpriced", "listings_gap", "dossier",
+         "logement", ("search_cache", "listing_facts", "detect_underpriced", "listings_gap", "dossier",
                       "geocode", "dvf_stats"),
          examples=("Quelles maisons sous le prix du marché autour de Chambéry ?",
                    "Pourquoi cette annonce est-elle si peu chère ?")),
