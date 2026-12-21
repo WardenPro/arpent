@@ -590,6 +590,13 @@ def population_sql(basis: str) -> dict[str, str]:
     return dict(_BASIS_SQL[basis])
 
 
+# One group in _pick's column order, repeated for building plots on land.
+_NEAREST_STATS = (
+    "count(*)", "median(value)", "quantile_cont(value, 0.25)", "quantile_cont(value, 0.75)",
+    "max(dist_m)", "list(value)", "list(dim)",
+)
+
+
 def _query(
     candidates: Sequence[Candidate],
     *,
@@ -601,9 +608,8 @@ def _query(
     nearest per candidate and aggregate. `clean` is evaluated once for the
     whole batch rather than per candidate.
 
-    Two rankings per candidate, not one: `rn` over the whole population and
-    `rn_flag` over the flagged subset, so the aggregates below can serve
-    "nearest plots" and "nearest building plots" from a single scan.
+    Only land needs a second ranking to find the nearest building plots
+    even when they fall outside the k nearest plots overall.
     """
     b = _BASIS_SQL[basis]
     # equivalent mutant: DuckDB resolves C.LAT and c.lat to the same column
@@ -618,19 +624,16 @@ def _query(
     band = "" if b["dim"] == "NULL" else (
         "AND d.dim BETWEEN c.dim * (1 - ?) AND c.dim * (1 + ?)"
     )
-    agg = ", ".join(
-        f"""{fn} FILTER (WHERE {cond}) AS {name}"""
-        for cond, suffix in (("rn <= {k}", ""), ("flagged AND rn_flag <= {k}", "_f"))
-        for fn, name in (
-            ("count(*)", f"n{suffix}"),
-            ("median(value)", f"median{suffix}"),
-            ("quantile_cont(value, 0.25)", f"p25{suffix}"),
-            ("quantile_cont(value, 0.75)", f"p75{suffix}"),
-            ("max(dist_m)", f"radius{suffix}"),
-            ("list(value)", f"sample{suffix}"),
-            ("list(dim)", f"dims{suffix}"),
-        )
-    ).format(k=int(k))
+    order = f"{dist}, {SALE_TIEBREAK}"
+    nearest = f"rn <= {int(k)}"
+    plot_rank = ""
+    agg = ", ".join(_NEAREST_STATS)
+    if basis == LAND:
+        plot_rank = f", row_number() OVER (PARTITION BY c.cid, d.flagged ORDER BY {order}) AS rn_flag"
+        building = f"flagged AND rn_flag <= {int(k)}"
+        agg = ", ".join(f"{fn} FILTER (WHERE {cond})"
+                        for cond in (nearest, building) for fn in _NEAREST_STATS)
+        nearest = f"{nearest} OR ({building})"
     # DuckDB infers DECIMAL for the VALUES literals. Convert each candidate
     # once instead of repeating the casts for every nearby sale in the join.
     return f"""
@@ -654,9 +657,7 @@ def _query(
         pairs AS (
             SELECT c.cid, d.value, d.dim, d.flagged,
                    {dist} AS dist_m,
-                   row_number() OVER (PARTITION BY c.cid ORDER BY {dist}, {SALE_TIEBREAK}) AS rn,
-                   row_number() OVER (PARTITION BY c.cid, d.flagged
-                                      ORDER BY {dist}, {SALE_TIEBREAK}) AS rn_flag
+                   row_number() OVER (PARTITION BY c.cid ORDER BY {order}) AS rn{plot_rank}
             FROM cand c
             JOIN clean d
               ON d.latitude  BETWEEN c.lat - ? AND c.lat + ?
@@ -665,6 +666,7 @@ def _query(
         )
         SELECT cid, {agg}
         FROM pairs
+        WHERE {nearest}
         GROUP BY cid
     """
 
@@ -673,6 +675,7 @@ def local_markets_sync(
     candidates: Sequence[Candidate],
     *,
     property_type: Optional[str] = None,
+    only_keys: Optional[set[str]] = None,
     k: int = DEFAULT_K,
     radius_m: float = DEFAULT_MAX_RADIUS_M,
     surface_band: float = DEFAULT_SURFACE_BAND,
@@ -693,7 +696,9 @@ def local_markets_sync(
         c for c in candidates
         if c.lat and c.lng and (basis == UNIT or (c.surface and c.surface > 0))
     ]
-    if not usable:
+    # Keep the original batch latitude and bounds even when only some scores are needed.
+    selected = usable if only_keys is None else [c for c in usable if c.key in only_keys]
+    if not selected:
         return {}
 
     type_local = DVF_TYPE_LOCAL.get(property_type or "", None)
@@ -701,7 +706,7 @@ def local_markets_sync(
     dlat, dlng = bbox_degrees(
         sum(c.lat for c in usable) / len(usable), reach
     )
-    sql = _query(usable, basis=basis, type_local=type_local, k=k)
+    sql = _query(selected, basis=basis, type_local=type_local, k=k)
     # Outer box covering the whole batch (cheap pre-filter for the mutation
     # window), then the per-candidate box inside the join.
     params = [
@@ -719,7 +724,7 @@ def local_markets_sync(
     for row in rows:
         lm = _pick(row, basis)
         if lm and lm.usable:
-            out[usable[int(row[0])].key] = lm
+            out[selected[int(row[0])].key] = lm
     return out
 
 
@@ -733,11 +738,11 @@ def _pick(row: tuple, basis: str) -> Optional[LocalMarket]:
     cohort is used and `scope` says so — a caller can then decide whether to
     trust it.
     """
-    cid, n, med, p25, p75, rmax, sample, dims, nf, medf, p25f, p75f, rmaxf, samplef, dimsf = row
+    _, n, med, p25, p75, rmax, sample, dims, *plots = row
     scope = None
     if basis == LAND:
-        if int(nf or 0) >= MIN_SALES_BY_BASIS[LAND]:
-            n, med, p25, p75, rmax, sample, dims = nf, medf, p25f, p75f, rmaxf, samplef, dimsf
+        if plots[0] >= MIN_SALES_BY_BASIS[LAND]:
+            n, med, p25, p75, rmax, sample, dims = plots
             scope = "terrain à bâtir"
         else:
             scope = "terrain nu, tous usages"

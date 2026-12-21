@@ -33,6 +33,14 @@ ressource `arpent://guide`. Une fiche par intention (`terrain`, `logement`,
 rater, et les conclusions que la donnée ne permet pas.
 
 ### Recherche d'annonces
+- **Annonces immobilières en cache.** `search_cache` recherche les mots-clés
+  dans le titre et la description complète. Le champ `excerpt` contient
+  jusqu'à 6 000 caractères et conserve des passages autour des mots demandés.
+  Une mention comme « sans piscine » peut donc expliquer une correspondance.
+  Pour vérifier le texte original, appeler `listing_facts(listing_id)`, puis
+  demander les parties suivantes avec `part=2` et ainsi de suite jusqu'à
+  `parts`. Les loyers et les charges sont extraits du texte entier dès le
+  premier appel.
 - **Leboncoin** via Web Unlocker, puis proxy résidentiel, puis navigateur : chaque palier n'est tenté qu'après un échec du précédent (erreur, délai, page de blocage, page vide)
 - **SeLoger** via proxy résidentiel, puis navigateur stealth (anti-bot)
 - Indexation automatique en base SQLite à chaque recherche
@@ -230,6 +238,7 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `parcel` | Parcelle cadastrale + zonage PLU / carte communale / RNU + contrôle de surface, à partir d'un **point exact** (jamais celui d'une annonce, flouté) ; gratuit |
 | `guide` | Marche à suivre par intention (`terrain`, `logement`, `location`, `voiture`, `zone`) |
 | `search_cache` | **Recherche gratuite dans les annonces déjà indexées** : filtres, mots-clés (« vue mer »), cercle, tri par décote — à appeler avant `search` |
+| `listing_facts` | Description originale d'une annonce en cache, par parties de 6 000 caractères, et données locatives avec les passages sources |
 | `search` | Recherche d'annonces en direct (immo ou auto, payant) avec indexation auto en DB |
 | `get_listing` | Détail d'une annonce par URL |
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |

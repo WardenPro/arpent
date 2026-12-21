@@ -926,7 +926,7 @@ async def test_the_listing_facts_tool(monkeypatch):
     from arpent.tools import cache_search
 
     found = {"listing": {"id": "m1"}, "description": AD, "facts": {"lots": []}}
-    monkeypatch.setattr(cache_search, "facts", lambda i: found if i == "m1" else None)
+    monkeypatch.setattr(cache_search, "facts", lambda i, part: found if (i, part) == ("m1", 1) else None)
     assert await server.listing_facts("m1") == found
     assert (await server.listing_facts("zz")) == {
         "error": "annonce inconnue : zz — reprends un id de search_cache"}

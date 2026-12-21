@@ -16,11 +16,12 @@ Two kinds of sort:
   score only the page they return.
 * **Ranked sorts** (relevance, discount) order the most recent matches
   (`RANK_POOL`) and report `ranked_within` when the match set is larger.
-  Relevance needs full scores across the pool. For properties for sale,
-  discount needs only the rounded gap to DVF until the page is known.
+  For properties for sale, relevance can defer text penalties until a
+  listing can reach the page. Discount only needs the rounded gap to DVF.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import math
@@ -40,6 +41,7 @@ log = logging.getLogger(__name__)
 
 RANK_POOL = 1000
 EXCERPT_CHARS = 280
+DESCRIPTION_CHARS = 6000
 # "Nouvelle annonce" badge: first seen by us within this window.
 NEW_DAYS = 3
 DPE_LETTERS = "ABCDEFG"
@@ -221,19 +223,37 @@ def _order(cq: CacheQuery) -> str:
 # B608 below: `where` is assembled only from fixed fragments (`where_clause`,
 # `data.filter_sql`'s whitelist, `keywords.keyword_sql`), every value goes
 # through a `?` binding, and `order` comes from the SORTS whitelist.
-def _summary(where: str, params: list) -> dict:
-    row = query(
-        f"""SELECT count(*) AS total,
-                   median(price) FILTER (WHERE {data.COMPARABLE_PRICE}) AS median_price,
-                   median(price / surface) FILTER (WHERE surface > 0 AND {data.COMPARABLE_PRICE}) AS median_ppsqm
-            FROM lbc.listings WHERE {where}""",  # nosec B608
-        tuple(params),
-    )[0]
+_TOTALS = """count(*) AS total,
+             median(price) FILTER (WHERE {comparable}) AS median_price,
+             median(price / surface) FILTER (WHERE surface > 0 AND {comparable}) AS median_ppsqm"""
+
+
+def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Optional[list[dict]]]:
+    """Share keyword matches between the totals and the recent pool without storing the bodies."""
+    if with_pool:
+        order = data.SORTS["recent"]
+        # equivalent mutant: DuckDB resolves COMPARABLE and comparable to the same column.
+        totals = _TOTALS.format(comparable="comparable")
+        sql = f"""WITH matches AS MATERIALIZED (
+                SELECT id, last_seen_at, price, surface, {data.COMPARABLE_PRICE} AS comparable
+                FROM lbc.listings WHERE {where}
+            ), totals AS (SELECT {totals} FROM matches),
+            recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(RANK_POOL)})
+            SELECT {_columns()}, totals.*
+            FROM lbc.listings JOIN recent USING (id) CROSS JOIN totals
+            ORDER BY {order}, id"""  # nosec B608
+    else:
+        totals = _TOTALS.format(comparable=data.COMPARABLE_PRICE)
+        sql = f"SELECT {totals} FROM lbc.listings WHERE {where}"  # nosec B608
+    rows = query(sql, tuple(params))
+    if not rows:
+        return {"total": 0, "median_price": None, "median_ppsqm": None}, []
+    row = rows[0]
     return {
         "total": int(row["total"]),
         "median_price": _round(row["median_price"]),
         "median_ppsqm": _round(row["median_ppsqm"]),
-    }
+    }, rows if with_pool else None
 
 
 def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list[dict]:
@@ -246,21 +266,23 @@ def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list
 
 # ------------------------------------------------------------ assembly
 
-def search(cq: CacheQuery) -> dict:
+def search(cq: CacheQuery, *, for_assistant: bool = False) -> dict:
     """One page of matches, each with its market position, plus a summary."""
     where, params = where_clause(cq)
-    summary = _summary(where, params)
     offset = (cq.page - 1) * cq.page_size
     if cq.kind in ("for_sale", "for_rent") and cq.offset is not None:
         offset = cq.offset
     ranked = cq.sort in _RANKED
+    with_pool = cq.kind == "for_sale" and ranked and bool(cq.q) and offset < RANK_POOL
+    summary, pool = _summary(where, params, with_pool=with_pool)
     ranked_within = RANK_POOL if ranked and summary["total"] > RANK_POOL else None
     # Never give SQL an offset outside the set we just counted.
     if offset >= (ranked_within or summary["total"]):
         rows: list[dict] = []
         scores: dict[str, dict] = {}  # equivalent mutant: an empty page never reads scores
     elif ranked:
-        pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
+        if pool is None:
+            pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
         rows, scores = _ranked_page(pool, cq, offset)
     else:
         rows = _rows(where, params, _order(cq), cq.page_size, offset)
@@ -270,12 +292,15 @@ def search(cq: CacheQuery) -> dict:
         "page": offset // cq.page_size + 1,
         "page_size": cq.page_size,
         "ranked_within": ranked_within,
-        "listings": [card(r, scores.get(r["id"])) for r in rows],
+        "listings": [card(r, scores.get(r["id"]), assistant=cq if for_assistant else None)
+                     for r in rows],
     }
 
 
 def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[dict], dict[str, dict]]:
     page = slice(offset, offset + cq.page_size)
+    if cq.kind == "for_sale" and cq.sort == "relevance":
+        return _relevant_properties(pool, cq.q, page)
     if cq.kind != "for_sale" or cq.sort != "discount":
         scores = ranking.score_rows(pool)
         return _rank(pool, scores, cq)[page], scores
@@ -287,6 +312,39 @@ def _ranked_page(pool: list[dict], cq: CacheQuery, offset: int) -> tuple[list[di
     scores = {r["id"]: ranking.score_one(r, markets[r["id"]])
               for r in rows if r["id"] in markets}
     return rows, scores
+
+
+def _relevant_properties(pool: list[dict], q: Optional[str], page: slice) -> tuple[list[dict], dict[str, dict]]:
+    """Confirm only candidates that can still enter the page, in the same order as _rank."""
+    hits = {}
+    only_keys = None
+    if q:
+        # A score can only reorder ties on title hits. Include every tie crossing a page edge.
+        hits = {r["id"]: keywords.title_hits(r.get("title"), q) for r in pool}
+        levels = set(sorted(hits.values(), reverse=True)[page])
+        only_keys = {key for key, n in hits.items() if n in levels}
+    pending = ranking.property_estimates(pool, only_keys)
+    queue = []
+    for i, row in enumerate(pool):
+        estimate = pending.get(row["id"])
+        ceiling = round(estimate[1].score, 4) if estimate else -math.inf
+        # equivalent mutant: with a query every id has a hit count, without one all ids tie.
+        queue.append((-hits.get(row["id"], 0), -ceiling, i))  # i breaks ties by recency, then id.
+    heapq.heapify(queue)
+    ranked: list[dict] = []
+    scores = {}
+    while queue and len(ranked) < page.stop:
+        title_key, _, i = queue[0]
+        row = pool[i]
+        key = row["id"]
+        if key in pending:
+            scores[key] = ranking.score_one(row, *pending.pop(key))
+            # Text can only lower this score. Let the next best candidate overtake it.
+            heapq.heapreplace(queue, (title_key, -scores[key]["score"], i))
+        else:
+            heapq.heappop(queue)
+            ranked.append(row)
+    return ranked[page], scores
 
 
 def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dict]:
@@ -304,7 +362,7 @@ def _rank(rows: list[dict], scores: dict[str, dict], cq: CacheQuery) -> list[dic
     return sorted(rows, key=discount if cq.sort == "discount" else relevance)
 
 
-def card(row: dict, scored: Optional[dict]) -> dict:
+def card(row: dict, scored: Optional[dict], *, assistant: Optional[CacheQuery] = None) -> dict:
     """The explorer card's payload: listing fields, photos, excerpt, market."""
     desc = row.get("description") or ""
     first_seen = row.get("first_seen_at") or 0
@@ -318,7 +376,8 @@ def card(row: dict, scored: Optional[dict]) -> dict:
         )
     }
     out["images"] = parse_images(row.get("images"))
-    out["excerpt"] = _excerpt(desc)
+    out["excerpt"] = (keywords.excerpt(desc, assistant.q, DESCRIPTION_CHARS)
+                      if assistant else _excerpt(desc))
     warning = scoring.sale_warning(row)
     if warning:
         out["price_warning"] = warning
@@ -468,11 +527,10 @@ def texts(ids: list[str]) -> dict[str, str]:
 # the ad and read its quotes in their place.
 FACTS_FIELDS = ("id", "title", "url", "price", "surface", "rooms", "property_type", "dpe",
                 "city", "zipcode", "insee_code")
-DESCRIPTION_CHARS = 6000
 
 
-def facts(listing_id: str) -> Optional[dict]:
-    """One cached ad's rental facts (`listing_facts.extract`), with its text."""
+def facts(listing_id: str, part: int = 1) -> Optional[dict]:
+    """Read the whole ad for rental facts, returning one part of its original text."""
     from ..listing_facts import extract
 
     sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?"  # nosec B608 — fixed columns
@@ -481,5 +539,10 @@ def facts(listing_id: str) -> Optional[dict]:
         return None
     row = rows[0]
     desc = row.pop("description") or ""
-    return {"listing": row, "description": desc[:DESCRIPTION_CHARS],
+    parts = max(1, math.ceil(len(desc) / DESCRIPTION_CHARS))
+    if not 1 <= part <= parts:
+        return {"error": f"description : partie hors limites (1 à {parts})"}
+    start = (part - 1) * DESCRIPTION_CHARS
+    return {"listing": row, "description": desc[start:start + DESCRIPTION_CHARS],
+            "part": part, "parts": parts,
             "facts": extract(row.get("title"), desc, dpe=row.get("dpe"))}

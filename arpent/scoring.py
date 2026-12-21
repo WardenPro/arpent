@@ -36,7 +36,7 @@ import math
 import re
 import statistics
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 # Scale factor making MAD a consistent estimator of σ for normal data.
@@ -157,6 +157,8 @@ _SPECIAL_SALES = {
     "adjudication": "Vente aux enchères",
 }
 SPECIAL_SALES = [(r.pattern, _SPECIAL_SALES[r.flag]) for r in _shared if r.flag in _SPECIAL_SALES]
+# Ignoring word boundaries lets re skip to literal prefixes. Only the original rules decide.
+_SALE_HINT = re.compile("|".join(p.pattern.replace(r"\b", "") for p, _ in SPECIAL_SALES))
 BUYER_TITLE = re.compile(
     r"^\s*(?:(?:je|nous)\s+)?(?:re)?cherch(?:e|ons)\s+(?:[àa]\s+acheter\s+)?"
     r"(?:(?:un|une|des)\s+)?(?:appart(?:ement)?s?|maisons?|studios?|terrains?|"
@@ -176,6 +178,9 @@ def sale_warning(row: dict) -> Optional[str]:
         return "Prix symbolique"
     # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"
+    # These three letters match i or s with re.I but not with str.lower().
+    if not _SALE_HINT.search(text.lower()) and not any(ch in text for ch in "İıſ"):
+        return None
     for pattern, label in SPECIAL_SALES:
         if pattern.search(text):
             return label
@@ -572,16 +577,31 @@ def grade_property(
     if tolerance is not None:
         fits.insert(0, dimension_fit(surface, cohort_surfaces,
                                      min_tolerance=tolerance))
-    penalties = text_penalties(text, RULES_BY_BASIS[basis])
+    penalties = []
     # Only built property carries a diagnosis. A letter on a plot or a box came
     # from a mislabelled ad, not from a DPE.
     letter = (dpe or "").strip().upper()
     if basis == "built" and letter in DPE_PENALTY:
         factor, note = DPE_PENALTY[letter]
         penalties.append(Penalty(f"dpe_{letter.lower()}", factor, note))
-    return _grade(
+    grade = _grade(
         value=value, reference=median_value, z=robust_z(value, cohort_values),
         decote_pct=property_discount_pct(value, median_value),
         comp=comparability(fits), cohort_size=len(cohort_values),
         cohort_values=cohort_values, penalties=penalties,
     )
+    return with_property_text(grade, basis, text)
+
+
+def with_property_text(grade: Grade, basis: str, text: Optional[str]) -> Grade:
+    """Finish a text-free property grade, preserving the original penalty order."""
+    rules = RULES_BY_BASIS[basis]
+    if not text:
+        return grade
+    penalties = text_penalties(text, rules)
+    if not penalties:
+        return grade
+    penalties.extend(grade.penalties)  # DPE comes last, including in the product.
+    factor = combine_penalties(penalties)
+    score = final_score(z=grade.z, confidence_raw=grade.confidence_raw, penalty_factor=factor)
+    return replace(grade, penalties=penalties, penalty_factor=factor, score=score)

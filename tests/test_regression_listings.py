@@ -401,11 +401,112 @@ def test_sql_sorts_never_report_a_ranking_pool(reg):
         assert search(sort=sort)["ranked_within"] is None
 
 
+@pytest.mark.parametrize("sort", ["relevance", "discount"])
+def test_keyword_pool_matches_once_and_keeps_totals_beyond_the_cutoff(reg, monkeypatch, sort):
+    _insert(reg / "listings.db", [
+        _row("a", title="Étage élevé", price=55_000),
+        _row("b", description="Étage élevé en viager", price=1_000),
+        _row("c", title="Étage élevé", price=165_000),
+        _row("older", title="Étage élevé", price=110_000, last_seen_at=NOW - 3 * DAY),
+        _row("filtered", title="Étage élevé", price=300_000, last_seen_at=NOW),
+    ])
+    monkeypatch.setattr(cache_search, "RANK_POOL", 2)
+    with patch.object(cache_search, "query", wraps=cache_search.query) as sql:
+        result = search(sort=sort, q="etage eleve", price_max=200_000)
+    assert sum("strip_accents" in call.args[0] for call in sql.call_args_list) == 1
+    assert result["total"] == 4 and result["ranked_within"] == 2
+    assert (result["median_price"], result["median_ppsqm"]) == (110_000, 2_000)
+    assert ids(result) == ["a", "b"]
+    assert result["listings"][1]["price_warning"] == "Viager"
+    assert ids(search(sort=sort, q="etage eleve", price_max=200_000, offset=1)) == ["b"]
+
+
+def test_ranked_keyword_without_matches_has_empty_totals(reg):
+    result = search(sort="relevance", q="introuvable")
+    assert result["total"] == 0 and result["listings"] == []
+    assert result["median_price"] is result["median_ppsqm"] is result["ranked_within"] is None
+
+
+@pytest.mark.parametrize("params, use_pool", [
+    ({}, True),
+    ({"kind": "for_rent"}, False),
+    ({"sort": "recent"}, False),
+    ({"q": None}, False),
+    ({"offset": cache_search.RANK_POOL - 1}, True),
+    ({"offset": cache_search.RANK_POOL}, False),
+])
+def test_only_ranked_sales_with_a_keyword_fetch_the_pool_in_the_summary(params, use_pool):
+    cq = CacheQuery(**({"sort": "relevance", "q": "piscine"} | params))
+    with patch.object(cache_search, "_summary", return_value=({"total": 0}, [])) as summary:
+        assert cache_search.search(cq)["listings"] == []
+    assert summary.call_args.kwargs["with_pool"] is use_pool
+
+
+def test_chat_excerpts_reach_late_keywords_without_changing_explorer_cards():
+    ending = "Sans piscine."
+    row = _row("d", lat=None, description="Maison avec jardin. " * 400 + ending)
+    cq = CacheQuery(q="piscine")
+    with patch.object(cache_search, "_summary", return_value=({"total": 1}, None)), \
+            patch.object(cache_search, "_rows", return_value=[row]):
+        [card] = cache_search.search(cq)["listings"]
+        [chat] = cache_search.search(cq, for_assistant=True)["listings"]
+    assert len(card.pop("excerpt")) <= 281
+    body = chat.pop("excerpt")
+    assert 5000 < len(body) <= 6000 and body.endswith(ending)
+    assert card == chat
+
+
+def test_relevance_breaks_rounded_ties_by_recency_and_skips_lower_estimates():
+    pool = [_row(key) for key in ("unscored", "lower", "new", "old")]
+    estimates = {key: (None, SimpleNamespace(score=value))
+                 for key, value in (("lower", 0.57), ("new", 0.65001), ("old", 0.65004))}
+    with patch.object(cache_search.ranking, "property_estimates", return_value=estimates), \
+            patch.object(cache_search.ranking, "score_one", autospec=True, return_value={"score": 0.65}) as finish:
+        rows, _ = cache_search._relevant_properties(pool, None, slice(0, 1))
+    assert rows == [pool[2]]
+    finish.assert_called_once_with(pool[2], None, SimpleNamespace(score=0.65001))
+
+
 def test_relevance_falls_back_to_the_deal_score_without_keywords(reg):
     listings = search(sort="relevance", property_type="apartment", city="Nancy")["listings"]
     scores = [(l["market"] or {}).get("score") for l in listings]
     known = [s for s in scores if s is not None]
     assert known == sorted(known, reverse=True)
+
+
+@pytest.mark.parametrize("q, order, reads", [
+    (None, ["body", "tie-a", "tie-b", "flat", "work", "zero", "annuity"], 1),
+    ("jardin, terrasse", ["tie-a", "tie-b", "flat", "work", "zero", "annuity", "body"], 2),
+])
+def test_relevance_only_reads_contenders_but_matches_full_scores_on_every_page(reg, q, order, reads):
+    common = {"city": "Test", "title": "Jardin terrasse"}
+    _insert(reg / "listings.db", [
+        _row("work", **common, description="Vendu loué, gros travaux", dpe="G"),
+        _row("tie-a", **common, price=103_000.01),
+        _row("tie-b", **common, price=103_000),
+        _row("flat", **common, price=105_000),
+        _row("zero", **common, price=250_000, description="Travaux à prévoir"),
+        _row("annuity", **common, price=100, description="Viager"),
+        _row("body", city="Test", title="Terrasse", description="Jardin", price=99_000),
+    ])
+    cards = {r["id"]: r for r in search(city="Test", q=q)["listings"]}
+    assert [p["flag"] for p in cards["work"]["market"]["penalties"]] == [
+        "occupe_loue", "travaux_lourds", "dpe_g",
+    ]
+    for offset, lid in enumerate(order):
+        cq = CacheQuery(city="Test", q=q, sort="relevance", page_size=1, offset=offset)
+        with patch.object(scoring, "text_penalties", wraps=scoring.text_penalties) as texts:
+            assert cache_search.search(cq)["listings"] == [cards[lid]]
+        if offset == 0:
+            assert texts.call_count == reads
+    if q:
+        # A page may start among title matches and end among body-only matches.
+        with patch.object(market, "local_markets_sync", wraps=market.local_markets_sync) as dvf:
+            page = cache_search.search(CacheQuery(city="Test", q=q, sort="relevance", page_size=2))
+            assert page["listings"] == [cards["tie-a"], cards["tie-b"]]
+            assert dvf.call_args.kwargs["only_keys"] == set(order) - {"body"}
+        crossing = cache_search.search(CacheQuery(city="Test", q=q, sort="relevance", offset=5, page_size=2))
+        assert crossing["listings"] == [cards["annuity"], cards["body"]]
 
 
 def test_discount_pagination_has_no_overlap(reg):

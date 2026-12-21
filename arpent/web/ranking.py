@@ -53,7 +53,9 @@ def property_discounts(rows: list[dict]) -> tuple[dict[str, dict], dict[str, mar
     return discounts, markets
 
 
-def _property_markets(rows: list[dict]) -> Iterator[tuple[dict, market.LocalMarket]]:
+def _property_markets(
+    rows: list[dict], only_keys: Optional[set[str]] = None,
+) -> Iterator[tuple[dict, market.LocalMarket]]:
     """Pair each property with its local reference, when available.
 
     Grouped by property_type because the DVF cohort is filtered on
@@ -78,7 +80,7 @@ def _property_markets(rows: list[dict]) -> Iterator[tuple[dict, market.LocalMark
             for r in group
         ]
         try:
-            local = market.local_markets_sync(candidates, property_type=ptype)
+            local = market.local_markets_sync(candidates, property_type=ptype, only_keys=only_keys)
         except Exception as e:  # a missing DVF file must not blank the map
             log.warning("local market lookup failed (%s: %s)", type(e).__name__, e)
             continue
@@ -88,14 +90,15 @@ def _property_markets(rows: list[dict]) -> Iterator[tuple[dict, market.LocalMark
                 yield r, lm
 
 
-def score_one(row: dict, lm: market.LocalMarket) -> dict:
-    """Map payload for one listing graded against its cohort.
+def property_estimates(
+    rows: list[dict], only_keys: Optional[set[str]],
+) -> dict[str, tuple[market.LocalMarket, scoring.Grade]]:
+    """The score before text penalties is an upper bound on the final score."""
+    return {r["id"]: (lm, _property_grade(r, lm)) for r, lm in _property_markets(rows, only_keys)}
 
-    The model itself is `scoring.grade_property` — shared with
-    `detect.immo`, which is the only way the map and the MCP tool actually
-    cannot disagree. Everything here is presentation.
-    """
-    g = scoring.grade_property(
+
+def _property_grade(row: dict, lm: market.LocalMarket) -> scoring.Grade:
+    return scoring.grade_property(
         price=row["price"],
         surface=row.get("surface") or 0.0,
         basis=lm.basis,
@@ -103,9 +106,14 @@ def score_one(row: dict, lm: market.LocalMarket) -> dict:
         cohort_surfaces=lm.surfaces,
         radius_m=lm.radius_m,
         cohort_median=lm.median_ppsqm,
-        text=f"{row.get('title') or ''} {row.get('description') or ''}",
         dpe=row.get("dpe"),
     )
+
+
+def score_one(row: dict, lm: market.LocalMarket, estimate: Optional[scoring.Grade] = None) -> dict:
+    """Finish the same property grade as detect.immo and format it for the map."""
+    text = f"{row.get('title') or ''} {row.get('description') or ''}"
+    g = scoring.with_property_text(estimate or _property_grade(row, lm), lm.basis, text)
     return {"price_per_sqm": round(g.value, 2), **_grade_fields(g), "market": lm.as_dict()}
 
 

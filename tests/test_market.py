@@ -155,6 +155,36 @@ def test_distant_sales_are_excluded(dvf):
     assert res["a"].radius_m < 3000
 
 
+def test_selecting_a_single_market_preserves_the_full_batch_search_box(dvf):
+    north = cand("north", lat=51)
+    south = cand("south", lat=43)
+    for c in (north, south):
+        for p in range(2000, 2010):
+            dvf.add(lat=c.lat, lng=c.lng, ppsqm=p)
+    # Inside the box for the mean latitude (47°), outside a box computed from 43° alone.
+    dvf.add(lat=south.lat, lng=south.lng + 0.038, ppsqm=2400)
+    batch = [north, south]
+    all_markets = M.local_markets_sync(batch, property_type="apartment")
+    selected = M.local_markets_sync(batch, property_type="apartment", only_keys={"south"})
+    assert set(selected) == {"south"}
+    assert selected["south"].n == all_markets["south"].n == 11
+    assert sorted(selected["south"].sample) == sorted(all_markets["south"].sample)
+    assert M.local_markets_sync(batch, property_type="apartment", only_keys=set()) == {}
+
+
+@pytest.mark.parametrize("basis", [M.BUILT, M.UNIT, M.LAND])
+def test_second_ranking_is_reserved_for_building_plots(basis):
+    sql = M._query([cand()], basis=basis, type_local=None, k=12).lower()
+    assert sql.count("row_number()") == (2 if basis == M.LAND else 1)
+    assert "where rn <= 12" in sql
+    if basis == M.LAND:
+        assert "or (flagged and rn_flag <= 12)" in sql
+        assert sql.count("filter (where rn <= 12)") == 7
+        assert sql.count("filter (where flagged and rn_flag <= 12)") == 7
+    else:
+        assert "rn_flag" not in sql and "filter (where" not in sql
+
+
 def test_nearest_sales_win_when_k_is_reached(dvf):
     """k-nearest, not "everything in the box": the close cluster decides."""
     for _ in range(12):
@@ -163,6 +193,21 @@ def test_nearest_sales_win_when_k_is_reached(dvf):
         dvf.add(lat=48.6921 + 20 * D500_LAT, lng=6.1844, ppsqm=8000)
     res = M.local_markets_sync([cand()], property_type="apartment", k=12)
     assert res["a"].median_ppsqm == pytest.approx(2000)
+
+
+@pytest.mark.parametrize("plots, expected", [(4, 3.0), (5, 120.0), (7, 120.0)])
+def test_building_plots_have_their_own_nearest_five_even_beyond_the_fields(dvf, plots, expected):
+    c = cand(surface=700)
+    for i in range(5 + plots):
+        price = 3 if i < 5 else 120
+        dvf.add(lat=c.lat + i * 0.0001, lng=c.lng, type_local=None, surface=None,
+                ppsqm=None, price=price * c.surface)
+    dvf.execute("ALTER TABLE dvf ADD COLUMN surface_terrain DOUBLE DEFAULT 700")
+    dvf.execute("UPDATE dvf SET nature_mutation = 'Vente terrain à bâtir' WHERE valeur_fonciere > 2100")
+    lm = M.local_markets_sync([c], property_type="land", k=5)[c.key]
+    assert lm.sample == [expected] * 5
+    assert lm.surfaces == [700] * 5
+    assert lm.scope == ("terrain à bâtir" if plots >= 5 else "terrain nu, tous usages")
 
 
 def test_nearest_sixty_use_the_full_coordinates_and_surface(dvf):

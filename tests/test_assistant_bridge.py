@@ -6,8 +6,10 @@ import json
 
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import CallToolResult, TextContent
 
 from arpent import server
+from arpent.assistant import mcp_bridge as bridge
 from arpent.assistant.mcp_bridge import NEVER, ToolBox, ToolPolicy, clip, names
 
 
@@ -26,6 +28,9 @@ async def test_calls_return_text_and_refusals_are_answers():
         tb = ToolBox(session)
         text, err = await tb.call("borrowing_capacity", {"income_monthly": 3000, "rate_pct": 3})
         assert not err and json.loads(text)["price_max"] > 0
+        small = ToolBox(session, ToolPolicy(max_chars=20))
+        assert await small.call("borrowing_capacity", {"income_monthly": 3000, "rate_pct": 3}) == (
+            clip(text, 20), False)
         text, err = await tb.call("search", {"query": "maison"})
         assert err and "search_cache" in json.loads(text)["error"]
         text, err = await tb.call("proxy_fetch", {"url": "http://169.254.169.254/"})
@@ -49,3 +54,100 @@ def test_clip(n):
     out = clip("x" * n, 100)
     assert len(out) <= 100 + 60
     assert ("tronqué" in out) == (n > 100)
+
+
+def _reply(data, *, args=None, name="search_cache", limit=None):
+    result = CallToolResult(content=[], structuredContent=data)
+    return bridge._answer(name, args or {}, result, limit)
+
+
+@pytest.mark.parametrize("kind", ["for_sale", "for_rent"])
+def test_real_estate_uses_whole_records_and_keeps_the_explicit_budget(kind):
+    row = {"id": "a", "price": 149_000, "images": ["https://example.org/a"],
+           "excerpt": 'Jardin "arboré".\n' * 255 + "Accès piscine."}
+    page = {"listings": [row], "total": 22, "page": 2, "page_size": 1}
+    text, err = _reply(page, args={"kind": kind, "q": "piscine"}, limit=1000)
+    assert not err and len(text) <= 1000
+    data = json.loads(text)
+    assert (data["total"], data["page"], data["page_size"]) == (22, 2, 1)
+    [item] = data["listings"]
+    assert item["id"] == "a" and item["price"] == 149_000
+    assert "images" not in item and "Accès piscine." in item["excerpt"]
+    assert "Accès" in text
+    assert row["images"] == ["https://example.org/a"]
+    assert _reply({"listings": []}) == ('{"listings":[]}', False)
+
+
+def test_large_pages_keep_all_ids_scores_and_sale_warnings():
+    rows = [{"id": str(i), "price": 90_000, "title": "Appartement", "city": "Nancy",
+             "surface": 48, "dpe": "B", "market": {"decote_pct": 12.5, "score": 0.41},
+             "url": "https://example.org/" + "x" * 250, "excerpt": "jardin " * 800 + "Sans piscine."}
+            for i in range(100)]
+    rows[-1].update(price_warning="Viager", market=None)
+    text, err = _reply({"total": 107, "listings": rows}, args={"q": "piscine"})
+    assert not err and len(text) <= 32_000
+    page = json.loads(text)
+    assert page["note"] == "Résultats abrégés. Relance search_cache avec page_size=5 pour lire les fiches."
+    assert page["total"] == 107
+    for row in page["listings"]:
+        assert row.pop("excerpt").endswith("Sans piscine.")
+    expected = [{k: v for k, v in row.items() if k not in ("excerpt", "url") and v is not None}
+                for row in rows]
+    assert page["listings"] == expected
+
+
+def test_long_titles_can_still_be_identified_when_no_description_fits():
+    rows = [{"id": str(i), "title": "a" * 300, "excerpt": "x" * 500, "price": 84_000} for i in range(100)]
+    rows[-1]["title"] = None
+    text, err = _reply({"listings": rows}, limit=15_000)
+    assert not err and len(text) <= 15_000
+    listings = json.loads(text)["listings"]
+    assert listings[:-1] == [{"id": str(i), "title": "a" * 99 + "…", "price": 84_000} for i in range(99)]
+    assert listings[-1] == {"id": "99", "price": 84_000}
+
+
+def test_exact_character_budget_counts_json_overhead_and_escapes():
+    short = {"listings": [{"id": "a", "excerpt": "jardin"}]}
+    full = '{"listings":[{"id":"a","excerpt":"jardin"}]}'
+    assert _reply(short, limit=len(full)) == (full, False)
+    empty = '{"listings":[{"id":"a","excerpt":""}]}'
+    for ch, available, count in (("x", 128, 127), ('"', 360, 179)):
+        text, err = _reply({"listings": [{"id": "a", "excerpt": ch * 500}]}, limit=len(empty) + available)
+        assert not err and len(text) <= len(empty) + available
+        assert json.loads(text)["listings"] == [{"id": "a", "excerpt": ch * count + "…"}]
+
+
+@pytest.mark.parametrize("name", ["listing_facts", "detect_underpriced"])
+def test_detailed_property_results_do_not_break_at_12000(name):
+    page = {"description": 'Entrée "chambre"\n' * 750}
+    text, err = _reply(page, name=name)
+    assert not err and len(text) > 12_000 and json.loads(text) == page
+    text, err = _reply(page, name=name, limit=len(text))
+    assert not err and json.loads(text) == page
+    text, err = _reply(page, name=name, limit=len(text) - 1)
+    reason = ("extrait trop volumineux" if name == "listing_facts" else
+              "résultat trop volumineux, demande moins de biens")
+    assert err and json.loads(text) == {"error": f"{name} : {reason}"}
+
+
+def test_fact_quotes_that_overflow_the_budget_leave_the_original_text_readable():
+    page = {"listing": {"id": "a"}, "description": "Loué 500 € par mois.", "part": 1, "parts": 1}
+    expected = {**page, "note": "Données locatives extraites trop volumineuses. Lis la description originale."}
+    size = len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")))
+    text, err = _reply({**page, "facts": {"lots": ["x" * 500]}}, name="listing_facts", limit=size)
+    assert not err and len(text) == size and json.loads(text) == expected
+
+
+def test_legacy_tool_budget_and_mcp_errors_are_preserved():
+    data = {"lots": "a" * 20_000}
+    for name in ("search_cache", "dvf"):
+        text, err = _reply(data, name=name, args={"kind": "car"} if name == "search_cache" else {})
+        assert not err and text == clip(json.dumps(data), 12_000)
+        assert _reply(data, name=name, args={"kind": "car"}, limit=20)[0] == clip(json.dumps(data), 20)
+    plain = CallToolResult(content=[TextContent(type="text", text="erreur")], isError=True)
+    assert bridge._answer("search_cache", {}, plain, None) == ("erreur", True)
+    plain.isError = False
+    for raw in ("erreur", "[]"):
+        plain.content = [TextContent(type="text", text=raw)]
+        text, err = bridge._answer("search_cache", {}, plain, None)
+        assert err and json.loads(text) == {"error": "search_cache : réponse illisible"}
