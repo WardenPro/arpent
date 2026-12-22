@@ -1,5 +1,20 @@
 # TODO
 
+## Idées retenues pour plus tard (22/12/2026)
+
+L'outil se concentre sur l'immobilier. Choisies par le propriétaire pour après
+les quatre chantiers en cours (baisse de prix et suivi des favoris, suivi de
+projet d'achat, prix d'offre conseillé, actions depuis le chat) :
+
+- [ ] **Temps de trajet** : filtrer à « 30 min de mon travail » au lieu d'un rayon.
+- [ ] **Encadrement des loyers** : signaler un loyer prévu au-dessus du plafond
+      légal, dans les villes concernées.
+- [ ] **Prêt à taux zéro** dans le budget, avec le zonage ABC officiel des communes.
+- [ ] **Dossier PDF d'un bien**, à envoyer à un proche ou à la banque.
+- [ ] **Projet partagé à deux** : favoris, notes et étapes communs à un couple.
+- [ ] **Double authentification** : le site garde des documents bancaires.
+- [ ] **Voitures** : désactivées, pas supprimées. À rallumer si le besoin revient.
+
 ## Agents — la suite (décidé le 09/12/2026)
 
 Dans cet ordre, chacun une PR :
