@@ -128,8 +128,10 @@ arpent-worker (alertes, sauvegardes) ── listings.db → app.db
 - **Le site passe par le MCP**, exactement comme Claude Desktop : un seul
   contrat d'outils, testé une fois.
 - **Le scraping payant reste sous contrôle** : le site lit les annonces déjà
-  indexées. Seul l'assistant d'un compte admin peut chercher en direct sur
-  BrightData, et toujours sous un plafond de dépense journalier.
+  indexées. Seul un compte admin peut faire chercher en direct sur BrightData,
+  par l'assistant, une tâche planifiée ou la veille IA, sous le plafond de
+  dépense journalier que vous fixez
+  ([les cas en détail](docs/SITE.md#brightdata-depuis-le-site)).
 - **Les clés ne sortent pas du serveur** : celles des fournisseurs d'IA restent
   dans l'environnement. Les identifiants BrightData peuvent être saisis sur la
   page d'administration, qui les chiffre et ne les réaffiche jamais. Aucune clé
