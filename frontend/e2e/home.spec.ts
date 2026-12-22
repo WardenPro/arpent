@@ -53,6 +53,75 @@ test('home: ask straight away, pick up the alerts', async ({ page }, info) => {
   await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
 })
 
+test('home: keep the account in the corner and a search with no results compact', async ({
+  page,
+  isMobile,
+}) => {
+  if (!isMobile) await page.setViewportSize({ width: 2560, height: 1272 })
+  // Isolate the account's lists from other tests. Both searches and the
+  // favourite's card still come from the demo listings.
+  const now = Math.floor(Date.now() / 1000)
+  const me = await (await page.request.get('/api/v1/me')).json()
+  const lists = {
+    me: { ...me, name: 'W'.repeat(80) },
+    'me/searches': [
+      { id: 'empty', name: 'Nancy', query: 'city=Nancy&price_max=1' },
+      { id: 'full', name: 'La Ciotat', query: 'city=La+Ciotat' },
+    ],
+    'me/favorites': [
+      { id: 'demo002', title: 'T4 vue mer', kind: 'for_sale', stage: 'to_review', note: '' },
+    ],
+    chats: Array.from({ length: 30 }, (_, i) => ({
+      id: String(i).padStart(32, '0'),
+      title: `Projet ${i}`,
+      updated_at: now,
+    })),
+  }
+  for (const [path, json] of Object.entries(lists)) {
+    await page.route(`**/api/v1/${path}`, (route) => route.fulfill({ json }))
+  }
+  await page.goto('/')
+  const searches = page.getByRole('region', { name: 'Vos recherches' })
+  const favorites = page.getByRole('region', { name: 'Favoris' })
+  const chats = page.getByRole('region', { name: 'Conversations' })
+  await expect(searches.getByText('Aucune annonce pour l’instant.')).toBeVisible()
+  await expect(favorites.getByRole('article')).toBeVisible()
+  await expect(favorites.getByRole('link', { name: 'Suivre et comparer' })).toBeVisible()
+  await expect(chats.getByRole('listitem')).toHaveCount(30)
+  await expect(page.getByRole('region', { name: 'Nouveautés' })).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+
+  const account = page.getByRole('link', { name: 'Voir mon compte' })
+  await expect(account).toHaveText('W')
+  await expect(account).toBeInViewport({ ratio: 1 })
+  const corner = await account.evaluate((link) => {
+    const { top, right } = link.getBoundingClientRect()
+    return Math.max(top, innerWidth - right)
+  })
+  expect(corner).toBeLessThanOrEqual(24)
+  const empty = await searches.boundingBox()
+  expect(empty!.height).toBeLessThan(180)
+  if (!isMobile) {
+    const ad = await favorites.boundingBox()
+    expect(ad!.x).toBe(empty!.x)
+    expect(ad!.y).toBeGreaterThanOrEqual(empty!.y + empty!.height)
+    expect(ad!.height).toBeLessThan(ad!.width / 2)
+    expect((await chats.boundingBox())!.height).toBeGreaterThan(empty!.height + ad!.height)
+  }
+
+  await searches.getByRole('button', { name: 'La Ciotat' }).click()
+  await expect(searches.getByRole('article').first()).toBeVisible()
+  if (!isMobile) {
+    expect((await searches.boundingBox())!.y).toBe(empty!.y)
+    expect((await favorites.boundingBox())!.x).toBeGreaterThan(empty!.x)
+    // At tablet width the long name must still leave the actions their own space.
+    await page.setViewportSize({ width: 900, height: 900 })
+    const main = page.getByRole('main')
+    expect(await main.evaluate((m) => m.scrollWidth - m.clientWidth)).toBeLessThanOrEqual(0)
+    await expect(account).toBeInViewport({ ratio: 1 })
+  }
+})
+
 test('Tarifs shows the month', async ({ page }) => {
   await page.goto('/tarifs')
   await expect(page.getByRole('heading', { name: 'Tarifs' })).toBeVisible()
