@@ -253,6 +253,8 @@ def test_saved_cars_are_hidden_kept_and_come_back(switch):
     assert _shown(c) == (["seaview"], ["seaview"], ["Nancy"])
     alerts_of = f"/api/v1/me/searches/{car_search['id']}"
     assert c.patch(alerts_of, json={"alert_new": False}).status_code == 404
+    assert c.patch(f"/api/v1/me/favorites/{CAR}", json={"note": "x"}).status_code == 404
+    assert c.patch("/api/v1/me/favorites/seaview", json={"note": "x"}).status_code == 200
     with db.session() as s:
         for table in (Favorite, RecentView, SavedSearch):
             assert s.scalar(select(func.count()).select_from(table)) == 2, table

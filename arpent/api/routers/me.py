@@ -171,7 +171,8 @@ def add_favorite(listing_id: ListingId, body: SavedListing, user: CurrentUser, d
 def track_favorite(listing_id: ListingId, body: FavoritePatch, user: CurrentUser, db: DB) -> Any:
     """Suit un favori : son étape, votre note, la date de visite, le montant de l'offre."""
     row = db.get(Favorite, (user.id, listing_id))
-    if row is None:
+    kept = _snapshots([row]) if row else []
+    if not row or not kept:  # a hidden car is not in the list either
         raise HTTPException(status_code=404, detail="ce bien n'est pas dans vos favoris")
     if body.stage is not None:
         row.stage = body.stage
@@ -183,8 +184,7 @@ def track_favorite(listing_id: ListingId, body: FavoritePatch, user: CurrentUser
     if "offer_amount" in body.model_fields_set:
         row.offer_amount = body.offer_amount
     db.commit()
-    listing = SavedListing.model_validate_json(row.snapshot)
-    return favorite_out(row, listing, _prices([listing.id]))
+    return favorite_out(row, kept[0], _prices([kept[0].id]))
 
 
 @router.delete("/favorites/{listing_id}", status_code=204)
