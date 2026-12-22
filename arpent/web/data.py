@@ -368,7 +368,7 @@ _SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALE
 # RE2 has no lookbehind, so the denied mentions (« pas de viager ») are cut out
 # before a second look, on the few rows that matched. The dot keeps the words on
 # either side of a cut from joining into a new mention.
-_DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}"
+_DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}|{scoring.OWNER_LEAVES}"
                  .replace("'", "''"))
 _SALE_TEXT = "concat_ws(' ', title, description)"
 COMPARABLE_PRICE = f"""(kind <> 'for_sale' OR (

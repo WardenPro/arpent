@@ -95,6 +95,17 @@ NEGATION = (
 ANSWERED_NO = r"\w{0,3}(?:\(\w{1,3}\))?\s*:\s*(?:non|aucune?s?|n[ée]ant)\s*(?:[.,;/|)\n-]|$)"
 _NEGATED = re.compile(NEGATION + r"\Z", re.I)
 _ANSWERED_NO = re.compile(ANSWERED_NO, re.I)
+# « occupé par le vendeur, libre à la vente »: the owner lives there and leaves.
+# It must say so: alone, « occupé par le vendeur » may be a viager, and « libre
+# au décès » is one.
+_OWNER_IN = r"occup[ée]e?\s+par\s+le\s+(?:vendeur|propri[ée]taire)"
+_FREE_AT_SALE = (
+    r"(?:(?:vendue?|livr[ée]e?)\s+libre\b|libre\s+(?:[àa]\s+(?:la\s+(?:vente|signature)|l['’]acte)"
+    r"|au\s+jour\s+de\s+(?:la\s+vente|l['’]acte)|de\s+suite|imm[ée]diatement|(?:au|le)\s+\d|sous\s+\d))"
+)
+_ASIDE = r"\s*[,;(-]?\s*(?:(?:mais|et|bien|sera|actuellement)\s+){0,3}"
+OWNER_LEAVES = rf"(?:{_OWNER_IN}{_ASIDE}{_FREE_AT_SALE}|\b{_FREE_AT_SALE}{_ASIDE}{_OWNER_IN})"
+_OWNER_LEAVES = re.compile(OWNER_LEAVES, re.I)
 # How far back a mention looks for its context. A constant, so that an ad
 # repeating the same word stays linear to read.
 _CONTEXT_CHARS = 90
@@ -133,7 +144,9 @@ def _mention(pattern: re.Pattern, text: str, unless: Optional[re.Pattern] = None
     while m:
         start = max(0, m.start() - _CONTEXT_CHARS)
         if not (_NEGATED.search(text, start, m.start()) or _ANSWERED_NO.match(text, m.end())
-                or (unless and unless.search(text, start, m.end()))):
+                or (unless and unless.search(text, start, m.end()))
+                or any(o.start() <= m.start() and m.end() <= o.end()
+                       for o in _OWNER_LEAVES.finditer(text, start, m.end() + _CONTEXT_CHARS))):
             return m
         m = pattern.search(text, m.end())
     return None
@@ -273,11 +286,17 @@ LAND_RULES: tuple[_Rule, ...] = _shared + (
     # written in the ad: a non-constructible plot is worth a few € per m²
     # against a few hundred for a serviced one, in the same street.
     _rule("non_constructible", 0.15,
-          r"non\s+constructible|inconstructible|non\s+viabilisable"
-          r"|zone\s+(?:agricole|naturelle|[an]\b)|terrain\s+agricole"
+          r"non[\s-]+constructible|inconstructible|non[\s-]+viabilisable"
+          # « zone a urbaniser » without its accent is not the zone A of a PLU.
+          r"|zone\s+(?:agricole|naturelle|[an]\b(?!\s+(?:urbaniser|b[âa]tir|construire|am[ée]nager|lotir)\b))|terrain\s+agricole"
           r"|\bbois\b|p[âa]ture|pr[ée]\s+(?:de\s+)?fauche",
           "terrain non constructible: autre marché, prix au m² sans rapport",
-          unless=_nearby(r"bois|p[âa]ture|zone\s+(?:agricole|naturelle|[an])")),
+          unless=_nearby(r"bois|p[âa]ture|zone\s+(?:agricole|naturelle|[an])")
+          # « abri de jardin en bois », « ossature bois »: the material, not the wood.
+          + r"|\b(?:abri|chalet|cabane|cabanon|maison|ossature|structure|construction|charpente|bardage"
+          r"|cl[ôo]ture|portail|terrasse|hangar|grange|b[âa]timent|appentis|garage|carport|pergola"
+          r"|chauffage|po[êe]le)s?(?:(?:\s+(?!(?:et|ou|sur|avec|parcelles?|terrains?)\b)[^\s,.;:!?()]+){0,3}"
+          r"\s+(?:en|[àa]|au))?\s+bois"),
     _rule("loisirs", 0.10,
           r"mobil[\s-]?home|parcelle\s+de\s+loisirs?|terrain\s+de\s+loisirs?"
           r"|\bcamping\b|habitation\s+l[ée]g[èe]re|\bhll\b",
@@ -287,7 +306,7 @@ LAND_RULES: tuple[_Rule, ...] = _shared + (
           r"zone\s+inondable|\bppri\b|risque\s+d[e']inondation",
           "zone inondable: constructibilité et assurance contraintes"),
     _rule("non_viabilise", 0.80,
-          r"non\s+viabilis|[àa]\s+viabiliser|sans\s+assainissement(?!\s+[àa]\s)"
+          r"non[\s-]+viabilis|[àa]\s+viabiliser|sans\s+assainissement(?!\s+[àa]\s)"
           r"|assainissement\s+[àa]\s+(?:faire|pr[ée]voir|cr[ée]er)"
           r"|hors\s+r[ée]seaux",
           "terrain non viabilisé: raccordements à la charge de l'acheteur"),
@@ -337,11 +356,12 @@ _PART_WORDS = r"(?:[^\S\n]+(?!(?:et|ou|hs|moteur|v[ée]hicule|voiture)\b)[^\s,.;
 
 CAR_RULES: tuple[_Rule, ...] = (
     _rule("epave_pieces", 0.02,
-          r"pour\s+pi[èe]ces|pi[èe]ces\s+d[ée]tach[ée]es|[ée]pave|moteur\s+(?:hs|cass|serr)"
+          r"pour\s+pi[èe]ces|pi[èe]ces\s+d[ée]tach[ée]es(?!\s+(?:neuves|fournies|incluses|chang[ée]es|remplac[ée]es)\b)|[ée]pave|moteur\s+(?:hs|cass|serr)"
           r"|ne\s+d[ée]marre\s+p(?:as|lus)|ne\s+roule\s+p(?:as|lus)|\bhs\b",
           "épave / pièces: le véhicule ne roule pas",
-          # The MG HS is a model.
-          unless=rf"\b(?:{_PARTS}){_PART_WORDS}hs|\bmg[\s-]+hs"
+          # The MG HS is a model, and a bill for parts is a car looked after.
+          unless=r"\bfactures?\s+(?:(?:de|des|toutes|les)\s+){1,3}pi[èe]ces\s+d[ée]tach[ée]es|"
+          rf"\b(?:{_PARTS}){_PART_WORDS}hs|\bmg[\s-]+hs"
           r"|\b(?:support|calculateur|capteur|sonde|ventilateur)\s+moteur\s+hs"),
     _rule("accidente", 0.08,
           r"accident[ée]|sinistr[ée]|carte\s+grise\s+barr[ée]e|v[ée]hicule\s+gag[ée]"
@@ -349,7 +369,7 @@ CAR_RULES: tuple[_Rule, ...] = (
           "accidenté / gagé: revente et assurance compromises"),
     _rule("sans_ct", 0.25,
           r"sans\s+(?:ct|contr[ôo]le\s+technique)|ct\s+(?:refus[ée]|non\s+fait|[àa]\s+faire)"
-          r"|contr[ôo]le\s+technique\s+(?:refus[ée]|non\s+fait)|non\s+roulant",
+          r"|contr[ôo]le\s+technique\s+(?:refus[ée]|non\s+fait)|non[\s-]+roulant",
           "CT absent ou refusé: remise en conformité à la charge de l'acheteur"),
     _rule("export", 0.40,
           r"pour\s+export|export\s+(?:uniquement|only)|marchand\s+uniquement",

@@ -258,6 +258,19 @@ def _flags(table, text):
     ("land", "Parcelle hors zone agricole, en lisière de bois"),
     ("land", "Aucun assainissement à prévoir"),
     ("land", "Sans assainissement à prévoir"),
+    ("immo", "T3 occupé par le vendeur, libre à la vente"),
+    ("immo", "T3 actuellement occupé par le vendeur, vendu libre"),
+    ("immo", "T3 libre à l'acte (actuellement occupé par le vendeur)"),
+    ("immo", "T3 occupé par le propriétaire mais libre sous 3 mois"),
+    ("land", "Parcelle avec abri en bois"),
+    ("land", "Parcelle avec abri de jardin en bois"),
+    ("land", "Parcelle avec chalet bois"),
+    ("land", "Parcelle pour maison ossature bois"),
+    ("land", "Parcelle en zone a urbaniser"),
+    ("land", "Parcelle en ZONE A BATIR"),
+    ("car", "308, pièces détachées neuves"),
+    ("car", "308, facture des pièces détachées"),
+    ("car", "308, factures de toutes les pièces détachées"),
 ])
 def test_a_denied_or_neighbouring_mention_costs_nothing(table, text):
     assert S.text_penalties(text, _TABLES[table]) == []
@@ -310,6 +323,29 @@ def test_a_denied_or_neighbouring_mention_costs_nothing(table, text):
     ("land", "Hors réseaux", "non_viabilise"),
     ("land", "Non constructible, zone inondable", "zone_inondable"),
     ("land", "Sans vis-à-vis, servitude de passage", "servitude"),
+    ("immo", "Viager occupé", "viager"),
+    ("immo", "Viager libre à la vente", "viager"),
+    ("immo", "Viager, vendu occupé par le vendeur, libre à la vente", "viager"),
+    ("immo", "Vendu occupé par le vendeur", "viager"),
+    ("immo", "Occupé par le vendeur, libre au décès", "viager"),
+    ("immo", "Occupé par le vendeur, non libre à la vente", "viager"),
+    ("immo", "Bouquet et rente", "viager"),
+    ("immo", "Studio 1 occupé par le vendeur, libre à la vente. Studio 2 loué", "occupe_loue"),
+    ("land", "Bois de 2 ha", "non_constructible"),
+    ("land", "Parcelle de bois", "non_constructible"),
+    ("land", "Cabane sur parcelle en bois", "non_constructible"),
+    ("land", "Chalet et bois", "non_constructible"),
+    ("land", "Abri en bois, parcelle de bois", "non_constructible"),
+    ("land", "Parcelle en zone A", "non_constructible"),
+    ("land", "Parcelle en zone N", "non_constructible"),
+    ("land", "Parcelle en zone agricole", "non_constructible"),
+    ("land", "Terrain non-constructible", "non_constructible"),
+    ("land", "Terrain non-viabilisé", "non_viabilise"),
+    ("car", "Véhicule non-roulant", "sans_ct"),
+    ("car", "Vendu pour pièces", "epave_pieces"),
+    ("car", "Vendu pour pièces détachées", "epave_pieces"),
+    ("car", "Vendu en pièces détachées", "epave_pieces"),
+    ("car", "Pièces détachées neuves, vendu pour pièces", "epave_pieces"),
 ])
 def test_a_real_mention_keeps_its_penalty(table, text, flag):
     assert flag in _flags(table, text)
@@ -331,7 +367,7 @@ def test_no_rule_pattern_holds_a_look_alike_letter():
 
     rules = [r for rules in _TABLES.values() for r in rules]
     patterns = [p.pattern for r in rules for p in (r.pattern, r.unless) if p]
-    for pattern in [*patterns, S.BUYER_TITLE.pattern, S.NEGATION, S.ANSWERED_NO]:
+    for pattern in [*patterns, S.BUYER_TITLE.pattern, S.NEGATION, S.ANSWERED_NO, S.OWNER_LEAVES]:
         foreign = {ch for ch in pattern if ch.isalpha() and "LATIN" not in unicodedata.name(ch)}
         assert not foreign, pattern
 
@@ -347,6 +383,12 @@ def test_no_rule_pattern_holds_a_look_alike_letter():
     ("Pas de viager sur le lot 1, lot 2 en viager", "Viager"),
     ("Ascenseur : non\nViager occupé", "Viager"),
     ("Sans ascenseur, viager", "Viager"),
+    ("T3 occupé par le vendeur, libre à la vente", None),
+    ("T3 libre à l'acte, actuellement occupé par le vendeur", None),
+    ("Viager, occupé par le vendeur, libre à la vente", "Viager"),
+    ("Vendu occupé par le vendeur", "Viager"),
+    ("Occupé par le vendeur, libre au décès", "Viager"),
+    ("Occupé par le vendeur, libre à la vente. Bouquet et rente", "Viager"),
     ("Viager occupé", "Viager"),
 ])
 def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, expected):
