@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from ..tools.cache_search import MAX_CARDS
 from ..tools.cashflow import LOT_KINDS, LOT_SOURCES, MAX_LOTS
-from . import actions
+from . import actions, comparison
 from .providers.base import ToolSpec
 
 # The deck scrolls through any number; past this the answer is a search, not a pick.
@@ -254,8 +254,9 @@ PRESENT_SEARCH_FORM = ToolSpec(
 )
 
 UI_TOOLS = [PRESENT_LISTINGS, PRESENT_PRICE_CHART, PRESENT_CHART, PRESENT_CASHFLOW]
-# The search form is offered apart (`loop.Turn.form`): only where a person answers.
-UI_NAMES = frozenset(t.name for t in [*UI_TOOLS, PRESENT_SEARCH_FORM])
+# Offered apart: the search form only where a person answers (`loop.Turn.form`), the
+# comparison only where a person reads (`loop.Turn.check`).
+UI_NAMES = frozenset(t.name for t in [*UI_TOOLS, PRESENT_SEARCH_FORM, comparison.COMPARE_LISTINGS])
 
 # ids → those that exist in the cache (the API passes a real lookup).
 Exists = Callable[[list[str]], set[str]]
@@ -873,6 +874,9 @@ def _card_line(b: dict[str, Any]) -> str:
         return f"- Formulaire de recherche « {title} » à remplir (critères : {fields})"
     if kind == "action":
         return actions.recap_line(b)
+    if kind == "comparison":
+        # Its figures came back in a result kept under `compact.STUB_OVER`: never masked.
+        return f"- Tableau comparatif : {', '.join(str(i) for i in b.get('listing_ids') or [])}"
     # A chart (present_chart, present_price_chart): its figures came back to the
     # model in a short result, never masked; the title says it was shown.
     return f"- Graphique « {title} »" if kind == "chart" else ""

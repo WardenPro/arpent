@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .. import cars, playbook
-from . import actions, attachments, compact, mcp_bridge, profile, ui_tools
+from . import actions, attachments, compact, comparison, mcp_bridge, profile, ui_tools
 from .mcp_bridge import ToolBox
 from .providers.base import (
     CHECK_MARK,
@@ -157,7 +157,7 @@ Règles :
 - Un cash-flow calculé se montre avec present_cashflow : tous les biens en un
   appel, avec les chiffres passés au calcul. La carte donne les montants, le
   détail et les hypothèses : ne les recopie pas en liste ; le texte dit ton
-  avis, le bien à retenir et les chiffres réels à obtenir.{form}
+  avis, le bien à retenir et les chiffres réels à obtenir.{compare}{form}
 - Une réponse précédente peut finir par « [Cartes affichées par le site… »
   : le site y rappelle les cartes montrées sous elle, avec leurs chiffres,
   déjà calculés et sous les yeux de l'utilisateur. Appuie-toi dessus ; ne
@@ -232,6 +232,19 @@ class Turn:
 Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list["LoopEvent"]]]]
 
 
+# Never for a consulted specialist: the table is for a person (`Turn.check`).
+COMPARE_RULE = """
+- Comparer 2 à 4 annonces précises (« compare ces deux », « compare mes favoris
+  de La Ciotat », « lequel est le mieux entre le 1 et le 3 ? ») :
+  compare_listings avec leurs id, à la place de present_listings. Les numéros
+  de la personne suivent l'ordre de la carte montrée. Au-delà de 4, garde les
+  plus proches de sa demande et dis-le ; les ventes et les locations se
+  comparent à part. Le tableau montre tous les chiffres : dis en quelques
+  phrases ce qui les sépare vraiment, lequel tu retiens et pourquoi, et ce qu'il
+  reste à vérifier. Loin sous le marché a souvent une raison : ce n'est pas un
+  avantage à soi seul."""
+
+
 # Only where the form is offered (`Turn.form`): a specialist never gets it.
 FORM_RULE = """
 - Une recherche de bien sans zone ou sans budget (prix ou loyer max) :
@@ -295,6 +308,7 @@ def system_prompt(paid: bool = False, delegate: bool = False, form: bool = True,
     where a person may be asked to fill in the search form; `acts` where the
     assistant may act on their account (`actions.py`)."""
     text = cars.text(SYSTEM).format(
+        compare=COMPARE_RULE if form else "",
         form=FORM_RULE if form else "",
         budget="consulte conseiller-budget" if delegate
         else ("borrowing_capacity / rent_capacity / rental_cashflow (sans loyer dans "
@@ -309,6 +323,7 @@ def system_prompt(paid: bool = False, delegate: bool = False, form: bool = True,
 async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     """Stream one answer; `history` grows with what the model and tools said."""
     tools = [*(await turn.toolbox.tools() if turn.toolbox else []), *ui_tools.UI_TOOLS,
+             *([comparison.COMPARE_LISTINGS] if turn.check else []),
              *([ui_tools.PRESENT_SEARCH_FORM] if turn.form else []),
              *(turn.documents.tools if turn.documents else []),
              *(turn.keeper.tools if turn.keeper else []),
@@ -420,7 +435,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         history.append(reply)
         if not reply.tool_calls:
             # An ad is shown as a card, never only as a link (`ui_tools.auto_block`).
-            block = None if "listings" in cards else ui_tools.auto_block(reply.content, presented, turn.exists)
+            # A comparison shows them already.
+            block = None if cards & {"listings", "comparison"} else ui_tools.auto_block(reply.content, presented, turn.exists)
             if block:
                 yield LoopEvent("ui_block", block)
             reason = "truncated" if truncated else "unfinished" if promised else "answered"
@@ -436,7 +452,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
             break
         for call in reply.tool_calls:
             async for ev in _tool(turn, call, history, listed="listings" in cards,
-                                  cashflow="cashflow" in cards, asked="search_form" in cards):
+                                  cashflow="cashflow" in cards, asked="search_form" in cards,
+                                  compared="comparison" in cards):
                 if ev.type == "ui_block":
                     cards.add(ev.data["type"])
                 yield ev
@@ -563,9 +580,10 @@ async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
 
 
 async def _tool(turn: Turn, call: ToolCall, history: list[Message],
-                listed: bool, cashflow: bool, asked: bool) -> AsyncIterator[LoopEvent]:
-    """Run one call; `listed`, `cashflow`, `asked`: a listings card, a cash-flow
-    card, a search form already went out during this turn (a consulted
+                listed: bool, cashflow: bool, asked: bool,
+                compared: bool) -> AsyncIterator[LoopEvent]:
+    """Run one call; `listed`, `cashflow`, `asked`, `compared`: a listings card, a
+    cash-flow card, a search form, a comparison already went out during this turn (a consulted
     specialist's included)."""
     yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments})
     started = time.monotonic()
@@ -584,6 +602,13 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
             text, failed = json.dumps({"error": refused}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
         else:
             text, block = ui_tools.present_search_form(call.arguments)
+            failed = block is None
+    elif call.name == comparison.COMPARE_LISTINGS.name:
+        refused = NO_COMPARISON if not turn.check else SECOND_COMPARISON if compared else None
+        if refused:
+            text, failed = json.dumps({"error": refused}, ensure_ascii=False), True  # equivalent mutant: ensure_ascii=None is as falsy as False
+        else:
+            text, block = await comparison.compare(call.arguments)
             failed = block is None
     elif call.name in ui_tools.UI_NAMES:
         # Off the event loop: the cache lookup and the DVF chart both read a database.
@@ -632,6 +657,12 @@ SECOND_FORM = ("le formulaire de recherche est déjà affiché dans cette répon
                "Termine par une phrase courte.")
 NO_FORM = ("personne ne peut remplir de formulaire ici : cherche avec les critères que tu "
            "as, et dis lesquels préciser.")
+
+
+SECOND_COMPARISON = ("un comparatif est déjà affiché dans cette réponse : un seul par réponse. "
+                     "Commente-le, et propose le suivant pour le prochain message.")
+NO_COMPARISON = ("personne ne voit de tableau ici : compare avec les chiffres de tes outils, dans "
+                 "ta réponse.")
 
 
 SECOND_CASHFLOW = ("le cash-flow est déjà affiché dans cette réponse (une seule carte, "

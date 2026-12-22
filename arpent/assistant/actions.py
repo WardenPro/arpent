@@ -331,7 +331,8 @@ class Actions:
             "recherches": [{"id": s.id, "nom": s.name, "lien": f"/annonces?{s.query}",
                             "alertes": _said_alerts({f: getattr(s, f) for f in ALERTS}),
                             "veille_ia": s.watch} for s in found],
-            "favoris": [{k: f.get(k) for k in ("id", "title", "price", "city")} for f in kept[:MAX_LISTED_FAVORITES]],
+            "favoris": [{k: f.get(k) for k in ("id", "title", "price", "kind", "city")}
+                        for f in kept[:MAX_LISTED_FAVORITES]],
             "favoris_total": len(kept)})
 
 
