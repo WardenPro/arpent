@@ -1,12 +1,14 @@
 """`arpent.offer`: how much to offer, by hand-checked cases. No file, no network."""
 from __future__ import annotations
 
+import dataclasses
+import math
 import statistics
 
 import pytest
 from hypothesis import given, strategies as st
 
-from arpent import market, offer
+from arpent import market, offer, scoring
 
 NOW = 1_800_000_000
 DAY = 86_400
@@ -327,3 +329,237 @@ def test_more_works_never_raise_the_offer(price, works):
     a, b = advise(ad(price), works=works), advise(ad(price), works=works + 5_000)
     if "refused" not in (a["status"], b["status"]):
         assert all(y <= x for x, y in zip(figures(a["advice"]), figures(b["advice"]), strict=True))
+
+
+# ------------------------------------------------- the words, whole and exact
+
+NB = "\u00a0"
+ASK = ("Demandez ce qui justifie ce prix : état, étage, vue, extérieur, prestations. Sans raison "
+       "solide, le vendeur peut refuser une offre au prix des ventes.")
+SALES = f"Médiane de 40 ventes comparables jusqu’à 300{NB}m : 4\u202f000{NB}€/m² × 50{NB}m²."
+NO_WORKS = ("works", "Travaux", None, "Saisissez un montant s’il y en a à prévoir.", None, False)
+
+
+def rows(a: dict) -> list[tuple]:
+    return [tuple(x[k] for k in ("key", "label", "amount", "detail", "source", "assumed"))
+            for x in a["lines"]]
+
+
+def test_a_whole_advice_on_a_dear_ad_with_works():
+    a = advice(ad(230_000), works=10_000, days_online=200)
+    assert {k: v for k, v in a.items() if k not in ("lines", "checks", "assumptions")} == {
+        "opening": 184_000, "target": 190_000, "ceiling": 195_000, "price": 230_000,
+        "position": "above", "gap_pct": 20.0, "confidence": "high", "n_sales": 40,
+        "radius_m": 300, "margin_pct": 3.0, "works": 10_000,
+        "verdict": f"Prix affiché 20{NB}% au-dessus des ventes proches, travaux compris."}
+    assert rows(a) == [
+        ("sales", "Ventes proches", 200_000, SALES, "Ventes DVF", False),
+        ("works", "Travaux", -10_000, "Déduits du prix des ventes proches, supposées en état "
+         "courant, et non du prix affiché.", "Votre montant", True),
+        ("time", "Durée en ligne", None, f"200 jours au prix actuel : jusqu’à 3{NB}% sous le prix "
+         f"affiché. L’offre visée est déjà 17,4{NB}% en dessous : rien de plus à déduire.",
+         "Dates de l’annonce", True)]
+    assert a["checks"] == [f"Aucune des 40 ventes proches n’a atteint ce prix au m². {ASK}"]
+    assert a["assumptions"] == [
+        "Estimation, pas une expertise : elle ne remplace ni une visite, ni l’avis d’un "
+        "professionnel.",
+        f"Fourchette de ± 3{NB}% autour des ventes proches : la précision de leur médiane sur 40 "
+        "ventes, pas l’état de ce bien.",
+        f"Hypothèse, non mesurée : un vendeur accepte 1{NB}% de moins par tranche de 60 jours au "
+        f"même prix, 3{NB}% au plus.",
+        "Hypothèse, non mesurée : les ventes proches sont en état courant, et les travaux saisis "
+        "y ramènent ce bien.",
+        "Les ventes ne sont pas corrigées de l’évolution des prix depuis leur date.",
+        "Hors frais de notaire."]
+
+
+def test_a_whole_advice_on_a_cheap_ad_of_unknown_date():
+    a = advice(ad(170_000), days_online=None)
+    assert a["verdict"] == (
+        f"Prix affiché déjà bas : 15{NB}% sous les ventes proches. Vérifiez pourquoi avant "
+        "d’offrir ; rien ne justifie de proposer beaucoup moins.")
+    assert rows(a) == [
+        ("sales", "Ventes proches", 200_000, SALES, "Ventes DVF", False), NO_WORKS,
+        ("asking", "Ramené au prix affiché", -30_000,
+         "Une offre ne dépasse jamais le prix demandé.", "Annonce", False),
+        ("time", "Durée en ligne", None, "Date de mise en ligne inconnue : rien de déduit.",
+         "Dates de l’annonce", False)]
+    assert a["checks"] == ["Un prix si bas a d’ordinaire une raison : état réel, surface, "
+                           "occupation, charges, servitudes."]
+    assert not any("travaux" in x for x in a["assumptions"])
+
+
+def test_a_whole_advice_on_a_price_cut_that_has_waited():
+    a = advice(ad(200_000), levels=levels(220_000, 210_000, 200_000, last=70))
+    assert figures(a) == (194_000, 198_000, 200_000)
+    assert rows(a)[1:] == [
+        NO_WORKS,
+        ("time", "Durée en ligne", -2_000, f"70 jours au prix actuel : jusqu’à 1{NB}% sous le "
+         "prix affiché.", "Dates de l’annonce", True),
+        ("cuts", "2 baisses déjà faites", None, f"Déjà dans le prix affiché (9,1{NB}% de moins "
+         "depuis la première observation) : rien de plus à déduire.", "Historique du prix", False)]
+    assert a["checks"] == []
+
+
+def test_the_rounding_is_a_line_of_its_own():
+    a = advice(ad(230_000), cohort(4_011.0))
+    assert a["target"] == 200_000
+    assert rows(a)[-1] == ("rounding", "Arrondi", -550, "À un montant rond.", None, False)
+    assert all(x["key"] != "rounding" for x in advice()["lines"])
+
+
+def test_a_surface_with_decimals_and_a_single_day():
+    a = advice(ad(215_000, surface=50.5), days_online=1)
+    assert line(a, "sales")["detail"].endswith(f"4\u202f000{NB}€/m² × 50,5{NB}m².")
+    assert line(a, "time")["detail"] == (
+        "1 jour au prix actuel : trop peu pour en tenir compte.")
+    assert a["checks"] == [ASK]
+
+
+def test_every_check_of_a_house_in_full():
+    row = ad(dpe="G", seller_kind="pro", property_type="house",
+             description="Vendu loué, gros travaux à prévoir, toiture à refaire.")
+    occupied = ("Bien occupé : pas de jouissance immédiate (« Vendu loué »), non compté ici.")
+    heavy = ("Gros œuvre : budget travaux du même ordre que le prix (« gros travaux »), non "
+             "compté ici.")
+    known = [
+        "DPE G : logement interdit à la location depuis 2025. Rien n’est déduit pour autant : les "
+        "ventes proches comptent aussi des logements énergivores.",
+        "Le terrain n’entre pas dans le calcul : les maisons sont comparées au m² habitable.",
+        "Vendeur professionnel : demandez si ses honoraires sont dans le prix affiché, les ventes "
+        "DVF ne les comprennent pas toujours."]
+    a = advice(row)
+    assert a["checks"] == [occupied, heavy, *known]
+    assert line(a, "works")["detail"] == (
+        "L’annonce en parle, mais leur montant n’est pas compté : saisissez un devis.")
+    assert line(a, "works")["source"] == "Annonce"
+    # An amount typed for the works answers the ad's own mention of them.
+    assert advice(row, works=20_000)["checks"] == [ASK, occupied, *known]
+    assert advice(ad(dpe=" f "))["checks"] == [
+        "DPE F : logement interdit à la location à partir de 2028. Rien n’est déduit pour autant "
+        ": les ventes proches comptent aussi des logements énergivores."]
+
+
+def test_a_garage_is_told_by_the_whole_price_and_without_the_energy_rating():
+    row = ad(18_000, property_type="parking", surface=None, title="Garage", dpe="G")
+    a = advice(row, cohort(15_000.0, 30, basis=market.UNIT))
+    assert a["checks"] == [f"Aucune des 30 ventes proches n’a atteint ce prix. {ASK}"]
+    assert line(a, "sales")["detail"] == (
+        f"Médiane de 30 ventes comparables jusqu’à 300{NB}m : prix entier.")
+
+
+def test_doubts_on_a_price_are_said_in_full():
+    assert advice(ad(130_000), cohort(spread=0.12))["checks"] == [
+        "Écart inhabituel avec les ventes proches : une erreur de surface, un bien occupé ou une "
+        "vente particulière l’expliquent plus souvent qu’une bonne affaire."]
+    assert advice(ad(200_000), levels=levels(400_000, 200_000))["checks"] == [
+        f"Prix baissé de 50{NB}% : vérifiez que c’est bien le prix du bien entier (vente à terme, "
+        "erreur de saisie)."]
+
+
+@pytest.mark.parametrize("extra, reason", [
+    ({"kind": "for_rent"}, "Location : il n’y a pas de prix d’achat à proposer."),
+    ({"kind": "car"}, "Le prix d’offre ne se calcule que pour un bien immobilier à vendre."),
+    ({"description": "Vente en viager occupé"},
+     "Viager : le montant affiché n’est pas le prix d’une vente classique."),
+    ({"price": None}, "Annonce sans prix : rien à comparer aux ventes proches."),
+    ({"removed_at": NOW}, "Annonce retirée du site : le bien n’est plus proposé à ce prix."),
+    ({"property_type": "immeuble"}, "Immeuble entier : il se vend moins cher au m² que ses "
+     "logements un par un, et cette décote n’est pas mesurée ici."),
+    ({"property_type": "other"},
+     "Type de bien non reconnu : on ne sait pas à quelles ventes le comparer."),
+    ({"surface": None}, "Surface absente de l’annonce : le prix au m² ne peut pas être comparé."),
+    ({"lat": None}, "Annonce sans position : on ne sait pas quelles ventes sont proches."),
+    ({"title": "Local commercial"},
+     "Local commercial : autre marché que le logement (« Local commercial »)."),
+    ({"title": "Mobil-home"}, "Résidence de loisirs / mobil-home : pas de foncier, €/m² sans "
+     "rapport (« Mobil-home »)."),
+    ({"title": None, "description": "Immeuble de rapport"},
+     "Immeuble entier : autre marché, €/m² non comparable (« Immeuble de rapport »)."),
+])
+def test_a_refusal_in_full(extra, reason):
+    assert advise(ad(**extra)) == {"status": "refused", "reason": reason, "advice": None}
+
+
+def test_another_market_in_the_description_alone_is_only_a_check():
+    a = advice(ad(description="Au-dessus d’un local commercial."))
+    assert a["checks"] == ["Local commercial : autre marché que le logement (« local commercial »),"
+                           " non compté ici."]
+
+
+def test_the_refusals_that_quote_a_figure_in_full():
+    def why(*args, **kwargs):
+        return advise(*args, **kwargs)["reason"]
+    assert why(works=100_000) == (
+        f"Travaux de 100\u202f000{NB}€, au moins la moitié de la valeur des ventes proches "
+        f"(200\u202f000{NB}€) : ces ventes, de logements en état courant, ne décrivent plus ce "
+        "bien.")
+    assert why(ad(900_000)) == (
+        f"Prix affiché 350{NB}% au-dessus des ventes proches : trop loin d’elles pour qu’elles "
+        "décrivent ce bien. Vérifiez la surface et le type du bien.")
+    assert why(None, cohort(radius_m=2_900)) == (
+        f"Comparaison trop fragile, des ventes trop éloignées : 40 ventes jusqu’à 2,9{NB}km, "
+        "confiance faible.")
+    assert offer.advise(ad(), None, now=NOW)["reason"] == (
+        f"Moins de 8 ventes comparables à moins de 3,0{NB}km : pas de quoi fonder un prix.")
+    bare = cohort(120.0, 12, surfaces=600.0, basis=market.LAND, scope="terrain nu")
+    assert why(ad(90_000, property_type="land", surface=600.0, title="Terrain"), bare) == (
+        "Trop peu de ventes de terrains à bâtir autour : celles trouvées mêlent champs et "
+        "parcelles constructibles, dont les prix n’ont rien à voir.")
+
+
+# ------------------------------------------------------------- the small parts
+
+def test_a_note_becomes_a_sentence():
+    assert offer._sentence("bien occupé: loué: oui") == "Bien occupé : loué: oui."
+
+
+def test_figures_as_they_are_written():
+    assert [offer._distance(m) for m in (999, 1_000)] == [f"999{NB}m", f"1,0{NB}km"]
+    assert [offer._pct(v) for v in (-3.0, 2.55, 10.0)] == [f"3{NB}%", f"2,5{NB}%", f"10{NB}%"]
+    assert offer._count(1, "vente", "ventes") == "1 vente"
+    assert offer._count(2, "vente", "ventes") == "2 ventes"
+    assert offer._line("k", "l", 1.6, "d", None) == {
+        "key": "k", "label": "l", "amount": 2, "detail": "d", "source": None, "assumed": False}
+
+
+@pytest.mark.parametrize("gap, said", [
+    (0.0, "au niveau"), (0.049, "au niveau"), (0.05, f"0,1{NB}% au-dessus"),
+    (0.5, f"0,5{NB}% au-dessus"), (-0.5, f"0,5{NB}% en dessous")])
+def test_an_ordinary_price_against_the_median(gap, said):
+    assert offer._verdict("at", gap, 0.0, firm=False) == (
+        f"Prix affiché courant : {said} de la médiane des ventes proches.")
+
+
+def test_an_ordinary_price_with_nothing_to_argue():
+    assert offer._verdict("at", 0.0, 1.0, firm=True) == (
+        "Prix affiché courant : au niveau de la médiane des ventes proches, travaux compris. "
+        "Elles ne donnent pas d’argument pour proposer moins.")
+
+
+def grade(comparability: float, confidence_raw: float) -> scoring.Grade:
+    known = {f.name: None for f in dataclasses.fields(scoring.Grade)}
+    return scoring.Grade(**{**known, "comparability": comparability,
+                            "confidence_raw": confidence_raw})
+
+
+@pytest.mark.parametrize("local, comparability, raw, why", [
+    # A large cohort counts as full, not as more than full.
+    (cohort(n=400, radius_m=0), 0.9, 0.85, "une surface trop différente de celle des ventes trouvées"),
+    (cohort(n=8, radius_m=0), 1.0, 0.13, "trop peu de ventes"),
+    (cohort(n=60, radius_m=0), 1.0, 0.3, "des prix trop dispersés"),
+])
+def test_the_weakest_factor_is_the_one_named(local, comparability, raw, why):
+    assert offer._weakness(local, grade(comparability, raw)) == why
+
+
+def test_the_distance_weighs_whole_on_a_garage_and_by_its_root_on_a_home():
+    near = scoring.proximity_fit(2_000)
+    # One dispersion between the distance and its root: which one is weaker depends on the basis.
+    between = (near + math.sqrt(near)) / 2
+    far = {"n": 60, "radius_m": 2_000}
+    garage = cohort(basis=market.UNIT, **far)
+    assert offer._weakness(garage, grade(near, near * between)) == "des ventes trop éloignées"
+    home = cohort(**far)
+    assert offer._weakness(home, grade(math.sqrt(near), math.sqrt(near) * between)) == (
+        "des prix trop dispersés")
