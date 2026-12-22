@@ -36,6 +36,7 @@ export function SaveSearchDialog({ query, suggestedName, onClose }: Props) {
               watch,
               alert_new: watch && news,
               alert_price_drop: watch && drops,
+              alert_email: false,
               watch_every_h: every,
             },
             { onSuccess: onClose },

@@ -196,6 +196,7 @@ describe('ExplorerPage — saved searches and favourites', () => {
           watch: false,
           alert_new: false,
           alert_price_drop: false,
+          alert_email: false,
           watch_every_h: 24,
         })
         return {
@@ -241,6 +242,7 @@ describe('ExplorerPage — saved searches and favourites', () => {
       watch: true,
       alert_new: false,
       alert_price_drop: true,
+      alert_email: false,
       watch_every_h: 6,
     })
   })

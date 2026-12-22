@@ -1,6 +1,15 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { readSse } from '../lib/sse'
-import { ApiError, api, getCsrfToken, unwrap, type ChatDetail, type SearchCriteria } from './client'
+import {
+  ApiError,
+  api,
+  getCsrfToken,
+  unwrap,
+  type ChatDetail,
+  type SavedListing,
+  type SavedSearch,
+  type SearchCriteria,
+} from './client'
 import type { components } from './schema'
 
 export function useModels() {
@@ -300,7 +309,29 @@ export interface SearchFormBlock {
   values: SearchCriteria
 }
 
-export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock | SearchFormBlock
+export type AlertState = Pick<SavedSearch, 'alert_new' | 'alert_price_drop' | 'alert_email'>
+
+/**
+ * What the assistant did on the person's account when asked, or (`done` false)
+ * what it proposes and only their click does (`assistant/actions.py`).
+ */
+export type ActionBlock = { type: 'action'; done: boolean } & (
+  | { action: 'add_favorite' | 'remove_favorite'; listing: SavedListing }
+  | {
+      action: 'save_search'
+      /** `id`: null while it is only proposed. */
+      search: { id: string | null; name: string; query: string }
+      after: AlertState
+    }
+  | {
+      action: 'set_alerts'
+      search: { id: string; name: string; query: string }
+      before: AlertState
+      after: AlertState
+    }
+)
+
+export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock | SearchFormBlock | ActionBlock
 
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(
