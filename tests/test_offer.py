@@ -563,3 +563,111 @@ def test_the_distance_weighs_whole_on_a_garage_and_by_its_root_on_a_home():
     home = cohort(**far)
     assert offer._weakness(home, grade(math.sqrt(near), math.sqrt(near) * between)) == (
         "des prix trop dispersés")
+
+
+def test_the_whole_ad_is_read_for_what_it_says():
+    assert offer._text({"title": "T2", "description": "Clair"}) == "T2 Clair"
+    assert offer._text({}) == " "
+    assert advice(ad(title="Appartement loué", description=None))["checks"] == [
+        "Bien occupé : pas de jouissance immédiate (« loué »), non compté ici."]
+    # Occupied is not a matter of works.
+    assert rows(advice(ad(description="Vendu loué.")))[1] == NO_WORKS
+
+
+def test_a_figure_is_positive_and_finite():
+    assert [offer._number(v) for v in (0.5, 1, 0, -1, math.inf, "3", None)] == [
+        0.5, 1.0, None, None, None, None, None]
+    assert offer._distance(100_000) == f"100,0{NB}km"
+
+
+def test_the_smallest_histories_and_samples():
+    assert offer.price_moves(levels(2, 1)) == {
+        "cuts": 1, "changed_at": NOW - 20 * DAY, "drop_pct": 50.0}
+    assert offer.price_moves(levels(1, 2))["drop_pct"] == -100
+    assert offer.sale_margin([3_000, 4_000, 5_000], 4_000) > 0
+    assert offer.sale_margin([0.5, 1.0, 1.5], 1.0) > 0
+    # Around the median it is given, not one of its own.
+    assert offer.sale_margin([90, 100, 110], 120) == pytest.approx(
+        1.96 * 1.2533 * 1.4826 * 20 / 120 / math.sqrt(3))
+
+
+def test_each_step_of_the_wait_is_worth_its_percentage(monkeypatch):
+    monkeypatch.setattr(offer, "TIME_STEP_PCT", 0.5)
+    assert offer.time_allowance_pct(120) == 1.0
+
+
+def test_a_date_to_come_allows_nothing():
+    assert offer.time_allowance_pct(-10) == 0
+    assert line(advice(days_online=-10), "time")["detail"] == (
+        "0 jour au prix actuel : trop peu pour en tenir compte.")
+
+
+def test_the_surface_of_a_garage_counts_for_nothing():
+    row = ad(18_000, property_type="parking", surface=12.0, title="Garage")
+    a = advice(row, cohort(15_000.0, 30, basis=market.UNIT))
+    assert a["target"] == 15_000 and line(a, "sales")["detail"].endswith(": prix entier.")
+
+
+def test_the_price_is_held_against_the_median_it_is_given():
+    local = dataclasses.replace(cohort(), median_ppsqm=5_000.0)
+    assert advise(ad(900_000), local)["reason"].startswith(f"Prix affiché 260{NB}% au-dessus")
+
+
+def test_the_limits_of_what_can_be_compared(monkeypatch):
+    dear, cheap = ad(240_000), ad(160_000)
+    z = scoring.robust_z(4_800, cohort().sample)
+    monkeypatch.setattr(scoring, "IMPLAUSIBLE_HARD_Z", -z)
+    assert advise(dear)["status"] == "refused"
+    monkeypatch.setattr(scoring, "IMPLAUSIBLE_HARD_Z", -z + 1e-6)
+    assert advise(dear)["status"] == "advice"
+    monkeypatch.setattr(scoring, "IMPLAUSIBLE_KNEE_Z",
+                        scoring.robust_z(3_200, cohort().sample))
+    assert advice(cheap)["checks"][0].startswith("Écart inhabituel")
+
+
+def test_the_middle_half_of_the_sales_includes_its_ends():
+    local = dataclasses.replace(cohort(), p25_ppsqm=3_800.0, p75_ppsqm=4_200.0)
+    assert [advice(ad(price), local)["position"]
+            for price in (189_999, 190_000, 210_000, 210_001)] == ["below", "at", "at", "above"]
+
+
+def test_a_wide_margin_to_the_decimal():
+    a = advice(ad(215_555), cohort(spread=0.5))
+    assert (a["margin_pct"], a["gap_pct"]) == (14.8, 7.8)
+    row = ad(19_000, property_type="parking", surface=None, title="Garage")
+    b = advice(row, cohort(15_000.0, 40, 0.5, basis=market.UNIT))
+    assert figures(b) == (12_700, 15_000, 17_200)
+
+
+def test_a_wait_on_a_cheap_ad_comes_off_its_own_price():
+    a = advice(ad(170_000), days_online=200)
+    assert line(a, "time")["amount"] == -5_100 and a["target"] == 164_000
+    # Works that already bring the offer as low as the wait does: nothing more.
+    even = advice(ad(200_000), days_online=60, works=2_000)
+    assert line(even, "time")["amount"] is None
+
+
+def test_a_short_wait_and_a_long_one_seen_late():
+    assert rows(advice())[2] == (
+        "time", "Durée en ligne", None, "10 jours au prix actuel : trop peu pour en tenir compte.",
+        "Dates de l’annonce", False)
+    late = advice(ad(posted_at=None), days_online=70)
+    assert line(late, "time")["detail"] == (
+        f"Au moins 70 jours au prix actuel : jusqu’à 1{NB}% sous le prix affiché.")
+
+
+@pytest.mark.parametrize("prices, said", [
+    ((200_000, 190_000, 200_000), ""),
+    ((201_000, 200_000), f" (0,5{NB}% de moins depuis la première observation)")])
+def test_a_small_drop_is_said_and_none_is_not(prices, said):
+    a = advice(ad(200_000), levels=levels(*prices))
+    assert line(a, "cuts")["detail"] == f"Déjà dans le prix affiché{said} : rien de plus à déduire."
+
+
+def test_a_check_starts_right_at_its_limit():
+    a = advice(ad(195_000), levels=levels(300_000, 195_000))
+    assert a["checks"][0].startswith(f"Prix baissé de 35{NB}%")
+    # A price one sale reached is not unheard of.
+    local = cohort()
+    local.sample[-1] = 4_400.0
+    assert advice(ad(220_000), local)["checks"] == [ASK]
