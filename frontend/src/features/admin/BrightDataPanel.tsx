@@ -274,9 +274,9 @@ export function BrightDataPanel() {
         BrightData
       </h2>
       <p className="mt-1 text-sm text-muted">
-        Sert au serveur MCP, à l’indexation et à la recherche en direct de l’assistant pour les
-        comptes admin, sous le plafond journalier. Les valeurs sont chiffrées sur le serveur et ne
-        sont jamais réaffichées.
+        Sert au serveur MCP, à l’indexation, à la recherche en direct de l’assistant pour les
+        comptes admin et à la relecture des prix des favoris de tous, sous le plafond journalier.
+        Les valeurs sont chiffrées sur le serveur et ne sont jamais réaffichées.
       </p>
       {status.isPending && <FormSkeleton />}
       {status.isError && (

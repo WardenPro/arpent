@@ -1,7 +1,14 @@
 import { Archive, BellRing, CheckCheck, Sparkles, TrendingDown } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { useSearches, useSetAlerts, WATCH_EVERY, type AlertSwitches } from '../../api/account'
+import {
+  useAlertSettings,
+  useSearches,
+  useSetAlerts,
+  useSetFavoritesEmail,
+  WATCH_EVERY,
+  type AlertSwitches,
+} from '../../api/account'
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
@@ -101,7 +108,31 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
   )
 }
 
-/** « Notifications » : what your saved searches found, and their switches. */
+/** The favourites are always watched; only the e-mail is asked for. */
+function FavoriteAlerts() {
+  const settings = useAlertSettings()
+  const set = useSetFavoritesEmail()
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+      <div className="min-w-0 basis-full sm:flex-1">
+        <p className="text-sm font-medium">Favoris</p>
+        <p className="text-xs text-muted">Baisses de prix et annonces retirées</p>
+      </div>
+      <label className="flex items-center gap-1.5 text-sm">
+        <input
+          type="checkbox"
+          checked={settings.data?.favorites_email ?? false}
+          disabled={!settings.isSuccess || set.isPending}
+          onChange={(e) => set.mutate(e.target.checked)}
+          aria-label="Par e-mail pour vos favoris"
+        />
+        Par e-mail
+      </label>
+    </li>
+  )
+}
+
+/** « Notifications » : what your saved searches and favourites have to say, and their switches. */
 export function NotificationsPage() {
   const notes = useNotifications()
   const read = useMarkRead()
@@ -116,10 +147,10 @@ export function NotificationsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
           <p className="mt-1 text-sm text-muted">
-            Nouvelles annonces et baisses de prix de vos recherches sauvegardées. Une alerte simple
-            lit les annonces déjà indexées ; avec la veille IA, la recherche est relancée sur
-            leboncoin au rythme choisi et seuls les 3 biens les plus intéressants vous sont
-            notifiés.
+            Nouvelles annonces et baisses de prix de vos recherches sauvegardées, baisses de prix et
+            retraits de vos favoris. Une alerte simple lit les annonces déjà indexées ; avec la
+            veille IA, la recherche est relancée sur leboncoin au rythme choisi et seuls les 3 biens
+            les plus intéressants vous sont notifiés.
           </p>
         </div>
         <button
@@ -207,20 +238,24 @@ export function NotificationsPage() {
                   </div>
                 ))}
               </SkeletonGroup>
-            ) : searches.length === 0 ? (
-              <p className="mt-2 text-sm text-muted">
-                Sauvegardez une recherche depuis{' '}
-                <Link to="/annonces" className="text-accent-fg hover:underline">
-                  les annonces
-                </Link>{' '}
-                pour être prévenu de ses nouveautés.
-              </p>
             ) : (
-              <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
-                {searches.map((s) => (
-                  <SearchAlerts key={s.id} search={s} />
-                ))}
-              </ul>
+              <>
+                <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-panel">
+                  <FavoriteAlerts />
+                  {searches.map((s) => (
+                    <SearchAlerts key={s.id} search={s} />
+                  ))}
+                </ul>
+                {searches.length === 0 && (
+                  <p className="mt-2 text-sm text-muted">
+                    Sauvegardez une recherche depuis{' '}
+                    <Link to="/annonces" className="text-accent-fg hover:underline">
+                      les annonces
+                    </Link>{' '}
+                    pour être prévenu de ses nouveautés.
+                  </p>
+                )}
+              </>
             )}
           </section>
         </div>

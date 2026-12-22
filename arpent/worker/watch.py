@@ -7,8 +7,9 @@ A saved search with `watch` on is, every `watch_every_h` hours:
    gets its `first_seen_at` and a new price its `price_history` row, exactly
    as when the indexer finds them. Paid search keeps the site's rule
    (`service.paid_allowed`): an admin's search, once a paid backend is set up.
-   Anyone else's veille reads the index only. The daily BrightData ceiling
-   (`budget`) holds whoever asks.
+   Anyone else's veille reads the index only, which `prices.py` keeps fresh for
+   them about once a day. The daily BrightData ceiling (`budget`) holds whoever
+   asks.
 2. **read** the new ads and price drops since the last run with the alerts'
    own queries (`alerts.events_for`), so the veille matches what the saved
    search shows, filters included.
@@ -25,7 +26,7 @@ A saved search with `watch` on is, every `watch_every_h` hours:
 Unlike the plain alerts, the read window ends now, not `SETTLE_S` ago: the
 live run has just written its rows. To still catch an indexer row committed
 late, the window starts `SETTLE_S` before the last one, and an event already
-picked is never picked again.
+picked, or a price drop the person already heard of, is never picked again.
 """
 from __future__ import annotations
 
@@ -354,11 +355,14 @@ async def choose(assistant: Assistant, db: Session, user: User, search: SavedSea
 
 # ------------------------------------------------------------- the pass
 
-def already_picked(db: Session, user_id: str, events: list[alerts.Event]) -> set[tuple[str, int]]:
+def already_told(db: Session, user_id: str, events: list[alerts.Event]) -> set[tuple[str, int]]:
+    """The events this person heard of: a past pick, or a price drop told by a
+    plain search or because the ad is in their favourites (`favorites.py`)."""
     if not events:
         return set()
     rows = db.execute(select(Notification.listing_id, Notification.event_at).where(
-        Notification.user_id == user_id, Notification.kind == "ai_pick",
+        Notification.user_id == user_id, Notification.kind.in_(("ai_pick", "price_drop")),
+        # equivalent mutant: naming the ads only spares reading the other notifications
         Notification.listing_id.in_({e.listing_id for e in events})))
     return {(lid, at) for lid, at in rows}
 
@@ -394,7 +398,7 @@ async def watch_one(assistant: Assistant, db: Session, search: SavedSearch,
             log.warning("watch: live run of %s failed: %s", search.id, why_not)
     start = search.checked_at if search.checked_at is not None else search.created_at
     events, mark = alerts.events_for(search, start - alerts.SETTLE_S, at)
-    done = already_picked(db, search.user_id, events)
+    done = already_told(db, search.user_id, events)
     short = await shortlist([e for e in events if (e.listing_id, e.event_at) not in done],
                             cq.furnished)
     picks = await choose(assistant, db, user, search, cq, short) if user else []

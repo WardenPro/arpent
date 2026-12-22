@@ -39,7 +39,7 @@ import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
 from autologin import AutoLogin  # noqa: E402
 
-from arpent import dossier, duck, geo, opendata  # noqa: E402
+from arpent import dossier, duck, geo, opendata, store  # noqa: E402
 from arpent.api import images, main  # noqa: E402
 from arpent.appdb import accounts, db  # noqa: E402
 from arpent.tools import environs  # noqa: E402
@@ -68,10 +68,14 @@ def _alerts() -> None:
     alerts.run_once(now=now + alerts.SETTLE_S)
 
 
+# The demo account's favourites, kept twenty days ago at the price of that day:
+# two got cheaper since, one dearer, the last (a rental) did not move.
+FAVORITES = ("demo002", "demo050", "demo036", "demo012")
 # ad, stage, note, visit (days from now, hour), offer: a purchase under way, for
-# whoever opens the demo on /favoris. demo077 left the site; demo999 is an ad
+# whoever opens the demo on /favoris (`--auto-login`); the end-to-end tests start
+# from the favourites above, untouched. demo077 left the site; demo999 is an ad
 # the cache no longer has; demo012 is a rental.
-FAVORITES = [
+TRACKED = [
     ("demo011", "offer", "Offre envoyée à l'agence, réponse avant vendredi.\n"
                          "Toiture refaite en 2022, demander la facture.", (-4, 10), 262_000),
     ("demo002", "visit", "Demander : charges, taxe foncière, travaux votés.", (3, 14), None),
@@ -84,31 +88,47 @@ FAVORITES = [
 ]
 
 
-def _favorites() -> None:
-    """The demo account's favourites. For the demo one looks at (`--auto-login`)
-    only: the end-to-end tests start from an account with none."""
+def _favorites(tracked: bool) -> None:
+    """The favourites, their news as the worker tells them, and a day of its
+    price readings for the admin page; with `tracked`, a purchase under way."""
     import time
 
     from sqlalchemy import select
 
-    from arpent.appdb.models import Favorite, User
+    from arpent.appdb.models import Favorite, PriceWatchDay, User
     from arpent.tools import cache_search
+    from arpent.worker import favorites, prices
 
-    cards = {c["id"]: c for c in cache_search.cards([f[0] for f in FAVORITES])}
     now = int(time.time())
     today = now - now % 86400
+    kept_at = now - 20 * 86400
+    project = {t[0]: t[1:] for t in TRACKED} if tracked else {}
+    ids = list(dict.fromkeys([*FAVORITES, *project]))
+    cards = {c["id"]: c for c in cache_search.cards(ids)}
+    with store._connect(store._DEFAULT_PATH) as conn:
+        first = {r["listing_id"]: r["price"] for r in conn.execute(
+            "SELECT listing_id, price FROM price_history WHERE observed_at <= ? "
+            "ORDER BY observed_at", (kept_at,))}
     with db.session() as s:
         user = s.scalar(select(User).where(User.email == DEMO_EMAIL))
-        for i, (listing_id, stage, note, visit, offer) in enumerate(FAVORITES):
-            card = cards.get(listing_id) or {
+        for i, lid in enumerate(ids):
+            card = cards.get(lid) or {
                 "title": "T2 avec balcon", "price": 198_000, "kind": "for_sale", "city": "Nancy"}
-            snapshot = {k: card.get(k) for k in ("title", "price", "kind", "city")}
-            snapshot |= {"id": listing_id, "image": next(iter(card.get("images") or []), None)}
+            stage, note, visit, offer = project.get(lid, ("to_review", "", None, None))
             s.add(Favorite(
-                user_id=user.id, listing_id=listing_id, snapshot=json.dumps(snapshot),
-                created_at=now - i * 86400, stage=stage, note=note, offer_amount=offer,
-                visit_at=today + visit[0] * 86400 + visit[1] * 3600 if visit else None))
+                user_id=user.id, listing_id=lid, created_at=kept_at - i,
+                stage=stage, note=note, offer_amount=offer,
+                visit_at=today + visit[0] * 86400 + visit[1] * 3600 if visit else None,
+                snapshot=json.dumps({
+                    "id": lid, "title": card["title"], "price": first.get(lid, card["price"]),
+                    "kind": card["kind"], "city": card["city"],
+                    "image": next(iter(card.get("images") or []), None)})))
+        # Fifteen pages: the site's own ledger counts them too.
+        store.spend_add(unlocker_requests=15)
+        s.add(PriceWatchDay(day=prices.utc_day(now), usd=0.0225, favorites=11, areas=4,
+                            last_pass_at=now - 300, ceiling_usd=0.10))
         s.commit()
+        favorites.notify_drops(s, now=now)
 
 
 def _accounts(workdir: Path) -> None:
@@ -290,11 +310,12 @@ def serve(port: int, auto_login: bool = False) -> None:
     _accounts(workdir)
     patch.setattr(duck, "DVF_DB_PATH", str(dvf))
     patch.setattr(duck, "LISTINGS_DB", listings)
+    # What the API and the worker read of an ad without DuckDB (`prices_now`).
+    patch.setattr(store, "_DEFAULT_PATH", listings)
     patch.setattr(opendata, "DVF_DB_PATH", str(dvf))
     patch.setattr(duck, "_con", None)
     _alerts()
-    if auto_login:
-        _favorites()
+    _favorites(tracked=auto_login)
 
     async def fake_fetch(url: str, client: object = None) -> images.Image:
         images.check_url(url)

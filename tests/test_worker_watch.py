@@ -308,3 +308,28 @@ def test_a_watched_search_hands_its_state_to_the_shortlist(listings, figures, mo
     _search(_user(), "kind=for_rent&city=Nancy&furnished=true")
     run(_assistant(Tools(listings))[0], T0 + 3 * HOUR)
     assert asked == [True]
+
+
+def test_a_drop_already_told_from_the_favourites_is_not_picked(listings, figures):  # noqa: F811 — pytest fixture injection
+    uid = _user(admin=False)
+    _search(uid)
+    with db.session() as s:
+        s.add(Notification(user_id=uid, kind="price_drop", listing_id="cut", event_at=T0 + 2 * HOUR,
+                           title="t", detail="d", search_name="Favoris"))
+        s.commit()
+    assistant, _ = _assistant(Tools(listings))
+    run(assistant, T0 + 3 * HOUR)
+    assert [(kind, lid) for kind, lid, _ in _notes()] == [("price_drop", "cut"), ("ai_pick", "fresh")]
+
+
+def test_only_a_pick_or_a_drop_told_to_this_person_counts_as_told():
+    a, b = _user(), _user("b@x.fr")
+    with db.session() as s:
+        for uid, kind, lid in ((a, "ai_pick", "picked"), (a, "price_drop", "dropped"),
+                               (a, "new_listing", "listed"), (b, "ai_pick", "of-another")):
+            s.add(Notification(user_id=uid, kind=kind, listing_id=lid, event_at=T0, title="t",
+                               detail="d", search_name="Nancy"))
+        s.commit()
+        events = [alerts.Event("price_drop", lid, T0, "t", "d")
+                  for lid in ("picked", "dropped", "listed", "of-another")]
+        assert watch.already_told(s, a, events) == {("picked", T0), ("dropped", T0)}

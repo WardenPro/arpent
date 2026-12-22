@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from .. import notices
 from ..appdb.models import Notification, PushSubscription, User
+from . import favorites
 
 log = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ def message(items: list[Notification]) -> dict[str, Any]:
     if kinds == {"ai_pick"} and len(searches) == 1:
         title = f"Sélection IA · {next(iter(searches))} : {len(items)} biens retenus"
     else:
-        title = f"{len(items)} nouveautés sur vos recherches"
+        title = f"{len(items)} nouveautés sur {favorites.whose(items)}"
     body = " · ".join(n.title for n in items[:MAX_TITLES])
     if len(items) > MAX_TITLES:
         body += f" et {len(items) - MAX_TITLES} autre{'s' if len(items) - MAX_TITLES > 1 else ''}"

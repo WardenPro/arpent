@@ -4,6 +4,7 @@ import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
 import { describe, formatDate, formatPpsqm, formatPrice, marketGap, place } from '../../lib/format'
 import { DpeBadge } from '../listings/DpeBadge'
 import { FavoriteButton } from '../listings/FavoriteButton'
+import { SinceKept } from '../listings/SinceKept'
 import { Tracking } from './Tracking'
 
 /** What the card stands on: the ad as it is, an ad that left the site, or only what the heart kept. */
@@ -67,6 +68,7 @@ export function FavoriteCard({
             </p>
             <FavoriteButton card={card} className="shrink-0 bg-panel-hover text-fg" />
           </div>
+          <SinceKept card={card} kept={favorite.price} className="text-sm" />
           <h3 className="text-sm">
             <Link to={url} className="hover:underline">
               {name}

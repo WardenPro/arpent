@@ -6,6 +6,7 @@ other user's row to ask for.
 """
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
@@ -19,11 +20,12 @@ from ...appdb import accounts, quota
 from ...appdb.db import get_db
 from ...appdb.models import Favorite, RecentView, SavedSearch, User, now
 from ...assistant import profile as user_profile
-from ...tools.cache_search import CacheQuery
+from ...tools.cache_search import CacheQuery, prices_now
 from .. import ratelimit
 from ..auth import client_ip, current_user
 from ..schemas import (
     LISTING_ID,
+    AlertSettings,
     ApiError,
     FavoriteOut,
     FavoritePatch,
@@ -38,6 +40,8 @@ from ..schemas import (
     SearchAlertsIn,
     SessionOut,
 )
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/me", tags=["me"], responses={401: {"model": ApiError}})
 
@@ -109,17 +113,45 @@ def _refuse_car(body: SavedListing) -> None:
         raise HTTPException(status_code=409, detail=cars.REFUSED)
 
 
-def favorite_out(row: Favorite, listing: SavedListing) -> FavoriteOut:
+def _prices(ids: list[str]) -> dict[str, Any]:
+    try:
+        return prices_now(ids)
+    except Exception as e:  # noqa: BLE001 — the list outlives the ads' base (locked, absent)
+        log.warning("favorites: prices not read: %s", type(e).__name__)
+        return {}
+
+
+def favorite_out(row: Favorite, listing: SavedListing, read: dict[str, Any]) -> FavoriteOut:
+    now_read = read.get(listing.id, {})
     return FavoriteOut(**listing.model_dump(), stage=row.stage,  # type: ignore[arg-type]
-                       note=row.note, visit_at=row.visit_at, offer_amount=row.offer_amount)
+                       note=row.note, visit_at=row.visit_at, offer_amount=row.offer_amount,
+                       price_now=now_read.get("price"), checked_at=now_read.get("last_seen_at"))
 
 
 @router.get("/favorites", response_model=list[FavoriteOut])
 def favorites(user: CurrentUser, db: DB) -> Any:
-    """Vos favoris, le plus récent d'abord, avec leur suivi (étape, note, visite, offre)."""
+    """Vos favoris, le plus récent d'abord : leur suivi (étape, note, visite, offre), leur
+    prix à l'ajout et le dernier relevé."""
     rows = {r.listing_id: r for r in db.scalars(
         select(Favorite).where(Favorite.user_id == user.id).order_by(Favorite.created_at.desc()))}
-    return [favorite_out(rows[s.id], s) for s in _snapshots(list(rows.values()))]
+    kept = _snapshots(list(rows.values()))
+    read = _prices([s.id for s in kept])
+    return [favorite_out(rows[s.id], s, read) for s in kept]
+
+
+@router.get("/alerts", response_model=AlertSettings)
+def get_alert_settings(user: CurrentUser) -> Any:
+    return AlertSettings(favorites_email=user.favorites_email)
+
+
+@router.put("/alerts", response_model=AlertSettings, responses={400: {"model": ApiError}})
+def put_alert_settings(body: AlertSettings, user: CurrentUser, db: DB) -> Any:
+    """« Par e-mail » pour les favoris : leurs baisses de prix et leurs retraits."""
+    # The middleware's `user` belongs to its own database session, closed since.
+    user = db.get(User, user.id) or user
+    user.favorites_email = body.favorites_email
+    db.commit()
+    return AlertSettings(favorites_email=user.favorites_email)
 
 
 @router.put("/favorites/{listing_id}", status_code=204, responses={400: {"model": ApiError}, 409: {"model": ApiError}})
@@ -157,7 +189,7 @@ def track_favorite(listing_id: ListingId, body: FavoritePatch, user: CurrentUser
     if "offer_amount" in body.model_fields_set:
         row.offer_amount = body.offer_amount
     db.commit()
-    return favorite_out(row, kept[0])
+    return favorite_out(row, kept[0], _prices([kept[0].id]))
 
 
 @router.delete("/favorites/{listing_id}", status_code=204)

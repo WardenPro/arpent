@@ -2,6 +2,7 @@
 service status page. Every admin route refuses members (403)."""
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
 
 import pytest
@@ -9,9 +10,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from arpent.appdb import db, quota
-from arpent.appdb.models import AuditLog, Chat, Document, Usage, User, UserSession, now
+from arpent.appdb.models import (
+    AuditLog,
+    Chat,
+    Document,
+    PriceWatchDay,
+    Usage,
+    User,
+    UserSession,
+    now,
+)
 from arpent.assistant import config
 from arpent.documents import store
+from arpent.worker import prices
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login
@@ -151,6 +162,31 @@ def test_status_shows_providers_mcp_and_databases_without_secrets(monkeypatch):
     assert "sk-live" not in str(body)
     monkeypatch.delenv("ARPENT_RELEASE")
     assert admin.get("/api/v1/admin/status").json()["release"] is None
+
+
+def test_status_tells_the_price_readings_of_the_day():
+    app, _ = app_with([])
+    admin = login(app, "boss@x.fr", admin=True)
+
+    def watch():
+        return admin.get("/api/v1/admin/status").json()["price_watch"]
+
+    assert watch() is None  # no worker ever ran
+    t = int(time.time())
+    yesterday = prices.utc_day(t - 86400)
+    with db.session() as s:
+        s.add(PriceWatchDay(day=yesterday, usd=0.09, favorites=40, areas=6, last_pass_at=t - 86400,
+                            ceiling_usd=0.1, stopped="ceiling"))
+        s.commit()
+    # Yesterday's figures are not today's; its last pass is still the last one.
+    assert watch() == {"last_pass_at": t - 86400, "favorites": 0, "areas": 0, "spent_usd": 0,
+                       "ceiling_usd": 0.1, "stopped": "ceiling", "paused_until": None}
+    with db.session() as s:
+        s.add(PriceWatchDay(day=prices.utc_day(t), usd=0.012345, favorites=7, areas=1, last_pass_at=t,
+                            ceiling_usd=0.1, stopped="blocked", paused_until=t + 60))
+        s.commit()
+    assert watch() == {"last_pass_at": t, "favorites": 7, "areas": 1, "spent_usd": 0.0123,
+                       "ceiling_usd": 0.1, "stopped": "blocked", "paused_until": t + 60}
 
 
 def test_status_when_the_mcp_is_down():

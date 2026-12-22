@@ -376,8 +376,15 @@ def build_listings(path: Path, now: int) -> int:
         # Two drops in three months, for the detail page's « Historique du
         # prix »: demo011, the ad of the captures.
         cut = next(r for r in rows if r["id"] == "demo011")
+        # Two of the demo account's favourites (e2e/server.py): one got cheaper
+        # since it was kept, the other dearer.
+        kept = {r["id"]: r["price"] for r in rows if r["id"] in ("demo050", "demo036")}
         day = 86400
         moved = {
+            "demo050": [(now - 40 * day, round(kept["demo050"] * 1.05, -2), now - 4 * day),
+                        (now - 3 * day, kept["demo050"], now)],
+            "demo036": [(now - 40 * day, round(kept["demo036"] * 0.98, -2), now - 6 * day),
+                        (now - 5 * day, kept["demo036"], now)],
             "demo002": [(now - 30 * day, round(old["price"] * 1.1), now - 3 * day),
                         (now - 2 * day, old["price"], now)],
             "demo011": [(now - 91 * day, round(cut["price"] * 1.07, -2), now - 56 * day),

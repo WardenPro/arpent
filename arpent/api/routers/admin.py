@@ -16,12 +16,22 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ... import budget
-from ...appdb import accounts, spend
+from ...appdb import accounts, db as appdb, spend
 from ...appdb.db import get_db
-from ...appdb.models import Agent, AgentRun, AgentSchedule, Chat, Invite, User, now
+from ...appdb.models import (
+    Agent,
+    AgentRun,
+    AgentSchedule,
+    Chat,
+    Invite,
+    PriceWatchDay,
+    User,
+    now,
+)
 from ...assistant import agents, config as cfg, runs
 from ...assistant.providers.base import Message, ProviderError
 from ...documents import store as doc_store
+from ...worker import prices
 from ..auth import client_ip, require_admin
 from ..schemas import (
     ApiError,
@@ -30,6 +40,7 @@ from ..schemas import (
     McpStatus,
     ModelRenameIn,
     PendingInvite,
+    PriceWatchStatus,
     ProviderStatus,
     ProviderTestIn,
     ProviderTestOut,
@@ -183,6 +194,24 @@ def _brightdata() -> tuple[float, float | None]:
         return round(budget.spent_usd(), 4), None
 
 
+def _price_watch() -> PriceWatchStatus | None:
+    """The last pass of the re-reading, and today's figures: a new day starts
+    at zero before its first pass."""
+    with appdb.session() as db:
+        # equivalent mutant: `scalar` keeps the first row, the limit only spares reading the others
+        row = db.scalar(select(PriceWatchDay).order_by(PriceWatchDay.day.desc()).limit(1))
+        if row is None:
+            return None
+        today = row.day == prices.utc_day(now())
+        return PriceWatchStatus.model_validate({
+            "last_pass_at": row.last_pass_at,
+            "favorites": row.favorites if today else 0,
+            "areas": row.areas if today else 0,
+            "spent_usd": round(row.usd, 4) if today else 0.0,
+            "ceiling_usd": row.ceiling_usd, "stopped": row.stopped,
+            "paused_until": row.paused_until})
+
+
 @router.get("/status", response_model=ServiceStatus)
 async def status(request: Request, admin: Admin) -> Any:
     config = assistant(request).config
@@ -196,7 +225,7 @@ async def status(request: Request, admin: Admin) -> Any:
                          providers=providers, problems=config.problems,
                          default_model=config.default_model, mcp=await _mcp(request),
                          databases=_checks(), brightdata_today_usd=spent,
-                         brightdata_max_usd=ceiling)
+                         brightdata_max_usd=ceiling, price_watch=_price_watch())
 
 
 @router.put("/providers/model", response_model=ServiceStatus, responses=_400)

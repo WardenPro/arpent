@@ -108,8 +108,18 @@ async def test_a_restart_mid_call_fails_fast_and_the_next_call_works(server: Ser
         # Seen down or seen restarted, depending on when the ping fell.
         assert failed and ("redémarré pendant l'appel" in text or "ne répond plus" in text)
         assert time.monotonic() - started < 15  # not the call's 60 s
+        assert box.lost_calls == 1  # it may have run: whoever pays must know
         # A new session, not « Session terminated » for the rest of the turn.
         assert await box.call("quick", {}) == ('"ok"', False)
+
+
+async def test_a_lost_call_stays_counted_through_a_call_that_never_ran(server: Server):
+    async with await _connected(server) as box:
+        box.lost_calls = 1
+        server.kill()
+        server.start()
+        assert await box.call("quick", {}) == ('"ok"', False)
+        assert box.lost_calls == 1
 
 
 async def test_a_restart_between_calls_is_invisible(server: Server):
@@ -120,6 +130,7 @@ async def test_a_restart_between_calls_is_invisible(server: Server):
         # The old session id is refused by the new server: the call never ran,
         # so it is sent again on a new session.
         assert await box.call("quick", {}) == ('"ok"', False)
+        assert box.lost_calls == 0
 
 
 async def test_a_dead_server_fails_the_call_fast(server: Server):

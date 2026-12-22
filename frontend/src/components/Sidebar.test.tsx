@@ -149,6 +149,27 @@ describe('Sidebar', () => {
     expect(sent(spy)).toContain('DELETE /api/v1/me/recent')
   })
 
+  it('shows a favourite at its price today, and how it moved since it was kept', async () => {
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({
+        body: [
+          { ...SAVED, id: 'a', title: 'Baissé', price: 1400, price_now: 1330 },
+          { ...SAVED, id: 'b', title: 'Monté', price: 1400, price_now: 1470 },
+          { ...SAVED, id: 'c', title: 'Inconnu', price: 1400, price_now: null },
+        ],
+      }),
+    })
+    renderSidebar()
+    const down = await screen.findByRole('link', { name: /Baissé/ })
+    expect(down).toHaveTextContent(/1\s330 € \/mois−5 % depuis l’ajout/)
+    expect(within(down).getByText(/−5 %/)).toHaveClass('text-success-fg')
+    const up = screen.getByRole('link', { name: /Monté/ })
+    expect(within(up).getByText(/\+5 %/)).toHaveClass('text-accent-fg')
+    expect(screen.getByRole('link', { name: /Inconnu/ })).toHaveTextContent(
+      /^1\s400 € \/moisInconnu$/,
+    )
+  })
+
   it('shows three rows of each list, then « Voir plus » unrolls the rest', async () => {
     const listings = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...SAVED, id, title: `Bien ${id}` }))
     stubApi({

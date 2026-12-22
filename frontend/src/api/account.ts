@@ -171,9 +171,11 @@ export function snapshot(card: ListingCard): SavedListing {
 }
 
 /** What was kept when the heart was pressed, as a card: for an ad the server no longer has. */
-export function cardOf(saved: SavedListing): ListingCard {
+export function cardOf(saved: Favorite): ListingCard {
   return {
     ...saved,
+    // The price of the day it was kept only when nothing newer is known.
+    price: saved.price_now ?? saved.price,
     // Stryker disable next-line StringLiteral: no page shows the site of a kept ad
     site: '',
     images: saved.image ? [saved.image] : [],
@@ -223,6 +225,22 @@ export function useToggleFavorite() {
     },
     onError: (_e, _v, ctx) => client.setQueryData(FAVORITES, ctx?.before),
     onSettled: () => client.invalidateQueries({ queryKey: FAVORITES }),
+  })
+}
+
+const ALERTS = ['me', 'alerts'] as const
+
+/** What is told by e-mail beyond the saved searches: the favourites' news. */
+export function useAlertSettings() {
+  return useQuery({ queryKey: ALERTS, queryFn: () => unwrap(api.GET('/api/v1/me/alerts')) })
+}
+
+export function useSetFavoritesEmail() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) =>
+      unwrap(api.PUT('/api/v1/me/alerts', { body: { favorites_email: on } })),
+    onSuccess: (saved) => client.setQueryData(ALERTS, saved),
   })
 }
 

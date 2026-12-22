@@ -530,6 +530,19 @@ def car_ids(ids: list[str]) -> set[str]:
     return {r["id"] for r in rows}
 
 
+def prices_now(ids: list[str]) -> dict[str, dict[str, Any]]:
+    """id → its stored price and when it was last read (`last_seen_at`), for the
+    ads a person kept with the price of that day. Straight from listings.db: the
+    sidebar asks this on every page, and needs nothing from DVF."""
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    sql = f"SELECT id, price, last_seen_at FROM listings WHERE id IN ({marks})"  # nosec B608 — placeholders only
+    with store._connect(store._DEFAULT_PATH) as conn:
+        # equivalent mutant: SQLite's rows read the names of their columns in any case
+        return {r["id"]: dict(r) for r in conn.execute(sql, ids)}
+
+
 def texts(ids: list[str]) -> dict[str, str]:
     """id → the ad's title and description, as one text: what a rent said to
     come from the ad is checked against (`listing_facts.verify_lots`)."""
