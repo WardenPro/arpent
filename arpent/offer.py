@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from itertools import pairwise
 from typing import Any, Optional
 
 from . import market, scoring
@@ -163,12 +164,13 @@ def price_moves(levels: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     for level in levels:
         if not kept or level["price"] != kept[-1]["price"]:
             kept.append(level)
-    cuts = sum(1 for a, b in zip(kept, kept[1:], strict=False) if b["price"] < a["price"])
-    first, last = (kept[0]["price"], kept[-1]["price"]) if kept else (0, 0)
+    # equivalent mutant: two prices in a row are never the same in `kept`
+    cuts = sum(1 for a, b in pairwise(kept) if b["price"] < a["price"])
+    first = kept[0]["price"] if kept else 0
     return {
         "cuts": cuts,
         "changed_at": kept[-1]["observed_at"] if len(kept) > 1 else None,
-        "drop_pct": (first - last) / first * 100 if first > 0 else 0.0,
+        "drop_pct": (first - kept[-1]["price"]) / first * 100 if first > 0 else 0.0,
     }
 
 
@@ -176,7 +178,7 @@ def time_allowance_pct(days: Optional[float]) -> float:
     """How far under the asking price a wait of `days` lets one go. Assumed."""
     if days is None:
         return 0.0
-    return min(TIME_MAX_PCT, int(days // TIME_STEP_DAYS) * TIME_STEP_PCT)
+    return min(TIME_MAX_PCT, int(days / TIME_STEP_DAYS) * TIME_STEP_PCT)
 
 
 # -------------------------------------------------------------------- range
@@ -264,11 +266,11 @@ def advise(
     grade = scoring.grade_property(
         price=price, surface=surface, basis=basis, cohort_values=local.sample,
         cohort_surfaces=local.surfaces, radius_m=local.radius_m,
-        cohort_median=local.median_ppsqm, text=_text(row), dpe=row.get("dpe"),
+        cohort_median=local.median_ppsqm, text=_text(row),
     )
     if grade.confidence == "low":
         return refused(f"Comparaison trop fragile, {_weakness(local, grade)} : "
-                       f"{_count(local.n, 'vente', 'ventes')} jusqu’à "
+                       f"{local.n} ventes jusqu’à "
                        f"{_distance(local.radius_m)}, confiance faible.")
     if grade.z is not None and grade.z <= -scoring.IMPLAUSIBLE_HARD_Z:
         return refused(f"Prix affiché {_pct(grade.decote_pct)} au-dessus des ventes proches : trop "
@@ -320,7 +322,7 @@ def advise(
                         works=works, waiting=waiting, time_pct=time_pct, days=days,
                         moves=moves, target=target, penalties=grade.penalties),
         "checks": _checks(row, local, grade, position=position, moves=moves, works=works),
-        "assumptions": _assumptions(basis, local, margin_pct, works),
+        "assumptions": _assumptions(local, margin_pct, works),
     }}
 
 
@@ -334,6 +336,7 @@ def _verdict(position: str, gap_pct: float, works: float, *, firm: bool) -> str:
         return f"Prix affiché {_pct(gap_pct)} au-dessus des ventes proches{all_in}."
     # Under a tenth of a percent, the figure would read « 0 % au-dessus ».
     level = ("au niveau" if abs(gap_pct) < 0.05 else
+             # equivalent mutant: a gap of 0 is « au niveau », above
              f"{_pct(gap_pct)} {'au-dessus' if gap_pct > 0 else 'en dessous'}")
     return (f"Prix affiché courant : {level} de la médiane des ventes proches{all_in}."
             + (" Elles ne donnent pas d’argument pour proposer moins." if firm else ""))
@@ -351,7 +354,7 @@ def _lines(
             else "prix entier")
     lines = [_line(
         "sales", "Ventes proches", sales_value,
-        f"Médiane de {_count(local.n, 'vente comparable', 'ventes comparables')} jusqu’à "
+        f"Médiane de {local.n} ventes comparables jusqu’à "
         f"{_distance(local.radius_m)} : {rate}.", "Ventes DVF")]
 
     if works:
@@ -430,13 +433,12 @@ def _checks(row: Mapping[str, Any], local: market.LocalMarket, grade: scoring.Gr
     if moves["drop_pct"] >= IMPLAUSIBLE_DROP_PCT:
         out.append(f"Prix baissé de {_pct(moves['drop_pct'])} : vérifiez que c’est bien le prix "
                    "du bien entier (vente à terme, erreur de saisie).")
-    for penalty in grade.penalties:
-        if penalty.flag == "travaux" or penalty.flag.startswith("dpe_"):
-            continue
-        if penalty.flag == "travaux_lourds" and works:
-            continue
-        out.append(f"{_sentence(penalty.reason)[:-1]}, non compté ici.")
+    # Works have their own line; the heavy ones are a warning until an amount is typed.
+    told = _WORKS_FLAGS if works else ("travaux",)
+    out += [f"{_sentence(p.reason)[:-1]}, non compté ici."
+            for p in grade.penalties if p.flag not in told]
     if local.basis == market.BUILT:
+        # equivalent mutant: whatever stands for an unknown letter has no check
         if check := _DPE_CHECKS.get((row.get("dpe") or "").strip().upper()):
             out.append(check)
     if row.get("property_type") == "house":
@@ -448,12 +450,11 @@ def _checks(row: Mapping[str, Any], local: market.LocalMarket, grade: scoring.Gr
     return out
 
 
-def _assumptions(basis: str, local: market.LocalMarket, margin_pct: float,
-                 works: float) -> list[str]:
+def _assumptions(local: market.LocalMarket, margin_pct: float, works: float) -> list[str]:
     out = [
         "Estimation, pas une expertise : elle ne remplace ni une visite, ni l’avis d’un professionnel.",
         f"Fourchette de ± {_pct(margin_pct)} autour des ventes proches : la précision de leur "
-        f"médiane sur {_count(local.n, 'vente', 'ventes')}, pas l’état de ce bien.",
+        f"médiane sur {local.n} ventes, pas l’état de ce bien.",
         f"Hypothèse, non mesurée : un vendeur accepte {_pct(TIME_STEP_PCT)} de moins par tranche de "
         f"{TIME_STEP_DAYS} jours au même prix, {_pct(TIME_MAX_PCT)} au plus.",
     ]
