@@ -653,7 +653,8 @@ def test_its_own_ceiling_holds_across_restarts(base, monkeypatch):
     # Another process knows only what is in the database.
     assert run(server, now=now).calls == 0
     assert _day().usd == pytest.approx(0.0045)
-    assert run(server, now=now + DAY).calls == 3  # a new day, a new ceiling
+    # A new day, a new ceiling. An hour more: the ads read above carry the real time, later than `now`.
+    assert run(server, now=now + DAY + 3600).calls == 3
 
 
 def test_a_crash_in_the_middle_of_a_call_still_counts(base, monkeypatch):
