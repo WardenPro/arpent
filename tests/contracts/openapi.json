@@ -7251,7 +7251,7 @@
     }
   },
   "info": {
-    "summary": "Annonces immobilières et auto, marché DVF, assistant MCP",
+    "summary": "Annonces immobilières, marché DVF, assistant MCP",
     "title": "Arpent"
   },
   "openapi": "3.1.0",
@@ -10797,6 +10797,16 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -12685,6 +12695,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

@@ -30,7 +30,7 @@ from typing import Any, Optional
 
 import duckdb
 
-from .. import dossier, geo
+from .. import cars, dossier, geo
 from ..cache import TTLCache
 from ..duck import query
 
@@ -405,7 +405,7 @@ async def _pois(lat: float, lng: float) -> dict:
 def locate(listing_id: str) -> Optional[dict]:
     """The listing's position and commune, or None when it is not cached."""
     rows = query(
-        "SELECT id, lat, lng, insee_code, city FROM lbc.listings WHERE id = ?",
+        f"SELECT id, lat, lng, insee_code, city FROM lbc.listings WHERE id = ?{cars.sql()}",  # nosec B608 — fixed fragment
         (listing_id,),
     )
     return rows[0] if rows else None

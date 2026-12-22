@@ -8,7 +8,7 @@ branché sur les données publiques.**
 ![React + TypeScript](https://img.shields.io/badge/front-React%20%2B%20TypeScript-149eca)
 ![MCP](https://img.shields.io/badge/protocole-MCP-f0612d)
 
-Arpent rassemble les annonces immobilières et automobiles, les compare aux
+Arpent rassemble les annonces immobilières, les compare aux
 ventes réelles (DVF) et aux données publiques (DPE, Géorisques, loyers), et
 les met à portée d'une question en français. Un site complet pour quelques
 proches, et un serveur [MCP](https://modelcontextprotocol.io) utilisable
@@ -26,9 +26,9 @@ pour 200 000 € ? », « mon budget avec 3 800 € net ? ». L'assistant interr
 le serveur MCP (recherche dans les annonces, prix DVF, capacité d'emprunt),
 montre chaque outil qu'il a appelé, et présente les annonces retenues dans une
 vue scindée. Le modèle est au choix : auto-hébergé (Ollama, vLLM, LM Studio)
-ou par clé API (Anthropic, OpenAI, OpenRouter…). Huit **agents** spécialisés
+ou par clé API (Anthropic, OpenAI, OpenRouter…). Sept **agents** spécialisés
 sont fournis (analyste foncier, conseiller budget, investisseur locatif,
-expert auto…), et chacun peut créer les siens.
+chasseur d'affaires…), et chacun peut créer les siens.
 
 ![Les agents fournis avec le site](docs/images/agents.png)
 

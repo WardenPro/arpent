@@ -449,9 +449,9 @@ def test_what_reads_as_an_announcement():
 
 
 def test_the_system_prompt_gives_each_agent_its_own_instructions():
-    assert playbook.INSTRUCTIONS in loop.system_prompt()
+    assert playbook.instructions() in loop.system_prompt()
     delegate = loop.system_prompt(delegate=True)
-    assert loop.DELEGATE in delegate and playbook.INSTRUCTIONS not in delegate
+    assert loop.DELEGATE in delegate and playbook.instructions() not in delegate
 
 
 def test_the_system_prompt_asks_for_every_ad_in_one_card():

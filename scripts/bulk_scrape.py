@@ -37,7 +37,7 @@ for _cand in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".en
                 os.environ[_key] = _val
         break
 
-from arpent import store  # noqa: E402
+from arpent import cars, store  # noqa: E402
 from arpent.adapters import registry  # noqa: E402
 from arpent.filters import (  # noqa: E402
     listing_brand,
@@ -171,7 +171,10 @@ def main() -> int:
                     choices=["auto", "proxy", "unlocker", "browser"],
                     help="auto (default): unlocker first (cheapest, ~$0.0015/req), "
                          "then proxy, then browser, each only on a miss")
-    return asyncio.run(main_async(ap.parse_args()))
+    args = ap.parse_args()
+    if not cars.enabled():  # this script only fetches cars
+        ap.error(cars.REFUSED)
+    return asyncio.run(main_async(args))
 
 
 if __name__ == "__main__":

@@ -43,14 +43,14 @@ def out(agent: Agent) -> AgentOut:
                     examples=list(seed.examples) if seed else [], created_at=agent.created_at)
 
 
-async def _checked_tools(tools: Optional[list[str]]) -> Optional[str]:
+async def _checked_tools(tools: Optional[list[str]], withheld: list[str] | None = None) -> Optional[str]:
     if tools is None:
         return None
     offered = {name for name, _ in await agents.available_tools()}
     unknown = sorted(set(tools) - offered)
     if unknown:
         raise HTTPException(status_code=400, detail=f"outil non disponible : {', '.join(unknown)}")
-    return json.dumps(sorted(set(tools)))
+    return json.dumps(sorted({*tools, *(withheld or [])}))
 
 
 def _checked_model(request: Request, model: Optional[str]) -> Optional[str]:
@@ -120,7 +120,7 @@ async def update_agent(agent_id: AgentId, body: AgentPatch, request: Request, db
     if body.all_tools:
         agent.tools = None
     elif body.tools is not None:
-        agent.tools = await _checked_tools(body.tools)
+        agent.tools = await _checked_tools(body.tools, agents.withheld_tools(agent))
     if body.model is not None:
         agent.model = _checked_model(request, body.model)
     if body.color:

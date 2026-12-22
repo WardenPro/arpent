@@ -1,6 +1,6 @@
 import { keepPreviousData, queryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { BudgetSettings } from '../lib/budget'
-import { api, unwrap, type SearchFilters, type SearchPage } from './client'
+import { api, ApiError, unwrap, type SearchFilters, type SearchPage } from './client'
 
 export const PAGE_SIZE = 20
 /** Ads of a saved search the home page turns through, three at a time. */
@@ -15,6 +15,20 @@ export function pageLimit(kind: SearchFilters['kind']) {
 /** Ranked searches only sort a bounded pool. Beyond that pool the API returns empty pages. */
 export function lastPage(result: SearchPage) {
   return Math.ceil((result.ranked_within ?? result.total) / result.page_size)
+}
+
+/** The server refuses this search as such (cars while they are switched off): asking again changes nothing. */
+export function searchRefused(error: Error | null): boolean {
+  return error instanceof ApiError && error.status === 409
+}
+
+/** What the explorer says of a search that failed; a refusal gives the server's own reason. */
+export function searchError(error: Error | null): string {
+  if (error && searchRefused(error))
+    return error.message.charAt(0).toUpperCase() + error.message.slice(1)
+  return error instanceof ApiError && error.status === 503
+    ? 'Données indisponibles'
+    : 'La recherche a échoué'
 }
 
 function fetchPage(filters: SearchFilters, page: number) {

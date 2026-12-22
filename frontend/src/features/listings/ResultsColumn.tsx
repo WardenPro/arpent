@@ -15,6 +15,8 @@ interface Props {
   /** A new page or a new filter loads over the rows on screen. */
   busy: boolean
   error: string | null
+  /** The server refuses this search as such: `onRetry` then leaves it for every sale. */
+  refused: boolean
   onRetry: () => void
   onClearFilters: () => void
   sort: Sort
@@ -174,7 +176,7 @@ function Rows(p: Props & { rows: RefObject<Map<string, HTMLElement>> }) {
       <div role="status" className="flex flex-col items-center gap-2 py-12 text-center text-sm">
         <p className="font-medium">{p.error}</p>
         <button type="button" onClick={p.onRetry} className="text-accent-fg hover:underline">
-          Réessayer
+          {p.refused ? 'Voir les biens en vente' : 'Réessayer'}
         </button>
       </div>
     )
