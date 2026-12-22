@@ -11,12 +11,14 @@ import { usePages } from './usePages'
 const TITLE = 'Favoris'
 const SHOWN = 2
 // Two rows of the same height; alone, a favourite takes the whole block.
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const ROWS = 'grid min-h-0 flex-1 grid-cols-1 gap-4 @5xl:auto-rows-[minmax(0,1fr)]'
 
 /** What was kept when the heart was pressed, for an ad the server no longer has. */
 function fromSnapshot(saved: SavedListing): ListingCard {
   return {
     ...saved,
+    // Stryker disable next-line StringLiteral: the home page never shows the site
     site: '',
     images: saved.image ? [saved.image] : [],
     // The snapshot has no description: the ad's own title says the most.

@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 const ARROW =
+  // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
   'grid size-9 place-items-center rounded-full border border-line hover:bg-panel-hover disabled:cursor-not-allowed disabled:opacity-40'
 
 /** « ‹ › » of a block; nothing when everything already shows. */

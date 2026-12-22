@@ -28,6 +28,7 @@ function Ask() {
   }
   return (
     <section
+      // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
       className={`${BLOCK} bg-[radial-gradient(ellipse_at_top_right,rgba(240,97,45,.21),transparent_65%)]`}
     >
       <p className="text-xs font-semibold tracking-[.14em] text-accent-fg uppercase">

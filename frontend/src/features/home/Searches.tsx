@@ -18,6 +18,7 @@ const TITLE = 'Vos recherches'
 const ID = 'home-searches'
 const SHOWN = 3
 const KINDS = { for_sale: 'Vente', for_rent: 'Location', car: 'Voiture' }
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const TILES = 'grid min-h-0 flex-1 grid-cols-3 grid-rows-[minmax(0,1fr)] gap-4'
 
 function TilesSkeleton({ label }: { label: string }) {
@@ -84,6 +85,7 @@ function Results({
   const filters = filtersFromParams(new URLSearchParams(search.query))
   const found = useListingsPreview(filters)
   const phone = useNarrowScreen()
+  // Stryker disable next-line ArrayDeclaration: nothing reads the ads before they are loaded
   const ads = found.data?.listings ?? []
   const pages = usePages(ads, phone ? ads.length : SHOWN)
   const criteria = [
@@ -132,6 +134,7 @@ function Results({
 /** « Vos recherches » : one at a time, with the photos of what it finds: turned three by three, swiped on a phone. */
 export function Searches() {
   const query = useSearches()
+  // Stryker disable next-line StringLiteral: no search has either for id
   const [picked, setPicked] = useState('')
   const searches = query.data ?? []
   const search = searches.find((s) => s.id === picked) ?? searches[0]

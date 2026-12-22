@@ -16,8 +16,10 @@ const SHOWN = 30
  */
 export function Conversations() {
   const query = useChats()
+  // Stryker disable next-line ArrayDeclaration: nothing reads the list before it is loaded
   const periods = byPeriod((query.data ?? []).slice(0, SHOWN))
   return (
+    // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
     <section aria-labelledby="home-chats" className={`${BLOCK} max-h-96 @5xl:max-h-none`}>
       <div className="flex items-baseline justify-between gap-2">
         <h2 id="home-chats" className="font-semibold tracking-tight">

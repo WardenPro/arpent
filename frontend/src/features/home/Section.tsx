@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 /** Every block of the home page: a card whose content fills the height the grid gives it. */
 export const BLOCK =
+  // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
   'flex min-h-0 min-w-0 flex-col rounded-2xl border border-line bg-panel px-5 py-4'
 
 /** On a phone: every ad of a block on one row, swiped with a finger. */

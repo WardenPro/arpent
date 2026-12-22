@@ -22,6 +22,7 @@ export function byPeriod<T extends { updated_at: number }>(
   const starts = [midnight(now, 0), midnight(now, 1), midnight(now, 7), -Infinity]
   const periods = LABELS.map((label): Period<T> => ({ label, items: [] }))
   for (const item of items) {
+    // Stryker disable next-line OptionalChaining: the last period starts at -Infinity, so one always matches
     periods[starts.findIndex((start) => item.updated_at >= start)]?.items.push(item)
   }
   return periods.filter((p) => p.items.length > 0)

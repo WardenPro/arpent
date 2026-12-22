@@ -108,7 +108,9 @@ describe('HomePage', () => {
     stubApi()
     renderPage(<HomePage me={{ ...ME, name: ' ' }} />)
     expect(screen.getByRole('heading', { name: `Bonjour ${ME.email}` })).toBeInTheDocument()
-    expect(await screen.findByText(/Sauvegardez une recherche/)).toBeInTheDocument()
+    expect(await screen.findByText(/Sauvegardez une recherche/)).toHaveTextContent(
+      /^Sauvegardez une recherche depuis les annonces : ses biens s’afficheront ici\.$/,
+    )
     expect(screen.queryByRole('region', { name: 'Nouveautés' })).not.toBeInTheDocument()
     expect(bell()).toHaveAccessibleName('Mes alertes (0 non lues)')
     expect(bell().querySelector('span')).not.toBeInTheDocument()
@@ -156,7 +158,12 @@ describe('HomePage', () => {
               market: { decote_pct: 28 } as never,
               is_new: true,
             }),
-            makeCard('ad2', { kind: 'for_rent', price: 1400, is_new: true }),
+            makeCard('ad2', {
+              kind: 'for_rent',
+              price: 1400,
+              is_new: true,
+              market: { decote_pct: 28 } as never,
+            }),
             makeCard('ad3', { price_warning: 'Viager', market: { decote_pct: 40 } as never }),
             makeCard('ad4'),
           ],
@@ -191,11 +198,17 @@ describe('HomePage', () => {
     // A rental says neither a sale's price per m² nor its discount.
     expect(rental).toHaveTextContent(/1\s400 € \/mois/)
     expect(rental).not.toHaveTextContent('€/m²')
+    expect(within(rental!).getByText(/\/mois$/).nextElementSibling).toBeNull()
     expect(rental).toHaveTextContent('Nouvelle annonce')
     expect(rental!.querySelector('img')).not.toBeInTheDocument()
     // A price that cannot be compared is never called a bargain.
     expect(warned).toHaveTextContent('Viager · prix non comparable')
     expect(warned).not.toHaveTextContent('Opportunité')
+    // A bargain and a warning never look alike.
+    expect(within(deal!).getByText(/sous le marché$/)).toHaveClass('text-success-fg')
+    expect(within(warned!).getByText(/prix non comparable$/)).toHaveClass('text-accent-fg')
+    // The whole ad is the link, not its title alone.
+    expect(within(deal!).getByRole('link')).toHaveClass('after:inset-0')
     // The fourth waits on the next page.
     const back = row.getByRole('button', { name: 'Vos recherches : précédents' })
     const next = row.getByRole('button', { name: 'Vos recherches : suivants' })
@@ -218,7 +231,7 @@ describe('HomePage', () => {
         body: [
           search(1, { query: 'kind=car' }),
           search(2, { alert_price_drop: true }),
-          search(3, { query: 'city=Nancy' }),
+          search(3, { query: 'city=Nancy&kind=for_rent' }),
         ],
       }),
       'GET /api/v1/listings': (url) => ({
@@ -246,6 +259,7 @@ describe('HomePage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Zone 3' }))
     expect(await screen.findByText('Aucune annonce pour l’instant.')).toBeInTheDocument()
+    expect(screen.getByText(/^Location · /)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Voir 0 annonce' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
   })
@@ -259,6 +273,9 @@ describe('HomePage', () => {
     const favorites = within(region('Favoris'))
     expect(await favorites.findByText('Bel appartement vue mer.')).toBeInTheDocument()
     expect(favorites.getByRole('link')).toHaveAttribute('href', '/annonces/fav1')
+    // Alone, it has room for a longer description, and its whole row is the link.
+    expect(favorites.getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-6')
+    expect(favorites.getByRole('link')).toHaveClass('after:inset-0')
     // Alone, no arrow: the heart is the only button.
     expect(favorites.getByRole('button')).toHaveAccessibleName('Retirer des favoris')
     expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=fav1')
@@ -318,12 +335,15 @@ describe('HomePage', () => {
     await userEvent.click(favorites.getByRole('button', { name: 'Favoris : suivants' }))
     const [third] = favorites.getAllByRole('article')
     expect(within(third!).getByRole('link')).toHaveAttribute('href', '/annonces/f2')
+    expect(within(third!).getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-3')
     // Fewer favourites than the page looked at: the last page left, never a blank one.
     await userEvent.click(within(third!).getByRole('button', { name: 'Retirer des favoris' }))
     await waitFor(() =>
       expect(favorites.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument(),
     )
     expect(favorites.getAllByRole('article')).toHaveLength(2)
+    // The cards are asked again for the favourites left.
+    await waitFor(() => expect(asked.map((ids) => ids.length)).toEqual([50, 2]))
   })
 
   it('swipes through every ad on a phone, and goes back to pages on a wide window', async () => {
@@ -343,6 +363,9 @@ describe('HomePage', () => {
     const searches = within(region('Vos recherches'))
     const favorites = within(region('Favoris'))
     expect(searches.getAllByRole('article')).toHaveLength(5)
+    for (const block of [searches, favorites]) {
+      expect(block.getAllByRole('article')[0]!.parentElement).toHaveClass('overflow-x-auto')
+    }
     // The favourites keep their description; a search's ads stay short.
     expect(favorites.getAllByText('Bel appartement vue mer.')).toHaveLength(5)
     expect(searches.queryByText('Bel appartement vue mer.')).not.toBeInTheDocument()
@@ -395,7 +418,9 @@ describe('HomePage', () => {
       'Chargement des recherches…',
       'Chargement des favoris…',
     ]) {
-      expect(screen.getByRole('status', { name })).toHaveAttribute('aria-busy', 'true')
+      const block = screen.getByRole('status', { name })
+      expect(block).toHaveAttribute('aria-busy', 'true')
+      expect(block.querySelector('.bg-panel-hover')).not.toBeNull()
     }
     expect(screen.queryByText('Aucune conversation pour l’instant.')).not.toBeInTheDocument()
     expect(screen.queryByText(/Sauvegardez une recherche/)).not.toBeInTheDocument()

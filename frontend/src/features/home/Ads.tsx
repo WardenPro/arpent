@@ -5,6 +5,7 @@ import { describe, formatPpsqm, formatPrice, opportunity, place } from '../../li
 import { DpeBadge } from '../listings/DpeBadge'
 import { FavoriteButton } from '../listings/FavoriteButton'
 
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const PHOTO = 'absolute inset-0 size-full object-cover'
 // The link covers the whole ad, as on the explorer's cards; the heart stays above it.
 const COVER =
@@ -13,6 +14,7 @@ const COVER =
 function Photo({ card, className }: { card: ListingCard; className: string }) {
   const photo = card.images[0]
   return (
+    // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
     <div className={`relative overflow-hidden rounded-xl bg-panel-hover ${className}`}>
       {photo ? (
         <SafePhoto src={imageUrl(photo)} alt="" seed={card.id} loading="lazy" className={PHOTO} />
@@ -44,6 +46,7 @@ function Price({ card }: { card: ListingCard }) {
 
 function Flag({ card }: { card: ListingCard }) {
   const flag = flagOf(card)
+  // Stryker disable next-line ConditionalExpression: without a flag the line would be empty, and take no room
   if (!flag) return null
   const tone = card.price_warning ? 'text-accent-fg' : 'text-success-fg'
   return <p className={`truncate text-xs/5 font-medium ${tone}`}>{flag}</p>

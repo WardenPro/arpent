@@ -56,6 +56,7 @@ export function useListingsPage(filters: SearchFilters, page: number) {
 /** The first ads of a saved search, and how many it finds (the home page). */
 export function useListingsPreview(filters: SearchFilters) {
   return useQuery({
+    // Stryker disable next-line StringLiteral: only has to differ from the keys of the other queries
     queryKey: ['listings', 'preview', filters],
     queryFn: () =>
       unwrap(
@@ -73,6 +74,7 @@ export function useListingsPreview(filters: SearchFilters) {
  */
 export function useFavoriteCards(ids: string[]) {
   return useQuery({
+    // Stryker disable next-line StringLiteral: only has to differ from the keys of the other queries
     queryKey: ['cards', ids],
     enabled: ids.length > 0,
     queryFn: () => unwrap(api.GET('/api/v1/listings/cards', { params: { query: { ids } } })),
