@@ -436,6 +436,16 @@ def test_a_consulted_specialist_gets_no_action(ads):
     assert favourites(c) == []
 
 
+def test_what_was_said_in_another_conversation_asks_for_nothing_here(ads):
+    app, fake = app_with([{"text": "Ajoutez-la."}, call("add_favorite", listing_id="flat"),
+                          {"text": "Confirmez."}])
+    c = login(app, "a@x.fr")
+    ask(c, "Ajoute-la aux favoris")
+    _, evs = ask(c, "Il est bien ?")  # a new conversation
+    assert [b["done"] for b in blocks(evs)] == [False] and favourites(c) == []
+    assert loop.ACTIONS_RULE in fake.seen[-1][0].content
+
+
 def test_only_a_chat_is_told_it_can_act():
     rules = loop.system_prompt(acts=True, paid=True)
     assert loop.ACTIONS_RULE in rules and loop.PAID_RULE in rules
@@ -548,5 +558,5 @@ def test_the_scripted_model_acts_on_the_words_of_the_last_message():
     assert says("Ajoute-la aux FAVORIS") == {"text": "Ajoutée"}
     assert says("Mets-la en favori", "Un T3 à Nancy") == {"text": "Rôle"}
     # Nobody spoke yet: no word is found in it, whatever the word.
-    fake.asks.append(("x", [{"text": "Trouvé"}]))
+    fake.asks.append(("X", [{"text": "Trouvé"}]))
     assert says() == {"text": "Rôle"}
