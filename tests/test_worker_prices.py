@@ -294,6 +294,21 @@ def test_an_ad_read_on_its_own_goes_back_to_the_shared_pages_after_a_month(base)
     assert [name for name, _ in server.calls] == ["search"]
 
 
+@pytest.mark.parametrize("left, tool", [(1, "get_listing"), (0, "search")])
+def test_the_month_alone_ends_on_its_second_for_an_ad_read_since(base, left, tool):
+    uid = _user()
+    now = int(time.time())
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    with db.session() as s:
+        for lid in ("a", "b"):
+            s.add(PriceReading(target=lid, user_id=uid, tried_at=now - 2 * DAY,
+                               alone_until=now + left))
+        s.commit()
+    assert {r.tool for r in prices.plan(db.session, now)} == {tool}
+
+
 def test_two_towns_of_the_same_name_do_not_share_a_page(base):
     uid = _user()
     for lid, zipcode in (("a", "93200"), ("b", "97400")):
@@ -409,6 +424,76 @@ def test_the_areas_of_a_veille_share_the_allowance(base, monkeypatch):
     assert run(Server({"n": 1})).calls == 1
 
 
+def _cities(server):
+    return [args["filters"]["city"] for _, args in server.calls]
+
+
+def test_the_oldest_searches_are_read_first(base):
+    uid = _user()
+    with db.session() as s:
+        # Neither the order of the ids, nor the one they were stored in.
+        for lid, city, created in (("d", "Metz", 200), ("c", "Toul", 200), ("a", "Nancy", 300),
+                                   ("b", "Vittel", 100)):
+            s.add(SavedSearch(id=lid, user_id=uid, name=city, query=f"city={city}",
+                              alert_new=True, created_at=created))
+            s.flush()
+        s.commit()
+    server = Server({"n": 1})
+    run(server)
+    assert _cities(server) == ["Vittel", "Toul", "Metz", "Nancy"]
+
+
+def test_an_area_never_read_goes_before_the_one_read_longest_ago(base):
+    uid = _user()
+    now = int(time.time())
+    cities = ["Nancy", "Metz", "Toul", "Vittel"]
+    for days, city in zip((4, 6, 5), cities, strict=False):
+        _search(uid, f"city={city}")
+        run(Server(error=True), now=now - days * DAY)
+        with db.session() as s:
+            s.query(SavedSearch).delete()
+            s.commit()
+    for city in cities:
+        _search(uid, f"city={city}")
+    server = Server({"n": 1})
+    run(server, now=now)
+    assert _cities(server) == ["Vittel", "Metz", "Toul", "Nancy"]
+
+
+def test_an_area_that_failed_waits_a_day(base):
+    _search(_user(), "city=Nancy")
+    now = int(time.time())
+    server = Server(error=True)
+    calls = [run(server, now=at).calls for at in (now, now + DAY - 1, now + DAY)]
+    assert calls == [1, 0, 1]
+
+
+def test_an_alert_on_price_drops_alone_and_a_rental_get_their_area_read(base):
+    uid = _user()
+    _search(uid, "city=Nancy", new=False, drop=True)
+    _search(uid, "kind=for_rent&city=Metz")
+    server = Server({"n": 1})
+    run(server)
+    assert {(a["filters"]["kind"], a["filters"]["city"]) for _, a in server.calls} == {
+        ("for_sale", "Nancy"), ("for_rent", "Metz")}
+
+
+def test_a_search_left_alone_does_not_hold_back_the_others(base):
+    uid = _user()
+    with db.session() as s:
+        for i, query in enumerate(("kind=car&city=Nancy", "price_max=100000", "city=Metz")):
+            s.add(SavedSearch(user_id=uid, name=query, query=query, alert_new=True, created_at=i + 1))
+        s.commit()
+    server = Server({"n": 1})
+    run(server)
+    assert _cities(server) == ["Metz"]
+
+
+def test_the_area_of_a_disabled_account_is_not_read(base):
+    _search(_user("off@x.fr", disabled=True), "city=Nancy")
+    assert run(Server({"n": 1})).calls == 0
+
+
 def test_favourites_go_before_areas(base, monkeypatch):
     monkeypatch.setattr(prices, "CALLS_PER_PASS", 1)
     uid = _user()
@@ -455,6 +540,15 @@ def test_three_refusals_in_a_row_pause_the_reading(base):
     assert run(well, now=now + prices.PAUSE_S - 1).stopped == "blocked" and not well.calls
     assert run(well, now=now + prices.PAUSE_S).favorites == 2
     assert _day().stopped is None
+
+
+def test_a_page_that_went_through_starts_the_count_of_refusals_again(base):
+    uid = _user()
+    for i in range(3):
+        _store(base, f"a{i}", city=f"Ville {i}", age_h=90 - i)
+        _fav(uid, f"a{i}")
+    result = run(Server({"a0": 1}))  # then two that are not found
+    assert (result.calls, result.favorites, result.stopped) == (3, 1, None)
 
 
 def test_a_server_that_is_down_costs_nothing(base):
@@ -708,7 +802,7 @@ def test_turned_off(base, monkeypatch, env, stopped):
         monkeypatch.setenv(k, v)
     server = _five(base)
     assert run(server).stopped == stopped and not server.calls
-    assert _day().stopped == stopped
+    assert (_day().stopped, _day().ceiling_usd) == (stopped, 0)
 
 
 def test_nothing_runs_without_brightdata(base, monkeypatch):
@@ -770,6 +864,46 @@ def test_old_readings_are_forgotten_and_an_account_takes_its_own_away(base):
         accounts.delete_user(s, s.get(User, uid))
         s.commit()
     assert _reading("alone") is None
+
+
+def test_an_old_reading_goes_once_its_ad_may_share_a_page_again(base):
+    uid = _user()
+    at = 1_800_000_000
+    limit = at - prices.KEEP_DAYS * DAY
+    with db.session() as s:
+        for target, tried, alone in (("just", limit, None), ("over", limit - 1, None),
+                                     ("shares", limit - 1, at), ("alone", limit - 1, at + 1)):
+            s.add(PriceReading(target=target, user_id=uid, tried_at=tried, alone_until=alone))
+        s.commit()
+    prices.plan(db.session, at)
+    with db.session() as s:
+        assert set(s.scalars(select(PriceReading.target))) == {"just", "alone"}
+
+
+def test_an_allowance_starts_again_at_midnight(base, monkeypatch):
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_PER_USER", "1")
+    uid = _user()
+    _store(base, "a")
+    _fav(uid, "a")
+    midnight = int(time.time()) // DAY * DAY
+    with db.session() as s:
+        s.add(PriceReading(target="other", user_id=uid, tried_at=midnight))
+        s.commit()
+    assert prices.plan(db.session, midnight + DAY - 1) == []
+    assert len(prices.plan(db.session, midnight + DAY)) == 1
+
+
+def test_a_day_is_utcs_and_starts_from_nothing(base, monkeypatch):
+    try:
+        with monkeypatch.context() as here:
+            here.setenv("TZ", "Pacific/Kiritimati")  # fourteen hours ahead
+            time.tzset()
+            with db.session() as s:
+                day = prices._day(s, 1_800_000_000)
+                assert (day.day, day.usd, day.favorites, day.areas, day.last_pass_at,
+                        day.ceiling_usd) == ("2027-01-15", 0, 0, 0, 1_800_000_000, 0)
+    finally:
+        time.tzset()
 
 
 # ---------- in the worker
