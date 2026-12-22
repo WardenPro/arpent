@@ -15,8 +15,8 @@ import {
 import { lazy, Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
-import { ApiError, type Chip, type MapListings, type SearchFilters } from '../../api/client'
-import { useListingsPage } from '../../api/listings'
+import type { Chip, MapListings, SearchFilters } from '../../api/client'
+import { searchError, searchRefused, useListingsPage } from '../../api/listings'
 import { POIS_ZOOM, useMapPois, useSearchPins, type Bbox, type MapKind } from '../../api/map'
 import { narrowScreen } from '../../lib/screen'
 import {
@@ -97,7 +97,7 @@ export function MapExplorer(p: MapExplorerProps) {
   const [selected, setSelected] = useState<string[]>([])
   const [click, setClick] = useState<MapClick | null>(null)
   const [collapsed, setCollapsed] = useState(false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawer, setDrawerOpen] = useState<boolean | null>(null)
 
   const search = useListingsPage(filters, page)
   const pins = useSearchPins(filters, bbox)
@@ -163,11 +163,10 @@ export function MapExplorer(p: MapExplorerProps) {
   const remove = (c: Chip) => p.onFilters(removeChip(filters, c))
   const context: MapContext = { bbox, zoom, kind, click, selected }
   const pinData = pins.data
-  const error = search.isError
-    ? search.error instanceof ApiError && search.error.status === 503
-      ? 'Données indisponibles'
-      : 'La recherche a échoué'
-    : null
+  const error = search.isError ? searchError(search.error) : null
+  const refused = searchRefused(search.error)
+  // On a phone the reason is in the drawer: a refused search opens it, until closed by hand.
+  const drawerOpen = drawer ?? refused
 
   return (
     <div className="relative flex h-full min-h-[480px] w-full overflow-hidden">
@@ -177,7 +176,8 @@ export function MapExplorer(p: MapExplorerProps) {
         loading={search.isPending}
         busy={search.isFetching}
         error={error}
-        onRetry={() => void search.refetch()}
+        refused={refused}
+        onRetry={refused ? p.onReset : () => void search.refetch()}
         onClearFilters={() => p.onFilters(clearFilters(filters))}
         sort={filters.sort ?? DEFAULT_SORT}
         onSort={(sort: Sort) => p.onFilters({ ...filters, sort })}

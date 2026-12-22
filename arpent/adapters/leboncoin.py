@@ -24,7 +24,7 @@ from functools import partial
 from typing import Any, Optional
 from urllib.parse import urlencode
 
-from .. import brd, budget
+from .. import brd, budget, cars
 from ..backends import normalize_backend
 from ..browser import get_pool, human_move, human_pause, human_scroll
 from ..filters import SearchFilters, matches
@@ -678,6 +678,9 @@ class LeboncoinAdapter(ScrapeAdapter):
         per search: once it has failed or missed, the rest of the search goes to
         the HTML page of the unlocker without asking it again.
         """
+        # Every live search ends here, whoever asks: no car page is paid for
+        # while cars are switched off.
+        cars.check(filters.model_dump())
         kept: list[Listing] = []
         others: list[Listing] = []
         seen_ids: set[str] = set()

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from sqlalchemy import select
 
 from arpent import playbook
@@ -29,7 +30,7 @@ def test_provided_agents_are_listed_in_order_and_read_only():
     provided = _provided(c)
     assert [a["name"] for a in provided][:3] == [
         "L'Agent général", "L'Analyste foncier", "L'Assistant compromis"]
-    assert len(provided) == len(agents.PROVIDED) == len(agents.SEED) + 1 == 9
+    assert len(provided) == len(agents.offered()) + 1 == 8
     foncier = provided[1]
     assert foncier["initials"] == "AF" and "georisques" in foncier["tools"]
     assert playbook.PLAYBOOKS["terrain"].strip() in foncier["instructions"]
@@ -38,6 +39,7 @@ def test_provided_agents_are_listed_in_order_and_read_only():
     assert c.get(f"/api/v1/agents/{foncier['id']}").json()["name"] == "L'Analyste foncier"
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_provided_agents_offer_questions_to_try_and_personal_ones_none():
     app, _ = app_with(SCRIPT)
     c = login(app, "a@x.fr")
@@ -48,6 +50,7 @@ def test_provided_agents_offer_questions_to_try_and_personal_ones_none():
     assert mine["examples"] == []
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_every_provided_tool_exists_and_none_is_paid_or_dangerous():
     import asyncio
 
@@ -246,12 +249,12 @@ def test_the_general_agent_is_capped():
     too_many = {"consultations": [{"agent": s.slug, "question": "?"} for s in agents.SEED[:4]]}
     for args, why in ((too_many, "au plus 3"), ({"consultations": []}, "au moins"),
                       ({"consultations": [{"agent": "agent-general", "question": "?"}]}, "inconnu"),
-                      ({"consultations": [{"agent": "expert-auto", "question": " "}]}, "vide"),
-                      ({"consultations": [{"agent": "expert-auto", "question": "a"}] * 2},
+                      ({"consultations": [{"agent": "analyste-zone", "question": " "}]}, "vide"),
+                      ({"consultations": [{"agent": "analyste-zone", "question": "a"}] * 2},
                        "deux fois")):
         text, evs = asyncio.run(box.consult(args))
         assert why in text and evs == []
-    assert council.CONSULT_AGENTS.input_schema["properties"]["consultations"]["maxItems"] == 3
+    assert council.consult_agents().input_schema["properties"]["consultations"]["maxItems"] == 3
 
 
 def test_the_general_agent_delegates_every_sum():
@@ -273,7 +276,7 @@ def test_the_general_agent_delegates_every_sum():
             "(sans loyer dans l'annonce : rent_estimate d'abord).\n"
             in council.system_prompt(budget))
     # The consultation says who holds which calculator.
-    line = next(x for x in council.CONSULT_AGENTS.description.splitlines()
+    line = next(x for x in council.consult_agents().description.splitlines()
                 if x.startswith("- conseiller-budget"))
     assert "borrowing_capacity" in line and "rent_capacity" in line
 

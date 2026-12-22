@@ -242,6 +242,7 @@ async def test_search_indexes_into_the_listings_cache():
     assert after >= before
 
 
+@pytest.mark.usefixtures("cars_on")
 @pytest.mark.asyncio
 async def test_a_car_search_is_indexed_as_a_car(monkeypatch):
     """`kind` reaches the store, so the row is visible to the car cohort."""
@@ -261,6 +262,7 @@ async def test_a_car_search_is_indexed_as_a_car(monkeypatch):
     assert "vehicle_type" in extra
 
 
+@pytest.mark.usefixtures("cars_on")
 @pytest.mark.asyncio
 async def test_a_vehicle_filter_alone_still_infers_the_car_kind(monkeypatch):
     """The heuristic used to test `fuel_type`, a key no filter ever carries,
