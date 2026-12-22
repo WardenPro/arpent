@@ -1,6 +1,7 @@
 """Furnished or not: read from an ad, stored, filtered on."""
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -239,8 +240,12 @@ def test_a_file_with_the_value_and_not_its_origin_gains_it(tmp_path):
     """A v9 file written before the origin was kept: its values count as words."""
     path = tmp_path / "v9.db"
     conn = sqlite3.connect(path)
-    conn.executescript(store._SCHEMA)
-    conn.execute("ALTER TABLE listings DROP COLUMN furnished_from_site")
+    # Rebuilt without the column rather than with DROP COLUMN: older SQLite
+    # builds (the CI runners') trip on the comment before a last column.
+    old = re.sub(r"furnished INTEGER,\s*(--.*\n\s*)*furnished_from_site INTEGER", "furnished INTEGER", store._SCHEMA)
+    assert old != store._SCHEMA
+    conn.executescript(old)
+    assert "furnished_from_site" not in {c[1] for c in conn.execute("PRAGMA table_info(listings)")}
     conn.execute("INSERT INTO listings (id, site, kind, furnished, first_seen_at, last_seen_at) "
                  "VALUES ('1', 'leboncoin', 'for_rent', 1, 1, 1)")
     conn.execute("PRAGMA user_version = 9")
