@@ -1,4 +1,4 @@
-"""`arpent-worker`: the saved searches' alerts, and the agents' background runs.
+"""`arpent-worker`: the alerts on searches and favourites, and the agents' background runs.
 
     arpent-worker              # alerts and veille every ARPENT_WORKER_INTERVAL seconds (default 900)
     arpent-worker --once       # one pass of each, then exit (cron, tests, debugging)
@@ -19,7 +19,13 @@ before the queue is claimed.
 On the same tick, ARPENT_LIVENESS_BATCH cached ads (500 by default, 0 turns it
 off) are checked through their photos, for free (`arpent/liveness.py`), the
 favourites first; then whoever kept a removed ad in their favourites is told
-(`favorites.py`).
+(`favorites.py`), as they are, with the alerts, of a favourite that got cheaper.
+
+On the same tick too, a few prices are read again through BrightData, up to
+ARPENT_PRICE_WATCH_USD_PER_DAY (0.10 by default, 0 turns it off): the favourites,
+then the areas of the saved searches with an alert and no veille (`prices.py`).
+It goes on beside the loop, since a paid page can take minutes; what it finds is
+told at the next tick.
 
 At start, then every ARPENT_INIT_HOURS (24 by default), it runs `arpent-init`
 in a child process (arpent/bootstrap.py): the reference data in dvf.duckdb
@@ -32,7 +38,7 @@ With ARPENT_BACKUP_DIR set, it also takes the daily backup (arpent/backup.py)
 once the last one is ARPENT_BACKUP_HOURS old (24 by default): a container stack
 then needs no cron of its own.
 
-A plain loop rather than a scheduler library: two jobs with fixed periods,
+A plain loop rather than a scheduler library: a few jobs with fixed periods,
 and an alerts pass that overruns simply delays the next one (it runs in a
 thread, so the agent runs go on meanwhile). A pass that
 fails (database away, DuckDB locked) is logged and retried at the next tick;
@@ -46,12 +52,13 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import backup, liveness, logs
 from ..appdb import db as appdb
 from ..assistant import config as cfg, runs, schedules, service
-from . import alerts, favorites, mail, push, watch
+from . import alerts, favorites, mail, prices, push, watch
 
 log = logging.getLogger("arpent.worker")
 
@@ -59,9 +66,16 @@ log = logging.getLogger("arpent.worker")
 def tick() -> alerts.Pass:
     result = alerts.run_once()
     with appdb.session() as db:
+        try:
+            # After the searches: one that matches the same drop tells it first.
+            cheaper = favorites.notify_drops(db)
+        except Exception as e:  # noqa: BLE001 — listings.db locked: the searches' mails still go
+            db.rollback()
+            cheaper = 0
+            log.warning("favorites: price drops failed: %s", type(e).__name__)
         mailed = mail.send_digests(db, int(time.time()))
-    log.info("alerts: %d searches, %d notifications, %d failed, %d mails",
-             result.searches, result.created, len(result.failed), mailed)
+    log.info("alerts: %d searches, %d notifications, %d failed, %d favourite(s) cheaper, %d mails",
+             result.searches, result.created, len(result.failed), cheaper, mailed)
     return result
 
 
@@ -100,6 +114,32 @@ async def liveness_tick() -> liveness.Pass:
     if told:
         log.info("favorites: %d removed ad(s) notified", told)
     return result
+
+
+class PriceWatch:
+    """The re-reading of prices, one pass at a time, beside the loop."""
+
+    def __init__(self, assistant: Callable[[], service.Assistant]) -> None:
+        self.assistant = assistant
+        self.task: asyncio.Task[None] | None = None
+
+    def start(self) -> bool:
+        """Start a pass unless one is still going; whether it did."""
+        if self.task is not None and not self.task.done():
+            return False
+        self.task = asyncio.create_task(self.run())
+        return True
+
+    async def run(self) -> None:
+        try:
+            result = await prices.run_once(self.assistant)
+        except Exception as e:  # noqa: BLE001 — a database away: next tick
+            log.warning("prices: pass failed: %s", type(e).__name__)
+            return
+        if result.calls or result.stopped not in (None, "off", "unconfigured"):
+            log.info("prices: %d page(s), %d favourite(s), %d area(s), $%.4f, stopped: %s",
+                     result.calls, result.favorites, result.areas, result.usd,
+                     result.stopped or "no")
 
 
 def maybe_backup(now: float | None = None) -> bool:
@@ -211,11 +251,16 @@ async def serve(args: argparse.Namespace) -> int:
     poll = max(1.0, float(os.getenv("ARPENT_RUNS_POLL", "5")))
     alerts_at = 0.0
     data = DataRefresh(float(os.getenv("ARPENT_INIT_HOURS", "24")))
+    price_watch = PriceWatch(lambda: pool.assistant)
     while True:
         if not args.once:
             await data.tick()
         if time.monotonic() >= alerts_at:
             alerts_at = time.monotonic() + max(30.0, args.interval)
+            if args.once:
+                await price_watch.run()
+            else:
+                price_watch.start()
             try:
                 await asyncio.to_thread(tick)
             except Exception as e:  # noqa: BLE001 — the loop outlives any one pass
