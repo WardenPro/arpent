@@ -1,3 +1,4 @@
+import { startTransition, useOptimistic } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { cardOf, useFavorites } from '../../api/account'
 import type { Favorite, ListingCard } from '../../api/client'
@@ -22,7 +23,10 @@ export function FavoritesPage() {
   const favorites = query.data ?? []
   const found = useFavoriteCards(favorites.map((f) => f.id))
   const cards = new Map(found.data?.map((c) => [c.id, c]))
-  const [params, setParams] = useSearchParams()
+  const [address, setAddress] = useSearchParams()
+  // The router changes the address in a transition: without this, a box would
+  // show its tick a moment late, and a second quick one would undo the first.
+  const [params, show] = useOptimistic(address)
 
   const stage = STAGES.find(([key]) => key === params.get('etape'))?.[0] ?? null
   const shown = stage ? favorites.filter((f) => f.stage === stage) : favorites
@@ -39,15 +43,13 @@ export function FavoritesPage() {
     .map((f) => f.id)
 
   function set(key: 'etape' | 'choix', value: string | null) {
-    setParams(
-      (before) => {
-        const next = new URLSearchParams(before)
-        if (value) next.set(key, value)
-        else next.delete(key)
-        return next
-      },
-      { replace: true },
-    )
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    startTransition(() => {
+      show(next)
+      setAddress(next, { replace: true })
+    })
   }
   const choose = (ids: string[]) => set('choix', ids.join(','))
 
