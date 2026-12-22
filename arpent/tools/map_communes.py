@@ -1,8 +1,12 @@
 """The map page's choropleth (capture 4): sale prices or monthly asking rents
 by commune, plus the number of active ads for the orange bubbles.
 
-Rents use active listings, including in areas without DVF. An ad outside the
-same €/m² band as the yield calculation still has a pin but no market weight.
+Rents are coloured by the estimated rent of each commune (`map_reference`),
+else by the median of our active ads, which is given beside it: a commune is
+drawn as its sales cells and the cells of its ads, so it has a colour without
+a single ad. Without the reference table, the ads alone are drawn. An ad
+outside the same €/m² band as the yield calculation still has a pin but no
+market weight.
 
 « PRIX DE VENTE (€/M², VENTES) · ZONE AFFICHÉE »: every commune with sales in
 the visible box, coloured by its €/m² in six quantile classes.
@@ -29,9 +33,9 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import departements, yields
-from ..duck import commune_key, commune_match, query
+from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
 from ..web import data
-from . import cache_search
+from . import cache_search, map_reference
 
 CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
@@ -97,29 +101,68 @@ GROUP BY insee_code
 # Use the underlying rents at every scale, never a median of medians.
 _RENT_BOUNDS = (yields.RENT_PPSQM_MIN, yields.RENT_PPSQM_MAX)
 _RENTS = """
-SELECT insee_code, city, lat, lng,
+SELECT insee_code, city, lat, lng, price, property_type, {state} AS state,
        CASE WHEN surface > 0 AND price / surface BETWEEN ? AND ?
             THEN price / surface END AS rent
 FROM lbc.listings
 WHERE removed_at IS NULL AND kind = 'for_rent' AND insee_code IS NOT NULL
-  AND lat IS NOT NULL AND lng IS NOT NULL
+  AND lat IS NOT NULL AND lng IS NOT NULL {only}
 """
 
-_RENT_CELLS = f"""
-WITH points AS ({_RENTS} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?),
+# The cells of the ads, joined to the sales cells of the communes that have an
+# estimated rent. The cap keeps the cells with ads, then one cell of every
+# commune before the second of any: a big town's cells alone would fill it.
+_RENT_CELLS = """
+WITH points AS ({rents} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?),
 bins AS (
-    SELECT h3_latlng_to_cell(lat, lng, 8) AS cell, insee_code, rent
+    SELECT h3_latlng_to_cell(lat, lng, 8) AS cell, insee_code, rent, price, property_type, state
     FROM points WHERE rent IS NOT NULL
+),
+ads AS (
+    SELECT cell, mode(insee_code ORDER BY insee_code) AS code,
+           round(median(rent), 2) AS median_ppsqm, count(*) AS n, {split}
+    FROM bins GROUP BY cell
+),
+sold AS ({sold}),
+drawn AS (
+    SELECT coalesce(ads.cell, sold.cell) AS cell,
+           CASE WHEN ads.code IS NULL OR {arrondissement} THEN sold.code ELSE ads.code END
+               AS code_commune,
+           ads.* EXCLUDE (cell, code, n), coalesce(ads.n, 0) AS n, coalesce(sold.n, 0) AS sales
+    FROM ads FULL JOIN sold ON sold.cell = ads.cell
+),
+kept AS (
+    SELECT * FROM drawn
+    ORDER BY n DESC, row_number() OVER (PARTITION BY code_commune ORDER BY sales DESC, cell),
+             sales DESC, cell
+    LIMIT ?
 )
-SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
-       mode(insee_code ORDER BY insee_code) AS code_commune,
-       round(median(rent), 2) AS median_ppsqm, count(*) AS n
-FROM bins GROUP BY cell ORDER BY n DESC, cell LIMIT ?
-"""  # nosec B608 — only the fixed _RENTS fragment, all values bound
+SELECT * REPLACE (cell::VARCHAR AS cell), h3_cell_to_boundary_wkt(cell) AS wkt
+FROM kept ORDER BY n DESC, sales DESC, cell
+"""
+
+
+def _rents_sql(furnished: Optional[bool]) -> str:
+    return _RENTS.format(state=furnished_sql(), only=yields.furnished_where(furnished))
+
+
+def _rent_cells(bbox: tuple[float, float, float, float], furnished: Optional[bool]) -> list[dict]:
+    # Only fixed fragments are formatted in, every value is bound.
+    sold, sold_params = map_reference.sold_cells(_box(bbox))
+    # equivalent mutant: DuckDB ignores identifier case
+    split = yields.split_columns("rent", "state")
+    sql = _RENT_CELLS.format(rents=_rents_sql(furnished), split=split, sold=sold,
+                             arrondissement=map_reference.ARRONDISSEMENT_OF_CITY)
+    rows = query(sql, (*_RENT_BOUNDS, *_box(bbox), *sold_params, CELL_LIMIT))
+    for r in rows:
+        split_of = yields.by_furnishing(r, keep=furnished is None)
+        r["by_furnishing"] = split_of if r["n"] else None
+    return rows
 
 
 def _rent_stats(bbox: tuple[float, float, float, float],
-                departments: Optional[list[str]] = None) -> tuple[dict, dict]:
+                departments: Optional[list[str]] = None,
+                furnished: Optional[bool] = None) -> tuple[dict, dict]:
     if departments is None:
         code = "insee_code"  # equivalent mutant: DuckDB ignores identifier case
         # equivalent mutant: SQL keywords and column names are case-insensitive
@@ -131,21 +174,44 @@ def _rent_stats(bbox: tuple[float, float, float, float],
         # equivalent mutant: DuckDB ignores the case of SQL keywords, columns and function names
         where = "code_commune IN (SELECT unnest(?))"
         params = (departments,)
+    # equivalent mutant: DuckDB ignores identifier case
+    split = yields.split_columns("rent", "state")
     rows = query(f"""
-        WITH points AS (SELECT *, {code} AS code_commune FROM ({_RENTS}))
+        WITH points AS (SELECT *, {code} AS code_commune FROM ({_rents_sql(furnished)}))
         SELECT code_commune, mode(city ORDER BY city) AS commune, avg(lat) AS lat,
                avg(lng) AS lng, count(*) AS ads, count(rent) AS rents, 0 AS sales,
-               round(median(rent), 2) AS median_ppsqm
+               round(median(rent), 2) AS median_ppsqm,
+               {split}
         FROM points WHERE {where}
         GROUP BY GROUPING SETS ((code_commune), ())
         """, _RENT_BOUNDS + params)  # nosec B608 — only fixed fragments, all values bound
+    for r in rows:
+        r["by_furnishing"] = yields.by_furnishing(r, keep=furnished is None)
     areas = {r["code_commune"]: r for r in rows}
     total = areas.pop(None)
-    zone = {k: total[k] for k in ("ads", "rents", "sales", "median_ppsqm")}
-    zone["communes"] = 0
-    zone["communes" if departments is None else "departments"] = sum(
-        1 for r in areas.values() if r["rents"])
+    zone = {k: total[k] for k in ("ads", "rents", "sales", "median_ppsqm", "by_furnishing")}
     return areas, zone
+
+
+def _with_reference(areas: dict[str, dict], found: dict[str, dict],
+                    furnished: Optional[bool]) -> None:
+    """Adds the estimated rent to every rental area, and those without an ad."""
+    for code, r in found.items():
+        if code not in areas:
+            areas[code] = {"code_commune": code, "commune": r.get("name"), "lat": r.get("lat"),
+                           "lng": r.get("lng"), "ads": 0, "rents": 0, "sales": 0,
+                           "median_ppsqm": None, "by_furnishing": None}
+    for code, area in areas.items():
+        area["reference_ppsqm"] = (map_reference.asked(found[code]["ppsqm"], furnished)
+                                   if code in found else None)
+
+
+def _rent_value(area: dict) -> dict[str, Any]:
+    """What a rental area is coloured by, and where it comes from."""
+    if area.get("reference_ppsqm") is not None:
+        return {"value": area["reference_ppsqm"], "value_source": "reference"}
+    median = area.get("median_ppsqm")
+    return {"value": median, "value_source": "ads" if median is not None else None}
 
 
 # The ads themselves, one pin each. The explorer's map pins every ad of its
@@ -157,7 +223,7 @@ def _rent_stats(bbox: tuple[float, float, float, float],
 LISTING_LIMIT = 1000
 LISTING_MAX_SPAN_DEG = 20.0
 
-_PIN_COLUMNS = "id, title, price, kind, property_type, surface, rooms, city, lat, lng"
+_PIN_COLUMNS = "id, title, price, kind, property_type, surface, rooms, city, lat, lng"  # and `furnished`
 
 
 def _box(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
@@ -165,16 +231,22 @@ def _box(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, 
     return s, n, w, e
 
 
-def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") -> dict[str, Any]:
+def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale",
+             furnished: Optional[bool] = None) -> dict[str, Any]:
     """FeatureCollection of cells tagged with their commune's value, the
-    commune list (for bubbles and the side panel) and the legend's breaks."""
+    commune list (for bubbles and the side panel) and the legend's breaks.
+
+    `furnished` keeps one side of the rentals; sale prices know no such side
+    and ignore it."""
     w, s, e, n = bbox
     if e - w > MAX_SPAN_DEG or n - s > MAX_SPAN_DEG:
-        return overview(bbox, kind)
+        return overview(bbox, kind, furnished)
     rental = kind == "for_rent"
     if rental:
-        by_code, zone = _rent_stats(bbox)
-        cells = query(_RENT_CELLS, (*_RENT_BOUNDS, *_box(bbox), CELL_LIMIT))
+        by_code, zone = _rent_stats(bbox, furnished=furnished)
+        estimated = map_reference.areas(_box(bbox), by_code)
+        _with_reference(by_code, estimated, furnished)
+        cells = _rent_cells(bbox, furnished)
         found = sorted(by_code.values(), key=lambda c: (-c["ads"], c["code_commune"]))
     else:
         by_code, found = _sale_communes(bbox, kind)
@@ -185,12 +257,18 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
         c = by_code.get(cell["code_commune"])
         if c is None:
             continue
-        props = {"code_commune": c["code_commune"], "commune": c["commune"],
-                 "value": c["median_ppsqm"],
-                 "cell_value": cell["median_ppsqm"] if rental else _round(cell["median_ppsqm"]),
-                 "cell_sales": 0 if rental else int(cell["n"])}
+        props = {"code_commune": c["code_commune"], "commune": c["commune"]}
         if rental:
-            props["cell_rents"] = int(cell["n"])
+            colour = _rent_value(c)
+            # One measure per commune at every zoom: the legend has a single scale.
+            estimated_here = colour["value_source"] == "reference"
+            props |= {**colour,
+                      "cell_value": colour["value"] if estimated_here else cell["median_ppsqm"],
+                      "cell_sales": 0, "cell_rents": int(cell["n"]),
+                      "by_furnishing": cell["by_furnishing"]}
+        else:
+            props |= {"value": c["median_ppsqm"], "cell_value": _round(cell["median_ppsqm"]),
+                      "cell_sales": int(cell["n"])}
         features.append({
             "type": "Feature", "id": cell["cell"],
             "geometry": {"type": "Polygon", "coordinates": [data._polygon(cell["wkt"])]},
@@ -198,10 +276,33 @@ def communes(bbox: tuple[float, float, float, float], kind: str = "for_sale") ->
         })
     return {
         "type": "FeatureCollection", "features": features, "communes": found,
-        "breaks": data.quantile_breaks([c["median_ppsqm"] for c in found]),
-        "too_wide": False, "truncated": len(features) >= CELL_LIMIT,
-        "value_kind": "median_asking_rent" if rental else "weighted_cell_medians", "zone": zone,
+        "too_wide": False, "truncated": len(features) >= CELL_LIMIT, "zone": zone,
+        **(_rent_figures(found, zone, "communes", estimated, furnished) if rental
+           else _sale_figures(found)),
     }
+
+
+def _sale_figures(found: list[dict]) -> dict[str, Any]:
+    return {"breaks": data.quantile_breaks([a["median_ppsqm"] for a in found]),
+            "value_kind": "weighted_cell_medians", "furnished": None, "caveats": []}
+
+
+def _rent_figures(found: list[dict], zone: dict, unit: str, estimated: dict[str, dict],
+                  furnished: Optional[bool]) -> dict[str, Any]:
+    """The legend of the rents: its classes, what they are and what they mix.
+    `zone` gets its estimated rent and its count of coloured areas (`unit`)."""
+    values = [v for a in found if (v := _rent_value(a)["value"]) is not None]
+    zone["communes"] = 0
+    zone[unit] = len(values)
+    zone["reference_ppsqm"] = map_reference.mean(estimated, furnished)
+    reference = map_reference.describe(estimated, furnished)
+    mixed = yields.furnishing_caveat(zone["rents"], zone["by_furnishing"], furnished)
+    caveats = [mixed] if mixed else []
+    if reference:
+        caveats = map_reference.caveats(reference) + [f"nos annonces : {c}" for c in caveats]
+    return {"breaks": data.quantile_breaks(values), "reference": reference,
+            "value_kind": "reference_rent" if reference else "median_asking_rent",
+            "furnished": furnished, "caveats": caveats}
 
 
 def _sale_communes(bbox: tuple[float, float, float, float], kind: str) -> tuple[dict, list[dict]]:
@@ -223,7 +324,8 @@ def _sale_communes(bbox: tuple[float, float, float, float], kind: str) -> tuple[
     return by_code, found
 
 
-def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, Any]:
+def overview(bbox: tuple[float, float, float, float], kind: str,
+             furnished: Optional[bool] = None) -> dict[str, Any]:
     """The box too wide for communes: the départements it touches, outlined,
     coloured by their €/m² and counting their active ads (`departments`)."""
     w, s, e, n = bbox
@@ -233,7 +335,10 @@ def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, An
     rental = kind == "for_rent"
     if rental:
         # equivalent mutant: for full departments _rent_stats filters by code alone and never reads bbox.
-        prices, zone = _rent_stats(bbox, shown)
+        prices, zone = _rent_stats(bbox, shown, furnished)
+        every = map_reference.departments()
+        estimated = {code: every[code] for code in shown if code in every}
+        _with_reference(prices, estimated, furnished)
         ads = {code: r["ads"] for code, r in prices.items()}
     else:
         prices = {r["code"]: r for r in query(_DEPARTMENT_PRICES_SQL)}
@@ -248,12 +353,13 @@ def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, An
             "lng": area.label[0], "lat": area.label[1], "ads": ads.get(code, 0),
             "sales": int(stats.get("sales", 0)),
             "median_ppsqm": value if rental else _round(value),
-            **({"rents": stats.get("rents", 0)} if rental else {}),
+            **({"rents": stats.get("rents", 0), "by_furnishing": stats.get("by_furnishing"),
+                "reference_ppsqm": stats.get("reference_ppsqm")} if rental else {}),
         })
     features = [{
         "type": "Feature", "id": f["code"], "geometry": outlines[f["code"]].geometry,
-        "properties": {"departement": f["code"], "nom": f["nom"], "value": f["median_ppsqm"],
-                       "ads": f["ads"]},
+        "properties": {"departement": f["code"], "nom": f["nom"], "ads": f["ads"],
+                       **(_rent_value(f) if rental else {"value": f["median_ppsqm"]})},
     } for f in found]
     if not rental:
         zone = _zone(found)
@@ -261,9 +367,9 @@ def overview(bbox: tuple[float, float, float, float], kind: str) -> dict[str, An
         zone["communes"] = 0
     return {
         "type": "FeatureCollection", "features": features, "communes": [], "departments": found,
-        "breaks": data.quantile_breaks([f["median_ppsqm"] for f in found]),
-        "too_wide": True, "truncated": False,
-        "value_kind": "median_asking_rent" if rental else "weighted_cell_medians", "zone": zone,
+        "too_wide": True, "truncated": False, "zone": zone,
+        **(_rent_figures(found, zone, "departments", estimated, furnished) if rental
+           else _sale_figures(found)),
     }
 
 
@@ -278,7 +384,7 @@ def listings(bbox: tuple[float, float, float, float],
         return {**out, "too_wide": True}
     where, params = cache_search.where_clause(filters or cache_search.CacheFilters.model_validate({}))
     # B608: `where` is cache_search's fixed fragments, every value goes through a binding.
-    sql = (f"SELECT {_PIN_COLUMNS}, count(*) OVER () AS total FROM lbc.listings "  # nosec B608
+    sql = (f"SELECT {_PIN_COLUMNS}, {furnished_sql()} AS furnished, count(*) OVER () AS total FROM lbc.listings "  # nosec B608
            f"WHERE {where} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? "
            "ORDER BY first_seen_at DESC, id LIMIT ?")
     try:
@@ -286,6 +392,8 @@ def listings(bbox: tuple[float, float, float, float],
     except Exception:  # noqa: BLE001 — no listings cache: an empty street, as for the bubbles
         return out
     total = int(rows[0]["total"]) if rows else 0
+    for r in rows:
+        r["furnished"] = as_bool(r["furnished"])
     return {"listings": [{k: v for k, v in r.items() if k != "total"} for r in rows],
             "total": total, "truncated": total > len(rows), "too_wide": False}
 

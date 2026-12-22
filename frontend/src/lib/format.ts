@@ -1,4 +1,5 @@
 import type { ListingCard, MapPoi } from '../api/client'
+import { furnishedLabel } from './furnished'
 
 const euros = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 
@@ -84,12 +85,20 @@ export function headline(card: Pick<ListingCard, 'kind' | 'property_type'>): str
   return type
 }
 
-/** A map pin, read aloud: « Appartement à vendre, Nancy — 2 p. · 50 m² — 100 000 € ». */
+/**
+ * A map pin, read aloud: « Appartement à vendre, Nancy — 2 p. · 50 m² — 100 000 € »,
+ * and for a rental whether it is furnished, when the ad says so.
+ */
 export function pinLabel(
-  l: Pick<ListingCard, 'kind' | 'property_type' | 'city' | 'rooms' | 'surface' | 'price'>,
+  l: Pick<
+    ListingCard,
+    'kind' | 'property_type' | 'city' | 'rooms' | 'surface' | 'price' | 'furnished'
+  >,
 ): string {
   const where = shortFacts({ ...l, zipcode: null })
-  return [headline(l) + (where ? `, ${where}` : ''), formatPrice(l.price, l.kind)].join(' — ')
+  const state = l.kind === 'for_rent' ? furnishedLabel(l.furnished)?.toLowerCase() : null
+  const what = [headline(l), state, where].filter(Boolean).join(', ')
+  return [what, formatPrice(l.price, l.kind)].join(' — ')
 }
 
 /** « Bordeaux (33200) — 5 p. · 91 m² ». */

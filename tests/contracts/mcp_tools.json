@@ -173,6 +173,18 @@
     "description_head": "Everything this server knows about one place, in a single call.",
     "input": {
       "properties": {
+        "furnished": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furnished"
+        },
         "insee": {
           "anyOf": [
             {
@@ -1177,6 +1189,18 @@
           "default": null,
           "title": "Department"
         },
+        "furnished": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furnished"
+        },
         "insee": {
           "anyOf": [
             {
@@ -1273,6 +1297,30 @@
           ],
           "default": null,
           "title": "Down Payment"
+        },
+        "furnished": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furnished"
+        },
+        "furnished_premium_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furnished Premium Pct"
         },
         "furniture_cost": {
           "default": 0.0,
@@ -1552,6 +1600,18 @@
           "default": null,
           "title": "City"
         },
+        "furnished": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furnished"
+        },
         "insee": {
           "anyOf": [
             {
@@ -1701,6 +1761,18 @@
           ],
           "default": null,
           "title": "Dpe Max"
+        },
+        "furnished": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furnished"
         },
         "kind": {
           "default": "for_sale",

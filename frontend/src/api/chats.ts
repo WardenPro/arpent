@@ -153,6 +153,10 @@ export interface CashflowItem {
   assumptions: string[]
   warnings: string[]
   tax_regime?: string
+  /** The state the rent given stands for; `null` when unknown, absent from cards stored before. */
+  furnished?: boolean | null
+  /** The gap the other state's rent was moved by; `null` when the state is unknown. */
+  furnished_premium?: CashflowPremium | null
   /** The figures the model gave for this property; absent from cards stored
    * before they were kept, which can then only be shown. */
   inputs?: CashflowInputs
@@ -164,6 +168,16 @@ export interface CashflowItem {
   edited?: CashflowFigures
   /** …and what changed, in words (« loyer 650 €/mois (au lieu de 700 €/mois) »). */
   changes?: string[]
+}
+
+/** What a furnished home rents for over the same one empty, and who says so. */
+export interface CashflowPremium {
+  pct: number
+  /** Measured in the commune, the national average, or given with the figures. */
+  origin: 'local' | 'national' | 'given'
+  source: string
+  source_url: string | null
+  note: string | null
 }
 
 /** Works paid at purchase (renovation, DPE): by the loan or the down payment,
@@ -209,6 +223,10 @@ export interface CashflowRegime {
   available: boolean
   income_tax: number
   cashflow_after_tax: number
+  /** The rent this regime was computed on; absent from cards stored before. */
+  rent_monthly?: number
+  /** Not the rent given: moved by the premium, for a home let in the other state. */
+  rent_adjusted?: boolean
 }
 
 /** The cash-flow of one or more rentals, computed by the site (`present_cashflow`). */
@@ -287,6 +305,7 @@ export type SearchField =
   | 'budget_max'
   | 'surface_min'
   | 'rooms_min'
+  | 'furnished'
   | 'goal'
   | 'notes'
 

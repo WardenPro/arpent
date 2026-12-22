@@ -436,7 +436,8 @@ def test_street_level_lists_the_ads_themselves(explorer):  # noqa: F811
     pin = next(l for l in out["listings"] if l["id"] == "pin-paris")
     assert pin == {"id": "pin-paris", "title": "Annonce pin-paris", "price": 100_000.0,
                    "kind": "for_sale", "property_type": "apartment", "surface": 50.0,
-                   "rooms": 2, "city": "Paris", "lat": LAT + 0.004, "lng": LNG + 0.004}
+                   "rooms": 2, "city": "Paris", "lat": LAT + 0.004, "lng": LNG + 0.004,
+                   "furnished": None}
     rents = map_communes.listings(STREET, CacheFilters(kind="for_rent"))["listings"]
     assert "pin-rent" in {l["id"] for l in rents}
     assert all(l["kind"] == "for_rent" for l in rents)

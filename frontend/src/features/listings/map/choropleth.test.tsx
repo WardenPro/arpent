@@ -1,8 +1,11 @@
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { CommunesMap } from '../../../api/client'
 import { padBbox, type SectionsMap } from '../../../api/map'
-import { fromCommunes, fromSections, type Choropleth } from './choropleth'
+import { SPLIT } from '../../../test/mapFixtures'
+import { sent, stubApi } from '../../../test/utils'
+import { fromCommunes, fromSections, useChoropleth, type Choropleth } from './choropleth'
 import { boundsOf } from './geo'
 import { PriceRamp } from './PriceRamp'
 import { ZoneCard } from './ZoneCard'
@@ -16,6 +19,7 @@ const COMMUNES: CommunesMap = {
   too_wide: false,
   truncated: true,
   value_kind: 'weighted_cell_medians',
+  caveats: [],
   zone: { communes: 7, departments: 0, sales: 1, ads: 3, median_ppsqm: 2950 },
 }
 
@@ -28,6 +32,8 @@ describe('choropleth source', () => {
       geojson: { type: 'FeatureCollection', features: COMMUNES.features },
       breaks: COMMUNES.breaks,
       zone: { medianPpsqm: 2950, sales: 1, units: 7 },
+      caveats: [],
+      rents: new Map(),
       tooWide: false,
       truncated: true,
     })
@@ -36,6 +42,50 @@ describe('choropleth source', () => {
       fromCommunes({ ...COMMUNES, zone: { ...COMMUNES.zone!, median_ppsqm: null } }).zone,
     ).toMatchObject({ medianPpsqm: null })
   })
+})
+
+it('keeps the furnished split of the zone and of each commune, for the legend and the card', () => {
+  const commune = { code_commune: '54395', sales: 0, ads: 20, lat: 48.7, lng: 6.2 }
+  const rents = fromCommunes({
+    ...COMMUNES,
+    furnished: null,
+    caveats: ['loyers mêlés'],
+    communes: [
+      { ...commune, rents: 20, by_furnishing: SPLIT },
+      { ...commune, code_commune: '54547' },
+    ],
+    zone: { ...COMMUNES.zone!, rents: 20, by_furnishing: SPLIT },
+  })
+  expect(rents.furnished).toBeUndefined()
+  expect(fromCommunes({ ...COMMUNES, furnished: true }).furnished).toBe(true)
+  expect(rents.rents).toEqual(new Map([['54395', { rents: 20, split: SPLIT }]]))
+  const { rerender } = render(
+    <PriceRamp data={rents} kind="for_rent" loading={false} error={false} />,
+  )
+  expect(screen.getByText('Meublé').nextElementSibling).toHaveTextContent('12 annonces')
+  expect(screen.getByText('Non meublé').nextElementSibling).toHaveTextContent('pas assez')
+  expect(screen.getByText('loyers mêlés.')).toBeVisible()
+  rerender(
+    <PriceRamp
+      data={{ ...rents, furnished: true }}
+      kind="for_rent"
+      loading={false}
+      error={false}
+    />,
+  )
+  expect(screen.getByRole('region')).toHaveTextContent('(€/m²/mois) · meublé · par commune')
+
+  const zone = {
+    source: 'commune' as const,
+    label: 'Nancy',
+    code: '54395',
+    value: 15,
+    rents: rents.rents?.get('54395'),
+  }
+  const card = { zone, codes: [], max: 4, onCompare: () => {}, onClose: () => {} }
+  rerender(<ZoneCard {...card} rental />)
+  expect(screen.getByText('Meublé').nextElementSibling).toHaveTextContent('18,2')
+  expect(screen.getByText(/^6 annonces ne précisent pas/)).toBeVisible()
 })
 
 it('names the zone without inventing a missing sale price', () => {
@@ -179,4 +229,23 @@ describe('boxes', () => {
     expect(padBbox([0, 40, 10, 50])).toEqual([-1.5, 38.5, 11.5, 51.5])
     expect(padBbox([0, 0, 2, 2], 0)).toEqual([0, 0, 2, 2])
   })
+})
+
+it('asks for the prices of the source that paints, not of the other', async () => {
+  const spy = stubApi({
+    '/api/v1/map/sections': () => ({ status: 503, body: {} }),
+    '/api/v1/map/communes': () => ({ body: COMMUNES }),
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const { result } = renderHook(
+    () => useChoropleth([6.1, 48.6, 6.2, 48.7], 'for_sale', 'section'),
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  )
+  await waitFor(() => expect(result.current.error).toBe(true))
+  expect(sent(spy).some((r) => r.includes('/map/sections'))).toBe(true)
+  expect(sent(spy).filter((r) => r.includes('/map/communes'))).toEqual([])
 })

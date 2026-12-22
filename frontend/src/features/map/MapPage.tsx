@@ -11,6 +11,7 @@ import {
   type Bbox,
   type MapKind,
 } from '../../api/map'
+import { fromChoice, FURNISHED_CHOICES, toChoice, type FurnishedChoice } from '../../lib/furnished'
 import { useOnline } from '../../lib/useOnline'
 import { BASES, type Base } from './basemap'
 import { CommunePanel } from './CommunePanel'
@@ -24,6 +25,9 @@ const KINDS: [MapKind, string][] = [
   ['for_sale', 'Vente'],
   ['for_rent', 'Location'],
 ]
+
+// Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
+const NO_CLASS = ''
 
 function Toggle<T extends string>(props: {
   label: string
@@ -52,15 +56,22 @@ function Toggle<T extends string>(props: {
   )
 }
 
-/** Filters the search bar understood, minus the town (the panel's commune replaces it). */
+/**
+ * Filters the search bar understood, minus the town (the panel's commune
+ * replaces it) and the furnished state (the page's own toggle).
+ */
 function linkFilters(filters: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(filters))
-    if (k !== 'city' && k !== 'kind' && v != null) out[k] = String(v)
+    if (k !== 'city' && k !== 'kind' && k !== 'furnished' && v != null) out[k] = String(v)
   return out
 }
 
-function useMapSearch(setFocus: (b: Bbox) => void) {
+function useMapSearch(
+  setFocus: (b: Bbox) => void,
+  /** « T2 meublé à Nancy »: the rents of the furnished homes. */
+  onRental: (furnished: boolean) => void,
+) {
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [status, setStatus] = useState('')
   const run = async (text: string) => {
@@ -68,7 +79,8 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
     try {
       const parsed = await parseQuery(text)
       setFilters(linkFilters(parsed.filters))
-      const city = parsed.filters.city
+      const { city, furnished } = parsed.filters
+      if (parsed.filters.kind === 'for_rent' && typeof furnished === 'boolean') onRental(furnished)
       if (typeof city !== 'string') {
         setStatus('Précisez une commune, par exemple « à Rennes ».')
         return
@@ -87,9 +99,6 @@ function useMapSearch(setFocus: (b: Bbox) => void) {
   return { filters, status, run }
 }
 
-// Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
-const NO_CLASS = ''
-
 /**
  * « Carte » (capture 4): sale prices by commune, ads as orange bubbles; zoomed
  * in to the street, one pin per ad instead. Zoomed out past a region (the
@@ -98,6 +107,8 @@ const NO_CLASS = ''
  */
 export function MapPage() {
   const [kind, setKind] = useState<MapKind>('for_sale')
+  // The rentals counted: all of them when unset. A sale has no such side.
+  const [furnished, setFurnished] = useState<boolean>()
   const [base, setBase] = useState<Base>('plan')
   const [view, setView] = useState<View | null>(null)
   const bbox = view?.bbox ?? null
@@ -107,9 +118,9 @@ export function MapPage() {
   const [text, setText] = useState('')
   // No WebGL2: no map, so no box will ever load and the legend has nothing to show.
   const [noMap, setNoMap] = useState(false)
-  const communes = useCommunes(bbox, kind)
+  const communes = useCommunes(bbox, kind, furnished)
   const street = zoom >= LISTINGS_ZOOM
-  const ads = useMapListings(bbox, kind, street)
+  const ads = useMapListings(bbox, kind, street, furnished)
   // Only at street level, and only for a box the server agreed to list: a very
   // wide screen can exceed it, and then the bubbles stay.
   const pins = street && ads.data && !ads.data.too_wide ? ads.data : undefined
@@ -117,7 +128,10 @@ export function MapPage() {
   const online = useOnline()
   // Pending covers the first box, before the map has moved, and a query paused while offline.
   const loading = communes.isPending || communes.isFetching
-  const search = useMapSearch(setFocus)
+  const search = useMapSearch(setFocus, (state) => {
+    setKind('for_rent')
+    setFurnished(state)
+  })
   // Dragged, the map asks for its next box only once the last one has loaded.
   const onMove = useLiveMove(setView, communes.isFetching || ads.isFetching)
   const onOpen = useCallback(
@@ -136,8 +150,21 @@ export function MapPage() {
   const commune =
     listed ??
     (inside && selected && communes.data && !communes.data.too_wide
-      ? { ...selected, sales: 0, rents: 0, ads: 0, median_ppsqm: null }
+      ? {
+          ...selected,
+          sales: 0,
+          rents: 0,
+          ads: 0,
+          median_ppsqm: null,
+          by_furnishing: null,
+          reference_ppsqm: null,
+        }
       : undefined)
+
+  const changeKind = (next: MapKind) => {
+    setKind(next)
+    if (next !== 'for_rent') setFurnished(undefined)
+  }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -181,7 +208,15 @@ export function MapPage() {
           />
         </form>
         <div className="pointer-events-auto flex flex-wrap gap-2 md:rounded-2xl md:border md:border-line md:bg-panel md:p-2">
-          <Toggle label="Marché" options={KINDS} value={kind} onChange={setKind} />
+          <Toggle label="Marché" options={KINDS} value={kind} onChange={changeKind} />
+          {kind === 'for_rent' && (
+            <Toggle<FurnishedChoice>
+              label="Meublé ou non"
+              options={FURNISHED_CHOICES}
+              value={toChoice(furnished)}
+              onChange={(choice) => setFurnished(fromChoice(choice))}
+            />
+          )}
           <Toggle label="Fond de carte" options={BASES} value={base} onChange={setBase} />
         </div>
         <p role="status" className="pointer-events-auto w-full text-sm empty:hidden">
@@ -214,6 +249,10 @@ export function MapPage() {
             commune={commune}
             kind={kind}
             filters={search.filters}
+            furnished={furnished}
+            reference={communes.data!.reference}
+            // Over all rentals, the caveat counts those of the whole zone: the legend's.
+            caveats={furnished === undefined ? undefined : communes.data!.caveats}
             onClose={() => setSelected(null)}
           />
         </div>

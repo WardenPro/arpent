@@ -51,6 +51,8 @@ class ListingCard(BaseModel):
     rooms: Optional[int] = None
     bedrooms: Optional[int] = None
     property_type: Optional[str] = None
+    # true: meublé, false: non meublé, null: the ad does not say.
+    furnished: Optional[bool] = None
     dpe: Optional[str] = None
     ges: Optional[str] = None
     seller_kind: Optional[str] = None
@@ -133,8 +135,24 @@ class PriceLevel(BaseModel):
         None, description="Dernière observation de ce prix (secondes Unix)")
 
 
+class RentSide(BaseModel):
+    """The comparable rentals announced as furnished, or as unfurnished."""
+
+    n: int
+    median: Optional[float] = Field(
+        None, description="Loyer mensuel médian, absent sous 3 annonces")
+
+
+class RentSides(BaseModel):
+    """Both sides of a `RentSummary`. An ad that does not say is in neither."""
+
+    furnished: RentSide
+    unfurnished: RentSide
+
+
 class RentSummary(BaseModel):
-    """The monthly rents asked for comparable rentals, at one scale."""
+    """The monthly rents asked for comparable rentals, at one scale: all of
+    them together, then each side apart in `by_furnishing`."""
 
     scope: Literal["nearby", "commune", "department"]
     name: Optional[str] = Field(None, description="La commune, ou le code du département")
@@ -144,6 +162,9 @@ class RentSummary(BaseModel):
         None, description="Loyer mensuel médian, absent sous 3 annonces")
     p25: Optional[float] = None
     p75: Optional[float] = None
+    by_furnishing: RentSides = Field(
+        description="Les mêmes locations, meublées et non meublées à part ; "
+                    "une annonce qui ne le dit pas n'est dans aucune des deux")
 
 
 class NearbyRental(BaseModel):
@@ -152,24 +173,35 @@ class NearbyRental(BaseModel):
     surface: Optional[float] = None
     rooms: Optional[int] = None
     city: Optional[str] = None
+    furnished: Optional[bool] = Field(
+        None, description="true meublé, false non meublé, null : l'annonce ne le dit pas")
     removed_at: Optional[int] = None
     dist_m: float
 
 
 class RentReference(BaseModel):
     """« Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges
-    comprises et non meublé."""
+    comprises. C'est un loyer non meublé, sauf pour une annonce meublée : il est
+    alors augmenté de la prime du meublé et n'a pas d'intervalle."""
 
     commune: str
     year: int
     rent: float
-    low: Optional[float] = None
-    high: Optional[float] = None
+    low: Optional[float] = Field(None, description="Absent pour une estimation meublée")
+    high: Optional[float] = Field(None, description="Absent pour une estimation meublée")
+    furnished: bool = Field(
+        description="true : estimation meublée ; false : non meublée, y compris quand "
+                    "l'annonce ne dit pas son état")
+    premium_pct: Optional[float] = Field(
+        None, description="Prime du meublé comprise dans `rent`, en % ; absente si non meublé")
 
 
 class RentMarket(BaseModel):
     """« Loyers aux alentours » d'une location, en euros par mois."""
 
+    furnished: Optional[bool] = Field(
+        None, description="État de l'annonce affichée : true meublé, false non meublé, "
+                          "null si elle ne le dit pas")
     surface_band: Optional[list[float]] = Field(
         None, description="Bornes de surface des locations retenues, en m²")
     summaries: list[RentSummary] = []
@@ -367,12 +399,36 @@ class AgentTool(BaseModel):
 # --------------------------------------------------------------------- map
 
 
+class FurnishingSide(BaseModel):
+    """The rentals announced as furnished, or as unfurnished. `n` always
+    counts them; the figures are null under three ads (`yields.MIN_RENTS`),
+    and `yield_pct` also where the block has no sale price to compare with."""
+    n: int
+    rent_ppsqm: Optional[float] = None
+    rent_median: Optional[float] = None
+    yield_pct: Optional[float] = None
+    sale_basis: Optional[str] = None
+
+
+class ByFurnishing(BaseModel):
+    """The two sides of a rent figure over all rentals. An ad that does not
+    say is in neither: `n` of the figure less both sides' counts them."""
+    furnished: FurnishingSide
+    unfurnished: FurnishingSide
+
+
+_REFERENCE = ("Locations : loyer estimé au m² (Carte des loyers), charges comprises ; "
+              "`median_ppsqm` reste la médiane de nos annonces")
+
+
 class CommuneOut(BaseModel):
     code_commune: str
     commune: Optional[str] = None
     sales: int
     rents: Optional[int] = None
+    by_furnishing: Optional[ByFurnishing] = None
     median_ppsqm: Optional[float] = None
+    reference_ppsqm: Optional[float] = Field(None, description=_REFERENCE)
     lat: float
     lng: float
     ads: int
@@ -386,7 +442,9 @@ class DepartmentOut(BaseModel):
     nom: str
     sales: int
     rents: Optional[int] = None
+    by_furnishing: Optional[ByFurnishing] = None
     median_ppsqm: Optional[float] = None
+    reference_ppsqm: Optional[float] = Field(None, description=_REFERENCE)
     ads: int
     lat: float
     lng: float
@@ -398,15 +456,32 @@ class MapZone(BaseModel):
     departments: int = 0
     sales: int
     rents: Optional[int] = None
+    by_furnishing: Optional[ByFurnishing] = None
     ads: int
     median_ppsqm: Optional[float] = None
+    reference_ppsqm: Optional[float] = Field(None, description=_REFERENCE)
+
+
+class MapReference(BaseModel):
+    """What the estimated rents of the map stand for: a flat of `surface` m²,
+    charges included."""
+    source: str
+    year: Optional[int] = None  # a file imported by hand may come without one
+    surface: float
+    furnished: bool = Field(description="true : loyer non meublé augmenté de `premium_pct`")
+    premium_pct: Optional[float] = Field(
+        None, description="Prime nationale du meublé comprise dans les loyers, en %")
 
 
 class CommunesMap(BaseModel):
     """GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus
     the commune list and the legend's six classes. `too_wide`: wider than a
     region, no commune is drawn; `features` are then the outlines of the
-    départements it touches, listed in `departments`."""
+    départements it touches, listed in `departments`.
+
+    Rentals: `properties.value` is the estimated rent (`reference_ppsqm`) where
+    the commune has one, else the median of our ads (`median_ppsqm`), as
+    `properties.value_source` says (`reference`, `ads` or null)."""
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[dict[str, Any]]
     communes: list[CommuneOut]
@@ -416,6 +491,11 @@ class CommunesMap(BaseModel):
     truncated: bool = False
     value_kind: str
     zone: Optional[MapZone] = None
+    reference: Optional[MapReference] = Field(
+        None, description="Loyers estimés de la carte ; absent si aucune valeur affichée n'en vient")
+    # Rentals only: the side asked for, and what the figures mix.
+    furnished: Optional[bool] = None
+    caveats: list[str] = []
 
 
 class MapListing(BaseModel):
@@ -424,6 +504,7 @@ class MapListing(BaseModel):
     title: Optional[str] = None
     price: Optional[float] = None
     kind: Literal["for_sale", "for_rent"]
+    furnished: Optional[bool] = None
     property_type: Optional[str] = None
     surface: Optional[float] = None
     rooms: Optional[int] = None
@@ -518,6 +599,9 @@ class ZoneRents(BaseModel):
     median_ppsqm: Optional[float] = None
     median_rent: Optional[float] = None
     dominant_type: Optional[str] = None
+    # null when `furnished` was asked for: the figures are then that side's.
+    by_furnishing: Optional[ByFurnishing] = None
+    caveats: list[str] = []
 
 
 class ZoneYield(BaseModel):
@@ -527,6 +611,9 @@ class ZoneYield(BaseModel):
     sale_basis: Optional[str] = None
     n_rents: int
     n_sales: int
+    rent_source: Optional[str] = None
+    by_furnishing: Optional[ByFurnishing] = None
+    caveats: list[str] = []
 
 
 class ZoneDoctors(BaseModel):
@@ -566,6 +653,7 @@ class CompareTab(BaseModel):
 
 class ZoneCompare(BaseModel):
     kind: SectionKind
+    furnished: Optional[bool] = None
     zones: list[ZoneOut]
     tabs: list[CompareTab]
 
@@ -1126,6 +1214,8 @@ class SearchCriteria(BaseModel):
     budget_max: Optional[float] = Field(None, ge=1, le=50_000_000)
     surface_min: Optional[float] = Field(None, ge=1, le=100_000)
     rooms_min: Optional[int] = Field(None, ge=1, le=20)
+    # A rental's: true = furnished, false = unfurnished, absent = either.
+    furnished: Optional[bool] = None
     goal: Optional[Literal["main_residence", "rental_investment"]] = None
     notes: Optional[str] = Field(None, max_length=300)
 
@@ -1179,6 +1269,12 @@ class CashflowFigures(BaseModel):
     insee: Optional[str] = Field(
         None, pattern="^[0-9][0-9AB][0-9]{3}$",
         description="Commune : taxe foncière estimée si `property_tax_annual` manque")
+    furnished: Optional[bool] = Field(
+        None, description="État auquel correspond le loyer : true meublé, false non meublé, "
+        "null inconnu. Connu, les régimes de l'autre état sont comparés avec un loyer ajusté")
+    furnished_premium_pct: Optional[float] = Field(
+        None, description="Prime du meublé en %, 0 à 100 ; par défaut celle de la commune "
+        "(`insee`), sinon la moyenne nationale")
     works_cost: Optional[float] = Field(None, description="Travaux à l'achat")
     works_financed: Optional[bool] = Field(None, description="Travaux dans le prêt (défaut)")
     property_tax_annual: Optional[float] = None

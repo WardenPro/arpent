@@ -96,7 +96,7 @@ _AMOUNT = {"type": "number", "minimum": 0}
 RENTAL_FIELDS = ("monthly_payment", "down_payment", "co_ownership_annual",
                  "property_tax_annual", "insurance_annual", "management_pct",
                  "maintenance_pct", "vacancy_months", "unpaid_pct", "furniture_cost",
-                 "rent_charges_monthly", "units", "works_cost")
+                 "rent_charges_monthly", "units", "works_cost", "furnished_premium_pct")
 PROPERTY_TYPES = ["apartment", "house", "building"]
 
 PRESENT_CASHFLOW = ToolSpec(
@@ -116,6 +116,10 @@ PRESENT_CASHFLOW = ToolSpec(
     "logements vendus ensemble (immeuble) : leur nombre en units. Une maison : "
     "property_type house. Des travaux à l'achat (annoncés, ou un DPE F ou G à rénover) : "
     "works_cost, et works_financed false s'ils sont payés comptant. "
+    "Loyer d'un meublé ou d'un non meublé, quand tu le sais (l'annonce, listing_facts, la "
+    "personne) : furnished true ou false ; les régimes de l'autre état sont alors comparés "
+    "avec un loyer ajusté de la prime du meublé, le loyer donné ne change pas. Inconnu : ne "
+    "le devine pas. "
     "Taxe foncière non donnée : passe insee (la commune) et surface (m² de tous les "
     "logements), la carte l'estime sur les taux de la commune au lieu d'un mois de loyer. "
     "Un seul appel par réponse, avec tous les biens calculés.",
@@ -144,6 +148,13 @@ PRESENT_CASHFLOW = ToolSpec(
                     "property_type": {"type": "string", "enum": PROPERTY_TYPES,
                                       "description": "maison : pas de copropriété, assurance "
                                       "et entretien plus élevés ; building avec units"},
+                    "furnished": {"type": "boolean",
+                                  "description": "état auquel correspond le loyer : true "
+                                  "meublé, false non meublé, absent si inconnu"},
+                    "furnished_premium_pct": {
+                        **_AMOUNT, "maximum": 100, "description": "prime du meublé en %, "
+                        "celle de rent_estimate (premium.pct) ; par défaut celle de la "
+                        "commune (insee), sinon la moyenne nationale"},
                     "works_cost": {**_AMOUNT, "description": "travaux à l'achat (rénovation, DPE)"},
                     "works_financed": {"type": "boolean",
                                        "description": "travaux dans le prêt (défaut) ou "
@@ -189,12 +200,14 @@ PRESENT_CASHFLOW = ToolSpec(
 TRANSACTIONS = ("buy", "rent")
 SEARCH_PROPERTY_TYPES = ("apartment", "house", "land", "building", "parking")
 GOALS = ("main_residence", "rental_investment")
+# What no one lives in: no rooms to count, nothing to furnish.
+_BARE = {"land", "parking"}
 # The fields of the card, in the order it shows them. `place` comes with its
 # radius (`radius_km`), a value of the place and not a field of its own.
 FORM_FIELDS = ("transaction", "property_type", "place", "budget_max", "surface_min",
-               "rooms_min", "goal", "notes")
+               "rooms_min", "furnished", "goal", "notes")
 FORM_VALUES = ("transaction", "property_type", "place", "radius_km", "budget_max",
-               "surface_min", "rooms_min", "goal", "notes")
+               "surface_min", "rooms_min", "furnished", "goal", "notes")
 MAX_PLACE = 80
 MAX_NOTES = 300
 MAX_RADIUS_KM = 100
@@ -217,8 +230,9 @@ PRESENT_SEARCH_FORM = ToolSpec(
     "arrive comme son prochain message, avec les critères en JSON : transaction buy → "
     "search_cache kind for_sale, rent → for_rent ; budget_max → price_max (loyer par mois "
     "en location) ; place → city, ou geocode puis near + radius_km ; building → "
-    "property_type immeuble. Place inclut le rayon. Pour un appartement ou une maison, "
-    "la carte propose aussi un minimum de pièces. Après l'appel, une phrase courte et aucun "
+    "property_type immeuble ; furnished → furnished (true meublé, false non meublé, absent "
+    "= tout). Place inclut le rayon. Pour un appartement ou une maison, la carte propose "
+    "aussi un minimum de pièces ; pour une location, meublé ou non. Après l'appel, une phrase courte et aucun "
     "autre outil.",
     {
         "type": "object",
@@ -242,6 +256,9 @@ PRESENT_SEARCH_FORM = ToolSpec(
                                    "description": "prix max, ou loyer max par mois"},
                     "surface_min": {"type": "number", "minimum": 1, "maximum": MAX_SURFACE},
                     "rooms_min": {"type": "integer", "minimum": 1, "maximum": MAX_ROOMS},
+                    "furnished": {"type": "boolean",
+                                  "description": "location seulement : true meublé, false non "
+                                                 "meublé ; absent si la personne ne l'a pas dit"},
                     "goal": {"type": "string", "enum": list(GOALS)},
                     "notes": {"type": "string", "maxLength": MAX_NOTES,
                               "description": "critères libres (balcon, proche gare…)"},
@@ -421,7 +438,7 @@ TERMS = ("tax_regime", "tax_bracket_pct", "years", "rate_pct", "new_build")
 # One property's own figures: amounts, then the type, the works' financing,
 # the commune of the taxe foncière and the lots, each kept as the model gave it.
 OWN_AMOUNTS = ("price", "rent_monthly", *RENTAL_FIELDS, "surface")
-OWN_FIGURES = (*OWN_AMOUNTS, "property_type", "works_financed", "insee", "lots")
+OWN_FIGURES = (*OWN_AMOUNTS, "property_type", "furnished", "works_financed", "insee", "lots")
 # Every figure of one property's calculation, as the card's form and the
 # recap name them; `{}` is the figure, written as `_figure` says.
 FIGURES: dict[str, tuple[str, str]] = {
@@ -429,6 +446,8 @@ FIGURES: dict[str, tuple[str, str]] = {
     "rent_charges_monthly": ("charges comprises dans le loyer", "{} €/mois"),
     "lots": ("loyers par lot", "{}"),
     "units": ("logements", "{}"), "property_type": ("type de bien", "{}"),
+    "furnished": ("état du logement", "{}"),
+    "furnished_premium_pct": ("prime du meublé", "{} %"),
     "surface": ("surface", "{} m²"), "insee": ("commune (code INSEE)", "{}"),
     "works_cost": ("travaux", "{} €"),
     "works_financed": ("travaux financés par le prêt", "{}"),
@@ -461,8 +480,9 @@ def _inputs(r: dict[str, Any]) -> dict[str, Any]:
     kept: dict[str, Any] = {f: v for f in OWN_AMOUNTS if (v := _number(r.get(f))) is not None}
     if r.get("property_type") in PROPERTY_TYPES:
         kept["property_type"] = r["property_type"]
-    if isinstance(r.get("works_financed"), bool):
-        kept["works_financed"] = r["works_financed"]
+    for flag in ("works_financed", "furnished"):
+        if isinstance(r.get(flag), bool):
+            kept[flag] = r[flag]
     insee = r.get("insee")
     if isinstance(insee, str) and insee.strip():
         kept["insee"] = insee.strip()
@@ -492,18 +512,23 @@ def calculate(figures: dict[str, Any], n: int = 1, *, listing_id: Optional[str] 
     loan = {f: given.pop(f, None) for f in ("down_payment", "monthly_payment")}
     # An unknown type is the calculator's to refuse (`_inputs` and the API keep none).
     kind = figures.get("property_type")
+    furnished = figures.get("furnished")
+    if furnished is not None and not isinstance(furnished, bool):
+        raise ValueError("furnished : true (meublé), false (non meublé) ou absent")
+    given.update(property_type=kind, furnished=furnished)
     if rent is not None:
-        home = cashflow.Rental(price, rent, **given, property_type=kind)
+        home = cashflow.Rental(price, rent, **given)
     else:
         home = cashflow.Rental.from_lots(price, _lots(lots, n, listing_id, texts, checked),
-                                         **given, property_type=kind)
+                                         **given)
     tax = cashflow.Tax(figures.get("tax_regime"), figures.get("tax_bracket_pct"))
     terms = borrowing.LoanTerms(int(figures.get("years") or 25), _number(figures.get("rate_pct")),
                                 new_build=figures.get("new_build") is True)
     financed = figures.get("works_financed") is not False
     out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
                                    loan["monthly_payment"], works_financed=financed,
-                                   property_tax_estimate=_property_tax(figures, home))
+                                   property_tax_estimate=_property_tax(figures, home),
+                                   furnished_premium=_local_premium(figures, home))
     # Every figure the sums ran on, the defaults included: what the form shows.
     insee = figures.get("insee")
     out["figures"] = {
@@ -631,7 +656,8 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
                    ("cashflow_before_tax", "cashflow_after_tax", "income_tax")},
         "owner_costs_detail": out["annual"]["owner_costs_detail"],
         "loan": out["loan"], "yields": out["yields"], "tax_regime": out["tax_regime"],
-        "regimes": out["regimes"],
+        "regimes": out["regimes"], "furnished": out["furnished"],
+        "furnished_premium": out["furnished_premium"],
         **({"works": out["works"]} if "works" in out else {}),
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
@@ -669,6 +695,11 @@ def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, A
     if "place" in values and "budget_max" in values:
         return _error("la demande a déjà une zone et un budget : cherche directement "
                       "(search_cache), sans formulaire"), None
+    if values.get("transaction") == "buy" or values.get("property_type") in _BARE:
+        # `criteria` dropped the value: the question goes with it.
+        asked = [f for f in asked if f != "furnished"]
+        if not asked:
+            return _error("furnished : seulement pour la location d'un logement"), None
     if all(f in values for f in asked):
         return _error("tout ce que tu demandes est déjà connu : cherche directement"), None
     visible = set(asked) | {"place" if k == "radius_km" else k for k in values}
@@ -676,7 +707,11 @@ def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, A
         visible.update(("transaction", "property_type", "place", "budget_max"))
     if values.get("property_type") in {"apartment", "house"}:
         visible.add("rooms_min")
-    if values.get("property_type") in {"land", "parking"}:
+    if "furnished" in visible or values.get("transaction") == "rent":
+        # Asked of a rental only: the card needs the choice that says it is one.
+        visible.update(("transaction", "furnished"))
+    if values.get("property_type") in _BARE:
+        visible.discard("furnished")
         values.pop("rooms_min", None)
         visible.discard("rooms_min")
     fields = [f for f in FORM_FIELDS if f in visible]
@@ -690,7 +725,8 @@ def present_search_form(args: dict[str, Any]) -> tuple[str, Optional[dict[str, A
 
 def criteria(values: Any) -> dict[str, Any] | str:
     """Search criteria, checked: the known keys only, within their bounds, the
-    empty ones dropped; or why they are refused."""
+    empty ones dropped, and `furnished` with them for a purchase, a land or a
+    parking space; or why they are refused."""
     if not isinstance(values, dict):
         return "values doit être un objet"
     unknown = [str(k) for k in values if k not in FORM_VALUES]
@@ -706,6 +742,10 @@ def criteria(values: Any) -> dict[str, Any] | str:
             if v not in _ENUMS[key]:
                 return f"{key} : {v!r} n'est pas une valeur possible ({', '.join(_ENUMS[key])})"
             out[key] = v
+        elif key == "furnished":
+            if not isinstance(v, bool):
+                return "furnished : true (meublé), false (non meublé) ou absent"
+            out[key] = v
         elif key in _TEXTS:
             text = " ".join(str(v).split())[:_TEXTS[key]]
             if text:
@@ -717,6 +757,8 @@ def criteria(values: Any) -> dict[str, Any] | str:
                 kind = "un entier" if whole else "un nombre"
                 return f"{key} : {kind} de {low:g} à {high:g} attendu"
             out[key] = int(n) if whole or n == int(n) else n
+    if out.get("transaction") == "buy" or out.get("property_type") in _BARE:
+        out.pop("furnished", None)
     return out
 
 
@@ -733,6 +775,17 @@ def _property_tax(r: dict[str, Any], home: Any) -> Optional[dict[str, Any]]:
         return None
     from .. import property_tax
     return property_tax.for_cashflow(insee.strip(), _number(r.get("surface")), home.units)
+
+
+def _local_premium(r: dict[str, Any], home: Any) -> Optional[dict[str, Any]]:
+    """What a furnished home asks more in the commune, when it is known and the
+    calculation has a use for it."""
+    insee = r.get("insee")
+    if (home.furnished is None or home.furnished_premium_pct is not None
+            or not isinstance(insee, str) or not insee.strip()):
+        return None
+    from .. import rents
+    return rents.premium(insee.strip(), home.property_type)
 
 
 def _changes(mine: dict[str, Any], mine_out: dict[str, Any], theirs: dict[str, Any],
@@ -799,6 +852,8 @@ def _figure(name: str, v: Any) -> str:
         return cashflow.REGIMES.get(str(v), str(v))
     if name == "property_type":
         return KINDS.get(str(v), str(v))
+    if name == "furnished":
+        return "meublé" if v else "non meublé"
     if isinstance(v, bool):
         return "oui" if v else "non"
     if isinstance(v, str):
@@ -917,6 +972,7 @@ def _regimes_line(regimes: Any) -> str:
     """« ; après impôt selon le régime : nu micro −87 €, … » — a card stored
     before the comparison existed has none, and says nothing."""
     shown = [f"{r.get('short')} {r.get('cashflow_after_tax')} €"
+             + (f" (loyer ajusté à {r.get('rent_monthly')} €)" if r.get("rent_adjusted") else "")
              + ("" if r.get("available", True) else " (impossible ici)")
              for r in regimes or [] if isinstance(r, dict)]
     return f" ; après impôt selon le régime : {', '.join(shown)}" if shown else ""

@@ -163,7 +163,7 @@ test('market and basemap toggles, and the page is accessible', async ({ page }) 
     if (name === 'Location') {
       const legend = page.getByRole('region', { name: 'Légende' })
       await expect(legend).toHaveAttribute('aria-busy', 'false')
-      await expect(legend).toContainText('Loyers demandés (€/m²/mois)')
+      await expect(legend).toContainText('Loyers estimés (€/m²/mois)')
       await expect(legend).not.toContainText(/vente/i)
     }
     await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute(
