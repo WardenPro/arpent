@@ -265,12 +265,18 @@ def build_listings(path: Path, now: int) -> int:
         for kind in ["for_sale"] * 12 + ["for_rent"] * 4:
             rows.append(_listing(rng, len(rows), town, kind, now))
     rows += _rentals_around(rows[12], len(rows), now)
+    # One ad that left the site three days ago, on sale in Nancy: what a
+    # favourite of a removed ad looks like. No search finds it.
+    gone = _listing(random.Random(4), len(rows), TOWNS[3], "for_sale", now)
+    rows.append({**gone, "last_seen_at": now - 3 * 86400})
     cols = list(rows[0])
     with store._connect(path) as conn:
         conn.executemany(
             f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
             [tuple(r[c] for c in cols) for r in rows],
         )
+        conn.execute("UPDATE listings SET removed_at = ? WHERE id = ?",
+                     (now - 3 * 86400, gone["id"]))
         # One price drop, for the alerts (lot 9): demo002, a La Ciotat sale,
         # asked 10 % more until two days ago.
         old = next(r for r in rows if r["id"] == "demo002")

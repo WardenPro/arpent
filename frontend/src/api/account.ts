@@ -5,6 +5,8 @@ import {
   done,
   setCsrfToken,
   unwrap,
+  type Favorite,
+  type FavoritePatch,
   type ListingCard,
   type Me,
   type SavedListing,
@@ -168,6 +170,29 @@ export function snapshot(card: ListingCard): SavedListing {
   }
 }
 
+/** What was kept when the heart was pressed, as a card: for an ad the server no longer has. */
+export function cardOf(saved: SavedListing): ListingCard {
+  return {
+    ...saved,
+    // Stryker disable next-line StringLiteral: no page shows the site of a kept ad
+    site: '',
+    images: saved.image ? [saved.image] : [],
+    // The snapshot has no description: the ad's own title says the most.
+    excerpt: saved.title ?? '',
+    is_new: false,
+  }
+}
+
+/**
+ * Writes to the favourites go one at a time, in the order they were made: a
+ * note typed right after the heart waits for the favourite to exist, and the
+ * last text typed is the last one written.
+ */
+// Stryker disable next-line StringLiteral: any id does, only these writes share it
+const FAVORITE_WRITES = { id: 'favorites' }
+/** A tracking save under way, by ad: the heart looks for one before it deletes. */
+export const trackingKey = (id: string) => ['favorite', id, 'track'] as const
+
 export function useFavorites() {
   return useQuery({
     queryKey: FAVORITES,
@@ -179,6 +204,7 @@ export function useFavorites() {
 export function useToggleFavorite() {
   const client = useQueryClient()
   return useMutation({
+    scope: FAVORITE_WRITES,
     mutationFn: async ({ card, on }: { card: ListingCard; on: boolean }) => {
       const path = { params: { path: { listing_id: card.id } } }
       const res = on
@@ -188,13 +214,47 @@ export function useToggleFavorite() {
     },
     onMutate: async ({ card, on }) => {
       await client.cancelQueries({ queryKey: FAVORITES })
-      const before = client.getQueryData<SavedListing[]>(FAVORITES)
+      const before = client.getQueryData<Favorite[]>(FAVORITES)
       const rest = (before ?? []).filter((f) => f.id !== card.id)
-      client.setQueryData(FAVORITES, on ? [snapshot(card), ...rest] : rest)
+      // As the server starts it: the first stage, nothing written.
+      const kept: Favorite = { ...snapshot(card), stage: 'to_review', note: '' }
+      client.setQueryData<Favorite[]>(FAVORITES, on ? [kept, ...rest] : rest)
       return { before }
     },
     onError: (_e, _v, ctx) => client.setQueryData(FAVORITES, ctx?.before),
     onSettled: () => client.invalidateQueries({ queryKey: FAVORITES }),
+  })
+}
+
+/**
+ * Moves a favourite to a stage, or saves its note, its visit or its offer.
+ * Nothing is drawn as saved before the server says so: only then does the
+ * list change, and only in the fields sent.
+ */
+export function useTrackFavorite(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationKey: trackingKey(id),
+    scope: FAVORITE_WRITES,
+    mutationFn: (body: FavoritePatch) =>
+      unwrap(
+        api.PATCH('/api/v1/me/favorites/{listing_id}', {
+          params: { path: { listing_id: id } },
+          body,
+          // The last words typed still leave when the tab closes on them.
+          keepalive: true,
+        }),
+      ),
+    onSuccess: async (saved, body) => {
+      // A list asked for before this save would bring the old text back.
+      await client.cancelQueries({ queryKey: FAVORITES })
+      const fresh = Object.fromEntries(
+        Object.keys(body).map((k) => [k, saved[k as keyof FavoritePatch]]),
+      )
+      client.setQueryData<Favorite[]>(FAVORITES, (list) =>
+        list?.map((f) => (f.id === id ? { ...f, ...fresh } : f)),
+      )
+    },
   })
 }
 

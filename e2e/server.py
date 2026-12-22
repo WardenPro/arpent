@@ -68,6 +68,49 @@ def _alerts() -> None:
     alerts.run_once(now=now + alerts.SETTLE_S)
 
 
+# ad, stage, note, visit (days from now, hour), offer: a purchase under way, for
+# whoever opens the demo on /favoris. demo077 left the site; demo999 is an ad
+# the cache no longer has; demo012 is a rental.
+FAVORITES = [
+    ("demo011", "offer", "Offre envoyée à l'agence, réponse avant vendredi.\n"
+                         "Toiture refaite en 2022, demander la facture.", (-4, 10), 262_000),
+    ("demo002", "visit", "Demander : charges, taxe foncière, travaux votés.", (3, 14), None),
+    ("demo000", "visit", "", (5, 11), None),
+    ("demo004", "to_contact", "", None, None),
+    ("demo012", "to_review", "Près du travail, mais loyer un peu haut.", None, None),
+    ("demo008", "to_review", "", None, None),
+    ("demo077", "discarded", "Trop de travaux, et déjà sous compromis selon l'agence.", None, None),
+    ("demo999", "discarded", "", None, None),
+]
+
+
+def _favorites() -> None:
+    """The demo account's favourites. For the demo one looks at (`--auto-login`)
+    only: the end-to-end tests start from an account with none."""
+    import time
+
+    from sqlalchemy import select
+
+    from arpent.appdb.models import Favorite, User
+    from arpent.tools import cache_search
+
+    cards = {c["id"]: c for c in cache_search.cards([f[0] for f in FAVORITES])}
+    now = int(time.time())
+    today = now - now % 86400
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == DEMO_EMAIL))
+        for i, (listing_id, stage, note, visit, offer) in enumerate(FAVORITES):
+            card = cards.get(listing_id) or {
+                "title": "T2 avec balcon", "price": 198_000, "kind": "for_sale", "city": "Nancy"}
+            snapshot = {k: card.get(k) for k in ("title", "price", "kind", "city")}
+            snapshot |= {"id": listing_id, "image": next(iter(card.get("images") or []), None)}
+            s.add(Favorite(
+                user_id=user.id, listing_id=listing_id, snapshot=json.dumps(snapshot),
+                created_at=now - i * 86400, stage=stage, note=note, offer_amount=offer,
+                visit_at=today + visit[0] * 86400 + visit[1] * 3600 if visit else None))
+        s.commit()
+
+
 def _accounts(workdir: Path) -> None:
     os.environ["ARPENT_APP_DB_URL"] = f"sqlite:///{workdir / 'app.db'}"
     os.environ["ARPENT_DOCUMENTS_DIR"] = str(workdir / "documents")
@@ -250,6 +293,8 @@ def serve(port: int, auto_login: bool = False) -> None:
     patch.setattr(opendata, "DVF_DB_PATH", str(dvf))
     patch.setattr(duck, "_con", None)
     _alerts()
+    if auto_login:
+        _favorites()
 
     async def fake_fetch(url: str, client: object = None) -> images.Image:
         images.check_url(url)

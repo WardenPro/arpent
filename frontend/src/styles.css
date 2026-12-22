@@ -31,6 +31,9 @@
 }
 
 :root {
+  /* What the browser draws itself (checkboxes, calendars, lists, scrollbars)
+     follows the theme shown, not the system's: the two can differ. */
+  color-scheme: light;
   --bg: #ffffff;
   --panel: #f6f6f6;
   --panel-hover: #ececec;
@@ -58,6 +61,7 @@
 }
 
 :root.dark {
+  color-scheme: dark;
   --bg: #141414;
   --panel: #1b1b1b;
   --panel-hover: #242424;

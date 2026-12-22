@@ -104,6 +104,12 @@ class Favorite(Base):
     # What the sidebar draws (« vignette, prix, titre ») without a lookup per row.
     snapshot: Mapped[str] = mapped_column(Text)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
+    # The purchase project (page « Favoris »): how far this ad has got, and the
+    # person's own words on it. The note is private: never logged.
+    stage: Mapped[str] = mapped_column(String(16), default="to_review", server_default="to_review")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    visit_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    offer_amount: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 class RecentView(Base):

@@ -21,6 +21,9 @@ export const EXPLORER: NavItem[] = [
   { to: '/agents', label: 'Agents', icon: Bot, lot: 7 },
 ]
 
+/** Every favourite and where it stands; opened from the « Favoris » lists rather than from « Explorer ». */
+export const FAVORITES_PAGE = '/favoris'
+
 export const NOTIFICATIONS: NavItem = {
   to: '/notifications',
   label: 'Notifications',

@@ -939,7 +939,10 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    /** Favorites */
+    /**
+     * Favorites
+     * @description Vos favoris, le plus récent d'abord, avec leur suivi (étape, note, visite, offre).
+     */
     get: operations['favorites_api_v1_me_favorites_get']
     put?: never
     post?: never
@@ -964,7 +967,11 @@ export interface paths {
     delete: operations['remove_favorite_api_v1_me_favorites__listing_id__delete']
     options?: never
     head?: never
-    patch?: never
+    /**
+     * Track Favorite
+     * @description Suit un favori : son étape, votre note, la date de visite, le montant de l'offre.
+     */
+    patch: operations['track_favorite_api_v1_me_favorites__listing_id__patch']
     trace?: never
   }
   '/api/v1/me/month': {
@@ -2144,6 +2151,55 @@ export interface components {
       /** Lng */
       lng?: number | null
     }
+    /**
+     * FavoriteOut
+     * @description A favourite, and where it stands in the purchase project.
+     */
+    FavoriteOut: {
+      /** City */
+      city?: string | null
+      /** Id */
+      id: string
+      /** Image */
+      image?: string | null
+      /** Kind */
+      kind?: ('for_sale' | 'for_rent' | 'car') | null
+      /** Note */
+      note: string
+      /**
+       * Offer Amount
+       * @description Montant de l'offre, en euros
+       */
+      offer_amount?: number | null
+      /** Price */
+      price?: number | null
+      /**
+       * Stage
+       * @enum {string}
+       */
+      stage: 'to_review' | 'to_contact' | 'visit' | 'offer' | 'agreement' | 'discarded'
+      /** Title */
+      title?: string | null
+      /**
+       * Visit At
+       * @description Visite prévue (secondes Unix)
+       */
+      visit_at?: number | null
+    }
+    /**
+     * FavoritePatch
+     * @description Absent fields stay as they are; `null` clears the visit or the offer.
+     */
+    FavoritePatch: {
+      /** Note */
+      note?: string | null
+      /** Offer Amount */
+      offer_amount?: number | null
+      /** Stage */
+      stage?: ('to_review' | 'to_contact' | 'visit' | 'offer' | 'agreement' | 'discarded') | null
+      /** Visit At */
+      visit_at?: number | null
+    }
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -2240,6 +2296,8 @@ export interface components {
       /** Property Type */
       property_type?: string | null
       proximity?: components['schemas']['Proximity'] | null
+      /** Removed At */
+      removed_at?: number | null
       /** Rooms */
       rooms?: number | null
       /** Seller Kind */
@@ -6816,7 +6874,7 @@ export interface operations {
           [name: string]: unknown
         }
         content: {
-          'application/json': components['schemas']['SavedListing'][]
+          'application/json': components['schemas']['FavoriteOut'][]
         }
       }
       /** @description Unauthorized */
@@ -6910,6 +6968,68 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  track_favorite_api_v1_me_favorites__listing_id__patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FavoritePatch']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['FavoriteOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
         headers: {
           [name: string]: unknown
         }

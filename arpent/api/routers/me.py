@@ -25,6 +25,8 @@ from ..auth import client_ip, current_user
 from ..schemas import (
     LISTING_ID,
     ApiError,
+    FavoriteOut,
+    FavoritePatch,
     Me,
     MonthOut,
     PasswordIn,
@@ -107,11 +109,17 @@ def _refuse_car(body: SavedListing) -> None:
         raise HTTPException(status_code=409, detail=cars.REFUSED)
 
 
-@router.get("/favorites", response_model=list[SavedListing])
+def favorite_out(row: Favorite, listing: SavedListing) -> FavoriteOut:
+    return FavoriteOut(**listing.model_dump(), stage=row.stage,  # type: ignore[arg-type]
+                       note=row.note, visit_at=row.visit_at, offer_amount=row.offer_amount)
+
+
+@router.get("/favorites", response_model=list[FavoriteOut])
 def favorites(user: CurrentUser, db: DB) -> Any:
-    rows = db.scalars(select(Favorite).where(Favorite.user_id == user.id)
-                      .order_by(Favorite.created_at.desc())).all()
-    return _snapshots(list(rows))
+    """Vos favoris, le plus récent d'abord, avec leur suivi (étape, note, visite, offre)."""
+    rows = {r.listing_id: r for r in db.scalars(
+        select(Favorite).where(Favorite.user_id == user.id).order_by(Favorite.created_at.desc()))}
+    return [favorite_out(rows[s.id], s) for s in _snapshots(list(rows.values()))]
 
 
 @router.put("/favorites/{listing_id}", status_code=204, responses={400: {"model": ApiError}, 409: {"model": ApiError}})
@@ -128,6 +136,28 @@ def add_favorite(listing_id: ListingId, body: SavedListing, user: CurrentUser, d
             raise HTTPException(status_code=409, detail=f"au plus {MAX_FAVORITES} favoris")
         db.add(Favorite(user_id=user.id, listing_id=listing_id, snapshot=body.model_dump_json()))
     db.commit()
+
+
+# 400 = a body that is not JSON at all, refused before validation.
+@router.patch("/favorites/{listing_id}", response_model=FavoriteOut,
+              responses={400: {"model": ApiError}, 404: {"model": ApiError}})
+def track_favorite(listing_id: ListingId, body: FavoritePatch, user: CurrentUser, db: DB) -> Any:
+    """Suit un favori : son étape, votre note, la date de visite, le montant de l'offre."""
+    row = db.get(Favorite, (user.id, listing_id))
+    kept = _snapshots([row]) if row else []
+    if not row or not kept:  # a hidden car is not in the list either
+        raise HTTPException(status_code=404, detail="ce bien n'est pas dans vos favoris")
+    if body.stage is not None:
+        row.stage = body.stage
+    if body.note is not None:
+        row.note = body.note.replace("\x00", "")  # Postgres refuses it in a text
+    # Here `null` says something: no visit, no offer any more.
+    if "visit_at" in body.model_fields_set:
+        row.visit_at = body.visit_at
+    if "offer_amount" in body.model_fields_set:
+        row.offer_amount = body.offer_amount
+    db.commit()
+    return favorite_out(row, kept[0])
 
 
 @router.delete("/favorites/{listing_id}", status_code=204)
