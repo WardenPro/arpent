@@ -40,7 +40,7 @@ import uvicorn  # noqa: E402
 from autologin import AutoLogin  # noqa: E402
 
 from arpent import dossier, duck, geo, opendata, store  # noqa: E402
-from arpent.api import images, main  # noqa: E402
+from arpent.api import images, main, ratelimit  # noqa: E402
 from arpent.appdb import accounts, db  # noqa: E402
 from arpent.tools import environs  # noqa: E402
 from tests import h3_shim  # noqa: E402
@@ -394,6 +394,9 @@ def serve(port: int, auto_login: bool = False) -> None:
 
     # The in-memory MCP server logs every request at INFO: noise in test output.
     logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.WARNING)
+    # Every browser test talks to the assistant from one account and one address: the
+    # real limits, there for a model that costs money, would refuse whichever comes last.
+    ratelimit.CHAT.limit = ratelimit.REGISTER.limit = 1_000
     app = main.create_app()
     app.state.assistant = _assistant(workdir)
     served = AutoLogin(app, DEMO_EMAIL) if auto_login else app
