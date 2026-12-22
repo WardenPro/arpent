@@ -298,6 +298,7 @@ def area_readings(db: Session, allowance: Allowance, at: int) -> list[Reading]:
     if backend is None:
         return []
     searches = db.execute(
+        # equivalent mutant: left out, SQLAlchemy joins on the only foreign key
         select(SavedSearch, User).join(User, User.id == SavedSearch.user_id)
         .where(User.disabled.is_(False),
                or_(SavedSearch.alert_new, SavedSearch.alert_price_drop, SavedSearch.watch))
@@ -329,6 +330,7 @@ def area_readings(db: Session, allowance: Allowance, at: int) -> list[Reading]:
     rows = {r.target: r for r in db.scalars(
         select(PriceReading).where(PriceReading.target.in_(asked)))}
     out = []
+    # equivalent mutant: an area's row holds the time of a reading, never 0 nor 1
     for target in sorted(asked, key=lambda t: rows[t].tried_at if t in rows else 0):
         if _due(rows.get(target), at) and (who := allowance.payer(holders[target])) is not None:
             out.append(Reading("search", asked[target], {target: who}, area=True))
@@ -347,6 +349,7 @@ def plan(session: Callable[[], Session], at: int) -> list[Reading]:
         allowance = Allowance(db.scalars(select(PriceReading.user_id).where(
             PriceReading.tried_at >= midnight)), per_user())
         out = favourite_readings(db, allowance, at)[:CALLS_PER_PASS]
+        # equivalent mutant: areas added to a full list are cut off just below
         if len(out) < CALLS_PER_PASS:
             out += area_readings(db, allowance, at)
         return out[:CALLS_PER_PASS]
@@ -410,8 +413,10 @@ def _after(session: Callable[[], Session], r: Reading, at: int, cost: float,
         else:
             day.favorites += len(found)
         for target, who in r.payers.items():
-            row = db.get(PriceReading, target) or PriceReading(target=target, user_id=who,
-                                                               tried_at=0, misses=0)
+            row = db.get(PriceReading, target) or PriceReading(
+                target=target, user_id=who,
+                # equivalent mutant: SQLAlchemy writes the columns' default, 0, in place of None
+                tried_at=0, misses=0)
             if target in found:
                 row.user_id, row.tried_at, row.misses = who, at, 0
             elif r.shared:
@@ -493,7 +498,7 @@ async def _read(assistant: Assistant, r: Reading) -> tuple[bool, set[str], float
 async def _run(assistant: Assistant, result: PricePass, at: int, ceiling: float, owner: str,
                session: Callable[[], Session]) -> Optional[Stop]:
     refused = 0
-    full = False
+    full = False  # equivalent mutant: only its truth is read, and None is as false
     for r in await asyncio.to_thread(plan, session, at):
         try:
             await asyncio.to_thread(budget.check)
