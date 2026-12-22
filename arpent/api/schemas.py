@@ -74,6 +74,8 @@ class ListingCard(BaseModel):
     is_new: bool
     market: Optional[MarketPosition] = None
     proximity: Optional[Proximity] = None
+    # Set once the ad has left the site (a favourite keeps it; a search never finds it).
+    removed_at: Optional[int] = None
 
 
 class SearchPage(BaseModel):
@@ -92,7 +94,6 @@ class ListingFull(ListingCard):
     department: Optional[str] = None
     region: Optional[str] = None
     vehicle_type: Optional[str] = None
-    removed_at: Optional[int] = None
     # When the site says the ad was published, and how long it has been (or
     # was, once removed) on the market, in days.
     posted_at: Optional[int] = None
@@ -1030,6 +1031,31 @@ class SavedListing(BaseModel):
     # Only a photo URL the image proxy would accept is stored.
     image: Optional[str] = Field(default=None, max_length=2048, pattern=r"^https://")
     city: Optional[str] = Field(default=None, max_length=100)
+
+
+# « À étudier », « À contacter », « Visite », « Offre », « Compromis », « Écarté ».
+FavoriteStage = Literal["to_review", "to_contact", "visit", "offer", "agreement", "discarded"]
+NOTE_MAX = 4000
+# What the columns hold: Postgres integers are 32 bits (January 2038, in seconds).
+_INT32_MAX = 2_147_483_647
+
+
+class FavoriteOut(SavedListing):
+    """A favourite, and where it stands in the purchase project."""
+
+    stage: FavoriteStage
+    note: str
+    visit_at: Optional[int] = Field(None, description="Visite prévue (secondes Unix)")
+    offer_amount: Optional[int] = Field(None, description="Montant de l'offre, en euros")
+
+
+class FavoritePatch(BaseModel):
+    """Absent fields stay as they are; `null` clears the visit or the offer."""
+
+    stage: Optional[FavoriteStage] = None
+    note: Optional[str] = Field(None, max_length=NOTE_MAX)
+    visit_at: Optional[int] = Field(None, ge=0, le=_INT32_MAX)
+    offer_amount: Optional[int] = Field(None, ge=1, le=1_000_000_000)
 
 
 # How often the « veille IA » runs a saved search live, in hours.

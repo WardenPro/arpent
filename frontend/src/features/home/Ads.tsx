@@ -56,7 +56,7 @@ function Flag({ card }: { card: ListingCard }) {
 export function AdTile({ card, described = false }: { card: ListingCard; described?: boolean }) {
   return (
     <article className="group relative flex min-h-0 min-w-0 flex-col">
-      <Photo card={card} className="aspect-[4/3] @5xl:aspect-auto @5xl:min-h-0 @5xl:flex-1" />
+      <Photo card={card} className="aspect-[4/3] @5xl:min-h-0 @5xl:flex-1" />
       <div className="mt-2">
         <Price card={card} />
         <Link to={`/annonces/${encodeURIComponent(card.id)}`} className={`text-sm ${COVER}`}>
@@ -79,7 +79,7 @@ export function AdTile({ card, described = false }: { card: ListingCard; describ
 export function AdRow({ card, alone }: { card: ListingCard; alone: boolean }) {
   return (
     <article className="group relative flex min-h-0 min-w-0 gap-4">
-      <Photo card={card} className="min-h-32 w-2/5 shrink-0 @5xl:min-h-0" />
+      <Photo card={card} className="min-h-32 w-2/5 shrink-0 @5xl:aspect-[4/3] @5xl:min-h-0" />
       <div className="min-w-0 flex-1 overflow-hidden">
         <Price card={card} />
         <Link to={`/annonces/${encodeURIComponent(card.id)}`} className={`text-sm ${COVER}`}>

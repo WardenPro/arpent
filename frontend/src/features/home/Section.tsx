@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-/** Every block of the home page: a card whose content fills the height the grid gives it. */
+/** The frame shared by the four blocks of the home page. */
 export const BLOCK =
   // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
   'flex min-h-0 min-w-0 flex-col rounded-2xl border border-line bg-panel px-5 py-4'
@@ -36,5 +36,5 @@ export function Section({
 
 /** What a block says when it has nothing to draw. */
 export function Notice({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-muted">{children}</p>
+  return <p className="home-notice text-sm text-muted">{children}</p>
 }

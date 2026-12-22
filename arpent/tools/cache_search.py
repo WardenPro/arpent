@@ -210,7 +210,7 @@ def _proximity_select() -> str:
 
 def _columns() -> str:
     images = "images" if _has_images_column() else "NULL AS images"
-    return f"{data.listing_columns()}, {images}, {_proximity_select()}"
+    return f"{data.listing_columns()}, {images}, {_proximity_select()}, removed_at"
 
 
 def _order(cq: CacheQuery) -> str:
@@ -389,6 +389,10 @@ def card(row: dict, scored: Optional[dict], *, assistant: Optional[CacheQuery] =
     out["is_new"] = bool(first_seen) and time.time() - first_seen < NEW_DAYS * 86400
     out["market"] = None if warning else _market(scored)
     out["proximity"] = proximity(row)
+    # Only when it says something: a search never returns a removed ad, and the
+    # assistant reads these cards.
+    if row.get("removed_at"):
+        out["removed_at"] = row["removed_at"]
     return out
 
 

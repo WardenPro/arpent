@@ -33,6 +33,8 @@ const FAVORITE = {
   kind: 'for_rent' as const,
   city: 'La Ciotat',
   image: null,
+  stage: 'to_review' as const,
+  note: '',
 }
 
 /** The bell at the top of the page, with its dot when there is news to read. */
@@ -140,12 +142,20 @@ describe('HomePage', () => {
     expect(screen.queryByRole('list', { name: '7 derniers jours' })).not.toBeInTheDocument()
   })
 
-  it('shows the first 30 conversations', async () => {
-    const chats = Array.from({ length: 31 }, (_, i) => ({ ...CHAT, id: `c${i}` }))
-    stubApi({ 'GET /api/v1/chats': () => ({ body: chats }) })
-    renderPage(<HomePage me={ME} />)
-    expect(await screen.findAllByRole('link', { name: /Budget à Nancy/ })).toHaveLength(30)
-  })
+  it.each([
+    [8, 8, 'false'],
+    [9, 9, 'true'],
+    [31, 30, 'true'],
+  ] as const)(
+    'shows up to 30 chats and flags long lists (%i chats)',
+    async (length, shown, many) => {
+      const chats = Array.from({ length }, (_, i) => ({ ...CHAT, id: `c${i}` }))
+      stubApi({ 'GET /api/v1/chats': () => ({ body: chats }) })
+      renderPage(<HomePage me={ME} />)
+      expect(await screen.findAllByRole('link', { name: /Budget à Nancy/ })).toHaveLength(shown)
+      expect(region('Conversations')).toHaveAttribute('data-many-chats', many)
+    },
+  )
 
   it('previews a saved search: criteria, count, first ads', async () => {
     const spy = stubApi({
@@ -260,7 +270,10 @@ describe('HomePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Zone 3' }))
     expect(await screen.findByText('Aucune annonce pour l’instant.')).toBeInTheDocument()
     expect(screen.getByText(/^Location · /)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Voir 0 annonce' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ouvrir la recherche' })).toHaveAttribute(
+      'href',
+      '/annonces?city=Nancy&kind=for_rent',
+    )
     expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
   })
 
@@ -272,10 +285,16 @@ describe('HomePage', () => {
     renderPage(<HomePage me={ME} />)
     const favorites = within(region('Favoris'))
     expect(await favorites.findByText('Bel appartement vue mer.')).toBeInTheDocument()
-    expect(favorites.getByRole('link')).toHaveAttribute('href', '/annonces/fav1')
+    const link = within(favorites.getByRole('article')).getByRole('link')
+    expect(link).toHaveAttribute('href', '/annonces/fav1')
+    // Above it, the way to the page where favourites are followed and compared.
+    expect(favorites.getByRole('link', { name: 'Suivre et comparer' })).toHaveAttribute(
+      'href',
+      '/favoris',
+    )
     // Alone, it has room for a longer description, and its whole row is the link.
     expect(favorites.getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-6')
-    expect(favorites.getByRole('link')).toHaveClass('after:inset-0')
+    expect(link).toHaveClass('after:inset-0')
     // Alone, no arrow: the heart is the only button.
     expect(favorites.getByRole('button')).toHaveAccessibleName('Retirer des favoris')
     expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=fav1')

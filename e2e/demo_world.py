@@ -358,6 +358,11 @@ def build_listings(path: Path, now: int) -> int:
                                 + [("for_rent", state) for state in RENTAL_STATES]):
             rows.append(_state(_listing(rng, len(rows), town, kind, now), furnished))
     rows += _rentals_around(rows[12], len(rows), now)
+    # One ad that left the site three days ago, on sale in Nancy: what a
+    # favourite of a removed ad looks like. No search finds it.
+    left = now - 3 * 86400
+    gone = _listing(random.Random(4), len(rows), TOWNS[3], "for_sale", now)
+    rows.append(_state({**gone, "last_seen_at": left}, None) | {"removed_at": left})
     rows += _let_since(len(rows), now)
     cols = list(rows[0])
     with store._connect(path) as conn:
