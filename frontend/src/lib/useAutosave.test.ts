@@ -25,6 +25,28 @@ it('saves once typing pauses, with what the last render holds', () => {
   expect(first).not.toHaveBeenCalled()
 })
 
+it('gives what is typed after a flush its own pause', () => {
+  const save = vi.fn()
+  const { result } = renderHook(() => useAutosave(save))
+  act(() => result.current.later())
+  act(() => result.current.flush())
+  act(() => void vi.advanceTimersByTime(AUTOSAVE_MS / 2))
+  act(() => result.current.later())
+  act(() => void vi.advanceTimersByTime(AUTOSAVE_MS - 1))
+  expect(save).toHaveBeenCalledTimes(1)
+  act(() => void vi.advanceTimersByTime(1))
+  expect(save).toHaveBeenCalledTimes(2)
+})
+
+it('stops listening to the page once the form is gone', () => {
+  const add = vi.spyOn(document, 'addEventListener')
+  const remove = vi.spyOn(document, 'removeEventListener')
+  const { unmount } = renderHook(() => useAutosave(vi.fn()))
+  const onHide = add.mock.calls.find(([type]) => type === 'visibilitychange')![1]
+  unmount()
+  expect(remove).toHaveBeenCalledWith('visibilitychange', onHide)
+})
+
 it('saves at once what waits when the field is left, the page hidden or the form gone', () => {
   const save = vi.fn()
   const { result, unmount } = renderHook(() => useAutosave(save))

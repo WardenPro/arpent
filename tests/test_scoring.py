@@ -777,3 +777,27 @@ def test_the_map_and_the_detector_grade_the_same_listing_identically():
     assert from_map["comparability"] == round(direct.comparability, 3)
     assert from_map["score"] == round(direct.score, 4)
     assert from_map["confidence"] == direct.confidence
+
+
+# ------------------------------------------------------------ building a rule
+
+def test_a_rule_reads_any_case_and_keeps_what_it_was_given():
+    """The tables are built when the module loads, so this is the only test
+    that runs `_rule` itself."""
+    r = S._rule("clim", 0.5, r"clim\s+hs", "clim en panne", unless=r"sans\s+clim\s+hs|voisin hs")
+    assert (r.flag, r.factor, r.note) == ("clim", 0.5, "clim en panne")
+    assert r.pattern.search("La CLIM HS")
+    assert not r.pattern.search("clim neuve")
+    assert r.unless and r.unless.search("vendue SANS clim HS")
+    # Both sides of the « | » must end with the mention.
+    assert not r.unless.search("sans clim hs, moteur neuf")
+    assert not r.unless.search("voisin hs, moteur neuf")
+    assert S._rule("clim", 0.5, "clim", "note").unless is None
+
+
+def test_the_context_of_a_mention_is_bounded():
+    """An ad is read around each mention only, so a long one stays quick to read."""
+    near, far = "occupé par le vendeur," + " " * 40, "occupé par le vendeur," + " " * 120
+    rules = [r for r in S.IMMO_RULES if r.flag == "occupe_loue"]
+    assert not S.text_penalties(near + "libre à la vente", rules)
+    assert S.text_penalties(far + "libre à la vente", rules)

@@ -56,6 +56,7 @@ class ArpentMCP(FastMCP):
     async def list_tools(self) -> list[Tool]:
         tools = [t for t in await super().list_tools() if cars.offers(t.name)]
         for tool in tools:
+            # equivalent mutant: every tool of this server has a description
             tool.description = cars.text(tool.description or "")
             if tool.name == "search_cache" and not cars.enabled():
                 # A copy: this schema is the one the server validates calls with.

@@ -44,11 +44,13 @@ class CarsOff(ValueError):
 
 
 def enabled() -> bool:
+    # equivalent mutant: any default that is not one of the « yes » below leaves them off
     return os.getenv("ARPENT_CARS", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def asked(filters: Mapping[str, Any]) -> bool:
     """Do these search filters ask for cars?"""
+    # equivalent mutant: any default that names no kind reads as none asked for
     kind = str(filters.get("kind") or "").strip().lower()
     return kind in {KIND, SHEET} or any(filters.get(k) is not None for k in FILTERS)
 
@@ -66,6 +68,7 @@ def hidden(kind: Optional[str]) -> bool:
 
 def hidden_url(url: Optional[str]) -> bool:
     """Is this ad's page one of leboncoin's car ads, while they are off?"""
+    # equivalent mutant: any default without « /voitures/ » is the page of no car
     return "/voitures/" in (url or "").lower() and not enabled()
 
 
@@ -80,6 +83,7 @@ def sql(kind: Optional[str] = None) -> str:
     Written so that both DuckDB and SQLite read it."""
     if enabled() or kind not in (None, KIND):
         return ""
+    # equivalent mutant: SQL keywords are case-insensitive
     return " AND coalesce(kind, '') <> 'car'"
 
 

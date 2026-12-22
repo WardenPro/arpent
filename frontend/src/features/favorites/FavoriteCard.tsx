@@ -10,7 +10,10 @@ import { Tracking } from './Tracking'
 /** What the card stands on: the ad as it is, an ad that left the site, or only what the heart kept. */
 export type Known = 'listed' | 'loading' | 'missing'
 
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const PHOTO = 'absolute inset-0 size-full object-cover'
+/** Greyed: the ad has left the site. */
+const GONE = `${PHOTO} opacity-50 grayscale`
 
 export function FavoriteCard({
   favorite,
@@ -46,7 +49,7 @@ export function FavoriteCard({
                 alt=""
                 seed={card.id}
                 loading="lazy"
-                className={`${PHOTO} ${card.removed_at ? 'opacity-50 grayscale' : ''}`}
+                className={card.removed_at ? GONE : PHOTO}
               />
             ) : (
               <PlaceholderPhoto seed={card.id} label="" className={PHOTO} />
@@ -58,7 +61,10 @@ export function FavoriteCard({
           <div className="flex items-start justify-between gap-2">
             <p>
               <span className="text-lg font-semibold">{formatPrice(card.price, card.kind)}</span>
-              {ppsqm && <span className="ml-2 inline-block text-sm text-muted">{ppsqm}</span>}
+              {
+                // Stryker disable next-line LogicalOperator: the look only, the same figure without its muted style
+                ppsqm && <span className="ml-2 inline-block text-sm text-muted">{ppsqm}</span>
+              }
             </p>
             <FavoriteButton card={card} className="shrink-0 bg-panel-hover text-fg" />
           </div>
@@ -72,6 +78,7 @@ export function FavoriteCard({
           <Standing card={card} known={known} />
           {onCompare && (
             <label
+              // Stryker disable next-line StringLiteral: the look only, the box itself says it is disabled
               className={`mt-auto flex w-fit flex-wrap items-center gap-x-2 pt-1 text-sm ${blocked ? 'text-muted' : ''}`}
             >
               <input
