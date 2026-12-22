@@ -249,6 +249,22 @@ def test_a_page_is_shared_only_when_it_would_hold_them_all(base, monkeypatch):
             for _, a in server.calls] == [(200, 210), (20, 22)]
 
 
+def test_two_ads_a_page_would_not_hold_are_read_apart(base, monkeypatch):
+    monkeypatch.setattr(prices, "SHARED_MAX", 1)
+    uid = _user()
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1})
+    assert run(server).favorites == 2
+    assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
+def test_an_ad_without_a_town_has_none(base):
+    assert prices._town({"city": None}) == ""
+    assert prices._town({"city": "Nantes 44000"}) == "Nantes"
+
+
 def test_a_page_holds_as_many_ads_as_its_limit(base, monkeypatch):
     monkeypatch.setattr(prices, "SHARED_MAX", 3)
     uid = _user()
@@ -275,6 +291,15 @@ def test_a_saved_search_reads_its_newest_page_once_for_all(base):
     assert (args["limit"], args["max_age_days"]) == (1, 0.9)
     assert run(server).calls == 0
     assert _day().areas == 1
+
+
+def test_two_searches_of_one_area_in_other_words_are_two_readings(base):
+    uid = _user()
+    _search(uid, "city=Nancy&q=jardin")
+    _search(uid, "city=Nancy&q=balcon")
+    server = Server({"n": 200_000})
+    assert run(server).areas == 2
+    assert sorted(args["query"] for _, args in server.calls) == ["balcon", "jardin"]
 
 
 def test_an_area_somebody_read_today_is_not_paid_again(base):

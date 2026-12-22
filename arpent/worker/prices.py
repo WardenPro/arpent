@@ -216,6 +216,7 @@ def _page_filters(ads: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _request(filters: dict[str, Any], query: Optional[str] = None) -> Optional[freshness.Request]:
+    # equivalent mutant: nothing here reads the page nor the size asked for, only what matches
     return freshness.request_of("leboncoin", query, SearchFilters.model_validate(filters), 1, 1)
 
 
@@ -428,8 +429,10 @@ class PricePass:
 def _read_since(ids: Iterable[str], since: int) -> set[str]:
     wanted = list(ids)
     with store._connect(store._DEFAULT_PATH) as conn:
+        # equivalent mutant: SQLite reads its keywords and the names of its columns in any case
         return {row["id"] for row in conn.execute(
             f"SELECT id FROM listings WHERE id IN ({','.join('?' * len(wanted))}) "  # nosec B608
+            # equivalent mutant: likewise
             "AND last_seen_at >= ?", (*wanted, since))}
 
 

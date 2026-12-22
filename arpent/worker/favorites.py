@@ -127,11 +127,13 @@ def _drops(ids: list[str], since: int, until: int) -> dict[str, dict[str, Any]]:
         # equivalent mutant: a step of 1 reads overlapping chunks into the same dict
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             sql = _MOVES_SQL.format(ph=",".join("?" * len(chunk))) + cars.sql() + " ORDER BY cut_at"
             # Oldest first: the last one read for an ad is its latest.
             for row in map(dict, conn.execute(sql, (*chunk, until))):
                 out[row["listing_id"]] = row
     return {lid: r for lid, r in out.items()
+            # equivalent mutant: the view only holds moves, none of them of 0 €
             if r["cut_abs"] > 0 and r["new_price"] > SYMBOLIC_PRICE and r["cut_at"] >= since}
 
 
@@ -155,6 +157,7 @@ def notify_drops(db: Session, now: Optional[int] = None) -> int:
         return 0
     seen = {(u, lid, at) for u, lid, at in db.execute(
         select(Notification.user_id, Notification.listing_id, Notification.event_at).where(
+            # equivalent mutant: naming the ads only spares reading the other notifications
             Notification.kind.in_((DROP, "ai_pick")), Notification.listing_id.in_(drops)))}
     added = 0
     for f in favs:

@@ -283,6 +283,53 @@ def test_moves_that_are_not_told(listings, levels, added):
     assert _told() == 0
 
 
+def test_the_smallest_drop_of_the_first_second_of_the_window_is_told(listings):
+    edge = T0 - favorites.LOOKBACK_DAYS * DAY
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (edge, 319_999))
+    _fav(_user("a@x.fr"), "up", T0 - 10 * DAY)
+    assert _told() == 1
+
+
+def test_drops_are_read_in_chunks(listings, monkeypatch):
+    monkeypatch.setattr(favorites, "_CHUNK", 1)
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=NULL")
+    for lid in ("old", "sold", "up"):
+        _move(listings, lid, (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    assert set(favorites._drops(["old", "sold", "up"], T0 - 2 * DAY, T0)) == {"old", "sold", "up"}
+
+
+def test_the_title_and_the_detail_of_a_drop_are_cut_and_a_missing_title_is_empty(listings):
+    uid = _user("a@x.fr")
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=NULL")
+        conn.execute("UPDATE listings SET title=?, city=? WHERE id='up'", ("t" * 300, "x" * 400))
+        conn.execute("UPDATE listings SET title=NULL WHERE id='sold'")
+    for lid in ("sold", "up"):
+        _move(listings, lid, (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+        _fav(uid, lid, T0 - 10 * DAY)
+    assert _told() == 2
+    with db.session() as s:
+        notes = {n.listing_id: n for n in s.scalars(select(Notification))}
+    assert (notes["sold"].title, notes["up"].title) == ("", "t" * 200)
+    assert len(notes["up"].detail) == 300
+
+
+def test_who_was_told_something_else_or_kept_it_too_late_does_not_silence_the_others(listings):
+    assert _told() == 0  # nobody keeps anything
+    a, b, c = _user("a@x.fr"), _user("b@x.fr"), _user("c@x.fr")
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    _fav(a, "up", T0)                 # after the drop: not news
+    _fav(b, "up", T0 - 10 * DAY)
+    _fav(c, "up", T0 - 10 * DAY)
+    with db.session() as s:
+        # The same ad, the same second, another piece of news.
+        s.add(Notification(user_id=b, kind="new_listing", listing_id="up", event_at=T0 - DAY,
+                           title="t", detail="d", search_name="Annecy"))
+        s.commit()
+    assert _told() == 2
+
+
 def test_two_drops_in_a_row_are_one_piece_of_news(listings):
     _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - 2 * DAY, 310_000), (T0 - DAY, 300_000))
     _fav(_user("a@x.fr"), "up", T0 - 10 * DAY)
