@@ -236,7 +236,7 @@ def test_favorites_upsert_validate_and_cap(monkeypatch):
     assert c.put("/api/v1/me/favorites/lbc1", json=SNAP).status_code == 204
     assert c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 1}).status_code == 204
     assert c.get("/api/v1/me/favorites").json()[0]["price"] == 1
-    monkeypatch.setattr("arpent.api.routers.me.MAX_FAVORITES", 1)
+    monkeypatch.setattr("arpent.appdb.saved.MAX_FAVORITES", 1)
     assert c.put("/api/v1/me/favorites/lbc2", json={**SNAP, "id": "lbc2"}).status_code == 409
     assert c.delete("/api/v1/me/favorites/lbc1").status_code == 204
     assert c.get("/api/v1/me/favorites").json() == []
@@ -357,7 +357,7 @@ def test_saved_searches_must_be_runnable(query, status):
 
 def test_saved_searches_cap(monkeypatch):
     c = logged_in("a@b.fr")
-    monkeypatch.setattr("arpent.api.routers.me.MAX_SEARCHES", 1)
+    monkeypatch.setattr("arpent.appdb.saved.MAX_SEARCHES", 1)
     assert c.post("/api/v1/me/searches", json={"name": "a", "query": ""}).status_code == 201
     assert c.post("/api/v1/me/searches", json={"name": "b", "query": ""}).status_code == 409
 

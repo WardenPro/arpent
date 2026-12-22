@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from ..tools.cache_search import MAX_CARDS
 from ..tools.cashflow import LOT_KINDS, LOT_SOURCES, MAX_LOTS
+from . import actions
 from .providers.base import ToolSpec
 
 # The deck scrolls through any number; past this the answer is a search, not a pick.
@@ -925,6 +926,8 @@ def _card_line(b: dict[str, Any]) -> str:
         # Its answer, if any, is the next message: the criteria come with it.
         fields = ", ".join(str(f) for f in b.get("fields") or [])
         return f"- Formulaire de recherche « {title} » à remplir (critères : {fields})"
+    if kind == "action":
+        return actions.recap_line(b)
     # A chart (present_chart, present_price_chart): its figures came back to the
     # model in a short result, never masked; the title says it was shown.
     return f"- Graphique « {title} »" if kind == "chart" else ""

@@ -195,22 +195,31 @@ const FAVORITE_WRITES = { id: 'favorites' }
 /** A tracking save under way, by ad: the heart looks for one before it deletes. */
 export const trackingKey = (id: string) => ['favorite', id, 'track'] as const
 
-export function useFavorites() {
+/** For what must show the account as it is now, not as last read (`ActionBlockView`). */
+interface Reread {
+  refetchOnMount?: 'always'
+}
+
+export function useFavorites(options: Reread = {}) {
   return useQuery({
+    ...options,
     queryKey: FAVORITES,
     queryFn: () => unwrap(api.GET('/api/v1/me/favorites')),
   })
 }
+
+/** What a favourite keeps: of an ad, or as it was already kept. */
+const kept = (card: ListingCard | SavedListing) => ('images' in card ? snapshot(card) : card)
 
 /** Heart on/off, drawn at once and rolled back if the server refuses. */
 export function useToggleFavorite() {
   const client = useQueryClient()
   return useMutation({
     scope: FAVORITE_WRITES,
-    mutationFn: async ({ card, on }: { card: ListingCard; on: boolean }) => {
+    mutationFn: async ({ card, on }: { card: ListingCard | SavedListing; on: boolean }) => {
       const path = { params: { path: { listing_id: card.id } } }
       const res = on
-        ? await api.PUT('/api/v1/me/favorites/{listing_id}', { ...path, body: snapshot(card) })
+        ? await api.PUT('/api/v1/me/favorites/{listing_id}', { ...path, body: kept(card) })
         : await api.DELETE('/api/v1/me/favorites/{listing_id}', path)
       if (!res.response.ok) throw new ApiError(res.response.status, 'favori refusé')
     },
@@ -219,8 +228,8 @@ export function useToggleFavorite() {
       const before = client.getQueryData<Favorite[]>(FAVORITES)
       const rest = (before ?? []).filter((f) => f.id !== card.id)
       // As the server starts it: the first stage, nothing written.
-      const kept: Favorite = { ...snapshot(card), stage: 'to_review', note: '' }
-      client.setQueryData<Favorite[]>(FAVORITES, on ? [kept, ...rest] : rest)
+      const fresh: Favorite = { ...kept(card), stage: 'to_review', note: '' }
+      client.setQueryData<Favorite[]>(FAVORITES, on ? [fresh, ...rest] : rest)
       return { before }
     },
     onError: (_e, _v, ctx) => client.setQueryData(FAVORITES, ctx?.before),
@@ -300,14 +309,18 @@ export function useClearRecent() {
   })
 }
 
-export function useSearches() {
-  return useQuery({ queryKey: SEARCHES, queryFn: () => unwrap(api.GET('/api/v1/me/searches')) })
+export function useSearches(options: Reread = {}) {
+  return useQuery({
+    ...options,
+    queryKey: SEARCHES,
+    queryFn: () => unwrap(api.GET('/api/v1/me/searches')),
+  })
 }
 
 /** A name and the explorer's query, and what the dialog ticked of the veille IA. */
 export type SaveSearchBody = Pick<
   SavedSearch,
-  'name' | 'query' | 'watch' | 'alert_new' | 'alert_price_drop' | 'watch_every_h'
+  'name' | 'query' | 'watch' | 'alert_new' | 'alert_price_drop' | 'alert_email' | 'watch_every_h'
 >
 
 export function useSaveSearch() {
@@ -348,4 +361,23 @@ export function useSetAlerts() {
         (list ?? []).map((s) => (s.id === saved.id ? saved : s)),
       ),
   })
+}
+
+export function useDeleteSearch() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      done(api.DELETE('/api/v1/me/searches/{search_id}', { params: { path: { search_id: id } } })),
+    onSuccess: (_, id) =>
+      client.setQueryData<SavedSearch[]>(SEARCHES, (list) =>
+        (list ?? []).filter((s) => s.id !== id),
+      ),
+  })
+}
+
+/** The assistant changed something on the account (`ActionBlock`): the sidebar,
+ * the home page and the notifications page read these. */
+export function accountChanged(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: FAVORITES })
+  void client.invalidateQueries({ queryKey: SEARCHES })
 }

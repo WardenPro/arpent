@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
 import { openAgent } from './agents'
+import { expect, test } from './base'
 
 /**
  * A request too vague to search (« Cherche-moi un appartement »): the

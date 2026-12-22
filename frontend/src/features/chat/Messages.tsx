@@ -9,6 +9,7 @@ import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton
 import { elapsed } from '../../lib/elapsed'
 import { formatFullDate, formatMessageTime } from '../../lib/format'
 import { answerTimes } from './answerTimes'
+import { ActionBlockView } from './ActionBlockView'
 import { CashflowBlockView } from './CashflowBlockView'
 import { ChartBlockView } from './ChartBlockView'
 import { ChatImage } from './ChatImage'
@@ -67,46 +68,57 @@ export function Messages({
     return live && !asked ? (live.form ?? null) : undefined
   }
   const form = { onSearch, busy }
+  // Keyed by their place, not their id: the stored answer takes over from the
+  // live one without its cards starting again (the ad one was at, what a card
+  // remembers to undo). One list per conversation: a place means nothing in another.
+  const turns = shown.map((m, i) =>
+    m.role === 'user' ? (
+      <UserBubble key={i} text={m.content} documents={m.documents ?? []} at={m.created_at} />
+    ) : (
+      <Answer
+        key={i}
+        text={m.content}
+        tools={m.tools}
+        blocks={m.blocks as unknown as UiBlock[]}
+        chatId={chatId}
+        onOpenRight={onOpenRight}
+        opened={opened}
+        at={m.created_at}
+        took={timing.get(m.id)}
+        stopped={m.stopped}
+        form={{ ...form, sent: replyTo(i) }}
+      />
+    ),
+  )
+  if (live && (!answered || live.error)) {
+    if (!asked)
+      turns.push(
+        <UserBubble
+          key={turns.length}
+          text={live.question}
+          documents={live.documents}
+          at={live.started}
+        />,
+      )
+    turns.push(
+      <Answer
+        key={turns.length}
+        text={live.text}
+        tools={live.tools}
+        blocks={live.blocks}
+        onOpenRight={onOpenRight}
+        opened={opened}
+        // Until the stream ends, not the refetch: a finished answer waits for its stored copy.
+        pending={!live.error && !live.finished}
+        since={live.started}
+        error={live.error}
+        form={form}
+      />,
+    )
+  }
   return (
-    <ol className="flex flex-col gap-6" aria-live="polite">
-      {shown.map((m, i) =>
-        m.role === 'user' ? (
-          <UserBubble key={m.id} text={m.content} documents={m.documents ?? []} at={m.created_at} />
-        ) : (
-          <Answer
-            key={m.id}
-            text={m.content}
-            tools={m.tools}
-            blocks={m.blocks as unknown as UiBlock[]}
-            chatId={chatId}
-            onOpenRight={onOpenRight}
-            opened={opened}
-            at={m.created_at}
-            took={timing.get(m.id)}
-            stopped={m.stopped}
-            form={{ ...form, sent: replyTo(i) }}
-          />
-        ),
-      )}
-      {live && (!answered || live.error) && (
-        <>
-          {!asked && (
-            <UserBubble text={live.question} documents={live.documents} at={live.started} />
-          )}
-          <Answer
-            text={live.text}
-            tools={live.tools}
-            blocks={live.blocks}
-            onOpenRight={onOpenRight}
-            opened={opened}
-            // Until the stream ends, not the refetch: a finished answer waits for its stored copy.
-            pending={!live.error && !live.finished}
-            since={live.started}
-            error={live.error}
-            form={form}
-          />
-        </>
-      )}
+    <ol key={chatId} className="flex flex-col gap-6" aria-live="polite">
+      {turns}
       {!live && pending && (
         <li className="flex flex-col gap-3" aria-busy="true">
           <Thinking
@@ -270,6 +282,8 @@ function Answer({
             busy={form.busy || !!pending}
             onSubmit={form.onSearch}
           />
+        ) : b.type === 'action' ? (
+          <ActionBlockView key={i} block={b} />
         ) : null,
       )}
       {/* Under what is already written: the turn may go on with more tools

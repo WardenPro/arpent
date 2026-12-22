@@ -739,8 +739,9 @@ Points ouverts hérités du lot 0 :
   - le chat est servi en SSE par `POST /api/v1/chats/{id}/messages` ; chaque
     étape est écrite en base au fil de l'eau (`chats`, `chat_messages`,
     `tool_calls`, `usage`) ;
-  - le site ne peut jamais autoriser un outil payant (`search`, `get_listing`) :
-    l'option existe dans le pont MCP pour les agents du lot 7, sous quota ;
+  - le site ne peut jamais autoriser un outil payant (`search`, `get_listing`)
+    (depuis le lot 14, les comptes admin y ont droit) : l'option existe dans le
+    pont MCP pour les agents du lot 7, sous quota ;
   - les UI tools (`present_listings`) sont exécutés par l'API, pas par le MCP ;
     les id d'annonces sont vérifiés dans le cache ;
   - taux d'emprunt par défaut indicatifs, surchargés par `ARPENT_RATES` ; le
@@ -831,8 +832,9 @@ Points ouverts hérités du lot 0 :
     défaut ; `--once` pour cron et les tests) plutôt qu'APScheduler : un seul
     travail, une période fixe, une passe trop longue décale simplement la
     suivante ;
-  - le worker ne scrape jamais : il relit `listings.db` (annonces vues pour la
-    première fois, vue `price_cuts`) avec les filtres de la recherche
+  - le worker ne scrape jamais (depuis, la veille IA d'un admin le fait, voir
+    [SITE.md](SITE.md#brightdata-depuis-le-site)) : il relit `listings.db`
+    (annonces vues pour la première fois, vue `price_cuts`) avec les filtres de la recherche
     sauvegardée, par la même requête que `search_cache` ;
   - chaque recherche garde un filigrane (`checked_at`) ; une passe lit la
     fenêtre `]checked_at, maintenant − 120 s]` pour laisser l'indexeur finir

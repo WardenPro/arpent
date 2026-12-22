@@ -47,10 +47,34 @@ describe('Messages', () => {
     expect(screen.getByText('Votre budget')).toBeInTheDocument()
   })
 
+  it('a question without documents has no list of them', () => {
+    draw([makeMessage(1, { content: 'Budget ?', documents: undefined })], { ...LIVE, baseline: 1 })
+    expect(screen.queryByRole('list', { name: 'Documents joints' })).toBeNull()
+  })
+
   it('draws the live turn until its stored copy arrives, never both', () => {
     draw(STORED, LIVE)
     expect(screen.getAllByText('Budget ?')).toHaveLength(1)
     expect(screen.getAllByText('Votre budget')).toHaveLength(1)
+  })
+
+  it('the stored answer takes over in place: what its cards remember is not lost', () => {
+    const page = (chatId: string, messages: ChatMessage[], live: LiveAnswer | null) => (
+      <Messages chatId={chatId} messages={messages} live={live} onOpenRight={vi.fn()} />
+    )
+    const before = () => screen.getByText('Votre budget')
+    const { rerender } = render(page('c1', [], { ...LIVE, finished: false }))
+    const written = before()
+    // The question is stored first, then the answer, then the stream is over.
+    rerender(page('c1', STORED.slice(0, 1), LIVE))
+    expect(before()).toBe(written)
+    rerender(page('c1', STORED, LIVE))
+    expect(before()).toBe(written)
+    rerender(page('c1', STORED, null))
+    expect(before()).toBe(written)
+    // Another conversation starts afresh, even with an answer at the same place.
+    rerender(page('c2', STORED, null))
+    expect(before()).not.toBe(written)
   })
 
   it('uses the saved reply once it arrives even if the last stream event is late', () => {

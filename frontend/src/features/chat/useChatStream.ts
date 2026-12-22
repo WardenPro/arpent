@@ -1,5 +1,6 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
+import { accountChanged } from '../../api/account'
 import { streamMessage, type StreamEvent, type UiBlock } from '../../api/chats'
 import type { ChatDetail, DocumentRef, SearchCriteria } from '../../api/client'
 
@@ -143,6 +144,8 @@ export function useChatStream(chatId: string | undefined, onBlock?: (block: UiBl
           (e) => {
             if (!active()) return controller.abort()
             publish(reduce(current, e))
+            // Wherever the person is by now, the page shows the new favourite or alert.
+            if (e.event === 'ui_block' && e.data.type === 'action') accountChanged(client)
             if (e.event === 'ui_block' && page.current?.chatId === chatId) {
               page.current.onBlock?.(e.data)
             }

@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from arpent.api import main
 from arpent.appdb import db
-from arpent.appdb.models import Chat, ChatMessage
-from arpent.assistant import service
+from arpent.appdb.models import Agent, Chat, ChatMessage
+from arpent.assistant import agents, loop, service
 from arpent.assistant.providers import Message
 from arpent.assistant.providers.anthropic import wire_messages
 
@@ -87,3 +89,22 @@ def test_a_question_after_tool_results_shares_their_turn():
     assert [m["role"] for m in wire] == ["user", "assistant", "user"]
     assert wire[-1]["content"][-1] == {"type": "text", "text": "continue"}
     assert wire_messages([Message("user", "a"), Message("user", "b")])[-1]["content"] == "b"
+
+
+@pytest.mark.parametrize("slug", [None, agents.GENERAL.slug, "autre"])
+def test_the_prompt_is_the_one_of_this_agent_and_of_what_it_may_do(slug, monkeypatch):
+    agent = slug and Agent(slug=slug, name="Zoé", instructions="Sois brève.")
+    monkeypatch.setattr(loop, "system_prompt", lambda paid, *, delegate, acts: str((paid, delegate, acts)))
+    general, role = slug == agents.GENERAL.slug, "\n\n# Ton rôle : Zoé\n\nSois brève." if slug else ""
+    seen = []
+    monkeypatch.setattr(service, "to_message",
+                        lambda row, docs, *, vision, **_: seen.append(vision) or Message("user", "?"))
+    chat_id = _chat()
+    _store(chat_id, [("user", "?", None, None)])
+    with db.session() as s:
+        chat = s.get(Chat, chat_id)
+        for args in ({}, {"paid": True}, {"acts": True}, {"vision": True}):
+            paid, acts = args.get("paid", False), args.get("acts", False)
+            first = service.history(s, chat, agent, **args)[0]
+            assert (first.role, first.content) == ("system", f"({paid}, {general}, {acts}){role}")
+    assert seen == [False, False, False, True]

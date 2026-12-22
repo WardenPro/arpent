@@ -1139,14 +1139,14 @@ class SavedSearchIn(BaseModel):
     watch: bool = False
     alert_new: bool = False
     alert_price_drop: bool = False
+    # A copy of the alerts by e-mail.
+    alert_email: bool = False
     watch_every_h: WatchEvery = 24
 
 
 class SavedSearchOut(SavedSearchIn):
     id: str
     created_at: int
-    # Alerts (lot 9): new ads, price drops, and a copy by e-mail.
-    alert_email: bool = False
     # When the veille last ran the search live; None until its first run.
     watched_at: Optional[int] = None
 

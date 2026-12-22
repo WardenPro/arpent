@@ -1,0 +1,49 @@
+[
+  {
+    "filters": { "kind": "for_sale", "city": "La Ciotat" },
+    "query": "city=La+Ciotat"
+  },
+  {
+    "filters": {
+      "q": "vue mer, piscine",
+      "city": "La Ciotat",
+      "property_type": "apartment",
+      "price_max": 400000
+    },
+    "query": "city=La+Ciotat&price_max=400000&property_type=apartment&q=vue+mer%2C+piscine"
+  },
+  {
+    "filters": {
+      "kind": "for_rent",
+      "department": "2A",
+      "surface_min": 42.5,
+      "rooms_min": 2,
+      "dpe_max": "C"
+    },
+    "query": "department=2A&dpe_max=C&kind=for_rent&rooms_min=2&surface_min=42.5"
+  },
+  {
+    "filters": { "kind": "for_rent", "city": "Nancy", "furnished": true },
+    "query": "city=Nancy&furnished=true&kind=for_rent"
+  },
+  {
+    "filters": { "kind": "for_rent", "city": "Nancy", "furnished": false },
+    "query": "city=Nancy&furnished=false&kind=for_rent"
+  },
+  {
+    "filters": {
+      "near": "43.1748,5.6045",
+      "radius_km": 10,
+      "seller_kind": "private",
+      "station_max_m": 800
+    },
+    "query": "near=43.1748%2C5.6045&radius_km=10&seller_kind=private&station_max_m=800"
+  },
+  {
+    "filters": {
+      "city": "Saint-Étienne-du-Rouvray",
+      "q": "l'été ~ *neuf* (T3) & garage!"
+    },
+    "query": "city=Saint-%C3%89tienne-du-Rouvray&q=l%27%C3%A9t%C3%A9+%7E+*neuf*+%28T3%29+%26+garage%21"
+  }
+]
