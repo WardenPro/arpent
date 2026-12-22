@@ -34,7 +34,7 @@ test('« ajoute aux favoris », « crée une alerte »: done, shown, and undone 
     'href',
     '/annonces/demo002',
   )
-  expect(await ids(page, 'favorites')).toEqual(['demo002'])
+  await expect.poll(() => ids(page, 'favorites')).toEqual(['demo002'])
   const wide = (viewport?.width ?? 1440) >= 768
   const inSidebar = page.getByRole('complementary').locator('a[href="/annonces/demo002"]')
   if (wide) {
@@ -46,12 +46,12 @@ test('« ajoute aux favoris », « crée une alerte »: done, shown, and undone 
   await say('Retire-la')
   const removal = page.getByRole('group', { name: /^Action : / }).nth(1)
   await expect(removal.getByRole('status')).toHaveText('Retirer cette annonce de vos favoris ?')
-  expect(await ids(page, 'favorites')).toEqual(['demo002'])
+  await expect.poll(() => ids(page, 'favorites')).toEqual(['demo002'])
   await removal.getByRole('button', { name: 'Retirer' }).click()
   await expect(removal.getByRole('status')).toHaveText('Retirée de vos favoris')
   await expect(favorite.getByRole('status')).toHaveText('Cette annonce n’est plus dans vos favoris')
   if (wide) await expect(inSidebar).toHaveCount(0)
-  expect(await ids(page, 'favorites')).toEqual([])
+  await expect.poll(() => ids(page, 'favorites')).toEqual([])
 
   // An alert, in the explorer's own URL; « Annuler » really deletes it.
   await say('Crée une alerte sur cette recherche')
@@ -61,13 +61,13 @@ test('« ajoute aux favoris », « crée une alerte »: done, shown, and undone 
     'href',
     '/annonces?city=La+Ciotat&property_type=apartment&q=vue+mer',
   )
-  expect(await ids(page, 'searches')).toHaveLength(1)
+  await expect.poll(() => ids(page, 'searches')).toHaveLength(1)
   const axe = await new AxeBuilder({ page }).include('[role=group][aria-label^="Action"]').analyze()
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
   // Reloaded, the stored card still undoes it.
   await page.reload()
   await alert.getByRole('button', { name: 'Annuler' }).click()
   await expect(alert.getByRole('status')).toHaveText('Cette recherche n’est plus enregistrée')
-  expect(await ids(page, 'searches')).toEqual([])
+  await expect.poll(() => ids(page, 'searches')).toEqual([])
   await page.context().close()
 })
