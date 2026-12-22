@@ -5506,6 +5506,11 @@
       },
       "SavedSearchIn": {
         "properties": {
+          "alert_email": {
+            "default": false,
+            "title": "Alert Email",
+            "type": "boolean"
+          },
           "alert_new": {
             "default": false,
             "title": "Alert New",
