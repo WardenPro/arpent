@@ -10,7 +10,7 @@ import { openAgent } from './agents'
 test('provided agents are listed and the page is accessible', async ({ page }) => {
   await page.goto('/agents')
   const provided = page.getByRole('region', { name: 'Fournis avec le site' })
-  await expect(provided.getByRole('listitem')).toHaveCount(9)
+  await expect(provided.getByRole('listitem')).toHaveCount(8)
   await expect(provided.getByText("L'Analyste foncier")).toBeVisible()
   await expect(provided.getByRole('button', { name: /Modifier/ })).toHaveCount(0)
   const axe = await new AxeBuilder({ page }).analyze()

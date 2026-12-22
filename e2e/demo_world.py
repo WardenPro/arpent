@@ -265,26 +265,42 @@ def build_listings(path: Path, now: int) -> int:
         for kind in ["for_sale"] * 12 + ["for_rent"] * 4:
             rows.append(_listing(rng, len(rows), town, kind, now))
     rows += _rentals_around(rows[12], len(rows), now)
+    # One ad that left the site three days ago, on sale in Nancy: what a
+    # favourite of a removed ad looks like. No search finds it.
+    gone = _listing(random.Random(4), len(rows), TOWNS[3], "for_sale", now)
+    rows.append({**gone, "last_seen_at": now - 3 * 86400})
     cols = list(rows[0])
     with store._connect(path) as conn:
         conn.executemany(
             f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
             [tuple(r[c] for c in cols) for r in rows],
         )
+        conn.execute("UPDATE listings SET removed_at = ? WHERE id = ?",
+                     (now - 3 * 86400, gone["id"]))
         # One price drop, for the alerts (lot 9): demo002, a La Ciotat sale,
         # asked 10 % more until two days ago.
         old = next(r for r in rows if r["id"] == "demo002")
         # Two drops in three months, for the detail page's « Historique du
         # prix »: demo011, the ad of the captures.
         cut = next(r for r in rows if r["id"] == "demo011")
+        # Two of the demo account's favourites (e2e/server.py): one got cheaper
+        # since it was kept, the other dearer.
+        kept = {r["id"]: r["price"] for r in rows if r["id"] in ("demo050", "demo036")}
         day = 86400
         moved = {
+            "demo050": [(now - 40 * day, round(kept["demo050"] * 1.05, -2), now - 4 * day),
+                        (now - 3 * day, kept["demo050"], now)],
+            "demo036": [(now - 40 * day, round(kept["demo036"] * 0.98, -2), now - 6 * day),
+                        (now - 5 * day, kept["demo036"], now)],
             "demo002": [(now - 30 * day, round(old["price"] * 1.1), now - 3 * day),
                         (now - 2 * day, old["price"], now)],
             "demo011": [(now - 91 * day, round(cut["price"] * 1.07, -2), now - 56 * day),
                         (now - 55 * day, round(cut["price"] * 1.03, -2), now - 17 * day),
                         (now - 16 * day, cut["price"], now)],
         }
+        # Online for 200 days at one price, for « Prix d'offre conseillé »: demo008,
+        # a La Ciotat sale asked at the price of its neighbours.
+        conn.execute("UPDATE listings SET posted_at = ? WHERE id = 'demo008'", (now - 200 * day,))
         # Every other ad has the one level `store.upsert_listings` writes at
         # first sight: a price that never moved.
         levels = [(lid, *level) for lid, history in moved.items() for level in history]

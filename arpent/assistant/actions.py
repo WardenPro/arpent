@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import cars
 from ..api.schemas import SavedListing, SavedSearchIn, SearchAlertsIn
 from ..appdb import saved
 from ..appdb.models import Favorite, SavedSearch, User
@@ -325,13 +326,13 @@ class Actions:
         rows = self.db.scalars(select(Favorite).where(Favorite.user_id == self.user.id)
                                .order_by(Favorite.created_at.desc())
                                .execution_options(populate_existing=True)).all()
-        kept = [json.loads(r.snapshot) for r in rows[:MAX_LISTED_FAVORITES]]
+        kept = [f for f in (json.loads(r.snapshot) for r in rows) if not cars.hidden(f.get("kind"))]
         return _answer({
             "recherches": [{"id": s.id, "nom": s.name, "lien": f"/annonces?{s.query}",
                             "alertes": _said_alerts({f: getattr(s, f) for f in ALERTS}),
                             "veille_ia": s.watch} for s in found],
-            "favoris": [{k: f.get(k) for k in ("id", "title", "price", "city")} for f in kept],
-            "favoris_total": len(rows)})
+            "favoris": [{k: f.get(k) for k in ("id", "title", "price", "city")} for f in kept[:MAX_LISTED_FAVORITES]],
+            "favoris_total": len(kept)})
 
 
 NO_EMAIL_ALONE = ("l'e-mail accompagne une alerte : il faut aussi les nouvelles annonces ou les "

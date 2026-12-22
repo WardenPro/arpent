@@ -14,7 +14,8 @@ import duckdb
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import StringConstraints
 
-from ...tools import borrowing, cache_search, environs, listing_budget, query_parse
+from ... import cars
+from ...tools import borrowing, cache_search, environs, listing_budget, listing_offer, query_parse
 from ...tools.cache_search import CacheQuery
 from ..schemas import (
     ApiError,
@@ -22,6 +23,7 @@ from ..schemas import (
     ListingBudget,
     ListingCard,
     ListingDetail,
+    ListingOffer,
     ParsedQuery,
     SearchPage,
 )
@@ -43,9 +45,13 @@ async def _run(fn: Callable[..., Any], *args: Any) -> Any:
         raise HTTPException(status_code=503, detail="données indisponibles") from e
 
 
-@router.get("", response_model=SearchPage, responses=_UNAVAILABLE)
+@router.get("", response_model=SearchPage, responses={409: {"model": ApiError}, **_UNAVAILABLE})
 async def search_listings(cq: Annotated[CacheQuery, Query()]) -> Any:
     """Recherche gratuite dans les annonces en cache, notées contre le marché local."""
+    if cars.hidden(cq.kind):
+        # Not an empty page: an old « voitures » link would read as « no such ad ».
+        # 409, not 400: the request is well formed, the site is not open to it.
+        raise HTTPException(status_code=409, detail=cars.REFUSED)
     return await _run(cache_search.search, cq)
 
 
@@ -124,4 +130,26 @@ async def get_budget(
     found = listing_budget.build(row, down_payment, terms)
     if found is None:
         raise HTTPException(status_code=404, detail="pas de budget pour cette annonce")
+    return found
+
+
+@router.get(
+    "/{listing_id}/offer",
+    response_model=ListingOffer,
+    responses={404: {"model": ApiError}, **_UNAVAILABLE},
+)
+async def get_offer(
+    listing_id: ListingId,
+    works: Annotated[Optional[float], Query(
+        ge=0, le=1e9, description="Travaux à prévoir, en euros")] = None,
+) -> Any:
+    """Combien proposer pour une annonce en vente : première offre, offre visée
+    et plafond, chaque ajustement avec sa source.
+
+    Le calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de
+    ventes comparables, `status` vaut `refused` et `reason` dit pourquoi.
+    """
+    found = await _run(listing_offer.find, listing_id, works)
+    if found is None:
+        raise HTTPException(status_code=404, detail="annonce introuvable")
     return found

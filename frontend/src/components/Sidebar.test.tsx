@@ -19,6 +19,8 @@ const SAVED = {
   kind: 'for_rent' as const,
   image: null,
   city: 'La Ciotat',
+  stage: 'to_review' as const,
+  note: '',
 }
 
 describe('Sidebar', () => {
@@ -93,6 +95,7 @@ describe('Sidebar', () => {
       '/annonces',
       '/carte',
       '/agents',
+      '/favoris',
       '/notifications',
     ])
     // The current page stands out in the accent colour; the others stay muted.
@@ -107,8 +110,9 @@ describe('Sidebar', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Tarifs' })).toHaveAttribute('href', '/tarifs')
     expect(screen.getByRole('link', { name: /Mon compte/ })).toHaveAttribute('href', '/compte')
-    // The lists have no page of their own: their icons unfold the rail.
-    await userEvent.click(within(rail).getByRole('button', { name: 'Favoris' }))
+    expect(within(rail).getByRole('link', { name: 'Favoris' })).toHaveAttribute('href', '/favoris')
+    // The searches have no page of their own: their icon unfolds the rail.
+    await userEvent.click(within(rail).getByRole('button', { name: 'Recherches sauvegardées' }))
     await userEvent.click(screen.getByRole('button', { name: 'Déplier la barre latérale' }))
     expect(onToggle).toHaveBeenCalledTimes(2)
   })
@@ -131,6 +135,11 @@ describe('Sidebar', () => {
     const [fav] = screen.getAllByRole('link', { name: /T3 vue mer/ })
     expect(fav).toHaveAttribute('href', '/annonces/a')
     expect(fav).toHaveTextContent(/1.400 € \/mois/)
+    // The page of every favourite, from the open rail too: a phone has only that one.
+    expect(screen.getByRole('link', { name: 'Tout voir : favoris' })).toHaveAttribute(
+      'href',
+      '/favoris',
+    )
     expect(screen.getByRole('link', { name: 'Vue mer' })).toHaveAttribute(
       'href',
       '/annonces?q=vue+mer',
@@ -138,6 +147,27 @@ describe('Sidebar', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Effacer' }))
     expect(await screen.findByText('Aucune annonce consultée.')).toBeInTheDocument()
     expect(sent(spy)).toContain('DELETE /api/v1/me/recent')
+  })
+
+  it('shows a favourite at its price today, and how it moved since it was kept', async () => {
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({
+        body: [
+          { ...SAVED, id: 'a', title: 'Baissé', price: 1400, price_now: 1330 },
+          { ...SAVED, id: 'b', title: 'Monté', price: 1400, price_now: 1470 },
+          { ...SAVED, id: 'c', title: 'Inconnu', price: 1400, price_now: null },
+        ],
+      }),
+    })
+    renderSidebar()
+    const down = await screen.findByRole('link', { name: /Baissé/ })
+    expect(down).toHaveTextContent(/1\s330 € \/mois−5 % depuis l’ajout/)
+    expect(within(down).getByText(/−5 %/)).toHaveClass('text-success-fg')
+    const up = screen.getByRole('link', { name: /Monté/ })
+    expect(within(up).getByText(/\+5 %/)).toHaveClass('text-accent-fg')
+    expect(screen.getByRole('link', { name: /Inconnu/ })).toHaveTextContent(
+      /^1\s400 € \/moisInconnu$/,
+    )
   })
 
   it('shows three rows of each list, then « Voir plus » unrolls the rest', async () => {

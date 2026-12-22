@@ -2,11 +2,12 @@ import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { ApiError, imageUrl, type ListingFull } from '../../api/client'
-import { useRecordView } from '../../api/account'
+import { useFavorites, useRecordView } from '../../api/account'
 import { useListing } from '../../api/listings'
 import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { describe, formatPpsqm, formatPrice, opportunity, place } from '../../lib/format'
+import { Tracking } from '../favorites/Tracking'
 import { BudgetBlock } from './BudgetBlock'
 import { DpeBadge } from './DpeBadge'
 import { EnvironsBlocks } from './EnvironsBlocks'
@@ -15,6 +16,7 @@ import { Facts } from './ListingFacts'
 import { LocationBlock } from './LocationBlock'
 import { MarketBlock, MarketVerdict } from './MarketBlock'
 import { ListingChat, useListingOrigin, type ListingOrigin } from './opener'
+import { OfferBlock } from './OfferBlock'
 import { PriceHistoryBlock } from './PriceHistoryBlock'
 import { ProfileBlock } from './ProfileBlock'
 import { RentalMarket } from './RentalMarket'
@@ -116,6 +118,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
             </div>
           )}
           <SourceLink listing={listing} />
+          <FavoriteTracking listing={listing} />
           {/* A map of schools and stations says nothing about a used car. */}
           {!car && <LocationBlock listing={listing} />}
           <MarketVerdict listing={listing} />
@@ -131,6 +134,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
           )}
           <Facts listing={listing} />
           <PriceHistoryBlock detail={query.data} />
+          <OfferBlock listing={listing} />
           {!listing.price_warning && <BudgetBlock listing={listing} />}
           {!car && <ProfileBlock listing={listing} />}
           {listing.kind === 'for_rent' ? (
@@ -267,6 +271,18 @@ function Gallery({ listing }: { listing: ListingFull }) {
           ))}
         </div>
       )}
+    </section>
+  )
+}
+
+/** The stage and the note of an ad kept in the favourites, right under its heart. */
+function FavoriteTracking({ listing }: { listing: ListingFull }) {
+  const favorite = useFavorites().data?.find((f) => f.id === listing.id)
+  if (!favorite) return null
+  return (
+    <section aria-label="Suivi de ce favori" className="rounded-xl border border-line bg-panel p-3">
+      {/* Another ad in the same panel starts its own block: nothing typed carries over. */}
+      <Tracking key={listing.id} favorite={favorite} name={describe(listing)} />
     </section>
   )
 }

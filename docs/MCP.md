@@ -2,7 +2,7 @@
 
 Le cœur du projet : un serveur MCP (Model Context Protocol) qui permet à un
 modèle (Claude Desktop, Claude Code, l'assistant du site ou tout client MCP)
-de chercher, analyser et comparer des annonces immobilières et automobiles en
+de chercher, analyser et comparer des annonces immobilières en
 France, et de croiser chaque bien avec les données publiques (DVF, DPE,
 Géorisques…).
 
@@ -29,7 +29,7 @@ Le routage vit dans `playbook.py` et est servi trois fois : dans
 `FastMCP(instructions=…)` — le seul texte qu'un client met devant le modèle
 *avant* qu'il choisisse un outil —, via l'outil `guide(intent)` et via la
 ressource `arpent://guide`. Une fiche par intention (`terrain`, `logement`,
-`location`, `voiture`, `zone`) : les outils à enchaîner, l'argument facile à
+`location`, `zone`, `budget`) : les outils à enchaîner, l'argument facile à
 rater, et les conclusions que la donnée ne permet pas.
 
 ### Recherche d'annonces
@@ -98,57 +98,12 @@ rater, et les conclusions que la donnée ne permet pas.
 - **Tarifs électricité** (CRE) — historique Tarif Bleu base/HPHC/Tempo
 - **Géocodage** — INSEE, code postal, coordonnées GPS
 
-### Automobiles
-- Détection de sous-évaluation voitures (`detect_underpriced_cars`)
-- **Modèle de prix hédonique** — `log(prix) ~ année + km + carburant + boîte`,
-  ajusté par (marque, modèle) sur la cohorte elle-même. Il donne un **prix
-  attendu pour cette voiture-là**, une **fourchette** et un écart en σ, là où
-  la médiane des 20 plus proches donnait le prix du milieu d'un nuage : à
-  210 000 km, les 20 plus proches en ont presque tous bien moins, donc leur
-  médiane est un prix auquel aucune telle voiture ne se vend et la « décote »
-  qu'elle affiche est en réalité le kilométrage. Refusé plutôt que bricolé
-  quand la cohorte est trop mince, que le coefficient kilométrique sort positif
-  ou que σ est trop large — la médiane des k plus proches reste le repli, et
-  `reference_model` dit lequel a servi.
-- **Ancrage sur la cote externe** (`enrich=True`, lacentrale puis argus) — la
-  seule chose ici qui voie le **niveau** : tout le reste est ajusté sur des prix
-  *demandés* d'une seule place de marché, donc si tous les vendeurs d'un modèle
-  dans une région demandent 15 % de trop, la référence apprend ce niveau gonflé
-  et trouve la cohorte normale. L'écart (`anchor.bias_pct`) baisse la
-  **confiance**, jamais le prix attendu : un chiffre scrapé, pour une voiture
-  dont on ignore options et état, n'a pas à déplacer un prix — mais il a le
-  droit de dire à quel point croire une décote mesurée contre une cohorte avec
-  laquelle il n'est pas d'accord. Facteur borné (jamais sous ×0,5), inactif sous
-  5 % d'écart.
-- Filtres : marque, modèle, année, kilométrage, carburant, état
-
-Une recherche voiture passe par `search` avec **`kind="car"`** — c'est ce qui
-sélectionne la catégorie Voitures (2) de leboncoin. Sans lui la requête part
-sur l'immobilier et ne renvoie rien d'exploitable.
-
-```jsonc
-// Toyota Auris à moins de 11 000 €
-{ "site": "leboncoin",
-  "filters": { "kind": "car", "brand": "Toyota", "model": "Auris",
-               "price_max": 11000 } }
-```
-
-| Filtre | Valeurs |
-|---|---|
-| `brand` / `model` | texte libre, accents optionnels (`Citroen` = `Citroën`) |
-| `price_min` / `price_max` | € |
-| `year_min` / `year_max` | année-modèle |
-| `mileage_min` / `mileage_max` | km |
-| `fuel` | `essence`, `diesel`, `electrique`, `hybride`, `gpl` |
-| `gearbox` | `manuelle`, `automatique` |
-| `vehicle_type` | `berline`, `suv`, `citadine`, `break`, `monospace`, `coupe`, `cabriolet`, `4x4`, `utilitaire` |
-| `city` / `zipcode` / `department` / `near` | localisation (une seule) |
-| `seller_kind` | `private`, `pro` |
-
-Les libellés sont comparés en forme *foldée* (minuscules, accents retirés) des
-deux côtés — côté matcher Python comme côté SQL des cohortes — parce que
-leboncoin écrit « Citroën » et « Électrique » là où l'appelant tape « Citroen »
-et « electrique ».
+### Voitures : désactivées
+Arpent ne couvre que l'immobilier. L'outil `detect_underpriced_cars` n'est pas
+annoncé, et `kind="car"` (ou un filtre propre aux voitures : marque, modèle,
+année, kilométrage…) est refusé avant toute requête payante. Le code et les
+annonces stockées restent en place : `ARPENT_CARS=1` les remet en service, voir
+[l'exploitation](EXPLOITATION.md#réactiver-les-voitures--arpent_cars).
 
 ---
 
@@ -171,7 +126,7 @@ arpent/
 │   ├── market.py          # Prix local: k ventes DVF les plus proches (1 requête)
 │   ├── duck.py            # Connexion DuckDB partagée (DVF + listings ATTACHés)
 │   ├── yields.py          # Rendement locatif brut (loyers du cache × ventes DVF)
-│   ├── hedonic.py         # Modèle de prix auto (OLS log-prix) + ancrage cote
+│   ├── hedonic.py         # Modèle de prix auto (ARPENT_CARS=1)
 │   ├── settings.py        # Config typée, validée et résumée au démarrage
 │   ├── budget.py          # Dépense BrightData persistée + plafond journalier
 │   ├── backends.py        # Noms canoniques des backends + alias
@@ -186,7 +141,7 @@ arpent/
 │   │   ├── base.py        # ABC ScrapeAdapter + registre
 │   │   ├── leboncoin.py   # Leboncoin (JSON /finder/search + SSR __NEXT_DATA__)
 │   │   ├── seloger.py     # SeLoger (SSR /classified-search + UFRN détail)
-│   │   └── lacentrale.py  # Référence de prix auto (enrich=True), hors registre
+│   │   └── lacentrale.py  # Référence de prix auto (ARPENT_CARS=1), hors registre
 │   ├── indexer/           # Parcours des annonces et checkpoints
 │   └── web/               # API de lecture, cohortes de la carte et assets
 ├── docker/dvf/            # Builder DuckDB DVF depuis archives Etalab
@@ -221,9 +176,9 @@ detect_underpriced(city)
 | Facteur | Rôle |
 |---------|------|
 | `robust_z` | Écart au marché **local**, en déviations MAD. Le seuil s'adapte à la dispersion du quartier au lieu d'un % fixe. |
-| `comparability` | Le bien ressemble-t-il à son cohorte (surface, distance ; année et km pour l'auto). Moyenne géométrique : une dimension aberrante plombe le tout. |
+| `comparability` | Le bien ressemble-t-il à son cohorte (surface, distance). Moyenne géométrique : une dimension aberrante plombe le tout. |
 | `confidence` | Taille du cohorte × dispersion × comparabilité. Un gros cohorte ne suffit plus à afficher `high`. |
-| `penalties` | Dévalorisation graduée, **jamais d'exclusion**. Un viager est écrasé (×0,03), « travaux à prévoir » à peine touché (×0,9) : c'est une décote réellement exploitable. Chaque pénalité renvoie le texte qui l'a déclenchée. |
+| `penalties` | Dévalorisation graduée, **jamais d'exclusion**. Un viager est écrasé (×0,03), « travaux à prévoir » à peine touché (×0,9) : c'est une décote réellement exploitable. Une mention niée (« jamais accidentée », « viager : non ») ne compte pas. Chaque pénalité renvoie le texte qui l'a déclenchée. |
 
 Résultats triés par `score`, pas par `decote_pct` : la plus forte décote brute
 est presque toujours un viager, une épave ou un lot mal étiqueté.
@@ -236,16 +191,16 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 |-------|-------------|
 | `dossier` | **Tout sur un lieu en un appel** : prix DVF, risques, DPE, rendement, POI, cache — en parallèle, gratuit sauf `scrape=True` |
 | `parcel` | Parcelle cadastrale + zonage PLU / carte communale / RNU + contrôle de surface, à partir d'un **point exact** (jamais celui d'une annonce, flouté) ; gratuit |
-| `guide` | Marche à suivre par intention (`terrain`, `logement`, `location`, `voiture`, `zone`) |
+| `guide` | Marche à suivre par intention (`terrain`, `logement`, `location`, `zone`, `budget`) |
 | `search_cache` | **Recherche gratuite dans les annonces déjà indexées** : filtres, mots-clés (« vue mer »), cercle, tri par décote — à appeler avant `search` |
 | `listing_facts` | Description originale d'une annonce en cache, par parties de 6 000 caractères, et données locatives avec les passages sources |
-| `search` | Recherche d'annonces en direct (immo ou auto, payant) avec indexation auto en DB |
+| `offer_advice` | Combien proposer pour une annonce en vente du cache : première offre, offre visée, plafond, chaque ajustement avec sa source ; ou la raison de ne pas donner de prix (gratuit) |
+| `search` | Recherche d'annonces en direct (payant) avec indexation auto en DB |
 | `get_listing` | Détail d'une annonce par URL |
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |
 | `rental_yield` | Rendement locatif brut d'une commune + par maille (loyers du cache × DVF ; Carte des loyers faute de locations en cache) |
 | `rent_estimate` | Loyer de référence d'une commune et loyer mensuel pour une surface, ou pour plusieurs logements en un appel (`items`) (Carte des loyers, toutes communes, gratuit) |
 | `property_tax_estimate` | Taxe foncière estimée d'un logement ou d'un immeuble : taux votés de la commune × valeur locative moyenne d'un logement ramenée au m², avec sa fourchette (REI de la DGFiP, toutes communes, gratuit) |
-| `detect_underpriced_cars` | Analyse prix automobile : modèle de prix ajusté + cote externe |
 | `dvf` | Transactions notariales DVF par commune/code postal |
 | `dvf_stats` | Statistiques agrégées DVF |
 | `dvf_db_info` | Infos sur la base DuckDB locale : lignes par année, et la date de chaque jeu de référence (`datasets` : ventes, grille, sections, gares et écoles, commerces santé et arrêts, loyers) |

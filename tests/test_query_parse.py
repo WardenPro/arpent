@@ -390,6 +390,7 @@ def test_programme_neuf_is_one_feature(text):
     assert filters(text) == {"property_type": "apartment", "q": "neuf"}
 
 
+@pytest.mark.usefixtures("cars_on")
 @pytest.mark.parametrize("text", [
     "voiture diesel moins de 10000 €", "voitures diesel", "une auto pas chère",
     "véhicule utilitaire", "Peugeot 208 moins de 10000 €", "vw golf",
@@ -401,6 +402,7 @@ def test_a_car_query_switches_to_the_car_mode(text):
     assert not {"voiture", "voitures", "auto", "vehicule"} & set((f.get("q") or "").split(", "))
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_car_brand_stays_a_keyword():
     f = filters("peugeot 208 moins de 10000 €")
     assert f == {"kind": "car", "price_max": 10_000, "q": "peugeot"}

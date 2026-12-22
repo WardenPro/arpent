@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
@@ -44,7 +44,7 @@ def create_app(*, require_auth: bool = True) -> FastAPI:
     control; every deployed entry point uses the default."""
     application = FastAPI(
         title="Arpent",
-        summary="Annonces immobilières et auto, marché DVF, assistant MCP",
+        summary="Annonces immobilières, marché DVF, assistant MCP",
         docs_url="/api/docs",
         redoc_url=None,
         openapi_url="/api/openapi.json",
@@ -68,8 +68,8 @@ def create_app(*, require_auth: bool = True) -> FastAPI:
     application.state.require_auth = require_auth
 
     @application.get("/legacy", include_in_schema=False)
-    def legacy_map() -> FileResponse:
-        return FileResponse(legacy.STATIC / "index.html")
+    def legacy_map() -> HTMLResponse:
+        return legacy.page()
 
     # Legacy routes go before the SPA catch-all, which must stay last.
     application.router.routes.extend(legacy.api_routes())

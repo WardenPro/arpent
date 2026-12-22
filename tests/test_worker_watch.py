@@ -248,3 +248,15 @@ def test_other_families_count_as_soon_as_they_list_something(monkeypatch):
     monkeypatch.setattr(watch.dossier, "risks", risks)
     found = asyncio.run(watch.risks_near({"lat": 48.69, "lng": 6.18}))
     assert found == ["zone inondable", "site industriel classé proche"]
+
+
+def test_a_drop_already_told_from_the_favourites_is_not_picked(listings, figures):  # noqa: F811 — pytest fixture injection
+    uid = _user(admin=False)
+    _search(uid)
+    with db.session() as s:
+        s.add(Notification(user_id=uid, kind="price_drop", listing_id="cut", event_at=T0 + 2 * HOUR,
+                           title="t", detail="d", search_name="Favoris"))
+        s.commit()
+    assistant, _ = _assistant(Tools(listings))
+    run(assistant, T0 + 3 * HOUR)
+    assert [(kind, lid) for kind, lid, _ in _notes()] == [("price_drop", "cut"), ("ai_pick", "fresh")]

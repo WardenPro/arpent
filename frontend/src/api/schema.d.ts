@@ -775,6 +775,30 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/listings/{listing_id}/offer': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Offer
+     * @description Combien proposer pour une annonce en vente : première offre, offre visée
+     *     et plafond, chaque ajustement avec sa source.
+     *
+     *     Le calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de
+     *     ventes comparables, `status` vaut `refused` et `reason` dit pourquoi.
+     */
+    get: operations['get_offer_api_v1_listings__listing_id__offer_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/building': {
     parameters: {
       query?: never
@@ -932,6 +956,27 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/me/alerts': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Alert Settings */
+    get: operations['get_alert_settings_api_v1_me_alerts_get']
+    /**
+     * Put Alert Settings
+     * @description « Par e-mail » pour les favoris : leurs baisses de prix et leurs retraits.
+     */
+    put: operations['put_alert_settings_api_v1_me_alerts_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/me/favorites': {
     parameters: {
       query?: never
@@ -939,7 +984,11 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    /** Favorites */
+    /**
+     * Favorites
+     * @description Vos favoris, le plus récent d'abord : leur suivi (étape, note, visite, offre), leur
+     *     prix à l'ajout et le dernier relevé.
+     */
     get: operations['favorites_api_v1_me_favorites_get']
     put?: never
     post?: never
@@ -964,7 +1013,11 @@ export interface paths {
     delete: operations['remove_favorite_api_v1_me_favorites__listing_id__delete']
     options?: never
     head?: never
-    patch?: never
+    /**
+     * Track Favorite
+     * @description Suit un favori : son étape, votre note, la date de visite, le montant de l'offre.
+     */
+    patch: operations['track_favorite_api_v1_me_favorites__listing_id__patch']
     trace?: never
   }
   '/api/v1/me/month': {
@@ -1478,6 +1531,14 @@ export interface components {
       description: string
       /** Name */
       name: string
+    }
+    /**
+     * AlertSettings
+     * @description What the person is told by e-mail beyond their saved searches.
+     */
+    AlertSettings: {
+      /** Favorites Email */
+      favorites_email: boolean
     }
     /** ApiError */
     ApiError: {
@@ -2144,6 +2205,60 @@ export interface components {
       /** Lng */
       lng?: number | null
     }
+    /**
+     * FavoriteOut
+     * @description A favourite, and where it stands in the purchase project: `price` is what
+     *     it cost when it was added.
+     */
+    FavoriteOut: {
+      /** Checked At */
+      checked_at?: number | null
+      /** City */
+      city?: string | null
+      /** Id */
+      id: string
+      /** Image */
+      image?: string | null
+      /** Kind */
+      kind?: ('for_sale' | 'for_rent' | 'car') | null
+      /** Note */
+      note: string
+      /**
+       * Offer Amount
+       * @description Montant de l'offre, en euros
+       */
+      offer_amount?: number | null
+      /** Price */
+      price?: number | null
+      /** Price Now */
+      price_now?: number | null
+      /**
+       * Stage
+       * @enum {string}
+       */
+      stage: 'to_review' | 'to_contact' | 'visit' | 'offer' | 'agreement' | 'discarded'
+      /** Title */
+      title?: string | null
+      /**
+       * Visit At
+       * @description Visite prévue (secondes Unix)
+       */
+      visit_at?: number | null
+    }
+    /**
+     * FavoritePatch
+     * @description Absent fields stay as they are; `null` clears the visit or the offer.
+     */
+    FavoritePatch: {
+      /** Note */
+      note?: string | null
+      /** Offer Amount */
+      offer_amount?: number | null
+      /** Stage */
+      stage?: ('to_review' | 'to_contact' | 'visit' | 'offer' | 'agreement' | 'discarded') | null
+      /** Visit At */
+      visit_at?: number | null
+    }
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -2240,6 +2355,8 @@ export interface components {
       /** Property Type */
       property_type?: string | null
       proximity?: components['schemas']['Proximity'] | null
+      /** Removed At */
+      removed_at?: number | null
       /** Rooms */
       rooms?: number | null
       /** Seller Kind */
@@ -2370,6 +2487,22 @@ export interface components {
       year?: number | null
       /** Zipcode */
       zipcode?: string | null
+    }
+    /**
+     * ListingOffer
+     * @description « Prix d'offre conseillé » : `advice`, ou la raison (`reason`) de son absence.
+     */
+    ListingOffer: {
+      advice?: components['schemas']['OfferAdvice'] | null
+      /** Listing Id */
+      listing_id: string
+      /** Reason */
+      reason?: string | null
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'advice' | 'refused'
     }
     /** LoginIn */
     LoginIn: {
@@ -2704,6 +2837,102 @@ export interface components {
       /** Ids */
       ids?: number[] | null
     }
+    /**
+     * OfferAdvice
+     * @description What to offer for an ad on sale. An estimate, never above the asking price.
+     */
+    OfferAdvice: {
+      /** Assumptions */
+      assumptions: string[]
+      /**
+       * Ceiling
+       * @description Plafond à ne pas dépasser
+       */
+      ceiling: number
+      /**
+       * Checks
+       * @description À vérifier avant d'offrir, non compté dans le prix
+       */
+      checks: string[]
+      /**
+       * Confidence
+       * @description Sous `medium`, aucun prix n'est donné
+       * @enum {string}
+       */
+      confidence: 'medium' | 'high'
+      /**
+       * Gap Pct
+       * @description Écart du prix affiché, travaux compris, aux ventes proches ; négatif en dessous
+       */
+      gap_pct: number
+      /** Lines */
+      lines: components['schemas']['OfferLine'][]
+      /**
+       * Margin Pct
+       * @description Précision de la médiane des ventes, en ± %
+       */
+      margin_pct: number
+      /** N Sales */
+      n_sales: number
+      /**
+       * Opening
+       * @description Première offre
+       */
+      opening: number
+      /**
+       * Position
+       * @description Le prix affiché, travaux compris, contre les ventes proches
+       * @enum {string}
+       */
+      position: 'below' | 'at' | 'above'
+      /**
+       * Price
+       * @description Prix affiché
+       */
+      price: number
+      /** Radius M */
+      radius_m: number
+      /**
+       * Target
+       * @description Offre visée : la somme des lignes
+       */
+      target: number
+      /** Verdict */
+      verdict: string
+      /**
+       * Works
+       * @description Travaux saisis par le lecteur ; 0 : non comptés
+       */
+      works: number
+    }
+    /**
+     * OfferLine
+     * @description One step from the nearby sales to the target; the amounts add up to it.
+     */
+    OfferLine: {
+      /**
+       * Amount
+       * @description En euros, signé ; absent quand rien n'est compté
+       */
+      amount?: number | null
+      /**
+       * Assumed
+       * @description Une hypothèse, pas une mesure
+       * @default false
+       */
+      assumed: boolean
+      /** Detail */
+      detail: string
+      /**
+       * Key
+       * @enum {string}
+       */
+      key: 'sales' | 'works' | 'asking' | 'time' | 'cuts' | 'rounding'
+      /** Label */
+      label: string
+      /** Source */
+      source?: string | null
+    }
     /** ParsedQuery */
     ParsedQuery: {
       /** Chips */
@@ -2828,6 +3057,36 @@ export interface components {
       unit: string
       /** Years */
       years: components['schemas']['TrendYear'][]
+    }
+    /**
+     * PriceWatchStatus
+     * @description The worker's own re-reading of prices (worker/prices.py), today (UTC).
+     */
+    PriceWatchStatus: {
+      /** Areas */
+      areas: number
+      /** Ceiling Usd */
+      ceiling_usd: number
+      /** Favorites */
+      favorites: number
+      /** Last Pass At */
+      last_pass_at: number
+      /** Paused Until */
+      paused_until?: number | null
+      /** Spent Usd */
+      spent_usd: number
+      /** Stopped */
+      stopped?:
+        | (
+            | 'off'
+            | 'invalid'
+            | 'unconfigured'
+            | 'unreachable'
+            | 'ceiling'
+            | 'global_ceiling'
+            | 'blocked'
+          )
+        | null
     }
     /** ProfileIn */
     ProfileIn: {
@@ -3466,6 +3725,7 @@ export interface components {
       /** Default Model */
       default_model?: string | null
       mcp: components['schemas']['McpStatus']
+      price_watch?: components['schemas']['PriceWatchStatus'] | null
       /** Problems */
       problems: string[]
       /** Providers */
@@ -6205,6 +6465,15 @@ export interface operations {
           'application/json': components['schemas']['SearchPage']
         }
       }
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Validation Error */
       422: {
         headers: {
@@ -6426,6 +6695,58 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['Environs']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  get_offer_api_v1_listings__listing_id__offer_get: {
+    parameters: {
+      query?: {
+        /** @description Travaux à prévoir, en euros */
+        works?: number | null
+      }
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ListingOffer']
         }
       }
       /** @description Not Found */
@@ -6797,6 +7118,86 @@ export interface operations {
       }
     }
   }
+  get_alert_settings_api_v1_me_alerts_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AlertSettings']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  put_alert_settings_api_v1_me_alerts_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AlertSettings']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AlertSettings']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   favorites_api_v1_me_favorites_get: {
     parameters: {
       query?: never
@@ -6812,7 +7213,7 @@ export interface operations {
           [name: string]: unknown
         }
         content: {
-          'application/json': components['schemas']['SavedListing'][]
+          'application/json': components['schemas']['FavoriteOut'][]
         }
       }
       /** @description Unauthorized */
@@ -6906,6 +7307,68 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  track_favorite_api_v1_me_favorites__listing_id__patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FavoritePatch']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['FavoriteOut']
+        }
+      }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
         headers: {
           [name: string]: unknown
         }
@@ -7189,6 +7652,15 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Conflict */
+      409: {
         headers: {
           [name: string]: unknown
         }

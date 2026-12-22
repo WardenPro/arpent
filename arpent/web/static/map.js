@@ -206,6 +206,8 @@ const KINDS = {
               points:POINTS_CAR, point:'score', cols:COLS_CAR, filters:F_CAR,
               meshLabel:'Mailles · prix demandés', unit:'autos' },
 };
+// Set by the server (web/app.py) when ARPENT_CARS is on.
+if (!('cars' in document.body.dataset)) delete KINDS.car;
 
 // H3 resolution → what a cell of it is, in words. The reference tool offers
 // administrative levels (département, ville, quartier, parcelle); ours are

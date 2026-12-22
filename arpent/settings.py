@@ -19,7 +19,7 @@ from typing import Optional
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from . import paths
+from . import cars, paths
 
 
 class Settings(BaseSettings):
@@ -119,7 +119,8 @@ class Settings(BaseSettings):
                if self.brd_max_usd_per_day else "no cap")
         return (
             f"backends={backends or ['none']} spend_cap={cap} "
-            f"cache={self.arpent_cache_db} dvf={'yes' if self.dvf_db_path.exists() else 'no'}"
+            f"cache={self.arpent_cache_db} dvf={'yes' if self.dvf_db_path.exists() else 'no'} "
+            f"cars={'on' if cars.enabled() else 'off'}"
         )
 
 

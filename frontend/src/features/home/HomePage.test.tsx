@@ -33,6 +33,8 @@ const FAVORITE = {
   kind: 'for_rent' as const,
   city: 'La Ciotat',
   image: null,
+  stage: 'to_review' as const,
+  note: '',
 }
 
 /** The bell at the top of the page, with its dot when there is news to read. */
@@ -272,13 +274,58 @@ describe('HomePage', () => {
     renderPage(<HomePage me={ME} />)
     const favorites = within(region('Favoris'))
     expect(await favorites.findByText('Bel appartement vue mer.')).toBeInTheDocument()
-    expect(favorites.getByRole('link')).toHaveAttribute('href', '/annonces/fav1')
+    const link = within(favorites.getByRole('article')).getByRole('link')
+    expect(link).toHaveAttribute('href', '/annonces/fav1')
+    // Above it, the way to the page where favourites are followed and compared.
+    expect(favorites.getByRole('link', { name: 'Suivre et comparer' })).toHaveAttribute(
+      'href',
+      '/favoris',
+    )
     // Alone, it has room for a longer description, and its whole row is the link.
     expect(favorites.getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-6')
-    expect(favorites.getByRole('link')).toHaveClass('after:inset-0')
+    expect(link).toHaveClass('after:inset-0')
     // Alone, no arrow: the heart is the only button.
     expect(favorites.getByRole('button')).toHaveAccessibleName('Retirer des favoris')
     expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=fav1')
+  })
+
+  it('says how much a favourite moved since it was kept, and when it was read', async () => {
+    const at = Date.UTC(2026, 11, 21, 12) / 1000
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({
+        body: [
+          { ...FAVORITE, price: 265_000, price_now: 250_000, checked_at: at },
+          { ...FAVORITE, id: 'fav2', price: 240_000, price_now: 250_000 },
+          // Unmoved, never read, no price that day: nothing to say.
+          { ...FAVORITE, id: 'fav3', price: 250_000, price_now: 250_000 },
+          { ...FAVORITE, id: 'fav4', price: null, price_now: 250_000 },
+          // No longer answered by the server: its last known price, not the old one.
+          { ...FAVORITE, id: 'fav5', kind: 'for_sale', price: 200_000, price_now: 190_000 },
+        ],
+      }),
+      'GET /api/v1/listings/cards': () => ({
+        body: ['fav1', 'fav2', 'fav3', 'fav4'].map((id) => makeCard(id)),
+      }),
+    })
+    renderPage(<HomePage me={ME} />)
+    const favorites = within(region('Favoris'))
+    const [down, up] = await favorites.findAllByRole('article')
+    const drop = within(down!).getByText(/depuis l’ajout$/)
+    expect(drop).toHaveTextContent('−15 000 € (−5,7 %) depuis l’ajout')
+    expect(drop).toHaveClass('text-success-fg')
+    expect(down).toHaveTextContent('La Ciotat (13600) · prix vérifié le 21 déc.')
+    const raise = within(up!).getByText(/depuis l’ajout$/)
+    expect(raise).toHaveTextContent('+10 000 € (+4,2 %) depuis l’ajout')
+    expect(raise).toHaveClass('text-accent-fg')
+    expect(up).not.toHaveTextContent('prix vérifié')
+
+    const next = favorites.getByRole('button', { name: 'Favoris : suivants' })
+    await userEvent.click(next)
+    expect(favorites.queryByText(/depuis l’ajout/)).not.toBeInTheDocument()
+    await userEvent.click(next)
+    expect(favorites.getByRole('article')).toHaveTextContent(
+      /190\s000 €−10\s000 € \(−5 %\) depuis l’ajout/,
+    )
   })
 
   it('falls back on what was saved for a favourite no longer listed', async () => {

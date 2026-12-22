@@ -1,8 +1,8 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
-import { makeCard, makeEnvirons, renderPage, sent, stubApi } from '../../test/utils'
+import { makeCard, makeEnvirons, makeFavorite, renderPage, sent, stubApi } from '../../test/utils'
 import { ListingPage } from './ListingPage'
 import type { Near } from './location'
 
@@ -231,6 +231,37 @@ describe('ListingPage', () => {
     ])
     // Viewed once, not once per render or refetch.
     expect(sent(spy).filter((r) => r === 'PUT /api/v1/me/recent/a1')).toHaveLength(1)
+  })
+
+  it('shows and edits the stage and the note of a favourite', async () => {
+    let favorite = makeFavorite('a1', { stage: 'visit', note: 'Demander les charges' })
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: [favorite] }),
+      'PATCH /api/v1/me/favorites/a1': async (_u, req) => {
+        favorite = { ...favorite, ...((await req.json()) as object) }
+        return { body: favorite }
+      },
+      '/api/v1/listings/a1': () => ({ body: { listing: flat, cells: [], sales: [] } }),
+    })
+    page()
+    const block = within(await screen.findByRole('region', { name: 'Suivi de ce favori' }))
+    expect(block.getByText('Demander les charges')).toBeInTheDocument()
+    await userEvent.selectOptions(block.getByRole('combobox'), 'Offre')
+    await waitFor(() => expect(favorite.stage).toBe('offer'))
+    await userEvent.click(block.getByRole('button', { name: /^Modifier le suivi/ }))
+    await userEvent.type(block.getByLabelText('Note, visible de vous seul'), ' !')
+    await userEvent.tab()
+    await waitFor(() => expect(favorite.note).toBe('Demander les charges !'))
+  })
+
+  it('has no follow-up on an ad that is not a favourite', async () => {
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: [makeFavorite('autre')] }),
+      '/api/v1/listings/a1': () => ({ body: { listing: flat, cells: [], sales: [] } }),
+    })
+    page()
+    expect(await screen.findByRole('button', { name: 'Ajouter aux favoris' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Suivi de ce favori' })).not.toBeInTheDocument()
   })
 
   it('shows a car with its comparables and no unsafe link', async () => {
@@ -584,7 +615,7 @@ describe('ListingPage', () => {
     expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
   })
 
-  it('puts the budget with the content, between the facts and the market', async () => {
+  it('puts the offer and the budget with the content, between the facts and the market', async () => {
     stubApi({
       '/api/v1/listings/a1': () => ({
         body: { listing: flat, cells: [{ res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 }] },
@@ -605,6 +636,7 @@ describe('ListingPage', () => {
     expect(order.slice(order.indexOf('Description'), order.indexOf('Marché') + 1)).toEqual([
       'Description',
       'Caractéristiques',
+      'Prix d’offre conseillé',
       'Budget',
       'Profil du bien',
       'Marché',

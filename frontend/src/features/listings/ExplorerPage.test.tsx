@@ -442,6 +442,39 @@ describe('ExplorerPage — URL, API et vue', () => {
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument()
   })
 
+  it.each(['', '&vue=carte'])(
+    'a car search is refused in words, with a way to the sales (%s)',
+    async (view) => {
+      const detail = 'la recherche de voitures est désactivée : Arpent ne couvre que l’immobilier'
+      stubApi({
+        '/api/v1/listings': (url) =>
+          url.searchParams.get('kind') === 'car'
+            ? { status: 409, body: { detail } }
+            : { body: makePage([makeCard('a')]) },
+      })
+      const { location } = renderPage(<ExplorerPage />, {
+        path: `/annonces?kind=car&brand=Peugeot${view}`,
+      })
+      expect(
+        await screen.findByText(
+          'La recherche de voitures est désactivée : Arpent ne couvre que l’immobilier',
+        ),
+      ).toBeInTheDocument()
+      if (view) {
+        // On a phone the reason sits in the drawer: it opens by itself, and still closes.
+        const column = screen.getByRole('complementary', { name: 'Liste des annonces' })
+        expect(column).toHaveAttribute('data-open', 'true')
+        await userEvent.click(screen.getByRole('button', { name: 'Abaisser la liste' }))
+        expect(column).toHaveAttribute('data-open', 'false')
+      }
+      // Asking again would be refused again.
+      expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Voir les biens en vente' }))
+      await waitFor(() => expect(location.current).toBe(`/annonces${view && '?vue=carte'}`))
+      expect(await screen.findByRole('list', { name: 'Annonces' })).toBeInTheDocument()
+    },
+  )
+
   it('an empty selection on the map says so in the column, the price map stays', async () => {
     stubApi({ '/api/v1/listings': () => ({ body: makePage([]) }) })
     const { location } = renderPage(<ExplorerPage />, {

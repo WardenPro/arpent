@@ -19,8 +19,9 @@ from . import dotenv
 dotenv.load()
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import Tool
 
-from . import budget, detect, freshness, playbook, search_index, settings, store
+from . import budget, cars, detect, freshness, playbook, search_index, settings, store
 from .adapters import registry
 from .aggregate import stats, with_gap_from_median
 from .browser import get_pool
@@ -42,11 +43,34 @@ from .opendata import (
 from .schemas import Listing, SearchResult
 from .url_safety import marketplace_url, public_http_url
 
+
 # `instructions` is the one piece of text a client puts in front of the model
 # *before* it picks a tool, so it is where the routing has to live — see
 # `playbook.py`. Without it the choice is made from tool names alone, and a
 # question about a plot gets answered from two tools out of twenty.
-mcp = FastMCP("arpent", instructions=playbook.INSTRUCTIONS)
+class ArpentMCP(FastMCP):
+    """FastMCP, minus what is switched off (`cars.py`). Filtered when a client asks
+    rather than at registration: the functions keep their one definition, and the
+    descriptions their one text."""
+
+    async def list_tools(self) -> list[Tool]:
+        tools = [t for t in await super().list_tools() if cars.offers(t.name)]
+        for tool in tools:
+            tool.description = cars.text(tool.description or "")
+            if tool.name == "search_cache" and not cars.enabled():
+                # A copy: this schema is the one the server validates calls with.
+                kept = {k: v for k, v in tool.inputSchema["properties"].items()
+                        if k not in cars.FILTERS}
+                tool.inputSchema = {**tool.inputSchema, "properties": kept}
+        return tools
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        if not cars.offers(name):
+            raise cars.CarsOff
+        return await super().call_tool(name, arguments)
+
+
+mcp = ArpentMCP("arpent", instructions=playbook.instructions())
 _cache = TTLCache(ttl_seconds=int(os.getenv("CACHE_TTL_SECONDS", "600")))
 
 
@@ -81,7 +105,7 @@ async def guide_resource() -> dict:
 
 @mcp.resource("arpent://guide/{intent}")
 async def guide_intent_resource(intent: str) -> dict:
-    """Playbook for one intent: terrain, logement, location, voiture, zone."""
+    """Playbook for one intent, as listed by `arpent://guide`."""
     return playbook.guide(intent)
 
 
@@ -92,13 +116,13 @@ async def guide(intent: Optional[str] = None) -> dict:
 
     Each playbook is a short procedure — the tools to chain, the argument that
     is easy to get wrong, and the conclusions the data does not support (a
-    terrain's constructibility, a car's trim level, a net yield). Cheap: no
+    terrain's constructibility, <cars>a car's trim level, </cars>a net yield). Cheap: no
     network, no scrape, pure text.
 
     Args:
         intent: free text, accents and plurals optional — "terrain",
                 "des terrains constructibles", "land", "logement", "maison",
-                "location", "rendement", "voiture", "auto", "zone",
+                "location", "rendement", <cars>"voiture", "auto", </cars>"zone",
                 "quartier". Omit it to list the intents available.
 
     Returns:
@@ -190,6 +214,7 @@ async def dossier(
     """
     from . import dossier as dossier_mod
 
+    cars.check({"kind": kind})
     return await dossier_mod.build(
         place=place, lat=lat, lng=lng, insee=insee,
         property_type=property_type, surface=surface, radius_m=radius_m,
@@ -481,7 +506,7 @@ async def search(
             ARPENT_SEARCH_MAX_AGE_DAYS, 5). 0 behaves like refresh.
 
     Filter schema (all optional):
-        kind: "for_sale" | "for_rent" | "car"
+        kind: "for_sale" | "for_rent"<cars> | "car"</cars>
 
         # --- Real estate (kind="for_sale" / "for_rent") ---
         property_type: "house" | "apartment" | "land" | "parking" | "other"
@@ -496,7 +521,7 @@ async def search(
         features: ["garden", "balcony", "terrace", "elevator",
                    "parking", "pool", "cellar"]
 
-        # --- Vehicles (kind="car" — maps to leboncoin's Voitures category) ---
+        <cars># --- Vehicles (kind="car" — maps to leboncoin's Voitures category) ---
         # Set kind="car" for any car search; without it the search runs
         # against the real-estate category and returns nothing useful.
         # Example: {"kind": "car", "brand": "Toyota", "model": "Auris",
@@ -512,7 +537,7 @@ async def search(
         # To rank cars by how far under the market they sit, use
         # `detect_underpriced_cars` instead of raw `search`.
 
-        # --- Common ---
+        </cars># --- Common ---
         price_min / price_max:    float (€)
         # Location — provide ONE of (most→least precise). Mixing city+zipcode
         # is the most reliable; passing only `near` without city/zipcode
@@ -523,6 +548,8 @@ async def search(
         near: {lat: float, lng: float, radius_m: int}
         seller_kind: "private" | "pro"
     """
+    # Before the cache and before any page is paid for.
+    cars.check(filters or {})
     adapter = registry.get(site)
     started = time.time()
     sf = SearchFilters(**(filters or {}))
@@ -579,6 +606,8 @@ async def get_listing(url: str, backend: str = "auto") -> dict:
         backend: "auto" | "proxy" | "unlocker" | "browser" — see `search`
             for semantics. "brd" is accepted as a legacy alias of "unlocker".
     """
+    if cars.hidden_url(url):
+        raise cars.CarsOff
     adapter = registry.resolve(url)
     key = f"detail:{adapter.id}:{url}:{backend}"
 
@@ -1311,7 +1340,7 @@ async def search_cache(
     gap under the local DVF reference) and the summary gives `total`,
     `median_price` and `median_ppsqm` over all matches, not just the page.
 
-    - kind: "for_sale" | "for_rent" | "car"
+    - kind: "for_sale" | "for_rent"<cars> | "car"</cars>
     - q: keywords, comma-separated terms, words in order (« vue mer, piscine »
       matches « vue sur la mer » but not « commerce »)
     - property_type: apartment | house | immeuble | land | parking | other
@@ -1338,6 +1367,8 @@ async def search_cache(
         return {"error": "invalid filters: near_lat and near_lng go together"}
     params = {k: v for k, v in locals().items()
               if k in cache_search.CacheQuery.model_fields and v is not None}
+    if not cars.enabled() and cars.asked(params):
+        return {"error": cars.REFUSED}
     if near_lat is not None:
         params["near"] = f"{near_lat},{near_lng}"
     try:
@@ -1564,6 +1595,31 @@ async def listing_facts(listing_id: str, part: int = 1) -> dict:
     from .tools import cache_search
 
     found = await asyncio.to_thread(cache_search.facts, listing_id, part)
+    if found is None:
+        return {"error": f"annonce inconnue : {listing_id} — reprends un id de search_cache"}
+    return found
+
+
+@mcp.tool()
+async def offer_advice(listing_id: str, works: Optional[float] = None) -> dict:
+    """How much to offer for a cached property on sale — computed, free, never
+    a figure of your own: opening offer, target and ceiling in euros.
+
+    Anchored on the DVF sales around it, never above the asking price.
+    - works: euros of works, only if the user or a quote gave the amount;
+      omit it otherwise and say that works are not counted.
+
+    `advice.lines` lead from the nearby sales to `target`, each with its
+    source; `assumed: true` marks an assumption, not a measurement: say so.
+    Quote `verdict`, the range, `confidence`, `checks`, and that it is an
+    estimate, not an appraisal. `status: "refused"` means the data cannot
+    support a price: give `reason`, and no figure in its place.
+    """
+    from .tools import listing_offer
+
+    if works is not None and not (math.isfinite(works) and works >= 0):
+        return {"error": "invalid input: works doit être un montant positif"}
+    found = await asyncio.to_thread(listing_offer.find, listing_id, works)
     if found is None:
         return {"error": f"annonce inconnue : {listing_id} — reprends un id de search_cache"}
     return found

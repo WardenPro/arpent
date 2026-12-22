@@ -4,6 +4,7 @@ import {
   describe,
   formatCount,
   formatDate,
+  priceMove,
   onlineFor,
   formatDistance,
   formatFullDate,
@@ -33,6 +34,27 @@ group('format', () => {
     expect(nbsp(formatPpsqm(4321.6) ?? '')).toBe('4 322 €/m²')
     expect(formatPpsqm(null)).toBeNull()
     expect(formatPpsqm(12.356, 'for_rent')).toBe('12,36 €/m²/mois')
+  })
+
+  it('says how a price moved, or nothing', () => {
+    const plain = (m: ReturnType<typeof priceMove>) =>
+      m && { ...m, amount: m.amount.replace(/\s/g, ' ') }
+    expect(plain(priceMove(289_000, 274_000))).toEqual({
+      amount: '−15 000 €',
+      change: '−5,2 %',
+      down: true,
+    })
+    expect(plain(priceMove(1000, 1020))).toEqual({ amount: '+20 €', change: '+2 %', down: false })
+    for (const [from, to] of [
+      [1000, 1000.2],
+      [null, 1000],
+      [1000, undefined],
+      [0, 1000],
+      [1000, 0],
+      [1, 1000],
+      [1000, 1],
+    ])
+      expect(priceMove(from, to)).toBeNull()
   })
 
   it('describes a flat and a car', () => {

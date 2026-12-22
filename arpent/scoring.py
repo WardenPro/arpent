@@ -65,10 +65,91 @@ class _Rule:
     pattern: re.Pattern
     factor: float
     note: str
+    # Matched up to the end of a mention: the words are there, but about
+    # something other than what is sold (an office nearby, a dead radio).
+    unless: Optional[re.Pattern] = None
 
 
-def _rule(flag: str, factor: float, pattern: str, note: str) -> _Rule:
-    return _Rule(flag, re.compile(pattern, re.I), factor, note)
+def _rule(flag: str, factor: float, pattern: str, note: str, unless: Optional[str] = None) -> _Rule:
+    return _Rule(flag, re.compile(pattern, re.I), factor, note,
+                 re.compile(rf"(?:{unless})\Z", re.I) if unless else None)
+
+
+# ------------------------------------------------------------- denied mentions
+#
+# « jamais accidentée », « aucuns travaux à prévoir », « viager : non » hold the
+# words of a rule and say the opposite. A negation only counts when it touches
+# the mention, give or take the small words listed here: in « pas de clé, ne
+# démarre pas » or « non viabilisé, loué » it is about something else. A line
+# break ends its reach too, so « Ascenseur : non » cannot deny the next line.
+#
+# Plain strings with no lookaround: web/data.py runs them in DuckDB (RE2) too.
+_GAP = r"(?:[^\S\r\n]+|-)"
+NEGATION = (
+    r"(?:\b(?:non|pas|jamais|aucune?s?|sans|ni|hors|rien|z[ée]ro|(?:libre|exempte?|franc)\s+de)"
+    r"|\bn['’]\w+\s+plus)" + _GAP +
+    r"(?:(?:de|du|des|la|le|les|une?|en|dans|[àa]|aux?|par|pour|tou(?:t|te|s|tes)|aucune?s?"
+    r"|[ée]t[ée]|eu|encore|actuellement|gros|petits?|v[ée]hicule|bien|vendue?|d[ée]clar[ée]e?"
+    r"|situ[ée]e?|class[ée]e?|soumise?|grev[ée]e?|concern[ée]e?)" + _GAP + r"|[dl]['’]\s?){0,5}"
+)
+ANSWERED_NO = r"\w{0,3}(?:\(\w{1,3}\))?\s*:\s*(?:non|aucune?s?|n[ée]ant)\s*(?:[.,;/|)\n-]|$)"
+_NEGATED = re.compile(NEGATION + r"\Z", re.I)
+_ANSWERED_NO = re.compile(ANSWERED_NO, re.I)
+# « occupé par le vendeur, libre à la vente »: the owner lives there and leaves.
+# It must say so: alone, « occupé par le vendeur » may be a viager, and « libre
+# au décès » is one.
+_OWNER_IN = r"occup[ée]e?\s+par\s+le\s+(?:vendeur|propri[ée]taire)"
+_FREE_AT_SALE = (
+    r"(?:(?:vendue?|livr[ée]e?)\s+libre\b|libre\s+(?:[àa]\s+(?:la\s+(?:vente|signature)|l['’]acte)"
+    r"|au\s+jour\s+de\s+(?:la\s+vente|l['’]acte)|de\s+suite|imm[ée]diatement|(?:au|le)\s+\d|sous\s+\d))"
+)
+_ASIDE = r"\s*[,;(-]?\s*(?:(?:mais|et|bien|sera|actuellement)\s+){0,3}"
+OWNER_LEAVES = rf"(?:{_OWNER_IN}{_ASIDE}{_FREE_AT_SALE}|\b{_FREE_AT_SALE}{_ASIDE}{_OWNER_IN})"
+_OWNER_LEAVES = re.compile(OWNER_LEAVES, re.I)
+# How far back a mention looks for its context. A constant, so that an ad
+# repeating the same word stays linear to read.
+_CONTEXT_CHARS = 90
+
+# « gros travaux effectués »: the work is behind, not ahead.
+_NOT_DONE = (
+    r"(?!\s+(?:(?:ont|a|est|sont|d[ée]j[àa]|[ée]t[ée]|tous|r[ée]cemment)\s+){0,3}"
+    r"(?:neufs?\b|(?:re)?faite?s?\b|effectu[ée]|r[ée]alis[ée]|chang[ée]|remplac[ée]|termin[ée]|r[ée]cents?\b))"
+)
+
+# « proche commerces et bureaux », « en lisière de bois »: the surroundings.
+_NEAR = (
+    r"\b(?:proches?|pr[èe]s|[àa]\s+(?:c[ôo]t[ée]|deux\s+pas|proximit[ée](?:\s+imm[ée]diate)?"
+    r"|\d+\s*(?:m|km|mn|min|minutes?|m[èe]tres))|en\s+(?:bordure|lisi[èe]re)|face|vue|donnant"
+    r"|limitrophe|voisine?)"
+)
+_ARTICLES = (
+    r"(?:\s+(?:de|du|des|la|le|les|une?|d['’]une?|[àa]|aux?|sur|tou(?:t|te|s|tes)"
+    r"|zones?|quartiers?|parcs?|immeubles?)){0,5}"
+)
+
+
+def _nearby(mention: str) -> str:
+    return (rf"{_NEAR}{_ARTICLES}(?:[^,.;:!?\n]{{1,40}}?\s(?:et|ou){_ARTICLES})?"
+            rf"\s+(?:[dl]['’])?(?:{mention})")
+
+
+def _mention(pattern: re.Pattern, text: str, unless: Optional[re.Pattern] = None) -> Optional[re.Match]:
+    """The first match that is neither denied nor about something else.
+
+    One real mention is enough: « jamais accidentée … vendue accidentée » keeps
+    its penalty. The context is only read around a match, so the many ads that
+    match nothing cost exactly what the pattern costs.
+    """
+    m = pattern.search(text)
+    while m:
+        start = max(0, m.start() - _CONTEXT_CHARS)
+        if not (_NEGATED.search(text, start, m.start()) or _ANSWERED_NO.match(text, m.end())
+                or (unless and unless.search(text, start, m.end()))
+                or any(o.start() <= m.start() and m.end() <= o.end()
+                       for o in _OWNER_LEAVES.finditer(text, start, m.end() + _CONTEXT_CHARS))):
+            return m
+        m = pattern.search(text, m.end())
+    return None
 
 
 # ---------------------------------------------------------------- real estate
@@ -100,11 +181,20 @@ IMMO_RULES: tuple[_Rule, ...] = (
     _rule("residence_loisirs", 0.10,
           r"mobil[\s-]?home|chalet\s+de\s+loisirs?|r[ée]sidence\s+de\s+(?:tourisme|loisirs?)"
           r"|\bcamping\b|habitation\s+l[ée]g[èe]re|\bhll\b|parcelle\s+de\s+loisirs?",
-          "résidence de loisirs / mobil-home: pas de foncier, €/m² sans rapport"),
+          "résidence de loisirs / mobil-home: pas de foncier, €/m² sans rapport",
+          unless=_nearby("camping")),
     _rule("local_commercial", 0.10,
           r"local\s+commercial|fonds\s+de\s+commerce|bail\s+commercial|murs\s+commerciaux"
-          r"|local\s+professionnel|\bbureaux\b|entrep[ôo]t",
-          "local commercial: autre marché que le logement"),
+          # The size or « à vendre » is read along, so that `unless` lets
+          # « proche commerces, bureaux de 120 m² » through as offices for sale.
+          r"|local\s+professionnel|\bbureaux\b(?:\s+(?:[àa]\s+vendre|(?:de\s+)?\d+\s*m))?"
+          r"(?!\s+[àa]\s+proximit[ée]\s*(?:[.,;!\n]|$))|entrep[ôo]t",
+          "local commercial: autre marché que le logement",
+          # « 4 chambres, 2 bureaux » are rooms of a house.
+          unless=_nearby(r"bureaux|entrep[ôo]t")
+          + r"|\bchambres?\b[^.;:!?\n]{0,40}\bbureaux"
+          rf"|{_NEAR}[^.;:!?\n]{{0,60}}\b(?:commerces?|[ée]coles?|transports?|commodit[ée]s|services|restaurants?)"
+          rf"\s*(?:,|\set|\sou){_ARTICLES}\s*bureaux"),
     _rule("adjudication", 0.20,
           r"adjudication|vente\s+aux\s+ench[èe]res|ench[èe]res\s+publiques|\blicitation\b",
           "vente aux enchères: prix affiché = mise à prix, pas un prix de marché"),
@@ -115,7 +205,9 @@ IMMO_RULES: tuple[_Rule, ...] = (
     _rule("occupe_loue", 0.35,
           r"\b(?:lou[ée]|occup[ée])\b(?![\s-]*(?:libre|vide))|locataire\s+en\s+place"
           r"|bail\s+en\s+cours|vendu\s+lou[ée]",
-          "bien occupé: pas de jouissance immédiate"),
+          "bien occupé: pas de jouissance immédiate",
+          # « peut être loué 600 € » is a prospect, not a tenant.
+          unless=r"\b[êe]tre\s+(?:\w+ment\s+)?(?:lou|occup)[ée]"),
     _rule("indivision", 0.50,
           r"\bindivision\b|sortie\s+d[eu]\s+indivision",
           "indivision: accord de tous les indivisaires requis"),
@@ -123,13 +215,15 @@ IMMO_RULES: tuple[_Rule, ...] = (
           r"immeuble\s+(?:de\s+rapport|entier)|\bmultilots?\b",
           "immeuble entier: autre marché, €/m² non comparable"),
     _rule("travaux_lourds", 0.70,
-          r"gros\s+travaux|[àa]\s+r[ée]habiliter|[àa]\s+r[ée]nover\s+enti[èe]rement"
+          rf"gros\s+travaux{_NOT_DONE}"
+          r"|[àa]\s+r[ée]habiliter|[àa]\s+r[ée]nover\s+enti[èe]rement"
           r"|insalubre|arr[êe]t[ée]\s+de\s+p[ée]ril|[àa]\s+d[ée]molir",
           "gros œuvre: budget travaux du même ordre que le prix"),
     # Deliberately near 1.0 — this is an actionable discount, not a trap.
     _rule("travaux", 0.90,
           r"travaux\s+[àa]\s+pr[ée]voir|[àa]\s+rafra[îi]chir|[àa]\s+moderniser"
-          r"|quelques\s+travaux|[àa]\s+r[ée]nover|besoin\s+de\s+travaux",
+          rf"|quelques\s+travaux{_NOT_DONE}"
+          r"|[àa]\s+r[ée]nover|besoin\s+de\s+travaux",
           "travaux à prévoir: décote réelle et exploitable"),
 )
 
@@ -165,6 +259,9 @@ BUYER_TITLE = re.compile(
     r"immeubles?|garages?|parkings?|[tf]\d|bien immobilier)\b", re.I,
 )
 
+# « 1 € »: a placeholder, not an asking price. Neither a value nor a move from or to it means anything.
+SYMBOLIC_PRICE = 1
+
 
 def sale_warning(row: dict) -> Optional[str]:
     """Why the advertised amount cannot be valued or financed as a sale."""
@@ -174,7 +271,7 @@ def sale_warning(row: dict) -> Optional[str]:
     title = row.get("title") or ""
     if BUYER_TITLE.match(title):
         return "Demande d’achat"
-    if row.get("price") is not None and row["price"] <= 1:
+    if row.get("price") is not None and row["price"] <= SYMBOLIC_PRICE:
         return "Prix symbolique"
     # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"
@@ -182,7 +279,7 @@ def sale_warning(row: dict) -> Optional[str]:
     if not _SALE_HINT.search(text.lower()) and not any(ch in text for ch in "İıſ"):
         return None
     for pattern, label in SPECIAL_SALES:
-        if pattern.search(text):
+        if _mention(pattern, text):
             return label
     return None
 
@@ -192,19 +289,27 @@ LAND_RULES: tuple[_Rule, ...] = _shared + (
     # written in the ad: a non-constructible plot is worth a few € per m²
     # against a few hundred for a serviced one, in the same street.
     _rule("non_constructible", 0.15,
-          r"non\s+constructible|inconstructible|non\s+viabilisable"
-          r"|zone\s+(?:agricole|naturelle|[an]\b)|terrain\s+agricole"
+          r"non[\s-]+constructible|inconstructible|non[\s-]+viabilisable"
+          # « zone a urbaniser » without its accent is not the zone A of a PLU.
+          r"|zone\s+(?:agricole|naturelle|[an]\b(?!\s+(?:urbaniser|b[âa]tir|construire|am[ée]nager|lotir)\b))|terrain\s+agricole"
           r"|\bbois\b|p[âa]ture|pr[ée]\s+(?:de\s+)?fauche",
-          "terrain non constructible: autre marché, prix au m² sans rapport"),
+          "terrain non constructible: autre marché, prix au m² sans rapport",
+          unless=_nearby(r"bois|p[âa]ture|zone\s+(?:agricole|naturelle|[an])")
+          # « abri de jardin en bois », « ossature bois »: the material, not the wood.
+          + r"|\b(?:abri|chalet|cabane|cabanon|maison|ossature|structure|construction|charpente|bardage"
+          r"|cl[ôo]ture|portail|terrasse|hangar|grange|b[âa]timent|appentis|garage|carport|pergola"
+          r"|chauffage|po[êe]le)s?(?:(?:\s+(?!(?:et|ou|sur|avec|parcelles?|terrains?)\b)[^\s,.;:!?()]+){0,3}"
+          r"\s+(?:en|[àa]|au))?\s+bois"),
     _rule("loisirs", 0.10,
           r"mobil[\s-]?home|parcelle\s+de\s+loisirs?|terrain\s+de\s+loisirs?"
           r"|\bcamping\b|habitation\s+l[ée]g[èe]re|\bhll\b",
-          "terrain de loisirs: pas de droit à construire"),
+          "terrain de loisirs: pas de droit à construire",
+          unless=_nearby("camping")),
     _rule("zone_inondable", 0.80,
           r"zone\s+inondable|\bppri\b|risque\s+d[e']inondation",
           "zone inondable: constructibilité et assurance contraintes"),
     _rule("non_viabilise", 0.80,
-          r"non\s+viabilis|[àa]\s+viabiliser|sans\s+assainissement"
+          r"non[\s-]+viabilis|[àa]\s+viabiliser|sans\s+assainissement(?!\s+[àa]\s)"
           r"|assainissement\s+[àa]\s+(?:faire|pr[ée]voir|cr[ée]er)"
           r"|hors\s+r[ée]seaux",
           "terrain non viabilisé: raccordements à la charge de l'acheteur"),
@@ -234,32 +339,54 @@ DPE_PENALTY: dict[str, tuple[float, str]] = {
 
 # ---------------------------------------------------------------------- cars
 
+# « clim HS » is a repair; « véhicule HS », « 206 HS » is a wreck. The parts are
+# listed rather than the wrecks: any model name can come before « HS », and an
+# unlisted part errs on the cautious side, as every « HS » used to. Left out on
+# purpose: gearbox, clutch, timing, head gasket. Without them the car is stuck.
+_PARTS = (
+    r"clim\w*|(?:auto)?radios?|poste|gps|[ée]crans?|compteurs?|l[èe]ve[\s-]vitres?|vitres?|r[ée]tro\w*"
+    r"|essuie|lunette|centralisation|fermeture|serrures?|poign[ée]es?|cl[ée]s?|t[ée]l[ée]commandes?"
+    r"|(?:anti)?brouillards?|phares?|feux?|ampoules?|[ée]clairage|plafonnier|capteurs?|sondes?|airbags?"
+    r"|abs|esp|batterie|alternateur|d[ée]marreur|alarme|antenne|haut-parleurs?|enceintes?|bluetooth"
+    r"|cam[ée]ra|radars?|r[ée]gulateur|klaxon|prise|allume|jauge|afficheur|commandes?|commodo|boutons?"
+    r"|pneus?|jantes?|freins?|disques?|plaquettes?|amortisseurs?|rotules?|triangles?|roulements?"
+    r"|direction\s+assist[ée]e|silencieux|pot|[ée]chappement|catalyseur|fap|vanne|compresseur|turbo"
+    r"|radiateur|chauffage|ventil\w*|bobines?|bougies?|toit|capote|hayon|v[ée]rins?|si[èe]ges?|bo[îi]te\s+[àa]\s+gants"
+)
+# Up to three words between the part and « HS » (« vitre avant droite HS »), but
+# never past the car or its engine: « clim et moteur HS » is still a wreck.
+_PART_WORDS = r"(?:[^\S\n]+(?!(?:et|ou|hs|moteur|v[ée]hicule|voiture)\b)[^\s,.;:!?()+/]+){0,3}[^\w.,;!?\n]+"
+
 CAR_RULES: tuple[_Rule, ...] = (
     _rule("epave_pieces", 0.02,
-          r"pour\s+pi[èe]ces|pi[èe]ces\s+d[ée]tach[ée]es|[ée]pave|moteur\s+(?:hs|cass|serr)"
+          r"pour\s+pi[èe]ces|pi[èe]ces\s+d[ée]tach[ée]es(?!\s+(?:neuves|fournies|incluses|chang[ée]es|remplac[ée]es)\b)|[ée]pave|moteur\s+(?:hs|cass|serr)"
           r"|ne\s+d[ée]marre\s+p(?:as|lus)|ne\s+roule\s+p(?:as|lus)|\bhs\b",
-          "épave / pièces: le véhicule ne roule pas"),
+          "épave / pièces: le véhicule ne roule pas",
+          # The MG HS is a model, and a bill for parts is a car looked after.
+          unless=r"\bfactures?\s+(?:(?:de|des|toutes|les)\s+){1,3}pi[èe]ces\s+d[ée]tach[ée]es|"
+          rf"\b(?:{_PARTS}){_PART_WORDS}hs|\bmg[\s-]+hs"
+          r"|\b(?:support|calculateur|capteur|sonde|ventilateur)\s+moteur\s+hs"),
     _rule("accidente", 0.08,
           r"accident[ée]|sinistr[ée]|carte\s+grise\s+barr[ée]e|v[ée]hicule\s+gag[ée]"
-          r"|\bvgе?\b|\bvei\b|proc[èe]dure\s+vgе?",
+          r"|\bvge?\b|\bvei\b|proc[ée]dure\s+vge?",
           "accidenté / gagé: revente et assurance compromises"),
     _rule("sans_ct", 0.25,
           r"sans\s+(?:ct|contr[ôo]le\s+technique)|ct\s+(?:refus[ée]|non\s+fait|[àa]\s+faire)"
-          r"|contr[ôo]le\s+technique\s+(?:refus[ée]|non\s+fait)|non\s+roulant",
+          r"|contr[ôo]le\s+technique\s+(?:refus[ée]|non\s+fait)|non[\s-]+roulant",
           "CT absent ou refusé: remise en conformité à la charge de l'acheteur"),
     _rule("export", 0.40,
           r"pour\s+export|export\s+(?:uniquement|only)|marchand\s+uniquement",
           "export uniquement: pas de revente sur le marché domestique"),
     _rule("moteur_travaux", 0.60,
           r"distribution\s+[àa]\s+(?:faire|pr[ée]voir)|embrayage\s+[àa]\s+"
-          r"|turbo\s+hs|bo[îi]te\s+[àa]\s+|voyant\s+moteur|fum[ée]e\s+(?:blanche|bleue)"
-          r"|joint\s+de\s+culasse",
+          r"|turbo\s+hs|bo[îi]te\s+[àa]\s+(?!\s*(?:gants|\d))|voyant\s+moteur|fum[ée]e\s+(?:blanche|bleue)"
+          rf"|joint\s+de\s+culasse{_NOT_DONE}",
           "panne mécanique annoncée: budget réparation significatif"),
 )
 
 
 def text_penalties(text: Optional[str], rules: Sequence[_Rule]) -> list[Penalty]:
-    """Every rule whose pattern appears in `text`, in table order.
+    """Every rule `text` really states (see `_mention`), in table order.
 
     All matches are collected rather than stopping at the first: a listing
     that is both a viager AND needs work should carry both explanations.
@@ -268,7 +395,7 @@ def text_penalties(text: Optional[str], rules: Sequence[_Rule]) -> list[Penalty]
         return []
     out: list[Penalty] = []
     for r in rules:
-        m = r.pattern.search(text)
+        m = _mention(r.pattern, text, r.unless)
         if m:
             out.append(Penalty(r.flag, r.factor, f"{r.note} (« {m.group(0).strip()} »)"))
     return out
@@ -384,6 +511,10 @@ def comparability(fits: Sequence[float]) -> float:
     return math.exp(sum(math.log(v) for v in vals) / len(vals))
 
 
+# Sales (or ads) from which the size of a cohort stops limiting the confidence.
+FULL_COHORT = 30
+
+
 def confidence(
     *,
     cohort_size: int,
@@ -395,7 +526,7 @@ def confidence(
     Dispersion matters on its own: a cohort whose prices vary by ±60% cannot
     support a confident call however many rows it holds.
     """
-    size_factor = min(1.0, cohort_size / 30.0)
+    size_factor = min(1.0, cohort_size / FULL_COHORT)
 
     dispersion_factor = 0.4
     if len(cohort_values) >= 3:

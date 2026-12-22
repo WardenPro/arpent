@@ -5,13 +5,18 @@ cookie jar does not send them over plain http — just like a browser.
 """
 from __future__ import annotations
 
+import sqlite3
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from arpent import store
 from arpent.api import __main__ as cli, main, ratelimit
 from arpent.appdb import accounts, db
 from arpent.appdb.models import AuditLog
+from arpent.schemas import Listing, Money
 
 PASSWORD = "correct horse battery"
 
@@ -42,6 +47,9 @@ def actions() -> list[str]:
 
 SNAP = {"id": "lbc1", "title": "T3 vue mer", "price": 250000, "kind": "for_sale",
         "image": "https://img.leboncoin.fr/a.jpg", "city": "La Ciotat"}
+# A favourite nobody has worked on yet: the first stage, nothing written.
+UNTRACKED = {"stage": "to_review", "note": "", "visit_at": None, "offer_amount": None,
+             "price_now": None, "checked_at": None}
 
 
 @pytest.mark.parametrize("path", [
@@ -181,8 +189,36 @@ def test_one_user_never_sees_another_users_data():
     assert bob.delete("/api/v1/me/favorites/lbc1").status_code == 204
     assert bob.delete("/api/v1/me/recent").status_code == 204
     assert [s["id"] for s in alice.get("/api/v1/me/searches").json()] == [search["id"]]
-    assert alice.get("/api/v1/me/favorites").json() == [SNAP]
+    assert alice.get("/api/v1/me/favorites").json() == [{**SNAP, **UNTRACKED}]
     assert len(alice.get("/api/v1/me/recent").json()) == 1
+
+
+def test_a_favourite_says_its_price_now_and_when_it_was_read(tmp_path, monkeypatch):
+    c = logged_in("a@b.fr")
+    c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 300_000})
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    store.upsert_listings([(Listing(site="leboncoin", id="lbc1", url="https://x/1", title="M",
+                                    price=Money(amount=285_000)), {"kind": "for_sale"})], path=path)
+    (fav,) = c.get("/api/v1/me/favorites").json()
+    assert (fav["price"], fav["price_now"]) == (300_000, 285_000)
+    assert fav["checked_at"] == pytest.approx(time.time(), abs=60)
+
+    def locked(ids):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("arpent.api.routers.me.prices_now", locked)
+    (fav,) = c.get("/api/v1/me/favorites").json()
+    assert (fav["price"], fav["price_now"], fav["checked_at"]) == (300_000, None, None)
+
+
+def test_the_favourites_mail_is_each_persons_own_choice():
+    alice, bob = logged_in("alice@b.fr"), logged_in("bob@b.fr")
+    assert alice.get("/api/v1/me/alerts").json() == {"favorites_email": False}
+    assert alice.put("/api/v1/me/alerts", json={"favorites_email": True}).json() == {"favorites_email": True}
+    assert alice.get("/api/v1/me/alerts").json() == {"favorites_email": True}
+    assert bob.get("/api/v1/me/alerts").json() == {"favorites_email": False}
+    assert alice.put("/api/v1/me/alerts", json={}).status_code == 422
 
 
 def test_favorites_upsert_validate_and_cap(monkeypatch):
@@ -196,6 +232,89 @@ def test_favorites_upsert_validate_and_cap(monkeypatch):
     assert c.put("/api/v1/me/favorites/lbc2", json={**SNAP, "id": "lbc2"}).status_code == 409
     assert c.delete("/api/v1/me/favorites/lbc1").status_code == 204
     assert c.get("/api/v1/me/favorites").json() == []
+
+
+def test_a_favourite_is_tracked_field_by_field():
+    c = logged_in("a@b.fr")
+    c.put("/api/v1/me/favorites/lbc1", json=SNAP)
+    url = "/api/v1/me/favorites/lbc1"
+    assert c.patch(url, json={"stage": "visit"}).json() == {**SNAP, **UNTRACKED, "stage": "visit"}
+    note = "Rappeler l'agence :\n- charges ?\n- toiture  "
+    tracked = {**UNTRACKED, "stage": "visit", "note": note, "visit_at": 1_800_000_000,
+               "offer_amount": 240_000}
+    r = c.patch(url, json={k: tracked[k] for k in ("note", "visit_at", "offer_amount")})
+    assert r.status_code == 200 and r.json() == {**SNAP, **tracked}   # as typed, spaces included
+    # An empty patch, or a null stage or note, changes nothing…
+    assert c.patch(url, json={}).json() == {**SNAP, **tracked}
+    assert c.patch(url, json={"stage": None, "note": None}).json() == {**SNAP, **tracked}
+    # …pressing the heart again elsewhere only refreshes the snapshot…
+    assert c.put(url, json={**SNAP, "price": 1}).status_code == 204
+    assert c.get("/api/v1/me/favorites").json() == [{**SNAP, "price": 1, **tracked}]
+    # …and null clears a date or an amount, an empty text the note.
+    cleared = c.patch(url, json={"visit_at": None}).json()
+    assert cleared["visit_at"] is None and cleared["offer_amount"] == 240_000
+    assert c.patch(url, json={"offer_amount": None, "note": ""}).json() == {
+        **SNAP, "price": 1, **UNTRACKED, "stage": "visit"}
+    # Removed then kept again: a new start.
+    assert c.delete(url).status_code == 204
+    assert c.patch(url, json={"stage": "offer"}).status_code == 404
+    c.put(url, json=SNAP)
+    assert c.get("/api/v1/me/favorites").json() == [{**SNAP, **UNTRACKED}]
+
+
+@pytest.mark.parametrize("body,status", [
+    ({"note": "x" * 4000}, 200),
+    ({"note": "x" * 4001}, 422),
+    ({"note": "a\x00b"}, 200),
+    ({"stage": "bought"}, 422),
+    ({"visit_at": 0}, 200),
+    ({"visit_at": -1}, 422),
+    ({"visit_at": 2_147_483_647}, 200),
+    ({"visit_at": 2_147_483_648}, 422),
+    ({"offer_amount": 1}, 200),
+    ({"offer_amount": 0}, 422),
+    ({"offer_amount": 1_000_000_000}, 200),
+    ({"offer_amount": 1_000_000_001}, 422),
+])
+def test_tracking_limits_are_the_servers(body, status):
+    c = logged_in("a@b.fr")
+    c.put("/api/v1/me/favorites/lbc1", json=SNAP)
+    r = c.patch("/api/v1/me/favorites/lbc1", json=body)
+    assert r.status_code == status
+    kept = {**UNTRACKED, **body} if status == 200 else UNTRACKED
+    kept["note"] = kept["note"].replace("\x00", "")
+    assert c.get("/api/v1/me/favorites").json() == [{**SNAP, **kept}]
+
+
+def test_another_users_favourite_is_not_found_and_not_touched():
+    alice, bob = logged_in("alice@b.fr"), logged_in("bob@b.fr")
+    url = "/api/v1/me/favorites/lbc1"
+    alice.put(url, json=SNAP)
+    alice.patch(url, json={"note": "à moi", "stage": "offer"})
+    r = bob.patch(url, json={"note": "à Bob", "stage": "discarded"})
+    assert r.status_code == 404 and "à moi" not in r.text
+    # Bob keeping the same ad has his own tracking, and does not see hers.
+    bob.put(url, json=SNAP)
+    assert bob.get("/api/v1/me/favorites").json() == [{**SNAP, **UNTRACKED}]
+    bob.patch(url, json={"note": "à Bob"})
+    mine = alice.get("/api/v1/me/favorites").json()
+    assert [(f["note"], f["stage"]) for f in mine] == [("à moi", "offer")]
+    token = alice.headers.pop("X-CSRF-Token")
+    assert alice.patch(url, json={"note": "forgée"}).status_code == 403
+    alice.headers["X-CSRF-Token"] = token
+
+
+def test_a_note_is_never_logged(caplog):
+    caplog.set_level("DEBUG")
+    c = logged_in("a@b.fr")
+    c.put("/api/v1/me/favorites/lbc1", json=SNAP)
+    secret = "salaire-4242"
+    assert c.patch("/api/v1/me/favorites/lbc1", json={"note": secret}).status_code == 200
+    assert c.patch("/api/v1/me/favorites/lbc1", json={"note": secret * 1000}).status_code == 422
+    assert c.patch("/api/v1/me/favorites/autre", json={"note": secret}).status_code == 404
+    assert secret not in caplog.text
+    with db.session() as s:
+        assert not [a for a in s.scalars(select(AuditLog)) if secret in (a.detail or "")]
 
 
 def test_recent_views_keep_the_newest(monkeypatch):

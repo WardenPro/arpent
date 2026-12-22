@@ -43,6 +43,11 @@ function account({
       state.favorites = []
       return { status: 204 }
     },
+    'PATCH /api/v1/me/favorites/ad1': async (_u, req) => {
+      const row = { ...state.favorites[0], ...((await req.json()) as object) } as SavedListing
+      state.favorites = [row]
+      return { body: row }
+    },
     'GET /api/v1/me/searches': () => ({ body: state.searches }),
     'POST /api/v1/me/searches': async (_u, req) => {
       const body = (await req.json()) as SavedSearch
@@ -126,6 +131,47 @@ describe('a favourite', () => {
     await click('Annuler')
     await waitFor(() => expect(title()).toHaveTextContent('Retirer cette annonce de vos favoris ?'))
     expect(state.favorites).toEqual([LISTING])
+  })
+
+  // What the person wrote on their favourites page (« Suivi »), and the price of that day.
+  const TRACKING = { stage: 'visit', note: 'Rappeler', visit_at: 1_800_000_000, offer_amount: null }
+  const TRACKED = { ...LISTING, price: 330_000, ...TRACKING } as SavedListing
+
+  it('removing one written on says what goes with it, and « Annuler » brings it all back', async () => {
+    const { state } = account({ favorites: [TRACKED] })
+    show({ type: 'action', action: 'remove_favorite', done: false, listing: LISTING })
+    expect(
+      await screen.findByText(/^Votre suivi de ce bien \(note, date de visite, offre\) sera/),
+    ).toBeInTheDocument()
+    await click('Retirer')
+    await waitFor(() => expect(title()).toHaveTextContent('Retirée de vos favoris'))
+    expect(state.favorites).toEqual([])
+    await click('Annuler')
+    await waitFor(() => expect(state.favorites).toEqual([TRACKED]))
+    expect(title()).toHaveTextContent('Retirer cette annonce de vos favoris ?')
+  })
+
+  it('shows the price of today, before and after it is taken away', async () => {
+    account({ favorites: [{ ...LISTING, price_now: 295_000 } as SavedListing] })
+    show({ type: 'action', action: 'remove_favorite', done: false, listing: LISTING })
+    expect(await screen.findByText(/^295\s000\s€ · La Ciotat$/)).toBeInTheDocument()
+    await click('Retirer')
+    await waitFor(() => expect(title()).toHaveTextContent('Retirée de vos favoris'))
+    expect(screen.getByText(/^295\s000\s€ · La Ciotat$/)).toBeInTheDocument()
+  })
+
+  it('nothing written on it: nothing is said to be lost', async () => {
+    account({ favorites: [LISTING] })
+    show({ type: 'action', action: 'remove_favorite', done: false, listing: LISTING })
+    await waitFor(() => expect(button('Retirer')).toBeEnabled())
+    expect(screen.queryByText(/Votre suivi/)).toBeNull()
+  })
+
+  it('added here and written on since: undoing would lose that, so it is not offered', async () => {
+    account({ favorites: [TRACKED] })
+    show(added)
+    await waitFor(() => expect(title()).toHaveTextContent('Ajoutée à vos favoris, suivie depuis'))
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('an ad with neither title, price nor town still has a card', () => {

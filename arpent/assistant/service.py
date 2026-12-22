@@ -399,7 +399,7 @@ def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: 
     # 2 048-token cap on its reasoning and its specialists came back empty.
     c = council.Council(provider, assistant.tools, assistant.exists,
                         max_tokens=spec.max_output, model=name)
-    return council.CONSULT_AGENTS, c.consult
+    return council.consult_agents(), c.consult
 
 
 def _keeper(db: Session, chat: Chat, docs: dict[str, Document],
@@ -439,7 +439,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     `interactive`: the person is in the conversation (`turns.py`), so what they ask may
     be done on their account (`actions.py`); a run in the background never says so."""
     deadline = None if budget is None else time.monotonic() + budget
-    agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
+    agent = agents.of_chat(db, chat)
     own = chat.model if chat.model in assistant.config.model_ids() else None
     model_name, provider, spec = assistant.provider(
         model_id or own or _agent_model(assistant, agent))

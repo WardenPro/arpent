@@ -214,6 +214,52 @@ describe('AdminPage', () => {
     )
   })
 
+  const WATCH = {
+    last_pass_at: Date.now() / 1000 - 60,
+    favorites: 1,
+    areas: 4,
+    spent_usd: 0.0225,
+    ceiling_usd: 0.1,
+    stopped: null,
+    paused_until: null,
+  }
+  const withWatch = (price_watch: unknown) =>
+    stubAdmin({ 'GET /api/v1/admin/status': () => ({ body: { ...STATUS, price_watch } }) })
+
+  it('says what the price readings did today and spent', async () => {
+    withWatch(WATCH)
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText(/^Relus aujourd’hui/)).toHaveTextContent(
+      /1 favori et 4 zones de recherche — 0,0225.\$US sur 0,10.\$US$/,
+    )
+    expect(screen.getByText(/^Dernière passe : \d\d:\d\d$/)).toBeInTheDocument()
+    expect(screen.queryByText(/Coupée|Arrêtée|À l’arrêt|En pause/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['off', /^Coupée : son plafond est à 0/],
+    ['invalid', /ARPENT_PRICE_WATCH_USD_PER_DAY/],
+    ['unconfigured', /BrightData n’est pas configuré/],
+    ['unreachable', /serveur MCP injoignable/],
+    ['ceiling', /son plafond est atteint/],
+    ['global_ceiling', /le plafond BrightData du site est atteint/],
+    ['blocked', /^En pause : trois pages refusées/],
+  ])('says why the price readings stopped: %s', async (stopped, why) => {
+    withWatch({ ...WATCH, stopped })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText(why)).toBeInTheDocument()
+  })
+
+  it('says until when they are paused, and when no worker ever ran', async () => {
+    withWatch({ ...WATCH, stopped: 'blocked', paused_until: Date.now() / 1000 })
+    const { unmount } = renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText(/^En pause jusqu’à \d\d:\d\d : trois pages/)).toBeInTheDocument()
+    unmount()
+    withWatch(null)
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText(/le worker n’a pas encore tourné/)).toBeInTheDocument()
+  })
+
   it('renames a model, then tests it under its new name', async () => {
     const tested: unknown[] = []
     const renamed: unknown[] = []

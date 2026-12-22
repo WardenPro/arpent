@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from .. import cars
 from ..tools.cache_search import CacheFilters, CacheQuery
 from .models import Favorite, SavedSearch, now
 
@@ -60,6 +61,8 @@ def remove_favorite(db: Session, user_id: str, listing_id: str) -> None:
 
 def validate_query(query: str) -> str:
     """The saved query must be one the explorer (and the alert worker) can run."""
+    if cars.hidden_search(query):
+        raise SavedError(cars.REFUSED, 409)
     pairs = parse_qsl(query, keep_blank_values=False, strict_parsing=False)
     filters = {k: v for k, v in pairs if k not in VIEW_KEYS}
     unknown = set(filters) - set(CacheQuery.model_fields)
@@ -104,17 +107,19 @@ def search_key(query: str) -> Optional[dict[str, Any]]:
 
 
 def searches(db: Session, user_id: str) -> list[SavedSearch]:
-    """The person's saved searches, the latest first, read again (see `favorite`)."""
-    return list(db.scalars(select(SavedSearch).where(SavedSearch.user_id == user_id)
-                           .order_by(SavedSearch.created_at.desc())
-                           .execution_options(populate_existing=True)))
+    """The person's saved searches, the latest first, read again (see `favorite`).
+    Those for cars stay stored, unseen, while cars are switched off."""
+    rows = db.scalars(select(SavedSearch).where(SavedSearch.user_id == user_id)
+                      .order_by(SavedSearch.created_at.desc())
+                      .execution_options(populate_existing=True))
+    return [r for r in rows if not cars.hidden_search(r.query)]
 
 
 def find_search(db: Session, user_id: str, search_id: str) -> SavedSearch:
     row = db.scalar(select(SavedSearch).where(SavedSearch.user_id == user_id,
                                               SavedSearch.id == search_id)
                     .execution_options(populate_existing=True))
-    if row is None:
+    if row is None or cars.hidden_search(row.query):
         raise SavedError("recherche introuvable", 404)
     return row
 
