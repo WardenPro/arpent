@@ -82,6 +82,7 @@ def sql(kind: Optional[str] = None) -> str:
     Written so that both DuckDB and SQLite read it."""
     if enabled() or kind not in (None, KIND):
         return ""
+    # equivalent mutant: SQL keywords are case-insensitive
     return " AND coalesce(kind, '') <> 'car'"
 
 
