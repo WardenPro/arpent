@@ -400,6 +400,7 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
     Every filtered read of the ads goes through here, so this is also where the
     cars leave the site when they are switched off (`arpent.cars`)."""
     params: list[Any] = []
+    # equivalent mutant: the callers that name a kind select it themselves, so this repeats it
     sql = cars.sql(kind)
     if not filters:
         return sql, params

@@ -441,6 +441,20 @@ def test_a_due_schedule_is_answered_by_the_worker_end_to_end(monkeypatch):
     assert c.get(f"/api/v1/chats/{chat_id}").json()["messages"][-1]["content"] == "Voici le point."
 
 
+def test_a_schedule_runs_with_the_persons_own_agent():
+    app, _ = app_with(SCRIPT)
+    alice = login(app, "a@x.fr")
+    mine = alice.post("/api/v1/agents", json={"name": "Chasseur"}).json()["id"]
+    with db.session() as s:
+        user = s.scalar(select(User).where(User.email == "a@x.fr"))
+        schedules.create(s, user, agents.get_visible(s, user.id, mine), "Point", None,
+                         [1], "08:00", "Europe/Paris", at=T_CREATE)
+    with db.session() as s:
+        assert len(schedules.fire_due(s, at=MON, offered_models=never)) == 1
+    with db.session() as s:
+        assert s.scalar(select(AgentRun.agent_id)) == mine
+
+
 def test_an_occurrence_is_skipped_when_its_agent_is_no_longer_the_persons_to_use():
     app, _ = app_with(SCRIPT)
     alice = login(app, "a@x.fr")

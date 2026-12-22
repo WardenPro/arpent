@@ -196,6 +196,8 @@ def _cached_listings(
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
+    # equivalent mutant: every condition is joined by AND, so any of them can carry this
+    # one, and it says nothing more once `kind` is set to something else than a car
     where[-1] += cars.sql(kind)
     rows = query(
         f"""SELECT id, kind, property_type, title, price, surface, rooms, dpe,

@@ -355,6 +355,7 @@ def already_told(db: Session, user_id: str, events: list[alerts.Event]) -> set[t
         return set()
     rows = db.execute(select(Notification.listing_id, Notification.event_at).where(
         Notification.user_id == user_id, Notification.kind.in_(("ai_pick", "price_drop")),
+        # equivalent mutant: naming the ads only spares reading the other notifications
         Notification.listing_id.in_({e.listing_id for e in events})))
     return {(lid, at) for lid, at in rows}
 

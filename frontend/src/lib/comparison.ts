@@ -25,6 +25,7 @@ export function comparable(kind: ListingCard['kind']): boolean {
 export function bestOf(values: (number | null)[], better: 'low' | 'high'): boolean[] {
   const known = values.filter((v) => v !== null)
   const best = better === 'low' ? Math.min(...known) : Math.max(...known)
-  const tells = known.length > 1 && known.some((v) => v !== best)
+  // A value alone is its own best: nothing differs from it.
+  const tells = known.some((v) => v !== best)
   return values.map((v) => tells && v === best)
 }

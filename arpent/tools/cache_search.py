@@ -535,6 +535,7 @@ def prices_now(ids: list[str]) -> dict[str, dict[str, Any]]:
     marks = ",".join("?" for _ in ids)
     sql = f"SELECT id, price, last_seen_at FROM listings WHERE id IN ({marks})"  # nosec B608 — placeholders only
     with store._connect(store._DEFAULT_PATH) as conn:
+        # equivalent mutant: SQLite's rows read the names of their columns in any case
         return {r["id"]: dict(r) for r in conn.execute(sql, ids)}
 
 

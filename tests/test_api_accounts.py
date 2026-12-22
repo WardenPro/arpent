@@ -193,7 +193,7 @@ def test_one_user_never_sees_another_users_data():
     assert len(alice.get("/api/v1/me/recent").json()) == 1
 
 
-def test_a_favourite_says_its_price_now_and_when_it_was_read(tmp_path, monkeypatch):
+def test_a_favourite_says_its_price_now_and_when_it_was_read(tmp_path, monkeypatch, caplog):
     c = logged_in("a@b.fr")
     c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 300_000})
     path = tmp_path / "listings.db"
@@ -204,12 +204,20 @@ def test_a_favourite_says_its_price_now_and_when_it_was_read(tmp_path, monkeypat
     assert (fav["price"], fav["price_now"]) == (300_000, 285_000)
     assert fav["checked_at"] == pytest.approx(time.time(), abs=60)
 
+    c.put("/api/v1/me/favorites/lbc2", json={**SNAP, "id": "lbc2", "price": 200_000})
+    store.upsert_listings([(Listing(site="leboncoin", id="lbc2", url="https://x/2", title="M",
+                                    price=Money(amount=190_000)), {"kind": "for_sale"})], path=path)
+    assert {f["price"]: f["price_now"] for f in c.get("/api/v1/me/favorites").json()} == {
+        300_000: 285_000, 200_000: 190_000}
+    c.delete("/api/v1/me/favorites/lbc2")
+
     def locked(ids):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr("arpent.api.routers.me.prices_now", locked)
     (fav,) = c.get("/api/v1/me/favorites").json()
     assert (fav["price"], fav["price_now"], fav["checked_at"]) == (300_000, None, None)
+    assert "favorites: prices not read: OperationalError" in [r.getMessage() for r in caplog.records]
 
 
 def test_the_favourites_mail_is_each_persons_own_choice():

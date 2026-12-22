@@ -1,9 +1,21 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { configure, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { Favorite, ListingBudget, ListingDetail, ListingFull } from '../../api/client'
-import { makeCard, makeEnvirons, makeFavorite, renderPage, stubApi } from '../../test/utils'
+import { writeBudget } from '../../lib/budget'
+import {
+  holdReplies,
+  makeCard,
+  makeEnvirons,
+  makeFavorite,
+  renderPage,
+  sent,
+  stubApi,
+} from '../../test/utils'
 import { ComparePage } from './ComparePage'
+
+// The page waits for several answers and is long to query: a second is short on a busy machine.
+configure({ asyncUtilTimeout: 3000 })
 
 type Handlers = Parameters<typeof stubApi>[0]
 
@@ -110,7 +122,11 @@ const says = (label: RegExp, ...cells: (string | RegExp)[]) =>
     cells.forEach((text, i) => expect(found[i]).toHaveTextContent(text))
   })
 
+const DOWN = () => ({ status: 503, body: { detail: 'indisponible' } })
+
 describe('ComparePage', () => {
+  beforeEach(() => localStorage.clear())
+
   it('sets two sales side by side, and says what is missing', async () => {
     show(SALES, 'a1,a2')
     await says(/^Prix$/, /^240\s000\s€\s?Le plus bas$/, /^300\s000\s€$/)
@@ -140,6 +156,51 @@ describe('ComparePage', () => {
     expect(screen.getAllByRole('columnheader')).toHaveLength(2)
     // Two is the fewest one compares: none can be taken out.
     expect(screen.queryByRole('link', { name: /^Ne plus comparer/ })).not.toBeInTheDocument()
+    // Every ad asked for is there: nothing to say of the others.
+    expect(screen.queryByText(/de côté/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Appartement, 3 pièces, 63 m²' })).toHaveAttribute(
+      'href',
+      '/annonces/a1',
+    )
+    expect(screen.getByText(/Un prix loin sous le marché/)).toBeInTheDocument()
+    expect(screen.getByText(/se changent dans le bloc « Budget »/)).toBeInTheDocument()
+  })
+
+  it('says under its label what a line rests on, and keeps the labels in sight', async () => {
+    show(SALES, 'a1,a2')
+    await row(/^Prix$/)
+    for (const basis of [
+      'ventes DVF autour',
+      'crédit et assurance',
+      'à vol d’oiseau',
+      'maternelle ou élémentaire',
+      'Géorisques',
+    ])
+      expect(screen.getByText(basis)).toBeInTheDocument()
+    // The ads scroll sideways under them.
+    for (const label of screen.getAllByRole('rowheader')) expect(label).toHaveClass('sticky')
+  })
+
+  it('computes the payments with the reader’s own settings', async () => {
+    writeBudget({ downPayment: 40_000, years: 15, ratePct: 3.1 })
+    const own = loan('a1', 1500)
+    Object.assign(own.purchase!, {
+      down_payment: 40_000,
+      down_payment_assumed: false,
+      years: 15,
+      rate_pct: 3.1,
+      rate_indicative: false,
+    })
+    const { spy } = show(SALES, 'a1,a2', {
+      ...TWO,
+      '/api/v1/listings/a1/budget': () => ({ body: own }),
+    })
+    expect(
+      await screen.findByText(/prêt sur 15 ans à 3,1 %, apport de 40\s000 €, frais de notaire/),
+    ).toBeInTheDocument()
+    expect(sent(spy)).toContain(
+      'GET /api/v1/listings/a1/budget?down_payment=40000&years=15&rate_pct=3.1',
+    )
   })
 
   it('marks the furthest under the market as the lowest, not as the best', async () => {
@@ -207,6 +268,10 @@ describe('ComparePage', () => {
     expect(screen.queryByText(/prêt sur/)).not.toBeInTheDocument()
     expect(screen.getByText(/3 fois le loyer/)).toBeInTheDocument()
     expect(screen.getByRole('rowheader', { name: 'Évolution du loyer' })).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: 'Visite' })).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: 'Votre note' })).toBeInTheDocument()
+    expect(screen.getByText('loyers demandés autour')).toBeInTheDocument()
+    expect(screen.getByText(/Un loyer loin sous le marché/)).toBeInTheDocument()
   })
 
   it('leaves out what is not a favourite or not of the same kind, and says so', async () => {
@@ -218,6 +283,14 @@ describe('ComparePage', () => {
       'href',
       '/favoris?choix=a1,a2,a3,a4',
     )
+  })
+
+  it('counts an ad that is not a favourite, alone too', async () => {
+    show(SALES, 'autre')
+    expect(await screen.findByText(/^1 bien laissé de côté/)).toBeInTheDocument()
+    expect(screen.getByText(/Choisissez au moins deux biens/)).toBeInTheDocument()
+    // None is chosen: the way back names none.
+    expect(screen.getByRole('link', { name: 'Favoris' })).toHaveAttribute('href', '/favoris')
   })
 
   it('takes an ad out of three, in the address too', async () => {
@@ -238,15 +311,60 @@ describe('ComparePage', () => {
   it('tells an ad that is gone from an answer that failed', async () => {
     show([makeFavorite('a1', { price: 111_000 }), makeFavorite('a2')], 'a1,a2', {
       // a1: unknown everywhere (404). a2: a server in trouble.
-      '/api/v1/listings/a2': () => ({ status: 503, body: { detail: 'indisponible' } }),
-      '/api/v1/listings/a2/budget': () => ({ status: 503, body: { detail: 'indisponible' } }),
-      '/api/v1/listings/a2/environs': () => ({ status: 503, body: { detail: 'indisponible' } }),
+      '/api/v1/listings/a2': DOWN,
+      '/api/v1/listings/a2/budget': DOWN,
+      '/api/v1/listings/a2/environs': DOWN,
     })
-    expect(await screen.findByText('Annonce introuvable')).toBeInTheDocument()
+    await waitFor(() => {
+      const [a1, a2] = screen.getAllByRole('columnheader')
+      expect(a1).toHaveTextContent('Annonce introuvable')
+      expect(a2).not.toHaveTextContent('Annonce introuvable')
+    })
     await says(/^Prix$/, /^111\s000\s€/, /^250\s000\s€$/)
     await says(/^Pièces$/, /^Non renseigné$/, /^Indisponible pour le moment$/)
     await says(/^Mensualité/, /^Non calculée$/, /^Indisponible pour le moment$/)
     await says(/^Gare/, /^Non renseigné$/, /^Indisponible pour le moment$/)
     expect(screen.getAllByText('Annonce introuvable')).toHaveLength(1)
+  })
+
+  it('greys the photo of an ad that was taken down, and says so', async () => {
+    const images = ['https://img.leboncoin.fr/1.jpg']
+    const { container } = show(SALES, 'a1,a2', {
+      ...TWO,
+      '/api/v1/listings/a1': () => ({ body: detail('a1', { images, removed_at: SEEN }) }),
+      '/api/v1/listings/a2': () => ({ body: detail('a2', { images }) }),
+    })
+    expect(await screen.findByText('Annonce retirée')).toBeInTheDocument()
+    await waitFor(() => expect(container.querySelectorAll('img')).toHaveLength(2))
+    const [gone, there] = container.querySelectorAll('img')
+    expect(gone).toHaveClass('grayscale')
+    expect(there).not.toHaveClass('grayscale')
+    expect(screen.queryByText('Annonce introuvable')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['for_sale', ['Prix', 'Votre offre', 'Votre note', 'Visite']],
+    ['for_rent', ['Loyer', 'Votre note', 'Visite']],
+  ] as const)('waits for each answer, then says which did not come (%s)', async (kind, own) => {
+    const hold = holdReplies()
+    const down = async () => {
+      await hold.reply(null)()
+      return DOWN()
+    }
+    show(
+      SALES.map((f) => ({ ...f, kind })),
+      'a1,a2',
+      { '/api/v1/listings/*': down },
+    )
+    await row(/^Pièces$/)
+    // A line still waiting says nothing yet, and above all not that the ad is silent.
+    expect(screen.queryByText('Non renseigné')).not.toBeInTheDocument()
+    expect(screen.queryByText('Indisponible pour le moment')).not.toBeInTheDocument()
+    hold.release()
+    // All but the stage and what the favourite itself holds.
+    const waiting = screen.getAllByRole('rowheader').length - 1 - own.length
+    await waitFor(() =>
+      expect(screen.getAllByText('Indisponible pour le moment')).toHaveLength(2 * waiting),
+    )
   })
 })

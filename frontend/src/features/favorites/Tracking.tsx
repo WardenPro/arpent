@@ -30,8 +30,10 @@ const HALF_TYPED = 'half'
 function changes(draft: Draft, favorite: Favorite): FavoritePatch {
   const patch: FavoritePatch = {}
   if (draft.note !== undefined && draft.note !== favorite.note) patch.note = draft.note
-  if (draft.visit !== undefined && draft.visit !== visitField(favorite.visit_at)) {
-    const at = readVisit(draft.visit)
+  const kept = visitField(favorite.visit_at)
+  const visit = draft.visit ?? kept
+  if (visit !== kept) {
+    const at = readVisit(visit)
     if (at !== undefined) patch.visit_at = at
   }
   if (draft.offer !== undefined) {
@@ -137,6 +139,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const INPUT = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
 
 function Fields({ favorite, form }: { favorite: Favorite; form: Form }) {
@@ -149,7 +152,10 @@ function Fields({ favorite, form }: { favorite: Favorite; form: Form }) {
   const rental = favorite.kind === 'for_rent'
   return (
     <div className="flex flex-col gap-3" onBlur={flush}>
-      <div className={rental ? '' : 'grid grid-cols-1 gap-3 @sm:grid-cols-2'}>
+      <div
+        // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+        className={rental ? '' : 'grid grid-cols-1 gap-3 @sm:grid-cols-2'}
+      >
         <div>
           <label className="block">
             <span className="text-muted">Visite</span>
@@ -218,7 +224,11 @@ function SaveState({ form: { track, waiting, save } }: { form: Form }) {
   else if (track.isSuccess && !waiting) state = 'Enregistré'
   return (
     <>
-      <p role="status" className={state ? 'text-xs text-muted' : 'sr-only'}>
+      <p
+        role="status"
+        // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+        className={state ? 'text-xs text-muted' : 'sr-only'}
+      >
         {state}
       </p>
       {track.isError && waiting && (
