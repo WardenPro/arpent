@@ -1,8 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api/client'
-import { formatVisit, hasTracking, readOffer, readVisit, refusal, visitField } from './tracking'
+import {
+  formatVisit,
+  hasTracking,
+  readOffer,
+  readVisit,
+  refusal,
+  STAGES,
+  visitField,
+} from './tracking'
 
 const NOTHING = { note: '', visit_at: null, offer_amount: null }
+
+it('a favourite goes through every stage the server knows, in the order of a purchase', () => {
+  expect(STAGES).toEqual([
+    ['to_review', 'À étudier'],
+    ['to_contact', 'À contacter'],
+    ['visit', 'Visite'],
+    ['offer', 'Offre'],
+    ['agreement', 'Compromis'],
+    ['discarded', 'Écarté'],
+  ])
+})
 
 describe('hasTracking', () => {
   it('is what removing the favourite would delete, and blanks are nothing', () => {
