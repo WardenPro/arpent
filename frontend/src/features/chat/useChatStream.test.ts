@@ -113,6 +113,28 @@ describe('useChatStream', () => {
     expect(show).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['action', true],
+    ['listings', false],
+  ])('a block « %s »: the account is read again, %s', async (type, again) => {
+    stubApi({
+      'POST /api/v1/chats/c1/messages': () => ({
+        sse: [
+          ['token', { text: 'C’est fait.', type: 'action' }],
+          ['ui_block', { type }],
+        ],
+      }),
+    })
+    const { client, wrapper } = session()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const { result } = renderHook(() => useChatStream('c1'), { wrapper })
+    await act(() => result.current.send('Ajoute-la'))
+    const favorites = invalidate.mock.calls.filter(
+      ([filters]) => String(filters?.queryKey) === 'me,favorites',
+    )
+    expect(favorites).toHaveLength(again ? 1 : 0)
+  })
+
   it('opens a panel only for a block delivered to the visible page', async () => {
     const { client, wrapper } = session()
     const hold = holdReplies()

@@ -113,6 +113,15 @@ async def test_a_restart_mid_call_fails_fast_and_the_next_call_works(server: Ser
         assert await box.call("quick", {}) == ('"ok"', False)
 
 
+async def test_a_lost_call_stays_counted_through_a_call_that_never_ran(server: Server):
+    async with await _connected(server) as box:
+        box.lost_calls = 1
+        server.kill()
+        server.start()
+        assert await box.call("quick", {}) == ('"ok"', False)
+        assert box.lost_calls == 1
+
+
 async def test_a_restart_between_calls_is_invisible(server: Server):
     async with await _connected(server) as box:
         assert await box.call("quick", {}) == ('"ok"', False)

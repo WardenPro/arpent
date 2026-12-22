@@ -35,9 +35,10 @@ export function FavoriteButton({
         aria-pressed={on}
         aria-label={on ? 'Retirer des favoris' : 'Ajouter aux favoris'}
         onClick={press}
+        // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
         className={`rounded-full bg-black/45 p-1.5 text-white backdrop-blur hover:bg-black/65 ${className}`}
       >
-        <Heart size={16} className={on ? 'fill-accent text-accent' : ''} />
+        <Heart size={16} className={on ? 'fill-accent text-accent' : undefined} />
       </button>
       {asking && (
         <Modal title="Retirer ce favori ?" onClose={() => setAsking(false)}>

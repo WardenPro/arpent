@@ -254,7 +254,30 @@ def test_the_general_agent_is_capped():
                        "deux fois")):
         text, evs = asyncio.run(box.consult(args))
         assert why in text and evs == []
-    assert council.consult_agents().input_schema["properties"]["consultations"]["maxItems"] == 3
+
+
+def test_the_consultation_is_described_to_the_model_word_for_word():
+    from arpent.assistant import council
+
+    tool = council.consult_agents()
+    assert tool.name == "consult_agents"
+    assert tool.description.startswith(
+        "Pose une question à 1 à 3 agents spécialisés du site, en parallèle, et renvoie leurs "
+        "réponses. Eux seuls ont les données et les calculateurs : tout chiffre (crédit, budget, "
+        f"prix, rendement) passe par eux. {council.MAX_ROUNDS} appels au plus par question. "
+        "Agents :\n- ")
+    assert tool.input_schema == {
+        "type": "object",
+        "properties": {"consultations": {
+            "type": "array", "minItems": 1, "maxItems": 3,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "agent": {"type": "string", "enum": [s.slug for s in agents.offered()]},
+                    "question": {"type": "string", "maxLength": 2000,
+                                 "description": "question autonome, avec le lieu, le budget, etc."}},
+                "required": ["agent", "question"]}}},
+        "required": ["consultations"]}
 
 
 def test_the_general_agent_delegates_every_sum():

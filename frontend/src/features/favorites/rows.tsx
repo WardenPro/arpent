@@ -66,17 +66,25 @@ const eur = (v: number) => `${n.format(v)} €`
 const shown = (v: number | null | undefined) => (v == null ? null : Math.round(v))
 /** A rent per m² is shown to the cent. */
 const shownCents = (v: number | null | undefined) => (v == null ? null : Math.round(v * 100))
-const shownDistance = (m: number | null | undefined) =>
-  shown(m != null && m >= 1000 ? Math.round(m / 100) * 100 : m)
+/** Under a kilometre a distance is shown to the metre, beyond to the hundred. */
+const shownDistance = (m: number | null | undefined) => {
+  if (m == null) return null
+  // Stryker disable next-line EqualityOperator: 1 000 m reads 1 000 rounded either way
+  return m >= 1000 ? Math.round(m / 100) * 100 : Math.round(m)
+}
+
+/** A plot is priced on its land, a parking space as a whole: neither compares with a home. */
+const NOT_BY_LIVING_AREA: ListingCard['property_type'][] = ['land', 'parking']
 
 /** A price that says nothing beside another: a life annuity, a share. */
 const plain = (c: Column) => !c.card.price_warning
 
 /** The nearest place of these kinds, and how far they were looked for. */
 function nearest(categories: NearbyCategory[] | undefined, keys: string[]) {
+  // Stryker disable next-line ArrayDeclaration: a stand-in entry has no key, so the filter drops it
   const looked = (categories ?? []).filter((c) => keys.includes(c.key))
   if (looked.length === 0) return null
-  const found = looked.flatMap((c) => c.nearest ?? [])
+  const found = looked.flatMap((c) => c.nearest)
   return {
     metres: found.length ? Math.min(...found.map((p) => p.distance_m)) : null,
     radius: Math.max(...looked.map((c) => c.radius_m)),
@@ -107,12 +115,13 @@ function distanceCell(to: ReturnType<typeof distance>): ReactNode {
 
 /** The rents asked around: the closest scale with enough ads for a median. */
 function rentGap(c: Column): number | null {
-  const local = c.detail.data?.rents?.summaries?.find((s) => s.median != null)
+  const local = c.detail.data?.rents?.summaries.find((s) => s.median != null)
   if (local?.median == null || c.card.price == null) return null
   return (1 - c.card.price / local.median) * 100
 }
 
 function priceMoves(detail?: ListingDetail): ReactNode {
+  // Stryker disable next-line ArrayDeclaration: a stand-in entry has no price, and priceLevels drops it
   const levels = priceLevels(detail?.price_history ?? [])
   const first = levels[0]
   if (!first) return null
@@ -177,12 +186,11 @@ const SALE: Row[] = [
     label: 'Prix au m²',
     source: 'detail',
     cell: ({ card }) => formatPpsqm(card.price_per_sqm),
-    // A plot is priced on its land, a parking space as a whole: neither compares with a home.
     best: {
       is: 'low',
       word: 'Le plus bas',
       value: ({ card }) =>
-        ['land', 'parking'].includes(card.property_type ?? '') ? null : shown(card.price_per_sqm),
+        NOT_BY_LIVING_AREA.includes(card.property_type) ? null : shown(card.price_per_sqm),
     },
   },
   {

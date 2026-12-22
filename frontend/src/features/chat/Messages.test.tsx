@@ -47,6 +47,11 @@ describe('Messages', () => {
     expect(screen.getByText('Votre budget')).toBeInTheDocument()
   })
 
+  it('a question without documents has no list of them', () => {
+    draw([makeMessage(1, { content: 'Budget ?', documents: undefined })], { ...LIVE, baseline: 1 })
+    expect(screen.queryByRole('list', { name: 'Documents joints' })).toBeNull()
+  })
+
   it('draws the live turn until its stored copy arrives, never both', () => {
     draw(STORED, LIVE)
     expect(screen.getAllByText('Budget ?')).toHaveLength(1)

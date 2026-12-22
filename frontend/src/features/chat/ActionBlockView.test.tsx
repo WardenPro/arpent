@@ -72,6 +72,8 @@ function account({
 
 const show = (block: ActionBlock) => renderPage(<ActionBlockView block={block} />)
 const title = () => screen.getByRole('status')
+/** The tick beside the title: what it says is in place, not a question. */
+const ticked = () => title().querySelector('svg') !== null
 const button = (name: string) => screen.getByRole('button', { name })
 const click = async (name: string) => {
   await waitFor(() => expect(button(name)).toBeEnabled())
@@ -92,6 +94,8 @@ describe('a favourite', () => {
     const card = screen.getByRole('group', { name: 'Action : T3 vue mer' })
     // Before the account is read: what the block says, and nothing to press yet.
     expect(title()).toHaveTextContent('Ajoutée à vos favoris')
+    expect(ticked()).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(button('Annuler')).toBeDisabled()
     expect(within(card).getByText(/^310\s000\s€ · La Ciotat$/)).toBeInTheDocument()
     expect(within(card).getByRole('link', { name: 'Voir l’annonce' })).toHaveAttribute(
@@ -102,7 +106,23 @@ describe('a favourite', () => {
     await waitFor(() => expect(title()).toHaveTextContent('Cette annonce n’est plus dans vos'))
     expect(sent(spy)).toContain('DELETE /api/v1/me/favorites/ad1')
     expect(state.favorites).toEqual([])
+    expect(ticked()).toBe(false)
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('other favourites are not this one', async () => {
+    account({ favorites: [{ ...LISTING, id: 'other' }] })
+    show(added)
+    await waitFor(() => expect(title()).toHaveTextContent('Cette annonce n’est plus dans vos'))
+  })
+
+  it('taken away elsewhere, « Annuler » keeps it again and writes nothing on it', async () => {
+    const { state, spy } = account()
+    show({ type: 'action', action: 'remove_favorite', done: false, listing: LISTING })
+    await click('Annuler')
+    await waitFor(() => expect(state.favorites).toEqual([LISTING]))
+    await waitFor(() => expect(title()).toHaveTextContent('Retirer cette annonce de vos favoris ?'))
+    expect(sent(spy)).not.toContain('PATCH /api/v1/me/favorites/ad1')
   })
 
   it('removed elsewhere since: the card says so, whatever the block says', async () => {
@@ -115,6 +135,7 @@ describe('a favourite', () => {
     const { state } = account()
     show({ ...added, done: false })
     expect(title()).toHaveTextContent('Ajouter cette annonce à vos favoris ?')
+    expect(ticked()).toBe(false)
     await click('Ajouter')
     await waitFor(() => expect(title()).toHaveTextContent('Ajoutée à vos favoris'))
     expect(state.favorites).toEqual([LISTING])
@@ -127,6 +148,7 @@ describe('a favourite', () => {
     expect(state.favorites).toEqual([LISTING])
     await click('Retirer')
     await waitFor(() => expect(title()).toHaveTextContent('Retirée de vos favoris'))
+    expect(ticked()).toBe(true)
     expect(state.favorites).toEqual([])
     await click('Annuler')
     await waitFor(() => expect(title()).toHaveTextContent('Retirer cette annonce de vos favoris ?'))
@@ -171,15 +193,16 @@ describe('a favourite', () => {
     account({ favorites: [TRACKED] })
     show(added)
     await waitFor(() => expect(title()).toHaveTextContent('Ajoutée à vos favoris, suivie depuis'))
+    expect(ticked()).toBe(true)
     expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('an ad with neither title, price nor town still has a card', () => {
     account()
     show({ ...added, listing: { ...LISTING, title: null, price: null, city: null } })
-    expect(screen.getByRole('group', { name: 'Action : Annonce' })).toHaveTextContent(
-      'Prix non communiqué',
-    )
+    const card = screen.getByRole('group', { name: 'Action : Annonce' })
+    // The price alone: no « · » left hanging for the town.
+    expect(within(card).getByText('Prix non communiqué')).toBeInTheDocument()
   })
 
   it('a refusal is said, and nothing pretends to have changed', async () => {
@@ -231,8 +254,11 @@ describe('a saved search', () => {
     show(saved)
     const card = screen.getByRole('group', { name: 'Action : La Ciotat' })
     expect(title()).toHaveTextContent('Alerte créée')
+    expect(ticked()).toBe(true)
     expect(card).toHaveTextContent('Vente · La Ciotat · Vue mer')
-    expect(card).toHaveTextContent('Alertes : nouvelles annonces, baisses de prix')
+    expect(within(card).getByText('Alertes : nouvelles annonces, baisses de prix').tagName).toBe(
+      'P',
+    )
     expect(screen.getByRole('link', { name: 'Voir la recherche' })).toHaveAttribute(
       'href',
       '/annonces?city=La+Ciotat&q=vue+mer',
@@ -247,13 +273,21 @@ describe('a saved search', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it('gone since, the others are not this one', async () => {
+    account({ searches: [{ ...ROW, id: 'other' }] })
+    show(saved)
+    await waitFor(() => expect(title()).toHaveTextContent('n’est plus enregistrée'))
+  })
+
   it.each([
+    ['its price drops', { alert_price_drop: false }, 'Alertes : nouvelles annonces'],
     ['its alerts', { alert_new: false }, 'Alertes : baisses de prix'],
     ['its veille', { watch: true }, 'Alertes : nouvelles annonces, baisses de prix'],
   ])('set since on another page (%s), it is no longer undone from here', async (_, change, now) => {
     account({ searches: [{ ...ROW, ...change }] })
     show(saved)
     await waitFor(() => expect(title()).toHaveTextContent('Recherche enregistrée, réglée depuis'))
+    expect(ticked()).toBe(true)
     expect(screen.getByRole('group')).toHaveTextContent(now)
     expect(screen.queryByRole('button')).toBeNull()
   })
@@ -313,6 +347,7 @@ describe('the alerts of a search', () => {
     )
     await click('Couper')
     await waitFor(() => expect(title()).toHaveTextContent('Alertes coupées'))
+    expect(ticked()).toBe(true)
     await click('Annuler')
     await waitFor(() => expect(title()).toHaveTextContent('Couper ces alertes ?'))
     expect(state.bodies).toEqual([OFF, ON])
@@ -343,7 +378,7 @@ describe('the alerts of a search', () => {
     await waitFor(() => expect(title()).toHaveTextContent('Alertes modifiées depuis'))
     expect(screen.queryByRole('button')).toBeNull()
     unmount()
-    state.searches = []
+    state.searches = [{ ...ROW, id: 'other' }]
     show(cut)
     await waitFor(() => expect(title()).toHaveTextContent('n’est plus enregistrée'))
     expect(screen.queryByRole('button')).toBeNull()

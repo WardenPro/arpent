@@ -190,6 +190,7 @@ export function cardOf(saved: Favorite): ListingCard {
  * note typed right after the heart waits for the favourite to exist, and the
  * last text typed is the last one written.
  */
+// Stryker disable next-line StringLiteral: any id does, only these writes share it
 const FAVORITE_WRITES = { id: 'favorites' }
 /** A tracking save under way, by ad: the heart looks for one before it deletes. */
 export const trackingKey = (id: string) => ['favorite', id, 'track'] as const

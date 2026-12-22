@@ -1,6 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SearchFilters } from '../api/client'
-import explorerQueries from '../../../tests/contracts/explorer_queries.json'
 import {
   applyParsed,
   chipsFromFilters,
@@ -10,6 +11,17 @@ import {
   paramsFromFilters,
   removeChip,
 } from './searchParams'
+
+// Shared with the Python tests. Looked for upwards: the mutation run copies the front
+// two folders deeper (`frontend/.stryker-tmp/sandbox-…`), where no relative path holds.
+function contract(name: string) {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'tests/contracts', name)) && dir !== dirname(dir)) dir = dirname(dir)
+  return JSON.parse(readFileSync(join(dir, 'tests/contracts', name), 'utf8')) as {
+    filters: SearchFilters
+    query: string
+  }[]
+}
 
 describe('searchParams', () => {
   it('round-trips filters through the URL, dropping defaults', () => {
@@ -31,7 +43,7 @@ describe('searchParams', () => {
 
   // The assistant saves searches in this very format: tests/test_assistant_actions.py
   // reads the same file.
-  it.each(explorerQueries)('writes $query', ({ filters, query }) => {
+  it.each(contract('explorer_queries.json'))('writes $query', ({ filters, query }) => {
     expect(paramsFromFilters(filters as SearchFilters).toString()).toBe(query)
     const { kind, ...rest } = filters
     expect(filtersFromParams(new URLSearchParams(query))).toEqual(

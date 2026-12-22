@@ -11,6 +11,7 @@ import { FavoriteCard } from './FavoriteCard'
 
 // Everything in one grid: a favourite that changes stage is moved, not drawn
 // anew, and the keyboard stays on the field that moved it.
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const GRID = 'mt-5 grid grid-cols-1 gap-4 @4xl/workspace:grid-cols-2'
 
 /**

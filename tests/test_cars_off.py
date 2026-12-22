@@ -36,6 +36,7 @@ from arpent.appdb.models import (
 )
 from arpent.assistant import agents, council, loop, mcp_bridge, schedules
 from arpent.indexer import __main__ as indexer
+from arpent.settings import Settings
 from arpent.tools import cache_search, environs, listing_budget, query_parse
 from arpent.web import app as legacy, data
 from arpent.worker import alerts, favorites, mail, push, watch
@@ -161,6 +162,9 @@ def test_the_guide_has_no_car_sheet(switch):
         assert playbook.guide(text)["error"] == cars.REFUSED
     for text in ("autour de Nancy", "une bonne occasion à Lyon", "maison car trop petit"):
         assert "error" not in playbook.guide(text)
+    # A word of the trade alone is no car: nothing says one is for sale.
+    assert playbook.resolve("chauffage diesel") is None
+    assert playbook.resolve("the used car a d occasion occasions") == cars.SHEET
     switch(True)
     assert playbook.guide("voiture")["intent"] == "voiture"
 
@@ -215,7 +219,22 @@ def test_the_old_map_offers_cars_only_when_they_are_on(site, switch):
     assert "if (!('cars' in document.body.dataset)) delete KINDS.car;" in script
     assert "data-cars" not in site.get("/legacy").text
     switch(True)
-    assert "<body data-cars>" in site.get("/legacy").text
+    with_cars = site.get("/legacy").text
+    assert "<body data-cars>" in with_cars
+    switch(False)
+    assert with_cars.replace("<body data-cars>", "<body>") == site.get("/legacy").text
+
+
+def test_only_a_car_word_makes_free_text_a_car_search(switch):
+    switch(True)
+    assert query_parse.parse("peugeot 208", lookup={}.get)["filters"]["kind"] == "car"
+    assert "kind" not in query_parse.parse("lumineux", lookup={}.get)["filters"]
+
+
+def test_the_start_up_line_says_whether_cars_are_on(switch):
+    assert Settings().describe().endswith(" cars=off")
+    switch(True)
+    assert Settings().describe().endswith(" cars=on")
 
 
 # ----------------------------------------------------- what people had saved
@@ -350,7 +369,7 @@ def test_notifications_of_a_deleted_car_search_are_hidden_too(explorer, switch):
     assert page["unread"] == 1 and len(page["items"]) == 3
 
 
-def test_notifications_are_shown_when_listings_db_cannot_be_read(explorer, monkeypatch):  # noqa: F811
+def test_notifications_are_shown_when_listings_db_cannot_be_read(explorer, monkeypatch, caplog):  # noqa: F811
     import duckdb
 
     def broken(ids):
@@ -360,20 +379,32 @@ def test_notifications_are_shown_when_listings_db_cannot_be_read(explorer, monke
     c = login(app, "a@x.fr")
     _notify(_uid("a@x.fr"), CAR)
     monkeypatch.setattr(cache_search, "car_ids", broken)
-    r = c.get("/api/v1/notifications")
+    with caplog.at_level(logging.WARNING, "arpent.notices"):
+        r = c.get("/api/v1/notifications")
     assert r.status_code == 200 and r.json()["unread"] == 1
+    assert {r.getMessage() for r in caplog.records if r.name == "arpent.notices"} == {
+        "notifications: kinds of ads not read: IOException"}
 
 
-def test_the_kinds_are_read_in_one_bounded_query_latest_first(monkeypatch):
+def test_the_kinds_are_read_in_one_bounded_query_latest_first(monkeypatch, switch):
     app, _ = app_with([{"text": "ok"}])
     c = login(app, "a@x.fr")
-    for listing in ("oldest", "middle", "latest"):
+    switch(True)
+    _saved_with_cars(c)
+    switch(False)
+    with db.session() as s:
+        flats = s.scalar(select(SavedSearch.id).where(SavedSearch.name == "Nancy"))
+    for listing in ("b-oldest", "a-middle", "c-latest"):  # neither sorted by name nor the reverse
         _notify(_uid("a@x.fr"), listing)
+    # What a search found says what it is about, and another person's ads are not read.
+    login(app, "b@x.fr")
+    _notify(_uid("a@x.fr"), "from-a-search", flats)
+    _notify(_uid("b@x.fr"), "of-somebody-else")
     asked = []
     monkeypatch.setattr(notices, "LOOKED_UP", 2)
     monkeypatch.setattr(cache_search, "car_ids", lambda ids: asked.append(ids) or set())
     c.get("/api/v1/notifications")
-    assert asked == [["latest", "middle"]]
+    assert asked == [["c-latest", "a-middle"]]
 
 
 # -------------------------------------------------------------- the worker
@@ -410,6 +441,29 @@ def test_a_car_alert_queued_before_the_switch_is_never_sent(explorer, switch):  
     switch(True)  # still on the page, but no late message
     assert send() == (0, 0)
     assert c.get("/api/v1/notifications").json()["unread"] == 3
+
+
+def test_the_log_counts_the_car_notifications_left_unsent(explorer, switch, caplog):  # noqa: F811
+    app, _ = app_with([{"text": "ok"}])
+    switch(True)
+    c = login(app, "a@x.fr")
+    uid = _uid("a@x.fr")
+    _saved_with_cars(c)
+    with db.session() as s:
+        autos = s.scalar(select(SavedSearch.id).where(SavedSearch.name == "Autos"))
+    switch(False)
+
+    def left_unsent() -> list[str]:
+        caplog.clear()
+        with caplog.at_level(logging.INFO, "arpent.notices"), db.session() as s:
+            notices.to_send(s, s.scalars(select(Notification)).all(), "pushed")
+        return [r.getMessage() for r in caplog.records if r.name == "arpent.notices"]
+
+    _notify(uid, "seaview")
+    assert left_unsent() == []
+    _notify(uid, CAR)
+    _notify(uid, "another-car", autos)
+    assert left_unsent() == ["notifications: 2 about cars left unsent (pushed)"]
 
 
 def test_car_alerts_alone_send_nothing_while_cars_are_off(explorer, switch):  # noqa: F811

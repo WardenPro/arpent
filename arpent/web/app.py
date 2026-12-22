@@ -202,6 +202,7 @@ async def risks(request: Request) -> JSONResponse:
 def page() -> HTMLResponse:
     """The map's page, told whether to offer cars (`arpent.cars`): map.js drops their
     button without this attribute."""
+    # equivalent mutant: "UTF-8" names the same codec, and None reads the locale's, UTF-8 here
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     return HTMLResponse(html.replace("<body>", "<body data-cars>") if cars.enabled() else html)
 

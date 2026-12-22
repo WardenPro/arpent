@@ -68,9 +68,12 @@ export function ComparisonTable({
           {/* On a phone the third ad shows its edge: one sees there is more to scroll to. */}
           <colgroup>
             <col className="w-22 @3xl/table:w-48" />
-            {ids.map((id) => (
-              <col key={id} className="w-34 @3xl/table:w-52" />
-            ))}
+            {
+              // Stryker disable next-line ArrowFunction: the columns' widths only, no behaviour hangs on it
+              ids.map((id) => (
+                <col key={id} className="w-34 @3xl/table:w-52" />
+              ))
+            }
           </colgroup>
           <thead>
             <tr>
@@ -149,6 +152,7 @@ function assumptions(loan: PurchaseBudget): string {
 // The labels stay in place while the ads scroll past them.
 const LABEL =
   'sticky left-0 z-10 border-r border-line bg-panel p-2 text-left align-top @3xl/table:p-3'
+// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const CELL = 'border-t border-line p-2 align-top wrap-break-word @3xl/table:p-3'
 
 function RowLabel({ label, basis }: { label: string; basis?: string }) {
@@ -198,6 +202,9 @@ function Best({ word }: { word: string }) {
 const nameOf = ({ card, favorite, detail }: Column) =>
   detail.data ? describe(card) : (favorite?.title ?? describe(card))
 
+// Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
+const NO_CLASS = ''
+
 function AdHead({ column, others }: { column: Column; others: string[] }) {
   const { card, detail } = column
   const { state } = useLocation()
@@ -213,7 +220,7 @@ function AdHead({ column, others }: { column: Column; others: string[] }) {
             src={imageUrl(photo)}
             alt=""
             seed={card.id}
-            className={`absolute inset-0 size-full object-cover ${gone ? 'opacity-50 grayscale' : ''}`}
+            className={`absolute inset-0 size-full object-cover ${gone ? 'opacity-50 grayscale' : NO_CLASS}`}
           />
         ) : (
           <PlaceholderPhoto seed={card.id} label="" className="absolute inset-0 size-full" />

@@ -255,6 +255,7 @@ def of_chat(db: Session, chat: Chat) -> Optional[Agent]:
     """Who answers in this conversation; None is the site's own assistant. It also takes
     over the car agent's conversations while cars are switched off: they stay readable,
     and a new message is answered by an assistant that says it covers property only."""
+    # equivalent mutant: no row has a null id, so looking for one finds None too
     agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
     return None if hidden(agent) else agent
 
