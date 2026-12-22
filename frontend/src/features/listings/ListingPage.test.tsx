@@ -1,5 +1,6 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Link } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { makeCard, makeEnvirons, renderPage, sent, stubApi } from '../../test/utils'
 import { ListingPage } from './ListingPage'
@@ -474,6 +475,47 @@ describe('ListingPage', () => {
       /^1 vente affichée · médiane de cet échantillon 4.400 €\/m²$/,
     )
     expect(screen.queryByText(/€\/m² de ce bien/)).not.toBeInTheDocument()
+  })
+
+  it('opens a sale on the sales and the price per m², with no rents to switch to', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: { listing: flat, sales: [{ date: '2024-01-01', ppsqm: 4400 }] },
+      }),
+    })
+    page()
+    expect(await screen.findByRole('heading', { name: 'Marché' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('table', { name: 'Ventes comparables à proximité' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Prix affichés' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Loyers aux alentours' })).not.toBeInTheDocument()
+  })
+
+  it('opens every rental on its rents, even after the sales of another one', async () => {
+    const rental = (id: string) => () => ({
+      body: {
+        listing: { ...flat, id, kind: 'for_rent', price: 900, market: null },
+        sales: [{ date: '2024-01-01', ppsqm: 4400 }],
+        rents: { summaries: [], nearby: [] },
+      },
+    })
+    stubApi({
+      '/api/v1/listings/a1': rental('a1'),
+      '/api/v1/listings/a2': rental('a2'),
+    })
+    renderPage(
+      <>
+        <Link to="/annonces/a2">suivante</Link>
+        <ListingPage />
+      </>,
+      { path: '/annonces/a1', route: '/annonces/:id' },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Ventes et prix au m²' }))
+    expect(screen.getByRole('heading', { name: 'Marché' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'suivante' }))
+    expect(await screen.findByRole('region', { name: 'Loyers aux alentours' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Marché' })).not.toBeInTheDocument()
   })
 
   it('shows a rental the rents around, and the sales at a click', async () => {

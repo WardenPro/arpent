@@ -105,19 +105,22 @@ machine puis lance `python scripts/verify.py <son id>` ; `STEPS` dans
 sur `ci.yml`. Renommer un job impose de mettre à jour la protection de branche et
 `STEPS` dans la même PR.
 
-## Front : un bouton avant/après et des maquettes, obligatoires
+## Front : des maquettes pour toute modification, obligatoires
 
-Chaque modification de ce que le site affiche, sans exception, se montre au
-propriétaire de deux façons, avant de demander l'accord pour la PR (étape 3 du
-flux de travail) :
+Absolument toute modification du front se montre au propriétaire en maquettes
+avant de demander l'accord pour la PR (étape 3 du flux de travail) : un écran, un
+composant, un texte, une couleur, un espacement, une icône, un état vide ou
+d'erreur, la version téléphone… La taille du changement n'est jamais une excuse.
 
+- **Des maquettes des deux versions**, avant et après, rendues avec les vrais
+  composants et les données de la démo. Elles s'ajoutent à l'URL de « Fin de
+  tâche », et la remplacent quand elle est impossible (Claude Code sur le web).
 - **Un petit bouton dans l'écran modifié** bascule entre la nouvelle version
   (affichée par défaut) et l'ancienne, pour voir la différence sur place.
   L'ancienne version garde donc ses données et ses tests. Le bouton n'est retiré
   que si le propriétaire le demande.
-- **Des maquettes des deux versions**, avant et après, rendues avec les vrais
-  composants et les données de la démo. Elles s'ajoutent à l'URL de « Fin de
-  tâche », et la remplacent quand elle est impossible (Claude Code sur le web).
+- **La vue affichée par défaut est celle du bien** : une vente ouvre sur les
+  ventes et le prix au m², une location sur les loyers.
 
 ## Un problème vu est un problème traité
 
