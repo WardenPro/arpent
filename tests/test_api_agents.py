@@ -10,11 +10,11 @@ from sqlalchemy import select
 from arpent import playbook
 from arpent.appdb import db
 from arpent.appdb.models import Agent, Chat, ToolCallLog, Usage
-from arpent.assistant import agents, mcp_bridge, profile, ui_tools
+from arpent.assistant import actions, agents, mcp_bridge, profile, ui_tools
 
 from .test_api_chats import app_with, events, login
 
-SITE_TOOLS = ui_tools.UI_NAMES | profile.NAMES
+SITE_TOOLS = ui_tools.UI_NAMES | profile.NAMES | actions.NAMES
 
 SCRIPT = [{"text": "Bonjour."}]
 
@@ -136,7 +136,7 @@ def test_a_chat_with_an_agent_gets_its_role_tools_and_model():
     assert system.role == "system" and "Tu ne fais que des calculs de budget." in system.content
     assert system.content.index("Règles") < system.content.index("Budget seul")
     # Offered: its one MCP tool plus the page's UI tools — nothing else.
-    # The site's own tools (cards, the profile) are every agent's; the rest is its list.
+    # The site's own tools (cards, the profile, favourites and alerts) are every agent's; the rest is its list.
     assert [n for n in fake.offered[0] if n not in SITE_TOOLS] == ["borrowing_capacity"]
     end = next(d for e, d in evs if e == "tool_end")
     assert end["name"] == "dossier" and not end["ok"]

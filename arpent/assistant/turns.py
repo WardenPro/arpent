@@ -152,7 +152,7 @@ class Turns:
                     async with asyncio.timeout(self.timeout):
                         async for ev in service.answer(helper, db, chat, text, model,
                                                        documents=docs, budget=self.budget,
-                                                       form=form):
+                                                       form=form, interactive=True):
                             if ev.type == "error":
                                 error = str(ev.data.get("message") or "échec")
                             follower.put(ev)

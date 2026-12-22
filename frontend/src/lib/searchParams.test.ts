@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { SearchFilters } from '../api/client'
+import explorerQueries from '../../../tests/contracts/explorer_queries.json'
 import {
   applyParsed,
   chipsFromFilters,
@@ -25,6 +27,16 @@ describe('searchParams', () => {
       'city=La+Ciotat&kind=for_rent&price_max=400000&q=vue+mer',
     )
     expect(paramsFromFilters({ kind: 'for_sale', q: '' }).toString()).toBe('')
+  })
+
+  // The assistant saves searches in this very format: tests/test_assistant_actions.py
+  // reads the same file.
+  it.each(explorerQueries)('writes $query', ({ filters, query }) => {
+    expect(paramsFromFilters(filters as SearchFilters).toString()).toBe(query)
+    const { kind, ...rest } = filters
+    expect(filtersFromParams(new URLSearchParams(query))).toEqual(
+      kind === 'for_rent' ? filters : rest,
+    )
   })
 
   it('ignores values the API would reject', () => {
