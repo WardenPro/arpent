@@ -28,7 +28,7 @@ test('README screenshots', async ({ page, browser }) => {
     .fill('Trouve-moi des appartements avec vue mer à La Ciotat')
   await page.getByRole('button', { name: 'Envoyer' }).click()
   await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
-  await page.getByRole('button', { name: 'Comparer' }).click()
+  // On a wide screen the picks open on the right by themselves.
   const right = page.getByRole('complementary', { name: 'Annonces choisies' })
   await expect(right.getByRole('article')).toHaveCount(3)
   const chatUrl = page.url()
