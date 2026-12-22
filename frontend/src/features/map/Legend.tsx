@@ -2,6 +2,8 @@ import type { CommunesMap, MapListings } from '../../api/client'
 import type { MapKind } from '../../api/map'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { formatPpsqm } from '../../lib/format'
+import { furnishedLabel } from '../../lib/furnished'
+import { Caveats, FurnishingSplit } from './FurnishingSplit'
 import { legendClasses } from './palette'
 
 const count = new Intl.NumberFormat('fr-FR')
@@ -29,6 +31,7 @@ type Props = { kind?: MapKind; data?: CommunesMap; pins?: MapListings; loading: 
 export function Legend({ data, pins, loading, kind }: Props) {
   const rental = kind === 'for_rent'
   const zone = data?.zone
+  const state = rental ? furnishedLabel(data?.furnished)?.toLowerCase() : undefined
   const overview = data?.too_wide === true
   return (
     <section
@@ -37,7 +40,8 @@ export function Legend({ data, pins, loading, kind }: Props) {
       className="mosaic-warm w-72 max-w-full rounded-2xl border border-line p-3 md:w-80 md:p-5 text-xs shadow-lg backdrop-blur"
     >
       <h2 className="font-semibold tracking-wide text-muted uppercase">
-        {rental ? 'Loyers demandés (€/m²/mois)' : 'Prix de vente (€/m², ventes)'} · zone affichée
+        {rental ? 'Loyers demandés (€/m²/mois)' : 'Prix de vente (€/m², ventes)'}
+        {state && ` · ${state}`} · zone affichée
       </h2>
       {zone && (overview ? zone.departments : zone.communes) > 0 ? (
         <>
@@ -68,6 +72,7 @@ export function Legend({ data, pins, loading, kind }: Props) {
               </li>
             ))}
           </ul>
+          {rental && zone.by_furnishing && <FurnishingSplit split={zone.by_furnishing} />}
         </>
       ) : loading ? (
         <LegendSkeleton />
@@ -76,6 +81,7 @@ export function Legend({ data, pins, loading, kind }: Props) {
       ) : (
         !overview && <p className="mt-2 text-muted">Aucune vente dans la zone.</p>
       )}
+      {rental && <Caveats lines={data?.caveats ?? []} />}
       {overview && (
         <p className="mt-2">
           Vue par département. Cliquez sur un département, ou zoomez, pour les{' '}

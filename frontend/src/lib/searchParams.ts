@@ -1,4 +1,5 @@
 import type { Chip, SearchFilters } from '../api/client'
+import { fromChoice, furnishedLabel } from './furnished'
 import { formatDistance, PROPERTY_LABELS, SCHOOL_LEVEL_LABELS, type SchoolLevel } from './format'
 
 /**
@@ -72,7 +73,10 @@ export const SORT_LABELS: Record<Sort, string> = {
 export const DEFAULT_KIND: Kind = 'for_sale'
 export const DEFAULT_SORT: Sort = 'recent'
 
-type Mutable = Record<string, string | number | null | undefined>
+type Mutable = Record<string, string | number | boolean | null | undefined>
+
+/** Furnished or not is a rental's question: any other kind drops the filter. */
+const isRental = (kind: unknown) => kind === 'for_rent'
 
 export function filtersFromParams(params: URLSearchParams): SearchFilters {
   const out: Mutable = {}
@@ -90,6 +94,8 @@ export function filtersFromParams(params: URLSearchParams): SearchFilters {
     // A stale or hand-edited URL must not reach the API as a 422.
     if (raw && (allowed as readonly string[]).includes(raw)) out[key] = raw
   }
+  const furnished = fromChoice(params.get('furnished'))
+  if (furnished !== undefined && isRental(out.kind)) out.furnished = furnished
   return out as SearchFilters
 }
 
@@ -99,6 +105,7 @@ export function paramsFromFilters(filters: SearchFilters): URLSearchParams {
     if (value == null || value === '') continue
     if (key === 'kind' && value === DEFAULT_KIND) continue
     if (key === 'sort' && value === DEFAULT_SORT) continue
+    if (key === 'furnished' && !isRental(filters.kind)) continue
     params.set(key, String(value))
   }
   // Same search, same URL, whatever order the filters were set in.
@@ -116,7 +123,7 @@ export function keywordTerms(q: string | null | undefined): string[] {
 const euros = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
 const SELLERS: Record<string, string> = { private: 'Particulier', pro: 'Professionnel' }
 
-const LABELS: [keyof SearchFilters, (v: string | number) => string][] = [
+const LABELS: [Exclude<keyof SearchFilters, 'furnished'>, (v: string | number) => string][] = [
   ['property_type', (v) => PROPERTY_LABELS[v] ?? String(v)],
   ['city', String],
   ['zipcode', String],
@@ -158,6 +165,8 @@ export function chipsFromFilters(filters: SearchFilters): Chip[] {
     const value = filters[field]
     if (value != null && value !== '') chips.push({ field, label: label(value) })
   }
+  const furnished = furnishedLabel(filters.furnished)
+  if (furnished) chips.push({ field: 'furnished', label: furnished })
   const school = schoolChip(filters)
   if (school) chips.push(school)
   for (const term of keywordTerms(filters.q)) {
@@ -187,6 +196,7 @@ export function clearFilters(filters: SearchFilters): SearchFilters {
 
 /** Fields the « Filtres » drawer edits — the count on its button. */
 export const DRAWER_FIELDS = [
+  'furnished',
   'property_type',
   'price_min',
   'price_max',
@@ -215,6 +225,8 @@ export function applyParsed(
 ): SearchFilters {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(parsed)) if (v != null) params.set(k, String(v))
-  const next = filtersFromParams(params)
-  return { ...next, kind: next.kind ?? current.kind, sort: current.sort }
+  // Set before the filters are read: « meublé » alone still filters a page of rentals.
+  const kind = filtersFromParams(params).kind ?? current.kind
+  if (kind) params.set('kind', kind)
+  return { ...filtersFromParams(params), sort: current.sort }
 }

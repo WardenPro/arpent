@@ -7,6 +7,7 @@ import {
   PROXIMITY_CAVEAT,
   SCHOOL_LEVEL_LABELS,
 } from '../../lib/format'
+import { fromChoice, FURNISHED_CHOICES } from '../../lib/furnished'
 import { DRAWER_FIELDS } from '../../lib/searchParams'
 
 interface Props {
@@ -40,6 +41,7 @@ function fromDraft(filters: SearchFilters, draft: Draft): SearchFilters {
     const raw = (draft[f] ?? '').trim()
     const n = Number(raw)
     if (raw === '' || (NUMERIC.has(f) && !(Number.isFinite(n) && n >= 0))) delete next[f]
+    else if (f === 'furnished') next[f] = fromChoice(raw)
     else next[f] = NUMERIC.has(f) ? n : raw
   }
   return next as SearchFilters
@@ -104,6 +106,34 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
               ))}
             </select>
           </Field>
+          {filters.kind === 'for_rent' && (
+            <fieldset className="text-sm">
+              <legend className="text-muted">Meublé ou non</legend>
+              <div className="mt-1 flex rounded-md border border-line p-0.5">
+                {FURNISHED_CHOICES.map(([value, label]) => (
+                  <label
+                    key={value}
+                    className="flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded px-2 text-center text-muted has-checked:bg-panel-hover has-checked:font-medium has-checked:text-fg has-focus-visible:outline-2 has-focus-visible:outline-accent"
+                  >
+                    <input
+                      type="radio"
+                      name="furnished"
+                      value={value}
+                      checked={draft.furnished === value}
+                      onChange={set('furnished')}
+                      className="sr-only"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              {draft.furnished !== '' && (
+                <p className="mt-1 text-xs text-muted">
+                  Les annonces qui ne le précisent pas sont écartées.
+                </p>
+              )}
+            </fieldset>
+          )}
           <Range label="Prix (€)" min="price_min" max="price_max" draft={draft} set={set} />
           <Range label="Surface (m²)" min="surface_min" max="surface_max" draft={draft} set={set} />
           <Field label="Pièces (minimum)">

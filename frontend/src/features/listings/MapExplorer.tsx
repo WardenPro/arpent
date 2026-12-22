@@ -111,7 +111,7 @@ export function MapExplorer(p: MapExplorerProps) {
   // Cadastral sections only have sale prices. Rents use the active ads' cells at every zoom.
   const source = kind === 'for_rent' ? 'commune' : p.choroplethSource
   const autoSource = useAutoSource(source ? null : bbox, zoom)
-  const choropleth = useChoropleth(bbox, kind, source ?? autoSource)
+  const choropleth = useChoropleth(bbox, kind, source ?? autoSource, filters.furnished ?? undefined)
   const listings = search.data?.listings ?? []
   const total = search.data?.total ?? null
 

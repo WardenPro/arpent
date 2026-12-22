@@ -1,5 +1,7 @@
 import type { MapKind } from '../../../api/map'
 import { formatPpsqm } from '../../../lib/format'
+import { furnishedLabel } from '../../../lib/furnished'
+import { Caveats, FurnishingSplit } from '../../map/FurnishingSplit'
 import { legendClasses } from '../../map/palette'
 import type { Choropleth } from './choropleth'
 
@@ -26,6 +28,7 @@ type Props = { kind?: MapKind; data?: Choropleth; loading: boolean; error: boole
 export function PriceRamp({ data, loading, error, kind }: Props) {
   const rental = kind === 'for_rent'
   const zone = data?.zone
+  const state = rental ? furnishedLabel(data?.furnished)?.toLowerCase() : undefined
   const classes = data && zone ? legendClasses(data.breaks, zone.medianPpsqm != null) : []
   return (
     <section
@@ -35,6 +38,7 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
     >
       <h2 className="font-semibold tracking-wide text-muted uppercase">
         {rental ? 'Loyers demandés (€/m²/mois)' : 'Prix de vente (€/m², ventes)'} ·{' '}
+        {state && `${state} · `}
         {data ? `par ${data.unit[0]}` : 'zone affichée'}
       </h2>
       {error ? (
@@ -74,6 +78,7 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
               · {plural(zone.units, data.unit)}
             </span>
           </p>
+          {rental && zone.byFurnishing && <FurnishingSplit split={zone.byFurnishing} />}
         </>
       ) : loading ? (
         <p className="mt-2 text-muted">Chargement des prix…</p>
@@ -82,6 +87,7 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
           {rental ? 'Aucun loyer exploitable dans la zone.' : 'Aucune vente dans la zone.'}
         </p>
       )}
+      {rental && <Caveats lines={data?.caveats ?? []} />}
     </section>
   )
 }

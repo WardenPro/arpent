@@ -1,9 +1,10 @@
 import type { CashflowFigures, CashflowInputs, CashflowLotFigures } from '../../api/chats'
+import { fromChoice, toChoice, type FurnishedChoice } from '../../lib/furnished'
 
 /** The fields of the cash-flow card's « Modifier » form (`CashflowEditor`). */
 type Name = keyof CashflowFigures
 export type Choice = 'tax_regime' | 'tax_bracket_pct' | 'property_type' | 'insee'
-type Flag = 'new_build' | 'works_financed'
+type Flag = 'new_build' | 'works_financed' | 'furnished'
 export type Amount = Exclude<Name, Choice | Flag | 'lots'>
 
 export interface Field {
@@ -17,6 +18,7 @@ export const PROPERTY: Field[] = [
   { name: 'price', label: 'Prix', unit: '€', step: 1000 },
   { name: 'rent_monthly', label: 'Loyer', unit: '€/mois', step: 10 },
   { name: 'rent_charges_monthly', label: 'Dont charges comprises', unit: '€/mois', step: 5 },
+  { name: 'furnished_premium_pct', label: 'Prime du meublé', unit: '%', step: 0.5 },
   { name: 'units', label: 'Logements (immeuble entier)', unit: '', step: 1 },
   { name: 'surface', label: 'Surface habitable', unit: 'm²', step: 1 },
   { name: 'works_cost', label: 'Travaux à l’achat', unit: '€', step: 1000 },
@@ -74,6 +76,8 @@ export interface DraftLot {
 export type Draft = Record<Amount | Choice, string> & {
   new_build: boolean
   works_financed: boolean
+  /** The state the rent stands for; '' when unknown. */
+  furnished: FurnishedChoice
   /** The lots of a property let by lots; `null` for a single rent. */
   lots: DraftLot[] | null
 }
@@ -96,6 +100,7 @@ export function draftOf(figures: Partial<CashflowInputs>): Draft {
   const draft = {
     new_build: figures.new_build === true,
     works_financed: figures.works_financed !== false,
+    furnished: toChoice(figures.furnished),
     lots: figures.lots?.map(lotDraft) ?? null,
   } as Draft
   for (const name of [...AMOUNTS, ...CHOICES]) {
@@ -107,6 +112,7 @@ export function draftOf(figures: Partial<CashflowInputs>): Draft {
 export const PROBLEMS = {
   amounts: 'Prix et loyer : des montants positifs, en euros.',
   lots: 'Chaque lot : un loyer positif, en euros.',
+  premium: 'Prime du meublé : un pourcentage de 0 à 100.',
   insee: 'Code INSEE : cinq caractères, comme 68224 ou 2A004.',
 }
 export type Problem = keyof typeof PROBLEMS
@@ -119,6 +125,8 @@ export function problemOf(draft: Draft): Problem | null {
   if (draft.lots && (!draft.lots.length || !draft.lots.every((l) => positive(l.rent_monthly)))) {
     return 'lots'
   }
+  const premium = Number(draft.furnished_premium_pct)
+  if (premium < 0 || premium > 100) return 'premium'
   if (draft.insee.trim() && !INSEE.test(draft.insee.trim())) return 'insee'
   return null
 }
@@ -138,6 +146,8 @@ export function figuresOf(draft: Draft): CashflowFigures | null {
   if (draft.tax_bracket_pct) out.tax_bracket_pct = Number(draft.tax_bracket_pct)
   if (draft.property_type) out.property_type = draft.property_type
   if (draft.insee.trim()) out.insee = draft.insee.trim()
+  const furnished = fromChoice(draft.furnished)
+  if (furnished !== undefined) out.furnished = furnished
   if (draft.new_build) out.new_build = true
   if (!draft.works_financed) out.works_financed = false
   return out as CashflowFigures

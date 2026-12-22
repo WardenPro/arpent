@@ -8,6 +8,7 @@ import {
   type CashflowFigures,
   type CashflowItem,
   type CashflowLot,
+  type CashflowPremium,
   type CashflowRegime,
   type CashflowWorks,
 } from '../../api/chats'
@@ -51,6 +52,116 @@ function Regimes({ regimes }: { regimes: CashflowRegime[] }) {
         </span>
       ))}
     </p>
+  )
+}
+
+/** The same comparison once each regime says the rent it was computed on. */
+function RegimeRents({ regimes }: { regimes: CashflowRegime[] }) {
+  return (
+    <table className="mt-2 w-full text-xs">
+      <caption className="text-left text-muted">Après impôt selon le régime</caption>
+      <thead className="text-muted">
+        <tr>
+          <th scope="col" className="py-0.5 pr-2 text-left font-normal">
+            Régime
+          </th>
+          <th scope="col" className="py-0.5 pr-2 text-right font-normal">
+            Loyer retenu
+          </th>
+          <th scope="col" className="py-0.5 text-right font-normal">
+            Par mois
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {regimes.map((r) => (
+          <tr key={r.regime} aria-current={r.chosen ? 'true' : undefined} className="align-top">
+            <th scope="row" title={r.label} className="py-0.5 pr-2 text-left font-normal">
+              {r.short}
+              {r.chosen && <span className="text-muted"> (choisi)</span>}
+            </th>
+            <td className="py-0.5 pr-2 text-right tabular-nums">
+              {r.rent_adjusted && (
+                <>
+                  <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
+                    ajusté
+                  </span>{' '}
+                </>
+              )}
+              {r.rent_monthly != null && eur(r.rent_monthly)}
+            </td>
+            <td className="py-0.5 text-right tabular-nums">
+              {r.available ? (
+                <strong className={tone(r.cashflow_after_tax)}>
+                  {signed(r.cashflow_after_tax)}
+                </strong>
+              ) : (
+                <span className="text-muted">impossible ici</span>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+const PREMIUM_ORIGIN: Record<CashflowPremium['origin'], string> = {
+  local: 'mesurée dans la commune',
+  national: 'moyenne nationale',
+  given: 'donnée avec le calcul',
+}
+
+/** The state the rent stands for, and the premium the other regimes' rent was moved by. */
+function Furnishing({ item }: { item: CashflowItem }) {
+  // A card stored before the state was asked says nothing of it.
+  if (item.furnished === undefined) return null
+  if (item.furnished === null) {
+    return (
+      <p className="mt-1 text-xs text-muted">
+        État du logement inconnu : même loyer pour tous les régimes, alors qu’un meublé se loue en
+        général plus cher.
+      </p>
+    )
+  }
+  const state = item.furnished ? 'meublé' : 'non meublé'
+  const premium = item.furnished_premium
+  if (!premium || !item.regimes?.some((r) => r.rent_adjusted)) {
+    return (
+      <p className="mt-1 text-xs text-muted">
+        Loyer d’un logement {state}, le même pour tous les régimes.
+      </p>
+    )
+  }
+  return (
+    <p className="mt-1 text-xs text-muted">
+      Loyer d’un logement {state} ; ajusté pour les régimes{' '}
+      {item.furnished ? 'de location nue' : 'du meublé'}. Prime du meublé :{' '}
+      <strong className="text-fg">{RATE.format(premium.pct)} %</strong>,{' '}
+      {PREMIUM_ORIGIN[premium.origin]}
+      {premium.origin !== 'given' && (
+        <>
+          {' '}
+          (source : <PremiumSource premium={premium} />)
+        </>
+      )}
+      .{premium.note && <span className="block text-[11px]">{premium.note}</span>}
+    </p>
+  )
+}
+
+function PremiumSource({ premium }: { premium: CashflowPremium }) {
+  // Only an https page: whatever a stored card holds, nothing else becomes a link.
+  if (!premium.source_url?.startsWith('https://')) return premium.source
+  return (
+    <a
+      href={premium.source_url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline hover:text-fg"
+    >
+      {premium.source}
+    </a>
   )
 }
 
@@ -248,7 +359,14 @@ function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?
         <strong className="text-fg">{PCT.format(y.net_after_tax_pct)} %</strong>
       </p>
 
-      {item.regimes && item.regimes.length > 0 && <Regimes regimes={item.regimes} />}
+      {item.regimes &&
+        item.regimes.length > 0 &&
+        (item.regimes.some((r) => r.rent_monthly != null) ? (
+          <RegimeRents regimes={item.regimes} />
+        ) : (
+          <Regimes regimes={item.regimes} />
+        ))}
+      <Furnishing item={item} />
 
       <details className="mt-1 text-xs">
         <summary className="cursor-pointer text-muted hover:text-fg">Détail du mois</summary>

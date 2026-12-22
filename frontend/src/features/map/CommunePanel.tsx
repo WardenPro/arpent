@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import { Link } from 'react-router'
 import type { Commune } from '../../api/client'
 import type { MapKind } from '../../api/map'
+import { Caveats, FurnishingSplit } from './FurnishingSplit'
 import { explorerHref } from './links'
 import { formatPpsqm } from '../../lib/format'
 
@@ -11,14 +12,18 @@ type Props = {
   commune: Commune
   kind: MapKind
   filters: Record<string, string>
+  /** The rentals counted: all of them when unset. */
+  furnished?: boolean
+  /** What a side of the rentals leaves out. */
+  caveats?: string[]
   onClose: () => void
 }
 
 /** A clicked commune: its market and a way into its ads. */
-export function CommunePanel({ commune, kind, filters, onClose }: Props) {
+export function CommunePanel({ commune, kind, filters, furnished, caveats = [], onClose }: Props) {
   const name = commune.commune ?? commune.code_commune
   const renting = kind === 'for_rent'
-  const filtered = Object.keys(filters).length > 0
+  const filtered = Object.keys(filters).length > 0 || furnished !== undefined
   return (
     <aside
       aria-label={`Commune : ${name}`}
@@ -43,11 +48,19 @@ export function CommunePanel({ commune, kind, filters, onClose }: Props) {
         <dt className="text-muted">{renting ? 'Locations' : 'Ventes'} en ligne</dt>
         <dd>{count.format(commune.ads)}</dd>
       </dl>
+      {renting && commune.by_furnishing && (commune.rents ?? 0) > 0 && (
+        <FurnishingSplit split={commune.by_furnishing} total={commune.rents ?? 0} />
+      )}
       <p className="mt-2 text-xs text-muted">
-        Total de la commune dans la zone affichée, tous critères confondus.
+        Total de la commune dans la zone affichée,{' '}
+        {furnished === undefined
+          ? 'tous critères confondus'
+          : `locations ${furnished ? 'meublées' : 'non meublées'} seulement`}
+        .
       </p>
+      <Caveats lines={caveats} />
       <Link
-        to={explorerHref(commune, kind, filters)}
+        to={explorerHref(commune, kind, filters, furnished)}
         className="mt-4 inline-block rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
       >
         {filtered ? 'Voir les annonces filtrées' : 'Voir les annonces de la commune'}

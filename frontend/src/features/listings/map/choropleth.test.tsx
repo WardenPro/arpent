@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { CommunesMap } from '../../../api/client'
 import { padBbox, type SectionsMap } from '../../../api/map'
+import { SPLIT } from '../../../test/mapFixtures'
 import { fromCommunes, fromSections, type Choropleth } from './choropleth'
 import { boundsOf } from './geo'
 import { PriceRamp } from './PriceRamp'
@@ -16,6 +17,7 @@ const COMMUNES: CommunesMap = {
   too_wide: false,
   truncated: true,
   value_kind: 'weighted_cell_medians',
+  caveats: [],
   zone: { communes: 7, departments: 0, sales: 1, ads: 3, median_ppsqm: 2950 },
 }
 
@@ -28,6 +30,8 @@ describe('choropleth source', () => {
       geojson: { type: 'FeatureCollection', features: COMMUNES.features },
       breaks: COMMUNES.breaks,
       zone: { medianPpsqm: 2950, sales: 1, units: 7 },
+      caveats: [],
+      rents: new Map(),
       tooWide: false,
       truncated: true,
     })
@@ -36,6 +40,48 @@ describe('choropleth source', () => {
       fromCommunes({ ...COMMUNES, zone: { ...COMMUNES.zone!, median_ppsqm: null } }).zone,
     ).toMatchObject({ medianPpsqm: null })
   })
+})
+
+it('keeps the furnished split of the zone and of each commune, for the legend and the card', () => {
+  const commune = { code_commune: '54395', sales: 0, ads: 20, lat: 48.7, lng: 6.2 }
+  const rents = fromCommunes({
+    ...COMMUNES,
+    furnished: null,
+    caveats: ['loyers mêlés'],
+    communes: [
+      { ...commune, rents: 20, by_furnishing: SPLIT },
+      { ...commune, code_commune: '54547' },
+    ],
+    zone: { ...COMMUNES.zone!, rents: 20, by_furnishing: SPLIT },
+  })
+  expect(rents.rents).toEqual(new Map([['54395', { n: 20, split: SPLIT }]]))
+  const { rerender } = render(
+    <PriceRamp data={rents} kind="for_rent" loading={false} error={false} />,
+  )
+  expect(screen.getByText('Meublé').nextElementSibling).toHaveTextContent('12 annonces')
+  expect(screen.getByText('Non meublé').nextElementSibling).toHaveTextContent('pas assez')
+  expect(screen.getByText('loyers mêlés.')).toBeVisible()
+  rerender(
+    <PriceRamp
+      data={{ ...rents, furnished: true }}
+      kind="for_rent"
+      loading={false}
+      error={false}
+    />,
+  )
+  expect(screen.getByRole('region')).toHaveTextContent('(€/m²/mois) · meublé · par commune')
+
+  const zone = {
+    source: 'commune' as const,
+    label: 'Nancy',
+    code: '54395',
+    value: 15,
+    rents: rents.rents?.get('54395'),
+  }
+  const card = { zone, codes: [], max: 4, onCompare: () => {}, onClose: () => {} }
+  rerender(<ZoneCard {...card} rental />)
+  expect(screen.getByText('Meublé').nextElementSibling).toHaveTextContent('18,2')
+  expect(screen.getByText(/^6 annonces ne précisent pas/)).toBeVisible()
 })
 
 it('names the zone without inventing a missing sale price', () => {

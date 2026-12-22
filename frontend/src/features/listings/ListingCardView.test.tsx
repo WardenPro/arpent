@@ -57,6 +57,23 @@ describe('ListingCardView', () => {
     expect(screen.getByRole('article').querySelector("[data-part='seller']")).toBeNull()
   })
 
+  it.each([
+    [true, 'Meublé'],
+    [false, 'Non meublé'],
+  ])('a rental says whether it is furnished (%s)', (furnished, label) => {
+    const { article } = show(makeCard('r1', { kind: 'for_rent', furnished }))
+    expect(article.getByText(label)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a rental that does not say', { kind: 'for_rent', furnished: null }],
+    ['a rental from before the field', { kind: 'for_rent' }],
+    ['a sale', { kind: 'for_sale', furnished: true }],
+  ])('%s shows no furnished label', (_, extra) => {
+    const { article } = show(makeCard('r1', extra))
+    expect(article.queryByText(/meublé/i)).not.toBeInTheDocument()
+  })
+
   it('a car: described by make, model, year and mileage, never an opportunity', () => {
     const { article } = show(
       makeCard('c1', {

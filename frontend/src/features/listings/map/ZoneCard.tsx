@@ -1,5 +1,6 @@
 import { Scale, X } from 'lucide-react'
 import { formatPpsqm } from '../../../lib/format'
+import { FurnishingSplit } from '../../map/FurnishingSplit'
 import type { MapZone } from './slots'
 
 /** The zone under the last click: its name, its €/m², and « Comparer ». */
@@ -46,6 +47,7 @@ export function ZoneCard({
           <X size={16} />
         </button>
       </div>
+      {rental && zone.rents && <FurnishingSplit split={zone.rents.split} total={zone.rents.n} />}
       <button
         type="button"
         onClick={onCompare}

@@ -11,6 +11,7 @@ import {
 } from '../../lib/format'
 import { DpeBadge } from './DpeBadge'
 import { FavoriteButton } from './FavoriteButton'
+import { FurnishedTag } from './FurnishedTag'
 import { PhotoMosaic } from './PhotoMosaic'
 import { ProximityLine } from './ProximityLine'
 
@@ -34,6 +35,7 @@ export function ListingCardView({
 }) {
   const ppsqm = card.kind === 'for_rent' ? null : formatPpsqm(card.price_per_sqm)
   const deal = card.kind === 'for_sale' ? opportunity(card.market?.decote_pct) : null
+  const furnished = card.kind === 'for_rent' ? card.furnished : null
   const seller = sellerLabel(card.seller_kind)
   const row = layout === 'row'
   return (
@@ -75,8 +77,9 @@ export function ListingCardView({
           </p>
         )}
         <ProximityLine proximity={card.proximity} schoolLevel={schoolLevel} />
-        {(deal || card.is_new) && (
+        {(deal || card.is_new || furnished != null) && (
           <div className="mt-1 flex flex-wrap gap-1.5">
+            <FurnishedTag furnished={furnished} />
             {deal && <Badge>{deal}</Badge>}
             {card.is_new && <Badge>Nouvelle annonce</Badge>}
           </div>

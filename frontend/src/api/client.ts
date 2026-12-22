@@ -119,6 +119,8 @@ function failure(error: unknown, response: Response): ApiError {
 export function imageUrl(url: string): string {
   return `/api/v1/img?u=${encodeURIComponent(url)}`
 }
+export type ByFurnishing = Schemas['ByFurnishing']
+export type FurnishingSide = Schemas['FurnishingSide']
 export type CommunesMap = Schemas['CommunesMap']
 export type Commune = Schemas['CommuneOut']
 export type Department = Schemas['DepartmentOut']

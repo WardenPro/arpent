@@ -218,6 +218,13 @@ group('the map view’s short forms', () => {
     expect(pinLabel({ ...pin, city: null, rooms: null, surface: null, price: null })).toBe(
       'Appartement à vendre — Prix non communiqué',
     )
+    // A rental says whether it is furnished when its ad does; a sale does not.
+    const rental = { ...pin, kind: 'for_rent', rooms: null, surface: null, price: null }
+    const read = (furnished?: boolean | null) => pinLabel({ ...rental, furnished })
+    expect(read(true)).toBe('Appartement à louer, meublé, Nancy — Prix non communiqué')
+    expect(read(false)).toBe('Appartement à louer, non meublé, Nancy — Prix non communiqué')
+    expect(read(null)).toBe('Appartement à louer, Nancy — Prix non communiqué')
+    expect(pinLabel({ ...pin, furnished: true, price: null })).not.toContain('meublé')
   })
 })
 

@@ -134,6 +134,7 @@ const DATA: CommunesMap = {
   too_wide: false,
   truncated: false,
   value_kind: 'weighted_cell_medians',
+  caveats: [],
 }
 
 const PINS: MapListings = {

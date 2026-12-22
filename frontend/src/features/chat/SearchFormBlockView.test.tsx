@@ -160,6 +160,7 @@ describe('the draft', () => {
       budget_max: '',
       surface_min: '',
       rooms_min: '',
+      furnished: '',
       goal: '',
       notes: '',
     })
@@ -214,6 +215,79 @@ describe('SearchFormBlockView', () => {
     expect(form.queryByLabelText('Pièces min')).toBeNull()
     await userEvent.click(launch())
     expect(onSubmit).toHaveBeenCalledWith('Parking', { property_type: 'parking' })
+  })
+
+  it('asks a rental whether it is furnished, and forgets it on leaving rentals', async () => {
+    const { card, onSubmit } = draw()
+    const form = within(card)
+    const group = () => form.queryByRole('group', { name: 'Meublé ou non' })
+    const pick = (name: string) => userEvent.click(form.getByRole('radio', { name }))
+    expect(group()).toBeNull()
+    await pick('Location')
+    expect(
+      within(group()!)
+        .getAllByRole('radio')
+        .map((r) => r.getAttribute('value')),
+    ).toEqual(['', 'true', 'false'])
+    expect(form.getByRole('radio', { name: 'Tous' })).toBeChecked()
+    await pick('Non meublé')
+    await pick('Maison')
+    expect(form.getByRole('radio', { name: 'Non meublé' })).toBeChecked()
+    for (const [away, back] of [
+      ['Achat', 'Location'],
+      ['Parking', 'Maison'],
+      ['Terrain', 'Maison'],
+    ] as const) {
+      await pick('Meublé')
+      await pick(away)
+      expect(group()).toBeNull()
+      await pick(back)
+      expect(form.getByRole('radio', { name: 'Tous' })).toBeChecked()
+    }
+    // « Tous » is no criterion.
+    await userEvent.click(launch())
+    expect(onSubmit).toHaveBeenLastCalledWith('Location · maison', {
+      transaction: 'rent',
+      property_type: 'house',
+    })
+    await pick('Non meublé')
+    await userEvent.click(launch())
+    expect(onSubmit).toHaveBeenLastCalledWith('Location · maison · non meublé', {
+      transaction: 'rent',
+      property_type: 'house',
+      furnished: false,
+    })
+  })
+
+  it('keeps « meublé » said before the project, and sends it with a rental only', async () => {
+    const { card, onSubmit } = draw(
+      {},
+      { ...BLOCK, values: { property_type: 'apartment', furnished: true } },
+    )
+    await userEvent.click(launch())
+    expect(onSubmit).toHaveBeenLastCalledWith('Appartement', { property_type: 'apartment' })
+    await userEvent.click(within(card).getByRole('radio', { name: 'Location' }))
+    expect(within(card).getByRole('radio', { name: 'Meublé' })).toBeChecked()
+    await userEvent.click(launch())
+    expect(onSubmit).toHaveBeenLastCalledWith('Location · appartement · meublé', {
+      transaction: 'rent',
+      property_type: 'apartment',
+      furnished: true,
+    })
+  })
+
+  it('shows what an answered card sent, and leaves one from before the question as it was', () => {
+    const sent: SearchCriteria = { transaction: 'rent', place: 'Nancy' }
+    const { rerender } = render(
+      <SearchFormBlockView block={BLOCK} sent={{ ...sent, furnished: false }} />,
+    )
+    expect(screen.getByRole('radio', { name: 'Non meublé' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Non meublé' })).toBeDisabled()
+    rerender(<SearchFormBlockView block={BLOCK} sent={{ ...sent, furnished: null }} />)
+    expect(screen.queryByRole('group', { name: 'Meublé ou non' })).toBeNull()
+    const asked = { ...BLOCK, fields: [...BLOCK.fields, 'furnished' as const] }
+    rerender(<SearchFormBlockView block={asked} sent={sent} />)
+    expect(screen.getByRole('radio', { name: 'Tous' })).toBeChecked()
   })
 
   it('keeps an explicit room filter for a building but hides it on land', async () => {
