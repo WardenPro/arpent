@@ -56,3 +56,11 @@ def test_provided_agents_are_stable():
         s.slug: {"name": s.name, "tools": sorted(s.tools), "instructions": agents.instructions(s)}
         for s in agents.PROVIDED
     })
+
+
+def test_the_api_serves_one_documentation_page():
+    from arpent.api.main import create_app
+    app = create_app()
+    page = TestClient(app).get("/api/docs")
+    assert page.status_code == 200 and "Arpent" in page.text
+    assert (app.docs_url, app.redoc_url) == ("/api/docs", None)
