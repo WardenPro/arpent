@@ -478,7 +478,9 @@ def test_an_alert_on_price_drops_alone_and_a_rental_get_their_area_read(base):
         ("for_sale", "Nancy"), ("for_rent", "Metz")}
 
 
-def test_a_search_left_alone_does_not_hold_back_the_others(base):
+@pytest.mark.parametrize("cars", ["0", "1"])
+def test_a_search_left_alone_does_not_hold_back_the_others(base, monkeypatch, cars):
+    monkeypatch.setenv("ARPENT_CARS", cars)
     uid = _user()
     with db.session() as s:
         for i, query in enumerate(("kind=car&city=Nancy", "price_max=100000", "city=Metz")):
@@ -896,12 +898,12 @@ def test_an_allowance_starts_again_at_midnight(base, monkeypatch):
 def test_a_day_is_utcs_and_starts_from_nothing(base, monkeypatch):
     try:
         with monkeypatch.context() as here:
-            here.setenv("TZ", "Pacific/Kiritimati")  # fourteen hours ahead
+            here.setenv("TZ", "Pacific/Kiritimati")  # fourteen hours ahead: the 16th
             time.tzset()
             with db.session() as s:
-                day = prices._day(s, 1_800_000_000)
+                day = prices._day(s, 1_800_050_000)
                 assert (day.day, day.usd, day.favorites, day.areas, day.last_pass_at,
-                        day.ceiling_usd) == ("2027-01-15", 0, 0, 0, 1_800_000_000, 0)
+                        day.ceiling_usd) == ("2027-01-15", 0, 0, 0, 1_800_050_000, 0)
     finally:
         time.tzset()
 
