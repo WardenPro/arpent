@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import type { ListingFull, RentMarket } from '../../api/client'
 import { formatCount, formatDate, formatDistance, formatPrice } from '../../lib/format'
 import { MarketTable } from './MarketTable'
+import { useListingOrigin } from './opener'
 
 type Summary = NonNullable<RentMarket['summaries']>[number]
 type Nearby = NonNullable<RentMarket['nearby']>[number]
@@ -103,6 +104,7 @@ export function RentsBlock({
 }
 
 function Rentals({ rentals }: { rentals: Nearby[] }) {
+  const origin = useListingOrigin()
   return (
     <MarketTable
       caption="Locations comparables à proximité"
@@ -114,6 +116,7 @@ function Rentals({ rentals }: { rentals: Nearby[] }) {
           <td>
             <Link
               to={`/annonces/${encodeURIComponent(r.id)}`}
+              state={origin}
               className="underline underline-offset-2 hover:text-accent-fg"
             >
               {[r.rooms ? formatCount(r.rooms, 'pièce', 'pièces') : 'Location', r.city]

@@ -15,6 +15,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { wideScreen } from '../../lib/screen'
 import { useShell } from '../../lib/shell'
 import { AgentAvatar } from '../agents/AgentAvatar'
+import { ListingChat } from '../listings/opener'
 import { Composer } from './Composer'
 import { toRef } from './images'
 import { Messages, MessagesSkeleton } from './Messages'
@@ -205,13 +206,17 @@ export function ChatPage() {
       />
     </Conversation>
   )
-  return right ? (
-    <Split
-      left={conversation}
-      right={<SplitPanel key={blockKey(right)} block={right} onClose={() => setRight(null)} />}
-    />
-  ) : (
-    conversation
+  return (
+    <ListingChat.Provider value={id ?? null}>
+      {right ? (
+        <Split
+          left={conversation}
+          right={<SplitPanel key={blockKey(right)} block={right} onClose={() => setRight(null)} />}
+        />
+      ) : (
+        conversation
+      )}
+    </ListingChat.Provider>
   )
 }
 

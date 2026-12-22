@@ -1,6 +1,6 @@
 import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 import { ApiError, imageUrl, type ListingFull } from '../../api/client'
 import { useRecordView } from '../../api/account'
 import { useListing } from '../../api/listings'
@@ -14,6 +14,7 @@ import { FavoriteButton } from './FavoriteButton'
 import { Facts } from './ListingFacts'
 import { LocationBlock } from './LocationBlock'
 import { MarketBlock, MarketVerdict } from './MarketBlock'
+import { ListingChat, useListingOrigin, type ListingOrigin } from './opener'
 import { PriceHistoryBlock } from './PriceHistoryBlock'
 import { ProfileBlock } from './ProfileBlock'
 import { RentalMarket } from './RentalMarket'
@@ -21,7 +22,13 @@ import { RentalMarket } from './RentalMarket'
 /** `/annonces/:id` — the detail page: photos, facts, and the market behind the score. */
 export function ListingPage() {
   const { id = '' } = useParams()
-  return <ListingView id={id} />
+  // Passed on, so an ad reached from this one still goes back to the conversation.
+  const origin = useLocation().state as ListingOrigin | null
+  return (
+    <ListingChat.Provider value={origin?.chat ?? null}>
+      <ListingView id={id} />
+    </ListingChat.Provider>
+  )
 }
 
 /**
@@ -201,8 +208,12 @@ function TopRow({ onBack }: { onBack?: () => void }) {
 
 const BACK = '-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover:text-fg'
 
-/** « ← Annonces »: the explorer, or in the split view the list the ad came from. */
+/**
+ * « ← Annonces »: the explorer, or in the split view the list the ad came from.
+ * An ad opened from a conversation goes back to that conversation instead.
+ */
 function BackLink({ onBack }: { onBack?: () => void }) {
+  const origin = useListingOrigin()
   if (onBack) {
     return (
       <button type="button" onClick={onBack} className={BACK}>
@@ -211,8 +222,8 @@ function BackLink({ onBack }: { onBack?: () => void }) {
     )
   }
   return (
-    <Link to="/annonces" className={BACK}>
-      <ArrowLeft size={15} /> Annonces
+    <Link to={origin ? `/chat/${origin.chat}` : '/annonces'} className={BACK}>
+      <ArrowLeft size={15} /> {origin ? 'Retour à la conversation' : 'Annonces'}
     </Link>
   )
 }
