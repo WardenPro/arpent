@@ -470,6 +470,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
         policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=policy.allowlist | {"search"},
                                        max_chars=policy.max_chars)
     prompt = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
+                     # equivalent mutant: left out, `history` reads the same memory again
                      remembered, vision=spec.vision, acts=interactive)
     if routine is not None:
         prompt[0] = Message("system", prompt[0].content + routine_rule(
