@@ -5,7 +5,7 @@ import type { ListingsBlock } from '../../api/chats'
 import { listingsUrl } from '../../lib/nav'
 import { Explorer } from '../listings/ExplorerPage'
 import { ListingView } from '../listings/ListingPage'
-import { ListingOpener, listingIdOf } from '../listings/opener'
+import { ListingOpener, listingIdOf, useListingOrigin } from '../listings/opener'
 import { blockParams } from './links'
 
 /**
@@ -22,6 +22,7 @@ import { blockParams } from './links'
 export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: () => void }) {
   const [params, setParams] = useState(() => blockParams(block))
   const [picked, setPicked] = useState(true)
+  const origin = useListingOrigin()
   const city = params.get('city')
   const [opened, setOpened] = useState<string | null>(null)
   const openHere = (e: MouseEvent) => {
@@ -48,6 +49,7 @@ export function SplitPanel({ block, onClose }: { block: ListingsBlock; onClose: 
                 ? `/annonces/${encodeURIComponent(opened)}`
                 : listingsUrl(params.toString())
             }
+            state={origin}
             aria-label="Ouvrir en plein écran"
             className="rounded-md p-1.5 text-muted hover:bg-panel-hover hover:text-fg"
           >

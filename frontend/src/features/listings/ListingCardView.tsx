@@ -12,6 +12,7 @@ import {
 import { DpeBadge } from './DpeBadge'
 import { FavoriteButton } from './FavoriteButton'
 import { FurnishedTag } from './FurnishedTag'
+import { useListingOrigin } from './opener'
 import { PhotoMosaic } from './PhotoMosaic'
 import { ProximityLine } from './ProximityLine'
 
@@ -33,6 +34,7 @@ export function ListingCardView({
   /** The school level searched for: its distance instead of the nearest école. */
   schoolLevel?: SchoolLevel | null
 }) {
+  const origin = useListingOrigin()
   const ppsqm = card.kind === 'for_rent' ? null : formatPpsqm(card.price_per_sqm)
   const deal = card.kind === 'for_sale' ? opportunity(card.market?.decote_pct) : null
   const furnished = card.kind === 'for_rent' ? card.furnished : null
@@ -65,6 +67,7 @@ export function ListingCardView({
         <h2 className="text-sm font-normal">
           <Link
             to={`/annonces/${encodeURIComponent(card.id)}`}
+            state={origin}
             className="after:absolute after:inset-0 focus:outline-none"
           >
             {describe(card)}

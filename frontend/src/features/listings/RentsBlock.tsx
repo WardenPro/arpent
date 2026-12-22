@@ -6,6 +6,7 @@ import { furnishedLabel, noDearer, type Furnished } from '../../lib/furnished'
 import { Inversion } from '../map/FurnishingSplit'
 import { FurnishedTag } from './FurnishedTag'
 import { MarketTable } from './MarketTable'
+import { useListingOrigin } from './opener'
 
 type Summary = NonNullable<RentMarket['summaries']>[number]
 type Nearby = NonNullable<RentMarket['nearby']>[number]
@@ -166,6 +167,7 @@ function Estimate({ reference }: { reference: Reference }) {
 }
 
 function Rentals({ rentals }: { rentals: Nearby[] }) {
+  const origin = useListingOrigin()
   return (
     <MarketTable
       caption="Locations comparables à proximité"
@@ -179,6 +181,7 @@ function Rentals({ rentals }: { rentals: Nearby[] }) {
             <span className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
               <Link
                 to={`/annonces/${encodeURIComponent(r.id)}`}
+                state={origin}
                 className="underline underline-offset-2 hover:text-accent-fg"
               >
                 {[r.rooms ? formatCount(r.rooms, 'pièce', 'pièces') : 'Location', r.city]
