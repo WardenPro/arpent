@@ -62,7 +62,8 @@ MUTANTS_DIR = "mutants-diff"
 # mutmut runs the suite inside a copy of the project that holds the package, the
 # tests and what it is told to copy. These are the other files the tests read;
 # when a test starts reading a new one, the run stops at once and names the test.
-ALSO_COPY = [".github/", ".devcontainer/", ".dockerignore", ".env.example", "deploy/", "docker/", "e2e/", "scripts/"]
+ALSO_COPY = [".github/", ".devcontainer/", ".dockerignore", ".env.example", "deploy/", "docker/", "e2e/",
+             "frontend/src/lib/", "scripts/"]
 # The schemathesis pass checks status codes against the schema and the
 # benchmarks time 20 000 listings: neither checks a result, and every mutant of
 # a function they reach would pay for them again (about a minute for the fuzz).

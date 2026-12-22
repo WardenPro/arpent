@@ -1145,6 +1145,10 @@ Police Inter.
     Un modèle qui cite des annonces par lien sans l'appeler reçoit la carte quand même
     (`ui_tools.auto_block`, en fin de tour), avec les annonces montrées par les spécialistes.
   - `present_budget(...)` affiche l'encart de budget.
+  - `compare_listings(listing_ids)` met deux à quatre annonces du cache côte à côte, ventes
+    entre elles ou locations entre elles : le tableau de `/favoris/comparer` dans la réponse,
+    et un résumé chiffré des écarts pour le modèle (`assistant/comparison.py`). Un tableau par
+    réponse ; rien n'est scrapé.
   - Le backend vérifie que les `listing_ids` existent.
 - **Nouveaux outils MCP** :
   - `borrowing_capacity` (`tools/borrowing.py`) :

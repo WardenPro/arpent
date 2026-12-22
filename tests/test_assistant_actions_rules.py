@@ -318,7 +318,7 @@ def test_what_is_saved_is_listed(acts, account):
     search(account, "s1", name="Vieille", created_at=1)
     search(account, "s2", name="Récente", created_at=2, watch=True, **ON)
     search(account, "s3", user="other")
-    rows = [("me", "a", 1, {"id": "a", "title": "A", "price": 1, "city": "Metz", "image": "i"}),
+    rows = [("me", "a", 1, {"id": "a", "title": "A", "price": 1, "city": "Metz", "image": "i", "kind": "for_rent"}),
             ("me", "b", 2, {"id": "b"}), ("me", "c", 3, {"id": "c", "kind": "car"}),
             ("other", "d", 4, {"id": "d"})]
     for user, lid, at, snap in rows:
@@ -331,8 +331,8 @@ def test_what_is_saved_is_listed(acts, account):
              "veille_ia": True},
             {"id": "s1", "nom": "Vieille", "lien": "/annonces?city=Nancy", "alertes": off,
              "veille_ia": False}],
-        "favoris": [{"id": "b", "title": None, "price": None, "city": None},
-                    {"id": "a", "title": "A", "price": 1, "city": "Metz"}],
+        "favoris": [{"id": "b", "title": None, "price": None, "city": None, "kind": None},
+                    {"id": "a", "title": "A", "price": 1, "city": "Metz", "kind": "for_rent"}],
         "favoris_total": 2}, None)
 
 

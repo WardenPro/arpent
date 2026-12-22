@@ -27,7 +27,7 @@ function ad({ card, favorite, detail, budget, environs }: Known = {}): Column {
 }
 
 const row = (label: string, kind: Kind = 'for_sale') =>
-  rowsFor(kind).find((r) => r.label === label)!
+  rowsFor(kind, true).find((r) => r.label === label)!
 
 /** What a line shows for an ad; null when it has nothing to say. */
 function cell(label: string, known: Known, kind?: Kind): HTMLElement | null {
@@ -65,12 +65,20 @@ const rents = (...medians: (number | null)[]) =>
 
 describe('rowsFor', () => {
   it('has nothing to compare on a car', () => {
-    expect(rowsFor('car')).toEqual([])
+    expect(rowsFor('car', true)).toEqual([])
+  })
+
+  it('keeps the follow-up lines for favourites, without an offer on a rent', () => {
+    const labels = (kind: Kind, tracked: boolean) => rowsFor(kind, tracked).map((r) => r.label)
+    const added = (kind: Kind) =>
+      labels(kind, true).filter((label) => !labels(kind, false).includes(label))
+    expect(added('for_sale')).toEqual(['Visite', 'Votre offre', 'Votre note'])
+    expect(added('for_rent')).toEqual(['Visite', 'Votre note'])
   })
 
   it('ranks only the lines where one end is better for anyone, and says which', () => {
     const ends = (kind: Kind) =>
-      Object.fromEntries(rowsFor(kind).flatMap((r) => (r.best ? [[r.label, r.best.is]] : [])))
+      Object.fromEntries(rowsFor(kind, true).flatMap((r) => (r.best ? [[r.label, r.best.is]] : [])))
     const common = { DPE: 'high', Gare: 'low', École: 'low' }
     expect(ends('for_sale')).toEqual({
       Prix: 'low',

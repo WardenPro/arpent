@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, type InitialEntry } from 'react-router'
 import { vi } from 'vitest'
 import type {
   Agent,
@@ -20,6 +20,11 @@ export function renderPage(
     path = '/',
     route = '*',
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  }: {
+    /** With its `state` for a page that reads what the link handed it. */
+    path?: InitialEntry
+    route?: string
+    client?: QueryClient
   } = {},
 ) {
   const location: { current: string; state: unknown } = { current: '', state: null }
@@ -40,7 +45,7 @@ export function renderPage(
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  return { ...utils, location }
+  return { ...utils, location, client }
 }
 
 export function makeCard(id: string, extra: Partial<ListingCard> = {}): ListingCard {

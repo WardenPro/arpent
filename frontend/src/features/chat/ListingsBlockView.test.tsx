@@ -333,7 +333,7 @@ describe('ListingsBlockView', () => {
       'href',
       '/annonces',
     )
-    await userEvent.click(within(region).getByRole('button', { name: /Comparer/ }))
+    await userEvent.click(within(region).getByRole('button', { name: /Ouvrir à droite/ }))
     expect(onOpenRight).toHaveBeenCalledWith(BLOCK)
   })
 })

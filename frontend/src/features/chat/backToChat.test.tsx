@@ -120,7 +120,7 @@ describe('an ad opened from a conversation goes back to it', () => {
 
   it('from the split view’s full screen', async () => {
     const { location, picks } = await open()
-    await userEvent.click(picks.getByRole('button', { name: 'Comparer' }))
+    await userEvent.click(picks.getByRole('button', { name: 'Ouvrir à droite' }))
     const panel = within(screen.getByRole('complementary', { name: 'Annonces choisies' }))
     await userEvent.click(within(await panel.findByRole('article')).getByRole('link'))
     // In the panel, the way back is still its list.

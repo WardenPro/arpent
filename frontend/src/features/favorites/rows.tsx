@@ -31,7 +31,8 @@ export interface Source<T> {
 
 /** One ad of the comparison, and everything known of it. */
 export interface Column {
-  favorite: Favorite
+  /** What the reader wrote on it, when it is one of their favourites. */
+  favorite?: Favorite
   /** The ad as the site has it, or as it was kept. */
   card: ListingCard
   detail: Source<ListingDetail>
@@ -317,35 +318,46 @@ const COMMON: Row[] = [
   },
 ]
 
+export const NOT_KEPT = <span className="text-muted">Pas dans vos favoris</span>
+
+/** What was written on a favourite; on another ad, why there is nothing. */
+const written = (say: (f: Favorite) => ReactNode) => (c: Column) =>
+  c.favorite ? say(c.favorite) : NOT_KEPT
+
 const TRACKING: Row[] = [
   {
     label: 'Visite',
-    cell: ({ favorite: f }) => (f.visit_at == null ? null : formatVisit(f.visit_at)),
+    cell: written((f) => (f.visit_at == null ? null : formatVisit(f.visit_at))),
     missing: 'Pas de date',
   },
   {
     label: 'Votre offre',
-    cell: ({ favorite: f }) => (f.offer_amount == null ? null : eur(f.offer_amount)),
+    cell: written((f) => (f.offer_amount == null ? null : eur(f.offer_amount))),
     missing: 'Aucune',
   },
   {
     label: 'Votre note',
-    cell: ({ favorite: f }) =>
+    cell: written((f) =>
       f.note.trim() ? (
         <span className="block whitespace-pre-line wrap-anywhere">{f.note.trim()}</span>
       ) : null,
+    ),
     missing: 'Aucune',
   },
 ]
 
-/** The lines of a comparison of sales, or of rentals (no offer on a rent). */
-export function rowsFor(kind: ListingCard['kind']): Row[] {
+/**
+ * The lines of a comparison of sales, or of rentals (no offer on a rent);
+ * `tracked`: one of the ads at least is a favourite.
+ */
+export function rowsFor(kind: ListingCard['kind'], tracked: boolean): Row[] {
   if (!comparable(kind)) return []
+  const tracking = tracked ? TRACKING : []
   return kind === 'for_rent'
     ? [
         ...RENT,
         ...COMMON.map((r) => (r === PRICE_MOVES ? { ...r, label: 'Évolution du loyer' } : r)),
-        ...TRACKING.filter((r) => r.label !== 'Votre offre'),
+        ...tracking.filter((r) => r.label !== 'Votre offre'),
       ]
-    : [...SALE, ...COMMON, ...TRACKING]
+    : [...SALE, ...COMMON, ...tracking]
 }

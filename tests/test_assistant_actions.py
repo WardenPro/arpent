@@ -307,7 +307,8 @@ def test_the_saved_searches_and_favourites_are_listed_for_their_owner_only(ads):
         "recherches": [{"id": row["id"], "nom": "Nancy", "lien": f"/annonces?{QUERY}",
                         "alertes": {"nouvelles_annonces": True, "baisses_de_prix": False,
                                     "e_mail": False}, "veille_ia": False}],
-        "favoris": [{"id": "flat", "title": "T3 lumineux", "price": 150000.0, "city": "Nancy"}],
+        "favoris": [{"id": "flat", "title": "T3 lumineux", "price": 150000.0, "kind": "for_sale",
+                     "city": "Nancy"}],
         "favoris_total": 1}
     ask(bob, "Quelles alertes j'ai ?")
     assert told(fake, 4) == {"recherches": [], "favoris": [], "favoris_total": 0}

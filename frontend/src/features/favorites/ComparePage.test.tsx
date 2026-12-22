@@ -1,5 +1,6 @@
 import { configure, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Link } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Favorite, ListingBudget, ListingDetail, ListingFull } from '../../api/client'
 import { writeBudget } from '../../lib/budget'
@@ -274,9 +275,52 @@ describe('ComparePage', () => {
     expect(screen.getByText(/Un loyer loin sous le marché/)).toBeInTheDocument()
   })
 
-  it('leaves out what is not a favourite or not of the same kind, and says so', async () => {
+  it('compares an ad that is not a favourite too, with nothing of the reader’s on it', async () => {
+    const { spy } = show([SALES[0]!], 'a1,a2', {
+      ...TWO,
+      '/api/v1/listings/cards': (url) => ({
+        body: url.searchParams.getAll('ids').map((id) => makeCard(id)),
+      }),
+    })
+    await says(/^Votre note$/, /^Bien exposé$/, /^Pas dans vos favoris$/)
+    await says(/^Étape$/, /Offre/, /^Pas dans vos favoris$/)
+    await says(/^Votre offre$/, /^230\s000\s€$/, /^Pas dans vos favoris$/)
+    expect(screen.queryByText(/de côté/)).not.toBeInTheDocument()
+    // Only the favourites can be ticked again on their page.
+    expect(screen.getByRole('link', { name: 'Favoris' })).toHaveAttribute(
+      'href',
+      '/favoris?choix=a1',
+    )
+    // The cards are asked for the ads that are not kept, and for them alone.
+    const asked = spy.mock.calls.map(([req]) => new URL((req as Request).url))
+    const cards = asked.filter((u) => u.pathname.endsWith('/cards'))
+    expect(cards.map((u) => u.search)).toEqual(['?ids=a2'])
+  })
+
+  it('goes back to the conversation it was opened from', async () => {
+    stubApi({ 'GET /api/v1/me/favorites': () => ({ body: SALES }), ...TWO })
+    renderPage(<ComparePage />, {
+      path: { pathname: '/favoris/comparer', search: '?biens=a1,a2', state: { chat: 'c1' } },
+      route: '/favoris/comparer',
+    })
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Retour à la conversation' })).toHaveAttribute(
+      'href',
+      '/chat/c1',
+    )
+  })
+
+  it('says when the ads do not load', async () => {
+    show(SALES, 'a1,x', { ...TWO, '/api/v1/listings/cards': () => ({ status: 503, body: {} }) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Les biens ne se chargent pas.')
+  })
+
+  it('leaves out what the site does not know or is not of the same kind, and says so', async () => {
     const more = ['a3', 'a4', 'a5'].map((id) => makeFavorite(id))
-    show([...SALES, ...more, makeFavorite('r1', { kind: 'for_rent' })], 'a1,autre,r1,a2,a3,a4,a5')
+    show([...SALES, ...more, makeFavorite('r1', { kind: 'for_rent' })], 'a1,autre,r1,a2,a3,a4,a5', {
+      ...TWO,
+      '/api/v1/listings/cards': () => ({ body: [] }),
+    })
     expect(await screen.findByText(/^3 biens laissés de côté/)).toBeInTheDocument()
     expect(screen.getAllByRole('columnheader')).toHaveLength(4)
     expect(screen.getByRole('link', { name: 'Favoris' })).toHaveAttribute(
@@ -285,8 +329,8 @@ describe('ComparePage', () => {
     )
   })
 
-  it('counts an ad that is not a favourite, alone too', async () => {
-    show(SALES, 'autre')
+  it('counts an ad that is neither a favourite nor on the site, alone too', async () => {
+    show(SALES, 'autre', { ...TWO, '/api/v1/listings/cards': () => ({ body: [] }) })
     expect(await screen.findByText(/^1 bien laissé de côté/)).toBeInTheDocument()
     expect(screen.getByText(/Choisissez au moins deux biens/)).toBeInTheDocument()
     // None is chosen: the way back names none.
@@ -300,6 +344,28 @@ describe('ComparePage', () => {
     )
     expect(location.current).toBe('/favoris/comparer?biens=a1,a2')
     expect(screen.getAllByRole('columnheader')).toHaveLength(2)
+  })
+
+  it('reads the reader’s settings again for another set of ads', async () => {
+    const spy = stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: [...SALES, makeFavorite('a3')] }),
+      ...TWO,
+    })
+    renderPage(
+      <>
+        <Link to="/favoris/comparer?biens=a1,a3">Autres biens</Link>
+        <ComparePage />
+      </>,
+      { path: '/favoris/comparer?biens=a1,a2', route: '/favoris/comparer' },
+    )
+    await screen.findByRole('table')
+    writeBudget({ downPayment: 40_000, years: 15, ratePct: 3.1 })
+    await userEvent.click(screen.getByRole('link', { name: 'Autres biens' }))
+    await waitFor(() =>
+      expect(sent(spy)).toContain(
+        'GET /api/v1/listings/a3/budget?down_payment=40000&years=15&rate_pct=3.1',
+      ),
+    )
   })
 
   it('asks for a second ad when one is left', async () => {
