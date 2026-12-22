@@ -64,7 +64,7 @@ def validate_query(query: str) -> str:
     """The saved query must be one the explorer (and the alert worker) can run."""
     if cars.hidden_search(query):
         raise SavedError(cars.REFUSED, 409)
-    pairs = parse_qsl(query, keep_blank_values=False, strict_parsing=False)
+    pairs = parse_qsl(query)
     filters = {k: v for k, v in pairs if k not in VIEW_KEYS}
     unknown = set(filters) - set(CacheQuery.model_fields)
     if unknown or len(pairs) != len({k for k, _ in pairs}):
@@ -93,6 +93,7 @@ def _encoded(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)  # JavaScript writes 250000, not 250000.0
     # `quote_plus` differs from URLSearchParams on these two characters only.
+    # equivalent mutant: « XX*XX »: a letter is always safe
     return quote_plus(str(value), safe="*").replace("~", "%7E")
 
 

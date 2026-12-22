@@ -440,6 +440,12 @@ def test_only_a_chat_is_told_it_can_act():
     assert loop.ACTIONS_RULE in rules and loop.PAID_RULE in rules
     assert rules.index(loop.ACTIONS_RULE) < rules.index(loop.PAID_RULE)
     assert "« done »" in rules and "Notifications" in rules
+    # The last of the rules, and nothing else moves.
+    before, after = rules.split(loop.ACTIONS_RULE + loop.PAID_RULE)
+    assert before + after == loop.system_prompt()
+    assert after.startswith("\n\n") and "\n\n" not in before[before.index("Règles :"):]
+    assert loop.system_prompt(acts=True) == before + loop.ACTIONS_RULE + after
+    assert loop.system_prompt(paid=True) == before + loop.PAID_RULE + after
     assert loop.ACTIONS_RULE not in loop.system_prompt(paid=True)
     assert "add_favorite" not in council.system_prompt(agents.SEED[0])
 
@@ -536,8 +542,10 @@ def test_the_scripted_model_acts_on_the_words_of_the_last_message():
         return fake._step([loop.Message("system", "# Ton rôle : X\n"),
                            *(loop.Message("user", m) for m in messages)])
 
-    assert says("Ajoute-la aux FAVORIS") == {"text": "Ajoutée"}
-    fake.ask_turn = 0
     assert [says("retire-la des favoris") for _ in range(3)] == [
         call("remove_favorite"), {"text": "Confirmez"}, {"text": "Confirmez"}]
+    assert says("Ajoute-la aux FAVORIS") == {"text": "Ajoutée"}
     assert says("Mets-la en favori", "Un T3 à Nancy") == {"text": "Rôle"}
+    # Nobody spoke yet: no word is found in it, whatever the word.
+    fake.asks.append(("x", [{"text": "Trouvé"}]))
+    assert says() == {"text": "Rôle"}
