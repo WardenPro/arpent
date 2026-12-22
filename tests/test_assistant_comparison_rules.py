@@ -111,14 +111,14 @@ def test_what_cannot_be_ranked(site):
         ad("b", {"price": 90_000, "price_per_sqm": 9, "property_type": "land"}),
         ad("c", {"price": 90_000, "price_per_sqm": 9, "property_type": "parking"},
            price_history=[{"price": 0}, {"price": 5}]),
-        ad("d", {"city": "C" * 61}, price_history=[{"price": 3}, {"price": 4}]),
+        ad("d", {"city": "C" * 61, "dpe": "X"}, price_history=[{"price": 3}, {"price": 4}]),
     ], {"a": {}, "b": {"risks": [{"label": "x", "status": "unknown"}, {"label": "y", "status": "error"}]},
         "c": {"risks": [{"label": "x", "status": "unknown"}, {"label": "y", "status": "low"}]},
         "d": OSError("down")})()
     assert said["lignes"]["prix (€)"] == [None, 90_000, 90_000, None]
     assert said["lignes"]["prix au m² (€)"] == [None] * 4
     assert said["lignes"]["évolution du prix (%)"] == [None, None, None, 33.3]
-    assert (said["écarts"], said[RISKS]) == ([], {})
+    assert (said["écarts"], said[RISKS], said["lignes"]["DPE"]) == ([], {}, [None] * 4)
     assert said["risques non connus"] == [1, 2, 4]
     assert said["attention"] == ["1 : viager, prix 65000 € non comparable"]
     assert said["annonces"][1:] == ["2 (b) : terrain", "3 (c) : parking", f"4 (d) : bien à {'C' * 60}"]

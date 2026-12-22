@@ -178,6 +178,7 @@ def _apart(label: str, values: list[Any], better: str) -> Optional[str]:
         return None
     best = min(known) if better == "bas" else max(known)
     which = " et ".join(f"le {n}" for n, v in enumerate(values, 1) if v == best)
+    # equivalent mutant: the values have two decimals at most, their gap as well
     gap = round(max(known) - min(known), 2)
     return f"{label} : {which} le plus {better}, écart de {gap:.10g}"
 
@@ -206,6 +207,7 @@ def _gap(d: dict[str, Any], rent: bool) -> Optional[int]:
 
 
 def _dpe(c: dict[str, Any]) -> Optional[str]:
+    # equivalent mutant: any default that is not a letter from A to G
     letter = str(c.get("dpe") or "").upper()
     return letter if letter in set("ABCDEFG") else None
 
@@ -228,4 +230,5 @@ def _distance(c: dict[str, Any], around: dict[str, Any], stored: str, group: str
 
 
 def _error(why: str) -> Answer:
+    # equivalent mutant: json reads « ensure_ascii=None » as False
     return json.dumps({"error": why}, ensure_ascii=False), None
