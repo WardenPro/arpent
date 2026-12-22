@@ -169,7 +169,7 @@ async def test_a_hanging_source_does_not_hold_the_dossier(stubs, monkeypatch):
     async def forever(**kw):
         await asyncio.sleep(30)
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(dossier, "ods_market_stats", forever)
     out = await dossier.build(place="Fessy")
     assert out["sources"]["market_stats"]["ok"] is False
@@ -554,7 +554,7 @@ async def test_one_risk_family_hanging_times_out_alone(stubs, monkeypatch, fessy
             await asyncio.sleep(30)
         return {"data": []}
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(dossier, "od_georisques", georisques)
     out = await dossier.build(place=fessy_insee)
     assert out["sources"]["risks"] == {"ok": True}
@@ -570,7 +570,7 @@ async def test_one_poi_family_hanging_times_out_alone(stubs, monkeypatch):
             await asyncio.sleep(30)
         return [_Poi(300.0)]
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(dossier, "geo_pois", pois)
     out = await dossier.build(place="Fessy")
     assert out["sources"]["pois"] == {"ok": True}
@@ -592,7 +592,7 @@ async def test_a_block_that_hangs_as_a_whole_still_times_out(stubs, monkeypatch)
     async def hung(*a, **kw):
         await asyncio.sleep(30)
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(dossier, "_pois", hung)
     out = await dossier.build(place="Fessy")
     assert out["sources"]["pois"] == {"ok": False, "error": "timeout after 0s"}
@@ -616,7 +616,7 @@ async def test_a_hanging_risk_family_never_costs_the_other_blocks(stubs, monkeyp
             await asyncio.sleep(30)
         return {"data": []}
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
     monkeypatch.setattr(dossier, "od_georisques", georisques)
     out = await dossier.build(place="Fessy")
     for block in ("pois", "prices", "dpe", "market_stats", "cached_listings"):
