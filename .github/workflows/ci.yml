@@ -6,7 +6,7 @@ name: CI
 # `workflow_dispatch`: visual-snapshots.yml starts this workflow on the branch
 # it has just pushed new baselines to, since a push made with GITHUB_TOKEN
 # starts none. The check runs land on the branch's head commit, so they count
-# as the pull request's required checks. `mutation-diff` and
+# as the pull request's required checks. `mutation-plan`, `mutation-diff` and
 # `mutation-diff-front` need a pull request and are skipped in such a run.
 on:
   push:
@@ -438,19 +438,26 @@ jobs:
 
   # Not required checks: mutation of the lines the PR changes, Python with
   # mutmut (scripts/mutate_diff.py), front with StrykerJS (npm run mutate:diff),
-  # in two jobs that run side by side: one after the other, a PR that changes
-  # both halves (#169: 12 min, then 17) came close to the limit. Each half skips,
-  # and says so in the summary, when no file of its language changed. A mutant
-  # left undetected on a changed line fails its job and is listed in the
-  # summary: kill it with a test, or say in the code why it is equivalent. Each
-  # half stops before its job's limit, so that the summary says how far it got
-  # instead of a cancelled job with no output. The whole-file nightly run of
-  # borrowing.py is in nightly.yml.
-  mutation-diff:
-    name: Mutation (diff, Python)
+  # side by side. A large PR is cut into shards, one machine each, so that it
+  # takes no longer than a small one (#185: 2 702 Python mutants, stopped at 40
+  # minutes with 691 untested): this job, which installs nothing, sizes both
+  # matrices from the changed lines. Up to about 500 mutants there is one shard,
+  # since each one pays the whole preparation; none, as the summary says, when
+  # no file of the language changed. The shards test every mutant between them,
+  # each one once: they all cut the same list, that of the run's one commit. A
+  # mutant left undetected on a changed line fails its shard and is listed in
+  # the summary: kill it with a test, or say in the code why it is equivalent.
+  # The time limits are a safety net: each half stops before its job's, so that
+  # the summary says how far it got instead of a cancelled job with no output.
+  # The whole-file nightly run of borrowing.py is in nightly.yml.
+  mutation-plan:
+    name: Mutation (plan)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.python.outputs.shards }}
+      front: ${{ steps.front.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -464,27 +471,66 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Shards (Python)
+        id: python
+        run: python scripts/mutate_diff.py --base "$BASE_SHA" --plan
+      - name: Shards (front)
+        id: front
+        working-directory: frontend
+        run: node scripts/mutate-diff.mjs "$BASE_SHA" --plan
+
+  mutation-diff:
+    name: Mutation (diff, Python${{ matrix.shard && matrix.shard != '1/1' && format(', lot {0}', matrix.shard) || '' }})
+    needs: mutation-plan
+    if: needs.mutation-plan.outputs.python != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      # Every shard's survivors, not only those of the first one to fail.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutation-plan.outputs.python) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # As in mutation-plan: main as the PR is merged into it.
+      - name: Base of the diff
+        run: echo "BASE_SHA=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - name: Install
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-      # 40 of the job's 45 minutes: a minute of set-up comes before, and the
+      # 30 of the job's 35 minutes: a minute of set-up comes before, and the
       # report of what mutmut tested after.
       - name: Python (mutmut)
-        run: python scripts/mutate_diff.py --base "$BASE_SHA" --time-limit 40
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python scripts/mutate_diff.py --base "$BASE_SHA" --shard "$SHARD" --time-limit 30
 
   mutation-diff-front:
-    name: Mutation (diff, front)
-    if: github.event_name == 'pull_request'
+    name: Mutation (diff, front${{ matrix.shard && matrix.shard != '1/1' && format(', lot {0}', matrix.shard) || '' }})
+    needs: mutation-plan
+    if: needs.mutation-plan.outputs.front != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutation-plan.outputs.front) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # As in mutation-diff: main as the PR is merged into it.
+      # As in mutation-plan: main as the PR is merged into it.
       - name: Base of the diff
         run: echo "BASE_SHA=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -492,20 +538,22 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      # StrykerJS gives its verdicts only at the end: stopped at 40 minutes, the
+      # StrykerJS gives its verdicts only at the end: stopped at 30 minutes, the
       # summary says so, with its last progress line (tested, survived so far).
       # timeout signals the whole process group, Vitest's workers included.
       - name: Front (StrykerJS)
         working-directory: frontend
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           npm ci
           set +e
-          timeout --kill-after=1m 40m npm run mutate:diff -- "$BASE_SHA" 2>&1 | tee "$RUNNER_TEMP/stryker.log"
+          timeout --kill-after=1m 30m npm run mutate:diff -- "$BASE_SHA" --shard "$SHARD" 2>&1 | tee "$RUNNER_TEMP/stryker.log"
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -eq 124 ]; then
             progress=$(grep -oE '[0-9]+/[0-9]+ tested \([^)]*\)' "$RUNNER_TEMP/stryker.log" | tail -n 1)
-            printf '### Mutation du diff (front)\n\n**Arrêté à la limite de 40 min**, avant les verdicts de StrykerJS (dernier point : %s) : le job échoue.\n' \
-              "${progress:-aucun mutant testé}" >> "$GITHUB_STEP_SUMMARY"
+            printf '### Mutation du diff (front), lot %s\n\n**Arrêté à la limite de 30 min**, avant les verdicts de StrykerJS (dernier point : %s) : le job échoue.\n' \
+              "$SHARD" "${progress:-aucun mutant testé}" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
