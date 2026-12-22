@@ -55,6 +55,7 @@ def message(user: User, items: list[Notification]) -> EmailMessage:
     if more > 0:
         lines.append(f"… et {more} autre{'s' if more > 1 else ''}.")
     msg = EmailMessage()
+    # equivalent mutant: the names of the headers are case-insensitive
     msg["Subject"] = (f"{len(items)} nouveauté{'s' if len(items) > 1 else ''} "
                       f"sur {favorites.whose(items)}")
     msg["From"] = os.getenv("ARPENT_SMTP_FROM", "arpent@localhost")
@@ -72,7 +73,9 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
             return 0
         send = smtp_send
     rows = db.scalars(
+        # equivalent mutant: with no condition, the one foreign key between the two gives this one
         select(Notification).join(User, User.id == Notification.user_id)
+        # equivalent mutant: with no condition, the one foreign key between the two gives this one
         .outerjoin(SavedSearch, SavedSearch.id == Notification.search_id)
         .where(or_(SavedSearch.alert_email,
                    # A deleted search leaves its notifications without a search too:
@@ -81,6 +84,7 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
                         Notification.search_name == favorites.SEARCH_NAME)),
                Notification.emailed.is_(False),
                Notification.read_at.is_(None), Notification.created_at >= now - FRESH_S)
+        # equivalent mutant: SQLite reads them in this order anyway; Postgres promises none
         .order_by(Notification.id)).all()
     sent = 0
     for user_id, items in notices.to_send(db, rows, "emailed").items():

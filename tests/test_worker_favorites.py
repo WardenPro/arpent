@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from arpent import liveness, store
 from arpent.appdb import accounts, db
-from arpent.appdb.models import Favorite, Notification, User
+from arpent.appdb.models import Favorite, Notification, SavedSearch, User
 from arpent.schemas import Listing, Money
 from arpent.worker import __main__ as worker_main, alerts, favorites, mail, push
 
@@ -283,6 +283,53 @@ def test_moves_that_are_not_told(listings, levels, added):
     assert _told() == 0
 
 
+def test_the_smallest_drop_of_the_first_second_of_the_window_is_told(listings):
+    edge = T0 - favorites.LOOKBACK_DAYS * DAY
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (edge, 319_999))
+    _fav(_user("a@x.fr"), "up", T0 - 10 * DAY)
+    assert _told() == 1
+
+
+def test_drops_are_read_in_chunks(listings, monkeypatch):
+    monkeypatch.setattr(favorites, "_CHUNK", 1)
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=NULL")
+    for lid in ("old", "sold", "up"):
+        _move(listings, lid, (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    assert set(favorites._drops(["old", "sold", "up"], T0 - 2 * DAY, T0)) == {"old", "sold", "up"}
+
+
+def test_the_title_and_the_detail_of_a_drop_are_cut_and_a_missing_title_is_empty(listings):
+    uid = _user("a@x.fr")
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=NULL")
+        conn.execute("UPDATE listings SET title=?, city=? WHERE id='up'", ("t" * 300, "x" * 400))
+        conn.execute("UPDATE listings SET title=NULL WHERE id='sold'")
+    for lid in ("sold", "up"):
+        _move(listings, lid, (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+        _fav(uid, lid, T0 - 10 * DAY)
+    assert _told() == 2
+    with db.session() as s:
+        notes = {n.listing_id: n for n in s.scalars(select(Notification))}
+    assert (notes["sold"].title, notes["up"].title) == ("", "t" * 200)
+    assert len(notes["up"].detail) == 300
+
+
+def test_who_was_told_something_else_or_kept_it_too_late_does_not_silence_the_others(listings):
+    assert _told() == 0  # nobody keeps anything
+    a, b, c = _user("a@x.fr"), _user("b@x.fr"), _user("c@x.fr")
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    _fav(a, "up", T0)                 # after the drop: not news
+    _fav(b, "up", T0 - 10 * DAY)
+    _fav(c, "up", T0 - 10 * DAY)
+    with db.session() as s:
+        # The same ad, the same second, another piece of news.
+        s.add(Notification(user_id=b, kind="new_listing", listing_id="up", event_at=T0 - DAY,
+                           title="t", detail="d", search_name="Annecy"))
+        s.commit()
+    assert _told() == 2
+
+
 def test_two_drops_in_a_row_are_one_piece_of_news(listings):
     _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - 2 * DAY, 310_000), (T0 - DAY, 300_000))
     _fav(_user("a@x.fr"), "up", T0 - 10 * DAY)
@@ -334,6 +381,51 @@ def test_the_favourites_mail_is_asked_for(listings):
     (msg,) = outbox
     assert msg["To"] == "a@x.fr" and msg["Subject"] == "2 nouveautés sur vos favoris"
     assert "−5 %" in msg.get_content() and "Autre" not in msg.get_content()
+
+
+def test_the_mail_holds_what_is_unread_and_recent_in_the_order_it_was_found():
+    a = _user("a@x.fr")
+
+    def note(listing, **kw):
+        return Notification(user_id=a, kind="price_drop", listing_id=listing, event_at=T0, title=f"Bien {listing}",
+                            detail="d", search_name=favorites.SEARCH_NAME, **{"created_at": T0, **kw})
+
+    def sent() -> list:
+        outbox = []
+        with db.session() as s:
+            mail.send_digests(s, T0, send=outbox.append)
+        return outbox
+
+    with db.session() as s:
+        s.get(User, a).favorites_email = True
+        # A search somebody called « Favoris », without its e-mail alert.
+        search = SavedSearch(user_id=a, name=favorites.SEARCH_NAME, query="city=Annecy")
+        s.add(search)
+        s.flush()
+        s.add_all([note("read", read_at=T0), note("stale", created_at=T0 - mail.FRESH_S - 1),
+                   note("of-the-search", search_id=search.id)])
+        s.commit()
+    assert sent() == []
+    with db.session() as s:
+        s.add(note("z"))
+        s.commit()
+    (msg,) = sent()
+    assert msg["Subject"] == "1 nouveauté sur vos favoris"
+    with db.session() as s:
+        for listing in ("y", "b", "x"):
+            s.add(note(listing))
+            s.flush()
+        s.commit()
+    (msg,) = sent()
+    text = msg.get_content()
+    assert text.index("Bien y") < text.index("Bien b") < text.index("Bien x")
+
+
+def test_a_drop_is_worded_with_its_town_when_it_is_known():
+    row = {"cut_pct": 5.2, "old_price": 289_000, "new_price": 274_000}
+    alone = favorites.drop_detail(row)
+    assert alone.startswith("−5,2 % : ") and alone.endswith("€")
+    assert favorites.drop_detail({**row, "city": "Annecy"}) == f"{alone} · Annecy"
 
 
 def test_a_digest_names_what_it_is_about():

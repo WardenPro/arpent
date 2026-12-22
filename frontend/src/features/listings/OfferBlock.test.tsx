@@ -1,7 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { ListingFull, ListingOffer, OfferAdvice } from '../../api/client'
+import { useListingOffer } from '../../api/listings'
 import { makeCard, renderPage, sent, stubApi } from '../../test/utils'
 import { OfferBlock } from './OfferBlock'
 
@@ -84,6 +86,8 @@ const refused = (reason: string): ListingOffer => ({
 const block = (extra: Partial<ListingFull> = {}) =>
   renderPage(<OfferBlock listing={makeCard('a1', extra) as ListingFull} />)
 
+const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
 const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s/g, ' ')
 const asked = (spy: ReturnType<typeof stubApi>) => sent(spy).filter((r) => r.includes('/offer'))
 
@@ -144,6 +148,47 @@ describe('OfferBlock', () => {
     )
   })
 
+  it('says a single sale in the singular', async () => {
+    stubApi({ [OFFER]: () => ({ body: advised({ n_sales: 1 }) }) })
+    block()
+    await screen.findByText('Première offre')
+    expect(text(screen.getByRole('status'))).toContain('· 1 vente comparable à moins de 300 m')
+  })
+
+  it('keeps the offer under its ad in the cache, as the rest of what is known of it', async () => {
+    stubApi({ [OFFER]: () => ({ body: advised() }) })
+    const client = newClient()
+    renderPage(<OfferBlock listing={makeCard('a1') as ListingFull} />, { client })
+    await screen.findByText('Première offre')
+    expect(client.getQueriesData({ queryKey: ['listing', 'a1', 'offer'] })).toEqual([
+      [['listing', 'a1', 'offer', null], advised()],
+    ])
+  })
+
+  it('keeps the figures on screen while the works load, never those of another ad', async () => {
+    stubApi({
+      [OFFER]: (url: URL) =>
+        url.searchParams.has('works') ? new Promise<never>(() => {}) : { body: advised() },
+      '/api/v1/listings/b2/offer': () => new Promise<never>(() => {}),
+    })
+    const client = newClient()
+    const { result, rerender } = renderHook(
+      ({ id, works }: { id: string; works: number | null }) => useListingOffer(id, works),
+      {
+        initialProps: { id: 'a1', works: null as number | null },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    )
+    await waitFor(() => expect(result.current.data).toEqual(advised()))
+    rerender({ id: 'a1', works: 5000 })
+    expect(result.current.isPlaceholderData).toBe(true)
+    expect(result.current.data).toEqual(advised())
+    rerender({ id: 'b2', works: null })
+    expect(result.current.data).toBeUndefined()
+  })
+
   it('gives one figure when nothing says to go under the asking price', async () => {
     const at = { opening: 230000, target: 230000, ceiling: 230000, checks: [] }
     stubApi({ [OFFER]: () => ({ body: advised(at) }) })
@@ -202,5 +247,24 @@ describe('OfferBlock', () => {
     await new Promise((r) => setTimeout(r, 350))
     expect(asked(spy)).toEqual([`GET ${OFFER}`])
     expect(screen.getByText('Première offre')).toBeInTheDocument()
+  })
+
+  it('takes a billion euros of works, and not one more', async () => {
+    stubApi({ [OFFER]: () => ({ body: advised() }) })
+    block()
+    const field = await screen.findByLabelText('Travaux à prévoir (€)')
+    fireEvent.change(field, { target: { value: '1000000000' } })
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+    fireEvent.change(field, { target: { value: '1000000001' } })
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('does not reload the page when Enter is pressed in the field', async () => {
+    stubApi({ [OFFER]: () => ({ body: advised() }) })
+    block()
+    const form = await screen.findByRole('form', { name: 'Travaux à prévoir' })
+    const submit = new Event('submit', { bubbles: true, cancelable: true })
+    form.dispatchEvent(submit)
+    expect(submit.defaultPrevented).toBe(true)
   })
 })

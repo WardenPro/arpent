@@ -10,35 +10,47 @@ export const AUTOSAVE_MS = 700
  * hidden: a tab closed or a phone put down.
  */
 export function useAutosave(save: () => void) {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The save of the last render: it reads what is typed now, not when the timer started.
   const latest = useRef(save)
   useEffect(() => {
     latest.current = save
   }, [save])
 
-  const flush = useCallback(() => {
-    if (timer.current === null) return
-    clearTimeout(timer.current)
-    timer.current = null
-    latest.current()
-  }, [])
+  const flush = useCallback(
+    () => {
+      if (timer.current === undefined) return
+      clearTimeout(timer.current)
+      timer.current = undefined
+      latest.current()
+    },
+    // Stryker disable next-line ArrayDeclaration: a stand-in entry never changes either, so it runs the same
+    [],
+  )
 
-  const later = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current)
-    timer.current = setTimeout(flush, AUTOSAVE_MS)
-  }, [flush])
+  const later = useCallback(
+    () => {
+      clearTimeout(timer.current)
+      timer.current = setTimeout(flush, AUTOSAVE_MS)
+    },
+    // Stryker disable next-line ArrayDeclaration: `flush` never changes, so [] runs the same
+    [flush],
+  )
 
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') flush()
-    }
-    document.addEventListener('visibilitychange', onHide)
-    return () => {
-      document.removeEventListener('visibilitychange', onHide)
-      flush()
-    }
-  }, [flush])
+  useEffect(
+    () => {
+      const onHide = () => {
+        if (document.visibilityState === 'hidden') flush()
+      }
+      document.addEventListener('visibilitychange', onHide)
+      return () => {
+        document.removeEventListener('visibilitychange', onHide)
+        flush()
+      }
+    },
+    // Stryker disable next-line ArrayDeclaration: `flush` never changes, so [] runs the same
+    [flush],
+  )
 
   return { later, flush }
 }

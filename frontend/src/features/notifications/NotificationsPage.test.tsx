@@ -121,7 +121,9 @@ describe('NotificationsPage', () => {
   it('leaves the favourites’ switch off limits until its state is known', async () => {
     stubApi({ 'GET /api/v1/me/alerts': () => ({ status: 500, body: {} }) })
     renderPage(<NotificationsPage />)
-    expect(await screen.findByLabelText('Par e-mail pour vos favoris')).toBeDisabled()
+    const email = await screen.findByLabelText('Par e-mail pour vos favoris')
+    expect(email).toBeDisabled()
+    expect(email).not.toBeChecked()
   })
 
   it('switches a saved search’s alerts', async () => {
@@ -143,6 +145,7 @@ describe('NotificationsPage', () => {
       'href',
       `/annonces?${query}`,
     )
+    expect(screen.queryByText(/^Sauvegardez une recherche/)).not.toBeInTheDocument()
     expect(drop).not.toBeChecked()
     await userEvent.click(drop)
     await waitFor(() => expect(drop).toBeChecked())

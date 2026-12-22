@@ -249,6 +249,77 @@ def test_a_page_is_shared_only_when_it_would_hold_them_all(base, monkeypatch):
             for _, a in server.calls] == [(200, 210), (20, 22)]
 
 
+def test_two_ads_a_page_would_not_hold_are_read_apart(base, monkeypatch):
+    monkeypatch.setattr(prices, "SHARED_MAX", 1)
+    uid = _user()
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1})
+    assert run(server).favorites == 2 and _day().favorites == 2
+    assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
+def test_an_allowance_of_nothing_reads_nothing(base, monkeypatch):
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_PER_USER", "0")
+    _store(base, "a")
+    _fav(_user(), "a")
+    assert run(Server({"a": 1})).calls == 0
+
+
+def test_whoever_used_the_least_pays_for_an_ad_they_share():
+    allowance = prices.Allowance(["a", "a", "b"], cap=3)
+    assert [allowance.payer(["a", "b"]) for _ in range(4)] == ["b", "a", "b", None]
+
+
+def test_an_ad_missing_from_a_shared_page_was_never_read(base):
+    uid = _user()
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    server = Server({"a": 1})
+    assert run(server).favorites == 1 and [n for n, _ in server.calls] == ["search"]
+    assert (_reading("b").tried_at, _reading("b").misses) == (0, 0)
+
+
+def test_an_ad_read_on_its_own_goes_back_to_the_shared_pages_after_a_month(base):
+    uid = _user()
+    now = int(time.time())
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    run(Server({"a": 1}), now=now)
+    server = Server({"a": 1, "b": 1})
+    run(server, now=now + prices.ALONE_DAYS * DAY)
+    assert [name for name, _ in server.calls] == ["search"]
+
+
+def test_two_towns_of_the_same_name_do_not_share_a_page(base):
+    uid = _user()
+    for lid, zipcode in (("a", "93200"), ("b", "97400")):
+        _store(base, lid, city="Saint-Denis", zipcode=zipcode)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1})
+    run(server)
+    assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
+def test_an_ad_without_a_town_has_none(base):
+    assert prices._town({"city": None}) == ""
+    assert prices._town({"city": "Nantes 44000"}) == "Nantes"
+
+
+def test_a_page_holds_as_many_ads_as_its_limit(base, monkeypatch):
+    monkeypatch.setattr(prices, "SHARED_MAX", 3)
+    uid = _user()
+    for lid, m2 in (("a", 80.0), ("b", 82.0), ("c", 84.0)):
+        _store(base, lid, surface=m2)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1, "c": 1})
+    run(server)
+    assert [name for name, _ in server.calls] == ["search"]
+
+
 # ---------- the areas
 
 def test_a_saved_search_reads_its_newest_page_once_for_all(base):
@@ -264,6 +335,26 @@ def test_a_saved_search_reads_its_newest_page_once_for_all(base):
     assert (args["limit"], args["max_age_days"]) == (1, 0.9)
     assert run(server).calls == 0
     assert _day().areas == 1
+
+
+def test_two_searches_of_one_area_in_other_words_are_two_readings(base):
+    uid = _user()
+    _search(uid, "city=Nancy&q=jardin")
+    _search(uid, "city=Nancy&q=balcon")
+    server = Server({"n": 200_000})
+    assert run(server).areas == 2 and _day().areas == 2
+    assert sorted(args["query"] for _, args in server.calls) == ["balcon", "jardin"]
+
+
+def test_a_search_that_left_no_sweep_is_not_a_reading(base):
+    class Silent(Server):
+        async def call(self, name, args):
+            self.calls.append((name, args))
+            return "{}", False
+
+    _search(_user(), "city=Nancy")
+    result = run(Silent())
+    assert (result.calls, result.areas) == (1, 0)
 
 
 def test_an_area_somebody_read_today_is_not_paid_again(base):
@@ -375,7 +466,38 @@ def test_a_server_that_is_down_costs_nothing(base):
     assert run(Server({"a": 1})).favorites == 1  # still due
 
 
-def test_the_page_of_another_ad_is_not_a_reading(base):
+def test_a_server_lost_midway_only_forgets_the_reading_it_did_not_make(base):
+    class Lost(Server):
+        """Answers once, then is gone."""
+        def tools(self, policy):
+            self.down = len(self.calls) == 1
+            return super().tools(policy)
+
+    uid = _user()
+    now = int(time.time())
+    for lid, city, age in (("first", "Nancy", 72), ("second", "Metz", 48)):
+        _store(base, lid, city=city, age_h=age)
+        _fav(uid, lid)
+    assert run(Lost({"first": 1, "second": 1}), now=now).stopped == "unreachable"
+    assert _reading("first").tried_at == now
+    assert _reading("second").tried_at == 0  # as if never tried
+    assert _day().usd == pytest.approx(PAGE)
+
+
+def test_a_server_that_is_down_keeps_the_earlier_readings_of_a_shared_page(base):
+    uid = _user()
+    now = int(time.time())
+    for lid, m2 in (("a", 80.0), ("b", 82.0)):
+        _store(base, lid, surface=m2)
+        _fav(uid, lid)
+    with db.session() as s:
+        s.add(PriceReading(target="a", user_id=uid, tried_at=now - 5 * DAY, misses=1))
+        s.commit()
+    assert run(Server(down=True), now=now).stopped == "unreachable"
+    assert _reading("a").tried_at == now - 5 * DAY
+
+
+def test_the_page_of_another_ad_is_not_a_reading(base, caplog):
     """leboncoin may answer a withdrawn ad with a page of look-alikes."""
     class Wrong(Server):
         async def call(self, name, args):
@@ -391,6 +513,7 @@ def test_the_page_of_another_ad_is_not_a_reading(base):
     before = _row(base, "a")
     assert run(Wrong()).favorites == 0
     assert _row(base, "a") == before and _reading("a").misses == 1
+    assert "prices: get_listing read nothing: not on the page" in [r.getMessage() for r in caplog.records]
     assert _day().usd == pytest.approx(PAGE)  # but it was paid
 
 
@@ -436,7 +559,8 @@ class Late(Server):
 
     async def call(self, name, args):
         self.calls.append((name, args))
-        await asyncio.sleep(60)
+        await asyncio.sleep(5)
+        raise AssertionError("the worker waited to the end")
 
 
 class Lost(Server):
@@ -465,6 +589,39 @@ def test_a_call_without_an_answer_keeps_the_most_it_may_cost(base, monkeypatch, 
     result = run(Server({"a": 1, "b": 1}))
     assert (result.calls, result.stopped) == (1, "ceiling")
     assert _day().usd == pytest.approx(0.0105)
+
+
+def test_a_call_is_not_waited_for_beyond_its_time(base, monkeypatch, caplog):
+    monkeypatch.setattr(prices, "CALL_TIMEOUT_S", 0.01)
+    _store(base, "a")
+    _fav(_user(), "a")
+    assert run(Late()).favorites == 0
+    assert "prices: get_listing read nothing: TimeoutError" in _said(caplog)
+
+
+def test_three_calls_without_an_answer_pause_the_reading_too(base, monkeypatch):
+    monkeypatch.setattr(prices, "CALL_TIMEOUT_S", 0.01)
+    _five(base)
+    result = run(Late())
+    assert (result.calls, result.stopped) == (3, "blocked")
+
+
+def _said(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == prices.log.name]
+
+
+def test_a_reading_that_failed_says_why_and_reads_nothing(base, caplog):
+    class Refused(Server):
+        """An error, though somebody else read the ad at the same moment."""
+        async def call(self, name, args):
+            await super().call(name, args)
+            return "x" * 300, True
+
+    _store(base, "a")
+    _fav(_user(), "a")
+    assert run(Refused({"a": 1})).favorites == 0
+    assert _reading("a").misses == 1
+    assert _said(caplog) == ["prices: get_listing read nothing: " + "x" * 200]
 
 
 def test_a_search_leaves_only_if_its_worst_case_fits(base, monkeypatch):
@@ -519,8 +676,10 @@ def test_a_residential_page_heavier_than_expected_is_counted_whole(base, monkeyp
             budget.add_proxy_bytes("residential", 2_000_000)
             return await super().call(name, args)
 
+    budget.add_proxy_bytes("residential", 1_000_000)  # somebody's search this morning
+    before = budget.spent_usd()
     run(Heavy({"a": 1}, pages=0))
-    assert _day().usd == pytest.approx(budget.spent_usd()) and _day().usd > 0.0066
+    assert _day().usd == pytest.approx(budget.spent_usd() - before) and _day().usd > 0.0066
 
 
 def test_the_site_wide_ceiling_stops_it_too(base, monkeypatch):
@@ -577,6 +736,18 @@ def test_the_residential_zone_when_there_is_no_unlocker(base, monkeypatch):
     server = Server({"s": 1})
     run(server)
     assert server.calls[0][1]["backend"] == "proxy"
+
+
+def test_a_residential_page_is_booked_at_its_own_price(base, monkeypatch):
+    monkeypatch.setattr(prices.brd_secrets, "backends",
+                        lambda: {"unlocker": False, "residential": True, "datacenter": False})
+    _store(base, "a")
+    _fav(_user(), "a")
+    server = Server({"a": 1}, pages=0)
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0065")
+    assert run(server).stopped == "ceiling" and not server.calls
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0066")
+    assert run(server).calls == 1
 
 
 def test_two_workers_do_not_read_together(base):

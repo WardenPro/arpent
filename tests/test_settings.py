@@ -86,6 +86,10 @@ def test_describe_says_no_cap_when_unset():
     assert "no cap" in make().describe()
 
 
+def test_describe_says_when_the_dvf_base_is_missing(tmp_path):
+    assert " dvf=no " in make(dvf_db_path=tmp_path / "nope.duckdb").describe()
+
+
 def test_env_vars_are_read(monkeypatch):
     monkeypatch.setenv("BRD_TOKEN", "from-env")
     monkeypatch.setenv("BRD_MAX_USD_PER_DAY", "7.5")

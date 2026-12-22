@@ -236,6 +236,14 @@ describe('AdminPage', () => {
     expect(screen.queryByText(/Coupée|Arrêtée|À l’arrêt|En pause/)).not.toBeInTheDocument()
   })
 
+  it('counts several favourites and a single area', async () => {
+    withWatch({ ...WATCH, favorites: 2, areas: 1 })
+    renderPage(<AdminPage me={ADMIN} />)
+    expect(await screen.findByText(/^Relus aujourd’hui/)).toHaveTextContent(
+      /: 2 favoris et 1 zone de recherche —/,
+    )
+  })
+
   it.each([
     ['off', /^Coupée : son plafond est à 0/],
     ['invalid', /ARPENT_PRICE_WATCH_USD_PER_DAY/],
@@ -247,7 +255,8 @@ describe('AdminPage', () => {
   ])('says why the price readings stopped: %s', async (stopped, why) => {
     withWatch({ ...WATCH, stopped })
     renderPage(<AdminPage me={ADMIN} />)
-    expect(await screen.findByText(why)).toBeInTheDocument()
+    // Set apart from the figures: it is what the admin has to act on.
+    expect(await screen.findByText(why)).toHaveClass('text-accent-fg')
   })
 
   it('says until when they are paused, and when no worker ever ran', async () => {

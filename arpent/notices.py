@@ -70,6 +70,7 @@ def to_send(db: Session, rows: Iterable[Notification], sent: str) -> dict[str, l
     dropped = 0
     for user_id, items in by_user.items():
         visible = set(db.scalars(select(Notification.id).where(
+            # equivalent mutant: naming the rows only spares reading the others of this person
             *shown(db, user_id), Notification.id.in_([n.id for n in items]))))
         for n in items:
             if n.id not in visible:
