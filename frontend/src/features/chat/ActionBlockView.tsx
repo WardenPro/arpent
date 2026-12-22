@@ -33,7 +33,11 @@ interface View {
 }
 
 const ALWAYS = { refetchOnMount: 'always' } as const
+// Stryker disable StringLiteral: the look only, no behaviour hangs on it
 const LINK = 'text-accent-fg underline-offset-2 hover:underline'
+const UNDO = 'border border-line hover:bg-panel-hover'
+const CONFIRM = 'bg-accent-strong font-medium text-white hover:bg-accent-hover'
+// Stryker restore StringLiteral
 
 /**
  * What the assistant did on the person's account (`assistant/actions.py`): the
@@ -271,7 +275,7 @@ function Card({ icon: Icon, view, ready, unread, change, name, about, children }
           {inPlace && <Check size={16} aria-hidden="true" className="shrink-0 text-success-fg" />}
         </p>
         <p className="mt-0.5 break-words">{name}</p>
-        {about && <p className="text-xs text-muted">{about}</p>}
+        <p className="text-xs text-muted">{about}</p>
         {detail && <p className="text-xs text-muted">{detail}</p>}
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           {button && (
@@ -279,11 +283,8 @@ function Card({ icon: Icon, view, ready, unread, change, name, about, children }
               type="button"
               disabled={!ready || change.isPending}
               onClick={button.run}
-              className={`rounded-md px-3 py-1.5 disabled:opacity-60 ${
-                inPlace
-                  ? 'border border-line hover:bg-panel-hover'
-                  : 'bg-accent-strong font-medium text-white hover:bg-accent-hover'
-              }`}
+              // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+              className={`rounded-md px-3 py-1.5 disabled:opacity-60 ${inPlace ? UNDO : CONFIRM}`}
             >
               {button.label}
             </button>
