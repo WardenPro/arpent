@@ -182,7 +182,7 @@ def test_status_tells_the_price_readings_of_the_day():
     assert watch() == {"last_pass_at": t - 86400, "favorites": 0, "areas": 0, "spent_usd": 0,
                        "ceiling_usd": 0.1, "stopped": "ceiling", "paused_until": None}
     with db.session() as s:
-        s.add(PriceWatchDay(day=prices.utc_day(t), usd=0.0123, favorites=7, areas=1, last_pass_at=t,
+        s.add(PriceWatchDay(day=prices.utc_day(t), usd=0.012345, favorites=7, areas=1, last_pass_at=t,
                             ceiling_usd=0.1, stopped="blocked", paused_until=t + 60))
         s.commit()
     assert watch() == {"last_pass_at": t, "favorites": 7, "areas": 1, "spent_usd": 0.0123,

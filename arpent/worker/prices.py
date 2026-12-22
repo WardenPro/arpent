@@ -209,6 +209,7 @@ def _town(ad: dict[str, Any]) -> str:
 
 
 def _page_filters(ads: list[dict[str, Any]]) -> dict[str, Any]:
+    # equivalent mutant: `_groups` only puts together ads of one kind, town and postcode
     return {"kind": ads[0]["kind"], "city": _town(ads[0]), "zipcode": str(ads[0]["zipcode"]),
             "surface_min": math.floor(min(a["surface"] for a in ads)),
             "surface_max": math.ceil(max(a["surface"] for a in ads))}

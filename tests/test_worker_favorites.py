@@ -336,6 +336,39 @@ def test_the_favourites_mail_is_asked_for(listings):
     assert "−5 %" in msg.get_content() and "Autre" not in msg.get_content()
 
 
+def test_the_mail_holds_what_is_unread_and_recent_in_the_order_it_was_found():
+    a = _user("a@x.fr")
+
+    def note(listing, **kw):
+        return Notification(user_id=a, kind="price_drop", listing_id=listing, event_at=T0, title=f"Bien {listing}",
+                            detail="d", search_name=favorites.SEARCH_NAME, **{"created_at": T0, **kw})
+
+    def sent() -> list:
+        outbox = []
+        with db.session() as s:
+            mail.send_digests(s, T0, send=outbox.append)
+        return outbox
+
+    with db.session() as s:
+        s.get(User, a).favorites_email = True
+        s.add_all([note("read", read_at=T0), note("stale", created_at=T0 - mail.FRESH_S - 1)])
+        s.commit()
+    assert sent() == []
+    with db.session() as s:
+        s.add(note("z"))
+        s.commit()
+    (msg,) = sent()
+    assert msg["Subject"] == "1 nouveauté sur vos favoris"
+    with db.session() as s:
+        for listing in ("y", "b", "x"):
+            s.add(note(listing))
+            s.flush()
+        s.commit()
+    (msg,) = sent()
+    text = msg.get_content()
+    assert text.index("Bien y") < text.index("Bien b") < text.index("Bien x")
+
+
 def test_a_digest_names_what_it_is_about():
     fav = Notification(kind="price_drop", listing_id="a", title="A", detail="", search_name="Favoris")
     other = Notification(kind="price_drop", listing_id="b", title="B", detail="", search_name="Nancy")

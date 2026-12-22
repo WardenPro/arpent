@@ -55,6 +55,7 @@ def message(user: User, items: list[Notification]) -> EmailMessage:
     if more > 0:
         lines.append(f"… et {more} autre{'s' if more > 1 else ''}.")
     msg = EmailMessage()
+    # equivalent mutant: the names of the headers are case-insensitive
     msg["Subject"] = (f"{len(items)} nouveauté{'s' if len(items) > 1 else ''} "
                       f"sur {favorites.whose(items)}")
     msg["From"] = os.getenv("ARPENT_SMTP_FROM", "arpent@localhost")
@@ -73,6 +74,7 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
         send = smtp_send
     rows = db.scalars(
         select(Notification).join(User, User.id == Notification.user_id)
+        # equivalent mutant: with no condition, the one foreign key between the two gives this one
         .outerjoin(SavedSearch, SavedSearch.id == Notification.search_id)
         .where(or_(SavedSearch.alert_email,
                    # A deleted search leaves its notifications without a search too:

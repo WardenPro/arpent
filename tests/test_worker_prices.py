@@ -249,6 +249,17 @@ def test_a_page_is_shared_only_when_it_would_hold_them_all(base, monkeypatch):
             for _, a in server.calls] == [(200, 210), (20, 22)]
 
 
+def test_a_page_holds_as_many_ads_as_its_limit(base, monkeypatch):
+    monkeypatch.setattr(prices, "SHARED_MAX", 3)
+    uid = _user()
+    for lid, m2 in (("a", 80.0), ("b", 82.0), ("c", 84.0)):
+        _store(base, lid, surface=m2)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1, "c": 1})
+    run(server)
+    assert [name for name, _ in server.calls] == ["search"]
+
+
 # ---------- the areas
 
 def test_a_saved_search_reads_its_newest_page_once_for_all(base):
@@ -373,6 +384,37 @@ def test_a_server_that_is_down_costs_nothing(base):
     assert run(Server(down=True)).stopped == "unreachable"
     assert _day().usd == 0
     assert run(Server({"a": 1})).favorites == 1  # still due
+
+
+def test_a_server_lost_midway_only_forgets_the_reading_it_did_not_make(base):
+    class Lost(Server):
+        """Answers once, then is gone."""
+        def tools(self, policy):
+            self.down = len(self.calls) == 1
+            return super().tools(policy)
+
+    uid = _user()
+    now = int(time.time())
+    for lid, city, age in (("first", "Nancy", 72), ("second", "Metz", 48)):
+        _store(base, lid, city=city, age_h=age)
+        _fav(uid, lid)
+    assert run(Lost({"first": 1, "second": 1}), now=now).stopped == "unreachable"
+    assert _reading("first").tried_at == now
+    assert _reading("second").tried_at == 0  # as if never tried
+    assert _day().usd == pytest.approx(PAGE)
+
+
+def test_a_server_that_is_down_keeps_the_earlier_readings_of_a_shared_page(base):
+    uid = _user()
+    now = int(time.time())
+    for lid, m2 in (("a", 80.0), ("b", 82.0)):
+        _store(base, lid, surface=m2)
+        _fav(uid, lid)
+    with db.session() as s:
+        s.add(PriceReading(target="a", user_id=uid, tried_at=now - 5 * DAY, misses=1))
+        s.commit()
+    assert run(Server(down=True), now=now).stopped == "unreachable"
+    assert _reading("a").tried_at == now - 5 * DAY
 
 
 def test_the_page_of_another_ad_is_not_a_reading(base):

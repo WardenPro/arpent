@@ -198,6 +198,7 @@ def _price_watch() -> PriceWatchStatus | None:
     """The last pass of the re-reading, and today's figures: a new day starts
     at zero before its first pass."""
     with appdb.session() as db:
+        # equivalent mutant: `scalar` keeps the first row, the limit only spares reading the others
         row = db.scalar(select(PriceWatchDay).order_by(PriceWatchDay.day.desc()).limit(1))
         if row is None:
             return None
