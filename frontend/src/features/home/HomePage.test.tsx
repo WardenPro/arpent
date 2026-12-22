@@ -1,8 +1,17 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
-import { describe, expect, it } from 'vitest'
-import { holdReplies, makeAgent, ME, renderPage, sent, stubApi } from '../../test/utils'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  holdReplies,
+  makeAgent,
+  makeCard,
+  makePage,
+  ME,
+  renderPage,
+  sent,
+  stubApi,
+} from '../../test/utils'
 import { HomePage } from './HomePage'
 
 const NEWS = {
@@ -26,8 +35,6 @@ const FAVORITE = {
   image: null,
 }
 
-/** The heading of the « Nouveautés » card, with its count of unread news. */
-const newsHeading = () => screen.getByRole('heading', { name: 'Nouveautés' })
 /** The bell at the top of the page, with its dot when there is news to read. */
 const bell = () => screen.getByRole('link', { name: /^Mes alertes/ })
 
@@ -38,41 +45,35 @@ const CHAT = {
   updated_at: 1_765_000_000,
 }
 
+const SEARCH = {
+  id: 's1',
+  name: 'Vue mer',
+  query: 'city=La+Ciotat&price_max=300000&vue=carte',
+  created_at: 1,
+  alert_new: false,
+  alert_price_drop: false,
+}
+const search = (n: number, extra = {}) => ({ ...SEARCH, id: `s${n}`, name: `Zone ${n}`, ...extra })
+const region = (name: string) => screen.getByRole('region', { name })
+
 describe('HomePage', () => {
-  it('shows where to pick up: chats, news, searches, agents', async () => {
+  it('shows the latest news beside the greeting, and no shortcut to the agents', async () => {
     stubApi({
-      'GET /api/v1/chats': () => ({ body: [CHAT] }),
-      'GET /api/v1/me/searches': () => ({
-        body: [{ id: 's1', name: 'Vue mer', query: 'city=La+Ciotat', created_at: 1 }],
-      }),
       'GET /api/v1/notifications': () => ({ body: { unread: 1, items: [NEWS] } }),
       'GET /api/v1/agents': () => ({ body: [makeAgent('a1', { name: 'Le Conseiller budget' })] }),
-      'GET /api/v1/me/favorites': () => ({ body: [FAVORITE] }),
     })
     renderPage(<HomePage me={ME} />)
-    expect(await screen.findByRole('link', { name: /Budget à Nancy/ })).toHaveAttribute(
-      'href',
-      `/chat/${CHAT.id}`,
-    )
     expect(await screen.findByRole('link', { name: /Maison à saisir/ })).toHaveAttribute(
       'href',
       '/annonces/ad1',
     )
-    expect(screen.getByText('−10 % : 200 000 € → 180 000 €')).toBeInTheDocument()
-    expect(newsHeading()).toHaveTextContent(/^Nouveautés · 1 non lue$/)
-    const favorites = screen.getByRole('region', { name: 'Favoris' })
-    expect(await within(favorites).findByRole('link', { name: /T3 vue mer/ })).toHaveAttribute(
-      'href',
-      '/annonces/fav1',
-    )
-    expect(await screen.findByRole('link', { name: 'Vue mer' })).toHaveAttribute(
-      'href',
-      '/annonces?city=La+Ciotat',
-    )
-    expect(await screen.findByRole('link', { name: /Le Conseiller budget/ })).toHaveAttribute(
-      'href',
-      `/chat?agent=${'a1'.padEnd(32, '0')}`,
-    )
+    const news = within(region('Nouveautés'))
+    expect(news.getByText('−10 % : 200 000 € → 180 000 €')).toBeInTheDocument()
+    expect(news.getByRole('link', { name: '1 non lue' })).toHaveAttribute('href', '/notifications')
+    // The picker of the question box still offers the agent.
+    expect(await screen.findByRole('option', { name: 'Le Conseiller budget' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Agents' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Le Conseiller budget/ })).not.toBeInTheDocument()
   })
 
   it('greets by first name and counts the unread news', async () => {
@@ -89,49 +90,341 @@ describe('HomePage', () => {
       'href',
       '/annonces/ad1',
     )
-    expect(newsHeading()).toHaveTextContent(/^Nouveautés · 3 non lues$/)
+    expect(screen.getByRole('link', { name: '3 non lues' })).toBeInTheDocument()
     expect(bell()).toHaveAccessibleName('Mes alertes (3 non lues)')
     expect(bell().querySelector('span')).toBeInTheDocument()
   })
 
-  it('greets by email without a name, and shows no count when all is read', async () => {
+  it('keeps the latest news once read, without a count', async () => {
+    stubApi({ 'GET /api/v1/notifications': () => ({ body: { unread: 0, items: [NEWS] } }) })
+    renderPage(<HomePage me={ME} />)
+    expect(await screen.findByRole('link', { name: 'Tout voir' })).toHaveAttribute(
+      'href',
+      '/notifications',
+    )
+  })
+
+  it('greets by email without a name, and draws no news when there is none', async () => {
     stubApi()
     renderPage(<HomePage me={{ ...ME, name: ' ' }} />)
     expect(screen.getByRole('heading', { name: `Bonjour ${ME.email}` })).toBeInTheDocument()
-    expect(await screen.findByText('Rien de neuf sur vos recherches.')).toBeInTheDocument()
-    expect(newsHeading()).toHaveTextContent(/^Nouveautés$/)
+    expect(await screen.findByText(/Sauvegardez une recherche/)).toHaveTextContent(
+      /^Sauvegardez une recherche depuis les annonces : ses biens s’afficheront ici\.$/,
+    )
+    expect(screen.queryByRole('region', { name: 'Nouveautés' })).not.toBeInTheDocument()
     expect(bell()).toHaveAccessibleName('Mes alertes (0 non lues)')
     expect(bell().querySelector('span')).not.toBeInTheDocument()
   })
 
-  it('says there is no favourite when they cannot be loaded', async () => {
-    stubApi({ 'GET /api/v1/me/favorites': () => ({ status: 500, body: { detail: 'boom' } }) })
+  it('sorts the conversations by day', async () => {
+    const now = new Date()
+    const at = (back: number) =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 0, 5).getTime() / 1000
+    stubApi({
+      'GET /api/v1/chats': () => ({
+        body: [
+          { ...CHAT, id: 'a', title: 'Du jour', updated_at: at(0), pending: true },
+          { ...CHAT, id: 'b', title: 'De la veille', updated_at: at(1) },
+          CHAT,
+        ],
+      }),
+    })
     renderPage(<HomePage me={ME} />)
-    const favorites = screen.getByRole('region', { name: 'Favoris' })
-    expect(await within(favorites).findByText('Aucun favori.')).toBeInTheDocument()
-    expect(within(favorites).queryByRole('link')).not.toBeInTheDocument()
+    const today = within(await screen.findByRole('list', { name: 'Aujourd’hui' }))
+    expect(today.getByRole('link')).toHaveAccessibleName(/^Réponse en cours\s*Du jour\s*00:05$/)
+    const yesterday = within(screen.getByRole('list', { name: 'Hier' }))
+    expect(yesterday.getByRole('link')).toHaveAccessibleName(/^De la veille\s*00:05$/)
+    const older = within(screen.getByRole('list', { name: 'Plus anciennes' })).getByRole('link')
+    expect(older).toHaveAccessibleName(/^Budget à Nancy\s*6 déc. 2025$/)
+    expect(older).toHaveAttribute('href', `/chat/${CHAT.id}`)
+    expect(screen.queryByRole('list', { name: '7 derniers jours' })).not.toBeInTheDocument()
   })
 
-  it('draws a placeholder in each card while its list loads', async () => {
+  it('shows the first 30 conversations', async () => {
+    const chats = Array.from({ length: 31 }, (_, i) => ({ ...CHAT, id: `c${i}` }))
+    stubApi({ 'GET /api/v1/chats': () => ({ body: chats }) })
+    renderPage(<HomePage me={ME} />)
+    expect(await screen.findAllByRole('link', { name: /Budget à Nancy/ })).toHaveLength(30)
+  })
+
+  it('previews a saved search: criteria, count, first ads', async () => {
+    const spy = stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [{ ...SEARCH, alert_new: true }] }),
+      'GET /api/v1/listings': () => ({
+        body: makePage(
+          [
+            makeCard('ad1', {
+              images: ['https://img.test/1.jpg'],
+              market: { decote_pct: 28 } as never,
+              is_new: true,
+            }),
+            makeCard('ad2', {
+              kind: 'for_rent',
+              price: 1400,
+              is_new: true,
+              market: { decote_pct: 28 } as never,
+            }),
+            makeCard('ad3', { price_warning: 'Viager', market: { decote_pct: 40 } as never }),
+            makeCard('ad4'),
+          ],
+          { total: 26 },
+        ),
+      }),
+    })
+    renderPage(<HomePage me={ME} />)
+    const link = await screen.findByRole('link', { name: 'Voir 26 annonces' })
+    const url = '/annonces?city=La+Ciotat&price_max=300000&vue=carte'
+    expect(link).toHaveAttribute('href', url)
+    const row = within(region('Vos recherches'))
+    expect(row.getByRole('button', { name: /^Vue mer/, pressed: true })).toBeInTheDocument()
+    expect(row.getByText(/^Vente · La Ciotat · ≤ 300\s000 €$/)).toBeInTheDocument()
+    expect(row.getByRole('img', { name: 'Alertes actives' })).toBeInTheDocument()
+    // The filters alone are sent, not how the explorer shows them.
+    expect(sent(spy)).toContain(
+      'GET /api/v1/listings?price_max=300000&city=La%20Ciotat&page=1&page_size=12',
+    )
+
+    const [deal, rental, warned, ...others] = row.getAllByRole('article')
+    expect(others).toHaveLength(0)
+    expect(within(deal!).getByRole('link')).toHaveAttribute('href', '/annonces/ad1')
+    expect(deal!.querySelector('img')).toHaveAttribute(
+      'src',
+      '/api/v1/img?u=https%3A%2F%2Fimg.test%2F1.jpg',
+    )
+    expect(deal).toHaveTextContent(/250\s000 €4\s000 €\/m²/)
+    expect(deal).toHaveTextContent(/m²Opportunité, 28 % sous le marché$/)
+    expect(deal).not.toHaveTextContent('Nouvelle annonce')
+    expect(within(deal!).getByRole('button', { name: 'Ajouter aux favoris' })).toBeInTheDocument()
+    // A rental says neither a sale's price per m² nor its discount.
+    expect(rental).toHaveTextContent(/1\s400 € \/mois/)
+    expect(rental).not.toHaveTextContent('€/m²')
+    expect(within(rental!).getByText(/\/mois$/).nextElementSibling).toBeNull()
+    expect(rental).toHaveTextContent('Nouvelle annonce')
+    expect(rental!.querySelector('img')).not.toBeInTheDocument()
+    // A price that cannot be compared is never called a bargain.
+    expect(warned).toHaveTextContent('Viager · prix non comparable')
+    expect(warned).not.toHaveTextContent('Opportunité')
+    // A bargain and a warning never look alike.
+    expect(within(deal!).getByText(/sous le marché$/)).toHaveClass('text-success-fg')
+    expect(within(warned!).getByText(/prix non comparable$/)).toHaveClass('text-accent-fg')
+    // The whole ad is the link, not its title alone.
+    expect(within(deal!).getByRole('link')).toHaveClass('after:inset-0')
+    // The fourth waits on the next page.
+    const back = row.getByRole('button', { name: 'Vos recherches : précédents' })
+    const next = row.getByRole('button', { name: 'Vos recherches : suivants' })
+    expect(back).toBeDisabled()
+    await userEvent.click(next)
+    expect(row.getByRole('article')).toHaveTextContent(/La Ciotat \(13600\)$/)
+    expect(within(row.getByRole('article')).getByRole('link')).toHaveAttribute(
+      'href',
+      '/annonces/ad4',
+    )
+    expect(next).toBeDisabled()
+    await userEvent.click(back)
+    expect(row.getAllByRole('article')).toHaveLength(3)
+  })
+
+  it('runs one search at a time, from its first page', async () => {
+    const ads = (...ids: string[]) => makePage(ids.map((id) => makeCard(id)))
+    const spy = stubApi({
+      'GET /api/v1/me/searches': () => ({
+        body: [
+          search(1, { query: 'kind=car' }),
+          search(2, { alert_price_drop: true }),
+          search(3, { query: 'city=Nancy&kind=for_rent' }),
+        ],
+      }),
+      'GET /api/v1/listings': (url) => ({
+        body:
+          url.searchParams.get('city') === 'Nancy'
+            ? makePage([])
+            : url.searchParams.get('kind') === 'car'
+              ? ads('c1', 'c2', 'c3', 'c4')
+              : ads('v1', 'v2', 'v3', 'v4', 'v5'),
+      }),
+    })
+    const runs = () => sent(spy).filter((r) => r.startsWith('GET /api/v1/listings?')).length
+    renderPage(<HomePage me={ME} />)
+    expect(await screen.findAllByRole('article')).toHaveLength(3)
+    expect(screen.getByText('Voiture')).toBeInTheDocument()
+    expect(runs()).toBe(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Vos recherches : suivants' }))
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: /^Zone 2\s*Alertes actives$/ }))
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
+    expect(screen.getByRole('button', { name: /^Zone 2/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Zone 1' })).toHaveAttribute('aria-pressed', 'false')
+    expect(runs()).toBe(2)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Zone 3' }))
+    expect(await screen.findByText('Aucune annonce pour l’instant.')).toBeInTheDocument()
+    expect(screen.getByText(/^Location · /)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Voir 0 annonce' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
+  })
+
+  it('draws a favourite with its description', async () => {
+    const spy = stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: [FAVORITE] }),
+      'GET /api/v1/listings/cards': () => ({ body: [makeCard('fav1')] }),
+    })
+    renderPage(<HomePage me={ME} />)
+    const favorites = within(region('Favoris'))
+    expect(await favorites.findByText('Bel appartement vue mer.')).toBeInTheDocument()
+    expect(favorites.getByRole('link')).toHaveAttribute('href', '/annonces/fav1')
+    // Alone, it has room for a longer description, and its whole row is the link.
+    expect(favorites.getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-6')
+    expect(favorites.getByRole('link')).toHaveClass('after:inset-0')
+    // Alone, no arrow: the heart is the only button.
+    expect(favorites.getByRole('button')).toHaveAccessibleName('Retirer des favoris')
+    expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=fav1')
+  })
+
+  it('falls back on what was saved for a favourite no longer listed', async () => {
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({
+        body: [
+          { ...FAVORITE, image: 'https://img.test/f.jpg' },
+          { ...FAVORITE, id: 'fav2', title: null },
+          { ...FAVORITE, id: 'fav3' },
+        ],
+      }),
+      'GET /api/v1/listings/cards': () => ({
+        body: [makeCard('fav3', { market: { decote_pct: 12 } as never })],
+      }),
+    })
+    renderPage(<HomePage me={ME} />)
+    const favorites = within(region('Favoris'))
+    const [kept, untitled] = await favorites.findAllByRole('article')
+    expect(kept).toHaveTextContent(/1\s400 € \/mois/)
+    expect(kept).toHaveTextContent('La CiotatT3 vue mer')
+    expect(kept!.querySelector('img')).toHaveAttribute(
+      'src',
+      '/api/v1/img?u=https%3A%2F%2Fimg.test%2Ff.jpg',
+    )
+    expect(untitled).toHaveTextContent(/La Ciotat$/)
+    expect(untitled!.querySelector('img')).not.toBeInTheDocument()
+    await userEvent.click(favorites.getByRole('button', { name: 'Favoris : suivants' }))
+    const listed = favorites.getByRole('article')
+    expect(listed).toHaveTextContent(
+      'La Ciotat (13600)Opportunité, 12 % sous le marchéBel appartement vue mer.',
+    )
+    expect(within(listed).getByRole('link')).toHaveAttribute('href', '/annonces/fav3')
+  })
+
+  it('turns through the favourites two by two, and asks for at most 50 cards', async () => {
+    let all = Array.from({ length: 51 }, (_, i) => ({ ...FAVORITE, id: `f${i}` }))
+    const asked: string[][] = []
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: all }),
+      'GET /api/v1/listings/cards': (url) => {
+        const ids = url.searchParams.getAll('ids')
+        asked.push(ids)
+        return { body: ids.map((id) => makeCard(id)) }
+      },
+      'DELETE /api/v1/me/favorites/*': () => {
+        all = all.slice(0, 2)
+        return { status: 204 }
+      },
+    })
+    renderPage(<HomePage me={ME} />)
+    const favorites = within(region('Favoris'))
+    expect(await favorites.findAllByRole('article')).toHaveLength(2)
+    expect(asked.map((ids) => ids.length)).toEqual([50])
+    await userEvent.click(favorites.getByRole('button', { name: 'Favoris : suivants' }))
+    const [third] = favorites.getAllByRole('article')
+    expect(within(third!).getByRole('link')).toHaveAttribute('href', '/annonces/f2')
+    expect(within(third!).getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-3')
+    // Fewer favourites than the page looked at: the last page left, never a blank one.
+    await userEvent.click(within(third!).getByRole('button', { name: 'Retirer des favoris' }))
+    await waitFor(() =>
+      expect(favorites.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument(),
+    )
+    expect(favorites.getAllByRole('article')).toHaveLength(2)
+    // The cards are asked again for the favourites left.
+    await waitFor(() => expect(asked.map((ids) => ids.length)).toEqual([50, 2]))
+  })
+
+  it('swipes through every ad on a phone, and goes back to pages on a wide window', async () => {
+    let narrow = true
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: narrow && query === '(max-width: 767px)',
+    }))
+    const ids = ['a', 'b', 'c', 'd', 'e']
+    stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [SEARCH] }),
+      'GET /api/v1/listings': () => ({ body: makePage(ids.map((id) => makeCard(id))) }),
+      'GET /api/v1/me/favorites': () => ({ body: ids.map((id) => ({ ...FAVORITE, id })) }),
+      'GET /api/v1/listings/cards': () => ({ body: ids.map((id) => makeCard(id)) }),
+    })
+    renderPage(<HomePage me={ME} />)
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(10))
+    const searches = within(region('Vos recherches'))
+    const favorites = within(region('Favoris'))
+    expect(searches.getAllByRole('article')).toHaveLength(5)
+    for (const block of [searches, favorites]) {
+      expect(block.getAllByRole('article')[0]!.parentElement).toHaveClass('overflow-x-auto')
+    }
+    // The favourites keep their description; a search's ads stay short.
+    expect(favorites.getAllByText('Bel appartement vue mer.')).toHaveLength(5)
+    expect(searches.queryByText('Bel appartement vue mer.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
+
+    narrow = false
+    act(() => void window.dispatchEvent(new Event('resize')))
+    expect(searches.getAllByRole('article')).toHaveLength(3)
+    expect(favorites.getAllByRole('article')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /suivants$/ })).toHaveLength(2)
+  })
+
+  it('says what cannot be loaded instead of calling it empty', async () => {
+    const boom = () => ({ status: 500, body: { detail: 'boom' } })
+    stubApi({
+      'GET /api/v1/chats': boom,
+      'GET /api/v1/me/favorites': boom,
+      'GET /api/v1/me/searches': boom,
+    })
+    renderPage(<HomePage me={ME} />)
+    expect(await screen.findByText('Conversations indisponibles.')).toBeInTheDocument()
+    expect(await screen.findByText('Favoris indisponibles.')).toBeInTheDocument()
+    expect(await screen.findByText('Recherches indisponibles.')).toBeInTheDocument()
+  })
+
+  it('keeps a search whose ads cannot be loaded', async () => {
+    stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [SEARCH] }),
+      'GET /api/v1/listings': () => ({ status: 503, body: { detail: 'boom' } }),
+    })
+    renderPage(<HomePage me={ME} />)
+    expect(await screen.findByText('Annonces indisponibles.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ouvrir la recherche' })).toHaveAttribute(
+      'href',
+      '/annonces?city=La+Ciotat&price_max=300000&vue=carte',
+    )
+  })
+
+  it('draws a placeholder in each block while it loads', async () => {
     const hold = holdReplies()
     stubApi({
       'GET /api/v1/chats': hold.reply([CHAT]),
       'GET /api/v1/me/searches': hold.reply([]),
-      'GET /api/v1/notifications': hold.reply({ unread: 0, items: [] }),
+      'GET /api/v1/me/favorites': hold.reply([]),
       'GET /api/v1/agents': hold.reply([]),
     })
     renderPage(<HomePage me={ME} />)
     for (const name of [
       'Chargement des conversations…',
       'Chargement des recherches…',
-      'Chargement des nouveautés…',
-      'Chargement des agents…',
+      'Chargement des favoris…',
     ]) {
-      expect(screen.getByRole('status', { name })).toHaveAttribute('aria-busy', 'true')
+      const block = screen.getByRole('status', { name })
+      expect(block).toHaveAttribute('aria-busy', 'true')
+      expect(block.querySelector('.bg-panel-hover')).not.toBeNull()
     }
     expect(screen.queryByText('Aucune conversation pour l’instant.')).not.toBeInTheDocument()
     expect(screen.queryByText(/Sauvegardez une recherche/)).not.toBeInTheDocument()
-    expect(screen.queryByText('Rien de neuf sur vos recherches.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Aucun favori/)).not.toBeInTheDocument()
     // Until the agents arrive, only the default one can be picked.
     const picker = screen.getByLabelText('Choisir un agent')
     expect(picker).toHaveValue('')
@@ -139,7 +432,25 @@ describe('HomePage', () => {
 
     hold.release()
     expect(await screen.findByRole('link', { name: /Budget à Nancy/ })).toBeInTheDocument()
+    expect(await screen.findByText(/^Aucun favori/)).toBeInTheDocument()
     expect(screen.queryByRole('status', { name: /^Chargement/ })).not.toBeInTheDocument()
+  })
+
+  it('draws placeholders while the ads of a search and the favourites load', async () => {
+    const hold = holdReplies()
+    stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [SEARCH] }),
+      'GET /api/v1/me/favorites': () => ({ body: [FAVORITE] }),
+      'GET /api/v1/listings': hold.reply(makePage([makeCard('ad1')])),
+      'GET /api/v1/listings/cards': hold.reply([makeCard('fav1')]),
+    })
+    renderPage(<HomePage me={ME} />)
+    const ads = 'Chargement des annonces de Vue mer…'
+    expect(await screen.findByRole('status', { name: ads })).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Chargement des favoris…' })).toBeInTheDocument()
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    hold.release()
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
   })
 
   it('keeps the draft and sends the question to the selected agent', async () => {
