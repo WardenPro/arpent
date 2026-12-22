@@ -512,6 +512,16 @@ def existing_ids(ids: list[str]) -> set[str]:
     return {r["id"] for r in rows}
 
 
+def car_ids(ids: list[str]) -> set[str]:
+    """The ids among `ids` that are car ads, whether or not cars are shown."""
+    if not ids:
+        return set()
+    marks = ", ".join("?" for _ in ids)
+    rows = query(f"SELECT id FROM lbc.listings WHERE kind = 'car' AND id IN ({marks})",  # nosec B608 — placeholders only
+                 tuple(ids))
+    return {r["id"] for r in rows}
+
+
 def texts(ids: list[str]) -> dict[str, str]:
     """id → the ad's title and description, as one text: what a rent said to
     come from the ad is checked against (`listing_facts.verify_lots`)."""

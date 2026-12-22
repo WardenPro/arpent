@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
-from collections import defaultdict
 from collections.abc import Callable
 from email.message import EmailMessage
 from typing import Optional
@@ -18,6 +17,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import notices
 from ..appdb.models import Notification, SavedSearch, User
 
 log = logging.getLogger(__name__)
@@ -74,11 +74,8 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
         .where(SavedSearch.alert_email, Notification.emailed.is_(False),
                Notification.read_at.is_(None), Notification.created_at >= now - FRESH_S)
         .order_by(Notification.id)).all()
-    by_user: dict[str, list[Notification]] = defaultdict(list)
-    for n in rows:
-        by_user[n.user_id].append(n)
     sent = 0
-    for user_id, items in by_user.items():
+    for user_id, items in notices.to_send(db, rows, "emailed").items():
         user = db.get(User, user_id)
         if user is None or user.disabled:
             continue

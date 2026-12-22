@@ -19,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from arpent import cars, dossier, playbook, server, store
+from arpent import cars, dossier, notices, playbook, server, store
 from arpent.adapters import registry
 from arpent.api import main
 from arpent.appdb import db
@@ -28,6 +28,7 @@ from arpent.appdb.models import (
     AgentSchedule,
     Favorite,
     Notification,
+    PushSubscription,
     RecentView,
     SavedSearch,
     User,
@@ -37,7 +38,7 @@ from arpent.assistant import agents, council, loop, mcp_bridge, schedules
 from arpent.indexer import __main__ as indexer
 from arpent.tools import cache_search, environs, listing_budget, query_parse
 from arpent.web import app as legacy, data
-from arpent.worker import alerts, favorites, watch
+from arpent.worker import alerts, favorites, mail, push, watch
 from scripts import export_atlas, refresh_pool
 
 from .test_api_chats import app_with, login
@@ -155,6 +156,11 @@ def test_the_guide_has_no_car_sheet(switch):
     assert asked["error"] == cars.REFUSED and "playbook" not in asked
     assert "voiture" not in playbook.guide("terrain")["other_intents"]
     assert "error" not in playbook.guide("météo")
+    # Refused only when a car is asked for, not at « car » or « occasion » in a sentence.
+    for text in ("car", "voitures", "Peugeot 208 d'occasion"):
+        assert playbook.guide(text)["error"] == cars.REFUSED
+    for text in ("autour de Nancy", "une bonne occasion à Lyon", "maison car trop petit"):
+        assert "error" not in playbook.guide(text)
     switch(True)
     assert playbook.guide("voiture")["intent"] == "voiture"
 
@@ -317,7 +323,109 @@ def test_notifications_without_anything_about_cars_are_all_shown():
     assert c.get("/api/v1/notifications").json()["unread"] == 1
 
 
+def _notify(uid: str, listing: str, search: str | None = None) -> None:
+    with db.session() as s:
+        s.add(Notification(user_id=uid, kind="new_listing", listing_id=listing, event_at=1,
+                           title=listing, detail="", search_id=search, search_name="Autos",
+                           created_at=now()))
+        s.commit()
+
+
+def test_notifications_of_a_deleted_car_search_are_hidden_too(explorer, switch):  # noqa: F811
+    """Nothing in the app database says it was about a car any more: listings.db does."""
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    for listing in (CAR, "seaview", "no-longer-stored"):
+        _notify(_uid("a@x.fr"), listing)
+
+    page = c.get("/api/v1/notifications").json()
+    assert {n["listing_id"] for n in page["items"]} == {"seaview", "no-longer-stored"}
+    assert page["unread"] == 2
+    assert c.post("/api/v1/notifications/read", json={}).json()["unread"] == 0
+
+    switch(True)  # not marked read behind the person's back
+    page = c.get("/api/v1/notifications").json()
+    assert page["unread"] == 1 and len(page["items"]) == 3
+
+
+def test_notifications_are_shown_when_listings_db_cannot_be_read(explorer, monkeypatch):  # noqa: F811
+    import duckdb
+
+    def broken(ids):
+        raise duckdb.IOException("locked")
+
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    _notify(_uid("a@x.fr"), CAR)
+    monkeypatch.setattr(cache_search, "car_ids", broken)
+    r = c.get("/api/v1/notifications")
+    assert r.status_code == 200 and r.json()["unread"] == 1
+
+
+def test_the_kinds_are_read_in_one_bounded_query_latest_first(monkeypatch):
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    for listing in ("oldest", "middle", "latest"):
+        _notify(_uid("a@x.fr"), listing)
+    asked = []
+    monkeypatch.setattr(notices, "LOOKED_UP", 2)
+    monkeypatch.setattr(cache_search, "car_ids", lambda ids: asked.append(ids) or set())
+    c.get("/api/v1/notifications")
+    assert asked == [["latest", "middle"]]
+
+
 # -------------------------------------------------------------- the worker
+
+def test_a_car_alert_queued_before_the_switch_is_never_sent(explorer, switch):  # noqa: F811
+    switch(True)
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    uid = _uid("a@x.fr")
+    _saved_with_cars(c)
+    with db.session() as s:
+        ids = {}
+        for search in s.scalars(select(SavedSearch)):
+            search.alert_email, ids[search.name] = True, search.id
+        s.add(PushSubscription(user_id=uid, endpoint="https://fcm.googleapis.com/x",
+                               p256dh="k", auth="a"))
+        s.commit()
+    _notify(uid, "c3", ids["Autos"])
+    _notify(uid, "t3", ids["Nancy"])
+    _notify(uid, CAR)  # its search was deleted: pushed, never mailed
+
+    mails, pushes = [], []
+
+    def send() -> tuple[int, int]:
+        with db.session() as s:
+            return (mail.send_digests(s, now(), send=mails.append),
+                    push.send_pending(s, now(), send=lambda device, data: pushes.append(data)))
+
+    switch(False)
+    assert send() == (1, 1)
+    assert "t3" in mails[0].get_content() and "c3" not in mails[0].get_content()
+    assert pushes[0]["body"].startswith("t3")
+
+    switch(True)  # still on the page, but no late message
+    assert send() == (0, 0)
+    assert c.get("/api/v1/notifications").json()["unread"] == 3
+
+
+def test_car_alerts_alone_send_nothing_while_cars_are_off(explorer, switch):  # noqa: F811
+    switch(True)
+    app, _ = app_with([{"text": "ok"}])
+    c = login(app, "a@x.fr")
+    _saved_with_cars(c)
+    with db.session() as s:
+        search = s.scalar(select(SavedSearch).where(SavedSearch.name == "Autos"))
+        search.alert_email = True
+        s.commit()
+        _notify(_uid("a@x.fr"), "c3", search.id)
+    switch(False)
+    sent = []
+    with db.session() as s:
+        assert mail.send_digests(s, now(), send=sent.append) == 0
+    assert sent == []
+
 
 def test_the_worker_neither_alerts_on_nor_pays_for_a_car_search(explorer, switch):  # noqa: F811
     with sqlite3.connect(explorer / "listings.db") as conn:
