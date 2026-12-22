@@ -11,8 +11,13 @@ import {
   isEntryPoint,
   NO_REASON,
   mutateDiff,
+  output,
+  parseShard,
+  plan,
+  planDiff,
   report,
   runStryker,
+  shardOf,
   summary,
   undetected,
 } from './mutate-diff.mjs'
@@ -158,6 +163,14 @@ describe('summary', () => {
     expect(text.indexOf(':9:5')).toBeLessThan(text.indexOf(':1:5'))
   })
 
+  it('says which shard it is', () => {
+    const shard = { index: 2, count: 3 }
+    expect(summary([], { base, total: 7, shard })).toBe(
+      '### Mutation du diff (front), lot 2/3\n\n' +
+        'Base `0123456789ab` : 7 mutants sur les lignes modifiées de ce lot, tous détectés.\n',
+    )
+  })
+
   it('names a branch base whole', () => {
     expect(summary([], { base: 'origin/claude/mypy-tri', total: 7 })).toMatch(
       /^### Mutation du diff \(front\)\n\nBase `origin\/claude\/mypy-tri` : 7 mutants/,
@@ -168,6 +181,53 @@ describe('summary', () => {
     expect(summary([], { base, total: 7 })).toBe(
       '### Mutation du diff (front)\n\nBase `0123456789ab` : 7 mutants sur les lignes modifiées, tous détectés.\n',
     )
+  })
+})
+
+describe('shards', () => {
+  const entries = [
+    ...['a.ts:1-10', 'a.ts:20-20', 'b.ts:5-304', 'c.ts:1-280', 'c.ts:400-420', 'd.ts:7-40'],
+    'new.ts',
+  ]
+  const parts = (count, list = entries) =>
+    Array.from({ length: count }, (_, i) => shardOf(list, { index: i + 1, count }))
+
+  it.each([1, 2, 3, 7, 9])('cut in %i, hold every range whole, once', (count) => {
+    const cut = parts(count)
+    expect(cut.flat().toSorted()).toEqual(entries.toSorted())
+    expect(parts(count)).toEqual(cut)
+  })
+
+  it('have about as many lines each, in the order of the diff', () => {
+    expect(parts(2)).toEqual([
+      ['a.ts:20-20', 'b.ts:5-304', 'c.ts:400-420', 'new.ts'],
+      ['a.ts:1-10', 'c.ts:1-280', 'd.ts:7-40'],
+    ])
+  })
+
+  it('leave the last ones empty when there are more shards than ranges', () => {
+    expect(parts(3, ['a.ts:1-2'])).toEqual([['a.ts:1-2'], [], []])
+  })
+
+  it.each([
+    [[], []],
+    [['a.ts:1-600'], ['1/1']],
+    [
+      ['a.ts:1-600', 'b.ts:3-3'],
+      ['1/2', '2/2'],
+    ],
+    [['a.ts:1-9000'], ['1/1']], // a range is never cut
+    [Array.from({ length: 9 }, (_, i) => `f${i}.ts:1-900`), ['1/4', '2/4', '3/4', '4/4']],
+  ])('planned for %j: %j', (list, shards) => {
+    expect(plan(list)).toEqual(shards)
+  })
+
+  it('are read as they are written', () => {
+    expect(parseShard('2/12')).toEqual({ index: 2, count: 12 })
+  })
+
+  it.each(['', '2', '0/3', '4/3', '0/0', '-1/3', '1/3x', 'x1/3', 'a/b'])('refuse %j', (text) => {
+    expect(() => parseShard(text)).toThrow(`--shard: expected I/N with 1 <= I <= N, not '${text}'`)
   })
 })
 
@@ -203,9 +263,26 @@ describe('report', () => {
   })
 })
 
+describe('output', () => {
+  let dir
+  afterEach(() => dir && rmSync(dir, { recursive: true, force: true }))
+
+  it('prints, and appends to the outputs of a GitHub step', () => {
+    dir = mkdtempSync(join(tmpdir(), 'mutate-diff-'))
+    const file = join(dir, 'output')
+    const written = []
+    const stdout = { write: (text) => written.push(text) }
+    output('a', '1', { env: { GITHUB_OUTPUT: file }, stdout })
+    output('b', '2', { env: { GITHUB_OUTPUT: file }, stdout })
+    output('c', '3', { env: {}, stdout })
+    expect(written).toEqual(['a=1\n', 'b=2\n', 'c=3\n'])
+    expect(readFileSync(file, 'utf8')).toBe('a=1\nb=2\n')
+  })
+})
+
 const diff = '+++ src/lib/format.ts\n@@ -3 +3 @@\n-a\n+b\n'
 const setup = (results, gitDiff = diff) => {
-  const calls = { stryker: [], say: [], git: [] }
+  const calls = { stryker: [], say: [], git: [], put: [] }
   const deps = {
     cwd: '/repo/frontend',
     run: (args) => {
@@ -218,6 +295,7 @@ const setup = (results, gitDiff = diff) => {
       return results
     },
     say: (text) => calls.say.push(text),
+    put: (...output) => calls.put.push(output),
   }
   return { calls, deps }
 }
@@ -272,6 +350,54 @@ describe('mutateDiff', () => {
   })
 })
 
+describe('a shard of the diff', () => {
+  const two = `${diff}@@ -9 +9,2 @@\n-a\n+b\n+c\n`
+
+  it('mutates its own ranges and says which shard it is', async () => {
+    const { calls, deps } = setup([mutant('Killed')], two)
+    expect(await cli(['abc123', '--shard', '1/2'], deps)).toBe(0)
+    expect(await cli(['--shard=2/2', 'abc123'], deps)).toBe(0)
+    expect(calls.stryker).toEqual([['src/lib/format.ts:9-10'], ['src/lib/format.ts:3-3']])
+    expect(calls.say.map((text) => text.split('\n')[0])).toEqual([
+      '### Mutation du diff (front), lot 1/2',
+      '### Mutation du diff (front), lot 2/2',
+    ])
+  })
+
+  it('fails on its survivor', async () => {
+    const { deps } = setup([mutant('Survived')], two)
+    expect(await cli(['abc123', '--shard', '2/2'], deps)).toBe(1)
+  })
+
+  it('never starts Stryker without a range', async () => {
+    const { calls, deps } = setup([])
+    expect(await cli(['abc123', '--shard', '2/2'], deps)).toBe(0)
+    expect(calls.stryker).toEqual([])
+    expect(calls.say).toEqual([
+      '### Mutation du diff (front), lot 2/2\n\nAucune des lignes modifiées ne revient à ce lot : rien à muter.',
+    ])
+  })
+})
+
+describe('--plan', () => {
+  it('gives the shards and runs nothing', async () => {
+    const { calls, deps } = setup([], diff + diff.replace('+3 @@', '+3,601 @@'))
+    expect(await cli(['abc123', '--plan'], deps)).toBe(0)
+    expect(calls.put).toEqual([['shards', '["1/2","2/2"]']])
+    expect(calls.git[0]).toContain('abc123')
+    expect([...calls.stryker, ...calls.say]).toEqual([])
+  })
+
+  it('has no shard, and says so, when no front line changed', () => {
+    const { calls, deps } = setup([], '')
+    expect(planDiff(undefined, deps)).toBe(0)
+    expect(calls.put).toEqual([['shards', '[]']])
+    expect(calls.say).toEqual([
+      '### Mutation du diff (front)\n\nAucune ligne du front modifiée depuis `feedc0ffee01` : rien à muter.',
+    ])
+  })
+})
+
 describe('cli', () => {
   const stderr = () => {
     const written = []
@@ -295,6 +421,10 @@ describe('cli', () => {
     }
     expect(await cli(['nope'], broken)).toBe(2)
     expect(written.join('')).toMatch(/^mutate:diff failed: Error: no such ref\n {4}at /)
+
+    expect(await cli(['abc123', '--shard', '3/2'], { ...setup([]).deps, stderr: err })).toBe(2)
+    expect(written.at(-1)).toMatch(/^mutate:diff failed: Error: --shard: expected I\/N/)
+    expect(await cli(['abc123', '--typo'], { ...setup([]).deps, stderr: err })).toBe(2)
 
     const thrown = { ...setup([]).deps, stderr: err, stryker: () => Promise.reject('down') }
     expect(await cli(['abc123'], thrown)).toBe(2)

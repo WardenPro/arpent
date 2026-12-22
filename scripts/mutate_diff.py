@@ -2,6 +2,7 @@
 """Mutation testing of the lines a branch changed (mutmut 3, Linux only).
 
     python scripts/mutate_diff.py [--base <ref>] [--max-children N] [--time-limit MIN]
+                                  [--shard I/N | --plan]
 
 Takes the Python modules of `arpent/` changed since `--base` (default: the
 merge base with origin/main; committed, uncommitted and untracked work alike),
@@ -26,6 +27,12 @@ is stopped as on Ctrl-C, and the report gives the survivors among the mutants
 it tested and how many it did not test. The command then fails: the lines of
 the untested mutants are not checked.
 
+`--shard I/N` tests one mutant in N, from the I-th on: the N shards of one
+commit and one base test every mutant between them, each one once. `--plan`
+runs nothing and needs only Python: it says how many shards the diff is worth
+(none when there is nothing to mutate) and gives them to the CI, which starts a
+job for each.
+
 The run has its own mutmut configuration, laid over `[tool.mutmut]` of
 pyproject.toml (the nightly run's) without changing it, and its own directory,
 `mutants-diff/`, emptied first. mutmut forks: on Windows, run this in Coder.
@@ -42,6 +49,8 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
+import multiprocessing
 import os
 import re
 import shutil
@@ -51,6 +60,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -82,6 +92,15 @@ TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_bench
 # meanwhile. The limit is wall-clock time, so a busy CPU stretches it: at most
 # twice, where a survivor ran up to 2.5 times its estimate on its own, far from 15.
 WORKERS_PER_CPU = 2
+# How a diff is cut for the CI (--plan). A mutant is only known once mutmut has
+# parsed the files, which takes the whole installation: the plan counts changed
+# lines instead, at three mutants a line (2.1 to 3.4 on the PRs of ten mutants or
+# more). It only sizes the jobs: what each one tests comes from the mutants.
+# About 500 mutants a shard: a shard first spends about ten minutes on what
+# every one repeats (installation, statistics, clean tests), so that smaller ones
+# would mostly pay for that, and 500 mutants take from five to twelve.
+LINES_PER_SHARD = 170
+MAX_SHARDS = 6
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests"})
 # A mutant mutmut did not run: stopped at the time limit, or mutmut failed.
@@ -91,7 +110,8 @@ NOT_RUN = "not checked"
 TIME_LIMIT_SIGNAL = signal.SIGUSR1
 TIME_LIMIT_RESEND = 10.0
 SEPARATOR = "ǁ"  # mutmut's, between a class and a method name
-TITLE = "### Mutation du diff (Python)\n\n"
+
+_SHARD = re.compile(r"(\d+)/(\d+)")
 
 # The comment that excuses a survivor: on the mutated line, or in the block of
 # comment lines right above it, where the reason may go on over the next lines.
@@ -119,6 +139,47 @@ class Mutant:
     lines: frozenset[int]  # lines of the source file that the mutant changes
     diff: str = ""
     reason: str = ""  # why it is equivalent, as written in the code; "" if not said
+
+
+@dataclass(frozen=True)
+class Shard:
+    """One of the `count` parts of a run, numbered from 1."""
+
+    index: int
+    count: int
+
+    def __str__(self) -> str:
+        return f"{self.index}/{self.count}"
+
+    def of(self, names: list[str]) -> list[str]:
+        """Its part of `names`: one in `count`. The mutants of a function follow
+        one another and run the same tests, so that dealing them out one by one
+        gives every shard as many, and as long ones, as the others."""
+        return names[self.index - 1::self.count]
+
+
+WHOLE = Shard(1, 1)
+
+
+def parse_shard(text: str) -> Shard:
+    """`2/6` as given to --shard."""
+    match = _SHARD.fullmatch(text)
+    shard = Shard(int(match[1]), int(match[2])) if match else Shard(0, 0)
+    if not 1 <= shard.index <= shard.count:
+        raise argparse.ArgumentTypeError(f"expected I/N with 1 <= I <= N, not {text!r}")
+    return shard
+
+
+def plan(lines: int) -> list[Shard]:
+    """The shards for a diff with `lines` changed lines in functions mutmut mutates."""
+    count = min(math.ceil(lines / LINES_PER_SHARD), MAX_SHARDS)
+    return [Shard(i, count) for i in range(1, count + 1)]
+
+
+def title(shard: Shard = WHOLE) -> str:
+    """The heading of the report, which says which shard it is, if there are several."""
+    part = "" if shard.count == 1 else f", lot {shard}"
+    return f"### Mutation du diff (Python){part}\n\n"
 
 
 def _path(field: str) -> str:
@@ -269,18 +330,25 @@ def base_label(base: str) -> str:
 
 
 def summary(survivors: list[Mutant], *, total: int, base: str,
-            excused: Iterable[Mutant] = (), untested: int = 0, limit: float = 0) -> str:
+            excused: Iterable[Mutant] = (), untested: int = 0, limit: float = 0,
+            shard: Shard = WHOLE, overall: int = 0) -> str:
     """Markdown for the run's summary on GitHub (in French, like the other ones).
 
     `survivors` fail the run; `excused` are the survivors whose equivalence the
     code explains, listed with their reason so that the review reads each one.
     `untested` mutants were left when the run stopped at `limit` minutes: the
-    summary says so first, since the job fails for them whatever the others say."""
-    head = f"{TITLE}Base `{base_label(base)}` : "
+    summary says so first, since the job fails for them whatever the others say.
+    `total` counts the mutants of `shard`, out of the `overall` ones of the diff."""
+    whose = "des lignes modifiées"
+    if shard.count > 1:
+        whose = f"de ce lot ({overall} sur les lignes modifiées, tous lots confondus)"
+    head = f"{title(shard)}Base `{base_label(base)}` : "
     if untested:
         head += (f"**arrêté à la limite de {limit:g} min**, {total - untested} mutants testés "
-                 f"sur les {total} des lignes modifiées ; les {untested} autres ne l'ont pas été, "
+                 f"sur les {total} {whose} ; les {untested} autres ne l'ont pas été, "
                  "et le job échoue pour eux. Parmi les mutants testés")
+    elif shard.count > 1:
+        head += f"{total} mutants dans ce lot, sur les {overall} des lignes modifiées"
     else:
         head += f"{total} mutants sur les lignes modifiées"
     excused = list(excused)
@@ -325,8 +393,14 @@ def changed_lines(base: str, cwd: Path, paths: Iterable[str] = ()) -> dict[str, 
 
 # --- mutmut ------------------------------------------------------------------
 
-def configure_mutmut(files: list[str]) -> None:
+def configure_mutmut(files: list[str], processes: int = 1) -> None:
     """Lay this run's settings over `[tool.mutmut]`, which stays the nightly's.
+
+    `processes` run the suite the first time, when mutmut records which tests
+    reach which function: in one process that is the longest step of a small run.
+    The second time, on the mutants' own tests ("clean tests"), it stays in
+    mutmut's process, the one every mutant is forked from: a suite that fails
+    there would count every mutant as killed, and no other process can tell.
 
     mutmut 3 reads ./pyproject.toml and has no option for another file, so its
     reader is wrapped. The forked workers inherit the wrapped reader."""
@@ -339,6 +413,7 @@ def configure_mutmut(files: list[str]) -> None:
         "also_copy": ALSO_COPY,
         "pytest_add_cli_args_test_selection": TESTS,
         "pytest_add_cli_args": ["--benchmark-disable"],
+        "pytest_add_cli_args_stats_run": ["-n", str(processes), "--dist", "worksteal"],
         "process_isolation": "fork",
     }
     project = mutmut_config._config_reader()
@@ -475,6 +550,21 @@ def select_mutants(path: str, functions: list[Function], changed: set[int]) -> d
     return selected
 
 
+def select_all(targets: dict[str, list[Function]], changed: dict[str, set[int]],
+               processes: int) -> dict[str, dict[str, Function]]:
+    """select_mutants for each file of `targets`, in its order; the files without
+    a mutant are left out. Several files share the CPUs: parsing takes seconds each."""
+    paths = list(targets)
+    args = (paths, targets.values(), [changed[path] for path in paths])
+    if len(paths) == 1 or processes == 1:
+        found = list(map(select_mutants, *args))
+    else:
+        # Forked, the workers inherit configure_mutmut's settings.
+        with ProcessPoolExecutor(processes, multiprocessing.get_context("fork")) as pool:
+            found = list(pool.map(select_mutants, *args))
+    return {path: mutants for path, mutants in zip(paths, found, strict=True) if mutants}
+
+
 def load_mutants(path: str, selected: dict[str, Function]) -> list[Mutant] | None:
     """The `selected` mutants of `path` (see select_mutants), from mutmut's files;
     None without them. A mutant mutmut did not run has no line: it is counted,
@@ -513,6 +603,16 @@ def _report(text: str) -> None:
             f.write(text + "\n")
 
 
+def _output(name: str, value: str) -> None:
+    """An output of the CI step, printed elsewhere."""
+    line = f"{name}={value}"
+    print(line)
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
 def _ranges(numbers: list[int]) -> str:
     spans: list[list[int]] = []
     for n in numbers:
@@ -523,33 +623,9 @@ def _ranges(numbers: list[int]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
 
 
-def main(argv: list[str] | None = None) -> int:
-    started = time.monotonic()
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--base", help="commit to diff against (default: merge base with origin/main)")
-    parser.add_argument("--max-children", type=int, help=f"mutmut workers (default: {WORKERS_PER_CPU} per CPU)")
-    parser.add_argument("--time-limit", type=float, metavar="MIN",
-                        help="stop mutmut this many minutes after the start and report what it tested "
-                             "(default: no limit)")
-    args = parser.parse_args(argv)
-    if sys.platform == "win32":
-        print("mutmut forks one process per mutant: run this on Linux, e.g. in Coder", file=sys.stderr)
-        return 2
-    if importlib.util.find_spec("mutmut") is None:
-        print("mutmut is missing: pip install -r requirements-dev.lock", file=sys.stderr)
-        return 2
-
-    os.chdir(ROOT)
-    try:
-        base = args.base or _git(["merge-base", "HEAD", "origin/main"], ROOT).strip()
-        changed = {p: n for p, n in changed_lines(base, ROOT, [PACKAGE]).items() if is_target(p)}
-    except subprocess.CalledProcessError as e:
-        print(f"git failed: {' '.join(e.cmd)}\n{e.stderr}", file=sys.stderr)
-        return 2
-    if not changed:
-        _report(f"{TITLE}Aucun module Python de `{PACKAGE}` modifié depuis `{base_label(base)}` : rien à muter.")
-        return 0
-
+def find_targets(changed: dict[str, set[int]]) -> dict[str, list[Function]]:
+    """The functions to mutate for the `changed` lines, by file. Prints them, and
+    the changed lines that mutmut does not mutate."""
     targets: dict[str, list[Function]] = {}
     not_mutated: list[str] = []
     for path, lines in sorted(changed.items()):
@@ -565,40 +641,115 @@ def main(argv: list[str] | None = None) -> int:
             not_mutated.append(f"{path}: lines {_ranges(outside)} (outside any function)")
     if not_mutated:
         print("Changed, but mutmut does not mutate:\n  " + "\n  ".join(not_mutated))
-    if not targets:
-        _report(f"{TITLE}Aucune fonction que mutmut sait muter parmi les lignes modifiées : rien à muter.")
-        return 0
+    return targets
 
-    configure_mutmut(sorted(targets))
-    selected = {path: select_mutants(path, functions, changed[path]) for path, functions in targets.items()}
-    selected = {path: found for path, found in selected.items() if found}
-    print(f"Mutants on the changed lines: {sum(len(found) for found in selected.values())}")
-    if not selected:
-        _report(f"{TITLE}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.")
+
+def _changed_targets(ref: str | None, shard: Shard = WHOLE) -> (
+        int | tuple[str, dict[str, set[int]], dict[str, list[Function]]]):
+    """The base, the changed lines and the functions to mutate, by file; the exit
+    code of the command when git fails or, as reported, there is nothing to mutate."""
+    try:
+        base = ref or _git(["merge-base", "HEAD", "origin/main"], ROOT).strip()
+        changed = {p: n for p, n in changed_lines(base, ROOT, [PACKAGE]).items() if is_target(p)}
+    except subprocess.CalledProcessError as e:
+        print(f"git failed: {' '.join(e.cmd)}\n{e.stderr}", file=sys.stderr)
+        return 2
+    if not changed:
+        _report(f"{title(shard)}Aucun module Python de `{PACKAGE}` modifié depuis `{base_label(base)}` : rien à muter.")
         return 0
+    targets = find_targets(changed)
+    if not targets:
+        _report(f"{title(shard)}Aucune fonction que mutmut sait muter parmi les lignes modifiées : rien à muter.")
+        return 0
+    return base, changed, targets
+
+
+def _main_plan(ref: str | None) -> int:
+    """--plan: the shards of the diff, as the JSON list a CI matrix reads."""
+    found = _changed_targets(ref)
+    if isinstance(found, int):
+        if found == 0:
+            _output("shards", "[]")
+        return found
+    _, changed, targets = found
+    lines = sum(any(f.first <= n <= f.last for f in functions)
+                for path, functions in targets.items() for n in changed[path])
+    print(f"Changed lines to mutate: {lines}")
+    _output("shards", json.dumps([str(shard) for shard in plan(lines)]))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    started = time.monotonic()
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    parser.add_argument("--base", help="commit to diff against (default: merge base with origin/main)")
+    parser.add_argument("--max-children", type=int, help=f"mutmut workers (default: {WORKERS_PER_CPU} per CPU)")
+    parser.add_argument("--time-limit", type=float, metavar="MIN",
+                        help="stop mutmut this many minutes after the start and report what it tested "
+                             "(default: no limit)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--shard", type=parse_shard, metavar="I/N", default=WHOLE,
+                      help="test only the I-th of N equal parts of the mutants (default: all of them)")
+    mode.add_argument("--plan", action="store_true",
+                      help="run nothing: say how many shards the diff is worth, as the step output `shards`")
+    args = parser.parse_args(argv)
+    if args.plan:
+        return _main_plan(args.base)
+    if sys.platform == "win32":
+        print("mutmut forks one process per mutant: run this on Linux, e.g. in Coder", file=sys.stderr)
+        return 2
+    for module, package in (("mutmut", "mutmut"), ("xdist", "pytest-xdist")):
+        if importlib.util.find_spec(module) is None:
+            print(f"{package} is missing: pip install -r requirements-dev.lock", file=sys.stderr)
+            return 2
+
+    os.chdir(ROOT)
+    found = _changed_targets(args.base, args.shard)
+    if isinstance(found, int):
+        return found
+    base, changed, targets = found
+    cpus = os.cpu_count() or 1
+    workers = args.max_children or WORKERS_PER_CPU * cpus
+    processes = min(cpus, workers)  # of the suite, and of what comes before it
+    heading = title(args.shard)
+    configure_mutmut(sorted(targets), processes)
+    selected = select_all(targets, changed, processes)
+    overall = sum(len(mutants) for mutants in selected.values())
+    print(f"Mutants on the changed lines: {overall}")
+    if not selected:
+        _report(f"{heading}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.")
+        return 0
+    names = args.shard.of([key for mutants in selected.values() for key in mutants])
+    if args.shard.count > 1:
+        print(f"Mutants of shard {args.shard}: {len(names)}")
+        if not names:
+            _report(f"{heading}Aucun des {overall} mutants des lignes modifiées ne revient à ce lot : rien à tester.")
+            return 0
+        kept = set(names)
+        selected = {path: mine for path, mutants in selected.items()
+                    if (mine := {key: f for key, f in mutants.items() if key in kept})}
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
-    workers = args.max_children or WORKERS_PER_CPU * (os.cpu_count() or 1)
-    names = [key for found in selected.values() for key in found]
     limit = None if args.time_limit is None else args.time_limit * 60 - (time.monotonic() - started)
     with time_limit(limit) as stopped:
         code = mutmut("run", "--max-children", str(workers), *names)
-    by_path = {path: load_mutants(path, found) for path, found in selected.items()}
-    mutants = [m for found in by_path.values() for m in found or []]
+    by_path = {path: load_mutants(path, mine) for path, mine in selected.items()}
+    mutants = [m for loaded in by_path.values() for m in loaded or []]
     untested = len(set(names) - {m.key for m in mutants if m.status != NOT_RUN})
     if stopped:
         print(f"Stopped at the time limit ({args.time_limit:g} min): {untested} of {len(names)} mutants not tested")
     elif None in by_path.values() or code != 0 or untested or {m.key for m in mutants} != set(names):
-        _report(f"{TITLE}mutmut a échoué (code {code}) : voir le journal du job.")
+        _report(f"{heading}mutmut a échoué (code {code}) : voir le journal du job.")
         return 2
 
-    undetected = [m for path, found in by_path.items() for m in failing_on_changed(found or [], changed[path])]
+    undetected = [m for path, loaded in by_path.items() for m in failing_on_changed(loaded or [], changed[path])]
     survivors = [m for m in undetected if not m.reason]
     excused = [m for m in undetected if m.reason]
     for m in undetected:
         print(f"\n{m.diff}" + (f"\n(equivalent: {m.reason})" if m.reason else ""))
     _report(summary(survivors, total=len(names), base=base, excused=excused,
-                    untested=untested, limit=args.time_limit or 0))
+                    untested=untested, limit=args.time_limit or 0, shard=args.shard, overall=overall))
     return 1 if survivors or untested else 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

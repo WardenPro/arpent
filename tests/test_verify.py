@@ -80,6 +80,32 @@ def test_ci_runs_verify_only_for_the_jobs_own_step():
     assert sum(map(len, calls.values())) == len(verify.STEPS)
 
 
+@pytest.mark.parametrize(("job_id", "language"), [("mutation-diff", "python"), ("mutation-diff-front", "front")])
+def test_the_mutation_shards_are_those_of_the_plan(job_id, language):
+    jobs = _ci_jobs()
+    plan, job = jobs["mutation-plan"], jobs[job_id]
+    assert plan["if"] == "github.event_name == 'pull_request'"
+    assert plan["outputs"][language] == f"${{{{ steps.{language}.outputs.shards }}}}"
+    (planning,) = [step for step in plan["steps"] if step.get("id") == language]
+    assert planning["run"].endswith('"$BASE_SHA" --plan')
+    # Nothing to mutate, no machine; otherwise one for each shard, whatever the others say.
+    shards = f"needs.mutation-plan.outputs.{language}"
+    assert (job["needs"], job["if"]) == ("mutation-plan", f"{shards} != '[]'")
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": f"${{{{ fromJSON({shards}) }}}}"}}
+    # Each shard cuts the diff the plan measured, and tests its own part of it.
+    (base,) = {step["run"] for step in [*plan["steps"], *job["steps"]] if step.get("name") == "Base of the diff"}
+    assert "git rev-parse HEAD^1" in base
+    assert "continue-on-error" not in job
+    # A skipped job shows an expression as it is written; GitHub adds the shard itself.
+    assert "${{" not in job["name"]
+    mutation = job["steps"][-1]
+    assert mutation["env"] == {"SHARD": "${{ matrix.shard }}"}
+    assert '"$BASE_SHA" --shard "$SHARD"' in mutation["run"]
+    # Its own limit comes before the job's, which would cancel it without a report.
+    (limit,) = re.findall(r"--time-limit (\d+)|timeout --kill-after=1m (\d+)m", mutation["run"])
+    assert int("".join(limit)) + 5 <= job["timeout-minutes"]
+
+
 def test_the_visual_snapshots_workflow_renders_like_the_e2e_job():
     # visual-snapshots.yml commits the baselines the e2e job compares against:
     # same machine, same workers, or the files it writes fail that job.

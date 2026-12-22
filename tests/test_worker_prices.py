@@ -240,7 +240,9 @@ def test_a_page_is_shared_only_when_it_would_hold_them_all(base, monkeypatch):
     monkeypatch.setattr(prices, "SHARED_MAX", 3)
     uid = _user()
     for lid, m2 in (("s1", 20.0), ("s2", 22.0), ("l1", 200.0), ("l2", 210.0)):
-        _store(base, lid, surface=m2)
+        # The group seen first is read first: an hour apart, not whichever
+        # side of a second's end the two were stored on.
+        _store(base, lid, surface=m2, age_h=49.0 if m2 >= 200 else 48.0)
         _fav(uid, lid)
     _store(base, "other", surface=100.0)  # five ads in town: too many for one page
     server = Server({"s1": 1, "s2": 1, "l1": 1, "l2": 1})
