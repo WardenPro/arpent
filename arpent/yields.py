@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Optional
 
 from .duck import furnished_sql, query
@@ -133,6 +134,12 @@ def cell_sale(row: dict, rent_type: Optional[str]) -> SaleSide:
     return row.get("median_ppsqm"), "tous logements"
 
 
+def _no_sale(rent_type: Optional[str]) -> SaleSide:
+    """A cell with too few sales to compare a rent with."""
+    # equivalent mutant: by_furnishing drops the label of a side without a price
+    return None, ""
+
+
 _RENTS_CTE = f"""
     SELECT h3_latlng_to_cell(lat, lng, {{res}}) AS cell,
            count(*)                              AS n_rent,
@@ -218,10 +225,8 @@ def cell_yields(
     params = [s, n, w, e, *(filters_params or []), int(res), s, n, w, e]
     rows = query(sql, tuple(params))
     for r in rows:
-        r["by_furnishing"] = by_furnishing(
-            # equivalent mutant: by_furnishing drops the label of a side without a price
-            r, lambda kind, r=r: cell_sale(r, kind) if r["n_sales"] >= MIN_SALES else (None, ""),
-            keep=furnished is None)
+        sale = partial(cell_sale, r) if r["n_sales"] >= MIN_SALES else _no_sale
+        r["by_furnishing"] = by_furnishing(r, sale, keep=furnished is None)
     return rows
 
 
