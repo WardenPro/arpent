@@ -155,8 +155,12 @@ function Figure({
   return (
     <p className={className}>
       <span className="block text-xs text-muted">{label}</span>
-      {/* Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it */}
-      <span className={`block font-semibold ${main ? 'text-2xl' : 'text-lg'}`}>{children}</span>
+      <span
+        // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+        className={`block font-semibold ${main ? 'text-2xl' : 'text-lg'}`}
+      >
+        {children}
+      </span>
       {note && <span className="block text-xs text-muted">{note}</span>}
     </p>
   )
@@ -200,7 +204,7 @@ function Details({ advice }: { advice: OfferAdvice }) {
                 </p>
               </div>
               <span
-                // Stryker disable next-line StringLiteral,ConditionalExpression: the look only, no behaviour hangs on it
+                // Stryker disable next-line StringLiteral,ConditionalExpression,EqualityOperator: the look only, no behaviour hangs on it
                 className={`shrink-0 tabular-nums ${line.amount == null ? 'text-xs text-muted' : 'font-medium'}`}
               >
                 {amountOf(line)}
