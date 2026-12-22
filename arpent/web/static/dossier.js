@@ -86,11 +86,19 @@ function listingHTML(d) {
   const sales = (d.sales || []).map(v => `<tr><td>${esc((v.date||'').slice(0,10))}</td>
     <td>${eur(v.price)}</td><td>${f0(v.ppsqm)} €</td><td>${f0(v.dist_m)} m</td></tr>`).join('');
 
+  const WHERE = { nearby: r => `À moins de ${f0(r.radius_m)} m`, commune: r => esc(r.name),
+                  department: r => `Département ${esc(r.name)}` };
+  const rents = (d.rents?.summaries || []).map(r => `<tr><td>${WHERE[r.scope](r)}</td>
+    <td>${r.median == null ? '—' : eur(r.median)}</td><td>${f0(r.n)}</td></tr>`).join('');
+
   return `
   ${headHTML(l, tags, s
       ? (s.market.basis === 'unit' ? '' : f0(s.price_per_sqm) + ' ' + (s.market.unit || '€/m²'))
       : (l.price_per_sqm ? ppm(l.price_per_sqm) : ''))}
   ${score}
+  ${rents ? `<div class="sec"><div class="lbl">Loyers mensuels de biens comparables</div>
+    <table><thead><tr><th>Secteur</th><th>Loyer médian</th><th>Annonces</th></tr></thead>
+    <tbody>${rents}</tbody></table></div>` : ''}
   ${cells ? `<div class="sec"><div class="lbl">Prix médian des logements par échelle (H3)</div>
     <table><thead><tr><th>Échelle</th><th>Commune</th><th>€/m²</th><th>Ventes</th></tr></thead>
     <tbody>${cells}</tbody></table></div>` : ''}

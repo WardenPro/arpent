@@ -1,5 +1,6 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Link } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { makeCard, makeEnvirons, renderPage, sent, stubApi } from '../../test/utils'
 import { ListingPage } from './ListingPage'
@@ -451,18 +452,19 @@ describe('ListingPage', () => {
     expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
   })
 
-  it('lists the sales without comparing them to a rental, and maps nothing without a position', async () => {
-    const spy = stubApi({
+  it('lists the sales alone when the ad has no price per m² to compare', async () => {
+    stubApi({
       '/api/v1/listings/a1': () => ({
         body: {
-          listing: { ...flat, kind: 'for_rent', price: 900, lat: null, lng: null },
+          listing: { ...flat, price_per_sqm: null },
           sales: [{ date: 'inconnue', ppsqm: 4400 }, {}],
         },
       }),
     })
     page()
-    await screen.findByRole('heading', { level: 1 })
-    const sales = within(screen.getByRole('table', { name: 'Ventes comparables à proximité' }))
+    const sales = within(
+      await screen.findByRole('table', { name: 'Ventes comparables à proximité' }),
+    )
     expect(sales.getAllByRole('columnheader')).toHaveLength(5)
     expect(sales.getAllByRole('row').map((r) => within(r).queryAllByRole('cell').length)).toEqual([
       0, 5, 5,
@@ -473,10 +475,83 @@ describe('ListingPage', () => {
       /^1 vente affichée · médiane de cet échantillon 4.400 €\/m²$/,
     )
     expect(screen.queryByText(/€\/m² de ce bien/)).not.toBeInTheDocument()
-    // A rent is not a price per m² to set against sales.
+  })
+
+  it('opens a sale on the sales and the price per m², with no rents to switch to', async () => {
+    stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: { listing: flat, sales: [{ date: '2024-01-01', ppsqm: 4400 }] },
+      }),
+    })
+    page()
+    expect(await screen.findByRole('heading', { name: 'Marché' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('table', { name: 'Ventes comparables à proximité' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Prix affichés' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Loyers aux alentours' })).not.toBeInTheDocument()
+  })
+
+  it('opens every rental on its rents, even after the sales of another one', async () => {
+    const rental = (id: string) => () => ({
+      body: {
+        listing: { ...flat, id, kind: 'for_rent', price: 900, market: null },
+        sales: [{ date: '2024-01-01', ppsqm: 4400 }],
+        rents: { summaries: [], nearby: [] },
+      },
+    })
+    stubApi({
+      '/api/v1/listings/a1': rental('a1'),
+      '/api/v1/listings/a2': rental('a2'),
+    })
+    renderPage(
+      <>
+        <Link to="/annonces/a2">suivante</Link>
+        <ListingPage />
+      </>,
+      { path: '/annonces/a1', route: '/annonces/:id' },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Ventes et prix au m²' }))
+    expect(screen.getByRole('heading', { name: 'Marché' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'suivante' }))
+    expect(await screen.findByRole('region', { name: 'Loyers aux alentours' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Marché' })).not.toBeInTheDocument()
+  })
+
+  it('shows a rental the rents around, and the sales at a click', async () => {
+    const spy = stubApi({
+      '/api/v1/listings/a1': () => ({
+        body: {
+          listing: { ...flat, kind: 'for_rent', price: 900, market: null, lat: null, lng: null },
+          sales: [{ date: '2024-01-01', ppsqm: 4400 }],
+          cells: [{ res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 }],
+          rents: { summaries: [{ scope: 'department', name: '13', n: 9, median: 1000 }] },
+        },
+      }),
+    })
+    page()
+    await screen.findByRole('heading', { level: 1 })
+    const rents = screen.getByRole('region', { name: 'Loyers aux alentours' })
+    expect(rents).toHaveTextContent('Ce bien est 10 % sous le loyer médian')
+    expect(screen.queryByRole('heading', { name: 'Marché' })).not.toBeInTheDocument()
+    expect(rents).not.toHaveTextContent('m²')
+    const views = within(screen.getByRole('group', { name: 'Prix affichés' }))
+    const rentsView = views.getByRole('button', { name: 'Loyers' })
+    const salesView = views.getByRole('button', { name: 'Ventes et prix au m²' })
+    expect(rentsView).toHaveAttribute('aria-pressed', 'true')
+    expect(salesView).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(salesView)
+    expect(salesView).toHaveAttribute('aria-pressed', 'true')
+    expect(rentsView).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('heading', { name: 'Marché' })).toBeInTheDocument()
+    expect(rents).not.toBeInTheDocument()
+    const sales = screen.getByRole('table', { name: 'Ventes comparables à proximité' })
+    expect(within(sales).queryByText(/Ce bien/)).not.toBeInTheDocument()
+    await userEvent.click(rentsView)
+    expect(screen.getByRole('region', { name: 'Loyers aux alentours' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Marché' })).not.toBeInTheDocument()
     const price = screen.getByText(/^900 €/)
     expect(price.parentElement).toHaveTextContent(/^900 € \/mois$/)
-    expect(screen.queryByText('Où se situe ce prix')).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Localisation' })).not.toBeInTheDocument()
     expect(sent(spy).some((r) => r.includes('/map/pois'))).toBe(false)
   })

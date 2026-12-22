@@ -73,7 +73,8 @@ ListingId = Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")]
     responses={404: {"model": ApiError}, **_UNAVAILABLE},
 )
 async def get_listing(listing_id: ListingId) -> Any:
-    """Une annonce, sa description complète et les ventes DVF qui fondent sa note."""
+    """Une annonce, sa description complète et son marché : les ventes DVF qui
+    fondent sa note, et les loyers alentour pour une location."""
     found = await _run(cache_search.detail, listing_id)
     if found is None:
         raise HTTPException(status_code=404, detail="annonce introuvable")

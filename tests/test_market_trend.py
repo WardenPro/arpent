@@ -333,7 +333,7 @@ def test_a_sale_ad_carries_its_trend_a_rental_and_a_car_do_not(world):  # noqa: 
     assert (trend["from_year"], trend["to_year"]) == (2021, 2024)
     assert [y["median"] for y in trend["years"][:3]] == [1700.0, 1800.0, 1900.0]
     rental = data.listing("rent-0")
-    assert rental["sales"] and "trend" not in rental
+    assert rental["sales"] and rental["rents"]["nearby"] and "trend" not in rental
     assert "trend" not in data.listing("c3-0")
 
 

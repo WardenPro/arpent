@@ -2768,6 +2768,17 @@
             "title": "Price History",
             "type": "array"
           },
+          "rents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RentMarket"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pour une location : les loyers alentour"
+          },
           "sales": {
             "default": [],
             "items": {
@@ -3952,6 +3963,74 @@
         "title": "NearbyPlace",
         "type": "object"
       },
+      "NearbyRental": {
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "dist_m": {
+            "title": "Dist M",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "price": {
+            "description": "Loyer mensuel demandé",
+            "title": "Price",
+            "type": "number"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          },
+          "rooms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rooms"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface"
+          }
+        },
+        "required": [
+          "id",
+          "price",
+          "dist_m"
+        ],
+        "title": "NearbyRental",
+        "type": "object"
+      },
       "NotificationOut": {
         "properties": {
           "created_at": {
@@ -4815,6 +4894,183 @@
           "income_required"
         ],
         "title": "RentBudget",
+        "type": "object"
+      },
+      "RentMarket": {
+        "description": "« Loyers aux alentours » d'une location, en euros par mois.",
+        "properties": {
+          "nearby": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NearbyRental"
+            },
+            "title": "Nearby",
+            "type": "array"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RentReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summaries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RentSummary"
+            },
+            "title": "Summaries",
+            "type": "array"
+          },
+          "surface_band": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bornes de surface des locations retenues, en m²",
+            "title": "Surface Band"
+          }
+        },
+        "title": "RentMarket",
+        "type": "object"
+      },
+      "RentReference": {
+        "description": "« Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges\ncomprises et non meublé.",
+        "properties": {
+          "commune": {
+            "title": "Commune",
+            "type": "string"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "rent": {
+            "title": "Rent",
+            "type": "number"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commune",
+          "year",
+          "rent"
+        ],
+        "title": "RentReference",
+        "type": "object"
+      },
+      "RentSummary": {
+        "description": "The monthly rents asked for comparable rentals, at one scale.",
+        "properties": {
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loyer mensuel médian, absent sous 3 annonces",
+            "title": "Median"
+          },
+          "n": {
+            "description": "Locations comparables, retirées depuis moins d'un an comprises",
+            "title": "N",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La commune, ou le code du département",
+            "title": "Name"
+          },
+          "p25": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P25"
+          },
+          "p75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P75"
+          },
+          "radius_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pour `nearby` : le rayon retenu",
+            "title": "Radius M"
+          },
+          "scope": {
+            "enum": [
+              "nearby",
+              "commune",
+              "department"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "n"
+        ],
+        "title": "RentSummary",
         "type": "object"
       },
       "ResetCreated": {
@@ -10491,7 +10747,7 @@
     },
     "/api/v1/listings/{listing_id}": {
       "get": {
-        "description": "Une annonce, sa description complète et les ventes DVF qui fondent sa note.",
+        "description": "Une annonce, sa description complète et son marché : les ventes DVF qui\nfondent sa note, et les loyers alentour pour une location.",
         "operationId": "get_listing_api_v1_listings__listing_id__get",
         "parameters": [
           {
