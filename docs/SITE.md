@@ -80,7 +80,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   recherche avec la **veille IA** (case à l'enregistrement ou sur la page
   Notifications, avec nouveautés / baisses et une fréquence de 1 h à 24 h) est
   relancée en direct sur leboncoin à ce rythme — pour un admin, BrightData
-  configuré, sous le plafond journalier ; l'index seul sinon — puis ses
+  configuré, sous le plafond journalier ; l'index seul sinon, tenu à jour par
+  les relectures du worker — puis ses
   nouveautés et baisses sont classées (décote DVF, rendement brut de la
   commune, risques Géorisques) et le modèle n'en notifie que les 3 meilleures,
   avec une phrase sur le pourquoi (`worker/watch.py`). Avec
@@ -123,8 +124,9 @@ de la décote, loyers du rendement, bloc `asking_12m` du dossier.
 `python -m arpent.liveness --report` donne les comptes sans rien demander.
 
 Une fois BrightData configuré, le worker relit aussi les prix : les favoris de
-chacun, puis les zones des recherches en alerte sans veille IA, environ une fois
-par jour, sous un plafond à lui (`ARPENT_PRICE_WATCH_USD_PER_DAY`, 0,10 $ par
+chacun, puis les zones des recherches avec une alerte ou une veille IA (sauf la
+veille d'un admin, qui cherche déjà en direct), environ une fois par jour, sous un
+plafond à lui (`ARPENT_PRICE_WATCH_USD_PER_DAY`, 0,10 $ par
 défaut, 0 pour couper) et 20 lectures par jour et par personne. Détails dans
 [EXPLOITATION.md](EXPLOITATION.md#relire-les-prix).
 

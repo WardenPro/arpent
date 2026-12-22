@@ -23,7 +23,8 @@ favourites first; then whoever kept a removed ad in their favourites is told
 
 On the same tick too, a few prices are read again through BrightData, up to
 ARPENT_PRICE_WATCH_USD_PER_DAY (0.10 by default, 0 turns it off): the favourites,
-then the areas of the saved searches with an alert and no veille (`prices.py`).
+then the areas of the saved searches with an alert or a veille that does not
+search live itself (`prices.py`).
 It goes on beside the loop, since a paid page can take minutes; what it finds is
 told at the next tick.
 

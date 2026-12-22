@@ -116,6 +116,8 @@ class ToolBox:
     link: Optional[Link] = None
     ping_every: float = PING_EVERY_S
     ping_timeout: float = PING_TIMEOUT_S
+    # Calls that may have run, and been billed, without their result coming back.
+    lost_calls: int = 0
     _specs: Optional[list[ToolSpec]] = None
 
     async def tools(self) -> list[ToolSpec]:
@@ -142,6 +144,7 @@ class ToolBox:
                 if lost is None:
                     raise
             log.warning("MCP session lost during %s (%s)", name, lost)
+            self.lost_calls += lost.ran
             if not await self._reconnect():
                 return _error(name, "le serveur d'outils ne répond plus, réessaie plus tard"), True
             if lost.ran or attempt:

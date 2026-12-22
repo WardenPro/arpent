@@ -1,5 +1,7 @@
 """The worker re-reads prices by itself: people's favourites first, then the
-areas of the saved searches that have an alert and no veille IA.
+areas of the saved searches that have an alert or a veille IA, except the veilles
+that search live themselves (an admin's, `watch.may_search_live`): a member's
+veille only reads the index, so its area is kept fresh here.
 
 A price drop is only news if someone reads the price again. The indexer's timer
 (ops/arpent-refresh.*) reads two hard-coded departments and the containers have
@@ -7,11 +9,19 @@ none, so every pass of the worker reads a few pages here, all paid through
 BrightData, and all bounded:
 
 - **Its own daily ceiling**, `ARPENT_PRICE_WATCH_USD_PER_DAY` (0.10 $ by default,
-  0 = off), under the site-wide one (`budget`). What a call may cost is written
-  down before it leaves and corrected after (`price_watch_days`), so neither a
-  restart nor a crash in the middle forgets it. The cost is read from the shared
-  ledger around the call: if somebody else spends at that very moment, theirs is
-  counted too, up to what one call can cost, never less than the truth.
+  0 = off), under the site-wide one (`budget`). The most a call may cost is
+  written down before it leaves (`price_watch_days`), and a call whose most does
+  not fit is not made: `search` can walk several pages. Once a clean answer is
+  back it is corrected to what the shared ledger moved by. After a timeout, a
+  crash or a lost server the most stays: the server may still finish, and pay
+  for, a page nobody waits for. If somebody else spends during the call, theirs
+  is counted too. Through the Web Unlocker, billed by the page, the count is
+  therefore never less than what the ledger holds for these calls, and the ceiling
+  cannot be passed (the ledger is itself an estimate of the invoice, `budget`).
+  **Through the residential zone, billed by weight, the most is an estimate**: a
+  search whose pages all came back full and unreadable on their three tries would
+  cost about 0.02 $ more. An answer brings the real cost, so only the day's last
+  call can pass the ceiling, by that much; without an answer it goes uncounted.
 - **A daily allowance per person**, `ARPENT_PRICE_WATCH_PER_USER` readings (20 by
   default), favourites and areas together: these are readings a member triggers,
   which the site otherwise keeps for its admins (docs/THREAT_MODEL.md, T2).
@@ -83,12 +93,14 @@ LEASE = "price-watch"
 LEASE_S = 2 * CALL_TIMEOUT_S
 _CHUNK = 500
 
-# What one call can cost at most, in pages: `get_listing` stops at the first page
-# that lands; `search` may ask a page of each of its two routes, and walk up to 5
-# pages when none of the ads matches.
-_AD_PAGES, _SEARCH_PAGES = 1, 10
-# A residential page (410 KB at $8.40/GB, see leboncoin._fetch_page), with room
-# for the refused exits before it.
+# What one call can cost at most, in pages. `get_listing` stops at the first page
+# that lands. `search` walks up to 5 pages when none of the ads matches, and the
+# unlocker's JSON route may miss once before the HTML one takes over for good
+# (`leboncoin._unlocker_page`).
+_AD_PAGES = 1
+_SEARCH_PAGES = {"unlocker": 6, "proxy": 5}
+# A residential page (410 KB at $8.40/GB, see leboncoin._fetch_page), doubled for
+# the refused exits before it. An estimate: this route is billed by weight.
 _PROXY_PAGE_USD = 0.0066
 
 
@@ -125,6 +137,10 @@ def page_usd(backend: str) -> float:
     return budget.UNLOCKER_USD_PER_REQUEST if backend == "unlocker" else _PROXY_PAGE_USD
 
 
+def search_usd(backend: str) -> float:
+    return page_usd(backend) * _SEARCH_PAGES[backend]
+
+
 def utc_day(at: float) -> str:
     return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
 
@@ -145,13 +161,9 @@ class Reading:
         return self.tool == "search" and not self.area
 
     @property
-    def reserve_usd(self) -> float:
-        return page_usd(self.args["backend"])
-
-    @property
     def most_usd(self) -> float:
-        return page_usd(self.args["backend"]) * (
-            _SEARCH_PAGES if self.tool == "search" else _AD_PAGES)
+        backend = self.args["backend"]
+        return search_usd(backend) if self.tool == "search" else page_usd(backend) * _AD_PAGES
 
 
 class Allowance:
@@ -251,6 +263,9 @@ def favourite_readings(db: Session, allowance: Allowance, at: int) -> list[Readi
             payers[ad["id"]] = who
             ads.append(ad)
     alone = {t for t, r in rows.items() if r.alone_until is not None and r.alone_until > at}
+    shared_by = backend_for("leboncoin")
+    if shared_by and search_usd(shared_by) > (ceiling_usd() or 0.0):
+        alone |= {a["id"] for a in ads}  # no search page will ever fit: one by one
     out = []
     for group in _groups(ads, alone, at):
         who_pays = {a["id"]: payers[a["id"]] for a in group}
@@ -267,18 +282,24 @@ def favourite_readings(db: Session, allowance: Allowance, at: int) -> list[Readi
 
 
 def area_readings(db: Session, allowance: Allowance, at: int) -> list[Reading]:
-    """One page, the newest ads, of each saved search nobody read in a day."""
+    """One page, the newest ads, of each saved search nobody read in a day.
+
+    A veille that searches live is left to `watch.py`. One that cannot reads the
+    index only: left out, ticking it would make the area less fresh than a plain
+    alert does."""
     backend = backend_for("leboncoin")
     if backend is None:
         return []
-    searches = db.scalars(
-        select(SavedSearch).join(User, User.id == SavedSearch.user_id)
-        .where(User.disabled.is_(False), SavedSearch.watch.is_(False),
-               or_(SavedSearch.alert_new, SavedSearch.alert_price_drop))
+    searches = db.execute(
+        select(SavedSearch, User).join(User, User.id == SavedSearch.user_id)
+        .where(User.disabled.is_(False),
+               or_(SavedSearch.alert_new, SavedSearch.alert_price_drop, SavedSearch.watch))
         .order_by(SavedSearch.created_at, SavedSearch.id)).all()
     holders: dict[str, list[str]] = defaultdict(list)
     asked: dict[str, dict[str, Any]] = {}
-    for search in searches:
+    for search, user in searches:
+        if search.watch and watch.may_search_live(user):
+            continue
         try:
             cq = alerts.query_of(search)
         except ValueError:  # a filter this version no longer knows
@@ -354,12 +375,13 @@ def _close_pass(session: Callable[[], Session], at: int, stopped: Optional[Stop]
 
 
 def _before(session: Callable[[], Session], r: Reading, at: int, ceiling: float) -> bool:
-    """Book the call before it leaves; False when the day's ceiling refuses it."""
+    """Book the most the call may cost before it leaves; False when that does not
+    fit under the day's ceiling."""
     with session() as db:
         day = _day(db, at)
-        if day.usd + r.reserve_usd > ceiling + 1e-9:
+        if day.usd + r.most_usd > ceiling + 1e-9:
             return False
-        day.usd += r.reserve_usd
+        day.usd += r.most_usd
         if not r.shared:  # a shared page's ads are marked once we know which it held
             for target, who in r.payers.items():
                 row = db.get(PriceReading, target) or PriceReading(target=target, misses=0)
@@ -373,7 +395,7 @@ def _after(session: Callable[[], Session], r: Reading, at: int, cost: float,
            found: set[str]) -> None:
     with session() as db:
         day = _day(db, at)
-        day.usd = max(0.0, day.usd + cost - r.reserve_usd)
+        day.usd = max(0.0, day.usd + cost - r.most_usd)
         if r.area:
             day.areas += len(found)
         else:
@@ -422,35 +444,45 @@ def _found(r: Reading, started: int) -> set[str]:
     return set(r.payers) if fresh else set()
 
 
-async def _call(assistant: Assistant, r: Reading) -> tuple[bool, str]:
-    """(went through, the start of the answer); `ConnectionError` when the server
-    is not there at all."""
+class ServerDown(Exception):
+    """No MCP server at all: nothing was asked, so nothing was paid."""
+
+
+async def _call(assistant: Assistant, r: Reading) -> tuple[bool, bool, str]:
+    """(went through, the server answered, the start of the answer). Without an
+    answer the server may still be working, and paying, after we stopped waiting."""
     policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=frozenset({r.tool}))
     async with assistant.tools(policy) as box:
         if box is None:
-            raise ConnectionError("serveur MCP injoignable")
+            raise ServerDown
         try:
             text, is_error = await asyncio.wait_for(box.call(r.tool, r.args), CALL_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 — a failed page is a miss, never a crash
-            return False, type(e).__name__
-    return not is_error, text[:200]
+            return False, False, type(e).__name__
+        return not is_error, not box.lost_calls, text[:200]
 
 
 async def _read(assistant: Assistant, r: Reading) -> tuple[bool, set[str], float]:
     """Whether the call went through, the targets it read, and what it cost."""
     spent = await asyncio.to_thread(budget.spent_usd)
     started = int(time.time())
-    ok, why = await _call(assistant, r)
-    cost = await asyncio.to_thread(budget.spent_usd) - spent
+    ok, answered, why = await _call(assistant, r)
+    cost = max(0.0, await asyncio.to_thread(budget.spent_usd) - spent)
+    if not answered:  # what it still spends reaches the ledger after this
+        cost = max(cost, r.most_usd)
+    if r.args["backend"] == "unlocker":
+        # A flat price: anything above is somebody else's. By weight, no telling.
+        cost = min(cost, r.most_usd)
     found = await asyncio.to_thread(_found, r, started) if ok else set()
     if not found:
         log.warning("prices: %s read nothing: %s", r.tool, "not on the page" if ok else why)
-    return ok, found, min(max(0.0, cost), r.most_usd)
+    return ok, found, cost
 
 
 async def _run(assistant: Assistant, result: PricePass, at: int, ceiling: float, owner: str,
                session: Callable[[], Session]) -> Optional[Stop]:
     refused = 0
+    full = False
     for r in await asyncio.to_thread(plan, session, at):
         try:
             await asyncio.to_thread(budget.check)
@@ -459,10 +491,11 @@ async def _run(assistant: Assistant, result: PricePass, at: int, ceiling: float,
         if not await asyncio.to_thread(store.lease_acquire, LEASE, owner, LEASE_S):
             return None  # another worker took over
         if not await asyncio.to_thread(_before, session, r, at, ceiling):
-            return "ceiling"
+            full = True  # a cheaper reading may still fit: an ad's page after a search
+            continue
         try:
             ok, found, cost = await _read(assistant, r)
-        except ConnectionError:
+        except ServerDown:
             await asyncio.to_thread(_undo, session, r, at)
             return "unreachable"
         await asyncio.to_thread(_after, session, r, at, cost, found)
@@ -475,14 +508,14 @@ async def _run(assistant: Assistant, result: PricePass, at: int, ceiling: float,
         refused = 0 if ok else refused + 1
         if refused >= FAILURES:
             return "blocked"
-    return None
+    return "ceiling" if full else None
 
 
 def _undo(session: Callable[[], Session], r: Reading, at: int) -> None:
     """The server was not there: nothing was asked, nothing was paid."""
     with session() as db:
         day = _day(db, at)
-        day.usd = max(0.0, day.usd - r.reserve_usd)
+        day.usd = max(0.0, day.usd - r.most_usd)
         for row in db.scalars(select(PriceReading).where(
                 PriceReading.target.in_(r.payers), PriceReading.tried_at == at)):
             row.tried_at = 0

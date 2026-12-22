@@ -7,8 +7,9 @@ A saved search with `watch` on is, every `watch_every_h` hours:
    gets its `first_seen_at` and a new price its `price_history` row, exactly
    as when the indexer finds them. Paid search keeps the site's rule
    (`service.paid_allowed`): an admin's search, once a paid backend is set up.
-   Anyone else's veille reads the index only. The daily BrightData ceiling
-   (`budget`) holds whoever asks.
+   Anyone else's veille reads the index only, which `prices.py` keeps fresh for
+   them about once a day. The daily BrightData ceiling (`budget`) holds whoever
+   asks.
 2. **read** the new ads and price drops since the last run with the alerts'
    own queries (`alerts.events_for`), so the veille matches what the saved
    search shows, filters included.

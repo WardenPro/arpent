@@ -58,9 +58,9 @@ def _row(path, lid):
                             (lid,)).fetchone()
 
 
-def _user(email="a@x.fr", disabled=False):
+def _user(email="a@x.fr", disabled=False, admin=False):
     with db.session() as s:
-        user = accounts.create_user(s, email, "Camille", "correct horse battery")
+        user = accounts.create_user(s, email, "Camille", "correct horse battery", is_admin=admin)
         user.disabled = disabled
         s.commit()
         return user.id
@@ -94,6 +94,8 @@ def _reading(target):
 
 class Server:
     """The MCP server: `sells` is what leboncoin shows, id → price."""
+
+    lost_calls = 0
 
     def __init__(self, sells=None, *, error=False, down=False, pages=1):
         self.sells, self.error, self.down, self.pages = sells or {}, error, down, pages
@@ -274,7 +276,6 @@ def test_an_area_somebody_read_today_is_not_paid_again(base):
 
 
 @pytest.mark.parametrize(("query", "kw"), [
-    ("city=Nancy", {"watch": True}),   # the veille reads it itself
     ("city=Nancy", {"new": False}),    # no alert
     ("price_max=100000", {}),          # no place: the whole country
     ("kind=car&city=Nancy", {}),
@@ -282,6 +283,39 @@ def test_an_area_somebody_read_today_is_not_paid_again(base):
 def test_searches_left_alone(base, query, kw):
     _search(_user(), query, **kw)
     assert run(Server()).calls == 0
+
+
+def test_a_veille_that_reads_the_index_only_gets_its_area_read(base):
+    """A member's veille never searches live: ticking it must not make the area
+    less fresh than a plain alert does."""
+    _search(_user(), "city=Nancy", watch=True)
+    _search(_user("b@x.fr"), "city=Metz", watch=True, new=False)  # the veille is the alert
+    server = Server({"n": 200_000})
+    assert run(server).areas == 2
+    assert {a["filters"]["city"] for _, a in server.calls} == {"Nancy", "Metz"}
+
+
+def test_a_veille_that_searches_live_is_left_to_itself(base):
+    admin = _user("admin@x.fr", admin=True)
+    _search(admin, "city=Nancy", watch=True)
+    _search(admin, "city=Metz")  # a plain alert reads the index only, an admin's too
+    server = Server({"n": 200_000})
+    assert run(server).areas == 1
+    assert server.calls[0][1]["filters"]["city"] == "Metz"
+    # A member watching the same area gets it read, at their own charge.
+    member = _user()
+    _search(member, "city=Nancy", watch=True)
+    assert run(server).areas == 1
+    with db.session() as s:
+        assert sorted(s.scalars(select(PriceReading.user_id))) == sorted([admin, member])
+
+
+def test_the_areas_of_a_veille_share_the_allowance(base, monkeypatch):
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_PER_USER", "1")
+    uid = _user()
+    _search(uid, "city=Nancy", watch=True)
+    _search(uid, "city=Metz", watch=True)
+    assert run(Server({"n": 1})).calls == 1
 
 
 def test_favourites_go_before_areas(base, monkeypatch):
@@ -395,6 +429,98 @@ def test_a_crash_in_the_middle_of_a_call_still_counts(base, monkeypatch):
             run(server)
     assert _day().usd == pytest.approx(PAGE)
     assert run(server).stopped == "ceiling" and not server.calls
+
+
+class Late(Server):
+    """The server is still at work when the worker stops waiting."""
+
+    async def call(self, name, args):
+        self.calls.append((name, args))
+        await asyncio.sleep(60)
+
+
+class Lost(Server):
+    """The server went away during the call: an error, but not its own answer."""
+
+    async def call(self, name, args):
+        self.calls.append((name, args))
+        self.lost_calls += 1
+        return json.dumps({"error": "résultat perdu"}), True
+
+
+@pytest.mark.parametrize("server", [Late, Lost])
+def test_a_call_without_an_answer_keeps_the_most_it_may_cost(base, monkeypatch, server):
+    monkeypatch.setattr(prices, "CALL_TIMEOUT_S", 0.01)
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0105")
+    uid = _user()
+    _search(uid, "city=Nancy")
+    result = run(server())
+    assert (result.calls, result.areas) == (1, 0)
+    assert _day().usd == pytest.approx(6 * PAGE)
+    budget.add_unlocker_request(2)  # the page nobody waited for, paid after all
+    # One ad still fits, and not a second one.
+    for lid, town in (("a", "Metz"), ("b", "Toul")):
+        _store(base, lid, city=town)
+        _fav(uid, lid)
+    result = run(Server({"a": 1, "b": 1}))
+    assert (result.calls, result.stopped) == (1, "ceiling")
+    assert _day().usd == pytest.approx(0.0105)
+
+
+def test_a_search_leaves_only_if_its_worst_case_fits(base, monkeypatch):
+    uid = _user()
+    _search(uid, "city=Nancy")
+    server = Server({"n": 1}, pages=6)  # no ad of the page matched: it walked on
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0089")
+    assert run(server).stopped == "ceiling" and not server.calls
+    assert _day().usd == 0
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.009")
+    assert run(server).areas == 1
+    assert _day().usd == pytest.approx(0.009)
+
+
+def test_an_ad_is_still_read_when_a_search_no_longer_fits(base, monkeypatch):
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0105")
+    uid = _user()
+    for lid, age, town in (("a", 99, "Toul"), ("b", 90, "Nancy"), ("c", 90, "Nancy"),
+                           ("d", 30, "Metz")):
+        _store(base, lid, age_h=age, city=town)
+        _fav(uid, lid)
+    server = Server({"a": 1, "d": 1})
+    with db.session() as s:
+        s.add(PriceWatchDay(day=prices.utc_day(time.time()), usd=0.003, favorites=2, areas=0,
+                            last_pass_at=0, ceiling_usd=0.0105))
+        s.commit()
+    result = run(server)
+    assert (result.calls, result.favorites, result.stopped) == (2, 2, "ceiling")
+    assert [a["url"][-1] for _, a in server.calls] == ["a", "d"]
+
+
+def test_under_the_price_of_a_search_favourites_are_read_one_by_one(base, monkeypatch):
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.003")
+    uid = _user()
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1})
+    assert run(server).favorites == 2
+    assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
+def test_a_residential_page_heavier_than_expected_is_counted_whole(base, monkeypatch):
+    monkeypatch.setattr(prices.brd_secrets, "backends",
+                        lambda: {"unlocker": False, "residential": True, "datacenter": False})
+    uid = _user()
+    _store(base, "a")
+    _fav(uid, "a")
+
+    class Heavy(Server):
+        async def call(self, name, args):
+            budget.add_proxy_bytes("residential", 2_000_000)
+            return await super().call(name, args)
+
+    run(Heavy({"a": 1}, pages=0))
+    assert _day().usd == pytest.approx(budget.spent_usd()) and _day().usd > 0.0066
 
 
 def test_the_site_wide_ceiling_stops_it_too(base, monkeypatch):
