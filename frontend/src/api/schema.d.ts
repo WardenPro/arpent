@@ -6928,6 +6928,15 @@ export interface operations {
           'application/json': components['schemas']['AlertSettings']
         }
       }
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Unauthorized */
       401: {
         headers: {
