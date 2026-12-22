@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from ... import cars
 from ...appdb import accounts, quota
 from ...appdb.db import get_db
 from ...appdb.models import Favorite, RecentView, SavedSearch, User, now
@@ -92,10 +93,18 @@ def _snapshots(rows: list[Any]) -> list[SavedListing]:
     out = []
     for row in rows:
         try:
-            out.append(SavedListing.model_validate_json(row.snapshot))
+            saved = SavedListing.model_validate_json(row.snapshot)
         except ValidationError:
             continue  # written by an older version with other fields
+        if not cars.hidden(saved.kind):  # stored all the same: back with the cars
+            out.append(saved)
     return out
+
+
+def _refuse_car(body: SavedListing) -> None:
+    """No car page opens while cars are switched off: a tab left open must not save one."""
+    if cars.hidden(body.kind):
+        raise HTTPException(status_code=409, detail=cars.REFUSED)
 
 
 @router.get("/favorites", response_model=list[SavedListing])
@@ -109,6 +118,7 @@ def favorites(user: CurrentUser, db: DB) -> Any:
 def add_favorite(listing_id: ListingId, body: SavedListing, user: CurrentUser, db: DB) -> None:
     if body.id != listing_id:
         raise HTTPException(status_code=400, detail="identifiant incohérent")
+    _refuse_car(body)
     found = db.get(Favorite, (user.id, listing_id))
     if found:
         found.snapshot = body.model_dump_json()
@@ -129,14 +139,16 @@ def remove_favorite(listing_id: ListingId, user: CurrentUser, db: DB) -> None:
 @router.get("/recent", response_model=list[SavedListing])
 def recent(user: CurrentUser, db: DB) -> Any:
     rows = db.scalars(select(RecentView).where(RecentView.user_id == user.id)
-                      .order_by(RecentView.viewed_at.desc()).limit(SHOW_RECENT)).all()
-    return _snapshots(list(rows))
+                      .order_by(RecentView.viewed_at.desc()).limit(KEEP_RECENT)).all()
+    # Cut after the hidden ones are left out, or they would shorten the list.
+    return _snapshots(list(rows))[:SHOW_RECENT]
 
 
-@router.put("/recent/{listing_id}", status_code=204, responses={400: {"model": ApiError}})
+@router.put("/recent/{listing_id}", status_code=204, responses={400: {"model": ApiError}, 409: {"model": ApiError}})
 def record_view(listing_id: ListingId, body: SavedListing, user: CurrentUser, db: DB) -> None:
     if body.id != listing_id:
         raise HTTPException(status_code=400, detail="identifiant incohérent")
+    _refuse_car(body)
     found = db.get(RecentView, (user.id, listing_id))
     if found:
         found.snapshot, found.viewed_at = body.model_dump_json(), now()
@@ -159,6 +171,8 @@ def clear_recent(user: CurrentUser, db: DB) -> None:
 
 def validate_query(query: str) -> str:
     """The saved query must be one the explorer (and the alert worker) can run."""
+    if cars.hidden_search(query):
+        raise HTTPException(status_code=409, detail=cars.REFUSED)
     pairs = parse_qsl(query, keep_blank_values=False, strict_parsing=False)
     filters = {k: v for k, v in pairs if k not in VIEW_KEYS}
     unknown = set(filters) - set(CacheQuery.model_fields)
@@ -183,7 +197,7 @@ def search_out(r: SavedSearch) -> SavedSearchOut:
 def searches(user: CurrentUser, db: DB) -> Any:
     rows = db.scalars(select(SavedSearch).where(SavedSearch.user_id == user.id)
                       .order_by(SavedSearch.created_at.desc())).all()
-    return [search_out(r) for r in rows]
+    return [search_out(r) for r in rows if not cars.hidden_search(r.query)]
 
 
 @router.post("/searches", response_model=SavedSearchOut, status_code=201,
@@ -211,7 +225,7 @@ def set_alerts(search_id: SearchId, body: SearchAlertsIn, user: CurrentUser, db:
     e-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures)."""
     row = db.scalar(select(SavedSearch).where(SavedSearch.user_id == user.id,
                                               SavedSearch.id == search_id))
-    if row is None:
+    if row is None or cars.hidden_search(row.query):
         raise HTTPException(status_code=404, detail="recherche introuvable")
     was_on = row.alert_new or row.alert_price_drop
     for field in ("alert_new", "alert_price_drop", "alert_email", "watch", "watch_every_h"):

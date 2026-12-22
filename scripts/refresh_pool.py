@@ -26,7 +26,7 @@ from typing import Any, Optional
 # Make `arpent` importable when run as a top-level script.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arpent import store  # noqa: E402
+from arpent import cars, store  # noqa: E402
 from arpent.adapters import registry  # noqa: E402
 from arpent.filters import (  # noqa: E402
     listing_brand,
@@ -49,6 +49,8 @@ _log = logging.getLogger("refresh_pool")
 # Canonical sweeps. Tune to your usage; cars are national-wide on LBC, but
 # pinning a department keeps the cache geo-balanced so `detect_underpriced_*`
 # can find local comparables for every search rather than only Paris.
+#
+# The car searches only run with ARPENT_CARS=1 (see `_without_cars`).
 DEFAULT_SEARCHES: list[dict[str, Any]] = [
     # Electric mass-market — high demand, fast price moves.
     {"kind": "car", "brand": "Tesla"},
@@ -88,13 +90,25 @@ DEFAULT_SEARCHES: list[dict[str, Any]] = [
 ]
 
 
+def _kind(search: dict[str, Any]) -> str:
+    return search.get("kind") or "car"
+
+
+def _without_cars(searches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The searches to run: car ones, a --config file's too, wait for ARPENT_CARS=1."""
+    kept = [s for s in searches if not cars.hidden(_kind(s))]
+    if len(kept) < len(searches):
+        _log.info("cars are off (ARPENT_CARS): %d search(es) skipped", len(searches) - len(kept))
+    return kept
+
+
 async def _refresh_one(search: dict[str, Any], pages: int) -> dict:
     """Run a single canonical search and persist results.
 
     Returns counters {seen_ids: set, upserted: dict, errors: list}.
     """
     adapter = registry.get("leboncoin")
-    kind = search.get("kind") or "car"
+    kind = _kind(search)
     filters: dict[str, Any] = {"kind": kind}
     # `property_type` belongs here too: without it the real-estate sweeps below
     # silently lose their type and each one re-runs the same untyped search.
@@ -175,7 +189,7 @@ def _load_config(path: Optional[str]) -> list[dict]:
 
 
 async def main_async(args) -> int:
-    searches = _load_config(args.config)
+    searches = _without_cars(_load_config(args.config))
     t0 = time.time()
     _log.info("starting refresh: %d searches, pages=%d", len(searches), args.pages)
 
@@ -190,7 +204,7 @@ async def main_async(args) -> int:
             failures += 1
             _log.exception("search failed: %s — %s", search, e)
             continue
-        bucket = f"{search.get('kind','car')}|{search.get('department','*')}"
+        bucket = f"{_kind(search)}|{search.get('department','*')}"
         all_seen.setdefault(bucket, set()).update(r["seen_ids"])
         for k in total_up:
             total_up[k] += r["upserted"][k]

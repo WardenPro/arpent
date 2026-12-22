@@ -23,6 +23,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional
 
+from .. import cars
 from ..text import fold
 from ..trims import _BRANDS as CAR_BRANDS
 
@@ -345,10 +346,10 @@ def _words_filters(words: list[str], filters: dict, chips: list) -> list[str]:
                 chips.append({"field": "rooms_min", "label": f"{w[1:]} pièces et +"})
         elif w in RENT_WORDS:
             filters["kind"] = "for_rent"
-        elif w in CAR_WORDS:
+        elif w in CAR_WORDS and cars.enabled():
             filters["kind"] = "car"
         elif not ptype:
-            if w in CAR_BRANDS:
+            if w in CAR_BRANDS and cars.enabled():
                 filters["kind"] = "car"
             rest.append(w)
     return rest

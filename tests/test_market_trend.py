@@ -325,7 +325,7 @@ def _older_sales(world_dir) -> None:
     con.close()
 
 
-def test_a_sale_ad_carries_its_trend_a_rental_and_a_car_do_not(world):  # noqa: F811
+def test_a_sale_ad_carries_its_trend_a_rental_and_a_car_do_not(world, cars_on):  # noqa: F811
     _older_sales(world)
     trend = data.listing("bargain")["trend"]
     assert trend["property_type"] == "apartment"

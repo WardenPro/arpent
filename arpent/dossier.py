@@ -32,7 +32,7 @@ import logging
 import math
 from typing import Any, Optional
 
-from . import market, parcel as parcel_mod, yields
+from . import cars, market, parcel as parcel_mod, yields
 from .geo import geocode as geo_geocode, pois as geo_pois
 from .opendata import (
     dpe_aggregate,
@@ -198,6 +198,9 @@ def _cached_listings(
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
+    # equivalent mutant: every condition is joined by AND, so any of them can carry this
+    # one, and it says nothing more once `kind` is set to something else than a car
+    where[-1] += cars.sql(kind)
     only = furnished_where(furnished) if kind == "for_rent" else ""
     # equivalent mutant: SQL keywords and column names are case-insensitive
     conditions = " AND ".join(where)

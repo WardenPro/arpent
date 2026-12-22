@@ -326,7 +326,7 @@ async def test_the_guide_tool_serves_the_playbooks():
     from arpent import server
 
     assert (await server.guide("terrains"))["intent"] == "terrain"
-    assert sorted((await server.guide())["intents"]) == sorted(playbook.PLAYBOOKS)
+    assert sorted((await server.guide())["intents"]) == sorted(playbook.playbooks())
 
 
 # ---------- the routing text itself ----------
@@ -343,15 +343,42 @@ async def test_the_guide_tool_serves_the_playbooks():
     ("voiture d'occasion", "voiture"),
     ("comparer deux quartiers", "zone"),
     ("météo de mars", None),
+    # Punctuation, and the start of a longer word.
+    ("terrain?", "terrain"),
+    ("parcelles inconstructibles", "terrain"),
+    ("Véhicules", "voiture"),
+    ("une colocation", "location"),
+    # « auto » and « car » inside another word name no car.
+    ("autour de Nancy", None),
+    ("autorisation d'urbanisme", None),
+    ("autoroute", None),
+    ("carrelage", None),
+    ("la carte", "zone"),
+    # Whole words do.
+    ("une auto", "voiture"),
+    ("automobiles", "voiture"),
+    ("car", "voiture"),
+    ("used car", "voiture"),
+    ("Occasion", "voiture"),
+    # In a sentence, « car » and « occasion » are ordinary French…
+    ("une bonne occasion à Lyon", None),
+    ("trop cher car mal placé", None),
+    ("maison car trop petit", "logement"),
+    ("une occasion : des terrains", "terrain"),
+    # … unless something else says it is a vehicle.
+    ("Peugeot 208 d'occasion", "voiture"),
+    ("occasion diesel", "voiture"),
 ])
-def test_intents_resolve_the_way_a_user_types_them(asked, expected):
+@pytest.mark.parametrize("cars_setting", ["0", "1"])
+def test_intents_resolve_the_way_a_user_types_them(asked, expected, cars_setting, monkeypatch):
+    monkeypatch.setenv("ARPENT_CARS", cars_setting)
     assert playbook.resolve(asked) == expected
 
 
 def test_an_unknown_intent_returns_the_index_rather_than_an_error():
     out = playbook.guide("météo de mars")
     assert out["unrecognised"] == "météo de mars"
-    assert sorted(out["intents"]) == sorted(playbook.PLAYBOOKS)
+    assert sorted(out["intents"]) == sorted(playbook.playbooks())
     assert "dossier" in out["how_to_use"]
 
 
@@ -364,8 +391,9 @@ def test_a_playbook_names_the_tool_it_wants_called():
     assert "terrain" not in out["other_intents"]
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_the_server_instructions_carry_the_pitfalls():
-    txt = playbook.INSTRUCTIONS
+    txt = playbook.instructions()
     assert '`dossier`' in txt
     assert 'kind="car"' in txt            # the one that silently returns nothing
     assert "property_type" in txt         # the basis pitfall

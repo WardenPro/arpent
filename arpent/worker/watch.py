@@ -41,7 +41,7 @@ from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import brd_secrets, dossier, yields
+from .. import brd_secrets, cars, dossier, yields
 from ..appdb import db as appdb, quota
 from ..appdb.models import Notification, SavedSearch, Usage, User
 from ..assistant import mcp_bridge
@@ -377,7 +377,8 @@ def due(db: Session, at: int) -> list[SavedSearch]:
         SavedSearch.watch, or_(SavedSearch.alert_new, SavedSearch.alert_price_drop))
         .order_by(SavedSearch.watched_at.is_not(None), SavedSearch.watched_at)).all()
     return [s for s in rows
-            if s.watched_at is None or s.watched_at + s.watch_every_h * 3600 <= at]
+            if (s.watched_at is None or s.watched_at + s.watch_every_h * 3600 <= at)
+            and not cars.hidden_search(s.query)]  # no paid run, and nothing to notify
 
 
 async def watch_one(assistant: Assistant, db: Session, search: SavedSearch,

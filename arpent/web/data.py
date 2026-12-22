@@ -16,7 +16,7 @@ import statistics
 import time
 from typing import Any, Optional
 
-from .. import market, rent_market, scoring, yields
+from .. import cars, market, rent_market, scoring, yields
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
@@ -449,10 +449,15 @@ def furnished_filter(raw: Any) -> Optional[bool]:
 
 
 def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[str, list]:
-    """`{key: value}` → (` AND …` fragment, params), unknown keys ignored."""
+    """`{key: value}` → (` AND …` fragment, params), unknown keys ignored.
+
+    Every filtered read of the ads goes through here, so this is also where the
+    cars leave the site when they are switched off (`arpent.cars`)."""
+    params: list[Any] = []
+    # equivalent mutant: the callers that name a kind select it themselves, so this repeats it
+    sql = cars.sql(kind)
     if not filters:
-        return "", []
-    sql, params = "", []
+        return sql, params
     for key, (frag, cast) in _NUM_FILTERS.items():
         raw = filters.get(key)
         if raw not in (None, ""):
@@ -606,7 +611,7 @@ def listing(listing_id: str) -> Optional[dict]:
     a car.
     """
     rows = query(
-        f"SELECT {listing_columns()} FROM lbc.listings WHERE id = ?", (listing_id,)
+        f"SELECT {listing_columns()} FROM lbc.listings WHERE id = ?{cars.sql()}", (listing_id,)
     )
     if not rows:
         return None
