@@ -142,12 +142,20 @@ describe('HomePage', () => {
     expect(screen.queryByRole('list', { name: '7 derniers jours' })).not.toBeInTheDocument()
   })
 
-  it('shows the first 30 conversations', async () => {
-    const chats = Array.from({ length: 31 }, (_, i) => ({ ...CHAT, id: `c${i}` }))
-    stubApi({ 'GET /api/v1/chats': () => ({ body: chats }) })
-    renderPage(<HomePage me={ME} />)
-    expect(await screen.findAllByRole('link', { name: /Budget à Nancy/ })).toHaveLength(30)
-  })
+  it.each([
+    [8, 8, 'false'],
+    [9, 9, 'true'],
+    [31, 30, 'true'],
+  ] as const)(
+    'shows up to 30 chats and flags long lists (%i chats)',
+    async (length, shown, many) => {
+      const chats = Array.from({ length }, (_, i) => ({ ...CHAT, id: `c${i}` }))
+      stubApi({ 'GET /api/v1/chats': () => ({ body: chats }) })
+      renderPage(<HomePage me={ME} />)
+      expect(await screen.findAllByRole('link', { name: /Budget à Nancy/ })).toHaveLength(shown)
+      expect(region('Conversations')).toHaveAttribute('data-many-chats', many)
+    },
+  )
 
   it('previews a saved search: criteria, count, first ads', async () => {
     const spy = stubApi({
@@ -262,7 +270,10 @@ describe('HomePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Zone 3' }))
     expect(await screen.findByText('Aucune annonce pour l’instant.')).toBeInTheDocument()
     expect(screen.getByText(/^Location · /)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Voir 0 annonce' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ouvrir la recherche' })).toHaveAttribute(
+      'href',
+      '/annonces?city=Nancy&kind=for_rent',
+    )
     expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
   })
 

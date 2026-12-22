@@ -109,7 +109,7 @@ function Results({
           to={listingsUrl(search.query)}
           className="shrink-0 text-accent-fg underline-offset-2 hover:underline"
         >
-          {found.data
+          {found.data?.total
             ? `Voir ${formatCount(found.data.total, 'annonce', 'annonces')}`
             : 'Ouvrir la recherche'}
         </Link>

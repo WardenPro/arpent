@@ -126,17 +126,21 @@ export function HomePage({ me }: { me: Me }) {
   const first = me.name.trim().split(' ')[0] || me.email
   const unread = useNotifications().data?.unread ?? 0
   return (
-    <div className="@container mx-auto h-full max-w-[2200px]">
-      <div className="flex flex-col gap-4 px-4 pt-3 pb-6 @5xl:h-full @5xl:min-h-[45rem] @5xl:px-6">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pl-10 md:pl-0">
-          <h1 className="mr-auto text-2xl font-semibold tracking-tight wrap-anywhere @2xl:text-3xl">
+    <div className="@container h-full">
+      {/* Only the header extends past the cards on the right. The greeting keeps their left edge. */}
+      <div className="grid grid-cols-[1fr_min(100%,2200px)_1fr] gap-y-4 pt-3 pb-6 @5xl:h-full @5xl:min-h-[45rem] @5xl:grid-rows-[auto_1fr]">
+        <div className="col-[2/-1] grid min-w-0 grid-cols-[1fr_auto] items-center gap-3 px-4 @5xl:flex @5xl:gap-4 @5xl:px-6">
+          <h1
+            title={first}
+            className="min-w-0 flex-1 pl-10 text-xl font-semibold tracking-tight wrap-anywhere @sm:text-2xl @2xl:text-3xl max-md:line-clamp-2 md:truncate md:pl-0"
+          >
             Bonjour {first}
             <span aria-hidden="true" className="text-accent">
               .
             </span>
           </h1>
           <News />
-          <div className="flex items-center gap-4">
+          <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-2 self-start @md:gap-4 @5xl:self-center">
             <Link
               to="/annonces"
               aria-label="Rechercher un bien"
@@ -163,7 +167,7 @@ export function HomePage({ me }: { me: Me }) {
             </Link>
           </div>
         </div>
-        <div className="grid grid-cols-1 gap-4 @5xl:min-h-0 @5xl:flex-1 @5xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] @5xl:grid-rows-[minmax(0,11fr)_minmax(0,14fr)]">
+        <div className="home-panels col-start-2 grid min-w-0 grid-cols-1 gap-4 px-4 @5xl:min-h-0 @5xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] @5xl:px-6">
           <Ask />
           <Conversations />
           <Searches />
