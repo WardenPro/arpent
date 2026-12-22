@@ -108,11 +108,11 @@ describe('an ad opened from a conversation goes back to it', () => {
   it('shows the former link on demand, and the new one again', async () => {
     const { location, picks } = await open()
     await userEvent.click(within(picks.getByRole('article')).getByRole('link'))
-    await userEvent.click(await screen.findByRole('button', { name: 'Voir l’ancienne version' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ancienne version' }))
     expect(screen.queryByRole('link', { name: 'Retour à la conversation' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Annonces' })).toHaveAttribute('href', '/annonces')
-    await userEvent.click(screen.getByRole('button', { name: 'Voir la nouvelle version' }))
-    expect(screen.getByRole('button', { name: 'Voir l’ancienne version' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Nouvelle version' }))
+    expect(screen.getByRole('button', { name: 'Ancienne version' })).toBeInTheDocument()
     await backToTheConversation(location)
   })
 

@@ -225,7 +225,7 @@ function BackLink({ onBack }: { onBack?: () => void }) {
   }
   const chat = former ? undefined : origin?.chat
   return (
-    <div className="flex flex-wrap items-center gap-x-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
       <Link to={chat ? `/chat/${chat}` : '/annonces'} className={BACK}>
         <ArrowLeft size={15} /> {chat ? 'Retour à la conversation' : 'Annonces'}
       </Link>
@@ -235,7 +235,7 @@ function BackLink({ onBack }: { onBack?: () => void }) {
           onClick={() => setFormer(!former)}
           className="rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:bg-panel-hover hover:text-fg"
         >
-          {former ? 'Voir la nouvelle version' : 'Voir l’ancienne version'}
+          {former ? 'Nouvelle version' : 'Ancienne version'}
         </button>
       )}
     </div>
