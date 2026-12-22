@@ -42,7 +42,9 @@ sauvegardées avec alertes.
 
 ### Une fiche qui chiffre le marché
 Pour chaque bien : la médiane locale, la fourchette des prix, le prix au m² à
-six échelles autour de l'adresse et les ventes comparables à proximité.
+six échelles autour de l'adresse et les ventes comparables à proximité. Pour
+une location, d'abord les loyers mensuels de biens comparables : autour du
+bien, dans la commune et dans le département ; un bouton affiche les ventes.
 
 ![La fiche d'une annonce et son bloc marché](docs/images/listing.png)
 
@@ -54,8 +56,8 @@ pièces à Nancy ») et la carte s'y centre.
 ![La carte des prix au m²](docs/images/map.png)
 
 ### Et aussi
-- **Accueil** : reprendre une conversation, les nouveautés des alertes, ses
-  recherches et ses agents.
+- **Accueil** : poser une question, reprendre une conversation, voir les
+  premiers biens de ses recherches et ses favoris, photos comprises.
 - **Alertes** : nouvelles annonces et baisses de prix des recherches
   sauvegardées, dans le site et par e-mail.
 - **Documents** : vos PDF (compromis, diagnostics, offre de prêt) lus par

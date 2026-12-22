@@ -715,7 +715,8 @@ export interface paths {
     }
     /**
      * Get Listing
-     * @description Une annonce, sa description complète et les ventes DVF qui fondent sa note.
+     * @description Une annonce, sa description complète et son marché : les ventes DVF qui
+     *     fondent sa note, et les loyers alentour pour une location.
      */
     get: operations['get_listing_api_v1_listings__listing_id__get']
     put?: never
@@ -2324,6 +2325,8 @@ export interface components {
        * @default []
        */
       price_history: components['schemas']['PriceLevel'][]
+      /** @description Pour une location : les loyers alentour */
+      rents?: components['schemas']['RentMarket'] | null
       /**
        * Sales
        * @default []
@@ -2695,6 +2698,26 @@ export interface components {
       /** Name */
       name?: string | null
     }
+    /** NearbyRental */
+    NearbyRental: {
+      /** City */
+      city?: string | null
+      /** Dist M */
+      dist_m: number
+      /** Id */
+      id: string
+      /**
+       * Price
+       * @description Loyer mensuel demandé
+       */
+      price: number
+      /** Removed At */
+      removed_at?: number | null
+      /** Rooms */
+      rooms?: number | null
+      /** Surface */
+      surface?: number | null
+    }
     /** NotificationOut */
     NotificationOut: {
       /** Created At */
@@ -3054,6 +3077,80 @@ export interface components {
       income_required: number
       /** Rent */
       rent: number
+    }
+    /**
+     * RentMarket
+     * @description « Loyers aux alentours » d'une location, en euros par mois.
+     */
+    RentMarket: {
+      /**
+       * Nearby
+       * @default []
+       */
+      nearby: components['schemas']['NearbyRental'][]
+      reference?: components['schemas']['RentReference'] | null
+      /**
+       * Summaries
+       * @default []
+       */
+      summaries: components['schemas']['RentSummary'][]
+      /**
+       * Surface Band
+       * @description Bornes de surface des locations retenues, en m²
+       */
+      surface_band?: number[] | null
+    }
+    /**
+     * RentReference
+     * @description « Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges
+     *     comprises et non meublé.
+     */
+    RentReference: {
+      /** Commune */
+      commune: string
+      /** High */
+      high?: number | null
+      /** Low */
+      low?: number | null
+      /** Rent */
+      rent: number
+      /** Year */
+      year: number
+    }
+    /**
+     * RentSummary
+     * @description The monthly rents asked for comparable rentals, at one scale.
+     */
+    RentSummary: {
+      /**
+       * Median
+       * @description Loyer mensuel médian, absent sous 3 annonces
+       */
+      median?: number | null
+      /**
+       * N
+       * @description Locations comparables, retirées depuis moins d'un an comprises
+       */
+      n: number
+      /**
+       * Name
+       * @description La commune, ou le code du département
+       */
+      name?: string | null
+      /** P25 */
+      p25?: number | null
+      /** P75 */
+      p75?: number | null
+      /**
+       * Radius M
+       * @description Pour `nearby` : le rayon retenu
+       */
+      radius_m?: number | null
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: 'nearby' | 'commune' | 'department'
     }
     /** ResetCreated */
     ResetCreated: {

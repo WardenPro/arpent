@@ -3,6 +3,10 @@ import type { BudgetSettings } from '../lib/budget'
 import { api, unwrap, type SearchFilters, type SearchPage } from './client'
 
 export const PAGE_SIZE = 20
+/** Ads of a saved search the home page turns through, three at a time. */
+const PREVIEW_SIZE = 12
+/** The most `/listings/cards` answers at once (`cache_search.MAX_CARDS`). */
+export const MAX_CARDS = 50
 const MAX_NUMBERED_PAGE = 500
 export function pageLimit(kind: SearchFilters['kind']) {
   return kind === 'car' ? MAX_NUMBERED_PAGE : Math.floor(2_147_483_647 / PAGE_SIZE) + 1
@@ -45,6 +49,36 @@ export function useListingsPage(filters: SearchFilters, page: number) {
   return useQuery({
     queryKey: ['listings', 'page', filters, page],
     queryFn: () => fetchPage(filters, page),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** The first ads of a saved search, and how many it finds (the home page). */
+export function useListingsPreview(filters: SearchFilters) {
+  return useQuery({
+    // Stryker disable next-line StringLiteral: only has to differ from the keys of the other queries
+    queryKey: ['listings', 'preview', filters],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/listings', {
+          params: { query: { ...filters, page: 1, page_size: PREVIEW_SIZE } },
+        }),
+      ),
+    staleTime: 60_000,
+  })
+}
+
+/**
+ * The cards of the favourites on screen, at most `MAX_CARDS`. Those already
+ * there stay while the list changes, so un-hearting one never blanks the rest.
+ */
+export function useFavoriteCards(ids: string[]) {
+  return useQuery({
+    // Stryker disable next-line StringLiteral: only has to differ from the keys of the other queries
+    queryKey: ['cards', ids],
+    enabled: ids.length > 0,
+    queryFn: () => unwrap(api.GET('/api/v1/listings/cards', { params: { query: { ids } } })),
+    staleTime: 60_000,
     placeholderData: keepPreviousData,
   })
 }
