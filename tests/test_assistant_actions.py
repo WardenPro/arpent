@@ -557,5 +557,5 @@ def test_the_scripted_model_acts_on_the_words_of_the_last_message():
     assert says("Ajoute-la aux FAVORIS") == {"text": "Ajoutée"}
     assert says("Mets-la en favori", "Un T3 à Nancy") == {"text": "Rôle"}
     # Nobody spoke yet: no word is found in it, whatever the word.
-    fake.asks.append(("x", [{"text": "Trouvé"}]))
+    fake.asks.append(("X", [{"text": "Trouvé"}]))
     assert says() == {"text": "Rôle"}
