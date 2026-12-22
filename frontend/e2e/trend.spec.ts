@@ -30,6 +30,7 @@ test('a sale ad shows how the price around it moved, year by year', async ({ pag
 
 test('a rental has no sale-price trend', async ({ page }) => {
   await page.goto('/annonces/demo014')
+  await page.getByRole('button', { name: 'Ventes et prix au m²' }).click()
   await expect(page.getByRole('heading', { level: 2, name: 'Marché' })).toBeVisible()
   await expect(page.getByRole('figure', { name: 'Tendance du quartier' })).toHaveCount(0)
 })
