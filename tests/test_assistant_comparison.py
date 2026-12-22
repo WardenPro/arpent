@@ -277,6 +277,7 @@ def test_a_consulted_specialist_shows_no_table(ads):
 
 
 def test_only_a_person_s_assistant_is_told_of_the_table():
-    assert loop.COMPARE_RULE in loop.system_prompt()
+    before, after = loop.system_prompt().split(loop.COMPARE_RULE + loop.FORM_RULE)
+    assert loop.system_prompt(form=False) == before + after
     assert "compare_listings" not in council.system_prompt(agents.SEED[0])
     assert "compare_listings" in ui_tools.UI_NAMES
