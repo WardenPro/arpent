@@ -7,10 +7,12 @@ import pytest
 
 from arpent import freshness, search_index, store
 from arpent.adapters.leboncoin import _attributes
-from arpent.adapters.seloger import _parse_attributes
+from arpent.adapters.seloger import _parse_attributes, _parse_ufrn_detail
 from arpent.filters import SearchFilters, furnished_from_text, listing_furnished, matches
 from arpent.schemas import Listing, Location
 from arpent.tools.query_parse import parse
+
+from .test_seloger_parser import DETAIL_URL, sections, ufrn_detail_html
 
 
 def ad(title="T2", description=None, attributes=None, category=None, url="https://x/1") -> Listing:
@@ -32,6 +34,7 @@ def test_furnished_titles(text):
 @pytest.mark.parametrize("text", [
     "T2 non meublé", "Appartement NON-MEUBLE", "Appartement non meublée", "Location vide",
     "Loué vide", "À louer vide", "Location nue", "T3 vide", "Appartement loué nu",
+    "Loué(e) vide",
     "Le logement n'est pas meublé", "Meublé : non", "Appartement sans meubles",
 ])
 def test_unfurnished_words(text):
@@ -80,6 +83,13 @@ def test_the_site_field(attributes, expected):
     assert listing_furnished(ad(attributes=attributes)) is expected
 
 
+@pytest.mark.parametrize("sale", [
+    {"category": "Ventes immobilières"}, {"url": "https://www.seloger.com/annonces/achat/appartement/1.htm"}])
+def test_a_sale_is_known_by_its_category_or_its_address(sale):
+    assert listing_furnished(ad(description="Rendement en location meublée", **sale)) is None
+    assert listing_furnished(ad(description="Rendement en location meublée")) is True
+
+
 def test_the_site_field_wins_over_the_words():
     assert listing_furnished(ad("T2 meublé", attributes={"Ce bien est": "Non meublé"})) is False
 
@@ -98,6 +108,14 @@ def test_the_adapters_keep_the_field():
     for tag, expected in (("Meublé", True), ("Non-meublé", False), ("Cuisine meublée", None),
                           ("Immeuble récent", None)):
         assert listing_furnished(ad(attributes=_parse_attributes({"tags": [tag]}))) is expected, tag
+
+
+def test_seloger_shows_the_state_under_its_own_label():
+    assert _parse_attributes({"tags": ["Meublé"]})["Meublé"] == "oui"
+    for value, expected in (("Non meublé", "non"), ("Location meublée", "oui"), ("Cuisine meublée", None)):
+        page = sections(features={"preview": [{"value": value}], "details": []})
+        found = _parse_ufrn_detail(ufrn_detail_html(page), DETAIL_URL)
+        assert found.attributes.get("Meublé") == expected, value
 
 
 # ------------------------------------------------------------------- stored
@@ -142,6 +160,26 @@ def test_the_migration_reads_the_ads_already_stored_once(tmp_path):
     assert _states(path)["yes"] is None
 
 
+def test_a_migration_cut_short_leaves_no_empty_column(tmp_path, monkeypatch):
+    """The column says the text was read: half done, it would never be filled."""
+    path = tmp_path / "v8.db"
+    _v8(path, [("yes", "for_rent", "T2 meublé", None)])
+    read = store.furnished_from_text
+
+    def cut(*_a, **_kw):
+        raise RuntimeError("cut")
+
+    monkeypatch.setattr(store, "furnished_from_text", cut)
+    with pytest.raises(RuntimeError, match="cut"), store._connect(path):
+        pass
+    conn = sqlite3.connect(path)
+    assert "furnished" not in {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
+    conn.close()
+    monkeypatch.setattr(store, "furnished_from_text", read)
+    store._initialized.clear()
+    assert _states(path) == {"yes": 1}
+
+
 def test_a_scan_that_does_not_say_keeps_the_known_value(tmp_path):
     path = tmp_path / "l.db"
 
@@ -153,6 +191,15 @@ def test_a_scan_that_does_not_say_keeps_the_known_value(tmp_path):
     assert scan("T2") is None
     assert scan("T2", **{"Ce bien est": "Non meublé"}) == 0
     assert scan("T2") == 0
+
+
+def test_a_scan_stores_the_fields_beside_the_state(tmp_path):
+    path = tmp_path / "l.db"
+    store.upsert_listings([(ad("T2 meublé"), {"kind": "for_rent", "dpe": "C", "ges": "B",
+                                              "insee_code": "54395", "furnished": True})], path=path)
+    with store._connect(path) as conn:
+        assert tuple(conn.execute("SELECT dpe, ges, insee_code, furnished FROM listings").fetchone()) == (
+            "C", "B", "54395", 1)
 
 
 def _scans(path):
@@ -229,6 +276,12 @@ def test_a_recent_area_is_answered_with_the_filter():
     assert answer(None) == {"y": True, "n": False, "mute": None}
 
 
+@pytest.mark.parametrize("stored,said", [(1, {"furnished": "oui"}), (0, {"furnished": "non"}), (None, {})])
+def test_an_ad_served_from_the_store_says_its_state(stored, said):
+    row = {"site": "leboncoin", "id": "1", "url": "https://x/1", "furnished": stored}
+    assert freshness._listing(row).attributes == said
+
+
 # ------------------------------------------------------------- asked in words
 
 
@@ -239,6 +292,7 @@ def test_a_recent_area_is_answered_with_the_filter():
     ("location vide ou meublée", None, "for_rent"), ("appartement cuisine meublée", None, None),
     ("acheter T2 meublé", True, None), ("T2 meublé moins de 200 000 €", True, None),
     ("T2 meublé moins de 900 €", True, "for_rent"), ("appartement vide", None, None),
+    ("T2 meublé moins de 10 000 €", True, "for_rent"),
     ("immeuble Nancy", None, None),
 ])
 def test_a_request_in_words(text, furnished, kind):
@@ -247,3 +301,9 @@ def test_a_request_in_words(text, furnished, kind):
     assert out["filters"].get("kind") == kind
     labels = [c["label"] for c in out["chips"] if c["field"] == "furnished"]
     assert labels == ([] if furnished is None else ["Meublé" if furnished else "Non meublé"])
+
+
+def test_a_choice_left_open_leaves_no_word_behind():
+    looked_up = []
+    out = parse("Meublé ou non Nancy", lambda phrase: looked_up.append(phrase) or phrase.capitalize())
+    assert looked_up == ["nancy"] and out["filters"] == {"city": "Nancy"}

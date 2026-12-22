@@ -797,6 +797,7 @@ _FURNISHED_TAGS = {
 
 
 def _furnished_tag(text: Any) -> Optional[str]:
+    # equivalent mutant: a placeholder is no known tag, as an empty text
     return _FURNISHED_TAGS.get(fold(str(text or "").replace("-", " ")))
 
 

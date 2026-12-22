@@ -314,6 +314,7 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
             params.append(fold(value))
     if sf.furnished is not None:
         # NULL (the ad does not say) equals neither value.
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         where += " AND furnished = ?"
         params.append(int(sf.furnished))
     if sf.model:

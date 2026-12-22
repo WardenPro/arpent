@@ -66,6 +66,7 @@ _SIDES = (("furnished", 1), ("unfurnished", 0))
 SaleSide = tuple[Optional[float], str]
 
 
+# equivalent mutant: DuckDB ignores identifier case
 def split_columns(rent_ppsqm: str = "price / surface", state: Optional[str] = None) -> str:
     """The aggregates `by_furnishing` reads, for a SELECT over rentals.
 
@@ -125,6 +126,7 @@ def furnishing_caveat(n: int, split: Optional[dict], furnished: Optional[bool] =
 def cell_sale(row: dict, rent_type: Optional[str]) -> SaleSide:
     """The €/m² of a dvf_h3 cell a rent of `rent_type` is compared with."""
     column, basis = {"apartment": ("median_ppsqm_appart", "appartements"),
+                     # equivalent mutant: any unknown type or column falls back to all dwellings, label unread
                      "house": ("median_ppsqm_maison", "maisons")}.get(rent_type or "", ("", ""))
     if column and row.get(column):
         return row[column], basis
@@ -217,6 +219,7 @@ def cell_yields(
     rows = query(sql, tuple(params))
     for r in rows:
         r["by_furnishing"] = by_furnishing(
+            # equivalent mutant: by_furnishing drops the label of a side without a price
             r, lambda kind, r=r: cell_sale(r, kind) if r["n_sales"] >= MIN_SALES else (None, ""),
             keep=furnished is None)
     return rows
@@ -254,6 +257,7 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     return " AND ".join(where), params
 
 

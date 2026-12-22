@@ -199,10 +199,12 @@ def _cached_listings(
         where.append("property_type = ?")
         params.append(property_type)
     only = furnished_where(furnished) if kind == "for_rent" else ""
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    conditions = " AND ".join(where)
     rows = query(
         f"""SELECT id, kind, property_type, title, price, surface, rooms, dpe,
                    city, url, first_seen_at, last_seen_at, {furnished_sql()} AS furnished
-            FROM lbc.listings WHERE {' AND '.join(where)}{only}
+            FROM lbc.listings WHERE {conditions}{only}
             ORDER BY last_seen_at DESC LIMIT {int(limit)}""",
         tuple(params),
     )
@@ -245,8 +247,10 @@ def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = No
     if rental:
         conditions += yields.furnished_where(furnished)
         if housing:
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             conditions += (" AND surface > 0 AND price / surface BETWEEN "
                            f"{yields.RENT_PPSQM_MIN} AND {yields.RENT_PPSQM_MAX}")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     split = ", " + yields.split_columns("CASE WHEN surface > 0 THEN price / surface END") if rental else ""
     # B608: `where` is the fixed fragments of `_cached_listings`, the window and
     # the start column come from module code; every value is bound.

@@ -263,3 +263,48 @@ def test_a_search_for_furnished_rentals_is_priced_on_furnished_rents(listings, f
     assert asked == [True] and found.furnished is True
     [plain] = asyncio.run(watch.shortlist([event]))
     assert asked == [True, None] and plain.furnished is None
+
+
+@pytest.mark.parametrize("furnished,said", [
+    (True, " (loyers meublés)"), (False, " (loyers non meublés)"), (None, "")])
+def test_the_reason_says_which_rents_the_yield_rests_on(furnished, said):
+    event = alerts.Event("new_listing", "a", 1, "T2", "")
+    line = watch.figures_line(watch.Candidate(event, {}, yield_pct=6.0, furnished=furnished))
+    assert line == f"rendement brut de la commune{said} 6 %; aucun risque majeur relevé"
+
+
+def test_the_yield_is_that_of_the_type_and_the_side_asked_for(monkeypatch):
+    asked = []
+
+    def commune_yield(**kw):
+        asked.append(kw)
+        return {"gross_yield_pct": 6}
+
+    monkeypatch.setattr(watch.yields, "commune_yield", commune_yield)
+    assert watch.commune_yield("54395", "house", False) == 6.0
+    assert asked == [{"insee": "54395", "property_type": "house", "furnished": False}]
+
+
+def test_the_model_reads_every_field_of_the_ad():
+    fields = {"price": 700, "surface": 60.0, "rooms": 3, "property_type": "apartment", "dpe": "C",
+              "furnished": False, "city": "Nancy", "zipcode": "54000", "price_per_sqm": 12,
+              "excerpt": "Proche gare."}
+    event = alerts.Event("new_listing", "a", 1, "T3", "détail")
+    messages = watch.prompt(SavedSearch(name="Nancy"), CacheQuery(kind="for_rent"),
+                            [watch.Candidate(event, {**fields, "title": "T3", "url": "u"})])
+    [seen] = json.loads(messages[-1].content)["biens"]
+    assert seen == {"id": "a", "evenement": "nouvelle annonce", "detail": "détail", "titre": "T3", **fields,
+                    "decote_pct": None, "rendement_brut_commune_pct": None, "risques": []}
+
+
+def test_a_watched_search_hands_its_state_to_the_shortlist(listings, figures, monkeypatch):  # noqa: F811 — pytest fixture injection
+    asked = []
+
+    async def shortlist(events, furnished=None):
+        asked.append(furnished)
+        return []
+
+    monkeypatch.setattr(watch, "shortlist", shortlist)
+    _search(_user(), "kind=for_rent&city=Nancy&furnished=true")
+    run(_assistant(Tools(listings))[0], T0 + 3 * HOUR)
+    assert asked == [True]

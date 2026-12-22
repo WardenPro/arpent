@@ -541,6 +541,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             "— à confirmer par un bail ou une agence.")
     best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
     gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
+    # equivalent mutant: None is as falsy as False
     said = False
     if gain >= BETTER_REGIME_EUR:
         # Unknown state, LMNP better: this line already says the rent is not adjusted.

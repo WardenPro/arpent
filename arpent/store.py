@@ -302,14 +302,21 @@ def _add_furnished(conn: sqlite3.Connection) -> None:
     text was read: a file left with an empty column would never be filled.
     """
     if not conn.in_transaction:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         conn.execute("BEGIN")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     conn.execute("ALTER TABLE listings ADD COLUMN furnished INTEGER")
     read = [
+        # equivalent mutant: sqlite3.Row finds a column whatever its case
         (furnished_from_text(r["title"], r["description"], for_sale=r["kind"] == "for_sale"), r["id"])
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         for r in conn.execute("SELECT id, kind, title, description FROM listings "
+                              # equivalent mutant: SQL keywords and column names are case-insensitive
                               "WHERE kind IS NULL OR kind <> 'car'")
     ]
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     conn.executemany("UPDATE listings SET furnished=? WHERE id=?",
+                     # equivalent mutant: writing NULL where the new column holds NULL changes nothing
                      [r for r in read if r[0] is not None])
     conn.commit()
 
@@ -387,6 +394,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         _add_furnished(conn)
     # NULL for what the migration read: words, not the site's field.
     if "furnished_from_site" not in cols:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         conn.execute("ALTER TABLE listings ADD COLUMN furnished_from_site INTEGER")
 
     _migrate_price_history(conn)
@@ -752,6 +760,7 @@ def upsert_listings(
     with _connect(path) as conn:
         for row in rows:
             existing = conn.execute(
+                # equivalent mutant: SQL keywords and column names are case-insensitive
                 "SELECT price, first_seen_at, furnished_from_site FROM listings WHERE id=?", (row["id"],)
             ).fetchone()
             if existing is None:
@@ -763,7 +772,9 @@ def upsert_listings(
                 )
                 inserted += 1
             else:
+                # equivalent mutant: sqlite3.Row finds a column whatever its case
                 if existing["furnished_from_site"] and not row["furnished_from_site"]:
+                    # equivalent mutant: SQLite ignores the case of a column and keeps the last of its two assignments
                     row["furnished"] = None  # words do not replace the site's field
                 sql, params = _update_sql(tuple(row))
                 conn.execute(sql, [row[k] for k in params])

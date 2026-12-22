@@ -2704,6 +2704,11 @@ export interface components {
       city?: string | null
       /** Dist M */
       dist_m: number
+      /**
+       * Furnished
+       * @description true meublé, false non meublé, null : l'annonce ne le dit pas
+       */
+      furnished?: boolean | null
       /** Id */
       id: string
       /**
@@ -3084,6 +3089,11 @@ export interface components {
      */
     RentMarket: {
       /**
+       * Furnished
+       * @description État de l'annonce affichée : true meublé, false non meublé, null si elle ne le dit pas
+       */
+      furnished?: boolean | null
+      /**
        * Nearby
        * @default []
        */
@@ -3103,25 +3113,66 @@ export interface components {
     /**
      * RentReference
      * @description « Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges
-     *     comprises et non meublé.
+     *     comprises. C'est un loyer non meublé, sauf pour une annonce meublée : il est
+     *     alors augmenté de la prime du meublé et n'a pas d'intervalle.
      */
     RentReference: {
       /** Commune */
       commune: string
-      /** High */
+      /**
+       * Furnished
+       * @description true : estimation meublée ; false : non meublée, y compris quand l'annonce ne dit pas son état
+       */
+      furnished: boolean
+      /**
+       * High
+       * @description Absent pour une estimation meublée
+       */
       high?: number | null
-      /** Low */
+      /**
+       * Low
+       * @description Absent pour une estimation meublée
+       */
       low?: number | null
+      /**
+       * Premium Pct
+       * @description Prime du meublé comprise dans `rent`, en % ; absente si non meublé
+       */
+      premium_pct?: number | null
       /** Rent */
       rent: number
       /** Year */
       year: number
     }
     /**
+     * RentSide
+     * @description The comparable rentals announced as furnished, or as unfurnished.
+     */
+    RentSide: {
+      /**
+       * Median
+       * @description Loyer mensuel médian, absent sous 3 annonces
+       */
+      median?: number | null
+      /** N */
+      n: number
+    }
+    /**
+     * RentSides
+     * @description Both sides of a `RentSummary`. An ad that does not say is in neither.
+     */
+    RentSides: {
+      furnished: components['schemas']['RentSide']
+      unfurnished: components['schemas']['RentSide']
+    }
+    /**
      * RentSummary
-     * @description The monthly rents asked for comparable rentals, at one scale.
+     * @description The monthly rents asked for comparable rentals, at one scale: all of
+     *     them together, then each side apart in `by_furnishing`.
      */
     RentSummary: {
+      /** @description Les mêmes locations, meublées et non meublées à part ; une annonce qui ne le dit pas n'est dans aucune des deux */
+      by_furnishing: components['schemas']['RentSides']
       /**
        * Median
        * @description Loyer mensuel médian, absent sous 3 annonces

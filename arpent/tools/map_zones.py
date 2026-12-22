@@ -260,6 +260,7 @@ async def _dpe(z: dict) -> dict[str, Any]:
 
 def _rents(insee: str, kind: str, furnished: Optional[bool] = None) -> tuple[dict, dict]:
     y = yields.commune_yield(insee=insee, property_type=kind if kind in _KIND_LOCAL else None,
+                             # equivalent mutant: None is as falsy as False
                              with_cells=False, furnished=furnished)
     r, s = y["rents"], y["sales"]
     rents = {"scope": "commune", "n": int(r["n"] or 0), "median_ppsqm": r["median_ppsqm"],

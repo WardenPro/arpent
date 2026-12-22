@@ -134,8 +134,24 @@ class PriceLevel(BaseModel):
         None, description="Dernière observation de ce prix (secondes Unix)")
 
 
+class RentSide(BaseModel):
+    """The comparable rentals announced as furnished, or as unfurnished."""
+
+    n: int
+    median: Optional[float] = Field(
+        None, description="Loyer mensuel médian, absent sous 3 annonces")
+
+
+class RentSides(BaseModel):
+    """Both sides of a `RentSummary`. An ad that does not say is in neither."""
+
+    furnished: RentSide
+    unfurnished: RentSide
+
+
 class RentSummary(BaseModel):
-    """The monthly rents asked for comparable rentals, at one scale."""
+    """The monthly rents asked for comparable rentals, at one scale: all of
+    them together, then each side apart in `by_furnishing`."""
 
     scope: Literal["nearby", "commune", "department"]
     name: Optional[str] = Field(None, description="La commune, ou le code du département")
@@ -145,6 +161,9 @@ class RentSummary(BaseModel):
         None, description="Loyer mensuel médian, absent sous 3 annonces")
     p25: Optional[float] = None
     p75: Optional[float] = None
+    by_furnishing: RentSides = Field(
+        description="Les mêmes locations, meublées et non meublées à part ; "
+                    "une annonce qui ne le dit pas n'est dans aucune des deux")
 
 
 class NearbyRental(BaseModel):
@@ -153,24 +172,35 @@ class NearbyRental(BaseModel):
     surface: Optional[float] = None
     rooms: Optional[int] = None
     city: Optional[str] = None
+    furnished: Optional[bool] = Field(
+        None, description="true meublé, false non meublé, null : l'annonce ne le dit pas")
     removed_at: Optional[int] = None
     dist_m: float
 
 
 class RentReference(BaseModel):
     """« Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges
-    comprises et non meublé."""
+    comprises. C'est un loyer non meublé, sauf pour une annonce meublée : il est
+    alors augmenté de la prime du meublé et n'a pas d'intervalle."""
 
     commune: str
     year: int
     rent: float
-    low: Optional[float] = None
-    high: Optional[float] = None
+    low: Optional[float] = Field(None, description="Absent pour une estimation meublée")
+    high: Optional[float] = Field(None, description="Absent pour une estimation meublée")
+    furnished: bool = Field(
+        description="true : estimation meublée ; false : non meublée, y compris quand "
+                    "l'annonce ne dit pas son état")
+    premium_pct: Optional[float] = Field(
+        None, description="Prime du meublé comprise dans `rent`, en % ; absente si non meublé")
 
 
 class RentMarket(BaseModel):
     """« Loyers aux alentours » d'une location, en euros par mois."""
 
+    furnished: Optional[bool] = Field(
+        None, description="État de l'annonce affichée : true meublé, false non meublé, "
+                          "null si elle ne le dit pas")
     surface_band: Optional[list[float]] = Field(
         None, description="Bornes de surface des locations retenues, en m²")
     summaries: list[RentSummary] = []

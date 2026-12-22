@@ -315,6 +315,7 @@ def _furnished(text: str, filters: dict, chips: list) -> str:
     chips.append({"field": "furnished", "label": "Meublé" if value else "Non meublé"})
     # The state of a home is what a tenant asks for: « T2 meublé » is a rental,
     # unless the words or the budget say a purchase.
+    # equivalent mutant: a missing budget read as 1 € is as far under MAX_RENT as 0 €
     if not _BUY.search(text) and filters.get("price_max", 0) <= MAX_RENT:
         filters["kind"] = "for_rent"
     return rest

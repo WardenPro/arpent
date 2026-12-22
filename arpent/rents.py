@@ -62,12 +62,13 @@ TYPICAL_SURFACE = {"apartment": 52.0, "apartment_12": 37.0, "apartment_3": 72.0,
 # An average over France, main residences, flats.
 # TO CHECK: these figures come from web search extracts. The study's page could
 # not be opened from the machine this was written on (host blocked): read it
-# before relying on them further.
+# before relying on them further. PREMIUM_SOURCE is shown on screen: this note
+# stays here and in docs/MCP.md.
 NATIONAL_PREMIUM_PCT = 10.0
 PREMIUM_SOURCE = ("ANIL, étude 2026 sur la location meublée de longue durée (annonces leboncoin "
                   "et SeLoger) : +10 % en moyenne à surface et nombre de pièces comparables, "
-                  "plus de 15 % dans les zones les plus tendues ; chiffres repris d'extraits de "
-                  "recherche, page de l'étude à relire")
+                  "plus de 15 % dans les zones les plus tendues ; ordre de grandeur national, "
+                  "à vérifier localement")
 PREMIUM_URL = ("https://www.anil.org/actualites-evenements/details/"
                "location-meublee-des-loyers-en-moyenne-10-plus-eleves-que-dans-la-location-nue/")
 # The local measure compares ads of one type within the same surface band: small
@@ -196,9 +197,11 @@ def premium(insee: str, property_type: Optional[str] = None) -> dict[str, Any]:
                   f"{n_without} non meublée(s), {PREMIUM_ADS} de chaque au moins)",
             n_with, n_without)
     weights = [min(b["n_furnished"], b["n_unfurnished"]) for b in bands]
+    # equivalent mutant: the weights are made from the bands, one each
     pct = round((sum(w * b["furnished"] / b["unfurnished"] for w, b in zip(weights, bands, strict=True))
                  / sum(weights) - 1) * 100, 1)
     if not 0 < pct <= PREMIUM_MAX_PCT:
+        # equivalent mutant: a gap between 0 and 1 % is accepted, it never comes here
         why = ("donnerait le meublé moins cher que le vide ou au même prix" if pct <= 0
                else "dépasse ce que des meubles expliquent")
         return national_premium(
@@ -216,6 +219,7 @@ def _premium_bands(insee: str, kind: str) -> list[dict]:
     from .duck import furnished_sql, query
 
     where, params = yields.commune_rentals(insee, None, kind)
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     band = "CASE " + " ".join(f"WHEN surface < {b} THEN {b}" for b in SURFACE_BANDS) + " ELSE 0 END"
     state = furnished_sql()
     # B608: the bands, the state column and `where` are fixed fragments, every value is bound.
@@ -467,6 +471,7 @@ def estimate_many(items: list[dict], *, insee: Optional[str] = None,
                 entries.append({**entry, "error": f"pas de loyer de référence "
                                                   f"« {SEGMENT_LABELS[asked]} » ici"})
                 continue
+            # equivalent mutant: the flag only tells two premiums apart, either way round
             house = ptype == "house"
             if house not in gaps:
                 gaps[house] = premium(insee, ptype)

@@ -254,6 +254,7 @@ GROUP BY cell
 def _listing_cell_sql(where: str, res: int) -> str:
     return _LISTING_CELL_SQL.format(
         where=where, res=int(res), state=furnished_sql(),
+        # equivalent mutant: DuckDB ignores identifier case
         split=yields.split_columns("ppsqm", "state"))
 
 
@@ -761,8 +762,10 @@ def cell_rent(res: int, cell_id: str, stats: dict, *,
     if not rent or not rent["n"]:
         return None
     sale, basis = yields.cell_sale(stats, rent["rent_type"])
+    # equivalent mutant: 1 sale is as short of MIN_SALES as 0
     enough_sales = (stats.get("n") or 0) >= yields.MIN_SALES
     split = yields.by_furnishing(
+        # equivalent mutant: by_furnishing drops the label of a side without a price
         rent, lambda kind: yields.cell_sale(stats, kind) if enough_sales else (None, ""),
         keep=furnished is None)
     yield_pct = None

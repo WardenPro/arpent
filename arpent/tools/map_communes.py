@@ -124,6 +124,7 @@ def _rents_sql(furnished: Optional[bool]) -> str:
 
 def _rent_cells(bbox: tuple[float, float, float, float], furnished: Optional[bool]) -> list[dict]:
     # Only fixed fragments are formatted in, every value is bound.
+    # equivalent mutant: DuckDB ignores identifier case
     sql = _RENT_CELLS.format(rents=_rents_sql(furnished), split=yields.split_columns("rent", "state"))
     rows = query(sql, (*_RENT_BOUNDS, *_box(bbox), CELL_LIMIT))
     for r in rows:
@@ -145,12 +146,14 @@ def _rent_stats(bbox: tuple[float, float, float, float],
         # equivalent mutant: DuckDB ignores the case of SQL keywords, columns and function names
         where = "code_commune IN (SELECT unnest(?))"
         params = (departments,)
+    # equivalent mutant: DuckDB ignores identifier case
+    split = yields.split_columns("rent", "state")
     rows = query(f"""
         WITH points AS (SELECT *, {code} AS code_commune FROM ({_rents_sql(furnished)}))
         SELECT code_commune, mode(city ORDER BY city) AS commune, avg(lat) AS lat,
                avg(lng) AS lng, count(*) AS ads, count(rent) AS rents, 0 AS sales,
                round(median(rent), 2) AS median_ppsqm,
-               {yields.split_columns("rent", "state")}
+               {split}
         FROM points WHERE {where}
         GROUP BY GROUPING SETS ((code_commune), ())
         """, _RENT_BOUNDS + params)  # nosec B608 — only fixed fragments, all values bound

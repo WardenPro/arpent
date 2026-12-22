@@ -382,6 +382,7 @@ _FURNISHED_TITLE = re.compile(_FURNISHED.pattern + "|" + _BARE_NOUN)
 
 
 def _furnishing_text(text: Optional[str]) -> str:
+    # equivalent mutant: `fold` lowercases below, and a placeholder word says nothing of the state
     s = re.sub(r"\bmeubl[éèê]", "meublx", unicodedata.normalize("NFC", text or "").lower())
     s = re.sub(r"\(e\)", "", re.sub(r"[-‐‑–'’_]", " ", s))
     # A line is a clause of its own: `fold` would glue it to the next one.
@@ -399,13 +400,16 @@ def furnished_from_text(title: Optional[str], description: Optional[str],
     said: set[bool] = set()
     for raw, furnished in ((title, _FURNISHED_TITLE), (description, _FURNISHED)):
         text = _furnishing_text(raw)
+        # equivalent mutant: the full stop is what cuts the clause, whatever unknown word stands by it
         text = _NOT_THE_HOME.sub(" . ", text)
         if for_sale:
+            # equivalent mutant: the full stop is what cuts the clause, whatever unknown word stands by it
             text = _LET_FURNISHED.sub(" . ", text)
         if _AMBIGUOUS.search(text):
             return None
         negatives = (_UNFURNISHED,) if for_sale else (_UNFURNISHED, _LET_UNFURNISHED)
         for pattern in negatives:
+            # equivalent mutant: the full stop is what cuts the clause, whatever unknown word stands by it
             text, n = pattern.subn(" . ", text)
             if n:
                 said.add(False)
@@ -428,6 +432,7 @@ def site_furnished(l: Listing) -> Optional[bool]:
     """What the site's own field says, None without one that can be read."""
     for k, v in (l.attributes or {}).items():
         if _FURNISHED_LABEL_RE.search(fold(k)):
+            # equivalent mutant: a placeholder is no known value, as an empty one
             value = _FURNISHED_VALUES.get(fold((v or "").replace("-", " ")))
             if value is not None:
                 return value
@@ -441,6 +446,7 @@ def listing_furnished(l: Listing) -> Optional[bool]:
     said = site_furnished(l)
     if said is not None:
         return said
+    # equivalent mutant: a placeholder names no sale, as an empty text
     where = fold(f"{l.category or ''} {l.url or ''}")
     return furnished_from_text(l.title, l.description, for_sale="vente" in where or "achat" in where)
 
