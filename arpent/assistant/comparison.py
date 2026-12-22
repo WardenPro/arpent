@@ -75,6 +75,7 @@ async def compare(args: dict[str, Any], detail: Optional[Detail] = None) -> Answ
     try:
         # Off the event loop, one after the other: DuckDB answers one query at a time.
         found = await asyncio.to_thread(lambda: [(detail or cache_search.detail)(i) for i in ids])
+        # equivalent mutant: `found` has one answer per id, strict or not
         missing = [i for i, d in zip(ids, found, strict=True) if d is None]
         hidden = bool(missing) and not cars.enabled() and bool(
             await asyncio.to_thread(cache_search.car_ids, missing))
@@ -88,6 +89,7 @@ async def compare(args: dict[str, Any], detail: Optional[Detail] = None) -> Answ
                       "renvoyés par search_cache")
     ads = [d for d in found if d is not None]
     by_kind: dict[Any, list[str]] = {}
+    # equivalent mutant: none is missing here, one ad per id, strict or not
     for i, d in zip(ids, ads, strict=True):
         by_kind.setdefault(d["listing"].get("kind"), []).append(i)
     if any(k not in KINDS for k in by_kind):
@@ -98,6 +100,7 @@ async def compare(args: dict[str, Any], detail: Optional[Detail] = None) -> Answ
                       f"chose ({sides}). Dis-le, et propose de comparer celles de même nature")
     around = await asyncio.gather(*(_around(d["listing"]) for d in ads))
     kind = next(iter(by_kind))
+    # equivalent mutant: json reads « ensure_ascii=None » as False
     return (json.dumps(_summary(kind, ads, around), ensure_ascii=False),
             {"type": "comparison", "kind": kind, "listing_ids": ids})
 
@@ -129,8 +132,10 @@ def _summary(kind: str, ads: list[dict[str, Any]], around: list[dict[str, Any]])
         "jours en ligne": ([_whole(c.get("days_online")) for c in cards], None),
         "évolution du prix (%)": ([_moved(d) for d in ads], None),
         "gare (m)": ([_distance(c, e, "station_m", "transports", ("rail_station",))
+                      # equivalent mutant: `around` has one answer per ad, strict or not
                       for c, e in zip(cards, around, strict=True)], "bas"),
         "école (m)": ([_distance(c, e, "ecole_m", "schools", ("nursery_school", "primary_school"))
+                       # equivalent mutant: `around` has one answer per ad, strict or not
                        for c, e in zip(cards, around, strict=True)], "bas"),
     }
     # Written by risk rather than by ad: most are shared, and what differs shows.
@@ -159,6 +164,7 @@ def _summary(kind: str, ads: list[dict[str, Any]], around: list[dict[str, Any]])
 
 def _name(n: int, c: dict[str, Any]) -> str:
     """« 2 (demo004) : appartement à La Ciotat »: facts of the ad, not its words."""
+    # equivalent mutant: any letter case of « Bien », put in lower case here
     what = PROPERTY_LABELS.get(str(c.get("property_type")), "Bien").lower()
     where = f" à {str(c['city'])[:60]}" if c.get("city") else ""
     gone = ", annonce retirée du site" if c.get("removed_at") else ""

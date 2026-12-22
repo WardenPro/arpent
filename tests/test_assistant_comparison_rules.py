@@ -93,11 +93,12 @@ def test_two_rentals_line_by_line(site):
            rents={"summaries": rents}),
         ad("c", {"kind": "for_rent"}, rents={"summaries": rents}),
         ad("d", {"kind": "for_rent", "price": 700}, rents={"summaries": [{}]}),
-    ])()
+    ], {"a": {"schools": [place("nursery_school", 300), place("primary_school", 400)]}})()
     assert block == {"type": "comparison", "kind": "for_rent", "listing_ids": ["a", "b", "c", "d"]}
     assert list(said["lignes"])[:2] == ["loyer (€/mois)", "loyer au m² (€)"]
     assert said["lignes"]["loyer au m² (€)"] == [11.67, 11.5, None, None]
     assert said["lignes"][GAP] == [12, -12, None, None]
+    assert said["lignes"]["école (m)"] == [300, None, None, None]
     assert said["écarts"] == ["loyer (€/mois) : le 1 et le 4 le plus bas, écart de 200",
                               "loyer au m² (€) : le 2 le plus bas, écart de 0.17",
                               f"{GAP} : le 1 le plus haut, écart de 24"]
