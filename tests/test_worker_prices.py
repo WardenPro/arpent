@@ -256,8 +256,30 @@ def test_two_ads_a_page_would_not_hold_are_read_apart(base, monkeypatch):
         _store(base, lid)
         _fav(uid, lid)
     server = Server({"a": 1, "b": 1})
-    assert run(server).favorites == 2
+    assert run(server).favorites == 2 and _day().favorites == 2
     assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
+def test_an_allowance_of_nothing_reads_nothing(base, monkeypatch):
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_PER_USER", "0")
+    _store(base, "a")
+    _fav(_user(), "a")
+    assert run(Server({"a": 1})).calls == 0
+
+
+def test_whoever_used_the_least_pays_for_an_ad_they_share():
+    allowance = prices.Allowance(["a", "a", "b"], cap=3)
+    assert [allowance.payer(["a", "b"]) for _ in range(4)] == ["b", "a", "b", None]
+
+
+def test_an_ad_missing_from_a_shared_page_was_never_read(base):
+    uid = _user()
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    server = Server({"a": 1})
+    assert run(server).favorites == 1 and [n for n, _ in server.calls] == ["search"]
+    assert (_reading("b").tried_at, _reading("b").misses) == (0, 0)
 
 
 def test_an_ad_without_a_town_has_none(base):
@@ -298,7 +320,7 @@ def test_two_searches_of_one_area_in_other_words_are_two_readings(base):
     _search(uid, "city=Nancy&q=jardin")
     _search(uid, "city=Nancy&q=balcon")
     server = Server({"n": 200_000})
-    assert run(server).areas == 2
+    assert run(server).areas == 2 and _day().areas == 2
     assert sorted(args["query"] for _, args in server.calls) == ["balcon", "jardin"]
 
 
@@ -453,7 +475,7 @@ def test_a_server_that_is_down_keeps_the_earlier_readings_of_a_shared_page(base)
     assert _reading("a").tried_at == now - 5 * DAY
 
 
-def test_the_page_of_another_ad_is_not_a_reading(base):
+def test_the_page_of_another_ad_is_not_a_reading(base, caplog):
     """leboncoin may answer a withdrawn ad with a page of look-alikes."""
     class Wrong(Server):
         async def call(self, name, args):
@@ -469,6 +491,7 @@ def test_the_page_of_another_ad_is_not_a_reading(base):
     before = _row(base, "a")
     assert run(Wrong()).favorites == 0
     assert _row(base, "a") == before and _reading("a").misses == 1
+    assert "prices: get_listing read nothing: not on the page" in [r.getMessage() for r in caplog.records]
     assert _day().usd == pytest.approx(PAGE)  # but it was paid
 
 
@@ -514,7 +537,8 @@ class Late(Server):
 
     async def call(self, name, args):
         self.calls.append((name, args))
-        await asyncio.sleep(60)
+        await asyncio.sleep(5)
+        raise AssertionError("the worker waited to the end")
 
 
 class Lost(Server):
@@ -543,6 +567,39 @@ def test_a_call_without_an_answer_keeps_the_most_it_may_cost(base, monkeypatch, 
     result = run(Server({"a": 1, "b": 1}))
     assert (result.calls, result.stopped) == (1, "ceiling")
     assert _day().usd == pytest.approx(0.0105)
+
+
+def test_a_call_is_not_waited_for_beyond_its_time(base, monkeypatch, caplog):
+    monkeypatch.setattr(prices, "CALL_TIMEOUT_S", 0.01)
+    _store(base, "a")
+    _fav(_user(), "a")
+    assert run(Late()).favorites == 0
+    assert "prices: get_listing read nothing: TimeoutError" in _said(caplog)
+
+
+def test_three_calls_without_an_answer_pause_the_reading_too(base, monkeypatch):
+    monkeypatch.setattr(prices, "CALL_TIMEOUT_S", 0.01)
+    _five(base)
+    result = run(Late())
+    assert (result.calls, result.stopped) == (3, "blocked")
+
+
+def _said(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == prices.log.name]
+
+
+def test_a_reading_that_failed_says_why_and_reads_nothing(base, caplog):
+    class Refused(Server):
+        """An error, though somebody else read the ad at the same moment."""
+        async def call(self, name, args):
+            await super().call(name, args)
+            return "x" * 300, True
+
+    _store(base, "a")
+    _fav(_user(), "a")
+    assert run(Refused({"a": 1})).favorites == 0
+    assert _reading("a").misses == 1
+    assert _said(caplog) == ["prices: get_listing read nothing: " + "x" * 200]
 
 
 def test_a_search_leaves_only_if_its_worst_case_fits(base, monkeypatch):
@@ -597,8 +654,10 @@ def test_a_residential_page_heavier_than_expected_is_counted_whole(base, monkeyp
             budget.add_proxy_bytes("residential", 2_000_000)
             return await super().call(name, args)
 
+    budget.add_proxy_bytes("residential", 1_000_000)  # somebody's search this morning
+    before = budget.spent_usd()
     run(Heavy({"a": 1}, pages=0))
-    assert _day().usd == pytest.approx(budget.spent_usd()) and _day().usd > 0.0066
+    assert _day().usd == pytest.approx(budget.spent_usd() - before) and _day().usd > 0.0066
 
 
 def test_the_site_wide_ceiling_stops_it_too(base, monkeypatch):

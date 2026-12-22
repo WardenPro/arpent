@@ -381,11 +381,13 @@ def _before(session: Callable[[], Session], r: Reading, at: int, ceiling: float)
     fit under the day's ceiling."""
     with session() as db:
         day = _day(db, at)
+        # equivalent mutant: the 1e-9 is there so that no sum of prices ever falls on the limit
         if day.usd + r.most_usd > ceiling + 1e-9:
             return False
         day.usd += r.most_usd
         if not r.shared:  # a shared page's ads are marked once we know which it held
             for target, who in r.payers.items():
+                # equivalent mutant: SQLAlchemy writes the column's default, 0, in place of None
                 row = db.get(PriceReading, target) or PriceReading(target=target, misses=0)
                 row.user_id, row.tried_at = who, at
                 db.add(row)
