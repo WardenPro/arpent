@@ -1,10 +1,10 @@
 import { ArrowUp, Bell, Calculator, FileText, Search, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import { useAgents } from '../../api/agents'
-import { useCreateChat } from '../../api/chats'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
+import { useAskInNewChat } from '../chat/useAskInNewChat'
 import { Conversations } from './Conversations'
 import { Favorites } from './Favorites'
 import { News } from './News'
@@ -17,14 +17,10 @@ function Ask() {
   const input = useRef<HTMLTextAreaElement>(null)
   const [agentId, setAgentId] = useState('')
   const agents = useAgents().data ?? []
-  const create = useCreateChat()
-  const navigate = useNavigate()
+  const { ask, isPending, isError } = useAskInNewChat()
   const send = () => {
     const question = text.trim()
-    if (!question || create.isPending) return
-    create.mutate(agentId || null, {
-      onSuccess: (c) => void navigate(`/chat/${c.id}`, { state: { send: question } }),
-    })
+    if (question) ask(question, agentId || null)
   }
   return (
     <section
@@ -78,14 +74,14 @@ function Ask() {
           </label>
           <button
             type="submit"
-            disabled={!text.trim() || create.isPending}
+            disabled={!text.trim() || isPending}
             aria-label="Demander à l’assistant"
             className="rounded-xl bg-accent p-2.5 text-black disabled:cursor-not-allowed disabled:opacity-70"
           >
             <ArrowUp size={20} />
           </button>
         </div>
-        {create.isError && (
+        {isError && (
           <p role="alert" className="mt-2 text-sm">
             Envoi impossible. Réessayez.
           </p>
