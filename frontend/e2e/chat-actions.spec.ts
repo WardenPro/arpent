@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { BrowserContext, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { ownAccount } from './account'
 import { expect, test } from './base'
 
 /**
@@ -7,20 +8,6 @@ import { expect, test } from './base'
  * the model is scripted, the favourite and the alert are real. An account of
  * this test's own: the demo account's favourites and alerts belong to other specs.
  */
-async function ownAccount(admin: Page, friend: BrowserContext) {
-  const me = (await (await admin.request.get('/api/v1/me')).json()) as { csrf_token: string }
-  const invite = await admin.request.post('/api/v1/admin/invites', {
-    data: { days: 1 },
-    headers: { 'X-CSRF-Token': me.csrf_token },
-  })
-  const { token } = (await invite.json()) as { token: string }
-  const email = `actions-${Date.now()}-${Math.random().toString(36).slice(2)}@arpent.test`
-  const made = await friend.request.post('/api/v1/auth/register', {
-    data: { token, email, name: 'Ami', password: 'a long friend password' },
-  })
-  expect(made.status()).toBe(200)
-}
-
 const ids = async (page: Page, what: 'favorites' | 'searches') =>
   ((await (await page.request.get(`/api/v1/me/${what}`)).json()) as { id: string }[]).map(
     (x) => x.id,
@@ -32,9 +19,7 @@ test('« ajoute aux favoris », « crée une alerte »: done, shown, and undone 
   contextOptions,
   viewport,
 }) => {
-  const friend = await browser.newContext({ ...contextOptions, viewport, storageState: undefined })
-  await ownAccount(admin, friend)
-  const page = await friend.newPage()
+  const page = await ownAccount(admin, browser, { ...contextOptions, viewport })
   const say = async (text: string) => {
     await page.getByLabel('Votre message').fill(text)
     await page.getByRole('button', { name: 'Envoyer' }).click()
@@ -84,5 +69,5 @@ test('« ajoute aux favoris », « crée une alerte »: done, shown, and undone 
   await alert.getByRole('button', { name: 'Annuler' }).click()
   await expect(alert.getByRole('status')).toHaveText('Cette recherche n’est plus enregistrée')
   expect(await ids(page, 'searches')).toEqual([])
-  await friend.close()
+  await page.context().close()
 })

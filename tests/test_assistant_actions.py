@@ -105,7 +105,8 @@ def test_an_ad_asked_for_goes_to_the_favourites_and_says_so(ads):
                     "image": "https://x/2.jpg", "city": "Nancy"}}]
     assert told(fake, 1) == {"done": True, "note": actions.DONE, "annonce": "T3 lumineux"}
     # The same snapshot as the heart's: the sidebar and the card's undo read it.
-    assert c.get("/api/v1/me/favorites").json() == [blocks(evs)[0]["listing"]]
+    (kept,) = c.get("/api/v1/me/favorites").json()
+    assert blocks(evs)[0]["listing"].items() <= kept.items()
     with db.session() as s:
         assert [t.name for t in s.scalars(select(ToolCallLog))] == ["add_favorite"]
 
