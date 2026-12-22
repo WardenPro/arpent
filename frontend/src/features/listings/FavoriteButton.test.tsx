@@ -49,11 +49,36 @@ it.each([{ note: 'vue mer' }, { visit_at: 1_800_000_000 }, { offer_amount: 200_0
   },
 )
 
+it('is lit on a favourite only, and tells one ad from another', async () => {
+  heart()
+  renderPage(
+    <>
+      <FavoriteButton card={makeCard('a1')} />
+      <FavoriteButton card={makeCard('a2')} />
+    </>,
+  )
+  const on = await screen.findByRole('button', { name: 'Retirer des favoris' })
+  const off = screen.getByRole('button', { name: 'Ajouter aux favoris' })
+  expect(on.querySelector('svg')).toHaveClass('fill-accent')
+  expect(off.querySelector('svg')).not.toHaveClass('fill-accent')
+})
+
+it('keeps the favourite when the question is closed without an answer', async () => {
+  const spy = heart({ note: 'vue mer' })
+  renderPage(<FavoriteButton card={makeCard('a1')} />)
+  await press()
+  await userEvent.click(screen.getByRole('button', { name: 'Fermer' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(sent(spy)).not.toContain(REMOVED)
+})
+
+/** Writes a note on `a1` that never reaches the server. */
+function Typing() {
+  const track = useTrackFavorite('a1')
+  return <button onClick={() => track.mutate({ note: 'à peine écrite' })}>Écrire</button>
+}
+
 it('asks too while a note is still on its way to the server', async () => {
-  function Typing() {
-    const track = useTrackFavorite('a1')
-    return <button onClick={() => track.mutate({ note: 'à peine écrite' })}>Écrire</button>
-  }
   const spy = stubApi({
     'GET /api/v1/me/favorites': () => ({ body: [makeFavorite('a1')] }),
     'PATCH /api/v1/me/favorites/a1': () => new Promise(() => {}),
@@ -69,4 +94,24 @@ it('asks too while a note is still on its way to the server', async () => {
   await press()
   expect(screen.getByRole('dialog', { name: 'Retirer ce favori ?' })).toBeInTheDocument()
   expect(sent(spy)).not.toContain(REMOVED)
+})
+
+it('does not ask because of a note on its way for another ad, but waits for it', async () => {
+  const spy = stubApi({
+    'GET /api/v1/me/favorites': () => ({ body: [makeFavorite('a2')] }),
+    'PATCH /api/v1/me/favorites/a1': () => new Promise(() => {}),
+  })
+  renderPage(
+    <>
+      <Typing />
+      <FavoriteButton card={makeCard('a2')} />
+    </>,
+  )
+  await screen.findByRole('button', { name: 'Retirer des favoris' })
+  await userEvent.click(screen.getByRole('button', { name: 'Écrire' }))
+  await press()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Ajouter aux favoris' })).toBeInTheDocument()
+  // The writes go one at a time, in the order they were made.
+  expect(sent(spy)).not.toContain('DELETE /api/v1/me/favorites/a2')
 })

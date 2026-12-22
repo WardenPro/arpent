@@ -38,6 +38,7 @@ describe('readOffer', () => {
   it('takes an amount as one writes it, and refuses what is not one', () => {
     expect(readOffer('230 000 €')).toBe(230_000)
     expect(readOffer('230\u202f000')).toBe(230_000)
+    expect(readOffer('1')).toBe(1)
     expect(readOffer(' € ')).toBeNull()
     for (const bad of ['0', '-5', '12,5', '1e5', 'cher', '1000000001'])
       expect(readOffer(bad), bad).toBeUndefined()
