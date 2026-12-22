@@ -147,7 +147,7 @@ function Consults({ agent, all }: { agent: Agent; all: Agent[] }) {
     )
   }
   if (agent.tools == null)
-    return <p className="text-sm text-muted">Tous les outils gratuits du site.</p>
+    return <p className="text-sm text-muted">Tous les outils auxquels vous avez droit.</p>
   const tools = shownTools(agent.tools)
   if (tools.length === 0) return <p className="text-sm text-muted">Aucun outil : il répond seul.</p>
   const about = new Map(catalogue.map((t) => [t.name, t.description]))
@@ -340,8 +340,8 @@ export function AgentsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
           <p className="mt-1 text-sm text-muted">
-            Un assistant spécialisé : son rôle, ses outils, son modèle. Aucun ne peut lancer de
-            recherche payante.
+            Un assistant spécialisé : son rôle, ses outils, son modèle. Seul un compte
+            administrateur peut lui faire lancer une recherche payante.
           </p>
         </div>
         <button

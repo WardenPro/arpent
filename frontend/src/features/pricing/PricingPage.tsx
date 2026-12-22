@@ -108,8 +108,8 @@ export function PricingPage() {
           réponse en cours n’est jamais coupée. L’administrateur peut relever votre quota.
         </p>
         <p>
-          L’assistant ne lance jamais de recherche payante sur les sites d’annonces : il travaille
-          sur les annonces déjà relevées.
+          L’assistant travaille sur les annonces déjà relevées ; seul un compte administrateur peut
+          lui faire lancer une recherche payante en direct.
         </p>
       </section>
     </div>
