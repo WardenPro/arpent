@@ -115,7 +115,7 @@ export function ListingsBlockView({
             opened ? 'border-accent/60 text-accent-fg' : 'border-line'
           }`}
         >
-          <PanelRight size={14} aria-hidden /> {opened ? 'Ouvert à droite' : 'Comparer'}
+          <PanelRight size={14} aria-hidden /> {opened ? 'Ouvert à droite' : 'Ouvrir à droite'}
         </button>
       </div>
     </section>

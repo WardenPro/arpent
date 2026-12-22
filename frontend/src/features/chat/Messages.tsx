@@ -13,6 +13,7 @@ import { ActionBlockView } from './ActionBlockView'
 import { CashflowBlockView } from './CashflowBlockView'
 import { ChartBlockView } from './ChartBlockView'
 import { ChatImage } from './ChatImage'
+import { ComparisonBlockView } from './ComparisonBlockView'
 import { joinAnswers } from './joinAnswers'
 import { blockKey } from './links'
 import { ListingsBlockView } from './ListingsBlockView'
@@ -284,6 +285,8 @@ function Answer({
           />
         ) : b.type === 'action' ? (
           <ActionBlockView key={i} block={b} />
+        ) : b.type === 'comparison' ? (
+          <ComparisonBlockView key={i} block={b} />
         ) : null,
       )}
       {/* Under what is already written: the turn may go on with more tools

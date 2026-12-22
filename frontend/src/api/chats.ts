@@ -331,7 +331,15 @@ export type ActionBlock = { type: 'action'; done: boolean } & (
     }
 )
 
-export type UiBlock = ListingsBlock | ChartBlock | CashflowBlock | SearchFormBlock | ActionBlock
+/** Two to four ads side by side (`compare_listings`): their figures are read again, not stored. */
+export interface ComparisonBlock {
+  type: 'comparison'
+  kind: 'for_sale' | 'for_rent'
+  listing_ids: string[]
+}
+
+export type UiBlock =
+  ListingsBlock | ChartBlock | CashflowBlock | SearchFormBlock | ActionBlock | ComparisonBlock
 
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
 export async function streamMessage(

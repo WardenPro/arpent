@@ -128,8 +128,8 @@ describe('ChatPage', () => {
       '/annonces?city=Nancy&property_type=apartment',
     )
     expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=a1&ids=a2')
-    // Comparer: the selection beside the chat, closable.
-    await userEvent.click(within(card).getByRole('button', { name: /Comparer/ }))
+    // Ouvrir à droite: the selection beside the chat, closable.
+    await userEvent.click(within(card).getByRole('button', { name: /Ouvrir à droite/ }))
     const right = screen.getByRole('complementary', { name: 'Annonces choisies' })
     expect(within(right).getByText(/2 annonces choisies/)).toBeInTheDocument()
     const divider = screen.getByRole('separator', { name: 'Redimensionner' })
@@ -233,7 +233,7 @@ describe('ChatPage', () => {
       expect(opened).toHaveAttribute('aria-pressed', 'true')
       await userEvent.click(opened)
       expect(screen.queryByRole('complementary', { name: 'Annonces choisies' })).toBeNull()
-      expect(screen.getByRole('button', { name: /Comparer/ })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: /Ouvrir à droite/ })).toHaveAttribute(
         'aria-pressed',
         'false',
       )
