@@ -96,6 +96,8 @@ def test_the_mutation_shards_are_those_of_the_plan(job_id, language):
     (base,) = {step["run"] for step in [*plan["steps"], *job["steps"]] if step.get("name") == "Base of the diff"}
     assert "git rev-parse HEAD^1" in base
     assert "continue-on-error" not in job
+    # A skipped job shows an expression as it is written; GitHub adds the shard itself.
+    assert "${{" not in job["name"]
     mutation = job["steps"][-1]
     assert mutation["env"] == {"SHARD": "${{ matrix.shard }}"}
     assert '"$BASE_SHA" --shard "$SHARD"' in mutation["run"]

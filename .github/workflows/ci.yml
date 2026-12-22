@@ -449,6 +449,8 @@ jobs:
   # the summary: kill it with a test, or say in the code why it is equivalent.
   # The time limits are a safety net: each half stops before its job's, so that
   # the summary says how far it got instead of a cancelled job with no output.
+  # GitHub adds the shard to the name, `(2/6)`: an expression there would show as
+  # it is written on a skipped job, whose matrix is never read.
   # The whole-file nightly run of borrowing.py is in nightly.yml.
   mutation-plan:
     name: Mutation (plan)
@@ -483,7 +485,7 @@ jobs:
         run: node scripts/mutate-diff.mjs "$BASE_SHA" --plan
 
   mutation-diff:
-    name: Mutation (diff, Python${{ matrix.shard && matrix.shard != '1/1' && format(', lot {0}', matrix.shard) || '' }})
+    name: Mutation (diff, Python)
     needs: mutation-plan
     if: needs.mutation-plan.outputs.python != '[]'
     runs-on: ubuntu-latest
@@ -517,7 +519,7 @@ jobs:
         run: python scripts/mutate_diff.py --base "$BASE_SHA" --shard "$SHARD" --time-limit 30
 
   mutation-diff-front:
-    name: Mutation (diff, front${{ matrix.shard && matrix.shard != '1/1' && format(', lot {0}', matrix.shard) || '' }})
+    name: Mutation (diff, front)
     needs: mutation-plan
     if: needs.mutation-plan.outputs.front != '[]'
     runs-on: ubuntu-latest
