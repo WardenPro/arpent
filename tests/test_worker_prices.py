@@ -716,6 +716,18 @@ def test_the_residential_zone_when_there_is_no_unlocker(base, monkeypatch):
     assert server.calls[0][1]["backend"] == "proxy"
 
 
+def test_a_residential_page_is_booked_at_its_own_price(base, monkeypatch):
+    monkeypatch.setattr(prices.brd_secrets, "backends",
+                        lambda: {"unlocker": False, "residential": True, "datacenter": False})
+    _store(base, "a")
+    _fav(_user(), "a")
+    server = Server({"a": 1}, pages=0)
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0065")
+    assert run(server).stopped == "ceiling" and not server.calls
+    monkeypatch.setenv("ARPENT_PRICE_WATCH_USD_PER_DAY", "0.0066")
+    assert run(server).calls == 1
+
+
 def test_two_workers_do_not_read_together(base):
     server = _five(base)
     assert store.lease_acquire(prices.LEASE, "the other worker", 60)
