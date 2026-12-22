@@ -21,7 +21,10 @@ that does not change a decision is a sentence that pushes out one that would.
 """
 from __future__ import annotations
 
+import re
+
 from . import cars
+from .trims import _BRANDS as CAR_BRANDS
 
 # Kept short on purpose: this text is prepended to a client's context on every
 # session. The details live in the playbooks, one fetch away.
@@ -289,24 +292,33 @@ PLAYBOOKS: dict[str, str] = {
     "zone": _ZONE,
 }
 
-# What a caller is likely to type → the playbook it means. Folded and matched
-# on substrings, so "terrains constructibles" and "land" both land on `terrain`.
+# What a caller is likely to type → the playbook it means. Folded, and matched on
+# whole words, then on how a word starts: "constructibles" lands on `terrain`.
 ALIASES: dict[str, str] = {
     "terrain": "terrain", "terrains": "terrain", "land": "terrain",
-    "parcelle": "terrain", "constructible": "terrain", "foncier": "terrain",
+    "parcelle": "terrain", "constructible": "terrain", "inconstructible": "terrain",
+    "foncier": "terrain",
     "logement": "logement", "maison": "logement", "appartement": "logement",
     "appart": "logement", "house": "logement", "apartment": "logement",
     "immo": "logement", "achat": "logement", "vente": "logement",
-    "location": "location", "louer": "location", "loyer": "location",
-    "rendement": "location", "rental": "location", "yield": "location",
-    "voiture": "voiture", "auto": "voiture", "car": "voiture",
-    "vehicule": "voiture", "occasion": "voiture",
+    "location": "location", "colocation": "location", "louer": "location",
+    "loyer": "location", "rendement": "location", "rental": "location",
+    "yield": "location",
+    "voiture": "voiture", "auto": "voiture", "autos": "voiture",
+    "automobile": "voiture", "cars": "voiture", "vehicule": "voiture",
     "zone": "zone", "quartier": "zone", "commune": "zone", "ville": "zone",
     "comparer": "zone", "carte": "zone",
     "budget": "budget", "emprunt": "budget", "emprunter": "budget",
     "pret": "budget", "salaire": "budget", "capacite": "budget",
     "financement": "budget", "mortgage": "budget",
 }
+# Never the start of a longer word: « autour », « autorisation », « autoroute ».
+_WHOLE = frozenset({"auto", "autos", "cars"})
+# Mean a car on their own, but not in a sentence, where « car » is a conjunction and
+# « une bonne occasion » any good deal: there, something else must say it is a vehicle.
+_WEAK = frozenset({"car", "occasion", "occasions"})
+_FILLER = frozenset({"a", "the", "used", "d"})
+_VEHICLE = frozenset(CAR_BRANDS) | {"diesel", "kilometrage", "citadine", "berline", "suv"}
 
 
 def instructions() -> str:
@@ -324,17 +336,17 @@ def resolve(intent: str) -> str | None:
     car still answers `voiture` while they are switched off: `guide` then says so."""
     from .text import fold
 
-    words = fold(intent).replace("-", " ").split()
+    words = re.findall(r"[a-z0-9]+", fold(intent))
     for w in words:
         if w in ALIASES:
             return ALIASES[w]
-    # Substring pass: "terrains" is in ALIASES but "terrain?" or "des terrains
-    # constructibles à Fessy" needs the looser match.
-    folded = fold(intent)
-    offered = playbooks()
     for key, target in ALIASES.items():
-        if key in folded and target in offered:
+        if key not in _WHOLE and any(w.startswith(key) for w in words):
             return target
+    # Last, so that any real-estate word above wins: « maison car trop petit ».
+    said = set(words)
+    if said & _WEAK and (said <= _WEAK | _FILLER or said & _VEHICLE):
+        return cars.SHEET
     return None
 
 
