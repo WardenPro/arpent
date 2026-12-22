@@ -3341,6 +3341,50 @@
         "title": "ListingFull",
         "type": "object"
       },
+      "ListingOffer": {
+        "description": "« Prix d'offre conseillé » : `advice`, ou la raison (`reason`) de son absence.",
+        "properties": {
+          "advice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfferAdvice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "advice",
+              "refused"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id",
+          "status"
+        ],
+        "title": "ListingOffer",
+        "type": "object"
+      },
       "LoginIn": {
         "properties": {
           "email": {
@@ -4254,6 +4298,179 @@
           }
         },
         "title": "NotificationsRead",
+        "type": "object"
+      },
+      "OfferAdvice": {
+        "description": "What to offer for an ad on sale. An estimate, never above the asking price.",
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "ceiling": {
+            "description": "Plafond à ne pas dépasser",
+            "title": "Ceiling",
+            "type": "integer"
+          },
+          "checks": {
+            "description": "À vérifier avant d'offrir, non compté dans le prix",
+            "items": {
+              "type": "string"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "confidence": {
+            "description": "Sous `medium`, aucun prix n'est donné",
+            "enum": [
+              "medium",
+              "high"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "gap_pct": {
+            "description": "Écart du prix affiché, travaux compris, aux ventes proches ; négatif en dessous",
+            "title": "Gap Pct",
+            "type": "number"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/OfferLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "margin_pct": {
+            "description": "Précision de la médiane des ventes, en ± %",
+            "title": "Margin Pct",
+            "type": "number"
+          },
+          "n_sales": {
+            "title": "N Sales",
+            "type": "integer"
+          },
+          "opening": {
+            "description": "Première offre",
+            "title": "Opening",
+            "type": "integer"
+          },
+          "position": {
+            "description": "Le prix affiché, travaux compris, contre les ventes proches",
+            "enum": [
+              "below",
+              "at",
+              "above"
+            ],
+            "title": "Position",
+            "type": "string"
+          },
+          "price": {
+            "description": "Prix affiché",
+            "title": "Price",
+            "type": "integer"
+          },
+          "radius_m": {
+            "title": "Radius M",
+            "type": "integer"
+          },
+          "target": {
+            "description": "Offre visée : la somme des lignes",
+            "title": "Target",
+            "type": "integer"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          },
+          "works": {
+            "description": "Travaux saisis par le lecteur ; 0 : non comptés",
+            "title": "Works",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opening",
+          "target",
+          "ceiling",
+          "price",
+          "position",
+          "gap_pct",
+          "verdict",
+          "confidence",
+          "n_sales",
+          "radius_m",
+          "margin_pct",
+          "works",
+          "lines",
+          "checks",
+          "assumptions"
+        ],
+        "title": "OfferAdvice",
+        "type": "object"
+      },
+      "OfferLine": {
+        "description": "One step from the nearby sales to the target; the amounts add up to it.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "En euros, signé ; absent quand rien n'est compté",
+            "title": "Amount"
+          },
+          "assumed": {
+            "default": false,
+            "description": "Une hypothèse, pas une mesure",
+            "title": "Assumed",
+            "type": "boolean"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "sales",
+              "works",
+              "asking",
+              "time",
+              "cuts",
+              "rounding"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "detail"
+        ],
+        "title": "OfferLine",
         "type": "object"
       },
       "ParsedQuery": {
@@ -11195,6 +11412,91 @@
           }
         },
         "summary": "Get Environs",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
+    "/api/v1/listings/{listing_id}/offer": {
+      "get": {
+        "description": "Combien proposer pour une annonce en vente : première offre, offre visée\net plafond, chaque ajustement avec sa source.\n\nLe calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de\nventes comparables, `status` vaut `refused` et `reason` dit pourquoi.",
+        "operationId": "get_offer_api_v1_listings__listing_id__offer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Listing Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Travaux à prévoir, en euros",
+            "in": "query",
+            "name": "works",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000.0,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Travaux à prévoir, en euros",
+              "title": "Works"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Get Offer",
         "tags": [
           "listings"
         ]

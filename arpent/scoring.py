@@ -508,6 +508,10 @@ def comparability(fits: Sequence[float]) -> float:
     return math.exp(sum(math.log(v) for v in vals) / len(vals))
 
 
+# Sales (or ads) from which the size of a cohort stops limiting the confidence.
+FULL_COHORT = 30
+
+
 def confidence(
     *,
     cohort_size: int,
@@ -519,7 +523,7 @@ def confidence(
     Dispersion matters on its own: a cohort whose prices vary by ±60% cannot
     support a confident call however many rows it holds.
     """
-    size_factor = min(1.0, cohort_size / 30.0)
+    size_factor = min(1.0, cohort_size / FULL_COHORT)
 
     dispersion_factor = 0.4
     if len(cohort_values) >= 3:

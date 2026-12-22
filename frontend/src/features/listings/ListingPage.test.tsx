@@ -584,7 +584,7 @@ describe('ListingPage', () => {
     expect(screen.getByText(/Proche plage/)).toBeInTheDocument()
   })
 
-  it('puts the budget with the content, between the facts and the market', async () => {
+  it('puts the offer and the budget with the content, between the facts and the market', async () => {
     stubApi({
       '/api/v1/listings/a1': () => ({
         body: { listing: flat, cells: [{ res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 }] },
@@ -605,6 +605,7 @@ describe('ListingPage', () => {
     expect(order.slice(order.indexOf('Description'), order.indexOf('Marché') + 1)).toEqual([
       'Description',
       'Caractéristiques',
+      'Prix d’offre conseillé',
       'Budget',
       'Profil du bien',
       'Marché',

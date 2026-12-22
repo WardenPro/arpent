@@ -194,6 +194,7 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `guide` | Marche à suivre par intention (`terrain`, `logement`, `location`, `zone`, `budget`) |
 | `search_cache` | **Recherche gratuite dans les annonces déjà indexées** : filtres, mots-clés (« vue mer »), cercle, tri par décote — à appeler avant `search` |
 | `listing_facts` | Description originale d'une annonce en cache, par parties de 6 000 caractères, et données locatives avec les passages sources |
+| `offer_advice` | Combien proposer pour une annonce en vente du cache : première offre, offre visée, plafond, chaque ajustement avec sa source ; ou la raison de ne pas donner de prix (gratuit) |
 | `search` | Recherche d'annonces en direct (payant) avec indexation auto en DB |
 | `get_listing` | Détail d'une annonce par URL |
 | `detect_underpriced` | Analyse prix immobilier vs marché (3 sources ; logements, terrains, parkings) |

@@ -1601,6 +1601,31 @@ async def listing_facts(listing_id: str, part: int = 1) -> dict:
 
 
 @mcp.tool()
+async def offer_advice(listing_id: str, works: Optional[float] = None) -> dict:
+    """How much to offer for a cached property on sale — computed, free, never
+    a figure of your own: opening offer, target and ceiling in euros.
+
+    Anchored on the DVF sales around it, never above the asking price.
+    - works: euros of works, only if the user or a quote gave the amount;
+      omit it otherwise and say that works are not counted.
+
+    `advice.lines` lead from the nearby sales to `target`, each with its
+    source; `assumed: true` marks an assumption, not a measurement: say so.
+    Quote `verdict`, the range, `confidence`, `checks`, and that it is an
+    estimate, not an appraisal. `status: "refused"` means the data cannot
+    support a price: give `reason`, and no figure in its place.
+    """
+    from .tools import listing_offer
+
+    if works is not None and not (math.isfinite(works) and works >= 0):
+        return {"error": "invalid input: works doit être un montant positif"}
+    found = await asyncio.to_thread(listing_offer.find, listing_id, works)
+    if found is None:
+        return {"error": f"annonce inconnue : {listing_id} — reprends un id de search_cache"}
+    return found
+
+
+@mcp.tool()
 async def cache_stats() -> dict:
     """Return the local listings cache summary.
 

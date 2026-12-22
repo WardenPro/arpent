@@ -18,7 +18,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   vue liste ou carte, cartes avec mosaïque de photos, DPE et badge
   « Opportunité, x % sous le marché » ; et sur `/annonces/:id` la fiche
   (photos, caractéristiques, historique du prix relevé à chaque passage,
-  médiane locale, prix au m² à chaque échelle, ventes DVF comparables). L'état de la recherche est dans l'URL : une
+  **prix d'offre conseillé** pour une vente, médiane locale, prix au m² à
+  chaque échelle, ventes DVF comparables). L'état de la recherche est dans l'URL : une
   recherche se partage par son lien ;
 - des **comptes sur invitation** : favoris, recherches sauvegardées et vues
   récentes par personne, dans la barre latérale. Sans session, toutes les
@@ -27,6 +28,11 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   fonction que l'outil MCP `search_cache`), `GET /api/v1/listings/{id}` et
   `GET /api/v1/listings/parse?text=` (texte libre → filtres et puces, par
   règles, sans LLM) ;
+- `GET /api/v1/listings/{id}/offer?works=` : combien proposer (première offre,
+  offre visée, plafond), le même calcul que l'outil MCP `offer_advice`. Il part
+  des ventes DVF proches, ne dépasse jamais le prix affiché, et donne la raison
+  plutôt qu'un chiffre quand les ventes ne suffisent pas. Méthode et hypothèses :
+  `arpent/offer.py` ;
 - `GET /api/v1/img?u=` : un proxy de photos limité aux CDN des sites
   d'annonces, avec cache disque (`ARPENT_IMAGE_CACHE`, hôtes en plus :
   `ARPENT_IMAGE_HOSTS`) ;

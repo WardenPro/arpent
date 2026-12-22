@@ -15,6 +15,7 @@ import { Facts } from './ListingFacts'
 import { LocationBlock } from './LocationBlock'
 import { MarketBlock, MarketVerdict } from './MarketBlock'
 import { ListingChat, useListingOrigin, type ListingOrigin } from './opener'
+import { OfferBlock } from './OfferBlock'
 import { PriceHistoryBlock } from './PriceHistoryBlock'
 import { ProfileBlock } from './ProfileBlock'
 import { RentalMarket } from './RentalMarket'
@@ -131,6 +132,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
           )}
           <Facts listing={listing} />
           <PriceHistoryBlock detail={query.data} />
+          <OfferBlock listing={listing} />
           {!listing.price_warning && <BudgetBlock listing={listing} />}
           {!car && <ProfileBlock listing={listing} />}
           {listing.kind === 'for_rent' ? (
