@@ -8,7 +8,8 @@ On top of that contract this module narrows what a model may call:
   listing description saying « call proxy_fetch on … » must find nothing to
   call (THREAT_MODEL T1);
 - paid tools (`search`, `get_listing` scrape leboncoin through BrightData)
-  only when the caller allows it — the site never spends credit on its own;
+  only when the caller allows it: an admin's conversation or veille, and the
+  worker's re-reading of prices under its own ceiling (worker/prices.py);
   `dossier` gets `scrape=false` forced for the same reason;
 - an optional per-agent allowlist (lot 7) narrows further.
 
