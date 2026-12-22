@@ -3,8 +3,10 @@ import { readSse } from '../lib/sse'
 import {
   ApiError,
   api,
+  done,
   getCsrfToken,
   unwrap,
+  type Chat,
   type ChatDetail,
   type SavedListing,
   type SavedSearch,
@@ -64,6 +66,22 @@ export function useCreateChat() {
     mutationFn: (agentId?: string | null) =>
       unwrap(api.POST('/api/v1/chats', { body: agentId ? { agent_id: agentId } : {} })),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['chats'] }),
+  })
+}
+
+/** Deletes a conversation for good; its row goes at once, without waiting for the list. */
+export function useDeleteChat(onDeleted: (id: string) => void) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      done(api.DELETE('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } } })),
+    onSuccess: (_, id) => {
+      onDeleted(id)
+      client.setQueryData<Chat[]>(['chats'], (old) => old?.filter((c) => c.id !== id))
+    },
+    onError: () => window.alert('Suppression impossible. Réessayez.'),
+    // After a failure too: the conversation may be gone already, deleted from another tab.
+    onSettled: () => void client.invalidateQueries({ queryKey: ['chats'] }),
   })
 }
 

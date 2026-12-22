@@ -15,6 +15,7 @@ import { useNotifications } from '../api/notifications'
 import type { Me } from '../api/client'
 import { EXPLORER, FAVORITES_PAGE, listingsUrl, NOTIFICATIONS, PRICING } from '../lib/nav'
 import { AccountMenu } from './AccountMenu'
+import { DeleteChat } from './DeleteChat'
 import { NavEntry } from './NavEntry'
 import { SavedList } from './SavedList'
 import { Skeleton, SkeletonGroup } from './Skeleton'
@@ -255,11 +256,11 @@ function RecentChats() {
       ) : (
         <ul className="flex flex-col gap-0.5">
           {shown.map((c) => (
-            <li key={c.id}>
+            <li key={c.id} className="group relative">
               <NavLink
                 to={`/chat/${c.id}`}
                 className={({ isActive }) =>
-                  `block truncate rounded-md px-2 py-1.5 text-sm hover:bg-panel-hover md:py-1 ${isActive ? 'bg-panel-hover' : ''}`
+                  `block truncate rounded-md px-2 py-1.5 text-sm group-focus-within:pr-8 group-hover:bg-panel-hover group-hover:pr-8 md:py-1 pointer-coarse:pr-8 ${isActive ? 'bg-panel-hover' : ''}`
                 }
               >
                 {c.pending && (
@@ -272,6 +273,11 @@ function RecentChats() {
                 )}
                 {c.title}
               </NavLink>
+              {/* With a mouse, only on the row pointed at; a finger has no hover. */}
+              <DeleteChat
+                chat={c}
+                className="absolute inset-y-0 right-0 py-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+              />
             </li>
           ))}
           {chats.length > CHATS_SHOWN && (
