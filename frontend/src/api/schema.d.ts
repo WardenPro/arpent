@@ -3459,6 +3459,11 @@ export interface components {
     /** SavedSearchIn */
     SavedSearchIn: {
       /**
+       * Alert Email
+       * @default false
+       */
+      alert_email: boolean
+      /**
        * Alert New
        * @default false
        */

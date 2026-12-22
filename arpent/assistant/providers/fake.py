@@ -17,6 +17,10 @@ one for any question after). A provider lives for one answer, so its
 counters start again at each question: this is how the demo scripts a
 conversation that goes on, such as the search form and the search it asks for.
 
+A script may also hold `"asks": [["favoris", [...]], ...]`: the first word found
+in the person's last message plays its own turns, whoever answers. That is how
+the demo acts on what is asked (« ajoute-la aux favoris ») in any conversation.
+
 A question that carries images gets, outside the script, a reply that counts
 them: the demo shows that a pasted image reached the model.
 
@@ -49,11 +53,15 @@ DEFAULT_SCRIPT: list[dict[str, Any]] = [{"text": "Bonjour ! (réponse du modèle
 class FakeProvider:
     def __init__(self, script: list[dict[str, Any]] | dict[str, Any]) -> None:
         roles: dict[str, list[dict[str, Any]] | dict[str, Any]] = {}
+        asks: list[tuple[str, list[dict[str, Any]]]] = []
         if isinstance(script, dict):
             roles = dict(script.get("roles") or {})
+            asks = [(word.casefold(), turns) for word, turns in script.get("asks") or []]
             script = list(script.get("default") or [])
         self.script = script or DEFAULT_SCRIPT
         self.roles = roles
+        self.asks = asks
+        self.ask_turn = 0
         self.turn = 0
         self.role_turns: dict[str, int] = {}
         self.seen: list[list[Message]] = []  # what each call received, for assertions
@@ -63,6 +71,11 @@ class FakeProvider:
         self.answer_only: list[bool] = []
 
     def _step(self, messages: list[Message]) -> dict[str, Any]:
+        said = next((m.content.casefold() for m in reversed(messages) if m.role == "user"), "")
+        asked = next((turns for word, turns in self.asks if word in said), None)
+        if asked:
+            self.ask_turn += 1
+            return asked[min(self.ask_turn, len(asked)) - 1]
         system = messages[0].content if messages and messages[0].role == "system" else ""
         role = next((r for r in self.roles if f"# Ton rôle : {r}\n" in system), None)
         if role is None:

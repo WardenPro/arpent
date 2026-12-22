@@ -8,19 +8,18 @@ from __future__ import annotations
 
 import logging
 from typing import Annotated, Any
-from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ... import cars
-from ...appdb import accounts, quota
+from ...appdb import accounts, quota, saved
 from ...appdb.db import get_db
 from ...appdb.models import Favorite, RecentView, SavedSearch, User, now
 from ...assistant import profile as user_profile
-from ...tools.cache_search import CacheQuery, prices_now
+from ...tools.cache_search import prices_now
 from .. import ratelimit
 from ..auth import client_ip, current_user
 from ..schemas import (
@@ -50,12 +49,8 @@ ListingId = Annotated[str, Path(max_length=64, pattern=LISTING_ID)]
 SearchId = Annotated[str, Path(max_length=32, pattern=r"^[a-f0-9]+$")]
 SessionId = Annotated[str, Path(max_length=32, pattern=r"^[a-f0-9]{32}$")]
 
-MAX_FAVORITES = 500
-MAX_SEARCHES = 100
 KEEP_RECENT = 50
 SHOW_RECENT = 20
-# Explorer URL keys that are display state, not filters.
-VIEW_KEYS = {"vue"}
 
 
 @router.get("", response_model=Me)
@@ -94,15 +89,19 @@ def put_profile(body: ProfileIn, user: CurrentUser, db: DB) -> Any:
     return ProfileOut(text=user.profile, updated_at=user.profile_updated_at)
 
 
+def _refused(e: saved.SavedError) -> HTTPException:
+    return HTTPException(status_code=e.status, detail=str(e))
+
+
 def _snapshots(rows: list[Any]) -> list[SavedListing]:
     out = []
     for row in rows:
         try:
-            saved = SavedListing.model_validate_json(row.snapshot)
+            listing = SavedListing.model_validate_json(row.snapshot)
         except ValidationError:
             continue  # written by an older version with other fields
-        if not cars.hidden(saved.kind):  # stored all the same: back with the cars
-            out.append(saved)
+        if not cars.hidden(listing.kind):  # stored all the same: back with the cars
+            out.append(listing)
     return out
 
 
@@ -117,14 +116,14 @@ def favorites(user: CurrentUser, db: DB) -> Any:
     """Each favourite with its price when added, and as last read."""
     rows = db.scalars(select(Favorite).where(Favorite.user_id == user.id)
                       .order_by(Favorite.created_at.desc())).all()
-    saved = _snapshots(list(rows))
+    kept = _snapshots(list(rows))
     try:
-        read = prices_now([s.id for s in saved])
+        read = prices_now([s.id for s in kept])
     except Exception as e:  # noqa: BLE001 — the list outlives the ads' base (locked, absent)
         log.warning("favorites: prices not read: %s", type(e).__name__)
         read = {}
     return [FavoriteOut(**s.model_dump(), price_now=read.get(s.id, {}).get("price"),
-                        checked_at=read.get(s.id, {}).get("last_seen_at")) for s in saved]
+                        checked_at=read.get(s.id, {}).get("last_seen_at")) for s in kept]
 
 
 @router.get("/alerts", response_model=AlertSettings)
@@ -147,20 +146,16 @@ def add_favorite(listing_id: ListingId, body: SavedListing, user: CurrentUser, d
     if body.id != listing_id:
         raise HTTPException(status_code=400, detail="identifiant incohérent")
     _refuse_car(body)
-    found = db.get(Favorite, (user.id, listing_id))
-    if found:
-        found.snapshot = body.model_dump_json()
-    else:
-        count = db.scalar(select(func.count()).select_from(Favorite).where(Favorite.user_id == user.id))
-        if (count or 0) >= MAX_FAVORITES:
-            raise HTTPException(status_code=409, detail=f"au plus {MAX_FAVORITES} favoris")
-        db.add(Favorite(user_id=user.id, listing_id=listing_id, snapshot=body.model_dump_json()))
+    try:
+        saved.add_favorite(db, user.id, listing_id, body.model_dump_json())
+    except saved.SavedError as e:
+        raise _refused(e) from e
     db.commit()
 
 
 @router.delete("/favorites/{listing_id}", status_code=204)
 def remove_favorite(listing_id: ListingId, user: CurrentUser, db: DB) -> None:
-    db.execute(delete(Favorite).where(Favorite.user_id == user.id, Favorite.listing_id == listing_id))
+    saved.remove_favorite(db, user.id, listing_id)
     db.commit()
 
 
@@ -197,22 +192,6 @@ def clear_recent(user: CurrentUser, db: DB) -> None:
     db.commit()
 
 
-def validate_query(query: str) -> str:
-    """The saved query must be one the explorer (and the alert worker) can run."""
-    if cars.hidden_search(query):
-        raise HTTPException(status_code=409, detail=cars.REFUSED)
-    pairs = parse_qsl(query, keep_blank_values=False, strict_parsing=False)
-    filters = {k: v for k, v in pairs if k not in VIEW_KEYS}
-    unknown = set(filters) - set(CacheQuery.model_fields)
-    if unknown or len(pairs) != len({k for k, _ in pairs}):
-        raise HTTPException(status_code=400, detail="paramètres de recherche inconnus ou répétés")
-    try:
-        CacheQuery.model_validate(filters)
-    except ValidationError as e:
-        raise HTTPException(status_code=400, detail="filtres invalides") from e
-    return query
-
-
 def search_out(r: SavedSearch) -> SavedSearchOut:
     return SavedSearchOut(id=r.id, name=r.name, query=r.query, created_at=r.created_at,
                           alert_new=r.alert_new, alert_price_drop=r.alert_price_drop,
@@ -223,24 +202,16 @@ def search_out(r: SavedSearch) -> SavedSearchOut:
 
 @router.get("/searches", response_model=list[SavedSearchOut])
 def searches(user: CurrentUser, db: DB) -> Any:
-    rows = db.scalars(select(SavedSearch).where(SavedSearch.user_id == user.id)
-                      .order_by(SavedSearch.created_at.desc())).all()
-    return [search_out(r) for r in rows if not cars.hidden_search(r.query)]
+    return [search_out(r) for r in saved.searches(db, user.id)]
 
 
 @router.post("/searches", response_model=SavedSearchOut, status_code=201,
              responses={400: {"model": ApiError}, 409: {"model": ApiError}})
 def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
-    query = validate_query(body.query)
-    count = db.scalar(select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user.id))
-    if (count or 0) >= MAX_SEARCHES:
-        raise HTTPException(status_code=409, detail=f"au plus {MAX_SEARCHES} recherches")
-    row = SavedSearch(user_id=user.id, name=body.name.strip(), query=query,
-                      watch=body.watch, watch_every_h=body.watch_every_h,
-                      alert_new=body.alert_new, alert_price_drop=body.alert_price_drop)
-    if row.alert_new or row.alert_price_drop:
-        row.checked_at = now()  # alerts start from now, as when switched on later
-    db.add(row)
+    try:
+        row = saved.save_search(db, user.id, **body.model_dump())
+    except saved.SavedError as e:
+        raise _refused(e) from e
     db.commit()
     return search_out(row)
 
@@ -251,20 +222,11 @@ def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
 def set_alerts(search_id: SearchId, body: SearchAlertsIn, user: CurrentUser, db: DB) -> Any:
     """Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix,
     e-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures)."""
-    row = db.scalar(select(SavedSearch).where(SavedSearch.user_id == user.id,
-                                              SavedSearch.id == search_id))
-    if row is None or cars.hidden_search(row.query):
-        raise HTTPException(status_code=404, detail="recherche introuvable")
-    was_on = row.alert_new or row.alert_price_drop
-    for field in ("alert_new", "alert_price_drop", "alert_email", "watch", "watch_every_h"):
-        if (value := getattr(body, field)) is not None:
-            setattr(row, field, value)
-    if body.watch or body.watch_every_h is not None:
-        row.watched_at = None  # a veille switched on or re-timed runs at the next pass
-    if not was_on and (row.alert_new or row.alert_price_drop):
-        # Alerts start from now: switching them on must not flood the page
-        # with every ad the search ever matched.
-        row.checked_at = now()
+    try:
+        row = saved.find_search(db, user.id, search_id)
+    except saved.SavedError as e:
+        raise _refused(e) from e
+    saved.set_alerts(row, body.model_dump(exclude_none=True))
     db.commit()
     return search_out(row)
 

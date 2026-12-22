@@ -49,6 +49,11 @@ DEMO_EMAIL = "demo@arpent.test"
 DEMO_PASSWORD = "demo password 2026"
 
 
+# The demo account's saved search: a known id, so that the scripted assistant
+# can name it (`ASK_SCRIPTS`).
+DEMO_SEARCH = "de30" * 8
+
+
 def _alerts() -> None:
     """A saved search with its alerts on, and one real pass of the worker over
     the demo world: the Notifications page has something true to show."""
@@ -62,7 +67,7 @@ def _alerts() -> None:
     now = int(time.time())
     with db.session() as s:
         user = s.scalar(select(User).where(User.email == DEMO_EMAIL))
-        s.add(SavedSearch(user_id=user.id, name="La Ciotat", query="city=La+Ciotat",
+        s.add(SavedSearch(id=DEMO_SEARCH, user_id=user.id, name="La Ciotat", query="city=La+Ciotat",
                           alert_new=True, alert_price_drop=True, checked_at=now - 3 * 86400))
         s.commit()
     alerts.run_once(now=now + alerts.SETTLE_S)
@@ -227,6 +232,39 @@ SEARCH_FORM_SCRIPT = {"questions": [
 ]}
 
 
+# What the person asks the assistant to do on their account (`assistant/actions.py`),
+# in any conversation: the first word found in their message plays its turns, and
+# the actions really run. « ajoute la première aux favoris », « crée une alerte »,
+# « retire-la des favoris », « coupe l'alerte de La Ciotat », « quelles alertes j'ai ? ».
+# Asked twice, an action answers « déjà » and shows no card: the texts hold either way.
+ASK_SCRIPTS = [
+    ["retire", [
+        {"tool_calls": [{"name": "remove_favorite", "arguments": {"listing_id": "demo002"}}]},
+        {"text": "Je ne retire rien sans vous : confirmez sur la carte ci-dessous."},
+    ]],
+    ["coupe", [
+        {"tool_calls": [{"name": "set_search_alerts", "arguments": {
+            "search_id": DEMO_SEARCH, "alert_new": False, "alert_price_drop": False}}]},
+        {"text": "Rien n’est encore coupé : confirmez sur la carte ci-dessous."},
+    ]],
+    ["quelles alertes", [
+        {"tool_calls": [{"name": "list_saved", "arguments": {}}]},
+        {"text": "Votre recherche **La Ciotat** vous prévient des nouvelles annonces et des "
+                 "baisses de prix, sans e-mail."},
+    ]],
+    ["alerte", [
+        {"tool_calls": [{"name": "save_search", "arguments": {
+            "name": "Appartement vue mer, La Ciotat",
+            "filters": {"city": "La Ciotat", "property_type": "apartment", "q": "vue mer"}}}]},
+        {"text": "Vous serez prévenu des nouvelles annonces et des baisses de prix."},
+    ]],
+    ["favori", [
+        {"tool_calls": [{"name": "add_favorite", "arguments": {"listing_id": "demo002"}}]},
+        {"text": "Elle est dans vos favoris."},
+    ]],
+]
+
+
 def _assistant(workdir: Path) -> object:
     """The scripted model, with the real MCP server in memory instead of HTTP."""
     from contextlib import asynccontextmanager
@@ -245,6 +283,7 @@ def _assistant(workdir: Path) -> object:
         "      approfondi: {label: Approfondi, cost_in: 15, cost_out: 75}\n")
     (workdir / "script.json").write_text(json.dumps({
         "default": CHAT_SCRIPT,
+        "asks": ASK_SCRIPTS,
         "roles": {"L'Agent général": GENERAL_SCRIPT, "L'Analyste de zone": ZONE_SCRIPT,
                   "Le Conseiller budget": CASHFLOW_SCRIPT,
                   "Le Chasseur d'affaires": SEARCH_FORM_SCRIPT,

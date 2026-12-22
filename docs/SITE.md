@@ -50,7 +50,16 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   Les grandes pages peuvent donc contenir des fiches abrégées. Le Chasseur
   d'affaires peut relire une description complète avec `listing_facts`.
   Les photos sont chargées par le site à partir des identifiants des annonces.
-  Le site ne déclenche jamais de scraping payant ;
+  Pour la plupart des comptes, il ne travaille que sur les annonces déjà
+  relevées ; les cas où le site scrape et dépense sont listés dans
+  [BrightData depuis le site](#brightdata-depuis-le-site).
+  L'assistant agit aussi sur votre compte quand vous le lui demandez : ajouter
+  une annonce aux favoris, enregistrer une recherche avec son alerte (il
+  demande le lieu s'il manque), dire quelles alertes vous avez. Une carte
+  montre ce qui a été fait, avec « Annuler ». Retirer un favori ou couper une
+  alerte attend votre clic sur la carte. La veille IA, payante, se règle
+  seulement sur `/notifications`, et une recherche ne se supprime pas depuis
+  le chat. Une tâche de fond ou planifiée n'a pas ces outils ;
 - **la carte** sur `/carte` (`GET /api/v1/map/communes?bbox=`) : prix de
   vente au m² par commune dans la zone affichée (six classes), bulles orange
   du nombre d'annonces actives, fonds Plan / Satellite / 3D, barre « Décrivez
@@ -178,12 +187,23 @@ l'indexation et à la recherche en direct de l'assistant, sans redémarrage.
   grisé.
 - « Tester » envoie une vraie requête par ce mode (≈ 0,002 $ pour le Web
   Unlocker), 10 tests par admin et par 10 minutes.
-- Une fois le Web Unlocker ou le proxy résidentiel prêt, l'assistant d'un
-  **compte admin** peut chercher en direct (`search`, `get_listing`,
-  `dossier` avec scraping), sous le plafond journalier. Il essaie d'abord
-  `search_cache` et dit quand il a cherché en direct. Les autres comptes
-  restent sur les outils gratuits ; un agent sans `search` dans sa liste
-  n'y a jamais droit.
+
+Explorer les annonces, la carte et les alertes simples ne scrapent jamais.
+Le site ne dépense du crédit BrightData que dans les cas suivants, sous le
+plafond journalier (`BRD_MAX_USD_PER_DAY`) sauf mention contraire. Laissé vide
+ou à 0, il n'y a pas de plafond.
+
+- **L'assistant d'un compte admin**, une fois le Web Unlocker ou le proxy
+  résidentiel prêt, peut chercher en direct (`search`, `get_listing`,
+  `dossier` avec scraping). Il essaie d'abord `search_cache` et dit quand il a
+  cherché en direct. Les autres comptes restent sur les outils gratuits ; dans
+  une conversation, un agent sans `search` dans sa liste n'y a pas droit.
+- **Une tâche planifiée d'un compte admin** reçoit `search`, quel que soit
+  l'agent, pour trouver les nouvelles annonces.
+- **La veille IA d'un compte admin** relance sa recherche au rythme choisi.
+  Pour les autres comptes, elle ne lit que l'index.
+- **Le bouton « Tester »** ci-dessus. Le test d'un proxy, une toute petite
+  réponse, ne regarde pas le plafond.
 
 Pour voir le site sans base locale, `.venv/bin/python e2e/server.py --port 8010`
 le sert sur un petit jeu de données de démonstration (celui des tests E2E),

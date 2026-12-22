@@ -23,6 +23,7 @@ from .. import brd_secrets
 from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usage, User, now
 from ..documents import store as doc_store
 from . import (
+    actions,
     agents,
     attachments,
     compact,
@@ -167,10 +168,10 @@ def joined_documents(db: Session, chat: Chat) -> dict[str, Document]:
     return {d.id: d for d in rows}
 
 
-def system_prompt(agent: Optional[Agent], paid: bool = False) -> str:
+def system_prompt(agent: Optional[Agent], paid: bool = False, acts: bool = False) -> str:
     """The site's rules first, then the agent's role: an agent's
     instructions add to the rules, they cannot lift them."""
-    base = loop.system_prompt(paid, delegate=agents.is_general(agent))
+    base = loop.system_prompt(paid, delegate=agents.is_general(agent), acts=acts)
     if agent is None or not agent.instructions:
         return base
     return f"{base}\n\n# Ton rôle : {agent.name}\n\n{agent.instructions}"
@@ -200,7 +201,8 @@ def window(db: Session, chat: Chat) -> list[ChatMessage]:
 
 def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
             docs: Optional[dict[str, Document]] = None, paid: bool = False,
-            remembered: Optional[list[Document]] = None, vision: bool = False) -> list[Message]:
+            remembered: Optional[list[Document]] = None, vision: bool = False,
+            acts: bool = False) -> list[Message]:
     rows = window(db, chat)
     docs = joined_documents(db, chat) if docs is None else docs
     # A document joined to an earlier message was read then: only its
@@ -224,7 +226,7 @@ def history(db: Session, chat: Chat, agent: Optional[Agent] = None,
         first = msgs[0]
         msgs[0] = Message(first.role, f"{kept}\n\n{first.content}", first.tool_calls,
                           first.tool_call_id, first.images)
-    return [Message("system", system_prompt(agent, paid)), *msgs]
+    return [Message("system", system_prompt(agent, paid, acts)), *msgs]
 
 
 @dataclass
@@ -409,6 +411,17 @@ def _keeper(db: Session, chat: Chat, docs: dict[str, Document],
     return profile.Keeper(db, db.get_one(User, chat.user_id), docs)
 
 
+def _actions(db: Session, chat: Chat, interactive: bool) -> Optional[actions.Actions]:
+    """The favourites and alerts tools, for the person writing in this chat
+    right now. `said` is their last messages as typed: no joined file, no ad."""
+    if not interactive:
+        return None
+    said = db.scalars(select(ChatMessage.content).where(
+        ChatMessage.chat_id == chat.id, ChatMessage.role == "user")
+        .order_by(ChatMessage.id.desc()).limit(actions.SAID_MESSAGES)).all()
+    return actions.Actions(db, db.get_one(User, chat.user_id), "\n".join(said))
+
+
 async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  model_id: Optional[str],
                  disconnected: Callable[[], Awaitable[bool]] | None = None,
@@ -416,12 +429,15 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                  routine: Optional[Routine] = None,
                  budget: Optional[float] = None,
                  form: Optional[dict[str, Any]] = None,
+                 interactive: bool = False,
                  ) -> AsyncIterator[loop.LoopEvent]:
     """Store the user's message, run the loop, store everything it produced.
     A `routine` (a scheduled occurrence) looks for what is new since the last
     one, live when the person may pay for it: the agent then also gets `search`.
     `budget`: seconds the turn's tools may take in all (`loop.Turn.deadline`).
-    `form`: the criteria of a message sent from the search form (`ui_tools.criteria`)."""
+    `form`: the criteria of a message sent from the search form (`ui_tools.criteria`).
+    `interactive`: the person is in the conversation (`turns.py`), so what they ask may
+    be done on their account (`actions.py`); a run in the background never says so."""
     deadline = None if budget is None else time.monotonic() + budget
     agent = agents.of_chat(db, chat)
     own = chat.model if chat.model in assistant.config.model_ids() else None
@@ -454,7 +470,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
         policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=policy.allowlist | {"search"},
                                        max_chars=policy.max_chars)
     prompt = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
-                     remembered, vision=spec.vision)
+                     remembered, vision=spec.vision, acts=interactive)
     if routine is not None:
         prompt[0] = Message("system", prompt[0].content + routine_rule(
             routine, live, agents.is_general(agent)))
@@ -468,6 +484,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              model=model_name,
                              documents=attachments.Library(library) if library else None,
                              keeper=_keeper(db, chat, docs, routine),
+                             actions=_actions(db, chat, interactive),
                              consult=_council(assistant, agent, s_name, s_provider, s_spec),
                              shelf=shelf, deadline=deadline, check=True,
                              # A scheduled run has nobody to fill in a form.
