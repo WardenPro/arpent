@@ -256,12 +256,16 @@ SEARCH_FORM_SCRIPT = {"questions": [
 ]}
 
 
+def _compare(*ids: str) -> dict[str, object]:
+    return {"tool_calls": [{"name": "compare_listings", "arguments": {"listing_ids": list(ids)}}]}
+
+
 # What the person asks the assistant to do on their account (`assistant/actions.py`),
 # in any conversation: the first word found in their message plays its turns, and
 # the actions really run. « ajoute la première aux favoris », « crée une alerte »,
 # « retire-la des favoris », « coupe l'alerte de La Ciotat », « quelles alertes j'ai ? ».
 # Asked twice, an action answers « déjà » and shows no card: the texts hold either way.
-ASK_SCRIPTS = [
+ASK_SCRIPTS: list[list[object]] = [
     ["retire", [
         {"tool_calls": [{"name": "remove_favorite", "arguments": {"listing_id": "demo002"}}]},
         {"text": "Je ne retire rien sans vous : confirmez sur la carte ci-dessous."},
@@ -286,6 +290,28 @@ ASK_SCRIPTS = [
         {"tool_calls": [{"name": "add_favorite", "arguments": {"listing_id": "demo002"}}]},
         {"text": "Elle est dans vos favoris."},
     ]],
+    # « Compare… » : the table of /favoris/comparer in the answer (`assistant/comparison.py`).
+    # demo002 and demo004 are the 1 and the 3 of CHAT_SCRIPT's card.
+    ["la vente et la location", [
+        _compare("demo002", "demo012"),
+        {"text": "Je ne peux pas les mettre dans un même tableau : l’un est **à vendre**, l’autre "
+                 "**à louer**, et un prix d’achat ne se compare pas à un loyer.\n\nJe peux "
+                 "comparer cette vente à d’autres ventes, ou cette location à d’autres locations."},
+    ]],
+    ["locations", [
+        _compare("demo012", "demo013", "demo014"),
+        {"text": "Pour vivre à plusieurs, je retiens le **103\u00a0m² à 1\u202f620\u00a0€** : 30\u00a0€ de moins que "
+                 "l’autre 5 pièces, pour la même surface à 2\u00a0m² près. Le studio de 35\u00a0m² coûte "
+                 "trois fois moins, au même prix au m².\n\n**À vérifier** : les deux 5 pièces "
+                 "sont mal isolés (DPE F et G). Demandez le montant des factures de chauffage."},
+    ]],
+    *[[asked, [
+        _compare("demo002", "demo004"),
+        {"text": "Je retiens le **5 pièces de 105\u00a0m²** : 27\u202f600\u00a0€ de moins, et 4\u202f160\u00a0€/m² contre "
+                 "4\u202f940\u00a0€/m² pour le 4 pièces.\n\n**Ce qui joue contre lui** : son DPE E, contre "
+                 "C pour l’autre. À 21\u00a0% sous le marché, demandez aussi l’état du bien et les "
+                 "travaux votés. Le 4 pièces, lui, vient de baisser de 9\u00a0%."},
+    ]] for asked in ("compare", "lequel est le mieux")],
 ]
 
 

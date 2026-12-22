@@ -48,7 +48,7 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   `ARPENT_IMAGE_HOSTS`) ;
 - **l'assistant** sur `/chat` (`/api/v1/chats`, réponses en flux SSE) :
   appels d'outils dépliables, carte « Annonces à … » et vue scindée
-  « Comparer ». Une réponse en cours s'arrête au bouton ■ (`POST
+  « Ouvrir à droite ». Une réponse en cours s'arrête au bouton ■ (`POST
   /chats/{id}/stop`, ce qui était écrit reste), et le message en cours de
   saisie est gardé par conversation quand on change de page. Un modèle au
   choix — auto-hébergé (Ollama, vLLM, LM Studio…) ou par clé API (Anthropic,
@@ -63,6 +63,10 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   Pour la plupart des comptes, il ne travaille que sur les annonces déjà
   relevées ; les cas où le site scrape et dépense sont listés dans
   [BrightData depuis le site](#brightdata-depuis-le-site).
+  « Compare ces deux appartements », « compare mes favoris de La Ciotat » :
+  l'assistant affiche le tableau de `/favoris/comparer` dans sa réponse et en
+  commente les écarts (deux à quatre annonces déjà relevées, favorites ou non,
+  sans dépense). Rouvert plus tard, le tableau montre les chiffres du jour.
   L'assistant agit aussi sur votre compte quand vous le lui demandez : ajouter
   une annonce aux favoris, enregistrer une recherche avec son alerte (il
   demande le lieu s'il manque), dire quelles alertes vous avez. Une carte
