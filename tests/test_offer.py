@@ -661,6 +661,7 @@ def test_a_short_wait_and_a_long_one_seen_late():
     ((201_000, 200_000), f" (0,5{NB}% de moins depuis la première observation)")])
 def test_a_small_drop_is_said_and_none_is_not(prices, said):
     a = advice(ad(200_000), levels=levels(*prices))
+    assert line(a, "cuts")["label"] == "1 baisse déjà faite"
     assert line(a, "cuts")["detail"] == f"Déjà dans le prix affiché{said} : rien de plus à déduire."
 
 
