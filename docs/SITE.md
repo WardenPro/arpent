@@ -44,7 +44,14 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   Les grandes pages peuvent donc contenir des fiches abrégées. Le Chasseur
   d'affaires peut relire une description complète avec `listing_facts`.
   Les photos sont chargées par le site à partir des identifiants des annonces.
-  Le site ne déclenche jamais de scraping payant ;
+  Le site ne déclenche jamais de scraping payant.
+  L'assistant agit aussi sur votre compte quand vous le lui demandez : ajouter
+  une annonce aux favoris, enregistrer une recherche avec son alerte (il
+  demande le lieu s'il manque), dire quelles alertes vous avez. Une carte
+  montre ce qui a été fait, avec « Annuler ». Retirer un favori ou couper une
+  alerte attend votre clic sur la carte. La veille IA, payante, se règle
+  seulement sur `/notifications`, et une recherche ne se supprime pas depuis
+  le chat. Une tâche de fond ou planifiée n'a pas ces outils ;
 - **la carte** sur `/carte` (`GET /api/v1/map/communes?bbox=`) : prix de
   vente au m² par commune dans la zone affichée (six classes), bulles orange
   du nombre d'annonces actives, fonds Plan / Satellite / 3D, barre « Décrivez
