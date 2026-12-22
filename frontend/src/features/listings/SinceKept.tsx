@@ -6,6 +6,7 @@ import { priceMove } from '../../lib/format'
 export function SinceKept({
   card,
   kept,
+  // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
   className = 'truncate text-xs/5',
 }: {
   card: ListingCard

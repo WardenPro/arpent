@@ -240,6 +240,7 @@ function whyStopped(w: PriceWatch): string | null {
       return 'Arrêtée pour aujourd’hui : le plafond BrightData du site est atteint.'
     case 'blocked':
       return `En pause${w.paused_until ? ` jusqu’à ${formatMessageTime(w.paused_until)}` : ''} : trois pages refusées de suite.`
+    // Stryker disable next-line ConditionalExpression: undefined says no reason either
     default:
       return null
   }

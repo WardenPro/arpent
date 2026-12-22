@@ -40,6 +40,7 @@ export function priceMove(
   return {
     amount: `${sign(moved)}${euros.format(Math.abs(moved))} €`,
     change: formatChange(from, to),
+    // Stryker disable next-line EqualityOperator: two prices that round apart never move by 0
     down: moved < 0,
   }
 }
