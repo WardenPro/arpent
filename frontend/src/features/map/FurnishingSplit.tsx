@@ -1,7 +1,6 @@
 import type { ByFurnishing, FurnishingSide } from '../../api/client'
 import { formatCount, formatPpsqm, formatPrice } from '../../lib/format'
 import { noDearer } from '../../lib/furnished'
-import { useNarrowScreen } from '../../lib/screen'
 import { pct } from './panels/format'
 
 interface Props {
@@ -68,46 +67,6 @@ export function Inversion() {
       Les logements comparés ne sont pas les mêmes : à logement égal, un meublé se loue plus cher.
     </p>
   )
-}
-
-const FIGURE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
-
-/**
- * The split and the caveats of a map's legend. On a phone, where the legend
- * lies over the map, one line with both figures, and the rest folded under it.
- */
-export function LegendSplit({
-  split,
-  caveats,
-}: {
-  split?: ByFurnishing | null
-  caveats?: string[]
-}) {
-  const narrow = useNarrowScreen()
-  const detail = (
-    <>
-      {split && <FurnishingSplit split={split} />}
-      <Caveats lines={caveats} />
-    </>
-  )
-  if (!narrow) return detail
-  if (!split && !caveats?.length) return null
-  return (
-    <details className="mt-1.5">
-      <summary className="cursor-pointer">{split ? sidesLine(split) : 'Annonces comptées'}</summary>
-      {detail}
-    </details>
-  )
-}
-
-/** Both sides in one line; the legend's title has the unit. */
-function sidesLine({ furnished, unfurnished }: ByFurnishing): string {
-  if (furnished.rent_ppsqm == null && unfurnished.rent_ppsqm == null) {
-    return 'Meublé ou non : pas assez d’annonces'
-  }
-  const figure = (side: FurnishingSide) =>
-    side.rent_ppsqm == null ? '—' : FIGURE.format(side.rent_ppsqm)
-  return `Meublé ${figure(furnished)} · Non meublé ${figure(unfurnished)}`
 }
 
 function Rent({ side }: { side: FurnishingSide }) {

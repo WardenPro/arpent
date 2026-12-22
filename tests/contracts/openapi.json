@@ -1814,6 +1814,18 @@
             ],
             "title": "Median Ppsqm"
           },
+          "reference_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces",
+            "title": "Reference Ppsqm"
+          },
           "rents": {
             "anyOf": [
               {
@@ -1841,7 +1853,7 @@
         "type": "object"
       },
       "CommunesMap": {
-        "description": "GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus\nthe commune list and the legend's six classes. `too_wide`: wider than a\nregion, no commune is drawn; `features` are then the outlines of the\ndépartements it touches, listed in `departments`.",
+        "description": "GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus\nthe commune list and the legend's six classes. `too_wide`: wider than a\nregion, no commune is drawn; `features` are then the outlines of the\ndépartements it touches, listed in `departments`.\n\nRentals: `properties.value` is the estimated rent (`reference_ppsqm`) where\nthe commune has one, else the median of our ads (`median_ppsqm`), as\n`properties.value_source` says (`reference`, `ads` or null).",
         "properties": {
           "breaks": {
             "items": {
@@ -1891,6 +1903,17 @@
               }
             ],
             "title": "Furnished"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MapReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loyers estimés de la carte ; absent si aucune valeur affichée n'en vient"
           },
           "too_wide": {
             "title": "Too Wide",
@@ -2027,6 +2050,18 @@
           "nom": {
             "title": "Nom",
             "type": "string"
+          },
+          "reference_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces",
+            "title": "Reference Ppsqm"
           },
           "rents": {
             "anyOf": [
@@ -3636,6 +3671,54 @@
         "title": "MapPois",
         "type": "object"
       },
+      "MapReference": {
+        "description": "What the estimated rents of the map stand for: a flat of `surface` m²,\ncharges included.",
+        "properties": {
+          "furnished": {
+            "description": "true : loyer non meublé augmenté de `premium_pct`",
+            "title": "Furnished",
+            "type": "boolean"
+          },
+          "premium_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prime nationale du meublé comprise dans les loyers, en %",
+            "title": "Premium Pct"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "number"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "source",
+          "surface",
+          "furnished"
+        ],
+        "title": "MapReference",
+        "type": "object"
+      },
       "MapZone": {
         "properties": {
           "ads": {
@@ -3671,6 +3754,18 @@
               }
             ],
             "title": "Median Ppsqm"
+          },
+          "reference_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces",
+            "title": "Reference Ppsqm"
           },
           "rents": {
             "anyOf": [

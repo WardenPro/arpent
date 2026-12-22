@@ -1,6 +1,8 @@
 import { Scale, X } from 'lucide-react'
 import { formatPpsqm } from '../../../lib/format'
 import { FurnishingSplit } from '../../map/FurnishingSplit'
+import { FromOurAds } from '../../map/LegendRents'
+import type { RentFigures } from '../../map/rents'
 import type { MapZone } from './slots'
 
 /** The zone under the last click: its name, its €/m², and « Comparer ». */
@@ -32,11 +34,15 @@ export function ZoneCard({
         <div className="min-w-0">
           <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{kind}</p>
           <h2 className="truncate font-semibold">{zone.label}</h2>
-          <p className="text-muted">
-            {zone.value != null
-              ? `Médiane ${formatPpsqm(zone.value, rental ? 'for_rent' : undefined)}`
-              : 'Pas de médiane'}
-          </p>
+          {rental && zone.estimated && zone.rents ? (
+            <Estimated rents={zone.rents} />
+          ) : (
+            <p className="text-muted">
+              {zone.value != null
+                ? `Médiane ${formatPpsqm(zone.value, rental ? 'for_rent' : undefined)}`
+                : 'Pas de médiane'}
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -47,7 +53,9 @@ export function ZoneCard({
           <X size={16} />
         </button>
       </div>
-      {rental && zone.rents && <FurnishingSplit split={zone.rents.split} total={zone.rents.n} />}
+      {rental && zone.rents?.split && !!zone.rents.rents && (
+        <FurnishingSplit split={zone.rents.split} total={zone.rents.rents} />
+      )}
       <button
         type="button"
         onClick={onCompare}
@@ -66,5 +74,19 @@ export function ZoneCard({
         <p className="mt-1 text-xs text-muted">La première zone comparée sert de référence.</p>
       )}
     </section>
+  )
+}
+
+/** The rents of a commune: the national estimate, then the median of our ads. */
+function Estimated({ rents }: { rents: RentFigures }) {
+  const { reference_ppsqm: estimate, median_ppsqm: median } = rents
+  return (
+    <>
+      {estimate != null && <p>Loyer estimé {formatPpsqm(estimate, 'for_rent')}</p>}
+      {median != null && (
+        <p className="text-muted">Nos annonces : {formatPpsqm(median, 'for_rent')}</p>
+      )}
+      {estimate == null && (median != null ? <FromOurAds /> : <p>Pas de loyer connu</p>)}
+    </>
   )
 }

@@ -471,7 +471,8 @@ de bus, tram et métro (OpenStreetMap, une requête par région), en table
 
 Puis par `build_rents.py` : la « Carte des loyers » (data.gouv.fr, quatre
 fichiers de ~35 000 communes, édition la plus récente trouvée par l'API), en
-table `ref_rents`, que lisent `rent_estimate` et `rental_yield`.
+table `ref_rents`, que lisent `rent_estimate`, `rental_yield` et la carte du
+site en Location.
 `DVF_SKIP_RENTS=1` le désactive, `RENTS_DATASET=<slug>` fige une édition, et un
 fichier vide ou tronqué laisse les lignes précédentes en place :
 

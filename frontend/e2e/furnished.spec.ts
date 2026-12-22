@@ -34,25 +34,31 @@ test('the map of rents counts one side of the rentals', async ({ page }) => {
   await expect(choice).toHaveCount(0)
 })
 
-test('on a phone, the legend folds the two sides under one line; a wide screen shows them', async ({
+test('the map of rents is coloured by the national estimates, our ads apart, folded on a phone', async ({
   page,
 }) => {
   await page.goto('/carte')
   await page.getByRole('button', { name: 'Location', exact: true }).click()
   const legend = page.getByRole('region', { name: 'Légende' })
-  const line = legend.getByText(/^Meublé [\d,]+ · Non meublé [\d,]+$/)
-  const detail = legend.getByText('Non meublé', { exact: true })
-  if ((page.viewportSize()?.width ?? 1440) >= 768) {
-    await expect(detail).toBeVisible()
-    await expect(line).toHaveCount(0)
-    return
+  await expect(legend.getByRole('heading')).toContainText('Loyers estimés (€/m²/mois)')
+  const source = legend.getByText(/^Carte des loyers 2025 \(ANIL\), appartement de 52 m²/)
+  const sides = legend.getByText('Non meublé', { exact: true })
+  if ((page.viewportSize()?.width ?? 1440) < 768) {
+    await expect(source).toBeHidden()
+    await expect(sides).toBeHidden()
+    // The estimates leave the map as visible as before.
+    expect((await legend.boundingBox())?.height).toBeLessThanOrEqual(272)
+    await legend.getByText(/^Nos annonces : [\d,]+ €\/m²\/mois$/).click()
+    // The choice of a side is no taller than the choices around it.
+    const height = async (name: string) =>
+      (await page.getByRole('group', { name, exact: true }).boundingBox())?.height
+    expect(await height('Meublé ou non')).toBe(await height('Fond de carte'))
   }
-  await expect(line).toBeVisible()
-  await expect(detail).toBeHidden()
-  await line.click()
-  await expect(detail).toBeVisible()
-  // The choice of a side is no taller than the choices around it.
-  const height = async (name: string) =>
-    (await page.getByRole('group', { name, exact: true }).boundingBox())?.height
-  expect(await height('Meublé ou non')).toBe(await height('Fond de carte'))
+  await expect(source).toContainText('non meublé')
+  await expect(sides).toBeVisible()
+  await page
+    .getByRole('group', { name: 'Meublé ou non' })
+    .getByRole('button', { name: 'Meublé', exact: true })
+    .click()
+  await expect(source).toContainText('meublé (non meublé +10 %)')
 })

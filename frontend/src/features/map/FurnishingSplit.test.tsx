@@ -4,8 +4,9 @@ import type { ByFurnishing, CommunesMap } from '../../api/client'
 import { SPLIT } from '../../test/mapFixtures'
 import { PriceRamp } from '../listings/map/PriceRamp'
 import { fromCommunes } from '../listings/map/choropleth'
-import { FurnishingSplit, LegendSplit } from './FurnishingSplit'
+import { FurnishingSplit } from './FurnishingSplit'
 import { Legend } from './Legend'
+import { LegendRents } from './LegendRents'
 
 const NOTE =
   'Les logements comparés ne sont pas les mêmes : à logement égal, un meublé se loue plus cher.'
@@ -99,14 +100,14 @@ describe('the legend on a phone', () => {
   })
 
   it('folds what one side of the rentals leaves out, and nothing when there is nothing', () => {
-    const { container, rerender } = render(<LegendSplit caveats={['un seul côté']} />)
+    const { container, rerender } = render(<LegendRents caveats={['un seul côté']} />)
     expect(fold().querySelector('summary')).toHaveTextContent('Annonces comptées')
     expect(fold()).toHaveTextContent('un seul côté.')
-    rerender(<LegendSplit caveats={[]} />)
+    rerender(<LegendRents caveats={[]} />)
     expect(container).toBeEmptyDOMElement()
-    rerender(<LegendSplit />)
+    rerender(<LegendRents />)
     expect(container).toBeEmptyDOMElement()
-    rerender(<LegendSplit split={SPLIT} />)
+    rerender(<LegendRents split={SPLIT} />)
     expect(fold()).toHaveTextContent('Meublé 18,2')
   })
 
@@ -138,13 +139,13 @@ describe('the legend on a phone', () => {
     [{ rent_ppsqm: 20.284 }, { rent_ppsqm: 17.32 }, 'Meublé 20,28 · Non meublé 17,32'],
     [{}, { rent_ppsqm: 17.32 }, 'Meublé — · Non meublé 17,32'],
   ])('sums up %j and %j', (furnished, unfurnished, line) => {
-    render(<LegendSplit split={split(furnished, unfurnished)} />)
+    render(<LegendRents split={split(furnished, unfurnished)} />)
     expect(fold().querySelector('summary')!.textContent).toBe(line)
   })
 
   it('stops following the width once gone', () => {
     const removed = vi.spyOn(window, 'removeEventListener')
-    const { unmount } = render(<LegendSplit split={SPLIT} />)
+    const { unmount } = render(<LegendRents split={SPLIT} />)
     unmount()
     expect(removed).toHaveBeenCalledWith('resize', expect.any(Function))
     removed.mockRestore()

@@ -416,6 +416,10 @@ class ByFurnishing(BaseModel):
     unfurnished: FurnishingSide
 
 
+_REFERENCE = ("Locations : loyer estimé au m² (Carte des loyers), charges comprises ; "
+              "`median_ppsqm` reste la médiane de nos annonces")
+
+
 class CommuneOut(BaseModel):
     code_commune: str
     commune: Optional[str] = None
@@ -423,6 +427,7 @@ class CommuneOut(BaseModel):
     rents: Optional[int] = None
     by_furnishing: Optional[ByFurnishing] = None
     median_ppsqm: Optional[float] = None
+    reference_ppsqm: Optional[float] = Field(None, description=_REFERENCE)
     lat: float
     lng: float
     ads: int
@@ -438,6 +443,7 @@ class DepartmentOut(BaseModel):
     rents: Optional[int] = None
     by_furnishing: Optional[ByFurnishing] = None
     median_ppsqm: Optional[float] = None
+    reference_ppsqm: Optional[float] = Field(None, description=_REFERENCE)
     ads: int
     lat: float
     lng: float
@@ -452,13 +458,29 @@ class MapZone(BaseModel):
     by_furnishing: Optional[ByFurnishing] = None
     ads: int
     median_ppsqm: Optional[float] = None
+    reference_ppsqm: Optional[float] = Field(None, description=_REFERENCE)
+
+
+class MapReference(BaseModel):
+    """What the estimated rents of the map stand for: a flat of `surface` m²,
+    charges included."""
+    source: str
+    year: Optional[int] = None  # a file imported by hand may come without one
+    surface: float
+    furnished: bool = Field(description="true : loyer non meublé augmenté de `premium_pct`")
+    premium_pct: Optional[float] = Field(
+        None, description="Prime nationale du meublé comprise dans les loyers, en %")
 
 
 class CommunesMap(BaseModel):
     """GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus
     the commune list and the legend's six classes. `too_wide`: wider than a
     region, no commune is drawn; `features` are then the outlines of the
-    départements it touches, listed in `departments`."""
+    départements it touches, listed in `departments`.
+
+    Rentals: `properties.value` is the estimated rent (`reference_ppsqm`) where
+    the commune has one, else the median of our ads (`median_ppsqm`), as
+    `properties.value_source` says (`reference`, `ads` or null)."""
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[dict[str, Any]]
     communes: list[CommuneOut]
@@ -468,6 +490,8 @@ class CommunesMap(BaseModel):
     truncated: bool = False
     value_kind: str
     zone: Optional[MapZone] = None
+    reference: Optional[MapReference] = Field(
+        None, description="Loyers estimés de la carte ; absent si aucune valeur affichée n'en vient")
     # Rentals only: the side asked for, and what the figures mix.
     furnished: Optional[bool] = None
     caveats: list[str] = []

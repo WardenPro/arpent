@@ -1949,6 +1949,11 @@ export interface components {
       lng: number
       /** Median Ppsqm */
       median_ppsqm?: number | null
+      /**
+       * Reference Ppsqm
+       * @description Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces
+       */
+      reference_ppsqm?: number | null
       /** Rents */
       rents?: number | null
       /** Sales */
@@ -1960,6 +1965,10 @@ export interface components {
      *     the commune list and the legend's six classes. `too_wide`: wider than a
      *     region, no commune is drawn; `features` are then the outlines of the
      *     départements it touches, listed in `departments`.
+     *
+     *     Rentals: `properties.value` is the estimated rent (`reference_ppsqm`) where
+     *     the commune has one, else the median of our ads (`median_ppsqm`), as
+     *     `properties.value_source` says (`reference`, `ads` or null).
      */
     CommunesMap: {
       /** Breaks */
@@ -1982,6 +1991,8 @@ export interface components {
       }[]
       /** Furnished */
       furnished?: boolean | null
+      /** @description Loyers estimés de la carte ; absent si aucune valeur affichée n'en vient */
+      reference?: components['schemas']['MapReference'] | null
       /** Too Wide */
       too_wide: boolean
       /**
@@ -2034,6 +2045,11 @@ export interface components {
       median_ppsqm?: number | null
       /** Nom */
       nom: string
+      /**
+       * Reference Ppsqm
+       * @description Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces
+       */
+      reference_ppsqm?: number | null
       /** Rents */
       rents?: number | null
       /** Sales */
@@ -2514,6 +2530,29 @@ export interface components {
       /** Truncated */
       truncated: boolean
     }
+    /**
+     * MapReference
+     * @description What the estimated rents of the map stand for: a flat of `surface` m²,
+     *     charges included.
+     */
+    MapReference: {
+      /**
+       * Furnished
+       * @description true : loyer non meublé augmenté de `premium_pct`
+       */
+      furnished: boolean
+      /**
+       * Premium Pct
+       * @description Prime nationale du meublé comprise dans les loyers, en %
+       */
+      premium_pct?: number | null
+      /** Source */
+      source: string
+      /** Surface */
+      surface: number
+      /** Year */
+      year?: number | null
+    }
     /** MapZone */
     MapZone: {
       /** Ads */
@@ -2528,6 +2567,11 @@ export interface components {
       departments: number
       /** Median Ppsqm */
       median_ppsqm?: number | null
+      /**
+       * Reference Ppsqm
+       * @description Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces
+       */
+      reference_ppsqm?: number | null
       /** Rents */
       rents?: number | null
       /** Sales */

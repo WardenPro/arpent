@@ -40,7 +40,7 @@ from typing import Any
 
 import duckdb
 
-from arpent import store
+from arpent import departements, store
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -181,9 +181,46 @@ def build_pois(con: Any) -> None:
                              for uai, name, level, public, lat, lng in SCHOOLS], "démo")
 
 
+# The estimated rent of a flat, €/m², where the map of rents has something to
+# colour: the other towns with ads, then the towns of the price chart, which
+# have sales and not a single ad. Invented, near what such towns ask.
+# Boulogne-Billancourt is left out: the map falls back on its ads there.
+RENTS_ELSEWHERE = [
+    ("Paris 15e Arrondissement (démo)", "75115", 30.4), ("Nancy (démo)", NANCY, 12.6),
+    ("Cassis (démo)", "13022", 17.9),
+    ("Bordeaux (démo)", "33063", 16.2), ("Mérignac (démo)", "33281", 14.6),
+    ("Pessac (démo)", "33318", 14.9), ("Talence (démo)", "33522", 15.7),
+]
+# And every département of the whole-France view: a town that asks this much
+# (9 where not said, give or take) and a village, under made-up codes.
+DEPARTMENT_RENTS = {
+    "01": 13.0, "06": 19.2, "13": 15.6, "14": 12.2, "17": 13.1, "2A": 14.6, "2B": 12.6, "29": 10.8,
+    "30": 11.6, "31": 13.6, "33": 14.4, "34": 14.5, "35": 13.2, "37": 11.7, "38": 13.1, "40": 12.7,
+    "44": 13.7, "45": 11.2, "54": 11.3, "56": 11.8, "57": 11.0, "59": 12.6, "60": 12.4, "64": 13.0,
+    "66": 11.8, "67": 13.0, "68": 10.6, "69": 14.4, "73": 14.2, "74": 17.1, "75": 30.0, "76": 11.6,
+    "77": 15.0, "78": 17.4, "83": 15.5, "84": 12.4, "91": 16.1, "92": 24.0, "93": 18.3, "94": 20.2,
+    "95": 16.0,
+}
+
+
+def _rents_of_the_country() -> list[tuple[str, str, str, float, int]]:
+    """(code, name, département, €/m², ads behind it) of every demo commune but La Ciotat."""
+    rows = [(code, name, code[:2], rent, 900) for name, code, rent in RENTS_ELSEWHERE]
+    for i, dep in enumerate(sorted(d for d in departements.outlines() if len(d) == 2)):
+        town = DEPARTMENT_RENTS.get(dep, 8.0 + i * 7 % 20 / 10)
+        rows += [(f"{dep}901", f"Ville de démo ({dep})", dep, town, 2000),
+                 (f"{dep}902", f"Village de démo ({dep})", dep, round(town * 0.8, 2), 20)]
+    return rows
+
+
 def build_rents_reference(con: Any) -> None:
-    """La Ciotat's « Carte des loyers », in the table its builder creates."""
+    """The « Carte des loyers », in the table its builder creates: La Ciotat in
+    every segment, the rest of the country in the one the map reads."""
     con.execute(_load("build_rents", "build_rents.py").DDL)
+    con.executemany(
+        "INSERT INTO ref_rents VALUES (?, ?, ?, 'apartment', ?, ?, ?, 'commune', ?, ?, 0.7, 2025)",
+        [(code, name, dep, rent, round(rent * 0.77, 2), round(rent * 1.3, 2), n, n)
+         for code, name, dep, rent, n in _rents_of_the_country()])
     con.executemany(
         "INSERT INTO ref_rents VALUES (?, 'La Ciotat', '13', ?, ?, ?, ?, 'commune', 900, 900, 0.7, 2025)",
         [(LA_CIOTAT, "apartment", 15.4, 11.9, 19.9), (LA_CIOTAT, "apartment_12", 17.8, 13.8, 23.0),

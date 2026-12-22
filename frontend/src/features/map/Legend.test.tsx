@@ -73,6 +73,7 @@ describe('Legend', () => {
     const legend = screen.getByRole('region', { name: 'Légende' })
     expect(legend).toHaveAttribute('aria-busy', 'false')
     expect(legend).toHaveTextContent('240 ventes · 2 communes · 1 annonce')
+    expect(legend.textContent).not.toContain('  ')
     // French spacing (a narrow no-break space) made plain.
     const ranges = within(legend)
       .getAllByRole('listitem')

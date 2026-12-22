@@ -150,7 +150,15 @@ export function MapPage() {
   const commune =
     listed ??
     (inside && selected && communes.data && !communes.data.too_wide
-      ? { ...selected, sales: 0, rents: 0, ads: 0, median_ppsqm: null, by_furnishing: null }
+      ? {
+          ...selected,
+          sales: 0,
+          rents: 0,
+          ads: 0,
+          median_ppsqm: null,
+          by_furnishing: null,
+          reference_ppsqm: null,
+        }
       : undefined)
 
   const changeKind = (next: MapKind) => {
@@ -242,6 +250,7 @@ export function MapPage() {
             kind={kind}
             filters={search.filters}
             furnished={furnished}
+            reference={communes.data!.reference}
             // Over all rentals, the caveat counts those of the whole zone: the legend's.
             caveats={furnished === undefined ? undefined : communes.data!.caveats}
             onClose={() => setSelected(null)}

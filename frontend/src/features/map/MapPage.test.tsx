@@ -185,6 +185,32 @@ describe('MapPage', () => {
     }
     const choice = () => screen.getByRole('group', { name: 'Meublé ou non' })
 
+    it('hands the estimates to the panel, and keeps none that is out of date', async () => {
+      const reference = { source: 'Carte des loyers', year: 2025, surface: 52, furnished: false }
+      stubApi({
+        '/api/v1/map/communes': (url) => {
+          const side = url.searchParams.get('furnished')
+          return {
+            body: {
+              ...MAP,
+              reference: url.searchParams.get('kind') === 'for_rent' ? reference : null,
+              communes: side ? [] : [{ ...NANCY, median_ppsqm: null, reference_ppsqm: 12.4 }],
+            },
+          }
+        },
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('bouger'))
+      await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+      await screen.findByText(/^Loyers estimés/)
+      await userEvent.click(screen.getByText('choisir Nancy'))
+      const panel = () => screen.getByRole('complementary', { name: 'Commune : Nancy' })
+      expect(panel()).toHaveTextContent('Loyer estimé12,4 €/m²/mois')
+      await userEvent.click(within(choice()).getByRole('button', { name: 'Meublé' }))
+      await screen.findByText(/locations meublées seulement/)
+      expect(panel()).toHaveTextContent('Loyer estimé—')
+    })
+
     it('filters the rents, and forgets the filter on leaving them', async () => {
       const spy = stubApi({
         '/api/v1/map/communes': rents,

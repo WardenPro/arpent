@@ -58,7 +58,7 @@ it('keeps the furnished split of the zone and of each commune, for the legend an
   })
   expect(rents.furnished).toBeUndefined()
   expect(fromCommunes({ ...COMMUNES, furnished: true }).furnished).toBe(true)
-  expect(rents.rents).toEqual(new Map([['54395', { n: 20, split: SPLIT }]]))
+  expect(rents.rents).toEqual(new Map([['54395', { rents: 20, split: SPLIT }]]))
   const { rerender } = render(
     <PriceRamp data={rents} kind="for_rent" loading={false} error={false} />,
   )

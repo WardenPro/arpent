@@ -123,6 +123,7 @@ export function imageUrl(url: string): string {
 export type ByFurnishing = Schemas['ByFurnishing']
 export type FurnishingSide = Schemas['FurnishingSide']
 export type CommunesMap = Schemas['CommunesMap']
+export type MapReference = Schemas['MapReference']
 export type Commune = Schemas['CommuneOut']
 export type Department = Schemas['DepartmentOut']
 export type MapListings = Schemas['MapListings']

@@ -14,8 +14,10 @@ export interface MapZone {
   label: string
   /** The €/m² it is painted with; null when it has no median. */
   value: number | null
-  /** The furnished and the unfurnished rents of a commune, over the box shown. */
+  /** The rents of a commune, over the box shown. */
   rents?: CommuneRents
+  /** The map is painted with the national estimates of the rents. */
+  estimated?: boolean
 }
 
 /** Where the reader clicked on the map, outside any pin. */

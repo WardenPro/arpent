@@ -164,6 +164,7 @@ function zoneAt(
         label: String(p.commune ?? p.code_commune),
         value: num(p.value),
         rents: data.rents?.get(p.code_commune),
+        estimated: data.reference !== undefined,
       }
     : undefined
 }

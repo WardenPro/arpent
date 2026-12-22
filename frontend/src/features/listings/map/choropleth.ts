@@ -1,7 +1,8 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import { useMemo } from 'react'
-import type { ByFurnishing, CommunesMap } from '../../../api/client'
+import type { ByFurnishing, CommunesMap, MapReference } from '../../../api/client'
 import { useCommunes, type Bbox, type MapKind, type SectionsMap } from '../../../api/map'
+import type { RentFigures } from '../../map/rents'
 import { SECTIONS_MIN_ZOOM, useSections } from '../../map/sections'
 
 /**
@@ -25,6 +26,8 @@ export interface ChoroplethZone {
   /** Sales-weighted €/m² over the box; null when nothing in it is priced. */
   medianPpsqm: number | null
   sales: number
+  /** Rentals only: the national estimate, over the box. */
+  referencePpsqm?: number
   rents?: number
   /** The rents of each side, furnished or not; none for sales, or once one side is asked for. */
   byFurnishing?: ByFurnishing | null
@@ -32,10 +35,9 @@ export interface ChoroplethZone {
   units: number
 }
 
-/** The rents of one commune, and how they split between furnished and not. */
-export interface CommuneRents {
-  n: number
-  split: ByFurnishing
+/** The rents of one commune, and how those of our ads split between furnished and not. */
+export interface CommuneRents extends RentFigures {
+  split?: ByFurnishing | null
 }
 
 export interface Choropleth {
@@ -54,6 +56,8 @@ export interface Choropleth {
   furnished?: boolean
   /** What the rents mix or leave out, in the server's words. */
   caveats?: string[]
+  /** Rentals only: the national estimates painted; none, and the rents are our ads'. */
+  reference?: MapReference
   /** Rentals only, by commune code. */
   rents?: Map<string, CommuneRents>
   /** The box is too wide for this source to draw: nothing is painted. */
@@ -82,6 +86,7 @@ export function fromCommunes(map: CommunesMap): Choropleth {
       ? {
           medianPpsqm: map.zone.median_ppsqm ?? null,
           sales: map.zone.sales,
+          referencePpsqm: map.zone.reference_ppsqm ?? undefined,
           rents: map.zone.rents ?? undefined,
           byFurnishing: map.zone.by_furnishing ?? undefined,
           units: map.zone.communes,
@@ -89,10 +94,21 @@ export function fromCommunes(map: CommunesMap): Choropleth {
       : null,
     furnished: map.furnished ?? undefined,
     caveats: map.caveats,
+    reference: map.reference ?? undefined,
     rents: new Map(
       map.communes.flatMap((c) =>
-        c.by_furnishing
-          ? [[c.code_commune, { n: c.rents ?? 0, split: c.by_furnishing }] as const]
+        c.by_furnishing || map.reference
+          ? [
+              [
+                c.code_commune,
+                {
+                  reference_ppsqm: c.reference_ppsqm,
+                  median_ppsqm: c.median_ppsqm,
+                  rents: c.rents,
+                  split: c.by_furnishing,
+                },
+              ] as const,
+            ]
           : [],
       ),
     ),
