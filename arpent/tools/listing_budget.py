@@ -18,7 +18,7 @@ from . import borrowing
 def locate(listing_id: str) -> Optional[dict]:
     """The listing's kind and price, or None when it is not cached."""
     # equivalent mutant: SQL keywords and column names are case-insensitive
-    rows = query("SELECT id, kind, price, title, description FROM lbc.listings WHERE id = ?"
+    rows = query("SELECT id, kind, price, title, description FROM lbc.listings WHERE id = ?"  # nosec B608 — fixed fragment
                  + cars.sql(), (listing_id,))
     return rows[0] if rows else None
 
