@@ -1,18 +1,14 @@
 import { useFavorites } from '../../api/account'
 import type { ListingCard, SavedListing } from '../../api/client'
 import { MAX_CARDS, useFavoriteCards } from '../../api/listings'
-import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { useNarrowScreen } from '../../lib/useNarrowScreen'
-import { AdRow, AdTile } from './Ads'
+import { Ads, AdsSkeleton } from './Ads'
 import { Pager } from './Pager'
-import { Notice, Section, SWIPE } from './Section'
+import { Notice, Section } from './Section'
 import { usePages } from './usePages'
 
 const TITLE = 'Favoris'
 const SHOWN = 2
-// Two rows of the same height; alone, a favourite takes the whole block.
-// Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
-const ROWS = 'grid min-h-0 flex-1 grid-cols-1 gap-4 @5xl:auto-rows-[minmax(0,1fr)]'
 
 /** What was kept when the heart was pressed, for an ad the server no longer has. */
 function fromSnapshot(saved: SavedListing): ListingCard {
@@ -21,8 +17,7 @@ function fromSnapshot(saved: SavedListing): ListingCard {
     // Stryker disable next-line StringLiteral: the home page never shows the site
     site: '',
     images: saved.image ? [saved.image] : [],
-    // The snapshot has no description: the ad's own title says the most.
-    excerpt: saved.title ?? '',
+    excerpt: '',
     is_new: false,
   }
 }
@@ -40,32 +35,17 @@ export function Favorites() {
   return (
     <Section id="home-favorites" title={TITLE} steer={<Pager what={TITLE} {...pages} />}>
       {query.isPending || (favorites.length > 0 && found.isPending) ? (
-        <SkeletonGroup label="Chargement des favoris…" className={ROWS}>
-          {[0, 1].map((i) => (
-            <div key={i} className="flex min-h-32 gap-4 @5xl:min-h-0">
-              <Skeleton className="w-2/5" />
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-4 w-1/2" />
-                <Skeleton className="h-4 w-4/5" />
-              </div>
-            </div>
-          ))}
-        </SkeletonGroup>
+        <AdsSkeleton label="Chargement des favoris…" room={SHOWN} />
       ) : query.isError ? (
         <Notice>Favoris indisponibles.</Notice>
       ) : favorites.length === 0 ? (
         <Notice>Aucun favori. Touchez le cœur d’une annonce pour la retrouver ici.</Notice>
       ) : (
-        <div className={phone ? SWIPE : ROWS}>
-          {pages.shown.map((f) => {
-            const card = cards.get(f.id) ?? fromSnapshot(f)
-            return phone ? (
-              <AdTile key={f.id} card={card} described />
-            ) : (
-              <AdRow key={f.id} card={card} alone={pages.shown.length === 1} />
-            )
-          })}
-        </div>
+        <Ads
+          cards={pages.shown.map((f) => cards.get(f.id) ?? fromSnapshot(f))}
+          room={SHOWN}
+          described
+        />
       )}
     </Section>
   )

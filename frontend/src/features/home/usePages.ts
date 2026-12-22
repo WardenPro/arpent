@@ -7,5 +7,7 @@ export function usePages<T>(items: T[], size: number) {
   const last = Math.max(0, Math.ceil(items.length / Math.max(size, 1)) - 1)
   // The list may have shrunk since (a favourite removed on the last page).
   const page = Math.min(wanted, last)
-  return { shown: items.slice(page * size, (page + 1) * size), page, last, setPage }
+  // The last page goes back far enough to be a full one.
+  const from = Math.max(0, Math.min(page * size, items.length - size))
+  return { shown: items.slice(from, from + size), page, last, setPage }
 }

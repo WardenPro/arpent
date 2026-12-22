@@ -34,7 +34,11 @@ export function Section({
   )
 }
 
-/** What a block says when it has nothing to draw. */
+/** What a block says when it has nothing to draw, in the middle of the room left. */
 export function Notice({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-muted">{children}</p>
+  return (
+    <div className="grid flex-1 place-items-center py-8">
+      <p className="max-w-sm text-center text-sm text-muted">{children}</p>
+    </div>
+  )
 }

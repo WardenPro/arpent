@@ -214,11 +214,11 @@ describe('HomePage', () => {
     const next = row.getByRole('button', { name: 'Vos recherches : suivants' })
     expect(back).toBeDisabled()
     await userEvent.click(next)
-    expect(row.getByRole('article')).toHaveTextContent(/La Ciotat \(13600\)$/)
-    expect(within(row.getByRole('article')).getByRole('link')).toHaveAttribute(
-      'href',
-      '/annonces/ad4',
-    )
+    // The last page is a full one: the fourth comes after two already seen.
+    const last = row.getAllByRole('article')
+    expect(last).toHaveLength(3)
+    expect(last[2]).toHaveTextContent(/La Ciotat \(13600\)$/)
+    expect(within(last[2]!).getByRole('link')).toHaveAttribute('href', '/annonces/ad4')
     expect(next).toBeDisabled()
     await userEvent.click(back)
     expect(row.getAllByRole('article')).toHaveLength(3)
@@ -240,7 +240,9 @@ describe('HomePage', () => {
             ? makePage([])
             : url.searchParams.get('kind') === 'car'
               ? ads('c1', 'c2', 'c3', 'c4')
-              : ads('v1', 'v2', 'v3', 'v4', 'v5'),
+              : url.searchParams.get('kind') === 'for_rent'
+                ? ads('r1', 'r2', 'r3', 'r4')
+                : ads('v1', 'v2', 'v3', 'v4', 'v5'),
       }),
     })
     const runs = () => sent(spy).filter((r) => r.startsWith('GET /api/v1/listings?')).length
@@ -249,7 +251,10 @@ describe('HomePage', () => {
     expect(screen.getByText('Voiture')).toBeInTheDocument()
     expect(runs()).toBe(1)
     await userEvent.click(screen.getByRole('button', { name: 'Vos recherches : suivants' }))
-    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: /pièces/ })[2]).toHaveAttribute(
+      'href',
+      '/annonces/c4',
+    )
 
     await userEvent.click(screen.getByRole('button', { name: /^Zone 2\s*Alertes actives$/ }))
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
@@ -258,23 +263,39 @@ describe('HomePage', () => {
     expect(runs()).toBe(2)
 
     await userEvent.click(screen.getByRole('button', { name: 'Zone 3' }))
-    expect(await screen.findByText('Aucune annonce pour l’instant.')).toBeInTheDocument()
+    // Nothing found: the latest rentals keep the block from being blank.
+    expect(
+      await screen.findByText(
+        'Aucune annonce pour ces critères. En attendant, les dernières annonces :',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('link', { name: /pièces/ }).map((a) => a.getAttribute('href')),
+    ).toEqual(['/annonces/r1', '/annonces/r2', '/annonces/r3'])
+    expect(sent(spy)).toContain('GET /api/v1/listings?kind=for_rent&page=1&page_size=12')
     expect(screen.getByText(/^Location · /)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Voir 0 annonce' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Modifier la recherche' })).toHaveAttribute(
+      'href',
+      '/annonces?city=Nancy&kind=for_rent',
+    )
     expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
   })
 
   it('draws a favourite with its description', async () => {
     const spy = stubApi({
       'GET /api/v1/me/favorites': () => ({ body: [FAVORITE] }),
-      'GET /api/v1/listings/cards': () => ({ body: [makeCard('fav1')] }),
+      'GET /api/v1/listings/cards': () => ({
+        body: [makeCard('fav1', { images: [1, 2, 3].map((n) => `https://img.test/${n}.jpg`) })],
+      }),
     })
     renderPage(<HomePage me={ME} />)
     const favorites = within(region('Favoris'))
     expect(await favorites.findByText('Bel appartement vue mer.')).toBeInTheDocument()
     expect(favorites.getByRole('link')).toHaveAttribute('href', '/annonces/fav1')
-    // Alone, it has room for a longer description, and its whole row is the link.
-    expect(favorites.getByText('Bel appartement vue mer.')).toHaveClass('line-clamp-6')
+    // Alone, it fills the block: two of its photos, one column.
+    const ad = favorites.getByRole('article')
+    expect(ad.querySelectorAll('img')).toHaveLength(2)
+    expect(ad.parentElement).toHaveClass('grid-cols-1')
     expect(favorites.getByRole('link')).toHaveClass('after:inset-0')
     // Alone, no arrow: the heart is the only button.
     expect(favorites.getByRole('button')).toHaveAccessibleName('Retirer des favoris')
@@ -306,7 +327,8 @@ describe('HomePage', () => {
     expect(untitled).toHaveTextContent(/La Ciotat$/)
     expect(untitled!.querySelector('img')).not.toBeInTheDocument()
     await userEvent.click(favorites.getByRole('button', { name: 'Favoris : suivants' }))
-    const listed = favorites.getByRole('article')
+    // The last page is a full one.
+    const listed = favorites.getAllByRole('article')[1]!
     expect(listed).toHaveTextContent(
       'La Ciotat (13600)Opportunité, 12 % sous le marchéBel appartement vue mer.',
     )
@@ -344,6 +366,35 @@ describe('HomePage', () => {
     expect(favorites.getAllByRole('article')).toHaveLength(2)
     // The cards are asked again for the favourites left.
     await waitFor(() => expect(asked.map((ids) => ids.length)).toEqual([50, 2]))
+  })
+
+  it('fills the blocks when there is little to show', async () => {
+    stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [search(1), search(2, { query: 'kind=car' })] }),
+      'GET /api/v1/listings': (url) => ({
+        body: makePage(
+          url.searchParams.get('kind') === 'car'
+            ? []
+            : [
+                makeCard('ad1', { images: ['https://img.test/1.jpg', 'https://img.test/2.jpg'] }),
+                makeCard('ad2'),
+              ],
+        ),
+      }),
+      'GET /api/v1/me/favorites': () => ({ body: [FAVORITE] }),
+      // Real ads may come without a description: the title stands in.
+      'GET /api/v1/listings/cards': () => ({
+        body: [makeCard('fav1', { excerpt: '', title: 'T3 neuf, dernier étage' })],
+      }),
+    })
+    renderPage(<HomePage me={ME} />)
+    expect(await screen.findByText('T3 neuf, dernier étage')).toBeInTheDocument()
+    const [ad] = within(region('Vos recherches')).getAllByRole('article')
+    expect(ad!.parentElement).toHaveClass('grid-cols-2')
+    expect(ad!.querySelectorAll('img')).toHaveLength(1)
+    // Not one ad of that kind at all: the words alone.
+    await userEvent.click(screen.getByRole('button', { name: 'Zone 2' }))
+    expect(await screen.findByText('Aucune annonce pour ces critères.')).toBeInTheDocument()
   })
 
   it('swipes through every ad on a phone, and goes back to pages on a wide window', async () => {

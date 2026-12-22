@@ -8,7 +8,7 @@ import { formatDistance, PROPERTY_LABELS, SCHOOL_LEVEL_LABELS, type SchoolLevel 
  * query the page sends.
  */
 
-type Kind = NonNullable<SearchFilters['kind']>
+export type Kind = NonNullable<SearchFilters['kind']>
 export type Sort = NonNullable<SearchFilters['sort']>
 
 const NUMBERS = [

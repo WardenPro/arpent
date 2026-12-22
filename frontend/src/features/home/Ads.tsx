@@ -1,9 +1,12 @@
 import { Link } from 'react-router'
 import { imageUrl, type ListingCard } from '../../api/client'
 import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { describe, formatPpsqm, formatPrice, opportunity, place } from '../../lib/format'
+import { useNarrowScreen } from '../../lib/useNarrowScreen'
 import { DpeBadge } from '../listings/DpeBadge'
 import { FavoriteButton } from '../listings/FavoriteButton'
+import { SWIPE } from './Section'
 
 // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const PHOTO = 'absolute inset-0 size-full object-cover'
@@ -11,16 +14,20 @@ const PHOTO = 'absolute inset-0 size-full object-cover'
 const COVER =
   'after:absolute after:inset-0 after:rounded-xl group-hover:underline focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent'
 
-function Photo({ card, className }: { card: ListingCard; className: string }) {
-  const photo = card.images[0]
+/** The first `count` photos side by side, or a stand-in when there is none. */
+function Photos({ card, count }: { card: ListingCard; count: number }) {
+  const photos = card.images.slice(0, count)
   return (
-    // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
-    <div className={`relative overflow-hidden rounded-xl bg-panel-hover ${className}`}>
-      {photo ? (
-        <SafePhoto src={imageUrl(photo)} alt="" seed={card.id} loading="lazy" className={PHOTO} />
-      ) : (
-        <PlaceholderPhoto seed={card.id} label="" className={PHOTO} />
-      )}
+    <div
+      // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+      className={`relative flex gap-1 overflow-hidden rounded-xl bg-panel-hover @5xl:aspect-auto @5xl:min-h-0 @5xl:flex-1 ${count > 1 ? 'aspect-video' : 'aspect-[4/3]'}`}
+    >
+      {photos.map((photo) => (
+        <div key={photo} className="relative flex-1">
+          <SafePhoto src={imageUrl(photo)} alt="" seed={card.id} loading="lazy" className={PHOTO} />
+        </div>
+      ))}
+      {photos.length === 0 && <PlaceholderPhoto seed={card.id} label="" className={PHOTO} />}
       <DpeBadge value={card.dpe} className="absolute top-2 left-2 shadow" />
       <FavoriteButton card={card} className="absolute top-2 right-2 z-10" />
     </div>
@@ -52,49 +59,86 @@ function Flag({ card }: { card: ListingCard }) {
   return <p className={`truncate text-xs/5 font-medium ${tone}`}>{flag}</p>
 }
 
-/** One ad of a saved search: the photo takes the height its three lines of text leave. */
-export function AdTile({ card, described = false }: { card: ListingCard; described?: boolean }) {
+/** One ad: the photos take the height its lines of text leave. */
+function AdTile({
+  card,
+  photos,
+  described,
+}: {
+  card: ListingCard
+  photos: number
+  described: boolean
+}) {
+  // Some ads come without a description: their own title says the most.
+  const text = card.excerpt || card.title
   return (
     <article className="group relative flex min-h-0 min-w-0 flex-col">
-      <Photo card={card} className="aspect-[4/3] @5xl:aspect-auto @5xl:min-h-0 @5xl:flex-1" />
+      <Photos card={card} count={photos} />
       <div className="mt-2">
         <Price card={card} />
         <Link to={`/annonces/${encodeURIComponent(card.id)}`} className={`text-sm ${COVER}`}>
           <span className="block truncate">{describe(card)}</span>
         </Link>
-        {flagOf(card) ? (
-          <Flag card={card} />
-        ) : (
+        {/* A favourite says where it is even when it is a bargain. */}
+        {(described || !flagOf(card)) && (
           <p className="truncate text-xs/5 text-muted">{place(card)}</p>
         )}
-        {described && card.excerpt && (
-          <p className="mt-1 line-clamp-3 text-xs/[1.15rem] text-fg/75">{card.excerpt}</p>
+        <Flag card={card} />
+        {described && text && (
+          <p className="mt-1 line-clamp-3 text-xs/[1.15rem] text-fg/75">{text}</p>
         )}
       </div>
     </article>
   )
 }
 
-/** One favourite: the photo on the left, what it is and its description on the right. */
-export function AdRow({ card, alone }: { card: ListingCard; alone: boolean }) {
+const COLUMNS = ['grid-cols-1', 'grid-cols-2', 'grid-cols-3']
+
+/** The columns of a block for `total` ads, of the `room` it has: never an empty one. */
+function columnsFor(total: number, room: number) {
+  return `grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 ${COLUMNS[Math.min(total, room) - 1]}`
+}
+
+/**
+ * The ads of a block. Fewer than it has room for: they widen to fill it, and
+ * one alone shows several of its photos. On a phone, a row to swipe.
+ */
+export function Ads({
+  cards,
+  room,
+  described = false,
+}: {
+  cards: ListingCard[]
+  room: number
+  described?: boolean
+}) {
+  const phone = useNarrowScreen()
   return (
-    <article className="group relative flex min-h-0 min-w-0 gap-4">
-      <Photo card={card} className="min-h-32 w-2/5 shrink-0 @5xl:min-h-0" />
-      <div className="min-w-0 flex-1 overflow-hidden">
-        <Price card={card} />
-        <Link to={`/annonces/${encodeURIComponent(card.id)}`} className={`text-sm ${COVER}`}>
-          <span className="block truncate">{describe(card)}</span>
-        </Link>
-        <p className="truncate text-xs/5 text-muted">{place(card)}</p>
-        <Flag card={card} />
-        {card.excerpt && (
-          <p
-            className={`mt-1 text-fg/75 ${alone ? 'line-clamp-6 text-sm' : 'line-clamp-3 text-xs/[1.15rem]'}`}
-          >
-            {card.excerpt}
-          </p>
-        )}
-      </div>
-    </article>
+    <div className={phone ? SWIPE : columnsFor(cards.length, room)}>
+      {cards.map((card) => (
+        <AdTile
+          key={card.id}
+          card={card}
+          photos={cards.length === 1 && !phone ? room : 1}
+          described={described}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** Its stand-in while the ads load. */
+export function AdsSkeleton({ label, room }: { label: string; room: number }) {
+  const phone = useNarrowScreen()
+  return (
+    <SkeletonGroup label={label} className={phone ? SWIPE : columnsFor(room, room)}>
+      {Array.from({ length: room }, (_, i) => (
+        <div key={i} className="flex flex-col gap-2">
+          <Skeleton className="aspect-[4/3] @5xl:aspect-auto @5xl:flex-1" />
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-4/5" />
+        </div>
+      ))}
+    </SkeletonGroup>
   )
 }
