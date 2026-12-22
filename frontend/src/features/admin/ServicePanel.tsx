@@ -1,10 +1,17 @@
 import { CircleAlert, CircleCheck } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useRenameModel, useServiceStatus, useTestProvider } from '../../api/admin'
-import type { ServiceStatus } from '../../api/client'
+import type { PriceWatch, ServiceStatus } from '../../api/client'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
+import { formatCount, formatMessageTime } from '../../lib/format'
 
 const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' })
+// A page costs $0.0015: two decimals would show a spend of nothing.
+const CENTS = new Intl.NumberFormat('fr-FR', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 4,
+})
 const DATABASES: Record<string, string> = {
   listings_db: 'Annonces (listings.db)',
   dvf_db: 'Ventes DVF',
@@ -216,6 +223,53 @@ function Providers({ status }: { status: ServiceStatus }) {
   )
 }
 
+/** Why the re-reading is not reading; null when it is. */
+function whyStopped(w: PriceWatch): string | null {
+  switch (w.stopped) {
+    case 'off':
+      return 'Coupée : son plafond est à 0.'
+    case 'invalid':
+      return 'Coupée : ARPENT_PRICE_WATCH_USD_PER_DAY n’est pas un nombre positif.'
+    case 'unconfigured':
+      return 'À l’arrêt : BrightData n’est pas configuré.'
+    case 'unreachable':
+      return 'À l’arrêt : serveur MCP injoignable. Nouvel essai à la prochaine passe.'
+    case 'ceiling':
+      return 'Arrêtée pour aujourd’hui : son plafond est atteint.'
+    case 'global_ceiling':
+      return 'Arrêtée pour aujourd’hui : le plafond BrightData du site est atteint.'
+    case 'blocked':
+      return `En pause${w.paused_until ? ` jusqu’à ${formatMessageTime(w.paused_until)}` : ''} : trois pages refusées de suite.`
+    default:
+      return null
+  }
+}
+
+/** The worker's own re-reading of prices: what it did today, and why it stopped. */
+function PriceWatchLines({ watch }: { watch: PriceWatch | null | undefined }) {
+  const why = watch && whyStopped(watch)
+  return (
+    <div className="space-y-1">
+      <h3 className="text-xs font-medium text-muted">Relecture des prix</h3>
+      {watch ? (
+        <>
+          <p className="text-sm">
+            Relus aujourd’hui : {formatCount(watch.favorites, 'favori', 'favoris')} et{' '}
+            {formatCount(watch.areas, 'zone de recherche', 'zones de recherche')} —{' '}
+            {CENTS.format(watch.spent_usd)} sur {CENTS.format(watch.ceiling_usd)}
+          </p>
+          {why && <p className="text-sm text-accent-fg">{why}</p>}
+          <p className="text-xs text-muted">
+            Dernière passe : {formatMessageTime(watch.last_pass_at)}
+          </p>
+        </>
+      ) : (
+        <p className="text-sm">Aucune passe pour l’instant : le worker n’a pas encore tourné.</p>
+      )}
+    </div>
+  )
+}
+
 /** Providers, MCP server, databases and BrightData spend, as of page load. */
 export function ServicePanel() {
   const status = useServiceStatus()
@@ -252,6 +306,7 @@ export function ServicePanel() {
               BrightData aujourd’hui : {USD.format(s.brightdata_today_usd)}
               {s.brightdata_max_usd != null && ` sur ${USD.format(s.brightdata_max_usd)}`}
             </p>
+            <PriceWatchLines watch={s.price_watch} />
           </div>
         </div>
       )}

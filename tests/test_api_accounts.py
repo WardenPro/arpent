@@ -5,13 +5,18 @@ cookie jar does not send them over plain http — just like a browser.
 """
 from __future__ import annotations
 
+import sqlite3
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from arpent import store
 from arpent.api import __main__ as cli, main, ratelimit
 from arpent.appdb import accounts, db
 from arpent.appdb.models import AuditLog
+from arpent.schemas import Listing, Money
 
 PASSWORD = "correct horse battery"
 
@@ -181,8 +186,36 @@ def test_one_user_never_sees_another_users_data():
     assert bob.delete("/api/v1/me/favorites/lbc1").status_code == 204
     assert bob.delete("/api/v1/me/recent").status_code == 204
     assert [s["id"] for s in alice.get("/api/v1/me/searches").json()] == [search["id"]]
-    assert alice.get("/api/v1/me/favorites").json() == [SNAP]
+    assert alice.get("/api/v1/me/favorites").json() == [{**SNAP, "price_now": None, "checked_at": None}]
     assert len(alice.get("/api/v1/me/recent").json()) == 1
+
+
+def test_a_favourite_says_its_price_now_and_when_it_was_read(tmp_path, monkeypatch):
+    c = logged_in("a@b.fr")
+    c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 300_000})
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    store.upsert_listings([(Listing(site="leboncoin", id="lbc1", url="https://x/1", title="M",
+                                    price=Money(amount=285_000)), {"kind": "for_sale"})], path=path)
+    (fav,) = c.get("/api/v1/me/favorites").json()
+    assert (fav["price"], fav["price_now"]) == (300_000, 285_000)
+    assert fav["checked_at"] == pytest.approx(time.time(), abs=60)
+
+    def locked(ids):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("arpent.api.routers.me.prices_now", locked)
+    (fav,) = c.get("/api/v1/me/favorites").json()
+    assert (fav["price"], fav["price_now"], fav["checked_at"]) == (300_000, None, None)
+
+
+def test_the_favourites_mail_is_each_persons_own_choice():
+    alice, bob = logged_in("alice@b.fr"), logged_in("bob@b.fr")
+    assert alice.get("/api/v1/me/alerts").json() == {"favorites_email": False}
+    assert alice.put("/api/v1/me/alerts", json={"favorites_email": True}).json() == {"favorites_email": True}
+    assert alice.get("/api/v1/me/alerts").json() == {"favorites_email": True}
+    assert bob.get("/api/v1/me/alerts").json() == {"favorites_email": False}
+    assert alice.put("/api/v1/me/alerts", json={}).status_code == 422
 
 
 def test_favorites_upsert_validate_and_cap(monkeypatch):

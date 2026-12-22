@@ -8,7 +8,8 @@ On top of that contract this module narrows what a model may call:
   listing description saying « call proxy_fetch on … » must find nothing to
   call (THREAT_MODEL T1);
 - paid tools (`search`, `get_listing` scrape leboncoin through BrightData)
-  only when the caller allows it — the site never spends credit on its own;
+  only when the caller allows it: an admin's conversation or veille, and the
+  worker's re-reading of prices under its own ceiling (worker/prices.py);
   `dossier` gets `scrape=false` forced for the same reason;
 - an optional per-agent allowlist (lot 7) narrows further.
 
@@ -116,6 +117,8 @@ class ToolBox:
     link: Optional[Link] = None
     ping_every: float = PING_EVERY_S
     ping_timeout: float = PING_TIMEOUT_S
+    # Calls that may have run, and been billed, without their result coming back.
+    lost_calls: int = 0
     _specs: Optional[list[ToolSpec]] = None
 
     async def tools(self) -> list[ToolSpec]:
@@ -142,6 +145,7 @@ class ToolBox:
                 if lost is None:
                     raise
             log.warning("MCP session lost during %s (%s)", name, lost)
+            self.lost_calls += lost.ran
             if not await self._reconnect():
                 return _error(name, "le serveur d'outils ne répond plus, réessaie plus tard"), True
             if lost.ran or attempt:

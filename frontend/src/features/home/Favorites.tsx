@@ -1,5 +1,5 @@
 import { useFavorites } from '../../api/account'
-import type { ListingCard, SavedListing } from '../../api/client'
+import type { Favorite, ListingCard } from '../../api/client'
 import { MAX_CARDS, useFavoriteCards } from '../../api/listings'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { useNarrowScreen } from '../../lib/useNarrowScreen'
@@ -15,9 +15,11 @@ const SHOWN = 2
 const ROWS = 'grid min-h-0 flex-1 grid-cols-1 gap-4 @5xl:auto-rows-[minmax(0,1fr)]'
 
 /** What was kept when the heart was pressed, for an ad the server no longer has. */
-function fromSnapshot(saved: SavedListing): ListingCard {
+function fromSnapshot(saved: Favorite): ListingCard {
   return {
     ...saved,
+    // The price of the day it was kept only when nothing newer is known.
+    price: saved.price_now ?? saved.price,
     // Stryker disable next-line StringLiteral: the home page never shows the site
     site: '',
     images: saved.image ? [saved.image] : [],
@@ -60,9 +62,15 @@ export function Favorites() {
           {pages.shown.map((f) => {
             const card = cards.get(f.id) ?? fromSnapshot(f)
             return phone ? (
-              <AdTile key={f.id} card={card} described />
+              <AdTile key={f.id} card={card} described kept={f.price} />
             ) : (
-              <AdRow key={f.id} card={card} alone={pages.shown.length === 1} />
+              <AdRow
+                key={f.id}
+                card={card}
+                alone={pages.shown.length === 1}
+                kept={f.price}
+                checkedAt={f.checked_at}
+              />
             )
           })}
         </div>

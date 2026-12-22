@@ -260,6 +260,20 @@
         "title": "AgentTool",
         "type": "object"
       },
+      "AlertSettings": {
+        "description": "What the person is told by e-mail beyond their saved searches.",
+        "properties": {
+          "favorites_email": {
+            "title": "Favorites Email",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "favorites_email"
+        ],
+        "title": "AlertSettings",
+        "type": "object"
+      },
       "ApiError": {
         "properties": {
           "detail": {
@@ -2263,6 +2277,109 @@
           }
         },
         "title": "EnvironsLocation",
+        "type": "object"
+      },
+      "FavoriteOut": {
+        "description": "A favourite: `price` is what it cost when it was added.",
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "id": {
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "pattern": "^https://",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "for_sale",
+                  "for_rent",
+                  "car"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "price_now": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Now"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "FavoriteOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -4422,6 +4539,71 @@
         "title": "PriceTrend",
         "type": "object"
       },
+      "PriceWatchStatus": {
+        "description": "The worker's own re-reading of prices (worker/prices.py), today (UTC).",
+        "properties": {
+          "areas": {
+            "title": "Areas",
+            "type": "integer"
+          },
+          "ceiling_usd": {
+            "title": "Ceiling Usd",
+            "type": "number"
+          },
+          "favorites": {
+            "title": "Favorites",
+            "type": "integer"
+          },
+          "last_pass_at": {
+            "title": "Last Pass At",
+            "type": "integer"
+          },
+          "paused_until": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Until"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "stopped": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "invalid",
+                  "unconfigured",
+                  "unreachable",
+                  "ceiling",
+                  "global_ceiling",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped"
+          }
+        },
+        "required": [
+          "last_pass_at",
+          "favorites",
+          "areas",
+          "spent_usd",
+          "ceiling_usd"
+        ],
+        "title": "PriceWatchStatus",
+        "type": "object"
+      },
       "ProfileIn": {
         "additionalProperties": false,
         "properties": {
@@ -6164,6 +6346,16 @@
           },
           "mcp": {
             "$ref": "#/components/schemas/McpStatus"
+          },
+          "price_watch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceWatchStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "problems": {
             "items": {
@@ -11952,8 +12144,90 @@
         ]
       }
     },
+    "/api/v1/me/alerts": {
+      "get": {
+        "operationId": "get_alert_settings_api_v1_me_alerts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Get Alert Settings",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "« Par e-mail » pour les favoris : leurs baisses de prix et leurs retraits.",
+        "operationId": "put_alert_settings_api_v1_me_alerts_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Alert Settings",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/v1/me/favorites": {
       "get": {
+        "description": "Each favourite with its price when added, and as last read.",
         "operationId": "favorites_api_v1_me_favorites_get",
         "responses": {
           "200": {
@@ -11961,7 +12235,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/SavedListing"
+                    "$ref": "#/components/schemas/FavoriteOut"
                   },
                   "title": "Response Favorites Api V1 Me Favorites Get",
                   "type": "array"

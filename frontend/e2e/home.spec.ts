@@ -21,6 +21,14 @@ test('home: ask straight away, pick up the alerts', async ({ page }, info) => {
   const searches = page.getByRole('region', { name: 'Vos recherches' })
   await expect(searches).toContainText('La Ciotat')
   await expect(searches.getByRole('article').first()).toBeVisible()
+  // e2e/server.py kept demo002 before its price fell: the favourite says by how much.
+  const favorites = page.getByRole('main').getByRole('region', { name: 'Favoris' })
+  await expect(
+    favorites
+      .getByRole('article')
+      .filter({ has: page.locator('a[href="/annonces/demo002"]') })
+      .getByText(/^−[\d\s]+ € \(−9,1 %\) depuis l’ajout$/),
+  ).toBeVisible()
   if (info.project.name === 'mobile') {
     // On a phone the ads are swiped sideways, in their block and not the page.
     const row = searches.getByRole('article').first().locator('..')
@@ -56,6 +64,7 @@ test('admin: accounts, an invitation made and revoked, the service status', asyn
   await expect(page.getByRole('table').getByText('demo@arpent.test')).toBeVisible()
   await expect(page.getByLabel('Désactivé : demo@arpent.test')).toBeDisabled()
   await expect(page.getByText(/Serveur MCP \(\d+ outils\)/)).toBeVisible()
+  await expect(page.getByText(/^Relus aujourd’hui : 11 favoris et 4 zones/)).toBeVisible()
   // Never wider than the screen: on a phone that zooms the page out and puts
   // dialogs beyond reach (it happened with a long address in the table).
   const overflow = await page.evaluate(

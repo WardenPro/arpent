@@ -70,13 +70,18 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   `keep_document`) ;
 - **les notifications** sur `/notifications` (`/api/v1/notifications`) :
   nouvelles annonces et baisses de prix des recherches sauvegardées qui ont
-  une alerte, avec un badge dans la barre latérale et, si `ARPENT_SMTP_HOST` est
+  une alerte, baisses de prix et retraits des **favoris** (sans rien régler ;
+  l'e-mail se coche sur la page), avec un badge dans la barre latérale et, si `ARPENT_SMTP_HOST` est
   défini, un récapitulatif par e-mail. Elles sont produites par `arpent-worker`.
-  Une alerte simple relit les annonces déjà indexées et ne scrape jamais. Une
+  Une baisse n'est dite qu'une fois à chacun, même si un favori, une recherche
+  et la veille IA la voient ; une hausse ne l'est jamais.
+  Une alerte simple relit les annonces déjà indexées et ne scrape jamais ; ce
+  sont les relectures du worker (plus bas) qui tiennent leurs prix à jour. Une
   recherche avec la **veille IA** (case à l'enregistrement ou sur la page
   Notifications, avec nouveautés / baisses et une fréquence de 1 h à 24 h) est
   relancée en direct sur leboncoin à ce rythme — pour un admin, BrightData
-  configuré, sous le plafond journalier ; l'index seul sinon — puis ses
+  configuré, sous le plafond journalier ; l'index seul sinon, tenu à jour par
+  les relectures du worker — puis ses
   nouveautés et baisses sont classées (décote DVF, rendement brut de la
   commune, risques Géorisques) et le modèle n'en notifie que les 3 meilleures,
   avec une phrase sur le pourquoi (`worker/watch.py`). Avec
@@ -88,7 +93,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
   les conversations sont rangées par jour ; dessous, les recherches
   sauvegardées montrent leurs biens en photo, une par onglet, et les favoris
-  leur description. Sur PC, tout tient dans la fenêtre, sans défilement ;
+  leur description, ce que leur prix a bougé depuis l'ajout et quand il a été
+  vérifié. Sur PC, tout tient dans la fenêtre, sans défilement ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
   (coût estimé et tokens, `ARPENT_QUOTA_USD` / `ARPENT_QUOTA_TOKENS`), montré par
   la jauge « Votre mois » ;
@@ -116,6 +122,13 @@ l'explorateur et la carte, mais reste un prix demandé pendant un an : cohortes
 de la décote, loyers du rendement, bloc `asking_12m` du dossier.
 `ARPENT_LIVENESS_BATCH` (500 par passe, 0 pour couper) ;
 `python -m arpent.liveness --report` donne les comptes sans rien demander.
+
+Une fois BrightData configuré, le worker relit aussi les prix : les favoris de
+chacun, puis les zones des recherches avec une alerte ou une veille IA (sauf la
+veille d'un admin, qui cherche déjà en direct), environ une fois par jour, sous un
+plafond à lui (`ARPENT_PRICE_WATCH_USD_PER_DAY`, 0,10 $ par
+défaut, 0 pour couper) et 20 lectures par jour et par personne. Détails dans
+[EXPLOITATION.md](EXPLOITATION.md#relire-les-prix).
 
 Pour l'assistant, lancez aussi le MCP en HTTP (`arpent-mcp --http`, écouté sur
 `ARPENT_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
