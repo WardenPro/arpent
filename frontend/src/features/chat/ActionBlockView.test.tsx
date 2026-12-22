@@ -151,6 +151,15 @@ describe('a favourite', () => {
     expect(title()).toHaveTextContent('Retirer cette annonce de vos favoris ?')
   })
 
+  it('shows the price of today, before and after it is taken away', async () => {
+    account({ favorites: [{ ...LISTING, price_now: 295_000 } as SavedListing] })
+    show({ type: 'action', action: 'remove_favorite', done: false, listing: LISTING })
+    expect(await screen.findByText(/^295\s000\s€ · La Ciotat$/)).toBeInTheDocument()
+    await click('Retirer')
+    await waitFor(() => expect(title()).toHaveTextContent('Retirée de vos favoris'))
+    expect(screen.getByText(/^295\s000\s€ · La Ciotat$/)).toBeInTheDocument()
+  })
+
   it('nothing written on it: nothing is said to be lost', async () => {
     account({ favorites: [LISTING] })
     show({ type: 'action', action: 'remove_favorite', done: false, listing: LISTING })

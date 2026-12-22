@@ -70,6 +70,8 @@ function FavoriteCard({ block }: { block: FavoriteAction }) {
   const favorite = read ? read.find((f) => f.id === listing.id) : undefined
   const kept = read ? favorite !== undefined : adding === block.done
   const tracked = favorite !== undefined && hasTracking(favorite)
+  // The block's price is the one it was kept at: today's, when it is known.
+  const price = (favorite ?? removed)?.price_now ?? listing.price
   const set = (on: boolean) => () => toggle.mutate({ card: listing, on })
   const takeAway = () => {
     setRemoved(favorite)
@@ -123,7 +125,7 @@ function FavoriteCard({ block }: { block: FavoriteAction }) {
       unread={favorites.isError}
       change={track.isError ? track : toggle}
       name={listing.title ?? 'Annonce'}
-      about={[formatPrice(listing.price, listing.kind), listing.city].filter(Boolean).join(' · ')}
+      about={[formatPrice(price, listing.kind), listing.city].filter(Boolean).join(' · ')}
     >
       <Link to={`/annonces/${encodeURIComponent(listing.id)}`} state={origin} className={LINK}>
         Voir l’annonce
