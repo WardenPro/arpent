@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   DocumentOut,
   Environs,
+  Favorite,
   ListingCard,
   SearchPage,
 } from '../api/client'
@@ -64,6 +65,23 @@ export function makeCard(id: string, extra: Partial<ListingCard> = {}): ListingC
     excerpt: 'Bel appartement vue mer.',
     is_new: false,
     market: null,
+    ...extra,
+  }
+}
+
+/** A favourite as the server lists it: kept, and nothing written on it yet. */
+export function makeFavorite(id: string, extra: Partial<Favorite> = {}): Favorite {
+  return {
+    id,
+    title: `Appartement ${id}`,
+    price: 250000,
+    kind: 'for_sale',
+    city: 'La Ciotat',
+    image: null,
+    stage: 'to_review',
+    note: '',
+    visit_at: null,
+    offer_amount: null,
     ...extra,
   }
 }

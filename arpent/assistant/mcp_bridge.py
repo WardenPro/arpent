@@ -39,6 +39,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 
+from .. import cars
 from ..tools import keywords
 from .providers.base import ToolSpec
 
@@ -74,7 +75,7 @@ class ToolPolicy:
     max_chars: Optional[int] = None
 
     def permits(self, name: str) -> bool:
-        if name in NEVER or (name in PAID and not self.allow_paid):
+        if name in NEVER or (name in PAID and not self.allow_paid) or not cars.offers(name):
             return False
         return self.allowlist is None or name in self.allowlist
 

@@ -1,6 +1,6 @@
 """The general agent's one tool: ask the provided specialists, then synthesise.
 
-`consult_agents` runs up to `MAX_AGENTS` specialists (`agents.SEED`) as
+`consult_agents` runs up to `MAX_AGENTS` specialists (`agents.offered`) as
 sub-agents, in parallel. Each one is an ordinary loop turn with its own role
 and its own tool ceiling, and the same guard rails as a chat with it:
 
@@ -37,35 +37,39 @@ def _roster() -> str:
     """Who holds which tool: the general agent has none, so this is how it knows that
     a loan is the budget adviser's `borrowing_capacity` and not a sum to do itself."""
     return "\n".join(f"- {s.slug} : {s.description} Outils : {', '.join(s.tools)}."
-                     for s in agents.SEED)
+                     for s in agents.offered())
 
 
-CONSULT_AGENTS = ToolSpec(
-    "consult_agents",
-    "Pose une question à 1 à 3 agents spécialisés du site, en parallèle, et renvoie "
-    "leurs réponses. Eux seuls ont les données et les calculateurs : tout chiffre "
-    f"(crédit, budget, prix, rendement) passe par eux. {MAX_ROUNDS} appels au plus "
-    "par question. Agents :\n" + _roster(),
-    {
-        "type": "object",
-        "properties": {
-            "consultations": {
-                "type": "array", "minItems": 1, "maxItems": MAX_AGENTS,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "agent": {"type": "string", "enum": [s.slug for s in agents.SEED]},
-                        "question": {"type": "string", "maxLength": 2000,
-                                     "description": "question autonome, avec le lieu, "
-                                                    "le budget, etc."},
+def consult_agents() -> ToolSpec:
+    """The tool as offered now: its specialists follow `agents.offered`."""
+    return ToolSpec(
+        "consult_agents",
+        "Pose une question à 1 à 3 agents spécialisés du site, en parallèle, et renvoie "
+        "leurs réponses. Eux seuls ont les données et les calculateurs : tout chiffre "
+        f"(crédit, budget, prix, rendement) passe par eux. {MAX_ROUNDS} appels au plus "
+        "par question. Agents :\n" + _roster(),
+        {
+            "type": "object",
+            "properties": {
+                "consultations": {
+                    "type": "array", "minItems": 1, "maxItems": MAX_AGENTS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "agent": {"type": "string",
+                                      "enum": [s.slug for s in agents.offered()]},
+                            "question": {"type": "string", "maxLength": 2000,
+                                         "description": "question autonome, avec le lieu, "
+                                                        "le budget, etc."},
+                        },
+                        "required": ["agent", "question"],
                     },
-                    "required": ["agent", "question"],
                 },
             },
+            "required": ["consultations"],
         },
-        "required": ["consultations"],
-    },
-)
+    )
+
 
 ToolsFactory = Callable[[mcp_bridge.ToolPolicy], Any]  # service.ToolsFactory
 Consult = Callable[[dict[str, Any]], Awaitable[tuple[str, list[loop.LoopEvent]]]]

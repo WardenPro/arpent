@@ -1,6 +1,6 @@
 """CLI: python -m arpent.indexer --department 74 [--kind for_sale]
 
-A region is a comma-separated list — `--department 54,55,57,88 --kind car`
+A region is a comma-separated list — `--department 54,55,57,88 --kind for_rent`
 sweeps Lorraine one department after another.
 
 Set BRD_MAX_USD_PER_DAY in .env to cap what a sweep can spend; the run stops
@@ -22,6 +22,7 @@ from .. import dotenv
 # are imported, and a value that is only in `.env` must reach them.
 dotenv.load()
 
+from .. import cars  # noqa: E402
 from .area import sweep  # noqa: E402
 
 
@@ -41,6 +42,8 @@ def main() -> int:
     p.add_argument("--checkpoint", type=Path, default=None)
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
+    if cars.hidden(a.kind):
+        p.error(cars.REFUSED)
 
     logging.basicConfig(
         level=logging.INFO if a.verbose else logging.WARNING,

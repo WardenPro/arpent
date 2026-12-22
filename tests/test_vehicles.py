@@ -410,6 +410,7 @@ def _run_cli(argv, reports, monkeypatch, capsys):
     return code, swept, json.loads(capsys.readouterr().out)
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_cli_sweeps_every_department_of_a_region(monkeypatch, capsys):
     ok = {"complete": True, "stopped": None}
     code, swept, payload = _run_cli(
@@ -492,6 +493,7 @@ def _search_pages(monkeypatch, pages, **filter_kw):
     return res, urls
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_an_unknown_model_spelling_retries_without_the_param(monkeypatch):
     """A caller typing "AURIS" must still get Auris ads, not an empty list."""
     auris = {"list_id": 1, "subject": "Toyota Auris",
@@ -515,6 +517,7 @@ def test_an_unknown_model_spelling_retries_without_the_param(monkeypatch):
     assert res.total == 2, "the empty attempt's 0 must not stand as the total"
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_genuinely_empty_search_stays_empty(monkeypatch):
     res, urls = _search_pages(
         monkeypatch, [([], 0), ([], 0)],

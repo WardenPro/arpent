@@ -510,6 +510,7 @@ def test_index_serves_the_map(client):
 # --------------------------------------------------------------------- cars
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_car_mesh_is_built_from_the_listings_themselves(client):
     """No DVF for cars: the mesh can only be the one the ads make."""
     fc = client.get(
@@ -526,6 +527,7 @@ def test_car_mesh_is_built_from_the_listings_themselves(client):
     assert all(p["median_mileage"] for p in props)
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_cars_are_scored_against_comparable_ads(client):
     body = client.get(
         f"/api/listings?bbox={BBOX}&kind=car&brand=citroen").json()["listings"]
@@ -543,6 +545,7 @@ def test_cars_are_scored_against_comparable_ads(client):
     assert bargain["market"]["n_sales"] >= data.CAR_COHORT_MIN
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_car_dossier_lists_its_comparables_not_dvf_sales(client):
     d = client.get("/api/listing/bargain-car").json()
     assert d["listing"]["brand"] == "Citroën"
@@ -553,6 +556,7 @@ def test_a_car_dossier_lists_its_comparables_not_dvf_sales(client):
     assert len(ids) >= data.CAR_COHORT_MIN
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_car_filters_fold_accents_and_bound_the_fleet(client):
     def ids(qs):
         return {
@@ -570,6 +574,7 @@ def test_car_filters_fold_accents_and_bound_the_fleet(client):
     assert ids("brand=tesla") == set()
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_sorting_happens_in_sql_so_a_truncated_page_is_the_right_one(client):
     def prices(sort):
         body = client.get(
@@ -583,6 +588,7 @@ def test_sorting_happens_in_sql_so_a_truncated_page_is_the_right_one(client):
     assert len(prices("last_seen_at; DROP TABLE listings")) == CARS_TOTAL
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_summary_carries_the_fleet_and_its_models(client):
     s = client.get(f"/api/summary?bbox={BBOX}&zoom=13&kind=car").json()
     assert s["cars"]["cars"] == CARS_TOTAL
@@ -600,6 +606,7 @@ def test_summary_stays_immo_only_without_a_car_kind(client):
     assert "cars" not in s and "models" not in s
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_car_cell_dossier_agrees_with_the_mesh_it_came_from(client):
     fc = client.get(
         f"/api/cells?bbox={BBOX}&zoom=13&source=listings&kind=car"
@@ -637,6 +644,7 @@ def _cars(client, qs=""):
     return {x["id"]: x for x in body}
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_thick_cohort_is_priced_by_a_fitted_model(client):
     cars = _cars(client, "&brand=peugeot")
     m = cars["p208-0"]["market"]
@@ -649,6 +657,7 @@ def test_a_thick_cohort_is_priced_by_a_fitted_model(client):
     assert abs(m["depreciation_per_100k_km_pct"] - 22.1) < 3.5
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_thin_cohort_keeps_the_median_reference(client):
     """16 C3s cannot support a regression, and inventing one on 16 rows would
     be worse than the median it replaces."""
@@ -657,6 +666,7 @@ def test_a_thin_cohort_keeps_the_median_reference(client):
     assert "expected_price" not in m
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_high_mileage_car_at_the_right_price_is_not_a_bargain(client):
     """The case the median gets wrong. The 20 nearest ads to a 230 000 km car
     all have far less mileage, so their median is a price no such car sells
@@ -686,6 +696,7 @@ def test_a_high_mileage_car_at_the_right_price_is_not_a_bargain(client):
     assert median_view["score"] > fair["score"]
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_a_genuinely_cheap_car_still_scores(client):
     """The model has to keep finding what is actually there: 30 % under its
     own expectation, at a mileage the cohort covers."""

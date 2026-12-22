@@ -1,17 +1,10 @@
 import { Link } from 'react-router'
 import { imageUrl, type ListingCard } from '../../api/client'
 import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
-import {
-  describe,
-  formatDay,
-  formatPpsqm,
-  formatPrice,
-  opportunity,
-  place,
-  priceMove,
-} from '../../lib/format'
+import { describe, formatDay, formatPpsqm, formatPrice, opportunity, place } from '../../lib/format'
 import { DpeBadge } from '../listings/DpeBadge'
 import { FavoriteButton } from '../listings/FavoriteButton'
+import { SinceKept } from '../listings/SinceKept'
 
 // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const PHOTO = 'absolute inset-0 size-full object-cover'
@@ -48,20 +41,6 @@ function Price({ card }: { card: ListingCard }) {
     <p className="truncate">
       <span className="font-semibold">{formatPrice(card.price, card.kind)}</span>
       {ppsqm && <span className="ml-2 text-xs text-muted">{ppsqm}</span>}
-    </p>
-  )
-}
-
-/** What it cost when its owner put it in their favourites, against today; nothing
- * when it did not move. */
-function SinceKept({ card, kept }: { card: ListingCard; kept?: number | null }) {
-  const move = priceMove(kept, card.price)
-  if (!move) return null
-  return (
-    <p
-      className={`truncate text-xs/5 font-medium ${move.down ? 'text-success-fg' : 'text-accent-fg'}`}
-    >
-      {move.amount} ({move.change}) depuis l’ajout
     </p>
   )
 }

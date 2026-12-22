@@ -1,6 +1,6 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { BudgetSettings } from '../lib/budget'
-import { api, unwrap, type SearchFilters, type SearchPage } from './client'
+import { api, ApiError, unwrap, type SearchFilters, type SearchPage } from './client'
 
 export const PAGE_SIZE = 20
 /** Ads of a saved search the home page turns through, three at a time. */
@@ -15,6 +15,20 @@ export function pageLimit(kind: SearchFilters['kind']) {
 /** Ranked searches only sort a bounded pool. Beyond that pool the API returns empty pages. */
 export function lastPage(result: SearchPage) {
   return Math.ceil((result.ranked_within ?? result.total) / result.page_size)
+}
+
+/** The server refuses this search as such (cars while they are switched off): asking again changes nothing. */
+export function searchRefused(error: Error | null): boolean {
+  return error instanceof ApiError && error.status === 409
+}
+
+/** What the explorer says of a search that failed; a refusal gives the server's own reason. */
+export function searchError(error: Error | null): string {
+  if (error && searchRefused(error))
+    return error.message.charAt(0).toUpperCase() + error.message.slice(1)
+  return error instanceof ApiError && error.status === 503
+    ? 'Données indisponibles'
+    : 'La recherche a échoué'
 }
 
 function fetchPage(filters: SearchFilters, page: number) {
@@ -69,7 +83,7 @@ export function useListingsPreview(filters: SearchFilters) {
 }
 
 /**
- * The cards of the favourites on screen, at most `MAX_CARDS`. Those already
+ * The cards of these favourites, asked `MAX_CARDS` at a time. Those already
  * there stay while the list changes, so un-hearting one never blanks the rest.
  */
 export function useFavoriteCards(ids: string[]) {
@@ -77,18 +91,29 @@ export function useFavoriteCards(ids: string[]) {
     // Stryker disable next-line StringLiteral: only has to differ from the keys of the other queries
     queryKey: ['cards', ids],
     enabled: ids.length > 0,
-    queryFn: () => unwrap(api.GET('/api/v1/listings/cards', { params: { query: { ids } } })),
+    queryFn: async () => {
+      const calls = Array.from({ length: Math.ceil(ids.length / MAX_CARDS) }, (_, i) => {
+        const query = { ids: ids.slice(i * MAX_CARDS, (i + 1) * MAX_CARDS) }
+        return unwrap(api.GET('/api/v1/listings/cards', { params: { query } }))
+      })
+      return (await Promise.all(calls)).flat()
+    },
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   })
 }
 
-export function useListing(id: string) {
-  return useQuery({
+/** One ad's page, as a query: alone (`useListing`), or one per ad compared. */
+export function listingQuery(id: string) {
+  return queryOptions({
     queryKey: ['listing', id],
     queryFn: () =>
       unwrap(api.GET('/api/v1/listings/{listing_id}', { params: { path: { listing_id: id } } })),
   })
+}
+
+export function useListing(id: string) {
+  return useQuery(listingQuery(id))
 }
 
 /**
@@ -96,8 +121,8 @@ export function useListing(id: string) {
  * query, so a slow source holds this block and nothing else; the answer
  * moves over months, hence the long stale time.
  */
-export function useEnvirons(id: string) {
-  return useQuery({
+export function environsQuery(id: string) {
+  return queryOptions({
     queryKey: ['listing', id, 'environs'],
     queryFn: () =>
       unwrap(
@@ -109,14 +134,17 @@ export function useEnvirons(id: string) {
   })
 }
 
+export function useEnvirons(id: string) {
+  return useQuery(environsQuery(id))
+}
+
 /**
  * What the ad costs to finance, computed by the server with the assistant's
  * own rules. A setting left `null` is not sent: the server then uses its
- * default and says which. While new settings load, the figures of the same ad
- * stay on screen; never those of another ad. A rental has no settings.
+ * default and says which. A rental has no settings.
  */
-export function useListingBudget(id: string, settings?: BudgetSettings, newBuild = false) {
-  return useQuery({
+export function budgetQuery(id: string, settings?: BudgetSettings, newBuild = false) {
+  return queryOptions({
     queryKey: ['listing', id, 'budget', settings, newBuild],
     queryFn: () =>
       unwrap(
@@ -132,6 +160,13 @@ export function useListingBudget(id: string, settings?: BudgetSettings, newBuild
           },
         }),
       ),
+  })
+}
+
+/** While new settings load, the figures of the same ad stay on screen; never those of another ad. */
+export function useListingBudget(id: string, settings?: BudgetSettings, newBuild = false) {
+  return useQuery({
+    ...budgetQuery(id, settings, newBuild),
     placeholderData: (previous) => (previous?.listing_id === id ? previous : undefined),
   })
 }

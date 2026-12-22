@@ -247,6 +247,7 @@ def test_budget_of_a_rental_is_the_income_it_asks_for(api, explorer):  # noqa: F
                         "rent": {"rent": 850, "income_multiple": 3, "income_required": 2550}}
 
 
+@pytest.mark.usefixtures("cars_on")
 @pytest.mark.parametrize("sql", [
     "UPDATE listings SET kind = 'car' WHERE id = 'commerce'",
     "UPDATE listings SET price = NULL WHERE id = 'commerce'",

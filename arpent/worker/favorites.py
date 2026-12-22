@@ -26,7 +26,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import store
+from .. import cars, store
 from ..appdb.models import Favorite, Notification
 from ..scoring import SYMBOLIC_PRICE
 from .alerts import SETTLE_S, euros, percent
@@ -45,7 +45,7 @@ _MOVES_SQL = ("SELECT c.listing_id, l.title, l.city, c.old_price, c.new_price, c
               "c.new_price_first_seen_at AS cut_at "
               "FROM price_cuts c JOIN listings l ON l.id = c.listing_id "
               "WHERE l.removed_at IS NULL AND c.listing_id IN ({ph}) "
-              "AND c.new_price_first_seen_at <= ? ORDER BY cut_at")
+              "AND c.new_price_first_seen_at <= ?")
 
 
 def whose(items: list[Notification]) -> str:
@@ -67,7 +67,7 @@ def _removed(ids: list[str], since: int) -> dict[str, dict[str, Any]]:
         # equivalent mutant: a step of 1 reads overlapping chunks into the same dict
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
-            sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk)))
+            sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk))) + cars.sql()
             for row in map(dict, conn.execute(sql, (since, *chunk))):
                 out[row["id"]] = row
     return out
@@ -127,7 +127,7 @@ def _drops(ids: list[str], since: int, until: int) -> dict[str, dict[str, Any]]:
         # equivalent mutant: a step of 1 reads overlapping chunks into the same dict
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
-            sql = _MOVES_SQL.format(ph=",".join("?" * len(chunk)))
+            sql = _MOVES_SQL.format(ph=",".join("?" * len(chunk))) + cars.sql() + " ORDER BY cut_at"
             # Oldest first: the last one read for an ad is its latest.
             for row in map(dict, conn.execute(sql, (*chunk, until))):
                 out[row["listing_id"]] = row
