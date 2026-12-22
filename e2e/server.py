@@ -197,6 +197,7 @@ SEARCH_FORM_SCRIPT = {"questions": [
 # in any conversation: the first word found in their message plays its turns, and
 # the actions really run. « ajoute la première aux favoris », « crée une alerte »,
 # « retire-la des favoris », « coupe l'alerte de La Ciotat », « quelles alertes j'ai ? ».
+# Asked twice, an action answers « déjà » and shows no card: the texts hold either way.
 ASK_SCRIPTS = [
     ["retire", [
         {"tool_calls": [{"name": "remove_favorite", "arguments": {"listing_id": "demo002"}}]},
@@ -216,11 +217,11 @@ ASK_SCRIPTS = [
         {"tool_calls": [{"name": "save_search", "arguments": {
             "name": "Appartement vue mer, La Ciotat",
             "filters": {"city": "La Ciotat", "property_type": "apartment", "q": "vue mer"}}}]},
-        {"text": "C’est fait : vous serez prévenu des nouvelles annonces et des baisses de prix."},
+        {"text": "Vous serez prévenu des nouvelles annonces et des baisses de prix."},
     ]],
     ["favori", [
         {"tool_calls": [{"name": "add_favorite", "arguments": {"listing_id": "demo002"}}]},
-        {"text": "C’est fait : elle est dans vos favoris."},
+        {"text": "Elle est dans vos favoris."},
     ]],
 ]
 
