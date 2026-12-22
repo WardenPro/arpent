@@ -13,7 +13,9 @@ const COUNT = new Intl.NumberFormat('fr-FR')
 const FREE: [string, string][] = [
   ['/annonces', 'Explorer les annonces déjà relevées, la carte des prix, les fiches'],
   ['/notifications', 'Favoris, recherches sauvegardées, alertes et notifications'],
-  ['/documents', 'Vos documents (PDF) et leur lecture par l’assistant'],
+  // MAX_DOCUMENTS and MAX_BYTES, arpent/documents/store.py. Their reading by the
+  // assistant counts in the quota, like any answer.
+  ['/documents', 'Vos documents (PDF) : jusqu’à 100, de 10\u00a0Mo au plus chacun'],
 ]
 
 function limitText(spent: string, limit: number, show: (n: number) => string): string {
@@ -78,7 +80,7 @@ export function PricingPage() {
       <div className="mt-8 grid gap-4 md:grid-cols-2">
         <section aria-labelledby="free" className="rounded-xl border border-line bg-panel p-5">
           <h2 id="free" className="text-sm font-semibold">
-            Sans limite
+            Hors quota
           </h2>
           <ul className="mt-3 space-y-2 text-sm">
             {FREE.map(([to, line]) => (
