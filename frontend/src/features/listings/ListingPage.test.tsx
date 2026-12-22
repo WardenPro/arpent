@@ -569,6 +569,50 @@ describe('ListingPage', () => {
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Pas de photo' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Photos' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Agrandir la photo' })).not.toBeInTheDocument()
+  })
+
+  it('opens the large photo in full screen, and comes back to the last one seen', async () => {
+    stubApi({ '/api/v1/listings/a1': () => ({ body: { listing: flat } }) })
+    page()
+    const enlarge = await screen.findByRole('button', { name: 'Agrandir la photo' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // The icon that says so is decorative, and part of the button: a click on it opens too.
+    const icon = enlarge.querySelector('svg')!
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    await userEvent.click(icon)
+    const viewer = within(screen.getByRole('dialog', { name: 'Photos en plein écran' }))
+    expect(viewer.getByText('1 / 2')).toBeInTheDocument()
+    await userEvent.click(viewer.getByRole('button', { name: 'Photo suivante' }))
+    expect(viewer.getByRole('img', { name: 'Photo 2 sur 2' })).toHaveAttribute(
+      'src',
+      '/api/v1/img?u=https%3A%2F%2Fimg.leboncoin.fr%2F2.jpg',
+    )
+    await userEvent.click(viewer.getByRole('button', { name: 'Fermer' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(enlarge).toHaveFocus()
+    expect(screen.getByRole('img', { name: 'Appartement a1' })).toHaveAttribute(
+      'src',
+      '/api/v1/img?u=https%3A%2F%2Fimg.leboncoin.fr%2F2.jpg',
+    )
+    expect(screen.getByRole('button', { name: 'Photo 2 sur 2' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+  })
+
+  it.each([
+    ['a furnished rental', { kind: 'for_rent', furnished: true }, 'Meublé'],
+    ['a sale known unfurnished', { kind: 'for_sale', furnished: false }, 'Non meublé'],
+    ['an ad that does not say', { kind: 'for_rent', furnished: null }, null],
+    ['a car', { kind: 'car', furnished: true }, null],
+  ])('says whether the home is furnished: %s', async (_, extra, label) => {
+    const listing = { ...flat, dpe: null, ...extra }
+    stubApi({ '/api/v1/listings/a1': () => ({ body: { listing } }) })
+    page()
+    const aside = within(await screen.findByRole('complementary', { name: 'Prix et localisation' }))
+    if (label) expect(aside.getByText(label)).toBeInTheDocument()
+    else expect(aside.queryByText(/^(Non m|M)eublé$/)).not.toBeInTheDocument()
   })
 
   it('turns a photo that fails to load into a stand-in, in the hero or a thumbnail', async () => {
