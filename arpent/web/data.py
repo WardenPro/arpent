@@ -365,9 +365,17 @@ FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS}
 
 # The same fixed patterns as sale_warning, before SQL pagination or aggregation.
 _SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALES)
+# RE2 has no lookbehind, so the denied mentions (« pas de viager ») are cut out
+# before a second look, on the few rows that matched. The dot keeps the words on
+# either side of a cut from joining into a new mention.
+_DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}"
+                 .replace("'", "''"))
+_SALE_TEXT = "concat_ws(' ', title, description)"
 COMPARABLE_PRICE = f"""(kind <> 'for_sale' OR (
     price > 1 AND NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
-    AND NOT regexp_matches(concat_ws(' ', title, description), '{_SPECIAL_TERMS}', 'i')))"""
+    AND NOT CASE WHEN regexp_matches({_SALE_TEXT}, '{_SPECIAL_TERMS}', 'i')
+        THEN regexp_matches(regexp_replace({_SALE_TEXT}, '{_DENIED_TERMS}', '.', 'gi'), '{_SPECIAL_TERMS}', 'i')
+        ELSE false END))"""
 _PPSQM = f"CASE WHEN surface > 0 AND {COMPARABLE_PRICE} THEN price / surface END"
 
 # `sort` → ORDER BY. Server-side because the payload is capped at
