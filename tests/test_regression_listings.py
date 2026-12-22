@@ -290,6 +290,7 @@ def test_a_removed_ad_keeps_its_detail_page_and_its_card(reg):
 
 # ------------------------------------------------------------- vente / location / voiture
 
+@pytest.mark.usefixtures("cars_on")
 def test_kind_separates_sales_rentals_and_cars(reg):
     sales = search()["listings"]
     assert {l["kind"] for l in sales} == {"for_sale"}
@@ -311,6 +312,7 @@ def test_rental_keyword_and_price_filters(reg):
     assert found(kind="for_rent", price_max=699) == {"rent-small"}
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_car_filters_fold_accents_and_bound_years_and_mileage(reg):
     c3 = search(kind="car", brand="citroen", model="c3")["listings"]
     assert c3 and all(l["brand"] == "Citroën" and "C3" in l["model"] for l in c3)
@@ -323,6 +325,7 @@ def test_car_filters_fold_accents_and_bound_years_and_mileage(reg):
     assert found(kind="car", gearbox="automatique") == set()
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_cars_are_scored_against_comparable_ads(reg):
     by_id = {l["id"]: l for l in search(kind="car")["listings"]}
     assert by_id["bargain-car"]["market"]["decote_pct"] > 0
@@ -694,6 +697,7 @@ def test_detail_of_a_flat_has_sales_cells_and_market(reg):
     assert "comparables" not in d
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_detail_of_a_car_lists_comparables_not_sales(reg):
     d = cache_search.detail("bargain-car")
     assert d["comparables"]
@@ -751,6 +755,7 @@ def test_cards_are_scored_like_the_explorer(reg):
     assert card == listed
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_existing_ids_keeps_only_known_ones(reg):
     assert cache_search.existing_ids(["seaview", "nope", "bargain-car"]) == {"seaview", "bargain-car"}
     assert cache_search.existing_ids([]) == set()

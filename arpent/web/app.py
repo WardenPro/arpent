@@ -16,10 +16,11 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .. import cars
 from . import data
 
 log = logging.getLogger(__name__)
@@ -198,8 +199,16 @@ async def risks(request: Request) -> JSONResponse:
     return JSONResponse({k: v for k, v in results if v is not None})
 
 
-async def index(request: Request) -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+def page() -> HTMLResponse:
+    """The map's page, told whether to offer cars (`arpent.cars`): map.js drops their
+    button without this attribute."""
+    # equivalent mutant: "UTF-8" names the same codec, and None reads the locale's, UTF-8 here
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("<body>", "<body data-cars>") if cars.enabled() else html)
+
+
+async def index(request: Request) -> HTMLResponse:
+    return page()
 
 
 # Shared with the FastAPI site (`arpent.api`), which serves these same

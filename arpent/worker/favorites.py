@@ -16,7 +16,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import store
+from .. import cars, store
 from ..appdb.models import Favorite, Notification
 from .alerts import euros
 
@@ -42,7 +42,7 @@ def _removed(ids: list[str], since: int) -> dict[str, dict[str, Any]]:
         # equivalent mutant: a step of 1 reads overlapping chunks into the same dict
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
-            sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk)))
+            sql = _REMOVED_SQL.format(ph=",".join("?" * len(chunk))) + cars.sql()
             for row in map(dict, conn.execute(sql, (since, *chunk))):
                 out[row["id"]] = row
     return out
