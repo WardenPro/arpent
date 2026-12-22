@@ -46,7 +46,12 @@ export function ComparisonBlockView({ block }: { block: ComparisonBlock }) {
           {ads.length >= MIN_COMPARED && (
             <>
               <ComparisonTable key={ids.join()} ads={ads} />
-              <Link to={compareUrl(ids)} state={origin} className={`${BUTTON} w-fit`}>
+              <Link
+                to={compareUrl(ids)}
+                state={origin}
+                // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+                className={`${BUTTON} w-fit`}
+              >
                 <Columns3 size={14} aria-hidden /> Ouvrir la comparaison
               </Link>
             </>
@@ -58,4 +63,5 @@ export function ComparisonBlockView({ block }: { block: ComparisonBlock }) {
 }
 
 const BUTTON =
+  // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
   'inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover'

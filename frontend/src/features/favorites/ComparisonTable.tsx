@@ -86,6 +86,7 @@ export function ComparisonTable({
                 >
                   <AdHead
                     column={c}
+                    // Stryker disable next-line ArrayDeclaration: one ad left is as few as none, no way out is shown
                     others={removable ? ids.filter((id) => id !== c.card.id) : []}
                   />
                 </th>

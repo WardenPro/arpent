@@ -1,11 +1,19 @@
-import { act, screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ComparisonBlock } from '../../api/chats'
-import type { Favorite, ListingCard } from '../../api/client'
-import { makeCard, makeFavorite, renderPage, stubApi } from '../../test/utils'
+import type { ChatMessage, Favorite, ListingCard } from '../../api/client'
+import {
+  holdReplies,
+  makeCard,
+  makeFavorite,
+  makeMessage,
+  renderPage,
+  stubApi,
+} from '../../test/utils'
 import { ListingChat } from '../listings/opener'
 import { ComparisonBlockView } from './ComparisonBlockView'
+import { Messages } from './Messages'
 
 type Handlers = Parameters<typeof stubApi>[0]
 
@@ -45,6 +53,8 @@ describe('ComparisonBlockView', () => {
     const table = await screen.findByRole('table')
     expect(screen.getByRole('heading', { name: '3 ventes comparées' })).toBeInTheDocument()
     expect(within(table).getAllByRole('columnheader')).toHaveLength(3)
+    // Every ad is there: nothing is said to be missing.
+    expect(screen.queryByText(/sur le site/)).not.toBeInTheDocument()
     const price = within(table).getByRole('rowheader', { name: 'Prix' }).closest('tr')!
     expect(within(price).getAllByRole('cell')[0]).toHaveTextContent(/^200\s000\s€\s?Le plus bas$/)
     for (const name of ['Étape', 'Visite', 'Votre offre', 'Votre note'])
@@ -103,6 +113,35 @@ describe('ComparisonBlockView', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('waits for every answer before it says an ad is missing', async () => {
+    const { reply, release } = holdReplies()
+    show(SALES, [makeFavorite('a2')], BLOCK, { '/api/v1/listings/cards': reply(SALES) })
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([r]) => (r as Request).url.includes('/cards'))).toBe(
+        true,
+      ),
+    )
+    expect(screen.getByLabelText('Chargement du comparatif…')).toBeInTheDocument()
+    expect(screen.queryByText(/sur le site/)).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+  })
+
+  it('is drawn in the answer that holds it', async () => {
+    stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: [] }),
+      '/api/v1/listings/cards': () => ({ body: SALES }),
+    })
+    const answer = makeMessage(2, {
+      role: 'assistant',
+      content: 'Mon avis',
+      blocks: [BLOCK] as unknown as ChatMessage['blocks'],
+    })
+    renderPage(<Messages messages={[answer]} live={null} onOpenRight={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: '3 ventes comparées' })).toBeInTheDocument()
+    expect(await screen.findByRole('table')).toBeInTheDocument()
   })
 
   it('tries again when the ads did not load', async () => {

@@ -1,5 +1,6 @@
 import { configure, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Link } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Favorite, ListingBudget, ListingDetail, ListingFull } from '../../api/client'
 import { writeBudget } from '../../lib/budget'
@@ -343,6 +344,28 @@ describe('ComparePage', () => {
     )
     expect(location.current).toBe('/favoris/comparer?biens=a1,a2')
     expect(screen.getAllByRole('columnheader')).toHaveLength(2)
+  })
+
+  it('reads the reader’s settings again for another set of ads', async () => {
+    const spy = stubApi({
+      'GET /api/v1/me/favorites': () => ({ body: [...SALES, makeFavorite('a3')] }),
+      ...TWO,
+    })
+    renderPage(
+      <>
+        <Link to="/favoris/comparer?biens=a1,a3">Autres biens</Link>
+        <ComparePage />
+      </>,
+      { path: '/favoris/comparer?biens=a1,a2', route: '/favoris/comparer' },
+    )
+    await screen.findByRole('table')
+    writeBudget({ downPayment: 40_000, years: 15, ratePct: 3.1 })
+    await userEvent.click(screen.getByRole('link', { name: 'Autres biens' }))
+    await waitFor(() =>
+      expect(sent(spy)).toContain(
+        'GET /api/v1/listings/a3/budget?down_payment=40000&years=15&rate_pct=3.1',
+      ),
+    )
   })
 
   it('asks for a second ad when one is left', async () => {
