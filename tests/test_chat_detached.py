@@ -162,7 +162,7 @@ def test_a_turn_passes_on_what_it_was_given(monkeypatch):
 
     assert asyncio.run(asyncio.wait_for(follow(), 5)) == ["done"]
     assert got == [(app.state.assistant, chat_id, "Lyon ?", "local/rapide",
-                    {"documents": (), "budget": 12.5, "form": form})]
+                    {"documents": (), "budget": 12.5, "form": form, "interactive": True})]
 
 
 def _start(app, chat_id: str, pool: turns.Turns, text: str = "Dossier complet ?"):
