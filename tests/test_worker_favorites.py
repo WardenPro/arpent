@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from arpent import liveness, store
 from arpent.appdb import accounts, db
-from arpent.appdb.models import Favorite, Notification, User
+from arpent.appdb.models import Favorite, Notification, SavedSearch, User
 from arpent.schemas import Listing, Money
 from arpent.worker import __main__ as worker_main, alerts, favorites, mail, push
 
@@ -351,7 +351,12 @@ def test_the_mail_holds_what_is_unread_and_recent_in_the_order_it_was_found():
 
     with db.session() as s:
         s.get(User, a).favorites_email = True
-        s.add_all([note("read", read_at=T0), note("stale", created_at=T0 - mail.FRESH_S - 1)])
+        # A search somebody called « Favoris », without its e-mail alert.
+        search = SavedSearch(user_id=a, name=favorites.SEARCH_NAME, query="city=Annecy")
+        s.add(search)
+        s.flush()
+        s.add_all([note("read", read_at=T0), note("stale", created_at=T0 - mail.FRESH_S - 1),
+                   note("of-the-search", search_id=search.id)])
         s.commit()
     assert sent() == []
     with db.session() as s:
@@ -367,6 +372,13 @@ def test_the_mail_holds_what_is_unread_and_recent_in_the_order_it_was_found():
     (msg,) = sent()
     text = msg.get_content()
     assert text.index("Bien y") < text.index("Bien b") < text.index("Bien x")
+
+
+def test_a_drop_is_worded_with_its_town_when_it_is_known():
+    row = {"cut_pct": 5.2, "old_price": 289_000, "new_price": 274_000}
+    alone = favorites.drop_detail(row)
+    assert alone.startswith("−5,2 % : ") and alone.endswith("€")
+    assert favorites.drop_detail({**row, "city": "Annecy"}) == f"{alone} · Annecy"
 
 
 def test_a_digest_names_what_it_is_about():

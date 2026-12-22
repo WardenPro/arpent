@@ -73,6 +73,7 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
             return 0
         send = smtp_send
     rows = db.scalars(
+        # equivalent mutant: with no condition, the one foreign key between the two gives this one
         select(Notification).join(User, User.id == Notification.user_id)
         # equivalent mutant: with no condition, the one foreign key between the two gives this one
         .outerjoin(SavedSearch, SavedSearch.id == Notification.search_id)
@@ -83,6 +84,7 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
                         Notification.search_name == favorites.SEARCH_NAME)),
                Notification.emailed.is_(False),
                Notification.read_at.is_(None), Notification.created_at >= now - FRESH_S)
+        # equivalent mutant: SQLite reads them in this order anyway; Postgres promises none
         .order_by(Notification.id)).all()
     sent = 0
     for user_id, items in notices.to_send(db, rows, "emailed").items():
