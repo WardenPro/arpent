@@ -302,6 +302,17 @@ def test_two_searches_of_one_area_in_other_words_are_two_readings(base):
     assert sorted(args["query"] for _, args in server.calls) == ["balcon", "jardin"]
 
 
+def test_a_search_that_left_no_sweep_is_not_a_reading(base):
+    class Silent(Server):
+        async def call(self, name, args):
+            self.calls.append((name, args))
+            return "{}", False
+
+    _search(_user(), "city=Nancy")
+    result = run(Silent())
+    assert (result.calls, result.areas) == (1, 0)
+
+
 def test_an_area_somebody_read_today_is_not_paid_again(base):
     uid = _user()
     _search(uid, "city=Nancy&price_max=400000")
