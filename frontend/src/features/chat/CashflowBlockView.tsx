@@ -11,6 +11,7 @@ import {
   type CashflowRegime,
   type CashflowWorks,
 } from '../../api/chats'
+import { useListingOrigin } from '../listings/opener'
 import { CashflowEditor } from './CashflowEditor'
 import { eur, PCT, RATE, signed } from './money'
 
@@ -173,11 +174,13 @@ interface Edit {
 function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?: Edit }) {
   const [open, setOpen] = useState(false)
   const formId = useId()
+  const origin = useListingOrigin()
   const m = item.monthly
   const y = item.yields
   const label = item.listing_id ? (
     <Link
       to={`/annonces/${encodeURIComponent(item.listing_id)}`}
+      state={origin}
       className="hover:text-accent hover:underline"
     >
       {item.label}
