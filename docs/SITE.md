@@ -50,8 +50,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   du nombre d'annonces actives, fonds Plan / Satellite / 3D, barre « Décrivez
   le bien » qui centre la carte sur la commune nommée, et panneau de commune
   menant à l'explorateur pré-filtré ;
-- **les agents** sur `/agents` (`/api/v1/agents`) : huit assistants
-  spécialisés fournis (analyste foncier, conseiller budget, expert auto…),
+- **les agents** sur `/agents` (`/api/v1/agents`) : sept assistants
+  spécialisés fournis (analyste foncier, conseiller budget, investisseur locatif…),
   chacun avec son rôle et sa liste d'outils, et les vôtres (instructions,
   outils, modèle). La liste d'outils est appliquée par le serveur ;
 - **les documents** sur `/documents` (`/api/v1/documents`) : vos PDF
