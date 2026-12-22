@@ -266,8 +266,9 @@ function News() {
       className="relative flex min-h-64 min-w-0 flex-col justify-end overflow-hidden rounded-2xl border border-line bg-neutral-900 p-5 text-white @lg:p-7"
     >
       <img src="/mosaique.svg" alt="" className="absolute inset-0 size-full object-cover" />
-      <div className="absolute inset-0 bg-linear-to-t from-black via-black/75 via-35% to-transparent" />
-      <div className="relative pt-24">
+      <div className="relative isolate pt-24">
+        {/* The veil is as tall as the text it backs, so the town above stays in full light. */}
+        <div className="absolute -inset-x-7 top-6 -bottom-7 -z-10 bg-linear-to-t from-black/95 via-black/75 via-65% to-transparent" />
         <Link to="/notifications" className="flex items-center justify-between gap-2">
           <h2
             id="news"
