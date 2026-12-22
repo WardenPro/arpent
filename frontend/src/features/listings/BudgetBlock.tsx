@@ -13,6 +13,7 @@ import {
   type BudgetSettings,
 } from '../../lib/budget'
 import { useDebounced } from '../../lib/useDebounced'
+import { Field, INPUT, Notes, Refusal } from './BlockParts'
 
 // The server rounds: amounts to the euro, rates to two decimals.
 const eur = new Intl.NumberFormat('fr-FR')
@@ -194,40 +195,6 @@ function Purchase({ id }: { id: string }) {
   )
 }
 
-const INPUT = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
-
-/** Why a field is refused, named by its `aria-describedby`. */
-function Refusal({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <p id={id} className="mt-1 text-xs text-accent-fg">
-      {children}
-    </p>
-  )
-}
-
-function Field({
-  label,
-  children,
-  className,
-  error,
-}: {
-  label: string
-  children: ReactNode
-  className?: string
-  /** Why the field is refused: under it, and outside its label. */
-  error?: ReactNode
-}) {
-  return (
-    <div className={className}>
-      <label className="block text-sm">
-        <span className="text-muted">{label}</span>
-        {children}
-      </label>
-      {error}
-    </div>
-  )
-}
-
 /** The answer, read out again when a setting changes it. */
 function Payment({ budget }: { budget: PurchaseBudget }) {
   return (
@@ -292,18 +259,6 @@ function PurchaseDetails({ budget }: { budget: PurchaseBudget }) {
         <li>Estimation, pas une offre de prêt.</li>
       </Notes>
     </>
-  )
-}
-
-/** What the figures rest on: always on screen, under them. */
-function Notes({ children }: { children: ReactNode }) {
-  return (
-    <ul
-      aria-label="Hypothèses du calcul"
-      className="flex list-disc flex-col gap-1 pl-4 text-xs text-muted"
-    >
-      {children}
-    </ul>
   )
 }
 

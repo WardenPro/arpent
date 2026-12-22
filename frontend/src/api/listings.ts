@@ -136,6 +136,24 @@ export function useListingBudget(id: string, settings?: BudgetSettings, newBuild
   })
 }
 
+/**
+ * How much to offer for the ad, computed by the server with the assistant's
+ * own rules. `works` is the reader's amount, not sent when there is none. As
+ * for the budget, the figures of the same ad stay while a new amount loads.
+ */
+export function useListingOffer(id: string, works: number | null) {
+  return useQuery({
+    queryKey: ['listing', id, 'offer', works],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/listings/{listing_id}/offer', {
+          params: { path: { listing_id: id }, query: { works: works ?? undefined } },
+        }),
+      ),
+    placeholderData: (previous) => (previous?.listing_id === id ? previous : undefined),
+  })
+}
+
 export function parseQuery(text: string) {
   return unwrap(api.GET('/api/v1/listings/parse', { params: { query: { text } } }))
 }
