@@ -284,7 +284,10 @@ def test_a_removed_ad_keeps_its_detail_page_and_its_card(reg):
     # Verrouille le comportement actuel : un favori ou un message du chat qui
     # pointe vers une annonce retirée l'affiche encore.
     assert cache_search.detail("gone")["listing"]["id"] == "gone"
-    assert [c["id"] for c in cache_search.cards(["gone"])] == ["gone"]
+    [card] = cache_search.cards(["gone"])
+    # … et dit quand elle a quitté le site ; une annonce en ligne n'en dit rien.
+    assert card["id"] == "gone" and card["removed_at"] == cache_search.detail("gone")["listing"]["removed_at"]
+    assert card["removed_at"] and "removed_at" not in cache_search.cards(["seaview"])[0]
     assert cache_search.existing_ids(["gone"]) == {"gone"}
 
 
