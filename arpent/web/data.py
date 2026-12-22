@@ -16,7 +16,7 @@ import statistics
 import time
 from typing import Any, Optional
 
-from .. import market, scoring, yields
+from .. import market, rent_market, scoring, yields
 from ..duck import commune_key, commune_match, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
@@ -535,7 +535,8 @@ def listing(listing_id: str) -> Optional[dict]:
     """One listing with its body, score breakdown and the market behind it.
 
     Which market depends on the kind: DVF sales and the H3 price stack for a
-    flat, the comparable ads for a car.
+    flat on sale, the rents asked around for a rental, the comparable ads for
+    a car.
     """
     rows = query(
         f"SELECT {_LISTING_COLUMNS} FROM lbc.listings WHERE id = ?", (listing_id,)
@@ -550,8 +551,10 @@ def listing(listing_id: str) -> Optional[dict]:
             detail["scoring"] = scored
         detail["comparables"] = comparable_cars(row)
         return detail
-    # A rental is not scored, for the reason `score_rows` gives — but the DVF
-    # context around it is still worth showing, so the blocks below run anyway.
+    # A rental is not scored, for the reason `score_rows` gives: its page shows
+    # rents, and keeps the DVF sales below one click away.
+    if row.get("kind") in ("for_rent", "rental"):
+        detail["rents"] = rent_market.around(row)
     if row.get("kind") == "for_sale":
         if warning := scoring.sale_warning(row):
             row["price_warning"] = warning

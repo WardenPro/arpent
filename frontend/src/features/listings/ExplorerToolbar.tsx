@@ -1,7 +1,7 @@
 import { Bookmark, List, Map as MapIcon, RotateCcw, SlidersHorizontal } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { formatCount } from '../../lib/format'
 import { SORT_LABELS, type Sort } from '../../lib/searchParams'
+import { SegButton, Segmented } from '../../components/Segmented'
 
 export type View = 'list' | 'map'
 type Mode = 'for_sale' | 'for_rent'
@@ -90,40 +90,5 @@ export function ExplorerToolbar(p: Props) {
         </Segmented>
       </div>
     </div>
-  )
-}
-
-function Segmented({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="inline-flex rounded-md border border-line p-0.5"
-    >
-      {children}
-    </div>
-  )
-}
-
-function SegButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-sm ${
-        active ? 'bg-panel-hover text-fg' : 'text-muted hover:text-fg'
-      }`}
-    >
-      {children}
-    </button>
   )
 }

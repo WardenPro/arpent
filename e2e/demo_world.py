@@ -175,6 +175,15 @@ def build_pois(con: Any) -> None:
                              for uai, name, level, public, lat, lng in SCHOOLS], "démo")
 
 
+def build_rents_reference(con: Any) -> None:
+    """La Ciotat's « Carte des loyers », in the table its builder creates."""
+    con.execute(_load("build_rents", "build_rents.py").DDL)
+    con.executemany(
+        "INSERT INTO ref_rents VALUES (?, 'La Ciotat', '13', ?, ?, ?, ?, 'commune', 900, 900, 0.7, 2025)",
+        [(LA_CIOTAT, "apartment", 15.4, 11.9, 19.9), (LA_CIOTAT, "apartment_12", 17.8, 13.8, 23.0),
+         (LA_CIOTAT, "apartment_3", 14.1, 10.9, 18.2), (LA_CIOTAT, "house", 14.6, 11.0, 19.3)])
+
+
 def build_dvf(path: Path) -> None:
     con = duckdb.connect(str(path))
     con.execute(DVF_DDL)
@@ -185,6 +194,7 @@ def build_dvf(path: Path) -> None:
     sections.aggregate(con)
     sections.write_sections(con, section_features(), keep=None)
     build_pois(con)
+    build_rents_reference(con)
     con.close()
     if _load("build_h3", "build_h3.py").build(path) != 0:
         raise RuntimeError("H3 grid build failed")
@@ -228,12 +238,33 @@ def _listing(rng: random.Random, n: int, town: tuple, kind: str, now: int) -> di
     }
 
 
+# Beside demo012, La Ciotat's first rental: flats of its size let there and in
+# the next town, so « Loyers aux alentours » has a median at every scale.
+CASSIS = ("Cassis", "13022", "13260", "13", 43.2140, 5.5390, 5800.0, True)
+RENTALS_AROUND = [(TOWNS[0], 8), (CASSIS, 5)]
+
+
+def _rentals_around(like: dict, first: int, now: int) -> list[dict]:
+    """Drawn from their own seed, after every other ad: nothing else moves."""
+    rng = random.Random(3)
+    rows: list[dict] = []
+    for town, count in RENTALS_AROUND:
+        for _ in range(count):
+            ad = _listing(rng, first + len(rows), town, "for_rent", now)
+            surface = round(like["surface"] * rng.uniform(0.75, 1.25))
+            rows.append({**ad, "surface": float(surface), "rooms": like["rooms"],
+                         "title": f"T{like['rooms']} {surface} m²",
+                         "price": round(town[6] / 330 * surface * rng.uniform(0.9, 1.15), -1)})
+    return rows
+
+
 def build_listings(path: Path, now: int) -> int:
     rng = random.Random(2)
     rows = []
     for town in TOWNS:
         for kind in ["for_sale"] * 12 + ["for_rent"] * 4:
             rows.append(_listing(rng, len(rows), town, kind, now))
+    rows += _rentals_around(rows[12], len(rows), now)
     cols = list(rows[0])
     with store._connect(path) as conn:
         conn.executemany(

@@ -105,6 +105,20 @@ machine puis lance `python scripts/verify.py <son id>` ; `STEPS` dans
 sur `ci.yml`. Renommer un job impose de mettre à jour la protection de branche et
 `STEPS` dans la même PR.
 
+## Front : un bouton avant/après et des maquettes, obligatoires
+
+Chaque modification de ce que le site affiche, sans exception, se montre au
+propriétaire de deux façons, avant de demander l'accord pour la PR (étape 3 du
+flux de travail) :
+
+- **Un petit bouton dans l'écran modifié** bascule entre la nouvelle version
+  (affichée par défaut) et l'ancienne, pour voir la différence sur place.
+  L'ancienne version garde donc ses données et ses tests. Le bouton n'est retiré
+  que si le propriétaire le demande.
+- **Des maquettes des deux versions**, avant et après, rendues avec les vrais
+  composants et les données de la démo. Elles s'ajoutent à l'URL de « Fin de
+  tâche », et la remplacent quand elle est impossible (Claude Code sur le web).
+
 ## Un problème vu est un problème traité
 
 Aucun problème connu n'est laissé de côté. Dès qu'un problème est détecté,

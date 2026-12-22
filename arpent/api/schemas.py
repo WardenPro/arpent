@@ -132,6 +132,50 @@ class PriceLevel(BaseModel):
         None, description="Dernière observation de ce prix (secondes Unix)")
 
 
+class RentSummary(BaseModel):
+    """The monthly rents asked for comparable rentals, at one scale."""
+
+    scope: Literal["nearby", "commune", "department"]
+    name: Optional[str] = Field(None, description="La commune, ou le code du département")
+    radius_m: Optional[int] = Field(None, description="Pour `nearby` : le rayon retenu")
+    n: int = Field(description="Locations comparables, retirées depuis moins d'un an comprises")
+    median: Optional[float] = Field(
+        None, description="Loyer mensuel médian, absent sous 3 annonces")
+    p25: Optional[float] = None
+    p75: Optional[float] = None
+
+
+class NearbyRental(BaseModel):
+    id: str
+    price: float = Field(description="Loyer mensuel demandé")
+    surface: Optional[float] = None
+    rooms: Optional[int] = None
+    city: Optional[str] = None
+    removed_at: Optional[int] = None
+    dist_m: float
+
+
+class RentReference(BaseModel):
+    """« Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges
+    comprises et non meublé."""
+
+    commune: str
+    year: int
+    rent: float
+    low: Optional[float] = None
+    high: Optional[float] = None
+
+
+class RentMarket(BaseModel):
+    """« Loyers aux alentours » d'une location, en euros par mois."""
+
+    surface_band: Optional[list[float]] = Field(
+        None, description="Bornes de surface des locations retenues, en m²")
+    summaries: list[RentSummary] = []
+    nearby: list[NearbyRental] = []
+    reference: Optional[RentReference] = None
+
+
 class ListingDetail(BaseModel):
     """The detail page: the listing and the market evidence behind its score."""
 
@@ -144,6 +188,8 @@ class ListingDetail(BaseModel):
     cells: list[dict[str, Any]] = []
     trend: Optional[PriceTrend] = None
     comparables: Optional[Any] = None
+    rents: Optional[RentMarket] = Field(
+        None, description="Pour une location : les loyers alentour")
 
 
 RiskStatus = Literal["high", "low", "none", "unknown", "error"]
