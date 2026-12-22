@@ -178,7 +178,7 @@ detect_underpriced(city)
 | `robust_z` | Écart au marché **local**, en déviations MAD. Le seuil s'adapte à la dispersion du quartier au lieu d'un % fixe. |
 | `comparability` | Le bien ressemble-t-il à son cohorte (surface, distance). Moyenne géométrique : une dimension aberrante plombe le tout. |
 | `confidence` | Taille du cohorte × dispersion × comparabilité. Un gros cohorte ne suffit plus à afficher `high`. |
-| `penalties` | Dévalorisation graduée, **jamais d'exclusion**. Un viager est écrasé (×0,03), « travaux à prévoir » à peine touché (×0,9) : c'est une décote réellement exploitable. Chaque pénalité renvoie le texte qui l'a déclenchée. |
+| `penalties` | Dévalorisation graduée, **jamais d'exclusion**. Un viager est écrasé (×0,03), « travaux à prévoir » à peine touché (×0,9) : c'est une décote réellement exploitable. Une mention niée (« jamais accidentée », « viager : non ») ne compte pas. Chaque pénalité renvoie le texte qui l'a déclenchée. |
 
 Résultats triés par `score`, pas par `decote_pct` : la plus forte décote brute
 est presque toujours un viager, une épave ou un lot mal étiqueté.
