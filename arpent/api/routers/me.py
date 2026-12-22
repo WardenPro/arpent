@@ -6,6 +6,7 @@ other user's row to ask for.
 """
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
@@ -18,12 +19,14 @@ from ...appdb import accounts, quota
 from ...appdb.db import get_db
 from ...appdb.models import Favorite, RecentView, SavedSearch, User, now
 from ...assistant import profile as user_profile
-from ...tools.cache_search import CacheQuery
+from ...tools.cache_search import CacheQuery, prices_now
 from .. import ratelimit
 from ..auth import client_ip, current_user
 from ..schemas import (
     LISTING_ID,
+    AlertSettings,
     ApiError,
+    FavoriteOut,
     Me,
     MonthOut,
     PasswordIn,
@@ -35,6 +38,8 @@ from ..schemas import (
     SearchAlertsIn,
     SessionOut,
 )
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/me", tags=["me"], responses={401: {"model": ApiError}})
 
@@ -98,11 +103,34 @@ def _snapshots(rows: list[Any]) -> list[SavedListing]:
     return out
 
 
-@router.get("/favorites", response_model=list[SavedListing])
+@router.get("/favorites", response_model=list[FavoriteOut])
 def favorites(user: CurrentUser, db: DB) -> Any:
+    """Each favourite with its price when added, and as last read."""
     rows = db.scalars(select(Favorite).where(Favorite.user_id == user.id)
                       .order_by(Favorite.created_at.desc())).all()
-    return _snapshots(list(rows))
+    saved = _snapshots(list(rows))
+    try:
+        read = prices_now([s.id for s in saved])
+    except Exception as e:  # noqa: BLE001 — the list outlives the ads' base (locked, absent)
+        log.warning("favorites: prices not read: %s", type(e).__name__)
+        read = {}
+    return [FavoriteOut(**s.model_dump(), price_now=read.get(s.id, {}).get("price"),
+                        checked_at=read.get(s.id, {}).get("last_seen_at")) for s in saved]
+
+
+@router.get("/alerts", response_model=AlertSettings)
+def get_alert_settings(user: CurrentUser) -> Any:
+    return AlertSettings(favorites_email=user.favorites_email)
+
+
+@router.put("/alerts", response_model=AlertSettings)
+def put_alert_settings(body: AlertSettings, user: CurrentUser, db: DB) -> Any:
+    """« Par e-mail » pour les favoris : leurs baisses de prix et leurs retraits."""
+    # The middleware's `user` belongs to its own database session, closed since.
+    user = db.get(User, user.id) or user
+    user.favorites_email = body.favorites_email
+    db.commit()
+    return AlertSettings(favorites_email=user.favorites_email)
 
 
 @router.put("/favorites/{listing_id}", status_code=204, responses={400: {"model": ApiError}, 409: {"model": ApiError}})
