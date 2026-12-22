@@ -97,6 +97,7 @@ export function marketGap(decote: number | null | undefined): string | null {
   if (decote == null) return null
   const pct = Math.round(Math.abs(decote))
   if (pct === 0) return 'Au prix du marché'
+  // Stryker disable next-line EqualityOperator: a gap of 0 has already returned
   return `${pct} % ${decote > 0 ? 'sous le' : 'au-dessus du'} marché`
 }
 
