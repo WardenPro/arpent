@@ -82,6 +82,32 @@ def test_the_card_drops_inapplicable_room_counts(kind):
     assert "rooms_min" not in block["fields"] and "rooms_min" not in block["values"]
 
 
+@pytest.mark.parametrize("furnished", [True, False, None])
+def test_a_rental_asks_whether_it_is_furnished(furnished):
+    _, block = show({"fields": ["place"], "values": {"transaction": "rent", "furnished": furnished}})
+    assert block["fields"] == ["transaction", "place", "furnished"]
+    assert block["values"] == {"transaction": "rent",
+                               **({} if furnished is None else {"furnished": furnished})}
+
+
+def test_furnished_before_the_transaction_is_known_asks_for_both():
+    """« un studio meublé » : kept, and the card lets the person say it is a rental."""
+    _, block = show({"fields": ["budget_max"], "values": {"furnished": True}})
+    assert block["fields"] == ["transaction", "budget_max", "furnished"]
+    assert block["values"] == {"furnished": True}
+    _, block = show({"fields": ["furnished"]})
+    assert block["fields"] == ["transaction", "furnished"]
+
+
+@pytest.mark.parametrize("values", [{"transaction": "buy"},
+                                    {"transaction": "rent", "property_type": "land"},
+                                    {"transaction": "rent", "property_type": "parking"}])
+def test_furnished_is_never_asked_nor_kept_outside_a_rented_home(values):
+    _, block = show({"fields": ["place", "furnished"], "values": {**values, "furnished": True}})
+    assert "furnished" not in block["fields"] and block["values"] == values
+    assert ui_tools.criteria({**values, "furnished": False}) == values
+
+
 def test_the_radius_is_asked_with_its_place():
     _, block = show({"fields": ["radius_km", "budget_max"], "values": {"radius_km": 10}})
     assert block["fields"] == ["transaction", "property_type", "place", "budget_max"]
@@ -117,18 +143,18 @@ def test_texts_are_cut_and_blanks_dropped():
     ({"fields": "place"}, "fields : au moins un critère à demander"),
     ({"fields": ["place", "parking_spots"]},
      "critères inconnus : parking_spots — critères possibles : transaction, property_type, "
-     "place, budget_max, surface_min, rooms_min, goal, notes"),
+     "place, budget_max, surface_min, rooms_min, furnished, goal, notes"),
     # Five unknown names at most, one comma apart.
     ({"fields": ["place", "a", "b", "c", "d", "e", "f"]},
      "critères inconnus : a, b, c, d, e — critères possibles : transaction, property_type, "
-     "place, budget_max, surface_min, rooms_min, goal, notes"),
+     "place, budget_max, surface_min, rooms_min, furnished, goal, notes"),
     ({"fields": ["place"], "values": {"a": 1, "b": 1, "c": 1, "d": 1, "e": 1, "f": 1}},
      "valeurs inconnues : a, b, c, d, e — valeurs possibles : transaction, property_type, "
-     "place, radius_km, budget_max, surface_min, rooms_min, goal, notes"),
+     "place, radius_km, budget_max, surface_min, rooms_min, furnished, goal, notes"),
     ({"fields": ["place"], "values": ["Lyon"]}, "values doit être un objet"),
     ({"fields": ["place"], "values": {"city": "Lyon"}},
      "valeurs inconnues : city — valeurs possibles : transaction, property_type, place, "
-     "radius_km, budget_max, surface_min, rooms_min, goal, notes"),
+     "radius_km, budget_max, surface_min, rooms_min, furnished, goal, notes"),
     ({"fields": ["place"], "values": {"property_type": "castle"}},
      "property_type : 'castle' n'est pas une valeur possible "
      "(apartment, house, land, building, parking)"),
@@ -148,6 +174,16 @@ def test_texts_are_cut_and_blanks_dropped():
      "rooms_min : un entier de 1 à 20 attendu"),
     ({"fields": ["place"], "values": {"rooms_min": True}},
      "rooms_min : un entier de 1 à 20 attendu"),
+    ({"fields": ["place"], "values": {"furnished": "non"}},
+     "furnished : true (meublé), false (non meublé) ou absent"),
+    ({"fields": ["place"], "values": {"furnished": 0}},
+     "furnished : true (meublé), false (non meublé) ou absent"),
+    ({"fields": ["furnished"], "values": {"transaction": "buy", "furnished": True}},
+     "furnished : seulement pour la location d'un logement"),
+    ({"fields": ["furnished"], "values": {"transaction": "rent", "property_type": "parking"}},
+     "furnished : seulement pour la location d'un logement"),
+    ({"fields": ["furnished"], "values": {"transaction": "rent", "furnished": False}},
+     "tout ce que tu demandes est déjà connu : cherche directement"),
     ({"fields": ["place"], "values": {"radius_km": -1}},
      "radius_km : un entier de 0 à 100 attendu"),
     ({"fields": ["place"], "values": {"surface_min": 100_001}},
@@ -191,10 +227,14 @@ def test_the_api_schema_has_the_tools_keys_and_bounds():
         assert (bound["minimum"], bound["maximum"]) == (low, high), key
     assert schema["place"]["anyOf"][0]["maxLength"] == ui_tools.MAX_PLACE
     assert schema["notes"]["anyOf"][0]["maxLength"] == ui_tools.MAX_NOTES
+    assert schema["furnished"]["anyOf"][0] == {"type": "boolean"}
     # The tool's own schema says the same to the model.
     tool = ui_tools.PRESENT_SEARCH_FORM.input_schema["properties"]
     assert tool["fields"]["items"]["enum"] == list(ui_tools.FORM_FIELDS)
     assert set(tool["values"]["properties"]) == set(ui_tools.FORM_VALUES)
+    assert tool["values"]["properties"]["furnished"]["type"] == "boolean"
+    # And to which filter of the search it goes.
+    assert "furnished → furnished" in ui_tools.PRESENT_SEARCH_FORM.description
 
 
 def test_the_recap_names_the_form_and_its_fields():
@@ -354,6 +394,38 @@ def test_the_criteria_are_stored_as_written():
     with db.session() as s:
         (meta,) = [m.meta for m in s.query(ChatMessage).filter_by(role="user")]
     assert meta == '{"search_form": {"place": "Sélestat", "budget_max": 200000}}'
+
+
+@pytest.mark.parametrize("furnished", [True, False])
+def test_furnished_reaches_the_model_and_the_page(furnished):
+    app, fake = app_with([{"text": "Bien."}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    sent = {"transaction": "rent", "place": "Nancy", "budget_max": 900, "furnished": furnished}
+    r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "x", "search_form": sent})
+    assert r.status_code == 200
+    assert f'"furnished": {str(furnished).lower()}' in fake.seen[-1][-1].content
+    (user, _) = c.get(f"/api/v1/chats/{chat['id']}").json()["messages"]
+    assert user["search_form"]["furnished"] is furnished
+
+
+def test_a_form_stored_before_furnished_still_reads():
+    from arpent.appdb import db
+    app, fake = app_with([{"text": "Bien."}, {"text": "Encore."}])
+    c = login(app, "a@x.fr")
+    chat = c.post("/api/v1/chats", json={}).json()
+    url = f"/api/v1/chats/{chat['id']}"
+    assert c.post(f"{url}/messages", json={"text": "x"}).status_code == 200
+    old = '{"search_form": {"transaction": "rent", "place": "Nancy", "budget_max": 900}}'
+    with db.session() as s:
+        (row,) = s.query(ChatMessage).filter_by(role="user")
+        row.meta = old
+        s.commit()
+    form = c.get(url).json()["messages"][0]["search_form"]
+    assert (form["place"], form["furnished"]) == ("Nancy", None)
+    assert c.post(f"{url}/messages", json={"text": "y"}).status_code == 200
+    assert any("Critères saisis" in m.content and "furnished" not in m.content
+               for m in fake.seen[-1])
 
 
 def test_a_typed_message_and_an_empty_form_store_no_criteria():

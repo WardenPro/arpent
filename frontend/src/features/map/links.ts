@@ -8,8 +8,14 @@ export function cityName(commune: string): string {
   return commune.replace(/\s+\d+(?:er|e|eme)?\s+arrondissement$/i, '')
 }
 
-export function explorerHref(commune: Commune, kind: MapKind, filters: Record<string, string>) {
+export function explorerHref(
+  commune: Commune,
+  kind: MapKind,
+  filters: Record<string, string>,
+  furnished?: boolean,
+) {
   const params = new URLSearchParams({ ...filters, kind })
   params.set('city', cityName(commune.commune ?? ''))
+  if (furnished !== undefined) params.set('furnished', String(furnished))
   return `/annonces?${params.toString()}`
 }

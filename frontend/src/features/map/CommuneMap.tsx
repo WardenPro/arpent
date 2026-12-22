@@ -7,6 +7,7 @@ import { useOnline } from '../../lib/useOnline'
 import { FRANCE, styleFor, switchBase, toggleBuildings, type Base } from './basemap'
 import { MapPlaceholder } from './MapPlaceholder'
 import { fillColor } from './palette'
+import { rentText } from './rents'
 import { communeZoom } from './zoom'
 
 export type { Base } from './basemap'
@@ -99,16 +100,32 @@ function bubble(ads: number, label: string, onClick: () => void): HTMLButtonElem
   return el
 }
 
-function communeBubble(c: Commune, onSelect: (code: string) => void): HTMLButtonElement {
-  return bubble(c.ads, `${c.commune ?? c.code_commune} : ${c.ads} annonces`, () =>
+/** What pointing at a place says of its rents, where the national estimates colour the map. */
+function rentsAt(data: CommunesMap | undefined, props?: Record<string, unknown>): string {
+  if (!data?.reference || !props) return ''
+  const commune = data.communes.find((c) => c.code_commune === props.code_commune)
+  if (commune) return rentText(commune.commune ?? commune.code_commune, commune)
+  const department = data.departments.find((d) => d.code === props.departement)
+  return department ? rentText(department.nom, department) : ''
+}
+
+function communeBubble(
+  c: Commune,
+  data: CommunesMap,
+  onSelect: (code: string) => void,
+): HTMLButtonElement {
+  const el = bubble(c.ads, `${c.commune ?? c.code_commune} : ${c.ads} annonces`, () =>
     onSelect(c.code_commune),
   )
+  el.title = rentsAt(data, { code_commune: c.code_commune })
+  return el
 }
 
 /** The count inside a département of the overview: a click zooms in on it. */
-function departmentBubble(d: Department, onZoom: () => void): HTMLButtonElement {
+function departmentBubble(d: Department, data: CommunesMap, onZoom: () => void): HTMLButtonElement {
   const el = bubble(d.ads, `${d.nom} (${d.code}) : ${d.ads} annonces, zoomer dessus`, onZoom)
-  el.title = `${d.nom} : cliquer pour zoomer`
+  const rents = rentsAt(data, { departement: d.code })
+  el.title = `${rents || d.nom} : cliquer pour zoomer`
   return el
 }
 
@@ -231,6 +248,13 @@ export default function CommuneMap(props: Props) {
       const d = latest.current.data?.departments.find((d) => d.code === props?.departement)
       if (d) flyInto(map, d)
     })
+    // Most places have an estimate and no ad, so no bubble to name them.
+    map.on('mousemove', 'communes-fill', (e) => {
+      map.getCanvas().title = rentsAt(latest.current.data, e.features?.[0]?.properties)
+    })
+    map.on('mouseleave', 'communes-fill', () => {
+      map.getCanvas().title = ''
+    })
     return () => {
       stopWaiting()
       map.remove()
@@ -265,13 +289,13 @@ export default function CommuneMap(props: Props) {
         ? data.departments
             .filter((d) => d.ads > 0)
             .map((d) =>
-              new maplibregl.Marker({ element: departmentBubble(d, () => flyInto(map, d)) })
+              new maplibregl.Marker({ element: departmentBubble(d, data, () => flyInto(map, d)) })
                 .setLngLat([d.lng, d.lat])
                 .addTo(map),
             )
         : bubbleCommunes(data).map((c) =>
             new maplibregl.Marker({
-              element: communeBubble(c, (code) => latest.current.onSelect(code)),
+              element: communeBubble(c, data!, (code) => latest.current.onSelect(code)),
             })
               .setLngLat([c.lng, c.lat])
               .addTo(map),

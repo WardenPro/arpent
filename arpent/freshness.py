@@ -91,7 +91,7 @@ _LOCATION_KEYS = frozenset({"city", "zipcode", "department", "near", "kind"})
 # adapter-specific extra) is never answered from the cache.
 _TEXT_EQ = ("property_type", "brand", "fuel", "gearbox", "vehicle_type", "seller_kind")
 _SUPPORTED = (_MIN_KEYS | _MAX_KEYS | _SUBSET_KEYS | _SUPERSET_KEYS | _LOCATION_KEYS
-              | frozenset(_TEXT_EQ) | {"model"})
+              | frozenset(_TEXT_EQ) | {"model", "furnished"})
 
 
 def max_age_days() -> float:
@@ -312,6 +312,11 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
         if value:
             where += f" AND fold({key}) = ?"
             params.append(fold(value))
+    if sf.furnished is not None:
+        # NULL (the ad does not say) equals neither value.
+        # equivalent mutant: SQL keywords and column names are case-insensitive
+        where += " AND furnished = ?"
+        params.append(int(sf.furnished))
     if sf.model:
         where += " AND instr(fold(model), ?) > 0"
         params.append(fold(sf.model))
@@ -363,6 +368,8 @@ def _listing(row: dict) -> Listing:
             "model", "year", "mileage_km", "fuel", "gearbox", "vehicle_type")
         if row.get(k) is not None
     }
+    if row.get("furnished") is not None:
+        attrs["furnished"] = "oui" if row["furnished"] else "non"
     return Listing(
         site=row["site"], id=row["id"], url=row.get("url") or "", title=row.get("title") or "",
         price=Money(amount=row["price"]) if row.get("price") is not None else None,

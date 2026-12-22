@@ -1136,6 +1136,23 @@
         "title": "BuildingZoning",
         "type": "object"
       },
+      "ByFurnishing": {
+        "description": "The two sides of a rent figure over all rentals. An ad that does not\nsay is in neither: `n` of the figure less both sides' counts them.",
+        "properties": {
+          "furnished": {
+            "$ref": "#/components/schemas/FurnishingSide"
+          },
+          "unfurnished": {
+            "$ref": "#/components/schemas/FurnishingSide"
+          }
+        },
+        "required": [
+          "furnished",
+          "unfurnished"
+        ],
+        "title": "ByFurnishing",
+        "type": "object"
+      },
       "CashflowFigures": {
         "additionalProperties": false,
         "description": "One property's figures for the cash-flow, as `present_cashflow` takes\nthem: a figure left out gets the calculator's stated default. The ranges\nare checked by the calculator itself (`tools.cashflow`), whose refusal is\nthe 400's `detail`.",
@@ -1161,6 +1178,30 @@
               }
             ],
             "title": "Down Payment"
+          },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "État auquel correspond le loyer : true meublé, false non meublé, null inconnu. Connu, les régimes de l'autre état sont comparés avec un loyer ajusté",
+            "title": "Furnished"
+          },
+          "furnished_premium_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prime du meublé en %, 0 à 100 ; par défaut celle de la commune (`insee`), sinon la moyenne nationale",
+            "title": "Furnished Premium Pct"
           },
           "furniture_cost": {
             "anyOf": [
@@ -1743,6 +1784,16 @@
             "title": "Ads",
             "type": "integer"
           },
+          "by_furnishing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByFurnishing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code_commune": {
             "title": "Code Commune",
             "type": "string"
@@ -1777,6 +1828,18 @@
             ],
             "title": "Median Ppsqm"
           },
+          "reference_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces",
+            "title": "Reference Ppsqm"
+          },
           "rents": {
             "anyOf": [
               {
@@ -1804,13 +1867,21 @@
         "type": "object"
       },
       "CommunesMap": {
-        "description": "GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus\nthe commune list and the legend's six classes. `too_wide`: wider than a\nregion, no commune is drawn; `features` are then the outlines of the\ndépartements it touches, listed in `departments`.",
+        "description": "GeoJSON FeatureCollection (res-8 cells tagged with their commune) plus\nthe commune list and the legend's six classes. `too_wide`: wider than a\nregion, no commune is drawn; `features` are then the outlines of the\ndépartements it touches, listed in `departments`.\n\nRentals: `properties.value` is the estimated rent (`reference_ppsqm`) where\nthe commune has one, else the median of our ads (`median_ppsqm`), as\n`properties.value_source` says (`reference`, `ads` or null).",
         "properties": {
           "breaks": {
             "items": {
               "type": "number"
             },
             "title": "Breaks",
+            "type": "array"
+          },
+          "caveats": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
             "type": "array"
           },
           "communes": {
@@ -1835,6 +1906,28 @@
             },
             "title": "Features",
             "type": "array"
+          },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furnished"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MapReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loyers estimés de la carte ; absent si aucune valeur affichée n'en vient"
           },
           "too_wide": {
             "title": "Too Wide",
@@ -1935,6 +2028,16 @@
             "title": "Bbox",
             "type": "array"
           },
+          "by_furnishing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByFurnishing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -1961,6 +2064,18 @@
           "nom": {
             "title": "Nom",
             "type": "string"
+          },
+          "reference_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces",
+            "title": "Reference Ppsqm"
           },
           "rents": {
             "anyOf": [
@@ -2488,6 +2603,64 @@
         "title": "FavoritePatch",
         "type": "object"
       },
+      "FurnishingSide": {
+        "description": "The rentals announced as furnished, or as unfurnished. `n` always\ncounts them; the figures are null under three ads (`yields.MIN_RENTS`),\nand `yield_pct` also where the block has no sale price to compare with.",
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "rent_median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rent Median"
+          },
+          "rent_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rent Ppsqm"
+          },
+          "sale_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Basis"
+          },
+          "yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yield Pct"
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "title": "FurnishingSide",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2687,6 +2860,17 @@
               }
             ],
             "title": "Fuel"
+          },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furnished"
           },
           "gearbox": {
             "anyOf": [
@@ -3144,6 +3328,17 @@
             ],
             "title": "Fuel"
           },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furnished"
+          },
           "gearbox": {
             "anyOf": [
               {
@@ -3536,6 +3731,17 @@
             ],
             "title": "City"
           },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furnished"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3743,11 +3949,69 @@
         "title": "MapPois",
         "type": "object"
       },
+      "MapReference": {
+        "description": "What the estimated rents of the map stand for: a flat of `surface` m²,\ncharges included.",
+        "properties": {
+          "furnished": {
+            "description": "true : loyer non meublé augmenté de `premium_pct`",
+            "title": "Furnished",
+            "type": "boolean"
+          },
+          "premium_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prime nationale du meublé comprise dans les loyers, en %",
+            "title": "Premium Pct"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "number"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "source",
+          "surface",
+          "furnished"
+        ],
+        "title": "MapReference",
+        "type": "object"
+      },
       "MapZone": {
         "properties": {
           "ads": {
             "title": "Ads",
             "type": "integer"
+          },
+          "by_furnishing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByFurnishing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "communes": {
             "title": "Communes",
@@ -3768,6 +4032,18 @@
               }
             ],
             "title": "Median Ppsqm"
+          },
+          "reference_ppsqm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locations : loyer estimé au m² (Carte des loyers), charges comprises ; `median_ppsqm` reste la médiane de nos annonces",
+            "title": "Reference Ppsqm"
           },
           "rents": {
             "anyOf": [
@@ -4257,6 +4533,18 @@
           "dist_m": {
             "title": "Dist M",
             "type": "number"
+          },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true meublé, false non meublé, null : l'annonce ne le dit pas",
+            "title": "Furnished"
           },
           "id": {
             "title": "Id",
@@ -5415,6 +5703,18 @@
       "RentMarket": {
         "description": "« Loyers aux alentours » d'une location, en euros par mois.",
         "properties": {
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "État de l'annonce affichée : true meublé, false non meublé, null si elle ne le dit pas",
+            "title": "Furnished"
+          },
           "nearby": {
             "default": [],
             "items": {
@@ -5461,11 +5761,16 @@
         "type": "object"
       },
       "RentReference": {
-        "description": "« Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges\ncomprises et non meublé.",
+        "description": "« Carte des loyers » (ANIL) : le loyer estimé de ce logement, charges\ncomprises. C'est un loyer non meublé, sauf pour une annonce meublée : il est\nalors augmenté de la prime du meublé et n'a pas d'intervalle.",
         "properties": {
           "commune": {
             "title": "Commune",
             "type": "string"
+          },
+          "furnished": {
+            "description": "true : estimation meublée ; false : non meublée, y compris quand l'annonce ne dit pas son état",
+            "title": "Furnished",
+            "type": "boolean"
           },
           "high": {
             "anyOf": [
@@ -5476,6 +5781,7 @@
                 "type": "null"
               }
             ],
+            "description": "Absent pour une estimation meublée",
             "title": "High"
           },
           "low": {
@@ -5487,7 +5793,20 @@
                 "type": "null"
               }
             ],
+            "description": "Absent pour une estimation meublée",
             "title": "Low"
+          },
+          "premium_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prime du meublé comprise dans `rent`, en % ; absente si non meublé",
+            "title": "Premium Pct"
           },
           "rent": {
             "title": "Rent",
@@ -5501,14 +5820,62 @@
         "required": [
           "commune",
           "year",
-          "rent"
+          "rent",
+          "furnished"
         ],
         "title": "RentReference",
         "type": "object"
       },
-      "RentSummary": {
-        "description": "The monthly rents asked for comparable rentals, at one scale.",
+      "RentSide": {
+        "description": "The comparable rentals announced as furnished, or as unfurnished.",
         "properties": {
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loyer mensuel médian, absent sous 3 annonces",
+            "title": "Median"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "title": "RentSide",
+        "type": "object"
+      },
+      "RentSides": {
+        "description": "Both sides of a `RentSummary`. An ad that does not say is in neither.",
+        "properties": {
+          "furnished": {
+            "$ref": "#/components/schemas/RentSide"
+          },
+          "unfurnished": {
+            "$ref": "#/components/schemas/RentSide"
+          }
+        },
+        "required": [
+          "furnished",
+          "unfurnished"
+        ],
+        "title": "RentSides",
+        "type": "object"
+      },
+      "RentSummary": {
+        "description": "The monthly rents asked for comparable rentals, at one scale: all of\nthem together, then each side apart in `by_furnishing`.",
+        "properties": {
+          "by_furnishing": {
+            "$ref": "#/components/schemas/RentSides",
+            "description": "Les mêmes locations, meublées et non meublées à part ; une annonce qui ne le dit pas n'est dans aucune des deux"
+          },
           "median": {
             "anyOf": [
               {
@@ -5584,7 +5951,8 @@
         },
         "required": [
           "scope",
-          "n"
+          "n",
+          "by_furnishing"
         ],
         "title": "RentSummary",
         "type": "object"
@@ -6401,6 +6769,17 @@
             ],
             "title": "Budget Max"
           },
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furnished"
+          },
           "goal": {
             "anyOf": [
               {
@@ -7100,6 +7479,17 @@
       },
       "ZoneCompare": {
         "properties": {
+          "furnished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Furnished"
+          },
           "kind": {
             "enum": [
               "all",
@@ -7440,6 +7830,24 @@
       },
       "ZoneRents": {
         "properties": {
+          "by_furnishing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByFurnishing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "caveats": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
           "dominant_type": {
             "anyOf": [
               {
@@ -7521,6 +7929,24 @@
       },
       "ZoneYield": {
         "properties": {
+          "by_furnishing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByFurnishing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "caveats": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
           "gross_yield_pct": {
             "anyOf": [
               {
@@ -7539,6 +7965,17 @@
           "n_sales": {
             "title": "N Sales",
             "type": "integer"
+          },
+          "rent_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rent Source"
           },
           "sale_basis": {
             "anyOf": [
@@ -10769,6 +11206,24 @@
             }
           },
           {
+            "description": "true : meublé, false : non meublé. Une annonce qui ne le dit pas n'est retenue par aucun des deux",
+            "in": "query",
+            "name": "furnished",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true : meublé, false : non meublé. Une annonce qui ne le dit pas n'est retenue par aucun des deux",
+              "title": "Furnished"
+            }
+          },
+          {
             "in": "query",
             "name": "dpe_max",
             "required": false,
@@ -11706,6 +12161,24 @@
               "title": "Kind",
               "type": "string"
             }
+          },
+          {
+            "description": "loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec la répartition dans by_furnishing",
+            "in": "query",
+            "name": "furnished",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec la répartition dans by_furnishing",
+              "title": "Furnished"
+            }
           }
         ],
         "responses": {
@@ -11943,6 +12416,24 @@
                 }
               ],
               "title": "Rooms Min"
+            }
+          },
+          {
+            "description": "true : meublé, false : non meublé. Une annonce qui ne le dit pas n'est retenue par aucun des deux",
+            "in": "query",
+            "name": "furnished",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true : meublé, false : non meublé. Une annonce qui ne le dit pas n'est retenue par aucun des deux",
+              "title": "Furnished"
             }
           },
           {
@@ -12501,6 +12992,24 @@
               ],
               "title": "Kind",
               "type": "string"
+            }
+          },
+          {
+            "description": "loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec la répartition dans by_furnishing",
+            "in": "query",
+            "name": "furnished",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec la répartition dans by_furnishing",
+              "title": "Furnished"
             }
           }
         ],

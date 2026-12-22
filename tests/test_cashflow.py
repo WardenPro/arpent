@@ -26,6 +26,12 @@ BARE = {"co_ownership_annual": 0, "property_tax_annual": 600, "insurance_annual"
             "management_pct": 0, "maintenance_pct": 0, "vacancy_months": 0, "unpaid_pct": 0}
 
 
+# Said when the calculator does not know which state the rent is for.
+UNKNOWN_STATE = ("Meublé ou non, l'état du logement n'est pas donné : les régimes de location nue "
+                 "et LMNP sont comparés au même loyer, alors qu'un meublé se loue en général plus "
+                 "cher.")
+
+
 def run(price=100_000, rent=600, regime="micro_foncier", bracket=11, payment=400.0,
         down=None, terms=None, **home):
     return rental_cashflow(Rental(price, rent, **{**BARE, **home}), Tax(regime, bracket),
@@ -305,7 +311,7 @@ def test_warnings_are_worded():
     assert reel["annual"]["income_tax"] == -198
     lmnp = run(regime="lmnp_reel", payment=0)
     assert lmnp["warnings"] == ["LMNP au réel : depuis 2025, les amortissements déduits sont "
-                                "réintégrés dans la plus-value à la revente."]
+                                "réintégrés dans la plus-value à la revente.", UNKNOWN_STATE]
     loss = run(regime="lmnp_reel", payment=0, property_tax_annual=9000)
     assert loss["warnings"][0] == (
         "Résultat fiscal négatif (−1\u202f800 €) : impôt nul, et ce déficit est reportable sur "
@@ -939,7 +945,8 @@ def test_the_figures_the_sums_ran_on_are_given_back():
     assert given["figures"] == {
         "vacancy_months": 0.5, "unpaid_pct": 1, "maintenance_pct": 2, "management_pct": 7,
         "insurance_annual": 150, "co_ownership_annual": 300, "property_tax_annual": 700,
-        "down_payment": None, "tax_bracket_pct": 11}  # a payment given: no apport
+        "down_payment": None, "tax_bracket_pct": 11, "furnished": None,
+        "furnished_premium_pct": None}  # a payment given: no apport
     defaults = rental_cashflow(Rental(100_000, 600), Tax(), borrowing.LoanTerms(), 10_000.4)
     assert defaults["figures"] == {
         "vacancy_months": DEFAULTS["vacancy_months"], "unpaid_pct": DEFAULTS["unpaid_pct"],
@@ -947,4 +954,5 @@ def test_the_figures_the_sums_ran_on_are_given_back():
         "management_pct": DEFAULTS["management_pct"],
         "insurance_annual": DEFAULTS["insurance_annual"],
         "co_ownership_annual": DEFAULTS["co_ownership_annual"], "property_tax_annual": 600,
-        "down_payment": 10_000, "tax_bracket_pct": DEFAULTS["tax_bracket_pct"]}
+        "down_payment": 10_000, "tax_bracket_pct": DEFAULTS["tax_bracket_pct"],
+        "furnished": None, "furnished_premium_pct": None}

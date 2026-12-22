@@ -1,3 +1,4 @@
+import type { ByFurnishing } from '../api/client'
 import type { BuildingSheet, CompareTab, Zone, ZoneCompare } from '../api/map'
 
 /** Test fixtures shared by the panel tests and the page test. */
@@ -22,6 +23,18 @@ export const TABS: CompareTab[] = [
   source: available ? 'source' : null,
   reason: available ? null : 'donnée non disponible',
 }))
+
+/** Enough furnished ads for figures, too few of the others. */
+export const SPLIT: ByFurnishing = {
+  furnished: {
+    n: 12,
+    rent_ppsqm: 18.2,
+    rent_median: 850,
+    yield_pct: 5.1,
+    sale_basis: 'appartements',
+  },
+  unfurnished: { n: 2, rent_ppsqm: null, rent_median: null, yield_pct: null, sale_basis: null },
+}
 
 export function zone(code: string, extra: Partial<Zone> = {}): Zone {
   return {
@@ -51,7 +64,14 @@ export function zone(code: string, extra: Partial<Zone> = {}): Zone {
       total: 100,
       passoires_pct: 20,
     },
-    rents: { scope: 'commune', n: 5, median_ppsqm: 16.5, median_rent: 640, dominant_type: null },
+    rents: {
+      scope: 'commune',
+      n: 5,
+      median_ppsqm: 16.5,
+      median_rent: 640,
+      dominant_type: null,
+      caveats: [],
+    },
     yield: {
       scope: 'commune',
       gross_yield_pct: 4.2,
@@ -59,6 +79,7 @@ export function zone(code: string, extra: Partial<Zone> = {}): Zone {
       sale_basis: 'tous logements',
       n_rents: 5,
       n_sales: 300,
+      caveats: [],
     },
     doctors: { radius_m: 650, n: 7 },
     errors: {},
@@ -81,8 +102,8 @@ export const COMPARE: ZoneCompare = {
         total: 100,
         passoires_pct: 0,
       },
-      rents: { scope: 'commune', n: 0 },
-      yield: { scope: 'commune', gross_yield_pct: null, n_rents: 0, n_sales: 3 },
+      rents: { scope: 'commune', n: 0, caveats: [] },
+      yield: { scope: 'commune', gross_yield_pct: null, n_rents: 0, n_sales: 3, caveats: [] },
       doctors: { radius_m: 2000, n: 1 },
     }),
   ],

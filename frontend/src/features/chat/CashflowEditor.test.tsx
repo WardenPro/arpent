@@ -486,6 +486,7 @@ describe('the form, field by field', () => {
       'Prix (€)',
       'Loyer (€/mois)',
       'Dont charges comprises (€/mois) par défaut',
+      'Prime du meublé (%) sans effet, état inconnu',
       'Logements (immeuble entier) par défaut',
       'Surface habitable (m²) facultative',
       'Travaux à l’achat (€) par défaut',
@@ -553,21 +554,22 @@ describe('the form, field by field', () => {
       price: 1,
       rent_monthly: 2,
       rent_charges_monthly: 3,
-      units: 4,
-      surface: 5,
-      works_cost: 6,
-      property_tax_annual: 7,
-      co_ownership_annual: 8,
-      insurance_annual: 9,
-      maintenance_pct: 10,
-      management_pct: 11,
-      vacancy_months: 12,
-      unpaid_pct: 13,
-      furniture_cost: 14,
-      down_payment: 15,
-      monthly_payment: 16,
-      years: 17,
-      rate_pct: 18,
+      furnished_premium_pct: 4,
+      units: 5,
+      surface: 6,
+      works_cost: 7,
+      property_tax_annual: 8,
+      co_ownership_annual: 9,
+      insurance_annual: 10,
+      maintenance_pct: 11,
+      management_pct: 12,
+      vacancy_months: 13,
+      unpaid_pct: 14,
+      furniture_cost: 15,
+      down_payment: 16,
+      monthly_payment: 17,
+      years: 18,
+      rate_pct: 19,
       tax_regime: 'lmnp_reel',
       tax_bracket_pct: 11,
       new_build: true,
@@ -609,6 +611,95 @@ describe('the form, field by field', () => {
     expect(within(fields).getByRole('combobox', { name: 'Type de bien' })).toHaveDisplayValue(
       'Par défaut : ',
     )
+  })
+
+  it('takes the state of the home and the premium, unknown until said', async () => {
+    const user = userEvent.setup()
+    const premium = {
+      pct: 14,
+      origin: 'national' as const,
+      source: 'INSEE',
+      source_url: null,
+      note: null,
+    }
+    const known = card(
+      item(-29, {
+        inputs: { price: 44500, rent_monthly: 460, furnished: false },
+        figures: { ...item(-29).figures, furnished: false, furnished_premium_pct: 14 },
+        furnished: false,
+        furnished_premium: premium,
+      }),
+    )
+    const spy = open(ASSISTANTS, { [`PUT ${CARD}`]: () => ({ body: known }) })
+    const fields = await form(user)
+    const state = within(fields).getByRole('combobox', { name: 'État du logement pour ce loyer' })
+    expect(options(state)).toEqual([
+      ['', 'Inconnu'],
+      ['true', 'Meublé'],
+      ['false', 'Non meublé'],
+    ])
+    expect(state).toHaveValue('')
+    await user.selectOptions(state, 'Non meublé')
+    await screen.findByText('Carte recalculée : l’assistant lira vos chiffres.')
+    expect(await body(spy, 0)).toEqual({
+      price: 44500,
+      rent_monthly: 460,
+      years: 25,
+      furnished: false,
+    })
+    const pct = await within(fields).findByRole('spinbutton', {
+      name: 'Prime du meublé (%) moyenne nationale',
+    })
+    expect(pct).toHaveAttribute('placeholder', '14')
+
+    // Out of 0–100, nothing is sent and the field says why.
+    fireEvent.change(pct, { target: { value: '101' } })
+    expect(pct).toHaveAttribute('aria-invalid', 'true')
+    const others = within(fields)
+      .getAllByRole('spinbutton')
+      .filter((field) => field !== pct)
+    expect(others.filter((field) => field.hasAttribute('aria-invalid'))).toEqual([])
+    // The premium alone has a ceiling.
+    expect(pct).toHaveAttribute('max', '100')
+    expect(others.filter((field) => field.hasAttribute('max'))).toEqual([])
+    expect(pct).toHaveClass('w-full', 'pointer-coarse:min-h-11')
+    expect(pct).toHaveAccessibleDescription('Prime du meublé : un pourcentage de 0 à 100.')
+    fireEvent.change(pct, { target: { value: '0' } })
+    expect(pct).not.toHaveAttribute('aria-invalid')
+    await waitFor(() => expect(writes(spy)).toHaveLength(2))
+    expect(await body(spy, 1)).toMatchObject({ furnished: false, furnished_premium_pct: 0 })
+
+    // Back to unknown: said by leaving the state out.
+    await user.selectOptions(state, 'Inconnu')
+    await waitFor(() => expect(writes(spy)).toHaveLength(3))
+    expect(await body(spy, 2)).not.toHaveProperty('furnished')
+  })
+
+  it.each([
+    ['local' as const, 'mesurée (commune)'],
+    ['given' as const, 'par défaut'],
+  ])('says where the default premium comes from: %s', async (origin, note) => {
+    const user = userEvent.setup()
+    open(
+      card(
+        item(-29, {
+          inputs: { price: 44500, rent_monthly: 460, furnished: true },
+          furnished: true,
+          furnished_premium: { pct: 9, origin, source: 's', source_url: null, note: null },
+        }),
+      ),
+    )
+    const fields = await form(user)
+    expect(within(fields).getByRole('combobox', { name: /^État du logement/ })).toHaveValue('true')
+    expect(
+      within(fields).getByRole('spinbutton', { name: `Prime du meublé (%) ${note}` }),
+    ).toBeInTheDocument()
+  })
+
+  it('refuses a premium out of its range', () => {
+    const draft = draftOf({ price: 1, rent_monthly: 1, furnished: true })
+    expect(problemOf({ ...draft, furnished_premium_pct: '100' })).toBeNull()
+    expect(problemOf({ ...draft, furnished_premium_pct: '-1' })).toBe('premium')
   })
 
   it('keeps a required figure required, and the form never submits', async () => {
@@ -739,6 +830,7 @@ describe('the form’s figures', () => {
     expect(draft.vacancy_months).toBe('')
     expect(draft.tax_regime).toBe('')
     expect(draft.new_build).toBe(false)
+    expect(figuresOf(draft)).not.toHaveProperty('furnished')
     expect(figuresOf(draft)).toEqual({
       price: 44500,
       rent_monthly: 460,

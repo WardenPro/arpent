@@ -1,6 +1,7 @@
 import { Star, Trash2, X } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useZoneCompare, type CompareTab, type SectionKind, type Zone } from '../../../api/map'
+import { Caveats, FurnishingSplit } from '../FurnishingSplit'
 import { Skeleton, SkeletonGroup } from '../../../components/Skeleton'
 import {
   DPE_COLORS,
@@ -21,6 +22,8 @@ type Props = {
   onCodesChange: (codes: string[]) => void
   onClose: () => void
   kind?: SectionKind
+  /** The rentals behind the rents and the yields: all of them when unset. */
+  furnished?: boolean
   className?: string
 }
 
@@ -55,8 +58,16 @@ const SOURCE: Record<string, string> = {
  * tabs a real dataset backs are enabled; the others stay listed, greyed,
  * « donnée non disponible » — no figure is ever made up.
  */
-export function ZoneComparePanel({ codes, onCodesChange, onClose, kind, className = '' }: Props) {
-  const query = useZoneCompare(codes, kind)
+export function ZoneComparePanel({
+  codes,
+  onCodesChange,
+  onClose,
+  kind,
+  furnished,
+  // Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
+  className = '',
+}: Props) {
+  const query = useZoneCompare(codes, kind, furnished)
   const [tab, setTab] = useState('prix')
   const tabs = query.data?.tabs ?? FALLBACK_TABS
   const byCode = new Map((query.data?.zones ?? []).map((z) => [z.code, z]))
@@ -192,14 +203,16 @@ export function ZoneComparePanel({ codes, onCodesChange, onClose, kind, classNam
             </button>
           </p>
         ) : current ? (
-          <TabBody tab={current.key} zones={zones} />
+          <TabBody tab={current.key} zones={zones} furnished={furnished} />
         ) : null}
       </div>
     </section>
   )
 }
 
-function TabBody({ tab, zones }: { tab: string; zones: Zone[] }) {
+type RentalProps = { zones: Zone[]; furnished?: boolean }
+
+function TabBody({ tab, zones, furnished }: RentalProps & { tab: string }) {
   switch (tab) {
     case 'prix':
       return <Prices zones={zones} />
@@ -208,9 +221,9 @@ function TabBody({ tab, zones }: { tab: string; zones: Zone[] }) {
     case 'dpe':
       return <Dpe zones={zones} />
     case 'loyers':
-      return <Rents zones={zones} />
+      return <Rents zones={zones} furnished={furnished} />
     case 'rendement':
-      return <Yields zones={zones} />
+      return <Yields zones={zones} furnished={furnished} />
     case 'medecins':
       return <Doctors zones={zones} />
     default:
@@ -490,15 +503,31 @@ function Dpe({ zones }: { zones: Zone[] }) {
   )
 }
 
-function Rents({ zones }: { zones: Zone[] }) {
+/** « meublées » or « non meublées », when one side of the rentals was asked for. */
+const sideName = (furnished?: boolean) =>
+  furnished === undefined ? '' : furnished ? 'meublées' : 'non meublées'
+
+/**
+ * The caveats of each zone, and apart those several zones share word for word:
+ * said once under the list rather than again and again.
+ */
+function sortCaveats(zones: Zone[], of: (z: Zone) => string[] | undefined) {
+  const all = zones.flatMap((z) => of(z) ?? [])
+  const shared = [...new Set(all.filter((line, i) => all.indexOf(line) !== i))]
+  return { shared, own: (z: Zone) => (of(z) ?? []).filter((line) => !shared.includes(line)) }
+}
+
+function Rents({ zones, furnished }: RentalProps) {
+  const side = sideName(furnished)
+  const caveats = sortCaveats(zones, (z) => z.rents?.caveats)
   return (
     <>
-      <Heading>Loyers demandés €/m²/mois · annonces en cache</Heading>
+      <Heading>Loyers demandés €/m²/mois · annonces {side && `${side} `}en cache</Heading>
       <ul className="space-y-2">
         {zones.map((z, i) => (
           <ZoneLine key={z.code} zone={z} index={i} tab="loyers">
             {z.rents && z.rents.n > 0 ? (
-              <span>
+              <>
                 <span className="font-medium tabular-nums">
                   {z.rents.median_ppsqm != null
                     ? `${z.rents.median_ppsqm.toLocaleString('fr-FR')} €/m²`
@@ -507,21 +536,31 @@ function Rents({ zones }: { zones: Zone[] }) {
                 <span className="text-muted">
                   · {plural(z.rents.n, 'annonce', 'annonces')} · commune
                 </span>
-              </span>
+                {z.rents.by_furnishing && <FurnishingSplit split={z.rents.by_furnishing} />}
+              </>
             ) : (
-              <span className="text-muted">aucune location en cache</span>
+              <span className="text-muted">
+                aucune location {side && `${side.slice(0, -1)} `}en cache
+              </span>
             )}
+            {/* Even over no rent: the ads a filter leaves out may be why. */}
+            <Caveats lines={caveats.own(z)} />
           </ZoneLine>
         ))}
       </ul>
+      <Caveats lines={caveats.shared} />
     </>
   )
 }
 
-function Yields({ zones }: { zones: Zone[] }) {
+function Yields({ zones, furnished }: RentalProps) {
+  const side = sideName(furnished)
+  const caveats = sortCaveats(zones, (z) => z.yield?.caveats)
   return (
     <>
-      <Heading>Rendement brut · loyers demandés / ventes signées</Heading>
+      <Heading>
+        Rendement brut · loyers demandés{side && ` (locations ${side})`} / ventes signées
+      </Heading>
       <ul className="space-y-2">
         {zones.map((z, i) => {
           const y = z.yield
@@ -538,10 +577,15 @@ function Yields({ zones }: { zones: Zone[] }) {
                   {plural(y?.n_sales ?? 0, 'vente', 'ventes')})
                 </span>
               )}
+              {y?.by_furnishing && y.n_rents > 0 && (
+                <FurnishingSplit split={y.by_furnishing} figure="yield" />
+              )}
+              <Caveats lines={caveats.own(z)} />
             </ZoneLine>
           )
         })}
       </ul>
+      <Caveats lines={caveats.shared} />
     </>
   )
 }
