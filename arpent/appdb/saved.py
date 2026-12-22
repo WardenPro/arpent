@@ -47,6 +47,7 @@ def add_favorite(db: Session, user_id: str, listing_id: str, snapshot: str) -> b
         found.snapshot = snapshot
         return False
     count = db.scalar(select(func.count()).select_from(Favorite).where(Favorite.user_id == user_id))
+    # equivalent mutant: a count is a number, never None; « or » is for the type checker
     if (count or 0) >= MAX_FAVORITES:
         raise SavedError(f"au plus {MAX_FAVORITES} favoris", 409)
     db.add(Favorite(user_id=user_id, listing_id=listing_id, snapshot=snapshot))
@@ -63,7 +64,7 @@ def validate_query(query: str) -> str:
     """The saved query must be one the explorer (and the alert worker) can run."""
     if cars.hidden_search(query):
         raise SavedError(cars.REFUSED, 409)
-    pairs = parse_qsl(query, keep_blank_values=False, strict_parsing=False)
+    pairs = parse_qsl(query)
     filters = {k: v for k, v in pairs if k not in VIEW_KEYS}
     unknown = set(filters) - set(CacheQuery.model_fields)
     if unknown or len(pairs) != len({k for k, _ in pairs}):
@@ -92,6 +93,7 @@ def _encoded(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)  # JavaScript writes 250000, not 250000.0
     # `quote_plus` differs from URLSearchParams on these two characters only.
+    # equivalent mutant: « XX*XX »: a letter is always safe
     return quote_plus(str(value), safe="*").replace("~", "%7E")
 
 
@@ -130,6 +132,7 @@ def save_search(db: Session, user_id: str, name: str, query: str, **options: Any
     """`options`: the alerts and the veille, by column name (`SavedSearchIn`)."""
     query = validate_query(query)
     count = db.scalar(select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user_id))
+    # equivalent mutant: a count is a number, never None; « or » is for the type checker
     if (count or 0) >= MAX_SEARCHES:
         raise SavedError(f"au plus {MAX_SEARCHES} recherches", 409)
     row = SavedSearch(user_id=user_id, name=name.strip(), query=query, **options)
