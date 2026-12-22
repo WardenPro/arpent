@@ -44,6 +44,7 @@ class CarsOff(ValueError):
 
 
 def enabled() -> bool:
+    # equivalent mutant: any default that is not one of the « yes » below leaves them off
     return os.getenv("ARPENT_CARS", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 
