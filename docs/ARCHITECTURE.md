@@ -26,6 +26,7 @@ est distinct du stockage des annonces et de leur historique (`store.py`).
 | Changer un transport | `browser.py`, `brd.py`, `proxy_client.py` | Réseau, navigateur, TLS et coût ; ne pas y calculer les scores. |
 | Changer un outil MCP | `server.py` | Validation et orchestration des fonctions métier. |
 | Changer le classement | `scoring.py`, `hedonic.py`, `market.py` | Modèles réutilisés par MCP et carte. |
+| Changer le prix d'offre conseillé | `offer.py`, `tools/listing_offer.py` | Calcul pur et ses hypothèses nommées ; lecture de l'annonce et de ses ventes. |
 | Adapter les scores à la carte | `web/ranking.py` | Cohortes et champs JSON de présentation. |
 | Changer les lectures de la carte | `web/data.py` et `duck.py` | SQL de lecture et connexion DuckDB. |
 | Changer la carte historique | `web/app.py`, `web/static/` | Routes Starlette et interface servie sur `/legacy`. |

@@ -20,6 +20,7 @@ export const LABELS: Record<string, string> = {
   list_sites: 'Sites d’annonces',
   listings_gap: 'Écart au marché',
   listings_stats: 'Statistiques d’annonces',
+  offer_advice: 'Prix d’offre conseillé',
   opendata_market: 'Prix par commune',
   parcel: 'Cadastre et zonage',
   pois: 'Écoles et commerces',

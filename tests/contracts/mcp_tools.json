@@ -991,6 +991,34 @@
       "type": "object"
     }
   },
+  "offer_advice": {
+    "description_head": "How much to offer for a cached property on sale — computed, free, never",
+    "input": {
+      "properties": {
+        "listing_id": {
+          "title": "Listing Id",
+          "type": "string"
+        },
+        "works": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Works"
+        }
+      },
+      "required": [
+        "listing_id"
+      ],
+      "title": "offer_adviceArguments",
+      "type": "object"
+    }
+  },
   "opendata_market": {
     "description_head": "Real-estate market price statistics per commune, from OpenDataSoft DVF.",
     "input": {

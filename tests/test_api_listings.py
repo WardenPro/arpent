@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 
 import httpx
 import pytest
@@ -300,6 +301,88 @@ def test_budget_build_ignores_what_is_not_a_price():
         "listing_id": "y", "kind": "rent", "rent": borrowing.rent_budget(1)}
     rent = listing_budget.build({"id": "y", "kind": "for_rent", "price": 700.0}, None, terms)
     assert rent == {"listing_id": "y", "kind": "rent", "rent": borrowing.rent_budget(700)}
+
+
+# ------------------------------------------------------------------- offer
+
+def test_offer_of_a_sale_is_the_assistants_own_answer(api):
+    from arpent.tools import listing_offer
+
+    r = api.get("/api/v1/listings/seaview/offer")
+    assert r.status_code == 200
+    body = r.json()
+    assert body == listing_offer.find("seaview")
+    assert body["listing_id"] == "seaview" and body["status"] == "advice"
+    a = body["advice"]
+    assert 0 < a["opening"] <= a["target"] <= a["ceiling"] <= a["price"] == 90_000
+    assert sum(x["amount"] or 0 for x in a["lines"]) == a["target"]
+
+
+def test_offer_counts_the_readers_works(api):
+    plain = api.get("/api/v1/listings/seaview/offer").json()["advice"]
+    body = api.get("/api/v1/listings/seaview/offer", params={"works": 40_000}).json()["advice"]
+    assert plain["works"] == 0 and body["works"] == 40_000
+    assert body["target"] < plain["target"]
+    assert next(x for x in body["lines"] if x["key"] == "works")["amount"] == -40_000
+
+
+def test_offer_reads_the_price_history(api, explorer):  # noqa: F811
+    now = int(time.time())
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.executemany("INSERT INTO price_history VALUES ('seaview', ?, ?, NULL)",
+                     [(now - 86400 * 90, 99_000), (now - 86400 * 30, 90_000)])
+    conn.commit()
+    conn.close()
+    lines = {x["key"]: x for x in
+             api.get("/api/v1/listings/seaview/offer").json()["advice"]["lines"]}
+    assert lines["cuts"]["label"] == "1 baisse déjà faite"
+    assert lines["time"]["detail"].startswith("30 jours au prix actuel")
+
+
+@pytest.mark.parametrize("sql, said", [
+    ("UPDATE listings SET kind = 'for_rent' WHERE id = 'seaview'", "Location"),
+    ("UPDATE listings SET property_type = 'immeuble' WHERE id = 'seaview'", "Immeuble entier"),
+    ("UPDATE listings SET surface = NULL WHERE id = 'seaview'", "Surface absente"),
+    ("UPDATE listings SET lat = 43.0, lng = 5.0 WHERE id = 'seaview'", "Moins de 8 ventes"),
+])
+def test_offer_says_why_there_is_none(api, explorer, sql, said):  # noqa: F811
+    _edit(explorer, sql)
+    r = api.get("/api/v1/listings/seaview/offer")
+    assert r.status_code == 200
+    assert r.json()["status"] == "refused" and r.json()["advice"] is None
+    assert said in r.json()["reason"]
+
+
+def test_offer_unknown_id_or_invalid_works(api):
+    r = api.get("/api/v1/listings/nope/offer")
+    assert r.status_code == 404 and r.json()["detail"] == "annonce introuvable"
+    assert api.get("/api/v1/listings/bad%20id/offer").status_code == 422
+    for bad in (-1, 1e9 + 1, "nan", "inf"):
+        assert api.get("/api/v1/listings/seaview/offer",
+                       params={"works": bad}).status_code == 422, bad
+    for edge in (0, 1e9):
+        assert api.get("/api/v1/listings/seaview/offer",
+                       params={"works": edge}).status_code == 200, edge
+
+
+def test_offer_missing_database_is_a_503(tmp_path, monkeypatch):
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(tmp_path / "missing" / "dvf.duckdb"))
+    monkeypatch.setattr(duck, "_con", None)
+    with TestClient(main.create_app(require_auth=False), raise_server_exceptions=False) as c:
+        r = c.get("/api/v1/listings/seaview/offer")
+    duck.close()
+    assert r.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_offer_advice_tool(explorer):  # noqa: F811
+    from arpent.server import offer_advice
+    from arpent.tools import listing_offer
+
+    assert await offer_advice("seaview", works=5_000) == listing_offer.find("seaview", 5_000)
+    assert "annonce inconnue" in (await offer_advice("nope"))["error"]
+    for bad in (-1.0, float("nan"), float("inf")):
+        assert "montant positif" in (await offer_advice("seaview", works=bad))["error"]
 
 
 def test_cards_keep_the_requested_order_and_skip_unknown_ids(api):

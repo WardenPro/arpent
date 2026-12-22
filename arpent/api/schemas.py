@@ -298,6 +298,48 @@ class ListingBudget(BaseModel):
     rent: Optional[RentBudget] = None
 
 
+class OfferLine(BaseModel):
+    """One step from the nearby sales to the target; the amounts add up to it."""
+
+    key: Literal["sales", "works", "asking", "time", "cuts", "rounding"]
+    label: str
+    amount: Optional[int] = Field(None, description="En euros, signé ; absent quand rien n'est compté")
+    detail: str
+    source: Optional[str] = None
+    assumed: bool = Field(False, description="Une hypothèse, pas une mesure")
+
+
+class OfferAdvice(BaseModel):
+    """What to offer for an ad on sale. An estimate, never above the asking price."""
+
+    opening: int = Field(description="Première offre")
+    target: int = Field(description="Offre visée : la somme des lignes")
+    ceiling: int = Field(description="Plafond à ne pas dépasser")
+    price: int = Field(description="Prix affiché")
+    position: Literal["below", "at", "above"] = Field(
+        description="Le prix affiché, travaux compris, contre les ventes proches")
+    gap_pct: float = Field(description="Écart du prix affiché, travaux compris, aux ventes proches ; "
+                                       "négatif en dessous")
+    verdict: str
+    confidence: Literal["medium", "high"] = Field(description="Sous `medium`, aucun prix n'est donné")
+    n_sales: int
+    radius_m: int
+    margin_pct: float = Field(description="Précision de la médiane des ventes, en ± %")
+    works: int = Field(description="Travaux saisis par le lecteur ; 0 : non comptés")
+    lines: list[OfferLine]
+    checks: list[str] = Field(description="À vérifier avant d'offrir, non compté dans le prix")
+    assumptions: list[str]
+
+
+class ListingOffer(BaseModel):
+    """« Prix d'offre conseillé » : `advice`, ou la raison (`reason`) de son absence."""
+
+    listing_id: str
+    status: Literal["advice", "refused"]
+    reason: Optional[str] = None
+    advice: Optional[OfferAdvice] = None
+
+
 class ApiError(BaseModel):
     detail: str
 

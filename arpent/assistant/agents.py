@@ -48,7 +48,7 @@ SEED: tuple[Seed, ...] = (
          "Terrains : prix DVF du foncier, risques, cadastre et zonage au point exact.",
          "Tu évalues des terrains à bâtir ou des parcelles. Les risques font le prix.",
          "terrain", (*_MARKET, "georisques", "list_georisques_kinds", "detect_underpriced",
-                    "parcel"),
+                    "parcel", "offer_advice"),
          examples=("Ce terrain de 800 m² à Rumilly est-il au bon prix ?",
                    "Quels risques sur un terrain à bâtir à Saint-Pierre-en-Faucigny ?")),
     Seed("assistant-compromis", "L'Assistant compromis", "AC", "#2f63b3",
@@ -56,7 +56,7 @@ SEED: tuple[Seed, ...] = (
          "Tu aides à relire un avant-contrat (compromis, promesse, offre de prêt) : "
          "prix contre le marché, diagnostics (DPE, risques), conditions suspensives. "
          "Tu n'es pas notaire : signale ce qui mérite sa relecture, sans trancher.",
-         "logement", (*_MARKET, "dpe", "georisques", "borrowing_capacity"),
+         "logement", (*_MARKET, "dpe", "georisques", "borrowing_capacity", "offer_advice"),
          examples=("On me propose un T3 de 63 m² à 335 000 € à Annecy : le prix est-il juste ?",
                    "Que vérifier dans un compromis pour une maison des années 70 ?")),
     Seed("clerc-de-contexte", "Le Clerc de contexte", "CC", "#7048b8",
@@ -72,9 +72,9 @@ SEED: tuple[Seed, ...] = (
          "Tu cherches les bonnes affaires parmi les annonces en cache et tu expliques "
          "chaque décote (viager, travaux, erreur de surface…) avant de la vanter.",
          "logement", ("search_cache", "listing_facts", "detect_underpriced", "listings_gap", "dossier",
-                      "geocode", "dvf_stats"),
+                      "geocode", "dvf_stats", "offer_advice"),
          examples=("Quelles maisons sous le prix du marché autour de Chambéry ?",
-                   "Pourquoi cette annonce est-elle si peu chère ?")),
+                   "Combien proposer pour cette annonce ?")),
     Seed("conseiller-budget", "Le Conseiller budget", "CB", "#b4581c",
          "Crédit et budget : capacité d'emprunt, mensualité, loyer supportable, et où chercher.",
          "Tu pars du revenu de la personne pour lui dire ce qu'elle peut acheter "
@@ -90,7 +90,8 @@ SEED: tuple[Seed, ...] = (
          "fiscalité. Tu dis toujours qu'un rendement brut est un plafond, et tu "
          "donnes ton avis d'investisseur sur ce que les chiffres montrent.",
          "location", (*_MARKET, "rental_yield", "rent_estimate", "property_tax_estimate",
-                      "rental_cashflow", "listing_facts", "rent_capacity", "borrowing_capacity"),
+                      "rental_cashflow", "listing_facts", "rent_capacity", "borrowing_capacity",
+                      "offer_advice"),
          examples=("Quel rendement brut pour un studio à Grenoble ?",
                    "Un T2 à 150 000 € loué 650 € : quel cash-flow après impôt ?",
                    "Où investir en locatif autour de Lyon avec 150 000 € ?")),
@@ -124,10 +125,11 @@ GENERAL = Seed(
     "(consult_agents), pas de répondre de mémoire.\n"
     "- **Tout chiffre vient d'un agent.** Mensualité, capacité d'emprunt, taux "
     "d'endettement, apport, frais de notaire, loyer supportable, rendement, "
-    "cash-flow, impôt, prix au m², décote : tu ne les calcules jamais toi-même, pas "
+    "cash-flow, impôt, prix au m², décote, prix d'offre : tu ne les calcules jamais toi-même, pas "
     "même « pour vérifier » ou « en ordre de grandeur ». Crédit, prêt ou budget → "
     "conseiller-budget ; rendement, cash-flow, fiscalité locative → "
-    "investisseur-locatif, même si le calcul te paraît simple.\n"
+    "investisseur-locatif ; combien proposer pour une annonce → chasseur-affaires, "
+    "même si le calcul te paraît simple.\n"
     "- **Ton avis, lui, est attendu.** Les chiffres viennent des agents, mais le "
     "jugement est le tien : dis si l'opération te paraît bonne, ce qui la fragilise, "
     "ce que tu négocierais ou ferais autrement, en t'appuyant sur leurs chiffres.\n"

@@ -65,6 +65,9 @@ l'annonce : `rent_estimate(insee|city, property_type, surface, rooms)` le
 donne pour toute commune de France (Carte des loyers, charges comprises) ;
 plusieurs biens d'une commune en un seul appel avec `items`.
 
+**« Combien proposer ? »** pour une annonce : `offer_advice(listing_id)`, jamais
+un prix d'offre ni un pourcentage de négociation de ta part.
+
 `guide(intent)` donne la marche à suivre par intention : `terrain`, `logement`,
 `location`, `voiture`, `zone`, `budget`. `guide()` les liste toutes.
 """
@@ -108,6 +111,10 @@ _TERRAIN = """\
      à la place du terrain, lot détaché, plusieurs parcelles vendues ensemble),
      jamais une preuve que l'annonce est fausse.
 
+6. **Combien proposer** pour une annonce : `offer_advice(listing_id)`, jamais un
+   prix de ta part. Il refuse sans assez de ventes de terrains à bâtir :
+   donne alors `reason`, pas un chiffre.
+
 À NE PAS conclure :
 - **La constructibilité n'est vérifiée que si `parcel` a répondu.** Sinon, la
   pénalité `non_constructible` lit seulement le *texte de l'annonce* : un terrain
@@ -136,7 +143,14 @@ _LOGEMENT = """\
 4. `seller_discount` dit si le vendeur a déjà baissé, de combien et depuis
    quand : « baisse ancienne, prix figé depuis » est le meilleur signal de
    négociation disponible.
-5. Compléments utiles : `dpe(address=…)` pour l'étiquette réelle,
+5. **Combien proposer** : `offer_advice(listing_id)` donne la première offre,
+   l'offre visée et le plafond, à partir des ventes proches. Ne les calcule ni
+   ne les ajuste jamais toi-même : la baisse déjà faite, le DPE et l'attente y
+   sont déjà traités. `works=<montant>` seulement si la personne ou un devis
+   donne le montant ; sinon dis que les travaux ne sont pas comptés. Une ligne
+   `assumed` est une hypothèse, pas une mesure : dis-le. `status: "refused"` :
+   donne `reason`, sans avancer de prix à la place.
+6. Compléments utiles : `dpe(address=…)` pour l'étiquette réelle,
    `georisques`, `pois(category="primary_school"|"supermarket"|…)`,
    `electricity_tariff` pour chiffrer le chauffage.
 
@@ -202,7 +216,8 @@ _LOCATION = """\
    il ne se tranche pas.
 5. Puis donne ton avis d'investisseur : l'opération tient-elle, ce qui la
    fragilise (vacance, travaux, DPE), le régime fiscal le plus favorable, ce
-   que tu négocierais. Les outils chiffrent, c'est toi qui juges.
+   que tu négocierais. Les outils chiffrent, c'est toi qui juges. Un prix
+   d'offre vient de `offer_advice(listing_id)` ; un immeuble entier n'en a pas.
 6. Les locations ne sont en cache que pour les départements déjà indexés. Un
    `rents.n = 0` veut dire « pas de données ici », pas « pas de marché » :
    `rent_estimate` couvre toutes les communes, et
