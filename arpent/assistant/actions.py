@@ -167,6 +167,7 @@ Answer = tuple[str, bool, Optional[dict[str, Any]]]
 
 
 def _answer(payload: dict[str, Any], block: Optional[dict[str, Any]] = None) -> Answer:
+    # equivalent mutant: json reads « ensure_ascii=None » as False
     return json.dumps(payload, ensure_ascii=False), "error" not in payload, block
 
 
@@ -210,6 +211,7 @@ class Actions:
         if name == ADD_FAVORITE.name:
             return await self._add_favorite(str(args.get("listing_id") or ""))
         if name == REMOVE_FAVORITE.name:
+            # equivalent mutant: no ad has "" for id, nor any other made-up default
             return self._remove_favorite(str(args.get("listing_id") or ""))
         if any(args.get(k) for k in ("watch", "watch_every_h")):
             return _error(VEILLE)

@@ -118,6 +118,8 @@ def test_taking_a_favourite_away_is_only_offered(acts, account):
     account.add(Favorite(user_id="other", listing_id="flat", snapshot="{}"))
     account.commit()
     assert refused(acts, "remove_favorite", listing_id="flat") == unknown
+    account.add(Favorite(user_id="me", listing_id="None", snapshot="{}"))
+    account.commit()
     assert refused(acts, "remove_favorite") == unknown
     do(acts, "add_favorite", listing_id="flat")
     assert do(acts, "remove_favorite", listing_id="flat") == (
@@ -229,6 +231,7 @@ def test_what_an_alert_cannot_be(acts, account):
     assert refused(acts, "save_search", name="x", filters=NANCY, alert_new=False,
                    alert_price_drop=False, alert_email=True) == NO_EMAIL_ALONE
     assert refused(acts, "save_search", filters=NANCY) == "valeur invalide : name"
+    assert refused(acts, "save_search", name="x") == "filters : les filtres de la recherche, en objet"
 
 
 NO_PLACE = ("il manque le lieu : une alerte sur toute la France ne sert à rien. Demande à la "
@@ -364,6 +367,6 @@ def test_the_line_of_an_action_in_the_replayed_conversation(block, line):
 
 def test_the_cache_is_asked_for_one_ad_and_one_total(monkeypatch):
     monkeypatch.setattr(cache_search, "cards", lambda ids: [{"id": i} for i in ids if i == "flat"])
-    monkeypatch.setattr(cache_search, "search", lambda cq: {"total": 3.0, "asked": cq})
+    monkeypatch.setattr(cache_search, "search", lambda cq: {"total": {"cq": 3.0}[cq]})
     assert (actions._card("flat"), actions._card("none")) == ({"id": "flat"}, None)
     assert repr(actions._count("cq")) == "3"
