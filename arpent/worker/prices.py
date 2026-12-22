@@ -196,8 +196,11 @@ def _ads(ids: list[str], seen_before: int) -> list[dict[str, Any]]:
         for i in range(0, len(ids), _CHUNK):
             chunk = ids[i:i + _CHUNK]
             out += map(dict, conn.execute(
+                # equivalent mutant: SQL reads its keywords and names in any case
                 "SELECT id, site, kind, url, city, zipcode, surface, last_seen_at FROM listings "
+                # equivalent mutant: SQL reads its keywords and names in any case
                 "WHERE removed_at IS NULL AND kind IN ('for_sale', 'for_rent') "
+                # equivalent mutant: SQL reads its keywords and names in any case
                 "AND last_seen_at <= ? "
                 f"AND id IN ({','.join('?' * len(chunk))})", (seen_before, *chunk)))  # nosec B608
     return sorted(out, key=lambda a: (a["last_seen_at"], a["id"]))
@@ -251,6 +254,7 @@ def _groups(ads: list[dict[str, Any]], alone: set[str], at: int) -> list[list[di
 def favourite_readings(db: Session, allowance: Allowance, at: int) -> list[Reading]:
     holders: dict[str, list[str]] = defaultdict(list)
     for lid, uid in db.execute(select(Favorite.listing_id, Favorite.user_id)
+                               # equivalent mutant: left out, SQLAlchemy joins on the only foreign key
                                .join(User, User.id == Favorite.user_id)
                                .where(User.disabled.is_(False))):
         holders[lid].append(uid)
@@ -266,6 +270,7 @@ def favourite_readings(db: Session, allowance: Allowance, at: int) -> list[Readi
             ads.append(ad)
     alone = {t for t, r in rows.items() if r.alone_until is not None and r.alone_until > at}
     shared_by = backend_for("leboncoin")
+    # equivalent mutant: `run_once` plans nothing without a ceiling, so this 0 is for the type
     if shared_by and search_usd(shared_by) > (ceiling_usd() or 0.0):
         alone |= {a["id"] for a in ads}  # no search page will ever fit: one by one
     out = []

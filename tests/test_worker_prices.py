@@ -282,6 +282,28 @@ def test_an_ad_missing_from_a_shared_page_was_never_read(base):
     assert (_reading("b").tried_at, _reading("b").misses) == (0, 0)
 
 
+def test_an_ad_read_on_its_own_goes_back_to_the_shared_pages_after_a_month(base):
+    uid = _user()
+    now = int(time.time())
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    run(Server({"a": 1}), now=now)
+    server = Server({"a": 1, "b": 1})
+    run(server, now=now + prices.ALONE_DAYS * DAY)
+    assert [name for name, _ in server.calls] == ["search"]
+
+
+def test_two_towns_of_the_same_name_do_not_share_a_page(base):
+    uid = _user()
+    for lid, zipcode in (("a", "93200"), ("b", "97400")):
+        _store(base, lid, city="Saint-Denis", zipcode=zipcode)
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1})
+    run(server)
+    assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
 def test_an_ad_without_a_town_has_none(base):
     assert prices._town({"city": None}) == ""
     assert prices._town({"city": "Nantes 44000"}) == "Nantes"
