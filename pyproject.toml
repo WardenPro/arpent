@@ -104,6 +104,9 @@ dev = [
     # job `mutation-diff`) and the loan maths every night. The script wraps
     # mutmut's config reader and reads its source spans, both from 3.10.
     "mutmut>=3.10,<4",
+    # mutmut's statistics run of the whole suite, on every CPU: nothing else asks
+    # for its workers (`-n`), and mutmut supports them from 3.10.
+    "pytest-xdist>=3.8",
 ]
 postgres = ["psycopg[binary]>=3.1"]
 
