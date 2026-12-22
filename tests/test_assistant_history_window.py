@@ -108,3 +108,4 @@ def test_the_prompt_is_the_one_of_this_agent_and_of_what_it_may_do(slug, monkeyp
             first = service.history(s, chat, agent, **args)[0]
             assert (first.role, first.content) == ("system", f"({paid}, {general}, {acts}){role}")
     assert seen == [False, False, False, True]
+    assert service.system_prompt(agent) == f"(False, {general}, False){role}"
