@@ -33,3 +33,26 @@ test('the map of rents counts one side of the rentals', async ({ page }) => {
   await page.getByRole('button', { name: 'Vente', exact: true }).click()
   await expect(choice).toHaveCount(0)
 })
+
+test('on a phone, the legend folds the two sides under one line; a wide screen shows them', async ({
+  page,
+}) => {
+  await page.goto('/carte')
+  await page.getByRole('button', { name: 'Location', exact: true }).click()
+  const legend = page.getByRole('region', { name: 'Légende' })
+  const line = legend.getByText(/^Meublé [\d,]+ · Non meublé [\d,]+$/)
+  const detail = legend.getByText('Non meublé', { exact: true })
+  if ((page.viewportSize()?.width ?? 1440) >= 768) {
+    await expect(detail).toBeVisible()
+    await expect(line).toHaveCount(0)
+    return
+  }
+  await expect(line).toBeVisible()
+  await expect(detail).toBeHidden()
+  await line.click()
+  await expect(detail).toBeVisible()
+  // The choice of a side is no taller than the choices around it.
+  const height = async (name: string) =>
+    (await page.getByRole('group', { name, exact: true }).boundingBox())?.height
+  expect(await height('Meublé ou non')).toBe(await height('Fond de carte'))
+})

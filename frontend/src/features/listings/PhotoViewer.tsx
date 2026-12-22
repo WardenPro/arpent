@@ -26,6 +26,9 @@ const SWIPE_AT_PX = 64
 const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_PX = 30
 
+// Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
+const NO_CLASS = ''
+
 const GESTURES = ['gesturestart', 'gesturechange', 'gestureend']
 
 const CENTRE: Point = { x: 0, y: 0 }
@@ -96,9 +99,12 @@ export function PhotoViewer({
   const [failed, setFailed] = useState(false)
 
   const fingers = useRef(new Map<number, Point>())
+  // Stryker disable next-line ObjectLiteral: the first finger down sets it before anything reads it
   const gesture = useRef<Gesture>({ view: FIT, from: CENTRE, spread: 0 })
   // Of the whole touch, from the first finger down to the last one up.
+  // Stryker disable next-line BooleanLiteral: the first finger down sets it before anything reads it
   const moved = useRef(false)
+  // Stryker disable next-line BooleanLiteral: the first finger down sets it before anything reads it
   const pinched = useRef(false)
   // Decided once per touch: true sideways, false vertical, null not yet.
   const sideways = useRef<boolean | null>(null)
@@ -144,7 +150,7 @@ export function PhotoViewer({
   const toggleZoom = (at: Point) =>
     zoomTo(latest.current.scale > MIN_SCALE ? MIN_SCALE : CLICK_SCALE, at, true)
 
-  const go = (step: 1 | -1) => {
+  const go = (step: number) => {
     if (!several) return
     setFailed(false)
     setSwipe(0)
@@ -195,46 +201,46 @@ export function PhotoViewer({
     regrip()
   })
 
-  useEffect(() => {
-    const dialog = dialogRef.current!
-    if (!dialog.open) {
-      // jsdom has no showModal; the attribute is enough to render it there.
-      if (typeof dialog.showModal === 'function') dialog.showModal()
-      else dialog.setAttribute('open', '')
-    }
-    closeRef.current?.focus()
-    const key = (e: KeyboardEvent) => onKey(e)
-    const wheel = (e: WheelEvent) => onWheel(e)
-    const gesture = (e: Event) => onGesture(e as SafariGesture)
-    const resize = () => onResize()
-    // On the window: a click on the photo takes the focus out of the buttons.
-    window.addEventListener('keydown', key)
-    window.addEventListener('resize', resize)
-    // Not through React, whose wheel listeners are passive: preventDefault does nothing there.
-    dialog.addEventListener('wheel', wheel, { passive: false })
-    for (const type of GESTURES) dialog.addEventListener(type, gesture, { passive: false })
-    return () => {
-      window.removeEventListener('keydown', key)
-      window.removeEventListener('resize', resize)
-      dialog.removeEventListener('wheel', wheel)
-      for (const type of GESTURES) dialog.removeEventListener(type, gesture)
-    }
-  }, [])
+  useEffect(
+    () => {
+      const dialog = dialogRef.current!
+      if (!dialog.open) {
+        // jsdom has no showModal; being open is enough to render it there.
+        if (typeof dialog.showModal === 'function') dialog.showModal()
+        else dialog.open = true
+      }
+      closeRef.current!.focus()
+      const key = (e: KeyboardEvent) => onKey(e)
+      const wheel = (e: WheelEvent) => onWheel(e)
+      const gesture = (e: Event) => onGesture(e as SafariGesture)
+      const resize = () => onResize()
+      // On the window: a click on the photo takes the focus out of the buttons.
+      window.addEventListener('keydown', key)
+      window.addEventListener('resize', resize)
+      // Not through React, whose wheel listeners are passive: preventDefault does nothing there.
+      dialog.addEventListener('wheel', wheel)
+      for (const type of GESTURES) dialog.addEventListener(type, gesture)
+      return () => {
+        window.removeEventListener('keydown', key)
+        window.removeEventListener('resize', resize)
+        dialog.removeEventListener('wheel', wheel)
+        for (const type of GESTURES) dialog.removeEventListener(type, gesture)
+      }
+    },
+    // Stryker disable next-line ArrayDeclaration: a constant in the list never changes either
+    [],
+  )
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     // The drag goes on past the edge of the window.
     e.currentTarget.setPointerCapture(e.pointerId)
-    if (fingers.current.size === 0) {
-      moved.current = false
-      pinched.current = false
-      sideways.current = null
-    }
     fingers.current.set(e.pointerId, pointOf(e))
-    if (fingers.current.size > 1) {
-      pinched.current = true
-      setSwipe(0)
-    }
+    moved.current = false
+    sideways.current = null
+    // Two at once, and the touch stays a pinch until its last finger is up.
+    pinched.current = fingers.current.size > 1
+    setSwipe(0)
     regrip()
   }
 
@@ -269,7 +275,7 @@ export function PhotoViewer({
     if (!fingers.current.delete(e.pointerId)) return
     const { view: start, from } = gesture.current
     regrip()
-    if (fingers.current.size > 0 || pinched.current) return
+    if (pinched.current) return
     const at = pointOf(e)
     if (!moved.current) {
       press(at, e)
@@ -278,8 +284,12 @@ export function PhotoViewer({
     lastTap.current = null
     if (start.scale > MIN_SCALE || !swipes(e)) return
     const dx = at.x - from.x
-    if (Math.abs(dx) >= SWIPE_AT_PX) go(dx < 0 ? 1 : -1)
-    else springBack()
+    if (Math.abs(dx) < SWIPE_AT_PX) {
+      springBack()
+      return
+    }
+    // To the left, the next one.
+    go(-Math.sign(dx))
   }
 
   /** A press that did not move: a mouse's click, or a finger's tap, which acts on the second. */
@@ -313,7 +323,11 @@ export function PhotoViewer({
   }
 
   const name = several ? `Photo ${index + 1} sur ${images.length}` : 'Photo de l’annonce'
-  const cursor = failed ? '' : zoomed ? 'cursor-zoom-out active:cursor-grabbing' : 'cursor-zoom-in'
+  const cursor = failed
+    ? NO_CLASS
+    : zoomed
+      ? 'cursor-zoom-out active:cursor-grabbing'
+      : 'cursor-zoom-in'
   return (
     // Dark in both themes, so fixed colours rather than the theme's. No touch
     // on it scrolls or zooms the page (touch-none).
@@ -338,14 +352,14 @@ export function PhotoViewer({
           style={{
             transform: `translate(${view.x + swipe}px, ${view.y}px) scale(${view.scale})`,
           }}
-          className={`flex size-full items-center justify-center ${glide ? 'transition-transform duration-200 motion-reduce:transition-none' : ''}`}
+          className={`flex size-full items-center justify-center ${glide ? 'transition-transform duration-200 motion-reduce:transition-none' : NO_CLASS}`}
         >
           {failed ? (
             <PlaceholderPhoto seed={`${seed}-${index}`} label={name} className="w-full max-w-2xl" />
           ) : (
             <img
               ref={photoRef}
-              src={imageUrl(images[index] ?? '')}
+              src={imageUrl(images[index]!)}
               alt={name}
               draggable={false}
               decoding="async"
@@ -414,7 +428,7 @@ function Control({
   label,
   onClick,
   off = false,
-  className = '',
+  className = NO_CLASS,
 }: {
   ref?: Ref<HTMLButtonElement>
   icon: LucideIcon

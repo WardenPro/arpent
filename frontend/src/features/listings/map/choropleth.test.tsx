@@ -1,9 +1,11 @@
-import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { CommunesMap } from '../../../api/client'
 import { padBbox, type SectionsMap } from '../../../api/map'
 import { SPLIT } from '../../../test/mapFixtures'
-import { fromCommunes, fromSections, type Choropleth } from './choropleth'
+import { sent, stubApi } from '../../../test/utils'
+import { fromCommunes, fromSections, useChoropleth, type Choropleth } from './choropleth'
 import { boundsOf } from './geo'
 import { PriceRamp } from './PriceRamp'
 import { ZoneCard } from './ZoneCard'
@@ -54,6 +56,8 @@ it('keeps the furnished split of the zone and of each commune, for the legend an
     ],
     zone: { ...COMMUNES.zone!, rents: 20, by_furnishing: SPLIT },
   })
+  expect(rents.furnished).toBeUndefined()
+  expect(fromCommunes({ ...COMMUNES, furnished: true }).furnished).toBe(true)
   expect(rents.rents).toEqual(new Map([['54395', { n: 20, split: SPLIT }]]))
   const { rerender } = render(
     <PriceRamp data={rents} kind="for_rent" loading={false} error={false} />,
@@ -225,4 +229,23 @@ describe('boxes', () => {
     expect(padBbox([0, 40, 10, 50])).toEqual([-1.5, 38.5, 11.5, 51.5])
     expect(padBbox([0, 0, 2, 2], 0)).toEqual([0, 0, 2, 2])
   })
+})
+
+it('asks for the prices of the source that paints, not of the other', async () => {
+  const spy = stubApi({
+    '/api/v1/map/sections': () => ({ status: 503, body: {} }),
+    '/api/v1/map/communes': () => ({ body: COMMUNES }),
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const { result } = renderHook(
+    () => useChoropleth([6.1, 48.6, 6.2, 48.7], 'for_sale', 'section'),
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  )
+  await waitFor(() => expect(result.current.error).toBe(true))
+  expect(sent(spy).some((r) => r.includes('/map/sections'))).toBe(true)
+  expect(sent(spy).filter((r) => r.includes('/map/communes'))).toEqual([])
 })

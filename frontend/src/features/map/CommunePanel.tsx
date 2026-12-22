@@ -20,7 +20,7 @@ type Props = {
 }
 
 /** A clicked commune: its market and a way into its ads. */
-export function CommunePanel({ commune, kind, filters, furnished, caveats = [], onClose }: Props) {
+export function CommunePanel({ commune, kind, filters, furnished, caveats, onClose }: Props) {
   const name = commune.commune ?? commune.code_commune
   const renting = kind === 'for_rent'
   const filtered = Object.keys(filters).length > 0 || furnished !== undefined

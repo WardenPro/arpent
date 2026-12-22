@@ -131,10 +131,30 @@ describe('ZoneComparePanel', () => {
     expect(side('Non meublé')).toHaveTextContent('pas assez d’annonces2 annonces')
     expect(screen.getAllByText(`${own}.`)).toHaveLength(1)
     expect(screen.getAllByText(`${shared}.`)).toHaveLength(1)
+    // A zone's own caveat under it, the shared one under the list.
+    expect(screen.getByText(`${own}.`).closest('li')).toHaveTextContent('33063000HT')
+    expect(screen.getByText(`${shared}.`).closest('li')).toBeNull()
     await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
     expect(side('Meublé')).toHaveTextContent('5,1 % brutventes : appartements12 annonces')
     expect(side('Non meublé')).toHaveTextContent('pas assez d’annonces2 annonces')
     expect(screen.getAllByText(`${shared}.`)).toHaveLength(1)
+  })
+
+  it('has no caveat and no split for zones without rents', async () => {
+    const none = { rents: null, yield: null }
+    const counted = { ...zone('33281').yield!, n_rents: 0, by_furnishing: SPLIT }
+    const zones = [zone('33063000HT', none), zone('33063', none), zone('33281', { yield: counted })]
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show(['33063000HT', '33063', '33281'], { furnished: true })
+    const panel = screen.getByRole('region', { name: 'Zones comparables' })
+    const paragraphs = () => [...panel.querySelectorAll('ul.space-y-2 p, ul.space-y-2 ~ p')]
+    await userEvent.click(await screen.findByRole('tab', { name: 'Loyers' }))
+    expect(screen.getAllByText('aucune location meublée en cache')).toHaveLength(2)
+    const count = paragraphs().length
+    expect(paragraphs().filter((p) => p.className.includes('first-letter:uppercase'))).toEqual([])
+    await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
+    expect(paragraphs()).toHaveLength(count)
+    expect(screen.queryByText('Meublé')).toBeNull()
   })
 
   it('blames the sales, not the ads, for a rent without a yield', async () => {

@@ -655,6 +655,14 @@ describe('the form, field by field', () => {
     // Out of 0–100, nothing is sent and the field says why.
     fireEvent.change(pct, { target: { value: '101' } })
     expect(pct).toHaveAttribute('aria-invalid', 'true')
+    const others = within(fields)
+      .getAllByRole('spinbutton')
+      .filter((field) => field !== pct)
+    expect(others.filter((field) => field.hasAttribute('aria-invalid'))).toEqual([])
+    // The premium alone has a ceiling.
+    expect(pct).toHaveAttribute('max', '100')
+    expect(others.filter((field) => field.hasAttribute('max'))).toEqual([])
+    expect(pct).toHaveClass('w-full', 'pointer-coarse:min-h-11')
     expect(pct).toHaveAccessibleDescription('Prime du meublé : un pourcentage de 0 à 100.')
     fireEvent.change(pct, { target: { value: '0' } })
     expect(pct).not.toHaveAttribute('aria-invalid')
@@ -822,6 +830,7 @@ describe('the form’s figures', () => {
     expect(draft.vacancy_months).toBe('')
     expect(draft.tax_regime).toBe('')
     expect(draft.new_build).toBe(false)
+    expect(figuresOf(draft)).not.toHaveProperty('furnished')
     expect(figuresOf(draft)).toEqual({
       price: 44500,
       rent_monthly: 460,

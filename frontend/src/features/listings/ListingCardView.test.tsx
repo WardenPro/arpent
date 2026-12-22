@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { ListingCard } from '../../api/client'
 import { makeCard, renderPage, sent, stubApi } from '../../test/utils'
+import { FurnishedTag } from './FurnishedTag'
 import { ListingCardView } from './ListingCardView'
 
 const nbsp = (s: string | null) => (s ?? '').replace(/[\u202f\u00a0]/g, ' ')
@@ -57,6 +58,10 @@ describe('ListingCardView', () => {
     expect(screen.getByRole('article').querySelector("[data-part='seller']")).toBeNull()
   })
 
+  it('the furnished tag is nothing at all when the ad does not say', () => {
+    expect(render(<FurnishedTag furnished={null} />).container).toBeEmptyDOMElement()
+  })
+
   it.each([
     [true, 'Meublé'],
     [false, 'Non meublé'],
@@ -72,6 +77,13 @@ describe('ListingCardView', () => {
   ])('%s shows no furnished label', (_, extra) => {
     const { article } = show(makeCard('r1', extra))
     expect(article.queryByText(/meublé/i)).not.toBeInTheDocument()
+    // Nor an empty row where the badges go.
+    expect(screen.getByRole('article').querySelector('.gap-1\\.5')).toBeNull()
+  })
+
+  it('a new ad without a deal still says it is new', () => {
+    const { article } = show(makeCard('r1', { kind: 'for_rent', is_new: true, furnished: null }))
+    expect(article.getByText('Nouvelle annonce')).toBeInTheDocument()
   })
 
   it('a car: described by make, model, year and mileage, never an opportunity', () => {

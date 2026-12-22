@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Link } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { makeCard, makeEnvirons, renderPage, sent, stubApi } from '../../test/utils'
+import { placeholderBackground } from '../../lib/placeholder'
 import { ListingPage } from './ListingPage'
 import type { Near } from './location'
 
@@ -525,7 +526,17 @@ describe('ListingPage', () => {
           listing: { ...flat, kind: 'for_rent', price: 900, market: null, lat: null, lng: null },
           sales: [{ date: '2024-01-01', ppsqm: 4400 }],
           cells: [{ res: 8, cell: 'c8', n: 120, median_ppsqm: 4300 }],
-          rents: { summaries: [{ scope: 'department', name: '13', n: 9, median: 1000 }] },
+          rents: {
+            summaries: [
+              {
+                scope: 'department',
+                name: '13',
+                n: 9,
+                median: 1000,
+                by_furnishing: { furnished: { n: 0 }, unfurnished: { n: 0 } },
+              },
+            ],
+          },
         },
       }),
     })
@@ -663,9 +674,12 @@ describe('ListingPage', () => {
       'src',
       '/api/v1/img?u=https%3A%2F%2Fimg.leboncoin.fr%2F2.jpg',
     )
+    const focus = vi.spyOn(enlarge, 'focus')
     await userEvent.click(viewer.getByRole('button', { name: 'Fermer' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(enlarge).toHaveFocus()
+    // Without moving the page under the reader.
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
     expect(screen.getByRole('img', { name: 'Appartement a1' })).toHaveAttribute(
       'src',
       '/api/v1/img?u=https%3A%2F%2Fimg.leboncoin.fr%2F2.jpg',
@@ -701,7 +715,18 @@ describe('ListingPage', () => {
     expect(photos()).toHaveLength(2)
     fireEvent.error(photos()[0]!)
     expect(photos()).toHaveLength(1)
-    expect(screen.getByRole('img', { name: 'Appartement a1' })).toBeInTheDocument()
+    // In the colour of this ad's first photo.
+    const probe = document.createElement('i')
+    probe.style.background = placeholderBackground('a1-0')
+    const hero = screen.getByRole('img', { name: 'Appartement a1' })
+    expect(hero.style.background).toBe(probe.style.background)
+  })
+
+  it('leaves the photo of an ad without a title unnamed, rather than making a name up', async () => {
+    stubApi({ '/api/v1/listings/a1': () => ({ body: { listing: { ...flat, title: null } } }) })
+    page()
+    const gallery = await screen.findByRole('region', { name: 'Photos' })
+    expect(gallery.querySelector('img')).toHaveAttribute('alt', '')
   })
 
   it('shows the price history above the market, for a car as for a flat', async () => {

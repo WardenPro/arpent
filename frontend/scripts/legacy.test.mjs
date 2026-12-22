@@ -1,15 +1,21 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
+
+// Looked for upwards: the diff mutation runs this file from a copy, deeper in the repository.
+function legacyFolder(from = import.meta.dirname) {
+  const folder = join(from, 'arpent/web/static')
+  if (existsSync(folder)) return folder
+  if (dirname(from) === from) throw new Error('arpent/web/static not found')
+  return legacyFolder(dirname(from))
+}
 
 // The original map files are classic scripts sharing a single browser scope.
 // Load them together with a stand-in for the map so the test stays offline.
 function legacy() {
   const script = ['map', 'panels', 'dossier']
-    .map((name) =>
-      readFileSync(join(import.meta.dirname, '../../arpent/web/static', name + '.js'), 'utf8'),
-    )
+    .map((name) => readFileSync(join(legacyFolder(), name + '.js'), 'utf8'))
     .join('\n')
   class MapStub {
     addControl() {}

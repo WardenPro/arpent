@@ -257,7 +257,7 @@ describe('CashflowBlockView', () => {
     expect(screen.queryByText(/selon le régime/)).toBeNull()
   })
 
-  const regime = (short: string, rent: number, extra = {}) => ({
+  const regime = (short: string, rent: number | undefined, extra = {}) => ({
     regime: short,
     short,
     label: short,
@@ -302,6 +302,7 @@ describe('CashflowBlockView', () => {
         '13,5 %, moyenne nationale (source : Observatoire des loyers).' +
         'trop peu d’annonces dans la commune',
     )
+    expect(screen.getByText('trop peu d’annonces dans la commune')).toHaveClass('block')
     const link = within(line).getByRole('link', { name: 'Observatoire des loyers' })
     expect(link).toHaveAttribute('href', 'https://example.org/loyers')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -321,6 +322,16 @@ describe('CashflowBlockView', () => {
       expect(within(line).queryByRole('link')).toBeNull()
     },
   )
+
+  it('leaves the rent blank for a regime without one', () => {
+    draw({
+      ...BLOCK,
+      items: [item('A', 5, { regimes: [regime('nu réel', 460), regime('LMNP réel', undefined)] })],
+    })
+    const table = screen.getByRole('table', { name: 'Après impôt selon le régime' })
+    const [, rent] = within(table).getByRole('row', { name: /LMNP/ }).children
+    expect(rent).toBeEmptyDOMElement()
+  })
 
   it('says a given premium without a source', () => {
     const regimes = [regime('nu réel', 400, { rent_adjusted: true })]

@@ -29,3 +29,9 @@ export function fromChoice(choice: string | null | undefined): boolean | undefin
   if (choice === 'true') return true
   return choice === 'false' ? false : undefined
 }
+
+/** Whether the furnished homes come out no dearer than the others, when both figures are known. */
+export function noDearer(furnished?: number | null, unfurnished?: number | null): boolean {
+  // Nothing is let for 0: an unknown figure is never undercut.
+  return furnished != null && furnished <= (unfurnished ?? 0)
+}

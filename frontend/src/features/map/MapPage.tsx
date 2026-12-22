@@ -34,8 +34,6 @@ function Toggle<T extends string>(props: {
   options: [T, string][]
   value: T
   onChange: (v: T) => void
-  /** Buttons a finger cannot miss. */
-  large?: boolean
 }) {
   return (
     <div
@@ -49,7 +47,7 @@ function Toggle<T extends string>(props: {
           type="button"
           aria-pressed={props.value === v}
           onClick={() => props.onChange(v)}
-          className={`rounded-md px-3 py-1 aria-pressed:bg-panel-hover aria-pressed:font-medium ${props.large ? 'pointer-coarse:min-h-11' : NO_CLASS}`}
+          className="rounded-md px-3 py-1 aria-pressed:bg-panel-hover aria-pressed:font-medium"
         >
           {text}
         </button>
@@ -209,7 +207,6 @@ export function MapPage() {
               options={FURNISHED_CHOICES}
               value={toChoice(furnished)}
               onChange={(choice) => setFurnished(fromChoice(choice))}
-              large
             />
           )}
           <Toggle label="Fond de carte" options={BASES} value={base} onChange={setBase} />
@@ -246,7 +243,7 @@ export function MapPage() {
             filters={search.filters}
             furnished={furnished}
             // Over all rentals, the caveat counts those of the whole zone: the legend's.
-            caveats={furnished === undefined ? [] : communes.data?.caveats}
+            caveats={furnished === undefined ? undefined : communes.data!.caveats}
             onClose={() => setSelected(null)}
           />
         </div>

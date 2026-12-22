@@ -41,6 +41,7 @@ describe('searchParams', () => {
       expect(paramsFromFilters({ ...filters, kind: 'for_sale' }).toString()).toBe('')
     }
     expect(read('furnished=true')).toEqual({})
+    expect(read('kind=for_rent')).not.toHaveProperty('furnished')
     expect(read('furnished=maybe&kind=for_rent')).toEqual({ kind: 'for_rent' })
     expect(chipsFromFilters({ kind: 'for_rent', furnished: null })).toEqual([])
   })

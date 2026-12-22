@@ -39,8 +39,9 @@ export function fitted(natural: Size, frame: Size): Size {
  */
 export function bounded(view: View, photo: Size, frame: Size): View {
   const axis = (offset: number, photoSide: number, frameSide: number) => {
-    const room = (photoSide * view.scale - frameSide) / 2
-    return room > 0 ? clamp(offset, -room, room) : 0
+    const room = Math.max(0, (photoSide * view.scale - frameSide) / 2)
+    // `0 - room` and not `-room`, which is -0 without room.
+    return clamp(offset, 0 - room, room)
   }
   return {
     scale: view.scale,

@@ -227,6 +227,7 @@ export function applyParsed(
   for (const [k, v] of Object.entries(parsed)) if (v != null) params.set(k, String(v))
   // Set before the filters are read: « meublé » alone still filters a page of rentals.
   const kind = filtersFromParams(params).kind ?? current.kind
-  if (kind) params.set('kind', kind)
+  // « undefined » is no kind, and is dropped when read back.
+  params.set('kind', String(kind))
   return { ...filtersFromParams(params), sort: current.sort }
 }

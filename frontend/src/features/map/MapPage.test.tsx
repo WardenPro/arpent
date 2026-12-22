@@ -217,6 +217,18 @@ describe('MapPage', () => {
       expect(sent(spy)).toContain(`GET /api/v1/map/communes?${box}&kind=for_rent&furnished=false`)
       expect(sent(spy)).toContain(`GET /api/v1/map/listings?${box}&kind=for_rent&furnished=false`)
 
+      // Already there: the choice stays.
+      await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+      expect(within(choice()).getByRole('button', { name: 'Non meublé' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      // As tall as the choices beside it, on a phone too.
+      expect(within(choice()).getByRole('button', { name: 'Tous' }).className).toBe(
+        screen.getByRole('button', { name: 'Vente' }).className,
+      )
+      expect(screen.getByRole('button', { name: 'Vente' })).toHaveClass('px-3', 'py-1')
+
       await userEvent.click(screen.getByRole('button', { name: 'Vente' }))
       expect(screen.queryByRole('group', { name: 'Meublé ou non' })).not.toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: 'Location' }))
@@ -225,6 +237,28 @@ describe('MapPage', () => {
         'true',
       )
       expect(sent(spy).filter((r) => /for_sale.*furnished/.test(r))).toEqual([])
+    })
+
+    it.each([
+      ['a sale said furnished', { kind: 'for_sale', furnished: true }],
+      ['a rental that does not say', { kind: 'for_rent' }],
+    ])('leaves the market alone for %s, and has no filter to follow', async (_, filters) => {
+      stubApi({
+        '/api/v1/map/communes': rents,
+        '/api/v1/listings/parse': () => ({
+          body: { filters: { ...filters, city: 'Nancy', rooms_min: null }, chips: [] },
+        }),
+        '/api/v1/map/place': () => ({ body: { name: 'Nancy', bbox: [6.1, 48.6, 6.3, 48.8] } }),
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('bouger'))
+      await userEvent.type(screen.getByRole('textbox'), 'T2 à Nancy{Enter}')
+      await screen.findByText('Carte centrée sur Nancy.')
+      expect(screen.getByRole('button', { name: 'Vente' })).toHaveAttribute('aria-pressed', 'true')
+      await userEvent.click(screen.getByText('choisir Nancy'))
+      expect(
+        await screen.findByRole('link', { name: 'Voir les annonces de la commune' }),
+      ).toHaveAttribute('href', '/annonces?kind=for_sale&city=Nancy')
     })
 
     it('turns to the furnished rents when the description asks for them', async () => {

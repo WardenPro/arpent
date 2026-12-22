@@ -291,7 +291,7 @@ function Gallery({ listing }: { listing: ListingFull }) {
           onClose={() => {
             setOpen(false)
             // Safari does not focus a clicked button, so the browser has nothing to give back.
-            enlarge.current?.focus({ preventScroll: true })
+            enlarge.current!.focus({ preventScroll: true })
           }}
         />
       )}

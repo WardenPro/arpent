@@ -64,6 +64,7 @@ export function ZoneComparePanel({
   onClose,
   kind,
   furnished,
+  // Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
   className = '',
 }: Props) {
   const query = useZoneCompare(codes, kind, furnished)
@@ -579,7 +580,7 @@ function Yields({ zones, furnished }: RentalProps) {
               {y?.by_furnishing && y.n_rents > 0 && (
                 <FurnishingSplit split={y.by_furnishing} figure="yield" />
               )}
-              <Caveats lines={y ? caveats.own(z) : []} />
+              <Caveats lines={caveats.own(z)} />
             </ZoneLine>
           )
         })}

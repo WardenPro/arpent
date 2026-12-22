@@ -242,6 +242,21 @@ describe('ExplorerPage — saved searches and favourites', () => {
     expect(spy.mock.calls.some(([r]) => (r as Request).method === 'POST')).toBe(true)
   })
 
+  it('saves a sale without the rentals’ filter left in its address', async () => {
+    let query: string | undefined
+    stubApi({
+      '/api/v1/listings': () => ({ body: makePage([makeCard('a')]) }),
+      'POST /api/v1/me/searches': async (_u, req) => {
+        query = ((await req.json()) as { query: string }).query
+        return { status: 500, body: {} }
+      },
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?city=Nancy&furnished=true' })
+    await userEvent.click(screen.getByRole('button', { name: /Sauvegarder/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(query).toBe('city=Nancy'))
+  })
+
   it('ticks the veille IA with its kinds and rhythm when saving', async () => {
     let body: unknown = null
     stubApi({

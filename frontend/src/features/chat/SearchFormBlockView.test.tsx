@@ -308,16 +308,20 @@ describe('SearchFormBlockView', () => {
     expect(onSubmit).toHaveBeenCalledWith('Parking', { property_type: 'parking' })
   })
 
-  it('groups each choice under its own name', () => {
-    const { card } = draw({}, { ...BLOCK, fields: ['transaction', 'property_type', 'goal'] })
-    const names = ['Projet', 'Type de bien', 'Objectif'].map((group) => {
+  it('groups each choice under its own name', async () => {
+    const { card } = draw(
+      {},
+      { ...BLOCK, fields: ['transaction', 'property_type', 'furnished', 'goal'] },
+    )
+    await userEvent.click(within(card).getByRole('radio', { name: 'Location' }))
+    const names = ['Projet', 'Type de bien', 'Meublé ou non', 'Objectif'].map((group) => {
       const radios = within(within(card).getByRole('group', { name: group })).getAllByRole('radio')
       const [name, ...others] = new Set(radios.map((r) => r.getAttribute('name')))
       expect(others).toEqual([])
       return name
     })
     expect(names.every(Boolean)).toBe(true)
-    expect(new Set(names).size).toBe(3)
+    expect(new Set(names).size).toBe(4)
     const type = within(card).getByRole('group', { name: 'Type de bien' })
     expect(
       within(type)

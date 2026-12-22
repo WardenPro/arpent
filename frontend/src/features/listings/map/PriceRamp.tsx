@@ -1,7 +1,7 @@
 import type { MapKind } from '../../../api/map'
 import { formatPpsqm } from '../../../lib/format'
 import { furnishedLabel } from '../../../lib/furnished'
-import { Caveats, FurnishingSplit } from '../../map/FurnishingSplit'
+import { LegendSplit } from '../../map/FurnishingSplit'
 import { legendClasses } from '../../map/palette'
 import type { Choropleth } from './choropleth'
 
@@ -30,6 +30,7 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
   const zone = data?.zone
   const state = rental ? furnishedLabel(data?.furnished)?.toLowerCase() : undefined
   const classes = data && zone ? legendClasses(data.breaks, zone.medianPpsqm != null) : []
+  const priced = !!zone && !error && !data!.tooWide && classes.length > 0
   return (
     <section
       aria-label="Légende des prix"
@@ -45,7 +46,7 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
         <p className="mt-2">Données de prix indisponibles.</p>
       ) : data?.tooWide ? (
         <p className="mt-2">Zoomez sur une région pour afficher les prix.</p>
-      ) : classes.length > 0 && zone ? (
+      ) : priced ? (
         <>
           <div aria-hidden="true" className="mt-2 flex h-2.5 overflow-hidden rounded-full">
             {classes.map((c) => (
@@ -78,7 +79,6 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
               · {plural(zone.units, data.unit)}
             </span>
           </p>
-          {rental && zone.byFurnishing && <FurnishingSplit split={zone.byFurnishing} />}
         </>
       ) : loading ? (
         <p className="mt-2 text-muted">Chargement des prix…</p>
@@ -87,7 +87,7 @@ export function PriceRamp({ data, loading, error, kind }: Props) {
           {rental ? 'Aucun loyer exploitable dans la zone.' : 'Aucune vente dans la zone.'}
         </p>
       )}
-      {rental && <Caveats lines={data?.caveats ?? []} />}
+      {rental && <LegendSplit split={priced ? zone.byFurnishing : null} caveats={data?.caveats} />}
     </section>
   )
 }
