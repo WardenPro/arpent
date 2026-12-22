@@ -7,6 +7,7 @@ import {
   unwrap,
   type ListingCard,
   type Me,
+  type Favorite,
   type SavedListing,
   type SavedSearch,
 } from './client'
@@ -188,13 +189,29 @@ export function useToggleFavorite() {
     },
     onMutate: async ({ card, on }) => {
       await client.cancelQueries({ queryKey: FAVORITES })
-      const before = client.getQueryData<SavedListing[]>(FAVORITES)
+      const before = client.getQueryData<Favorite[]>(FAVORITES)
       const rest = (before ?? []).filter((f) => f.id !== card.id)
       client.setQueryData(FAVORITES, on ? [snapshot(card), ...rest] : rest)
       return { before }
     },
     onError: (_e, _v, ctx) => client.setQueryData(FAVORITES, ctx?.before),
     onSettled: () => client.invalidateQueries({ queryKey: FAVORITES }),
+  })
+}
+
+const ALERTS = ['me', 'alerts'] as const
+
+/** What is told by e-mail beyond the saved searches: the favourites' news. */
+export function useAlertSettings() {
+  return useQuery({ queryKey: ALERTS, queryFn: () => unwrap(api.GET('/api/v1/me/alerts')) })
+}
+
+export function useSetFavoritesEmail() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) =>
+      unwrap(api.PUT('/api/v1/me/alerts', { body: { favorites_email: on } })),
+    onSuccess: (saved) => client.setQueryData(ALERTS, saved),
   })
 }
 

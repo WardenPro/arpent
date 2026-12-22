@@ -98,6 +98,32 @@ describe('NotificationsPage', () => {
     expect(within(list).getByText('Retirée après 34 jours en ligne · Annecy')).toBeInTheDocument()
   })
 
+  it('turns the favourites’ e-mail on, with no search saved', async () => {
+    let settings = { favorites_email: false }
+    stubApi({
+      'GET /api/v1/me/alerts': () => ({ body: settings }),
+      'PUT /api/v1/me/alerts': async (_u, req) => {
+        settings = (await req.json()) as typeof settings
+        return { body: settings }
+      },
+    })
+    renderPage(<NotificationsPage />)
+    const email = await screen.findByLabelText('Par e-mail pour vos favoris')
+    await waitFor(() => expect(email).toBeEnabled())
+    expect(email).not.toBeChecked()
+    expect(screen.getByText('Baisses de prix et annonces retirées')).toBeInTheDocument()
+    expect(screen.getByText(/^Sauvegardez une recherche/)).toBeInTheDocument()
+    await userEvent.click(email)
+    await waitFor(() => expect(email).toBeChecked())
+    expect(settings).toEqual({ favorites_email: true })
+  })
+
+  it('leaves the favourites’ switch off limits until its state is known', async () => {
+    stubApi({ 'GET /api/v1/me/alerts': () => ({ status: 500, body: {} }) })
+    renderPage(<NotificationsPage />)
+    expect(await screen.findByLabelText('Par e-mail pour vos favoris')).toBeDisabled()
+  })
+
   it('switches a saved search’s alerts', async () => {
     const query = 'city=Nancy&q=avec%20terrasse&q=garage+double'
     let search = { ...SEARCH, query }
