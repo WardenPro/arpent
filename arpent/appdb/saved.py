@@ -47,6 +47,7 @@ def add_favorite(db: Session, user_id: str, listing_id: str, snapshot: str) -> b
         found.snapshot = snapshot
         return False
     count = db.scalar(select(func.count()).select_from(Favorite).where(Favorite.user_id == user_id))
+    # equivalent mutant: a count is a number, never None; « or » is for the type checker
     if (count or 0) >= MAX_FAVORITES:
         raise SavedError(f"au plus {MAX_FAVORITES} favoris", 409)
     db.add(Favorite(user_id=user_id, listing_id=listing_id, snapshot=snapshot))
@@ -130,6 +131,7 @@ def save_search(db: Session, user_id: str, name: str, query: str, **options: Any
     """`options`: the alerts and the veille, by column name (`SavedSearchIn`)."""
     query = validate_query(query)
     count = db.scalar(select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user_id))
+    # equivalent mutant: a count is a number, never None; « or » is for the type checker
     if (count or 0) >= MAX_SEARCHES:
         raise SavedError(f"au plus {MAX_SEARCHES} recherches", 409)
     row = SavedSearch(user_id=user_id, name=name.strip(), query=query, **options)

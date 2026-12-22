@@ -291,12 +291,12 @@ class Actions:
 
     def _set_alerts(self, args: dict[str, Any]) -> Answer:
         try:
-            wanted = SearchAlertsIn(**{f: args.get(f) for f in ALERTS}).model_dump(
-                include=set(ALERTS), exclude_none=True)
+            wanted = SearchAlertsIn(**{f: args.get(f) for f in ALERTS}).model_dump(exclude_none=True)
         except ValidationError as e:
             return _error(f"valeur invalide : {_fields(e)}")
         if not wanted:
             return _error("dis quoi régler : alert_new, alert_price_drop ou alert_email")
+        # equivalent mutant: no search has "" for id, nor any other made-up default
         row = saved.find_search(self.db, self.user.id, str(args.get("search_id") or ""))
         return self._switch(row, wanted)
 

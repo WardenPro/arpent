@@ -210,6 +210,13 @@ def test_switching_on_acts_switching_off_asks(acts, account):
     assert do(acts, "set_search_alerts", search_id="s1", alert_price_drop=True)[1]["done"] is False
 
 
+def test_all_off_is_offered_and_an_email_joins_an_alert(acts, account):
+    search(account, **ON)
+    off = {"alert_new": False, "alert_price_drop": False}
+    assert do(acts, "set_search_alerts", search_id="s1", **off)[1]["after"] == {**off, "alert_email": False}
+    assert do(acts, "set_search_alerts", search_id="s1", alert_email=True)[0]["done"] is True
+
+
 def test_what_an_alert_cannot_be(acts, account):
     search(account, "theirs", user="other")
     search(account, "watched", query="city=Metz", watch=True)
@@ -284,6 +291,14 @@ def test_the_caps_of_the_site(acts, account, monkeypatch):
     monkeypatch.setattr(saved, "MAX_SEARCHES", 0)
     assert refused(acts, "add_favorite", listing_id="flat") == "au plus 0 favoris"
     assert refused(acts, "save_search", name="x", filters=NANCY) == "au plus 0 recherches"
+
+
+def test_a_favourite_added_twice_keeps_the_latest_snapshot(account):
+    assert saved.add_favorite(account, "me", "a", "1") is True
+    account.flush()
+    assert saved.add_favorite(account, "me", "a", "2") is False
+    account.commit()
+    assert saved.favorite(account, "me", "a").snapshot == "2"
 
 
 def test_a_refusal_leaves_nothing_half_written(acts, account, monkeypatch):
