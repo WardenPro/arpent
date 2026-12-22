@@ -23,12 +23,16 @@ test('home: ask straight away, pick up the alerts', async ({ page }, info) => {
   await expect(searches.getByRole('article').first()).toBeVisible()
   // e2e/server.py kept demo002 before its price fell: the favourite says by how much.
   const favorites = page.getByRole('main').getByRole('region', { name: 'Favoris' })
-  await expect(
-    favorites
-      .getByRole('article')
-      .filter({ has: page.locator('a[href="/annonces/demo002"]') })
-      .getByText(/^−[\d\s]+ € \(−9,1 %\) depuis l’ajout$/),
-  ).toBeVisible()
+  const cheaper = favorites
+    .getByRole('article')
+    .filter({ has: page.locator('a[href="/annonces/demo002"]') })
+    .getByText(/^−[\d\s]+ € \(−9,1 %\) depuis l’ajout$/)
+  const next = favorites.getByRole('button', { name: 'Favoris : suivants' })
+  // Other specs keep ads in this account too, and a computer shows two at a time.
+  await expect(async () => {
+    if (!(await cheaper.isVisible()) && (await next.isVisible())) await next.click({ timeout: 500 })
+    await expect(cheaper).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 10_000 })
   if (info.project.name === 'mobile') {
     // On a phone the ads are swiped sideways, in their block and not the page.
     const row = searches.getByRole('article').first().locator('..')

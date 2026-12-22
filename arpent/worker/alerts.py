@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from ..appdb import db as appdb
 from ..appdb.models import Notification, SavedSearch
 from ..duck import query
+from ..scoring import SYMBOLIC_PRICE
 from ..tools import cache_search
 from ..tools.cache_search import CacheQuery
 
@@ -94,7 +95,7 @@ def price_drops(cq: CacheQuery, since: int, until: int) -> list[Event]:
         f"""SELECT id, title, city, c.old_price, c.new_price, c.cut_pct,
                    c.new_price_first_seen_at AS cut_at
             FROM lbc.listings JOIN lbc.price_cuts c ON c.listing_id = id
-            WHERE {where} AND c.cut_abs > 0
+            WHERE {where} AND c.cut_abs > 0 AND c.new_price > {SYMBOLIC_PRICE}
               AND c.new_price_first_seen_at > ? AND c.new_price_first_seen_at <= ?
             ORDER BY cut_at, id LIMIT {MAX_EVENTS}""",  # nosec B608
         (*params, since, until))

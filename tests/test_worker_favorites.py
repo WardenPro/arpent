@@ -273,6 +273,7 @@ def test_a_favourite_that_got_cheaper_is_told_once_to_each_owner(listings):
     ([(T0 - 40 * DAY, 320_000), (T0 - DAY, 300_000)], T0 - DAY),                   # kept after it
     ([(T0 - 40 * DAY, 320_000), (T0 - 8 * DAY, 300_000)], T0 - 10 * DAY),          # old news
     ([(T0 - 40 * DAY, 320_000), (T0 - 60, 300_000)], T0 - 10 * DAY),               # not settled
+    ([(T0 - 40 * DAY, 320_000), (T0 - DAY, 1)], T0 - 10 * DAY),                    # « 1 € »: no price
     # Down, then up again before anyone was told: no longer true.
     ([(T0 - 40 * DAY, 320_000), (T0 - 2 * DAY, 300_000), (T0 - DAY, 330_000)], T0 - 10 * DAY),
 ])

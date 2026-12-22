@@ -51,6 +51,8 @@ group('format', () => {
       [1000, undefined],
       [0, 1000],
       [1000, 0],
+      [1, 1000],
+      [1000, 1],
     ])
       expect(priceMove(from, to)).toBeNull()
   })
