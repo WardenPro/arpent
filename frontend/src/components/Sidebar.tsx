@@ -13,7 +13,7 @@ import { useClearRecent, useFavorites, useMonth, useRecent, useSearches } from '
 import { useChats } from '../api/chats'
 import { useNotifications } from '../api/notifications'
 import type { Me } from '../api/client'
-import { EXPLORER, listingsUrl, NOTIFICATIONS, PRICING } from '../lib/nav'
+import { EXPLORER, FAVORITES_PAGE, listingsUrl, NOTIFICATIONS, PRICING } from '../lib/nav'
 import { AccountMenu } from './AccountMenu'
 import { NavEntry } from './NavEntry'
 import { SavedList } from './SavedList'
@@ -127,8 +127,8 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
 
 /**
  * The folded rail: the same destinations, as icons (capture of the split
- * view). The lists — favourites, saved searches — unfold the rail rather than
- * open a page of their own. A phone keeps only the button, floating over the
+ * view). The saved searches have no page of their own: their icon unfolds the
+ * rail. A phone keeps only the button, floating over the
  * page's top-left corner: a full-height strip would eat a tenth of the width.
  */
 function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle: () => void }) {
@@ -160,7 +160,7 @@ function FoldedRail({ me, unread, onToggle }: { me: Me; unread: number; onToggle
         {EXPLORER.slice(1).map((item) => (
           <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} />
         ))}
-        <RailButton label="Favoris" icon={Heart} onClick={onToggle} />
+        <RailLink to={FAVORITES_PAGE} label="Favoris" icon={Heart} />
         <RailButton label="Recherches sauvegardées" icon={Bookmark} onClick={onToggle} />
         <span aria-hidden className="my-2 h-px w-6 bg-line" />
         <RailLink
@@ -302,7 +302,20 @@ function PersonalBlocks() {
   const clear = useClearRecent()
   return (
     <>
-      <SidebarSection title="Favoris" loading={favoritesQuery.isPending} rows="thumb">
+      <SidebarSection
+        title="Favoris"
+        loading={favoritesQuery.isPending}
+        rows="thumb"
+        action={
+          <Link
+            to={FAVORITES_PAGE}
+            aria-label="Tout voir : favoris"
+            className="-my-1.5 py-1.5 hover:text-fg"
+          >
+            Tout voir
+          </Link>
+        }
+      >
         <SavedList items={favorites} empty="Aucun favori." />
       </SidebarSection>
       <SidebarSection title="Recherches" loading={searchesQuery.isPending}>

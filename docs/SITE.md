@@ -24,6 +24,16 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
 - des **comptes sur invitation** : favoris, recherches sauvegardées et vues
   récentes par personne, dans la barre latérale. Sans session, toutes les
   pages et routes `/api` répondent par la connexion (401) ;
+- le **suivi d'un projet d'achat** sur `/favoris` : chaque favori à son étape
+  (À étudier, À contacter, Visite, Offre, Compromis, Écarté), avec une note
+  privée, une date de visite et le montant d'une offre, enregistrés sans
+  bouton et modifiables aussi sur la page de l'annonce
+  (`PATCH /api/v1/me/favorites/{id}`). Une annonce retirée du site reste,
+  marquée. Retirer un favori qui porte une note, une date ou une offre demande
+  confirmation. Deux à quatre ventes, ou locations, cochées se **comparent**
+  sur `/favoris/comparer?biens=a,b` : prix, €/m², écart au marché, mensualité,
+  DPE, évolution du prix, gare, école, risques… L'adresse garde la sélection,
+  et une donnée absente est dite absente ;
 - `GET /api/v1/listings` : la recherche gratuite dans le cache (la même
   fonction que l'outil MCP `search_cache`), `GET /api/v1/listings/{id}` et
   `GET /api/v1/listings/parse?text=` (texte libre → filtres et puces, par

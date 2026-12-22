@@ -1,0 +1,231 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import type { Favorite, ListingBudget, ListingDetail, ListingFull } from '../../api/client'
+import { makeCard, makeEnvirons, makeFavorite, renderPage, stubApi } from '../../test/utils'
+import { ComparePage } from './ComparePage'
+
+type Handlers = Parameters<typeof stubApi>[0]
+
+const DAY = 86_400
+const SEEN = 1_797_000_000
+
+function detail(id: string, extra: Partial<ListingFull> = {}, more: Partial<ListingDetail> = {}) {
+  const listing = { ...makeCard(id, extra), days_online: 12, ...extra } as ListingFull
+  return { listing, cells: [], sales: [], price_history: [], ...more } as unknown as ListingDetail
+}
+
+function loan(id: string, monthly_payment: number): ListingBudget {
+  return {
+    listing_id: id,
+    kind: 'purchase',
+    rent: null,
+    purchase: {
+      price: 250000,
+      down_payment: 25000,
+      down_payment_assumed: true,
+      loan_amount: 246212,
+      monthly_payment,
+      monthly_credit: 1226,
+      monthly_insurance: 62,
+      interest_total: 121652,
+      insurance_total: 18466,
+      credit_cost: 140118,
+      notary_fees: 18750,
+      guarantee_fees: 2462,
+      income_required: 3679,
+      years: 25,
+      rate_pct: 3.45,
+      rate_indicative: true,
+      insurance_pct: 0.3,
+      notary_pct: 7.5,
+      guarantee_pct: 1,
+      debt_ratio_pct: 35,
+      new_build: false,
+      warnings: [],
+    },
+  }
+}
+
+/** Two sales, each with its page, its budget and its surroundings. */
+const TWO: Handlers = {
+  '/api/v1/listings/a1': () => ({
+    body: detail(
+      'a1',
+      {
+        price: 240_000,
+        price_per_sqm: 3536.4,
+        dpe: 'D',
+        market: { decote_pct: 12.4 } as ListingFull['market'],
+        proximity: { station_m: 900, ecole_m: null } as unknown as ListingFull['proximity'],
+      },
+      {
+        price_history: [
+          { price: 250_000, observed_at: SEEN - 30 * DAY },
+          { price: 240_000, observed_at: SEEN },
+        ] as ListingDetail['price_history'],
+      },
+    ),
+  }),
+  '/api/v1/listings/a2': () => ({
+    body: detail(
+      'a2',
+      { price: 300_000, price_per_sqm: 3535.8, dpe: null, surface: null },
+      { price_history: [{ price: 300_000, observed_at: SEEN }] as ListingDetail['price_history'] },
+    ),
+  }),
+  '/api/v1/listings/a1/budget': () => ({ body: loan('a1', 1236) }),
+  '/api/v1/listings/a2/budget': () => ({ body: loan('a2', 1545) }),
+  '/api/v1/listings/a1/environs': () => ({ body: makeEnvirons('a1') }),
+  '/api/v1/listings/a2/environs': () => ({ body: makeEnvirons('a2', { risks: [] }) }),
+}
+
+const SALES = [
+  makeFavorite('a1', { stage: 'offer', note: 'Bien exposé', offer_amount: 230_000 }),
+  makeFavorite('a2'),
+]
+
+function show(favorites: Favorite[], biens: string, routes: Handlers = TWO) {
+  const spy = stubApi({ 'GET /api/v1/me/favorites': () => ({ body: favorites }), ...routes })
+  return {
+    spy,
+    ...renderPage(<ComparePage />, {
+      path: `/favoris/comparer?biens=${biens}`,
+      route: '/favoris/comparer',
+    }),
+  }
+}
+
+/** The cells of a line, in the order of the ads. */
+async function row(label: RegExp) {
+  const line = (await screen.findByRole('rowheader', { name: label })).closest('tr')!
+  return within(line).getAllByRole('cell')
+}
+
+/** What a line says, once its answers are in. */
+const says = (label: RegExp, ...cells: (string | RegExp)[]) =>
+  waitFor(async () => {
+    const found = await row(label)
+    expect(found).toHaveLength(cells.length)
+    cells.forEach((text, i) => expect(found[i]).toHaveTextContent(text))
+  })
+
+describe('ComparePage', () => {
+  it('sets two sales side by side, and says what is missing', async () => {
+    show(SALES, 'a1,a2')
+    await says(/^Prix$/, /^240\s000\s€\s?Le plus bas$/, /^300\s000\s€$/)
+    // 3 536,4 and 3 535,8 read the same: neither is called the lowest.
+    await says(/^Prix au m²/, /^3\s536\s€\/m²$/, /^3\s536\s€\/m²$/)
+    await says(/^Écart au marché/, /^12 % sous le marché$/, /^Non calculé$/)
+    await says(/^Mensualité/, /^1\s236\s€\/mois\s?La plus basse$/, /^1\s545\s€\/mois$/)
+    await says(/^Surface$/, /^63 m²$/, /^Non renseigné$/)
+    await says(/^Pièces$/, /^3$/, /^3$/)
+    await says(/^DPE$/, /D$/, /^Non renseigné$/)
+    await says(/^En ligne$/, /^12 jours$/, /^12 jours$/)
+    await says(/^Évolution du prix$/, /^−4 %\s?1 baisse depuis le/, /^Inchangé depuis le/)
+    // The stored distance first, else the nearest place found around.
+    await says(/^Gare/, /^900 m\s?La plus proche$/, /^2,4 km$/)
+    await says(/^École/, /^380 m$/, /^380 m$/)
+    await says(
+      /^Risques à regarder/,
+      /argiles\s?Exposition forte.*catastrophe naturelle.*1 risque non renseigné$/,
+      /^Non renseigné$/,
+    )
+    await says(/^Votre offre$/, /^230\s000\s€$/, /^Aucune$/)
+    await says(/^Votre note$/, /^Bien exposé$/, /^Aucune$/)
+    await says(/^Visite$/, /^Pas de date$/, /^Pas de date$/)
+    expect(
+      screen.getByText(/prêt sur 25 ans à 3,45 % \(taux indicatif\), apport de 10 %/),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader')).toHaveLength(2)
+    // Two is the fewest one compares: none can be taken out.
+    expect(screen.queryByRole('link', { name: /^Ne plus comparer/ })).not.toBeInTheDocument()
+  })
+
+  it('changes a stage from the table', async () => {
+    const { spy } = show(SALES, 'a1,a2', {
+      ...TWO,
+      'PATCH /api/v1/me/favorites/a2': async (_u, req) => ({
+        body: { ...SALES[1], ...((await req.json()) as object) },
+      }),
+    })
+    const stage = within((await row(/^Étape$/))[1]!).getByRole('combobox')
+    await userEvent.selectOptions(stage, 'Visite')
+    await waitFor(() => expect(stage).toHaveDisplayValue('Visite'))
+    expect(spy.mock.calls.filter(([r]) => (r as Request).method === 'PATCH')).toHaveLength(1)
+  })
+
+  it('compares rentals on their rent, with no loan and no offer', async () => {
+    const rental = (id: string, price: number, median: number | null) =>
+      detail(
+        id,
+        { kind: 'for_rent', price, price_per_sqm: price / 50 },
+        {
+          rents: { summaries: [{ median: null }, { median }] } as unknown as ListingDetail['rents'],
+        },
+      )
+    show(
+      [makeFavorite('r1', { kind: 'for_rent' }), makeFavorite('r2', { kind: 'for_rent' })],
+      'r1,r2',
+      {
+        '/api/v1/listings/r1': () => ({ body: rental('r1', 900, 1000) }),
+        '/api/v1/listings/r2': () => ({ body: rental('r2', 1000, null) }),
+        '/api/v1/listings/r1/budget': () => ({
+          body: {
+            listing_id: 'r1',
+            kind: 'rent',
+            purchase: null,
+            rent: { rent: 900, income_multiple: 3, income_required: 2700 },
+          },
+        }),
+      },
+    )
+    await says(/^Loyer$/, /^900\s€\s\/mois\s?Le plus bas$/, /^1\s000\s€\s\/mois$/)
+    await says(/^Écart au marché/, /^10 % sous le marché$/, /^Trop peu d’annonces$/)
+    await says(/^Revenu net nécessaire$/, /^2\s700\s€\/mois$/, /^Non calculé$/)
+    expect(screen.queryByRole('rowheader', { name: /^Mensualité/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('rowheader', { name: 'Votre offre' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/prêt sur/)).not.toBeInTheDocument()
+  })
+
+  it('leaves out what is not a favourite or not of the same kind, and says so', async () => {
+    const more = ['a3', 'a4', 'a5'].map((id) => makeFavorite(id))
+    show([...SALES, ...more, makeFavorite('r1', { kind: 'for_rent' })], 'a1,autre,r1,a2,a3,a4,a5')
+    expect(await screen.findByText(/^3 biens laissés de côté/)).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader')).toHaveLength(4)
+    expect(screen.getByRole('link', { name: 'Favoris' })).toHaveAttribute(
+      'href',
+      '/favoris?choix=a1,a2,a3,a4',
+    )
+  })
+
+  it('takes an ad out of three, in the address too', async () => {
+    const { location } = show([...SALES, makeFavorite('a3')], 'a1,a3,a2')
+    await userEvent.click(
+      await screen.findByRole('link', { name: 'Ne plus comparer : Appartement a3' }),
+    )
+    expect(location.current).toBe('/favoris/comparer?biens=a1,a2')
+    expect(screen.getAllByRole('columnheader')).toHaveLength(2)
+  })
+
+  it('asks for a second ad when one is left', async () => {
+    show(SALES, 'a1')
+    expect(await screen.findByText(/Choisissez au moins deux biens/)).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('tells an ad that is gone from an answer that failed', async () => {
+    show([makeFavorite('a1', { price: 111_000 }), makeFavorite('a2')], 'a1,a2', {
+      // a1: unknown everywhere (404). a2: a server in trouble.
+      '/api/v1/listings/a2': () => ({ status: 503, body: { detail: 'indisponible' } }),
+      '/api/v1/listings/a2/budget': () => ({ status: 503, body: { detail: 'indisponible' } }),
+      '/api/v1/listings/a2/environs': () => ({ status: 503, body: { detail: 'indisponible' } }),
+    })
+    expect(await screen.findByText('Annonce introuvable')).toBeInTheDocument()
+    await says(/^Prix$/, /^111\s000\s€/, /^250\s000\s€$/)
+    await says(/^Pièces$/, /^Non renseigné$/, /^Indisponible pour le moment$/)
+    await says(/^Mensualité/, /^Non calculée$/, /^Indisponible pour le moment$/)
+    await says(/^Gare/, /^Non renseigné$/, /^Indisponible pour le moment$/)
+    expect(screen.getAllByText('Annonce introuvable')).toHaveLength(1)
+  })
+})

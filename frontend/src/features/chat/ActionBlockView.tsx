@@ -1,5 +1,5 @@
 import { Bell, BellOff, Check, Heart, type LucideIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import {
   useDeleteSearch,
@@ -8,11 +8,14 @@ import {
   useSearches,
   useSetAlerts,
   useToggleFavorite,
+  useTrackFavorite,
 } from '../../api/account'
 import type { ActionBlock, AlertState } from '../../api/chats'
+import type { Favorite } from '../../api/client'
 import { formatPrice } from '../../lib/format'
 import { listingsUrl, NOTIFICATIONS } from '../../lib/nav'
 import { chipsFromFilters, filtersFromParams } from '../../lib/searchParams'
+import { hasTracking } from '../../lib/tracking'
 import { useListingOrigin } from '../listings/opener'
 
 type FavoriteAction = Extract<ActionBlock, { listing: unknown }>
@@ -55,16 +58,38 @@ export function ActionBlockView({ block }: { block: ActionBlock }) {
 function FavoriteCard({ block }: { block: FavoriteAction }) {
   const favorites = useFavorites(ALWAYS)
   const toggle = useToggleFavorite()
+  const track = useTrackFavorite(block.listing.id)
+  // What was written on the favourite taken away here: « Annuler » puts it back too.
+  const [removed, setRemoved] = useState<Favorite>()
   const origin = useListingOrigin()
   const { listing } = block
   const adding = block.action === 'add_favorite'
   const read = favorites.isFetchedAfterMount && favorites.data
   // Until the account is read, the block's own word: what is kept if it added,
   // what is still there if it only proposes to take it away.
-  const kept = read ? read.some((f) => f.id === listing.id) : adding === block.done
+  const favorite = read ? read.find((f) => f.id === listing.id) : undefined
+  const kept = read ? favorite !== undefined : adding === block.done
+  const tracked = favorite !== undefined && hasTracking(favorite)
   const set = (on: boolean) => () => toggle.mutate({ card: listing, on })
+  const takeAway = () => {
+    setRemoved(favorite)
+    toggle.mutate({ card: listing, on: false })
+  }
+  const putBack = () => {
+    toggle.mutate({ card: { ...listing, price: removed?.price ?? listing.price }, on: true })
+    // Written after the heart, in the order asked (`FAVORITE_WRITES`).
+    if (removed)
+      track.mutate({
+        stage: removed.stage,
+        note: removed.note,
+        visit_at: removed.visit_at,
+        offer_amount: removed.offer_amount,
+      })
+  }
   let view: View
-  if (adding && kept)
+  // Written on since: undoing would lose that.
+  if (adding && tracked) view = { title: 'Ajoutée à vos favoris, suivie depuis', inPlace: true }
+  else if (adding && kept)
     view = {
       title: 'Ajoutée à vos favoris',
       inPlace: true,
@@ -79,13 +104,16 @@ function FavoriteCard({ block }: { block: FavoriteAction }) {
   else if (kept)
     view = {
       title: 'Retirer cette annonce de vos favoris ?',
-      button: { label: 'Retirer', run: set(false) },
+      detail: tracked
+        ? 'Votre suivi de ce bien (note, date de visite, offre) sera supprimé avec elle.'
+        : undefined,
+      button: { label: 'Retirer', run: takeAway },
     }
   else
     view = {
       title: 'Retirée de vos favoris',
       inPlace: true,
-      button: { label: 'Annuler', run: set(true) },
+      button: { label: 'Annuler', run: putBack },
     }
   return (
     <Card
@@ -93,7 +121,7 @@ function FavoriteCard({ block }: { block: FavoriteAction }) {
       view={view}
       ready={!!read}
       unread={favorites.isError}
-      change={toggle}
+      change={track.isError ? track : toggle}
       name={listing.title ?? 'Annonce'}
       about={[formatPrice(listing.price, listing.kind), listing.city].filter(Boolean).join(' · ')}
     >

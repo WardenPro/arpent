@@ -1,19 +1,21 @@
 import { Link } from 'react-router'
 import { imageUrl } from '../api/client'
 import { formatPrice, priceMove } from '../lib/format'
-import type { Favorite } from '../api/client'
+import type { SavedListing } from '../api/client'
 import { PlaceholderPhoto, SafePhoto } from './PlaceholderPhoto'
 import { EmptyHint } from './SidebarSection'
 import { useUnroll } from './useUnroll'
 
+/** A recent view has no `price_now`: it shows the price of that visit. */
+type Saved = SavedListing & { price_now?: number | null }
+
 interface Props {
-  /** A recent view has no `price_now`: it shows the price of that visit. */
-  items: Favorite[]
+  items: Saved[]
   empty: string
 }
 
 /** « 285 000 € −5 % »: the price today, and how it moved since the heart was pressed. */
-function PriceNow({ item }: { item: Favorite }) {
+function PriceNow({ item }: { item: Saved }) {
   const move = priceMove(item.price, item.price_now)
   return (
     <span className="block truncate text-xs font-medium">

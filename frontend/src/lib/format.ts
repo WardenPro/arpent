@@ -116,6 +116,14 @@ export function opportunity(decote: number | null | undefined): string | null {
   return `Opportunité, ${Math.round(decote)} % sous le marché`
 }
 
+/** « 12 % sous le marché », « 4 % au-dessus du marché »: the gap itself, however small; null when there is none to give. */
+export function marketGap(decote: number | null | undefined): string | null {
+  if (decote == null) return null
+  const pct = Math.round(Math.abs(decote))
+  if (pct === 0) return 'Au prix du marché'
+  return `${pct} % ${decote > 0 ? 'sous le' : 'au-dessus du'} marché`
+}
+
 // The estimate's confidence (arpent/scoring.py `confidence_label`) in French.
 const CONFIDENCE = new Map([
   ['high', 'haute'],

@@ -7,7 +7,7 @@ import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, inspect, select, text
 
 from arpent.appdb import accounts, db
 from arpent.appdb.models import AuditLog, Base, Favorite, Invite, User, UserSession
@@ -48,6 +48,28 @@ def test_models_and_migrations_agree(kind, tmp_path):
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     eng.dispose()
     assert diff == []
+
+
+@pytest.mark.parametrize("kind", URLS)
+def test_favourites_kept_before_the_tracking_start_at_the_first_stage(kind, tmp_path):
+    url = _url(kind, tmp_path)
+    cfg = db.alembic_config(url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "0016")
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("INSERT INTO users (id, email, name, password_hash, is_admin, disabled, "
+                          "created_at) VALUES ('u', 'a@b.fr', 'A', 'x', FALSE, FALSE, 1)"))
+        conn.execute(text("INSERT INTO favorites (user_id, listing_id, snapshot, created_at) "
+                          "VALUES ('u', 'lbc1', '{}', 2)"))
+    command.upgrade(cfg, "head")
+    with eng.connect() as conn:
+        rows = conn.execute(text("SELECT listing_id, snapshot, created_at, stage, note, visit_at, "
+                                 "offer_amount FROM favorites")).all()
+    assert rows == [("lbc1", "{}", 2, "to_review", "", None, None)]
+    command.downgrade(cfg, "base")   # the Postgres of the CI is shared
+    command.upgrade(cfg, "head")
+    eng.dispose()
 
 
 def _migrate_in_another_process(url: str) -> None:
