@@ -3,8 +3,8 @@ import type { BudgetSettings } from '../lib/budget'
 import { api, unwrap, type SearchFilters, type SearchPage } from './client'
 
 export const PAGE_SIZE = 20
-/** Ads shown under each saved search of the home page: one row on a wide screen. */
-const PREVIEW_SIZE = 4
+/** Ads of a saved search the home page turns through, three at a time. */
+const PREVIEW_SIZE = 12
 /** The most `/listings/cards` answers at once (`cache_search.MAX_CARDS`). */
 export const MAX_CARDS = 50
 const MAX_NUMBERED_PAGE = 500

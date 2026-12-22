@@ -1,27 +1,32 @@
 import { BellRing } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { useSearches } from '../../api/account'
 import type { SavedSearch } from '../../api/client'
 import { useListingsPreview } from '../../api/listings'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
-import { useUnroll } from '../../components/useUnroll'
 import { formatCount } from '../../lib/format'
 import { listingsUrl } from '../../lib/nav'
 import { chipsFromFilters, DEFAULT_KIND, filtersFromParams } from '../../lib/searchParams'
-import { ListingTile } from './ListingTile'
-import { MORE, Notice, Section } from './Section'
+import { AdTile } from './Ads'
+import { Pager } from './Pager'
+import { Notice, Section } from './Section'
+import { usePages } from './usePages'
 
-/** Each one runs its search: the others wait behind « Voir plus ». */
+const TITLE = 'Vos recherches'
+const ID = 'home-searches'
 const SHOWN = 3
 const KINDS = { for_sale: 'Vente', for_rent: 'Location', car: 'Voiture' }
-const TILES = 'grid grid-cols-2 gap-x-4 gap-y-6 @3xl:grid-cols-4'
+// A phone swipes the row; from there on, three columns, as high as the block.
+const TILES =
+  'flex min-h-0 flex-1 snap-x gap-4 overflow-x-auto @2xl:grid @2xl:grid-cols-3 @2xl:grid-rows-[minmax(0,1fr)] @2xl:overflow-visible'
 
 function TilesSkeleton({ label }: { label: string }) {
   return (
     <SkeletonGroup label={label} className={TILES}>
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="space-y-2">
-          <Skeleton className="aspect-[4/3] w-full" />
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex w-60 shrink-0 flex-col gap-2 @2xl:w-auto">
+          <Skeleton className="aspect-[4/3] @5xl:aspect-auto @5xl:flex-1" />
           <Skeleton className="h-4 w-1/2" />
           <Skeleton className="h-4 w-4/5" />
         </div>
@@ -30,77 +35,114 @@ function TilesSkeleton({ label }: { label: string }) {
   )
 }
 
-/** One saved search: its criteria, how many ads it finds and the first of them. */
-function SearchRow({ search }: { search: SavedSearch }) {
+/** The saved searches, one button each: the one picked runs, the others wait. */
+function Tabs({
+  searches,
+  picked,
+  onPick,
+}: {
+  searches: SavedSearch[]
+  picked: string
+  onPick: (id: string) => void
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Choisir une recherche"
+      className="flex min-w-0 flex-1 gap-2 overflow-x-auto p-0.5"
+    >
+      {searches.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          aria-pressed={s.id === picked}
+          onClick={() => onPick(s.id)}
+          className="flex h-9 max-w-64 shrink-0 items-center gap-2 rounded-full border border-line px-4 text-sm hover:bg-panel-hover aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-black"
+        >
+          <span className="truncate">{s.name}</span>
+          {(s.alert_new || s.alert_price_drop) && (
+            <span role="img" aria-label="Alertes actives" title="Alertes actives">
+              <BellRing size={13} />
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The picked search: its criteria, how many ads it finds and the first of them. */
+function Results({
+  searches,
+  search,
+  onPick,
+}: {
+  searches: SavedSearch[]
+  search: SavedSearch
+  onPick: (id: string) => void
+}) {
   const filters = filtersFromParams(new URLSearchParams(search.query))
   const found = useListingsPreview(filters)
-  const url = listingsUrl(search.query)
+  const pages = usePages(found.data?.listings ?? [], SHOWN)
   const criteria = [
     KINDS[filters.kind ?? DEFAULT_KIND],
     ...chipsFromFilters(filters).map((c) => c.label),
   ]
-  const alerts = search.alert_new || search.alert_price_drop
   return (
-    <li className="rounded-2xl border border-line bg-panel p-5 @lg:p-6">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h3 className="flex items-center gap-2 font-semibold tracking-tight">
-            <Link to={url} className="min-w-0 truncate hover:underline">
-              {search.name}
-            </Link>
-            {alerts && (
-              <span role="img" aria-label="Alertes actives" title="Alertes actives">
-                <BellRing size={14} className="text-accent-fg" />
-              </span>
-            )}
-          </h3>
-          <p className="mt-1 text-sm text-muted">{criteria.join(' · ')}</p>
-        </div>
-        {!!found.data?.total && (
-          <Link
-            to={url}
-            className="rounded-full border border-line px-4 py-2 text-sm hover:bg-panel-hover"
-          >
-            Voir {formatCount(found.data.total, 'annonce', 'annonces')}
-          </Link>
-        )}
+    <Section
+      id={ID}
+      title={TITLE}
+      steer={
+        <>
+          <Tabs searches={searches} picked={search.id} onPick={onPick} />
+          <Pager what={TITLE} {...pages} />
+        </>
+      }
+    >
+      <div className="mb-3 flex items-baseline justify-between gap-4 text-sm">
+        <p className="min-w-0 truncate text-muted">{criteria.join(' · ')}</p>
+        <Link
+          to={listingsUrl(search.query)}
+          className="shrink-0 text-accent-fg underline-offset-2 hover:underline"
+        >
+          {found.data
+            ? `Voir ${formatCount(found.data.total, 'annonce', 'annonces')}`
+            : 'Ouvrir la recherche'}
+        </Link>
       </div>
       {found.isPending ? (
         <TilesSkeleton label={`Chargement des annonces de ${search.name}…`} />
       ) : found.isError ? (
-        <p className="text-sm text-muted">Annonces indisponibles.</p>
-      ) : found.data.listings.length === 0 ? (
-        <p className="text-sm text-muted">Aucune annonce pour l’instant.</p>
+        <Notice>Annonces indisponibles.</Notice>
+      ) : pages.shown.length === 0 ? (
+        <Notice>Aucune annonce pour l’instant.</Notice>
       ) : (
         <div className={TILES}>
-          {found.data.listings.map((card) => (
-            <ListingTile key={card.id} card={card} />
+          {pages.shown.map((card) => (
+            <AdTile key={card.id} card={card} />
           ))}
         </div>
       )}
-    </li>
+    </Section>
   )
 }
 
-/** « Vos recherches » : each with its first ads, photos included. */
+/** « Vos recherches » : one at a time, with the photos of what it finds. */
 export function Searches() {
   const query = useSearches()
-  const { shown, toggle } = useUnroll(query.data ?? [], SHOWN)
+  const [picked, setPicked] = useState('')
+  const searches = query.data ?? []
+  const search = searches.find((s) => s.id === picked) ?? searches[0]
+  // Keyed, so another search starts on its first page.
+  if (search)
+    return <Results key={search.id} searches={searches} search={search} onPick={setPicked} />
   return (
-    <Section
-      id="home-searches"
-      title="Vos recherches"
-      more={
-        <Link to="/notifications" className={MORE}>
-          Gérer les alertes
-        </Link>
-      }
-    >
+    <Section id={ID} title={TITLE}>
       {query.isPending ? (
         <TilesSkeleton label="Chargement des recherches…" />
       ) : query.isError ? (
         <Notice>Recherches indisponibles.</Notice>
-      ) : shown.length === 0 ? (
+      ) : (
         <Notice>
           Sauvegardez une recherche depuis{' '}
           <Link to="/annonces" className="text-accent-fg underline">
@@ -108,13 +150,6 @@ export function Searches() {
           </Link>{' '}
           : ses biens s’afficheront ici.
         </Notice>
-      ) : (
-        <ul className="space-y-5">
-          {shown.map((s) => (
-            <SearchRow key={s.id} search={s} />
-          ))}
-          {toggle}
-        </ul>
       )}
     </Section>
   )

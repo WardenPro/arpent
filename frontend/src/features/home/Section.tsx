@@ -1,38 +1,35 @@
 import type { ReactNode } from 'react'
 
-// Padded beyond its text, margins giving it back: a finger-sized target, same layout.
-export const MORE = '-my-2 shrink-0 py-2 text-sm text-muted hover:text-fg'
+/** Every block of the home page: a card whose content fills the height the grid gives it. */
+export const BLOCK =
+  'flex min-h-0 min-w-0 flex-col rounded-2xl border border-line bg-panel px-5 py-4'
 
-/** A full-width band of the home page: its title, a link on the right, its content. */
+/** A block of ads: its title, what steers it, then the ads in the height left. */
 export function Section({
   id,
   title,
-  more,
+  steer,
   children,
 }: {
   id: string
   title: string
-  more?: ReactNode
+  steer?: ReactNode
   children: ReactNode
 }) {
   return (
-    <section aria-labelledby={id} className="mt-10 min-w-0">
-      <div className="mb-4 flex items-baseline justify-between gap-3">
-        <h2 id={id} className="text-xl font-semibold tracking-tight">
+    <section aria-labelledby={id} className={BLOCK}>
+      <div className="mb-2 flex min-h-9 items-center gap-3">
+        <h2 id={id} className="shrink-0 font-semibold tracking-tight">
           {title}
         </h2>
-        {more}
+        {steer}
       </div>
       {children}
     </section>
   )
 }
 
-/** What a band says when it has nothing to draw. */
+/** What a block says when it has nothing to draw. */
 export function Notice({ children }: { children: ReactNode }) {
-  return (
-    <p className="rounded-2xl border border-dashed border-line p-6 text-sm text-muted">
-      {children}
-    </p>
-  )
+  return <p className="text-sm text-muted">{children}</p>
 }

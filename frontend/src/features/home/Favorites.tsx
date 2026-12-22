@@ -1,12 +1,16 @@
 import { useFavorites } from '../../api/account'
 import type { ListingCard, SavedListing } from '../../api/client'
 import { MAX_CARDS, useFavoriteCards } from '../../api/listings'
-import { SkeletonGroup } from '../../components/Skeleton'
-import { useUnroll } from '../../components/useUnroll'
-import { ListingCardSkeleton, ListingCardView } from '../listings/ListingCardView'
+import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
+import { AdRow } from './Ads'
+import { Pager } from './Pager'
 import { Notice, Section } from './Section'
+import { usePages } from './usePages'
 
-const SHOWN = 6
+const TITLE = 'Favoris'
+const SHOWN = 2
+// Two rows of the same height; alone, a favourite takes the whole block.
+const ROWS = 'grid min-h-0 flex-1 grid-cols-1 gap-4 @5xl:auto-rows-[minmax(0,1fr)]'
 
 /** What was kept when the heart was pressed, for an ad the server no longer has. */
 function fromSnapshot(saved: SavedListing): ListingCard {
@@ -20,46 +24,43 @@ function fromSnapshot(saved: SavedListing): ListingCard {
   }
 }
 
-function columns(count: number): string {
-  return `grid grid-cols-1 gap-5 @2xl:grid-cols-2 ${count > 2 ? '@5xl:grid-cols-3' : ''}`
-}
-
-/** « Favoris » : the explorer's own cards, with the photos and the description. */
+/** « Favoris » : two at a time, photo and description. */
 export function Favorites() {
   const query = useFavorites()
   const favorites = query.data ?? []
-  const { shown, toggle } = useUnroll(favorites, SHOWN)
-  // Past what one call answers, the rest is drawn from its snapshot.
-  const found = useFavoriteCards(shown.slice(0, MAX_CARDS).map((f) => f.id))
+  const pages = usePages(favorites, SHOWN)
+  // All at once, so turning a page waits for nothing. Past what one call
+  // answers, the rest is drawn from its snapshot.
+  const found = useFavoriteCards(favorites.slice(0, MAX_CARDS).map((f) => f.id))
   const cards = new Map(found.data?.map((c) => [c.id, c]))
-  const listings = shown.map((f) => cards.get(f.id) ?? fromSnapshot(f))
-  const [only] = listings
   return (
-    <Section id="home-favorites" title="Favoris">
+    <Section id="home-favorites" title={TITLE} steer={<Pager what={TITLE} {...pages} />}>
       {query.isPending || (favorites.length > 0 && found.isPending) ? (
-        <SkeletonGroup label="Chargement des favoris…" className={columns(3)}>
-          {[0, 1, 2].map((i) => (
-            <ListingCardSkeleton key={i} />
+        <SkeletonGroup label="Chargement des favoris…" className={ROWS}>
+          {[0, 1].map((i) => (
+            <div key={i} className="flex min-h-32 gap-4 @5xl:min-h-0">
+              <Skeleton className="w-2/5" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-4 w-1/2" />
+                <Skeleton className="h-4 w-4/5" />
+              </div>
+            </div>
           ))}
         </SkeletonGroup>
       ) : query.isError ? (
         <Notice>Favoris indisponibles.</Notice>
-      ) : !only ? (
+      ) : favorites.length === 0 ? (
         <Notice>Aucun favori. Touchez le cœur d’une annonce pour la retrouver ici.</Notice>
-      ) : listings.length === 1 ? (
-        // Alone, it takes the whole width: photos on the left, text on the right.
-        <div className="rounded-2xl border border-line bg-panel p-4 [&>article]:border-0 [&>article]:pb-0">
-          <ListingCardView card={only} layout="row" />
-        </div>
       ) : (
-        <ul className={columns(listings.length)}>
-          {listings.map((card) => (
-            <li key={card.id} className="grid min-w-0">
-              <ListingCardView card={card} />
-            </li>
+        <div className={ROWS}>
+          {pages.shown.map((f) => (
+            <AdRow
+              key={f.id}
+              card={cards.get(f.id) ?? fromSnapshot(f)}
+              alone={pages.shown.length === 1}
+            />
           ))}
-          {toggle}
-        </ul>
+        </div>
       )}
     </Section>
   )

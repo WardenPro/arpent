@@ -145,7 +145,7 @@ describe('HomePage', () => {
     expect(await screen.findAllByRole('link', { name: /Budget à Nancy/ })).toHaveLength(30)
   })
 
-  it('previews each saved search: criteria, count, first ads', async () => {
+  it('previews a saved search: criteria, count, first ads', async () => {
     const spy = stubApi({
       'GET /api/v1/me/searches': () => ({ body: [{ ...SEARCH, alert_new: true }] }),
       'GET /api/v1/listings': () => ({
@@ -169,22 +169,23 @@ describe('HomePage', () => {
     const url = '/annonces?city=La+Ciotat&price_max=300000&vue=carte'
     expect(link).toHaveAttribute('href', url)
     const row = within(region('Vos recherches'))
-    expect(row.getByRole('link', { name: 'Vue mer' })).toHaveAttribute('href', url)
+    expect(row.getByRole('button', { name: /^Vue mer/, pressed: true })).toBeInTheDocument()
     expect(row.getByText(/^Vente · La Ciotat · ≤ 300\s000 €$/)).toBeInTheDocument()
     expect(row.getByRole('img', { name: 'Alertes actives' })).toBeInTheDocument()
     // The filters alone are sent, not how the explorer shows them.
     expect(sent(spy)).toContain(
-      'GET /api/v1/listings?price_max=300000&city=La%20Ciotat&page=1&page_size=4',
+      'GET /api/v1/listings?price_max=300000&city=La%20Ciotat&page=1&page_size=12',
     )
 
-    const [deal, rental, warned, plain] = row.getAllByRole('article')
+    const [deal, rental, warned, ...others] = row.getAllByRole('article')
+    expect(others).toHaveLength(0)
     expect(within(deal!).getByRole('link')).toHaveAttribute('href', '/annonces/ad1')
     expect(deal!.querySelector('img')).toHaveAttribute(
       'src',
       '/api/v1/img?u=https%3A%2F%2Fimg.test%2F1.jpg',
     )
     expect(deal).toHaveTextContent(/250\s000 €4\s000 €\/m²/)
-    expect(deal).toHaveTextContent('La Ciotat (13600)Opportunité, 28 % sous le marché')
+    expect(deal).toHaveTextContent(/m²Opportunité, 28 % sous le marché$/)
     expect(deal).not.toHaveTextContent('Nouvelle annonce')
     expect(within(deal!).getByRole('button', { name: 'Ajouter aux favoris' })).toBeInTheDocument()
     // A rental says neither a sale's price per m² nor its discount.
@@ -195,35 +196,61 @@ describe('HomePage', () => {
     // A price that cannot be compared is never called a bargain.
     expect(warned).toHaveTextContent('Viager · prix non comparable')
     expect(warned).not.toHaveTextContent('Opportunité')
-    expect(plain).toHaveTextContent(/La Ciotat \(13600\)$/)
+    // The fourth waits on the next page.
+    const back = row.getByRole('button', { name: 'Vos recherches : précédents' })
+    const next = row.getByRole('button', { name: 'Vos recherches : suivants' })
+    expect(back).toBeDisabled()
+    await userEvent.click(next)
+    expect(row.getByRole('article')).toHaveTextContent(/La Ciotat \(13600\)$/)
+    expect(within(row.getByRole('article')).getByRole('link')).toHaveAttribute(
+      'href',
+      '/annonces/ad4',
+    )
+    expect(next).toBeDisabled()
+    await userEvent.click(back)
+    expect(row.getAllByRole('article')).toHaveLength(3)
   })
 
-  it('runs three searches, the others behind « Voir plus »', async () => {
+  it('runs one search at a time, from its first page', async () => {
+    const ads = (...ids: string[]) => makePage(ids.map((id) => makeCard(id)))
     const spy = stubApi({
       'GET /api/v1/me/searches': () => ({
         body: [
           search(1, { query: 'kind=car' }),
           search(2, { alert_price_drop: true }),
-          search(3),
-          search(4),
+          search(3, { query: 'city=Nancy' }),
         ],
       }),
-      'GET /api/v1/listings': () => ({ body: makePage([]) }),
+      'GET /api/v1/listings': (url) => ({
+        body:
+          url.searchParams.get('city') === 'Nancy'
+            ? makePage([])
+            : url.searchParams.get('kind') === 'car'
+              ? ads('c1', 'c2', 'c3', 'c4')
+              : ads('v1', 'v2', 'v3', 'v4', 'v5'),
+      }),
     })
+    const runs = () => sent(spy).filter((r) => r.startsWith('GET /api/v1/listings?')).length
     renderPage(<HomePage me={ME} />)
-    const row = within(region('Vos recherches'))
-    // Identical filters share one answer, so only two calls leave.
-    await waitFor(() => expect(row.getAllByText('Aucune annonce pour l’instant.')).toHaveLength(3))
-    expect(sent(spy).filter((r) => r.startsWith('GET /api/v1/listings?'))).toHaveLength(2)
-    expect(row.getByText('Voiture')).toBeInTheDocument()
-    expect(row.getAllByRole('img', { name: 'Alertes actives' })).toHaveLength(1)
-    expect(row.queryByRole('link', { name: /^Voir/ })).not.toBeInTheDocument()
-    expect(row.queryByRole('link', { name: 'Zone 4' })).not.toBeInTheDocument()
-    await userEvent.click(row.getByRole('button', { name: 'Voir plus' }))
-    expect(row.getByRole('link', { name: 'Zone 4' })).toBeInTheDocument()
+    expect(await screen.findAllByRole('article')).toHaveLength(3)
+    expect(screen.getByText('Voiture')).toBeInTheDocument()
+    expect(runs()).toBe(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Vos recherches : suivants' }))
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: /^Zone 2\s*Alertes actives$/ }))
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
+    expect(screen.getByRole('button', { name: /^Zone 2/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Zone 1' })).toHaveAttribute('aria-pressed', 'false')
+    expect(runs()).toBe(2)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Zone 3' }))
+    expect(await screen.findByText('Aucune annonce pour l’instant.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Voir 0 annonce' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
   })
 
-  it('draws a lone favourite with its description', async () => {
+  it('draws a favourite with its description', async () => {
     const spy = stubApi({
       'GET /api/v1/me/favorites': () => ({ body: [FAVORITE] }),
       'GET /api/v1/listings/cards': () => ({ body: [makeCard('fav1')] }),
@@ -232,8 +259,8 @@ describe('HomePage', () => {
     const favorites = within(region('Favoris'))
     expect(await favorites.findByText('Bel appartement vue mer.')).toBeInTheDocument()
     expect(favorites.getByRole('link')).toHaveAttribute('href', '/annonces/fav1')
-    expect(favorites.getByRole('button', { name: 'Retirer des favoris' })).toBeInTheDocument()
-    expect(favorites.queryByRole('list')).not.toBeInTheDocument()
+    // Alone, no arrow: the heart is the only button.
+    expect(favorites.getByRole('button')).toHaveAccessibleName('Retirer des favoris')
     expect(sent(spy)).toContain('GET /api/v1/listings/cards?ids=fav1')
   })
 
@@ -246,11 +273,13 @@ describe('HomePage', () => {
           { ...FAVORITE, id: 'fav3' },
         ],
       }),
-      'GET /api/v1/listings/cards': () => ({ body: [makeCard('fav3')] }),
+      'GET /api/v1/listings/cards': () => ({
+        body: [makeCard('fav3', { market: { decote_pct: 12 } as never })],
+      }),
     })
     renderPage(<HomePage me={ME} />)
     const favorites = within(region('Favoris'))
-    const [kept, untitled, listed] = await favorites.findAllByRole('article')
+    const [kept, untitled] = await favorites.findAllByRole('article')
     expect(kept).toHaveTextContent(/1\s400 € \/mois/)
     expect(kept).toHaveTextContent('La CiotatT3 vue mer')
     expect(kept!.querySelector('img')).toHaveAttribute(
@@ -259,11 +288,16 @@ describe('HomePage', () => {
     )
     expect(untitled).toHaveTextContent(/La Ciotat$/)
     expect(untitled!.querySelector('img')).not.toBeInTheDocument()
-    expect(listed).toHaveTextContent('Bel appartement vue mer.')
+    await userEvent.click(favorites.getByRole('button', { name: 'Favoris : suivants' }))
+    const listed = favorites.getByRole('article')
+    expect(listed).toHaveTextContent(
+      'La Ciotat (13600)Opportunité, 12 % sous le marchéBel appartement vue mer.',
+    )
+    expect(within(listed).getByRole('link')).toHaveAttribute('href', '/annonces/fav3')
   })
 
-  it('shows six favourites, then all, and asks for at most 50 cards', async () => {
-    const all = Array.from({ length: 51 }, (_, i) => ({ ...FAVORITE, id: `f${i}` }))
+  it('turns through the favourites two by two, and asks for at most 50 cards', async () => {
+    let all = Array.from({ length: 51 }, (_, i) => ({ ...FAVORITE, id: `f${i}` }))
     const asked: string[][] = []
     stubApi({
       'GET /api/v1/me/favorites': () => ({ body: all }),
@@ -272,14 +306,24 @@ describe('HomePage', () => {
         asked.push(ids)
         return { body: ids.map((id) => makeCard(id)) }
       },
+      'DELETE /api/v1/me/favorites/*': () => {
+        all = all.slice(0, 2)
+        return { status: 204 }
+      },
     })
     renderPage(<HomePage me={ME} />)
     const favorites = within(region('Favoris'))
-    expect(await favorites.findAllByRole('article')).toHaveLength(6)
-    await userEvent.click(favorites.getByRole('button', { name: 'Voir plus' }))
-    // The first six stay on screen while the others load.
-    expect(favorites.getAllByRole('article')).toHaveLength(51)
-    await waitFor(() => expect(asked.map((ids) => ids.length)).toEqual([6, 50]))
+    expect(await favorites.findAllByRole('article')).toHaveLength(2)
+    expect(asked.map((ids) => ids.length)).toEqual([50])
+    await userEvent.click(favorites.getByRole('button', { name: 'Favoris : suivants' }))
+    const [third] = favorites.getAllByRole('article')
+    expect(within(third!).getByRole('link')).toHaveAttribute('href', '/annonces/f2')
+    // Fewer favourites than the page looked at: the last page left, never a blank one.
+    await userEvent.click(within(third!).getByRole('button', { name: 'Retirer des favoris' }))
+    await waitFor(() =>
+      expect(favorites.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument(),
+    )
+    expect(favorites.getAllByRole('article')).toHaveLength(2)
   })
 
   it('says what cannot be loaded instead of calling it empty', async () => {
@@ -302,7 +346,10 @@ describe('HomePage', () => {
     })
     renderPage(<HomePage me={ME} />)
     expect(await screen.findByText('Annonces indisponibles.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Vue mer' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ouvrir la recherche' })).toHaveAttribute(
+      'href',
+      '/annonces?city=La+Ciotat&price_max=300000&vue=carte',
+    )
   })
 
   it('draws a placeholder in each block while it loads', async () => {

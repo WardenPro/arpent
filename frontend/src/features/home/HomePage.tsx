@@ -9,6 +9,7 @@ import { Conversations } from './Conversations'
 import { Favorites } from './Favorites'
 import { News } from './News'
 import { Searches } from './Searches'
+import { BLOCK } from './Section'
 
 /** The question box: creates a conversation and sends from the chat page. */
 function Ask() {
@@ -26,15 +27,17 @@ function Ask() {
     })
   }
   return (
-    <section className="min-w-0 rounded-2xl border border-line bg-panel bg-[radial-gradient(ellipse_at_top_right,rgba(240,97,45,.21),transparent_65%)] p-5 @lg:p-7">
+    <section
+      className={`${BLOCK} bg-[radial-gradient(ellipse_at_top_right,rgba(240,97,45,.21),transparent_65%)]`}
+    >
       <p className="text-xs font-semibold tracking-[.14em] text-accent-fg uppercase">
         Assistant Arpent
       </p>
-      <h2 className="my-5 text-xl font-semibold tracking-tight @lg:text-2xl">
+      <h2 className="mt-1.5 mb-3 text-xl font-semibold tracking-tight @lg:text-2xl">
         Que cherchez-vous aujourd’hui ?
       </h2>
       <form
-        className="rounded-2xl border border-fg/20 bg-panel p-4 shadow-sm focus-within:border-accent"
+        className="flex min-h-0 flex-1 flex-col rounded-2xl border border-fg/20 bg-panel p-3 shadow-sm focus-within:border-accent"
         onSubmit={(e) => {
           e.preventDefault()
           send()
@@ -53,9 +56,9 @@ function Ask() {
           rows={2}
           aria-label="Votre question"
           placeholder="Posez une question sur votre projet immobilier…"
-          className="block w-full resize-none bg-transparent outline-none placeholder:text-muted"
+          className="block min-h-6 w-full flex-1 resize-none bg-transparent outline-none placeholder:text-muted"
         />
-        <div className="mt-4 flex items-center justify-between gap-2">
+        <div className="mt-2 flex items-center justify-between gap-2">
           <label className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel-hover px-3 py-2 text-xs">
             <Sparkles size={16} className="shrink-0 text-accent-fg" />
             <select
@@ -87,7 +90,7 @@ function Ask() {
           </p>
         )}
       </form>
-      <div className="mt-5 flex flex-wrap gap-2 text-xs [&>*]:flex [&>*]:items-center [&>*]:gap-2 [&>*]:rounded-full [&>*]:border [&>*]:border-line [&>*]:px-3 [&>*]:py-2 [&>*:hover]:bg-panel-hover">
+      <div className="mt-3 flex flex-wrap gap-2 text-xs [&>*]:flex [&>*]:items-center [&>*]:gap-2 [&>*]:rounded-full [&>*]:border [&>*]:border-line [&>*]:px-3 [&>*]:py-2 [&>*:hover]:bg-panel-hover">
         <Link to="/annonces">
           <Search size={15} />
           Trouver un bien
@@ -113,52 +116,59 @@ function Ask() {
   )
 }
 
-/** « Accueil » : ask, pick up a conversation, then see the ads of your searches and favourites. */
+/**
+ * « Accueil » : ask, pick up a conversation, see the ads of a search and the
+ * favourites. On a wide screen the four blocks share the window's height, so
+ * the page does not scroll; under 45rem high, or on a narrow one, it does.
+ */
 export function HomePage({ me }: { me: Me }) {
   const first = me.name.trim().split(' ')[0] || me.email
   const unread = useNotifications().data?.unread ?? 0
   return (
-    <div className="@container mx-auto max-w-[1440px] px-4 pt-3 pb-10 md:px-8 md:pt-8 xl:px-12">
-      <div className="mb-6 flex items-center gap-5 pl-10 text-sm font-medium md:pl-0">
-        Accueil
-        <Link
-          to="/annonces"
-          aria-label="Rechercher un bien"
-          className="ml-auto p-1 text-muted hover:text-fg"
-        >
-          <Search size={19} />
-        </Link>
-        <Link
-          to="/notifications"
-          aria-label={`Mes alertes (${unread} non lues)`}
-          className="relative p-1 text-muted hover:text-fg"
-        >
-          <Bell size={19} />
-          {unread > 0 && <span className="absolute top-0 right-0 size-2 rounded-full bg-accent" />}
-        </Link>
-        <Link
-          to="/compte"
-          aria-label="Voir mon compte"
-          className="grid size-9 place-items-center rounded-full bg-accent-strong font-semibold text-white"
-        >
-          {first.slice(0, 1).toUpperCase()}
-        </Link>
+    <div className="@container mx-auto h-full max-w-[2200px]">
+      <div className="flex flex-col gap-4 px-4 pt-3 pb-6 @5xl:h-full @5xl:min-h-[45rem] @5xl:px-6">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pl-10 md:pl-0">
+          <h1 className="mr-auto text-2xl font-semibold tracking-tight wrap-anywhere @2xl:text-3xl">
+            Bonjour {first}
+            <span aria-hidden="true" className="text-accent">
+              .
+            </span>
+          </h1>
+          <News />
+          <div className="flex items-center gap-4">
+            <Link
+              to="/annonces"
+              aria-label="Rechercher un bien"
+              className="p-1 text-muted hover:text-fg"
+            >
+              <Search size={19} />
+            </Link>
+            <Link
+              to="/notifications"
+              aria-label={`Mes alertes (${unread} non lues)`}
+              className="relative p-1 text-muted hover:text-fg"
+            >
+              <Bell size={19} />
+              {unread > 0 && (
+                <span className="absolute top-0 right-0 size-2 rounded-full bg-accent" />
+              )}
+            </Link>
+            <Link
+              to="/compte"
+              aria-label="Voir mon compte"
+              className="grid size-9 place-items-center rounded-full bg-accent-strong font-semibold text-white"
+            >
+              {first.slice(0, 1).toUpperCase()}
+            </Link>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-4 @5xl:min-h-0 @5xl:flex-1 @5xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] @5xl:grid-rows-[minmax(0,11fr)_minmax(0,14fr)]">
+          <Ask />
+          <Conversations />
+          <Searches />
+          <Favorites />
+        </div>
       </div>
-      <div className="mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
-        <h1 className="text-3xl font-semibold tracking-tight wrap-anywhere @2xl:text-[2.75rem]">
-          Bonjour {first}
-          <span aria-hidden="true" className="text-accent">
-            .
-          </span>
-        </h1>
-        <News />
-      </div>
-      <div className="grid grid-cols-1 gap-5 @4xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        <Ask />
-        <Conversations />
-      </div>
-      <Searches />
-      <Favorites />
     </div>
   )
 }

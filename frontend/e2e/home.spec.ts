@@ -11,7 +11,7 @@ async function accessible(page: Page) {
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
 }
 
-test('home: ask straight away, pick up the alerts', async ({ page }) => {
+test('home: ask straight away, pick up the alerts', async ({ page }, info) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Bonjour Camille' })).toBeVisible()
   // e2e/server.py saved « La Ciotat » with alerts: its news are on the home page.
@@ -21,6 +21,13 @@ test('home: ask straight away, pick up the alerts', async ({ page }) => {
   const searches = page.getByRole('region', { name: 'Vos recherches' })
   await expect(searches).toContainText('La Ciotat')
   await expect(searches.getByRole('article').first()).toBeVisible()
+  if (info.project.name !== 'mobile') {
+    // On a computer the four blocks share the window: nothing to scroll.
+    const hidden = await page
+      .getByRole('main')
+      .evaluate((main) => main.scrollHeight - main.clientHeight)
+    expect(hidden).toBeLessThanOrEqual(0)
+  }
   await accessible(page)
   await page.getByLabel('Votre question').fill('Des appartements vue mer à La Ciotat ?')
   await page.getByRole('button', { name: 'Demander à l’assistant' }).click()

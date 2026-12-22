@@ -86,8 +86,9 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   site doit d'abord être ajouté à l'écran d'accueil (`worker/push.py`,
   `public/sw.js`) ;
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
-  les conversations sont rangées par jour ; dessous, chaque recherche
-  sauvegardée montre ses premiers biens, et les favoris leur description ;
+  les conversations sont rangées par jour ; dessous, les recherches
+  sauvegardées montrent leurs biens en photo, une par onglet, et les favoris
+  leur description. Sur PC, tout tient dans la fenêtre, sans défilement ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
   (coût estimé et tokens, `ARPENT_QUOTA_USD` / `ARPENT_QUOTA_TOKENS`), montré par
   la jauge « Votre mois » ;
