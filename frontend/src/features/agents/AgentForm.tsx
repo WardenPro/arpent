@@ -67,7 +67,7 @@ export function AgentForm(props: {
             checked={draft.allTools}
             onChange={(e) => set({ allTools: e.target.checked })}
           />
-          Tous les outils gratuits
+          Tous les outils auxquels vous avez droit
         </label>
         {!draft.allTools && (
           <div className="grid max-h-40 grid-cols-1 gap-x-3 sm:grid-cols-2 gap-y-1 overflow-y-auto rounded-md border border-line p-2">

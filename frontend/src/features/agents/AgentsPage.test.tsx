@@ -64,6 +64,11 @@ describe('AgentsPage', () => {
       within(provided).getByRole('button', { name: 'L’Analyste foncier' }),
     ).not.toHaveAttribute('aria-current')
 
+    // True for a member and for an admin, whose agents may search live.
+    expect(
+      screen.getByText(/Seul un compte administrateur peut lui faire lancer une recherche payante/),
+    ).toBeInTheDocument()
+
     const detail = screen.getByRole('article', { name: 'L’Agent général' })
     expect(within(detail).getByRole('heading', { name: 'Qui il consulte' })).toBeInTheDocument()
     expect(within(detail).getByRole('heading', { name: 'Essayer' })).toBeInTheDocument()
@@ -107,7 +112,7 @@ describe('AgentsPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Mon chasseur' }))
     const mine = screen.getByRole('article', { name: 'Mon chasseur' })
-    expect(within(mine).getByText('Tous les outils gratuits du site.')).toBeInTheDocument()
+    expect(within(mine).getByText('Tous les outils auxquels vous avez droit.')).toBeInTheDocument()
     expect(within(mine).getByText('Cherche des T2.')).toBeInTheDocument()
     expect(within(mine).getByText('Modèle : Rapide')).toBeInTheDocument()
   })
@@ -191,7 +196,7 @@ describe('AgentsPage', () => {
     renderPage(<AgentsPage />, { path: `/?agent=${MINE.id}` })
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier Mon chasseur' }))
     const dialog = screen.getByRole('dialog', { name: 'Modifier Mon chasseur' })
-    await userEvent.click(within(dialog).getByLabelText('Tous les outils gratuits'))
+    await userEvent.click(within(dialog).getByLabelText('Tous les outils auxquels vous avez droit'))
     await userEvent.click(await within(dialog).findByLabelText('dossier'))
     const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
     await userEvent.click(save)
@@ -254,7 +259,7 @@ describe('AgentsPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier Mon chasseur' }))
     const dialog = screen.getByRole('dialog', { name: 'Modifier Mon chasseur' })
     expect(within(dialog).getByLabelText('Instructions')).toHaveValue('Cherche des T2.')
-    expect(within(dialog).getByLabelText('Tous les outils gratuits')).toBeChecked()
+    expect(within(dialog).getByLabelText('Tous les outils auxquels vous avez droit')).toBeChecked()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('outil non disponible')
     await userEvent.selectOptions(within(dialog).getByLabelText('Modèle'), '')
