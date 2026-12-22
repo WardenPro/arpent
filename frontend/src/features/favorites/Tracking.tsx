@@ -137,9 +137,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-// `scheme-dark`: the calendar's own icon would be black on black.
-const INPUT =
-  'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm dark:scheme-dark'
+const INPUT = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
 
 function Fields({ favorite, form }: { favorite: Favorite; form: Form }) {
   const { draft, type, flush } = form

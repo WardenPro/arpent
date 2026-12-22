@@ -68,7 +68,7 @@ describe('FavoritesPage', () => {
     expect(screen.getByText('1 bien affiché')).toBeInTheDocument()
     await userEvent.click(stages.getByRole('button', { name: 'Compromis 0' }))
     expect(screen.getByText('Aucun bien à cette étape.')).toBeInTheDocument()
-    await userEvent.click(stages.getByRole('button', { name: 'Toutes 2' }))
+    await userEvent.click(stages.getByRole('button', { name: 'Tous 2' }))
     expect(location.current).toBe('/favoris')
     expect(headings()).toEqual(['À étudier 1', 'Visite 1'])
   })

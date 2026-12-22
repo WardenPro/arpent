@@ -99,6 +99,7 @@ function Comparison({ favorites }: { favorites: Column['favorite'][] }) {
     environs: source(environs[i]!),
   }))
   const ids = favorites.map((f) => f.id)
+  const rent = columns.map((c) => c.budget.data?.rent).find(Boolean)
   const loan = columns.map((c) => c.budget.data?.purchase).find(Boolean)
 
   return (
@@ -148,10 +149,17 @@ function Comparison({ favorites }: { favorites: Column['favorite'][] }) {
       </div>
       <ul className="mt-3 flex list-disc flex-col gap-1 pl-4 text-xs text-muted">
         <li>
-          En vert : la valeur la plus avantageuse de la ligne, seulement là où elle l’est pour tout
-          le monde (pas pour la surface, les pièces ou la durée en ligne).
+          En vert, un repère et non un conseil : le plus bas, le plus proche ou le mieux classé de
+          la ligne. {sale ? 'Un prix' : 'Un loyer'} loin sous le marché a souvent une raison (état,
+          travaux, emplacement).
         </li>
         {loan && <li>{assumptions(loan)}</li>}
+        {rent && (
+          <li>
+            Revenu net nécessaire : {pct.format(rent.income_multiple)} fois le loyer, l’usage des
+            bailleurs.
+          </li>
+        )}
         <li>
           Distances depuis une position floutée par le site, à quelques centaines de mètres près.
           Une partie des risques est connue par commune, pas pour le bien lui-même.

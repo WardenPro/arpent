@@ -96,7 +96,7 @@ export function FavoritesPage() {
         <>
           <div role="group" aria-label="Étape" className="mt-5 flex flex-wrap gap-1.5 text-sm">
             <StageButton
-              label="Toutes"
+              label="Tous"
               count={favorites.length}
               on={!stage}
               onClick={() => set('etape', null)}

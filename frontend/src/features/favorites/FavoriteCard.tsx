@@ -79,7 +79,7 @@ export function FavoriteCard({
                 checked={compared}
                 disabled={Boolean(blocked)}
                 onChange={(e) => onCompare(e.target.checked)}
-                className="size-4 accent-accent dark:scheme-dark"
+                className="size-4 accent-accent"
               />
               <span>
                 Comparer<span className="sr-only"> : {name}</span>

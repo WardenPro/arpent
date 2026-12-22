@@ -50,7 +50,11 @@ export interface Row {
   cell: (c: Column) => ReactNode
   /** What the cell says instead of « Non renseigné ». */
   missing?: string
-  /** On a line where one end is better for anyone: which, what it is called, and the figure as shown. */
+  /**
+   * On a line where one end is better for anyone: which, the figure as shown,
+   * and its mark. The mark states a fact and gives no advice: the ad furthest
+   * under the market is the lowest, and that usually has a reason.
+   */
   best?: { is: 'low' | 'high'; word: string; value: (c: Column) => number | null }
 }
 
@@ -59,6 +63,8 @@ const eur = (v: number) => `${n.format(v)} €`
 
 /** Two figures shown the same are the same: what the eye cannot tell apart is not ranked. */
 const shown = (v: number | null | undefined) => (v == null ? null : Math.round(v))
+/** A rent per m² is shown to the cent. */
+const shownCents = (v: number | null | undefined) => (v == null ? null : Math.round(v * 100))
 const shownDistance = (m: number | null | undefined) =>
   shown(m != null && m >= 1000 ? Math.round(m / 100) * 100 : m)
 
@@ -184,7 +190,7 @@ const SALE: Row[] = [
     source: 'detail',
     cell: ({ card }) => marketGap(card.market?.decote_pct),
     missing: 'Non calculé',
-    best: { is: 'high', word: 'Le meilleur', value: ({ card }) => shown(card.market?.decote_pct) },
+    best: { is: 'high', word: 'Le plus bas', value: ({ card }) => shown(card.market?.decote_pct) },
   },
   {
     label: 'Mensualité',
@@ -216,7 +222,7 @@ const RENT: Row[] = [
     label: 'Loyer au m²',
     source: 'detail',
     cell: ({ card }) => formatPpsqm(card.price_per_sqm, 'for_rent'),
-    best: { is: 'low', word: 'Le plus bas', value: ({ card }) => shown(card.price_per_sqm) },
+    best: { is: 'low', word: 'Le plus bas', value: ({ card }) => shownCents(card.price_per_sqm) },
   },
   {
     label: 'Écart au marché',
@@ -224,7 +230,7 @@ const RENT: Row[] = [
     source: 'detail',
     cell: (c) => marketGap(rentGap(c)),
     missing: 'Trop peu d’annonces',
-    best: { is: 'high', word: 'Le meilleur', value: (c) => shown(rentGap(c)) },
+    best: { is: 'high', word: 'Le plus bas', value: (c) => shown(rentGap(c)) },
   },
   {
     label: 'Revenu net nécessaire',
@@ -241,6 +247,12 @@ const RENT: Row[] = [
     },
   },
 ]
+
+const PRICE_MOVES: Row = {
+  label: 'Évolution du prix',
+  source: 'detail',
+  cell: ({ detail }) => priceMoves(detail.data),
+}
 
 // Neither a surface nor a time on the market is better in itself: no best there.
 const COMMON: Row[] = [
@@ -274,11 +286,7 @@ const COMMON: Row[] = [
       )
     },
   },
-  {
-    label: 'Évolution du prix',
-    source: 'detail',
-    cell: ({ detail }) => priceMoves(detail.data),
-  },
+  PRICE_MOVES,
   {
     label: 'Gare',
     basis: 'à vol d’oiseau',
@@ -326,6 +334,10 @@ const TRACKING: Row[] = [
 export function rowsFor(kind: ListingCard['kind']): Row[] {
   if (!comparable(kind)) return []
   return kind === 'for_rent'
-    ? [...RENT, ...COMMON, ...TRACKING.filter((r) => r.label !== 'Votre offre')]
+    ? [
+        ...RENT,
+        ...COMMON.map((r) => (r === PRICE_MOVES ? { ...r, label: 'Évolution du loyer' } : r)),
+        ...TRACKING.filter((r) => r.label !== 'Votre offre'),
+      ]
     : [...SALE, ...COMMON, ...TRACKING]
 }
