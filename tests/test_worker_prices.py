@@ -294,6 +294,21 @@ def test_an_ad_read_on_its_own_goes_back_to_the_shared_pages_after_a_month(base)
     assert [name for name, _ in server.calls] == ["search"]
 
 
+@pytest.mark.parametrize("left, tool", [(1, "get_listing"), (0, "search")])
+def test_the_month_alone_ends_on_its_second_for_an_ad_read_since(base, left, tool):
+    uid = _user()
+    now = int(time.time())
+    for lid in ("a", "b"):
+        _store(base, lid)
+        _fav(uid, lid)
+    with db.session() as s:
+        for lid in ("a", "b"):
+            s.add(PriceReading(target=lid, user_id=uid, tried_at=now - 2 * DAY,
+                               alone_until=now + left))
+        s.commit()
+    assert {r.tool for r in prices.plan(db.session, now)} == {tool}
+
+
 def test_two_towns_of_the_same_name_do_not_share_a_page(base):
     uid = _user()
     for lid, zipcode in (("a", "93200"), ("b", "97400")):

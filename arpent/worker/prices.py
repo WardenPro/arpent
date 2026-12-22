@@ -413,8 +413,10 @@ def _after(session: Callable[[], Session], r: Reading, at: int, cost: float,
         else:
             day.favorites += len(found)
         for target, who in r.payers.items():
-            row = db.get(PriceReading, target) or PriceReading(target=target, user_id=who,
-                                                               tried_at=0, misses=0)
+            row = db.get(PriceReading, target) or PriceReading(
+                target=target, user_id=who,
+                # equivalent mutant: SQLAlchemy writes the columns' default, 0, in place of None
+                tried_at=0, misses=0)
             if target in found:
                 row.user_id, row.tried_at, row.misses = who, at, 0
             elif r.shared:
