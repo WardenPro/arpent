@@ -18,7 +18,7 @@ export function Pager({
 }) {
   if (last === 0) return null
   return (
-    <div className="ml-auto flex shrink-0 gap-2">
+    <div className="home-pager ml-auto flex shrink-0 gap-2">
       <button
         type="button"
         aria-label={`${what} : précédents`}
