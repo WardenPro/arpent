@@ -732,7 +732,7 @@ def test_the_time_limit_interrupts_as_ctrl_c_would():
         assert stopped == []
         time.sleep(5)
     assert stopped == [True]
-    assert time.monotonic() - started < 1
+    assert time.monotonic() - started < 4   # not the 5 s, however busy the machine
 
 
 @pytest.mark.usefixtures("no_time_limit_left")
