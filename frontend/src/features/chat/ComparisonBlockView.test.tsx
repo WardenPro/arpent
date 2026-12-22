@@ -164,7 +164,11 @@ describe('ComparisonBlockView', () => {
     })
     await screen.findByRole('table')
     down = true
-    await act(() => client.refetchQueries())
+    await act(async () => {
+      await client.refetchQueries()
+      // The page hears of the failure a tick later.
+      await new Promise((resolve) => setTimeout(resolve))
+    })
     expect(screen.getByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
