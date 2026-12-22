@@ -553,7 +553,7 @@ def listing(listing_id: str) -> Optional[dict]:
         return detail
     # A rental is not scored, for the reason `score_rows` gives: its page shows
     # rents, and keeps the DVF sales below one click away.
-    if row.get("kind") in ("for_rent", "rental"):
+    if row.get("kind") == "for_rent":
         detail["rents"] = rent_market.around(row)
     if row.get("kind") == "for_sale":
         if warning := scoring.sale_warning(row):

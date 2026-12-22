@@ -16,6 +16,7 @@ const market: RentMarket = {
   ],
   nearby: [
     { id: 'r/1', price: 780, surface: 48.6, rooms: 2, city: 'Nancy', dist_m: 340.2 },
+    { id: 'r3', price: 500, surface: 31, rooms: 1, dist_m: 900 },
     { id: 'r2', price: 690, dist_m: 1540, removed_at: 1_700_000_000 },
   ],
   reference: { commune: 'Nancy', year: 2025, rent: 720, low: 560, high: 940 },
@@ -26,6 +27,12 @@ function show(rents: RentMarket | null | undefined, price: number | null = 600) 
   render(<RentsBlock listing={listing} rents={rents} />, { wrapper: MemoryRouter })
   return screen.getByRole('region', { name: 'Loyers aux alentours' })
 }
+
+/** Each heading, and whether it sits right, above its figures. */
+const heads = (table: HTMLElement) =>
+  within(table)
+    .getAllByRole('columnheader')
+    .map((h) => [h.textContent, h.classList.contains('text-right')])
 
 const cells = (table: HTMLElement) =>
   within(table)
@@ -43,6 +50,12 @@ describe('RentsBlock', () => {
       ['Nancy', '800 € /mois', '700 € – 910 €', '12'],
       ['Département 54', '650 € /mois', '560 € – 720 €', '80'],
     ])
+    expect(heads(table)).toEqual([
+      ['Secteur', false],
+      ['Loyer médian', true],
+      ['La moitié des loyers', true],
+      ['Annonces', true],
+    ])
     expect(text(block)).toContain('Positions souvent approximatives.')
     expect(text(block)).not.toContain('€/m²')
   })
@@ -52,7 +65,15 @@ describe('RentsBlock', () => {
     const table = screen.getByRole('table', { name: 'Locations comparables à proximité' })
     expect(cells(table)).toEqual([
       ['2 pièces, Nancy', '340 m', '49 m²', '780 € /mois', 'en ligne'],
+      ['1 pièce', '900 m', '31 m²', '500 € /mois', 'en ligne'],
       ['Location', '1,5 km', '—', '690 € /mois', expect.stringMatching(/^retirée le 1[45] nov/)],
+    ])
+    expect(heads(table)).toEqual([
+      ['Bien', false],
+      ['Distance', true],
+      ['Surface', true],
+      ['Loyer', true],
+      ['Annonce', false],
     ])
     expect(within(table).getByRole('link', { name: '2 pièces, Nancy' })).toHaveAttribute(
       'href',

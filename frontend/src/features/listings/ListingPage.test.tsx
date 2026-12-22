@@ -542,6 +542,7 @@ describe('ListingPage', () => {
     expect(salesView).toHaveAttribute('aria-pressed', 'false')
     await userEvent.click(salesView)
     expect(salesView).toHaveAttribute('aria-pressed', 'true')
+    expect(rentsView).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('heading', { name: 'Marché' })).toBeInTheDocument()
     expect(rents).not.toBeInTheDocument()
     const sales = screen.getByRole('table', { name: 'Ventes comparables à proximité' })

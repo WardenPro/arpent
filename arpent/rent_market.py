@@ -36,6 +36,7 @@ HOMES = ("apartment", "house")
 
 
 def _place(listing_id: str) -> Optional[str]:
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     rows = query("SELECT department FROM lbc.listings WHERE id = ?", (listing_id,))
     return rows[0]["department"] if rows else None
 
@@ -43,15 +44,18 @@ def _place(listing_id: str) -> Optional[str]:
 def _comparables(row: dict, department: Optional[str]) -> list[dict]:
     """The rentals like `row` in its department or its widest circle, nearest
     first; those without a position last."""
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     where = [f"kind IN {yields.RENTAL_KINDS}", market_window_sql(), "id <> ?", "price > 0"]
     params: list[Any] = [row["id"]]
     ptype, surface = row.get("property_type"), row.get("surface")
     if ptype:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         where.append("property_type = ?")
         params.append(ptype)
     else:
         where.append(f"property_type IN {HOMES}")
     if surface:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         where.append("surface BETWEEN ? AND ?")
         params.extend(market.surface_bounds(surface))
     if ptype is None or ptype in HOMES:
@@ -60,23 +64,30 @@ def _comparables(row: dict, department: Optional[str]) -> list[dict]:
                      f"BETWEEN {yields.RENT_PPSQM_MIN} AND {yields.RENT_PPSQM_MAX})")
 
     lat, lng = row.get("lat"), row.get("lng")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     distance, near = "NULL::DOUBLE", "FALSE"
     near_params: list[Any] = []
     if lat is not None and lng is not None:
         distance = market.distance_sql(float(lat), float(lng))
         dlat, dlng = market.bbox_degrees(lat, RADII_M[-1])
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         near = "(d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?)"
         near_params = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
+    # equivalent mutant: no commune is named "XXXX", and an ad without a city has no commune line
     city = commune_key(row.get("city") or "")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    same_city = commune_match("city")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    like_it = " AND ".join(where)
     return query(
         f"""WITH d AS (
                 SELECT id, price, surface, rooms, city, department, removed_at,
                        lat AS latitude, lng AS longitude
-                FROM lbc.listings WHERE {' AND '.join(where)}
+                FROM lbc.listings WHERE {like_it}
             )
             SELECT id, price, surface, rooms, city, removed_at, {distance} AS dist_m,
                    coalesce(department = ?, FALSE) AS in_department,
-                   coalesce(department = ? AND {commune_match('city')}, FALSE) AS in_commune
+                   coalesce(department = ? AND {same_city}, FALSE) AS in_commune
             FROM d WHERE department = ? OR {near}
             ORDER BY dist_m NULLS LAST, id""",
         (*params, department, department, city, city, department, *near_params),
@@ -90,7 +101,7 @@ def _summary(scope: str, rows: list[dict], **place: Any) -> dict:
     out: dict[str, Any] = {"scope": scope, "n": len(asked), "median": None,
                            "p25": None, "p75": None, **place}
     if len(asked) >= yields.MIN_RENTS:
-        p25, median, p75 = statistics.quantiles(asked, n=4, method="inclusive")
+        p25, median, p75 = statistics.quantiles(asked, method="inclusive")
         out.update(median=round(median), p25=round(p25), p75=round(p75))
     return out
 
@@ -123,6 +134,7 @@ def around(row: dict) -> dict:
     nearby: list[dict] = []
     if row.get("lat") is not None and row.get("lng") is not None:
         for radius in RADII_M:
+            # equivalent mutant: a computed distance is never exactly the radius
             nearby = [r for r in found if r["dist_m"] is not None and r["dist_m"] <= radius]
             if len(nearby) >= ENOUGH:
                 break

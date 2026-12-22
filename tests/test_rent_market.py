@@ -140,8 +140,30 @@ def test_the_reference_estimates_this_dwelling(world, monkeypatch):  # noqa: F81
                      "property_type": "apartment", "rooms": 3, "surface": 60.0}
 
 
+def test_a_rental_across_the_department_border_is_still_around(world):  # noqa: F811
+    _edit(world, "DELETE FROM listings WHERE kind = 'for_rent' AND id <> 'rent-0'")
+    _add(world, _rent("border", 700, 60.0, offset=0.027))  # ~3.4 km away
+    _edit(world, "UPDATE listings SET department = '57' WHERE id = 'border'")
+    found = _rents()
+    assert [r["id"] for r in found["nearby"]] == ["border"]
+    assert _scope(found, "department")["n"] == 0
+
+
+def test_an_ad_gone_from_the_file_has_no_department(world):  # noqa: F811
+    found = rent_market.around({"id": "ghost", "property_type": "apartment", "surface": 60.0,
+                                "lat": LAT, "lng": LNG})
+    assert [s["scope"] for s in found["summaries"]] == ["nearby"]
+
+
+@pytest.mark.parametrize("change", ["property_type = 'parking'", "surface = NULL"])
+def test_the_reference_is_asked_only_for_a_home_of_known_surface(world, monkeypatch, change):  # noqa: F811
+    monkeypatch.setattr(rents, "estimate", lambda **_kw: pytest.fail("asked"))
+    _edit(world, f"UPDATE listings SET {change} WHERE id = 'rent-0'")
+    assert _rents()["reference"] is None
+
+
 @pytest.mark.parametrize("answer", [{"error": "commune inconnue"}, RuntimeError("no file")])
-def test_no_reference_is_no_error(world, monkeypatch, answer):  # noqa: F811
+def test_no_reference_is_no_error(world, monkeypatch, caplog, answer):  # noqa: F811
     def estimate(**_kw):
         if isinstance(answer, Exception):
             raise answer
@@ -151,6 +173,8 @@ def test_no_reference_is_no_error(world, monkeypatch, answer):  # noqa: F811
     found = rent_market.around({"id": "rent-0", "property_type": "house", "surface": 60.0,
                                 "lat": LAT, "lng": LNG, "city": "Nancy"})
     assert found["reference"] is None and found["summaries"]
+    assert [r.getMessage() for r in caplog.records if r.name == "arpent.rent_market"] == (
+        ["rents reference failed: RuntimeError: no file"] if isinstance(answer, Exception) else [])
 
 
 def test_the_api_serves_rents_and_sales_for_a_rental_and_no_rents_for_a_sale(api):  # noqa: F811

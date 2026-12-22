@@ -17,6 +17,7 @@ function scopeLabel(s: Summary): string {
 function versus(own: number, median: number): string {
   const pct = Math.round((own / median - 1) * 100)
   if (pct === 0) return 'au niveau du loyer médian'
+  // Stryker disable next-line EqualityOperator: a gap of 0 has already returned
   return `${Math.abs(pct)} % ${pct < 0 ? 'sous le' : 'au-dessus du'} loyer médian`
 }
 
@@ -32,6 +33,7 @@ export function RentsBlock({
   listing: ListingFull
   rents: RentMarket | null | undefined
 }) {
+  // Stryker disable next-line ArrayDeclaration: a stand-in entry has no ad and no median, and shows nothing
   const summaries = rents?.summaries ?? []
   const nearby = rents?.nearby ?? []
   const reference = rents?.reference
