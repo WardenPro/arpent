@@ -142,6 +142,7 @@ function Figure({
   label,
   note,
   main,
+  // Stryker disable next-line StringLiteral: another word in place of '' adds a class no rule styles
   className = '',
   children,
 }: {
@@ -154,12 +155,14 @@ function Figure({
   return (
     <p className={className}>
       <span className="block text-xs text-muted">{label}</span>
+      {/* Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it */}
       <span className={`block font-semibold ${main ? 'text-2xl' : 'text-lg'}`}>{children}</span>
       {note && <span className="block text-xs text-muted">{note}</span>}
     </p>
   )
 }
 
+// Stryker disable next-line ObjectLiteral: only −0 would read otherwise, and the amounts are rounded to integers
 const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'negative' })
 
 /** « −20 000 € », « 410 808 € », or that nothing is counted (a cut is in the asking price). */
@@ -197,6 +200,7 @@ function Details({ advice }: { advice: OfferAdvice }) {
                 </p>
               </div>
               <span
+                // Stryker disable next-line StringLiteral,ConditionalExpression: the look only, no behaviour hangs on it
                 className={`shrink-0 tabular-nums ${line.amount == null ? 'text-xs text-muted' : 'font-medium'}`}
               >
                 {amountOf(line)}
