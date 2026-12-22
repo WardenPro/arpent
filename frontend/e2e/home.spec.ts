@@ -21,7 +21,13 @@ test('home: ask straight away, pick up the alerts', async ({ page }, info) => {
   const searches = page.getByRole('region', { name: 'Vos recherches' })
   await expect(searches).toContainText('La Ciotat')
   await expect(searches.getByRole('article').first()).toBeVisible()
-  if (info.project.name !== 'mobile') {
+  if (info.project.name === 'mobile') {
+    // On a phone the ads are swiped sideways, in their block and not the page.
+    const row = searches.getByRole('article').first().locator('..')
+    expect(await row.evaluate((r) => r.scrollWidth > r.clientWidth)).toBe(true)
+    const main = page.getByRole('main')
+    expect(await main.evaluate((m) => m.scrollWidth - m.clientWidth)).toBeLessThanOrEqual(0)
+  } else {
     // On a computer the four blocks share the window: nothing to scroll.
     const hidden = await page
       .getByRole('main')

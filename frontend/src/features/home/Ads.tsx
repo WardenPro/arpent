@@ -50,9 +50,9 @@ function Flag({ card }: { card: ListingCard }) {
 }
 
 /** One ad of a saved search: the photo takes the height its three lines of text leave. */
-export function AdTile({ card }: { card: ListingCard }) {
+export function AdTile({ card, described = false }: { card: ListingCard; described?: boolean }) {
   return (
-    <article className="group relative flex min-h-0 w-60 shrink-0 snap-start flex-col @2xl:w-auto @2xl:min-w-0">
+    <article className="group relative flex min-h-0 min-w-0 flex-col">
       <Photo card={card} className="aspect-[4/3] @5xl:aspect-auto @5xl:min-h-0 @5xl:flex-1" />
       <div className="mt-2">
         <Price card={card} />
@@ -63,6 +63,9 @@ export function AdTile({ card }: { card: ListingCard }) {
           <Flag card={card} />
         ) : (
           <p className="truncate text-xs/5 text-muted">{place(card)}</p>
+        )}
+        {described && card.excerpt && (
+          <p className="mt-1 line-clamp-3 text-xs/[1.15rem] text-fg/75">{card.excerpt}</p>
         )}
       </div>
     </article>

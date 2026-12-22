@@ -2,9 +2,10 @@ import { useFavorites } from '../../api/account'
 import type { ListingCard, SavedListing } from '../../api/client'
 import { MAX_CARDS, useFavoriteCards } from '../../api/listings'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
-import { AdRow } from './Ads'
+import { useNarrowScreen } from '../../lib/useNarrowScreen'
+import { AdRow, AdTile } from './Ads'
 import { Pager } from './Pager'
-import { Notice, Section } from './Section'
+import { Notice, Section, SWIPE } from './Section'
 import { usePages } from './usePages'
 
 const TITLE = 'Favoris'
@@ -24,11 +25,12 @@ function fromSnapshot(saved: SavedListing): ListingCard {
   }
 }
 
-/** « Favoris » : two at a time, photo and description. */
+/** « Favoris » : photo and description, two at a time, or swiped on a phone. */
 export function Favorites() {
   const query = useFavorites()
   const favorites = query.data ?? []
-  const pages = usePages(favorites, SHOWN)
+  const phone = useNarrowScreen()
+  const pages = usePages(favorites, phone ? favorites.length : SHOWN)
   // All at once, so turning a page waits for nothing. Past what one call
   // answers, the rest is drawn from its snapshot.
   const found = useFavoriteCards(favorites.slice(0, MAX_CARDS).map((f) => f.id))
@@ -52,14 +54,15 @@ export function Favorites() {
       ) : favorites.length === 0 ? (
         <Notice>Aucun favori. Touchez le cœur d’une annonce pour la retrouver ici.</Notice>
       ) : (
-        <div className={ROWS}>
-          {pages.shown.map((f) => (
-            <AdRow
-              key={f.id}
-              card={cards.get(f.id) ?? fromSnapshot(f)}
-              alone={pages.shown.length === 1}
-            />
-          ))}
+        <div className={phone ? SWIPE : ROWS}>
+          {pages.shown.map((f) => {
+            const card = cards.get(f.id) ?? fromSnapshot(f)
+            return phone ? (
+              <AdTile key={f.id} card={card} described />
+            ) : (
+              <AdRow key={f.id} card={card} alone={pages.shown.length === 1} />
+            )
+          })}
         </div>
       )}
     </Section>

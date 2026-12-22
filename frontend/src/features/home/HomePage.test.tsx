@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   holdReplies,
   makeAgent,
@@ -324,6 +324,35 @@ describe('HomePage', () => {
       expect(favorites.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument(),
     )
     expect(favorites.getAllByRole('article')).toHaveLength(2)
+  })
+
+  it('swipes through every ad on a phone, and goes back to pages on a wide window', async () => {
+    let narrow = true
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: narrow && query === '(max-width: 767px)',
+    }))
+    const ids = ['a', 'b', 'c', 'd', 'e']
+    stubApi({
+      'GET /api/v1/me/searches': () => ({ body: [SEARCH] }),
+      'GET /api/v1/listings': () => ({ body: makePage(ids.map((id) => makeCard(id))) }),
+      'GET /api/v1/me/favorites': () => ({ body: ids.map((id) => ({ ...FAVORITE, id })) }),
+      'GET /api/v1/listings/cards': () => ({ body: ids.map((id) => makeCard(id)) }),
+    })
+    renderPage(<HomePage me={ME} />)
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(10))
+    const searches = within(region('Vos recherches'))
+    const favorites = within(region('Favoris'))
+    expect(searches.getAllByRole('article')).toHaveLength(5)
+    // The favourites keep their description; a search's ads stay short.
+    expect(favorites.getAllByText('Bel appartement vue mer.')).toHaveLength(5)
+    expect(searches.queryByText('Bel appartement vue mer.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /suivants$/ })).not.toBeInTheDocument()
+
+    narrow = false
+    act(() => void window.dispatchEvent(new Event('resize')))
+    expect(searches.getAllByRole('article')).toHaveLength(3)
+    expect(favorites.getAllByRole('article')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /suivants$/ })).toHaveLength(2)
   })
 
   it('says what cannot be loaded instead of calling it empty', async () => {

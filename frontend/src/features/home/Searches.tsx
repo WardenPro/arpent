@@ -8,24 +8,24 @@ import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { formatCount } from '../../lib/format'
 import { listingsUrl } from '../../lib/nav'
 import { chipsFromFilters, DEFAULT_KIND, filtersFromParams } from '../../lib/searchParams'
+import { useNarrowScreen } from '../../lib/useNarrowScreen'
 import { AdTile } from './Ads'
 import { Pager } from './Pager'
-import { Notice, Section } from './Section'
+import { Notice, Section, SWIPE } from './Section'
 import { usePages } from './usePages'
 
 const TITLE = 'Vos recherches'
 const ID = 'home-searches'
 const SHOWN = 3
 const KINDS = { for_sale: 'Vente', for_rent: 'Location', car: 'Voiture' }
-// A phone swipes the row; from there on, three columns, as high as the block.
-const TILES =
-  'flex min-h-0 flex-1 snap-x gap-4 overflow-x-auto @2xl:grid @2xl:grid-cols-3 @2xl:grid-rows-[minmax(0,1fr)] @2xl:overflow-visible'
+const TILES = 'grid min-h-0 flex-1 grid-cols-3 grid-rows-[minmax(0,1fr)] gap-4'
 
 function TilesSkeleton({ label }: { label: string }) {
+  const phone = useNarrowScreen()
   return (
-    <SkeletonGroup label={label} className={TILES}>
+    <SkeletonGroup label={label} className={phone ? SWIPE : TILES}>
       {[0, 1, 2].map((i) => (
-        <div key={i} className="flex w-60 shrink-0 flex-col gap-2 @2xl:w-auto">
+        <div key={i} className="flex flex-col gap-2">
           <Skeleton className="aspect-[4/3] @5xl:aspect-auto @5xl:flex-1" />
           <Skeleton className="h-4 w-1/2" />
           <Skeleton className="h-4 w-4/5" />
@@ -83,7 +83,9 @@ function Results({
 }) {
   const filters = filtersFromParams(new URLSearchParams(search.query))
   const found = useListingsPreview(filters)
-  const pages = usePages(found.data?.listings ?? [], SHOWN)
+  const phone = useNarrowScreen()
+  const ads = found.data?.listings ?? []
+  const pages = usePages(ads, phone ? ads.length : SHOWN)
   const criteria = [
     KINDS[filters.kind ?? DEFAULT_KIND],
     ...chipsFromFilters(filters).map((c) => c.label),
@@ -117,7 +119,7 @@ function Results({
       ) : pages.shown.length === 0 ? (
         <Notice>Aucune annonce pour l’instant.</Notice>
       ) : (
-        <div className={TILES}>
+        <div className={phone ? SWIPE : TILES}>
           {pages.shown.map((card) => (
             <AdTile key={card.id} card={card} />
           ))}
@@ -127,7 +129,7 @@ function Results({
   )
 }
 
-/** « Vos recherches » : one at a time, with the photos of what it finds. */
+/** « Vos recherches » : one at a time, with the photos of what it finds: turned three by three, swiped on a phone. */
 export function Searches() {
   const query = useSearches()
   const [picked, setPicked] = useState('')
