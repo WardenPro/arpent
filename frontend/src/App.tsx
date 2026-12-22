@@ -9,6 +9,8 @@ import { Sidebar } from './components/Sidebar'
 import { AdminPage } from './features/admin/AdminPage'
 import { AgentsPage } from './features/agents/AgentsPage'
 import { DocumentsPage } from './features/documents/DocumentsPage'
+import { ComparePage } from './features/favorites/ComparePage'
+import { FavoritesPage } from './features/favorites/FavoritesPage'
 import { NotificationsPage } from './features/notifications/NotificationsPage'
 import { InvitePage } from './features/auth/InvitePage'
 import { ResetPage } from './features/auth/ResetPage'
@@ -110,6 +112,8 @@ function Shell({ me }: { me: Me }) {
             <Route path="/carte" element={<MapPage />} />
             <Route path="/agents" element={<AgentsPage />} />
             <Route path="/documents" element={<DocumentsPage />} />
+            <Route path="/favoris" element={<FavoritesPage />} />
+            <Route path="/favoris/comparer" element={<ComparePage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/tarifs" element={<PricingPage />} />
             <Route path="/compte" element={<AccountPage me={me} />} />

@@ -19,6 +19,8 @@ const SAVED = {
   kind: 'for_rent' as const,
   image: null,
   city: 'La Ciotat',
+  stage: 'to_review' as const,
+  note: '',
 }
 
 describe('Sidebar', () => {
@@ -93,6 +95,7 @@ describe('Sidebar', () => {
       '/annonces',
       '/carte',
       '/agents',
+      '/favoris',
       '/notifications',
     ])
     // The current page stands out in the accent colour; the others stay muted.
@@ -107,8 +110,9 @@ describe('Sidebar', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Tarifs' })).toHaveAttribute('href', '/tarifs')
     expect(screen.getByRole('link', { name: /Mon compte/ })).toHaveAttribute('href', '/compte')
-    // The lists have no page of their own: their icons unfold the rail.
-    await userEvent.click(within(rail).getByRole('button', { name: 'Favoris' }))
+    expect(within(rail).getByRole('link', { name: 'Favoris' })).toHaveAttribute('href', '/favoris')
+    // The searches have no page of their own: their icon unfolds the rail.
+    await userEvent.click(within(rail).getByRole('button', { name: 'Recherches sauvegardées' }))
     await userEvent.click(screen.getByRole('button', { name: 'Déplier la barre latérale' }))
     expect(onToggle).toHaveBeenCalledTimes(2)
   })
@@ -131,6 +135,11 @@ describe('Sidebar', () => {
     const [fav] = screen.getAllByRole('link', { name: /T3 vue mer/ })
     expect(fav).toHaveAttribute('href', '/annonces/a')
     expect(fav).toHaveTextContent(/1.400 € \/mois/)
+    // The page of every favourite, from the open rail too: a phone has only that one.
+    expect(screen.getByRole('link', { name: 'Tout voir : favoris' })).toHaveAttribute(
+      'href',
+      '/favoris',
+    )
     expect(screen.getByRole('link', { name: 'Vue mer' })).toHaveAttribute(
       'href',
       '/annonces?q=vue+mer',
