@@ -21,6 +21,7 @@ const fake = vi.hoisted(() => {
     camera: undefined as { center: [number, number]; zoom: number } | undefined,
     // A browser without WebGL2: MapLibre's constructor throws.
     broken: false,
+    canvas: { title: '' },
   }
   class Map {
     constructor(opts: { style: unknown }) {
@@ -76,6 +77,9 @@ const fake = vi.hoisted(() => {
     cameraForBounds(b: unknown, opts: unknown) {
       state.calls.push(['cameraForBounds', b, opts])
       return state.camera
+    }
+    getCanvas() {
+      return state.canvas
     }
     getContainer() {
       return { clientWidth: 1024, clientHeight: 512 }
@@ -134,6 +138,7 @@ const DATA: CommunesMap = {
   too_wide: false,
   truncated: false,
   value_kind: 'weighted_cell_medians',
+  caveats: [],
 }
 
 const PINS: MapListings = {
@@ -258,6 +263,69 @@ describe('CommuneMap', () => {
     expect(called('remove')).toHaveLength(1)
     expect(fake.state.markers.every((m) => m.removed)).toBe(true)
   })
+  it('says the rents of the place pointed at, where estimates colour the map', () => {
+    reset()
+    const reference = { source: 'Carte des loyers', year: 2025, surface: 52, furnished: false }
+    const [a, b] = DATA.communes
+    const data: CommunesMap = {
+      ...DATA,
+      communes: [
+        { ...a!, reference_ppsqm: 12.4, median_ppsqm: 15, rents: 3 },
+        { ...b!, commune: null, reference_ppsqm: 9, median_ppsqm: null },
+      ],
+      departments: [
+        {
+          code: '54',
+          nom: 'Meurthe-et-Moselle',
+          sales: 0,
+          ads: 2,
+          lat: 48.7,
+          lng: 6.2,
+          reference_ppsqm: 11,
+          bbox: [5, 48, 7, 49],
+        },
+      ],
+      reference,
+    }
+    const props = { base: 'plan' as const, focus: null, selected: null }
+    const shared = { ...props, onMove: vi.fn(), onSelect: vi.fn() }
+    const view = render(<CommuneMap {...shared} />)
+    const point = (properties?: Record<string, unknown>) => {
+      fake.state.handlers['mousemove:communes-fill']?.({
+        features: properties ? [{ properties }] : undefined,
+      })
+      return fake.state.canvas.title
+    }
+    expect(point({ code_commune: 'a' })).toBe('')
+    view.rerender(<CommuneMap {...shared} data={data} />)
+    expect(point({ code_commune: 'a' })).toBe(
+      'Ville a : loyer estimé 12,4 €/m²/mois ; nos annonces 15 €/m²/mois · 3 loyers',
+    )
+    expect(point({ code_commune: 'b' })).toBe('b : loyer estimé 9 €/m²/mois')
+    expect(point({ departement: '54' })).toBe('Meurthe-et-Moselle : loyer estimé 11 €/m²/mois')
+    expect(point({ departement: '99' })).toBe('')
+    point({ code_commune: 'a' })
+    fake.state.handlers['mouseleave:communes-fill']?.()
+    expect(fake.state.canvas.title).toBe('')
+    point({ code_commune: 'a' })
+    expect(point()).toBe('')
+    point({ code_commune: 'a' })
+    fake.state.handlers['mousemove:communes-fill']?.({ features: [] })
+    expect(fake.state.canvas.title).toBe('')
+    const titles = () => fake.state.markers.filter((m) => !m.removed).map((m) => m.el.title)
+    expect(titles()).toEqual([
+      'Ville a : loyer estimé 12,4 €/m²/mois ; nos annonces 15 €/m²/mois · 3 loyers',
+    ])
+    view.rerender(<CommuneMap {...shared} data={{ ...data, too_wide: true }} />)
+    expect(titles()).toEqual([
+      'Meurthe-et-Moselle : loyer estimé 11 €/m²/mois : cliquer pour zoomer',
+    ])
+    // The sales, and the rents of our ads alone, say what they always did.
+    view.rerender(<CommuneMap {...shared} data={{ ...data, reference: null }} />)
+    expect(point({ code_commune: 'a' })).toBe('')
+    expect(titles()).toEqual([''])
+  })
+
   it('falls back to a blank style when the basemap never loads', () => {
     fake.state.calls = []
     fake.state.styleLoaded = false

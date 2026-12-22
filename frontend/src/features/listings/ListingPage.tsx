@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Maximize2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { ApiError, imageUrl, type ListingFull } from '../../api/client'
@@ -12,11 +12,13 @@ import { BudgetBlock } from './BudgetBlock'
 import { DpeBadge } from './DpeBadge'
 import { EnvironsBlocks } from './EnvironsBlocks'
 import { FavoriteButton } from './FavoriteButton'
+import { FurnishedTag } from './FurnishedTag'
 import { Facts } from './ListingFacts'
 import { LocationBlock } from './LocationBlock'
 import { MarketBlock, MarketVerdict } from './MarketBlock'
 import { ListingChat, useListingOrigin, type ListingOrigin } from './opener'
 import { OfferBlock } from './OfferBlock'
+import { PhotoViewer } from './PhotoViewer'
 import { PriceHistoryBlock } from './PriceHistoryBlock'
 import { ProfileBlock } from './ProfileBlock'
 import { RentalMarket } from './RentalMarket'
@@ -66,6 +68,7 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
   }
   const deal = listing.kind === 'for_sale' ? opportunity(listing.market?.decote_pct) : null
   const car = listing.kind === 'car'
+  const furnished = car ? null : listing.furnished
   return (
     // The page is laid out by the room it really has (a container query), not
     // by the screen: the rail open or folded, it takes two columns only when
@@ -111,9 +114,10 @@ export function ListingView({ id, onBack }: { id: string; onBack?: () => void })
             </div>
             <FavoriteButton card={listing} className="bg-panel-hover p-2.5 text-fg" />
           </div>
-          {(listing.dpe || deal) && (
+          {(listing.dpe || deal || furnished != null) && (
             <div className="flex flex-wrap items-center gap-2">
               <DpeBadge value={listing.dpe} />
+              <FurnishedTag furnished={furnished} />
               {deal && <p className="font-medium text-success-fg">{deal}</p>}
             </div>
           )}
@@ -232,8 +236,14 @@ function BackLink({ onBack }: { onBack?: () => void }) {
   )
 }
 
+/**
+ * The large photo and its thumbnails, which change it. A click on the large one
+ * opens it in full screen; back from there, the gallery shows the last photo seen.
+ */
 function Gallery({ listing }: { listing: ListingFull }) {
   const [index, setIndex] = useState(0)
+  const [open, setOpen] = useState(false)
+  const enlarge = useRef<HTMLButtonElement>(null)
   const images = listing.images
   // No photo at all: a stand-in in the hero's frame, as for a photo that fails.
   if (images.length === 0) {
@@ -243,12 +253,28 @@ function Gallery({ listing }: { listing: ListingFull }) {
   const current = images[shown] ?? ''
   return (
     <section aria-label="Photos" className="flex flex-col gap-2 @7xl:flex-row">
-      <SafePhoto
-        src={imageUrl(current)}
-        alt={listing.title ?? ''}
-        seed={`${listing.id}-${shown}`}
-        className="max-h-[480px] w-full rounded-xl bg-panel object-cover @7xl:h-[480px] @7xl:min-w-0 @7xl:flex-1"
-      />
+      <div className="relative @7xl:min-w-0 @7xl:flex-1">
+        <SafePhoto
+          src={imageUrl(current)}
+          alt={listing.title ?? ''}
+          seed={`${listing.id}-${shown}`}
+          className="max-h-[480px] w-full rounded-xl bg-panel object-cover @7xl:h-[480px]"
+        />
+        {/* Over the photo rather than around it, as on the map: its text stays read as a picture's. */}
+        <button
+          ref={enlarge}
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Agrandir la photo"
+          aria-haspopup="dialog"
+          className="absolute inset-0 cursor-zoom-in rounded-xl"
+        >
+          {/* A phone has no cursor to say it. White on its own dark disc: legible on any photo. */}
+          <span className="absolute top-2 right-2 flex size-8 items-center justify-center rounded-full bg-black/60 text-white">
+            <Maximize2 size={16} aria-hidden />
+          </span>
+        </button>
+      </div>
       {images.length > 1 && (
         <div className="flex gap-2 overflow-x-auto pb-1 @7xl:grid @7xl:max-h-[480px] @7xl:w-64 @7xl:shrink-0 @7xl:grid-cols-2 @7xl:content-start @7xl:overflow-x-visible @7xl:overflow-y-auto @7xl:pb-0">
           {images.map((url, i) => (
@@ -270,6 +296,19 @@ function Gallery({ listing }: { listing: ListingFull }) {
             </button>
           ))}
         </div>
+      )}
+      {open && (
+        <PhotoViewer
+          images={images}
+          index={shown}
+          seed={listing.id}
+          onIndex={setIndex}
+          onClose={() => {
+            setOpen(false)
+            // Safari does not focus a clicked button, so the browser has nothing to give back.
+            enlarge.current!.focus({ preventScroll: true })
+          }}
+        />
       )}
     </section>
   )

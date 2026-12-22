@@ -75,6 +75,7 @@ class Candidate:
     card: dict[str, Any]
     decote_pct: Optional[float] = None
     yield_pct: Optional[float] = None
+    furnished: Optional[bool] = None  # the rentals `yield_pct` rests on; None, all of them
     risks: list[str] = field(default_factory=list)
 
     @property
@@ -121,7 +122,7 @@ def live_arguments(cq: CacheQuery, every_h: Optional[float] = None) -> dict[str,
     f: dict[str, Any] = {"kind": cq.kind}
     for key in ("property_type", "city", "zipcode", "department", "price_min", "price_max",
                 "surface_min", "surface_max", "rooms_min", "seller_kind", "brand", "model",
-                "year_min", "year_max", "mileage_max", "fuel", "gearbox"):
+                "year_min", "year_max", "mileage_max", "fuel", "gearbox", "furnished"):
         if (value := getattr(cq, key)) is not None:
             f[key] = value
     if cq.department:
@@ -172,10 +173,12 @@ def listing_cards(ids: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def commune_yield(insee: Optional[str], property_type: Optional[str]) -> Optional[float]:
+def commune_yield(insee: Optional[str], property_type: Optional[str],
+                  furnished: Optional[bool] = None) -> Optional[float]:
+    """The commune's gross yield, on the side of the rentals the veille asks for."""
     if not insee or property_type not in ("apartment", "house"):
         return None
-    found = yields.commune_yield(insee=insee, property_type=property_type)
+    found = yields.commune_yield(insee=insee, property_type=property_type, furnished=furnished)
     value = found.get("gross_yield_pct")
     return float(value) if value is not None else None
 
@@ -206,8 +209,10 @@ def _is_a_risk(kind: str, summary: dict[str, Any]) -> bool:
     return code.isdigit() and int(code) >= RGA_RISK_FROM
 
 
-async def shortlist(events: list[alerts.Event]) -> list[Candidate]:
-    """The best `SHORTLIST` events, one per ad (its latest), on every figure."""
+async def shortlist(events: list[alerts.Event],
+                    furnished: Optional[bool] = None) -> list[Candidate]:
+    """The best `SHORTLIST` events, one per ad (its latest), on every figure;
+    `furnished`, the side of the rentals the search asks for."""
     latest: dict[str, alerts.Event] = {}
     for e in sorted(events, key=lambda e: e.event_at):
         latest[e.listing_id] = e
@@ -226,8 +231,8 @@ async def shortlist(events: list[alerts.Event]) -> list[Candidate]:
         key = (c.card.get("insee_code"), c.card.get("property_type"))
         try:
             if key not in by_commune:
-                by_commune[key] = commune_yield(*key)
-            c.yield_pct = by_commune[key]
+                by_commune[key] = commune_yield(*key, furnished)
+            c.yield_pct, c.furnished = by_commune[key], furnished
         except Exception as e:  # noqa: BLE001 — a figure missing is not a pass failed
             log.info("watch: no yield for %s: %s", key, type(e).__name__)
         try:
@@ -249,7 +254,9 @@ def figures_line(c: Candidate) -> str:
     if c.event.kind == "price_drop":
         parts.append(f"prix en baisse ({c.event.detail.split(' · ')[0]})")
     if c.yield_pct is not None:
-        parts.append(f"rendement brut de la commune {alerts.percent(c.yield_pct)} %")
+        state = ("" if c.furnished is None
+                 else f" (loyers {'meublés' if c.furnished else 'non meublés'})")
+        parts.append(f"rendement brut de la commune{state} {alerts.percent(c.yield_pct)} %")
     parts.append("risques : " + ", ".join(c.risks) if c.risks else "aucun risque majeur relevé")
     return ("; ".join(parts))[:WHY_CHARS]
 
@@ -278,7 +285,7 @@ def prompt(search: SavedSearch, cq: CacheQuery, short: list[Candidate]) -> list[
         "detail": c.event.detail,
         "titre": c.card.get("title"),
         **{k: c.card.get(k) for k in ("price", "surface", "rooms", "property_type", "dpe",
-                                        "city", "zipcode", "price_per_sqm", "excerpt")
+                                        "furnished", "city", "zipcode", "price_per_sqm", "excerpt")
            if c.card.get(k) not in (None, "")},
         "decote_pct": c.decote_pct,
         "rendement_brut_commune_pct": c.yield_pct,
@@ -392,7 +399,8 @@ async def watch_one(assistant: Assistant, db: Session, search: SavedSearch,
     start = search.checked_at if search.checked_at is not None else search.created_at
     events, mark = alerts.events_for(search, start - alerts.SETTLE_S, at)
     done = already_told(db, search.user_id, events)
-    short = await shortlist([e for e in events if (e.listing_id, e.event_at) not in done])
+    short = await shortlist([e for e in events if (e.listing_id, e.event_at) not in done],
+                            cq.furnished)
     picks = await choose(assistant, db, user, search, cq, short) if user else []
     search.checked_at = max(start, mark)
     search.watched_at = at

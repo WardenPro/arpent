@@ -34,7 +34,11 @@ First year of ownership, French rules (2026 orders of magnitude):
   I-3°): an income-tax saving at the marginal rate, counted; the rest of the
   loss, carried forward, is mentioned, not computed.
   The four regimes are computed side by side (`regimes`), and a better one
-  than the regime chosen is said.
+  than the regime chosen is said;
+- furnished or not (`furnished`): the state the rent given stands for. A
+  furnished home rents for more, so when it is known the regimes of the other
+  state are compared on that rent moved by the premium, and say so
+  (`rent_adjusted`). The rent given is never changed: the headline runs on it.
 """
 from __future__ import annotations
 
@@ -42,6 +46,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
+from .. import rents
 from . import borrowing
 
 Regime = Literal["micro_foncier", "reel", "lmnp_micro", "lmnp_reel"]
@@ -198,6 +203,8 @@ class Rental:
     property_type: Optional[str] = None  # apartment | house | building
     works_cost: float = 0.0  # works at purchase (renovation, DPE)
     lots: tuple[Lot, ...] = ()
+    furnished: Optional[bool] = None  # the state the rent stands for; None, not said
+    furnished_premium_pct: Optional[float] = None  # rent_estimate's; None, the national one
 
     @property
     def kind(self) -> str:
@@ -238,7 +245,20 @@ class Rental:
         """The rent the calculation runs on: charges taken out."""
         return self.rent_monthly - (self.rent_charges_monthly or 0.0)
 
+    def rent_as(self, furnished: bool, premium_pct: float) -> float:
+        """The rent hors charges were the homes let in the other state: a
+        garage or a shop beside them asks the same."""
+        if self.furnished is None or furnished == self.furnished:
+            return self.rent_hc
+        factor = 1 + premium_pct / 100
+        homes = (sum(lot.rent_monthly for lot in self.lots if lot.kind == "logement")
+                 if self.lots else self.rent_hc)
+        return self.rent_hc + homes * ((factor if furnished else 1 / factor) - 1)
+
     def __post_init__(self) -> None:
+        premium = self.furnished_premium_pct
+        if premium is not None and not 0 <= premium <= 100:
+            raise ValueError("furnished_premium_pct entre 0 et 100 %")
         for name in ("price", "rent_monthly"):
             v = getattr(self, name)
             if not math.isfinite(v) or v <= 0:
@@ -310,11 +330,13 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                     down_payment: Optional[float] = None,
                     monthly_payment: Optional[float] = None,
                     works_financed: bool = True,
-                    property_tax_estimate: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+                    property_tax_estimate: Optional[dict[str, Any]] = None,
+                    furnished_premium: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """`property_tax_estimate`: what `property_tax.for_cashflow` answered for
     the commune, used when no taxe foncière was given. Its TEOM is left out:
     the tenant pays it back with the charges. An answer with an `error` keeps
-    the month of rent, and says why."""
+    the month of rent, and says why. `furnished_premium`: `rents.premium` for
+    the commune, when the caller knows it; else the national one."""
     used: list[str] = []
     vacancy = _pick(home.vacancy_months, "vacancy_months", used)
     unpaid = _pick(home.unpaid_pct, "unpaid_pct", used)
@@ -342,18 +364,25 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     else:
         property_tax = home.property_tax_annual
     regime = _pick(tax.regime, "tax_regime", used)
+    if tax.regime is None and home.furnished:
+        regime = "lmnp_micro"  # a furnished rent is not taxed as a location nue
     bracket = _pick(tax.bracket_pct, "tax_bracket_pct", used)
 
     rent = home.rent_hc
     rent_year = rent * 12
-    collected = rent * (12 - vacancy) * (1 - unpaid / 100)
-    costs = {
-        "property_tax": property_tax,
-        "co_ownership": co_ownership,
-        "insurance": insurance,
-        "management": collected * management / 100,
-        "maintenance": rent_year * maintenance / 100,
-    }
+
+    def costs_of(rent: float) -> tuple[float, dict[str, float]]:
+        """The rent collected over the year, and what the owner pays on it."""
+        collected = rent * (12 - vacancy) * (1 - unpaid / 100)
+        return collected, {
+            "property_tax": property_tax,
+            "co_ownership": co_ownership,
+            "insurance": insurance,
+            "management": collected * management / 100,
+            "maintenance": rent * 12 * maintenance / 100,
+        }
+
+    collected, costs = costs_of(rent)
     owner_costs = sum(costs.values())
 
     # The loan: the payment given (its capital is found back from it, for the
@@ -377,7 +406,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     interest = _first_year_interest(loan, terms.rate, months)
     loan_insurance = loan * terms.insurance_pct / 100
 
-    def taxed(regime: str) -> tuple[float, float, float]:
+    def taxed(regime: str, collected: float, owner_costs: float) -> tuple[float, float, float]:
         """The taxable income, the loss, and the part of the loss set off
         against the household's other income, of one regime, first year."""
         if regime in ALLOWANCE:
@@ -399,28 +428,39 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
 
     rate = (bracket + tax.social_pct) / 100
 
-    def tax_of(regime: str) -> float:
+    def tax_of(regime: str, collected: float, owner_costs: float) -> float:
         """Tax on the rents, less the income tax the imputed loss saves (no
         social levies on the other income)."""
-        taxable, _, imputed = taxed(regime)
+        taxable, _, imputed = taxed(regime, collected, owner_costs)
         return float(taxable * rate - imputed * bracket / 100)
 
-    taxable, deficit, imputed = taxed(regime)
-    income_tax = tax_of(regime)
+    taxable, deficit, imputed = taxed(regime, collected, owner_costs)
+    income_tax = tax_of(regime, collected, owner_costs)
 
     before_tax = collected - owner_costs - payment * 12
     after_tax = before_tax - income_tax
     # Every regime on the same figures, so that the one chosen is not the only
     # one seen: the regime moves the result more than most of the defaults.
+    premium = _premium(home, furnished_premium)
+    # The regime chosen contradicts the state said: nothing tells which of the
+    # two is meant, so no rent is moved and a warning asks.
+    clash = home.furnished is not None and home.furnished != _is_furnished(regime)
     regimes = []
     for name in REGIMES:
-        other = tax_of(name)
+        its_rent = rent if clash or premium is None else home.rent_as(
+            _is_furnished(name), premium["pct"])
+        its_collected, its_costs = costs_of(its_rent)
+        its_owner_costs = sum(its_costs.values())
+        other = tax_of(name, its_collected, its_owner_costs)
         regimes.append({
             "regime": name, "label": REGIMES[name], "short": SHORT[name],
             "chosen": name == regime,
-            "available": collected <= MICRO_CEILING.get(name, math.inf),
+            "available": its_collected <= MICRO_CEILING.get(name, math.inf),
             "income_tax": round(other / 12),
-            "cashflow_after_tax": round((before_tax - other) / 12),
+            "cashflow_after_tax": round(
+                (its_collected - its_owner_costs - payment * 12 - other) / 12),
+            "rent_monthly": round(its_rent),
+            "rent_adjusted": its_rent != rent,
         })
     invested = home.price + notary + home.furniture_cost + works
     out: dict[str, Any] = {
@@ -459,6 +499,8 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         "tax_regime": regime,
         "property_type": home.kind,
         "regimes": regimes,
+        "furnished": home.furnished,
+        "furnished_premium": premium,
         "defaults_used": used,
         # The figure each cost and term was computed with, given or default:
         # what the card's « Modifier » form starts from.
@@ -467,7 +509,8 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             "management_pct": management, "insurance_annual": round(insurance),
             "co_ownership_annual": round(co_ownership), "property_tax_annual": round(property_tax),
             "down_payment": None if down_payment is None else round(down_payment),
-            "tax_bracket_pct": bracket,
+            "tax_bracket_pct": bracket, "furnished": home.furnished,
+            "furnished_premium_pct": premium and premium["pct"],
         },
     }
     if works:
@@ -498,12 +541,17 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
             "— à confirmer par un bail ou une agence.")
     best = max((r for r in regimes if r["available"]), key=lambda r: r["cashflow_after_tax"])
     gain = best["cashflow_after_tax"] - out["monthly"]["cashflow_after_tax"]
+    # equivalent mutant: None is as falsy as False
+    said = False
     if gain >= BETTER_REGIME_EUR:
-        furnished = (" ; en meublé, le loyer et le mobilier ne sont pas ajustés"
-                     if best["regime"].startswith("lmnp") else "")
+        # Unknown state, LMNP better: this line already says the rent is not adjusted.
+        said = home.furnished is None and _is_furnished(best["regime"])
+        furnished = _best_note(home, best)
         out["warnings"].append(
             f"Régime le plus favorable ici : {best['label']}, {_eur(best['cashflow_after_tax'])} "
             f"par mois après impôt ({_eur(gain)} de plus){furnished}.")
+    if not said and (line := _furnished_warning(home, regimes, premium, clash)):
+        out["warnings"].append(line)
     sign = "positif" if after_tax >= 0 else "négatif"
     out["summary"] = (
         f"Cash-flow {sign} de {_eur(abs(after_tax) / 12)} par mois après impôt "
@@ -513,6 +561,56 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                    "(le bien vaut-il le coup, quoi négocier, quel régime choisir) et quels "
                    "chiffres réels changeraient le plus le résultat.")
     return out
+
+
+def _is_furnished(regime: str) -> bool:
+    return regime.startswith("lmnp")
+
+
+def _premium(home: Rental, local: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The gap between the two states, and where it comes from; None when the
+    state of the rent given is not known, as nothing is adjusted then."""
+    if home.furnished is None:
+        return None
+    if home.furnished_premium_pct is None:
+        return local or rents.national_premium(home.property_type)
+    return {"pct": home.furnished_premium_pct, "origin": "given",
+            "source": "prime donnée avec le calcul", "source_url": None,
+            "n_furnished": None, "n_unfurnished": None, "note": None}
+
+
+def _best_note(home: Rental, best: dict[str, Any]) -> str:
+    """What the better regime's figure holds that the headline does not."""
+    if not _is_furnished(best["regime"]):
+        return (f" ; loyer ramené à {_eur(best['rent_monthly'])} en non meublé"
+                if best["rent_adjusted"] else "")
+    if home.furnished is None:
+        return " ; en meublé, le loyer et le mobilier ne sont pas ajustés"
+    if not best["rent_adjusted"]:
+        return ""
+    furniture = "" if home.furniture_cost else ", mobilier à acheter non compté"
+    return f" ; loyer porté à {_eur(best['rent_monthly'])} en meublé{furniture}"
+
+
+def _furnished_warning(home: Rental, regimes: list[dict[str, Any]],
+                       premium: Optional[dict[str, Any]], clash: bool) -> Optional[str]:
+    """What the comparison of the regimes did with the rent given."""
+    if premium is None:
+        return ("Meublé ou non, l'état du logement n'est pas donné : les régimes de location "
+                "nue et LMNP sont comparés au même loyer, alors qu'un meublé se loue en "
+                "général plus cher.")
+    state = "meublé" if home.furnished else "non meublé"
+    if clash:
+        return (f"Le loyer saisi est celui d'un logement {state}, le régime choisi celui d'une "
+                f"location {'nue' if home.furnished else 'meublée'} : le calcul garde le loyer "
+                "saisi pour tous les régimes, à revoir.")
+    adjusted = next((r for r in regimes if r["rent_adjusted"]), None)
+    if adjusted is None:
+        return None
+    other = "de location nue" if home.furnished else "LMNP"
+    return (f"Loyer saisi pour un logement {state}, gardé tel quel ; les régimes {other} sont "
+            f"comparés avec {_eur(adjusted['rent_monthly'])} par mois (prime du meublé "
+            f"{_num(premium['pct'])} %, {premium['source']}).")
 
 
 def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],

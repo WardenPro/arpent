@@ -145,6 +145,7 @@ async def dossier(
     kind: Optional[str] = "for_sale",
     scrape: bool = False,
     limit: int = 20,
+    furnished: Optional[bool] = None,
 ) -> dict:
     """Everything this server knows about one place, in a single call.
 
@@ -167,7 +168,8 @@ async def dossier(
                        distance to the nearest.
     - `dpe`            the commune's ADEME energy-label stock.
     - `market_stats`   the open-data price index for the commune.
-    - `yield`          gross rental yield, when an INSEE code is known.
+    - `yield`          gross rental yield, when an INSEE code is known, with the
+                       furnished and unfurnished sides (`by_furnishing`).
     - `cached_listings` what the local cache already holds nearby, and
                        `asking_12m`: the asking prices of the last twelve
                        months, ads removed since included (like a year of DVF,
@@ -207,6 +209,9 @@ async def dossier(
         kind:          "for_sale" | "for_rent", for the cached listings
         scrape:        True to also fetch one live page (metered)
         limit:         max cached/live ads returned
+        furnished:     true | false, to keep the furnished or the unfurnished
+                       rentals in `yield` (and in the ads with `for_rent`);
+                       omitted = all, with `by_furnishing`
 
     Returns:
         {location, basis, unit, read_this_first[], prices, prices_bounded_on_m2,
@@ -219,7 +224,7 @@ async def dossier(
     return await dossier_mod.build(
         place=place, lat=lat, lng=lng, insee=insee,
         property_type=property_type, surface=surface, radius_m=radius_m,
-        kind=kind, scrape=scrape, limit=limit,
+        kind=kind, scrape=scrape, limit=limit, furnished=furnished,
     )
 
 
@@ -519,6 +524,7 @@ async def search(
         bedrooms_min / bedrooms_max: int
         dpe:  ["A", "B", ...]
         ges:  ["A", "B", ...]
+        furnished: true | false (ads that do not say are dropped)
         features: ["garden", "balcony", "terrace", "elevator",
                    "parking", "pool", "cellar"]
 
@@ -828,6 +834,7 @@ async def rental_yield(
     city: Optional[str] = None,
     insee: Optional[str] = None,
     property_type: Optional[str] = None,
+    furnished: Optional[bool] = None,
 ) -> dict:
     """Gross rental yield of a commune: asked rents against signed sale prices.
 
@@ -852,15 +859,23 @@ async def rental_yield(
     from the « Carte des loyers » (`reference`, charges included, unfurnished
     let) and `rent_source` says which of the two the yield was computed on.
 
+    A furnished home rents for more. Without `furnished` the figure is that of
+    all rentals, and `by_furnishing` gives each side: {furnished, unfurnished},
+    each {n, rent_ppsqm, rent_median, yield_pct, sale_basis}, null under 3 ads.
+    An ad that does not say is in neither. Say which one you quote.
+
     Args:
         city:          commune name, accents optional ("Aix-en-Provence")
         insee:         INSEE code — more precise, wins over `city`
         property_type: "apartment" | "house" — restricts BOTH sides, so a
                        flat's yield is measured against flat sale prices
+        furnished:     true | false, to rest the yield on that side alone; too
+                       few ads: the reference rent, raised by the furnished
+                       premium when true
 
     Returns:
         {commune, insee, gross_yield_pct, rent_source, rents{...}, sales{...},
-         reference{...}, cells[...], caveats[...]}
+         furnished, by_furnishing{...}|null, reference{...}, cells[...], caveats[...]}
     """
     if not city and not insee:
         return {"error": "city or insee is required"}
@@ -869,7 +884,7 @@ async def rental_yield(
     try:
         return await asyncio.to_thread(
             yields.commune_yield,
-            insee=insee, city=city, property_type=property_type,
+            insee=insee, city=city, property_type=property_type, furnished=furnished,
         )
     except Exception as e:
         # No DVF file, no listings cache, h3 extension missing: a missing
@@ -890,6 +905,7 @@ async def rent_estimate(
     surface: Optional[float] = None,
     rooms: Optional[int] = None,
     items: Optional[list[dict]] = None,
+    furnished: Optional[bool] = None,
 ) -> dict:
     """Rent of a dwelling in any commune of France, when the ad gives none.
 
@@ -908,6 +924,11 @@ async def rent_estimate(
     (52 m² flat, 37 m² T1-T2, 72 m² T3+, 92 m² house). Say it is an estimate,
     and from where.
 
+    `furnished=true` raises that rent by `premium` {pct, origin, source,
+    note}: measured on the commune's cached ads at the same type and size
+    (`local`), else the national average (`national`). Quote the premium and
+    its origin; there is no 95 % interval for a furnished rent.
+
     Args:
         city:          commune name, accents optional ("Saint-Étienne")
         insee:         INSEE code — wins over `city` (Paris 75056 = mean of
@@ -917,12 +938,14 @@ async def rent_estimate(
         surface:       m² habitable, for the monthly figure
         rooms:         a flat's rooms: ≤ 2 → T1-T2 model, ≥ 3 → T3+ model
         items:         several dwellings of this commune, each {id, surface,
-                       rooms, property_type} (top-level `property_type` and
-                       `rooms` are their defaults; `surface` is ignored);
-                       up to 50
+                       rooms, property_type, furnished} (top-level
+                       `property_type`, `rooms` and `furnished` are their
+                       defaults; `surface` is ignored); up to 50
+        furnished:     true | false (default: the model's rent, unfurnished)
 
     Returns:
-        {commune, insee, segment_label, rent_ppsqm, interval_ppsqm, scope,
+        {commune, insee, segment_label, furnished, premium{…}, rent_ppsqm,
+         unfurnished_rent_ppsqm, interval_ppsqm (null if furnished), scope,
          n_obs_commune, year, charges, estimate{surface, rent_monthly, low,
          high}, caveats[...]}, or {error, candidates?} for an ambiguous name.
         With `items`: {commune, insee, year, charges, caveats (shared by all),
@@ -935,10 +958,12 @@ async def rent_estimate(
         if items is not None:
             return await asyncio.to_thread(
                 rents.estimate_many, items, insee=insee,
-                city=city, department=department, property_type=property_type, rooms=rooms)
+                city=city, department=department, property_type=property_type, rooms=rooms,
+                furnished=furnished)
         return await asyncio.to_thread(
             rents.estimate, insee=insee, city=city, department=department,
-            property_type=property_type, rooms=rooms, surface=surface)
+            property_type=property_type, rooms=rooms, surface=surface,
+            furnished=furnished)
     except Exception as e:
         return {
             "error": f"{type(e).__name__}: {e}",
@@ -1318,6 +1343,7 @@ async def search_cache(
     surface_min: Optional[float] = None,
     surface_max: Optional[float] = None,
     rooms_min: Optional[int] = None,
+    furnished: Optional[bool] = None,
     dpe_max: Optional[str] = None,
     seller_kind: Optional[str] = None,
     brand: Optional[str] = None,
@@ -1345,6 +1371,8 @@ async def search_cache(
     - q: keywords, comma-separated terms, words in order (« vue mer, piscine »
       matches « vue sur la mer » but not « commerce »)
     - property_type: apartment | house | immeuble | land | parking | other
+    - furnished: true (meublé) | false (non meublé); ads that do not say are in
+      neither, so an omitted filter finds more
     - dpe_max: worst acceptable label ("C" → A, B or C)
     - seller_kind: "private" | "pro"
     - near_lat/near_lng + radius_km: a circle (geocode a place first)
@@ -1465,6 +1493,8 @@ async def rental_cashflow(
     tax_regime: Optional[str] = None,
     tax_bracket_pct: Optional[int] = None,
     furniture_cost: float = 0.0,
+    furnished: Optional[bool] = None,
+    furnished_premium_pct: Optional[float] = None,
     property_type: Optional[str] = None,
     works_cost: float = 0.0,
     works_financed: bool = True,
@@ -1514,6 +1544,14 @@ async def rental_cashflow(
       no property_tax_annual, the taxe foncière is the commune's estimate
       (`property_tax_estimate`, TEOM left out as the tenant pays it back)
       instead of one month of rent
+    - furnished: the state the rent stands for, when known (the ad,
+      `listing_facts`, the person): true meublé, false non meublé. The regimes
+      of the other state are then compared on a rent moved by the premium
+      (`regimes[].rent_monthly`, `rent_adjusted`), the rent given never
+      changes; true also makes lmnp_micro the default regime. Unknown: leave
+      it out, never guess
+    - furnished_premium_pct: that premium (`rent_estimate`'s `premium.pct`);
+      default: the commune's with `insee`, else the national average
     - monthly_payment: the loan payment if known (e.g. from
       `borrowing_capacity`); otherwise it is computed from the price,
       `down_payment` (default 10 % of the price), years, rate_pct, new_build
@@ -1535,7 +1573,8 @@ async def rental_cashflow(
             "maintenance_pct": maintenance_pct, "vacancy_months": vacancy_months,
             "unpaid_pct": unpaid_pct, "furniture_cost": furniture_cost,
             "rent_charges_monthly": rent_charges_monthly, "units": units,
-            "property_type": property_type, "works_cost": works_cost}
+            "property_type": property_type, "works_cost": works_cost,
+            "furnished": furnished, "furnished_premium_pct": furnished_premium_pct}
         if (rent_monthly is None) == (lots is None):
             raise ValueError("rent_monthly ou lots, l'un des deux (pas les deux : un loyer "
                              "par lot ne s'ajoute pas à un total)")
@@ -1558,10 +1597,16 @@ async def rental_cashflow(
         # home.units: the dwellings of the lots when `units` is not given.
         estimate = await asyncio.to_thread(property_tax.for_cashflow, insee, surface,
                                            home.units)
+    premium = None
+    if insee and furnished is not None and furnished_premium_pct is None:
+        from . import rents
+
+        premium = await asyncio.to_thread(rents.premium, insee, home.property_type)
     try:
         out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
                                        works_financed=works_financed,
-                                       property_tax_estimate=estimate)
+                                       property_tax_estimate=estimate,
+                                       furnished_premium=premium)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
     if listing_id:
@@ -1589,7 +1634,9 @@ async def listing_facts(listing_id: str, part: int = 1) -> dict:
     « vendu loué », DPE, each with `quote`, the exact passage of the ad.
     Pass `facts.lots` as they are to `rental_cashflow(lots=…, listing_id=…)`
     (and `units`, `property_tax_annual`); add the lots the ad does not price
-    with `source: "estime"`. `unclear` lists what the ad leaves open (a CC
+    with `source: "estime"`. `listing.furnished` (true, false, or null when the
+    ad does not say) goes to `rental_cashflow(furnished=…)` with a rent of the
+    ad. `unclear` lists what the ad leaves open (a CC
     rent without its charges, an estimated rent, a total that is not the sum
     of the lots): say each one, never settle it yourself.
     """

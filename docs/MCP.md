@@ -82,6 +82,10 @@ rater, et les conclusions que la donnée ne permet pas.
   d'un côté, DVF de l'autre : aucune donnée externe. Brut et jamais net, avec
   les réserves explicites (loyers demandés vs prix signés, charges parfois
   comprises, mix de surfaces corrigé en comparant au même type de logement).
+  Le chiffre principal porte sur toutes les locations ; `by_furnishing` donne
+  les meublées et les non meublées à part (`n`, `rent_ppsqm`, `rent_median`,
+  `yield_pct`, nuls sous 3 annonces), et `furnished=true|false` n'en garde
+  qu'un côté. Une annonce qui ne dit pas son état n'est comptée dans aucun.
 - **Loyer de référence par commune** (`rent_estimate`) — la « Carte des loyers »
   de l'ANIL et du ministère du Logement : loyer d'annonce prédit en €/m²,
   charges comprises, location vide, pour toutes les communes de France
@@ -89,8 +93,21 @@ rater, et les conclusions que la donnée ne permet pas.
   loyer d'un cash-flow quand l'annonce n'en donne pas, et celui de
   `rental_yield` là où le cache a moins de 3 locations (`rent_source`).
   Plusieurs logements d'une même commune se chiffrent en un seul appel
-  (`items=[{id, surface, rooms, property_type}, …]`, 50 au plus) : la
-  commune et les réserves communes sont dites une fois.
+  (`items=[{id, surface, rooms, property_type, furnished}, …]`, 50 au plus) :
+  la commune et les réserves communes sont dites une fois. Avec
+  `furnished=true`, le loyer vide est augmenté de la prime du meublé
+  (`premium` : `pct`, `origin`, `source`, `note`), mesurée sur les annonces de
+  la commune à type et surface comparables (10 de chaque côté au moins), sinon
+  la moyenne nationale : +10 % à surface et nombre de pièces comparables,
+  [étude ANIL 2026](https://www.anil.org/actualites-evenements/details/location-meublee-des-loyers-en-moyenne-10-plus-eleves-que-dans-la-location-nue/)
+  (chiffre repris d'extraits de recherche, page à relire).
+  L'intervalle à 95 % ne vaut que pour le vide : il est nul en meublé.
+- **Meublé ou non** (`furnished` : `true`, `false`, ou `null` quand l'annonce ne
+  le dit pas) — lu dans l'attribut du site, sinon dans le titre et la
+  description ; un texte ambigu (« meublé ou non », « possibilité meublé »)
+  donne `null`. Filtre de `search`, `search_cache`, `dossier` et
+  `rental_yield` ; dans `rental_cashflow`, l'état auquel correspond le loyer
+  saisi, pour comparer les régimes nu et LMNP chacun avec son loyer.
 
 ### Données complémentaires
 - **DPE** (ADEME) — étiquette énergie / GES par adresse
@@ -409,7 +426,8 @@ de bus, tram et métro (OpenStreetMap, une requête par région), en table
 
 Puis par `build_rents.py` : la « Carte des loyers » (data.gouv.fr, quatre
 fichiers de ~35 000 communes, édition la plus récente trouvée par l'API), en
-table `ref_rents`, que lisent `rent_estimate` et `rental_yield`.
+table `ref_rents`, que lisent `rent_estimate`, `rental_yield` et la carte du
+site en Location.
 `DVF_SKIP_RENTS=1` le désactive, `RENTS_DATASET=<slug>` fige une édition, et un
 fichier vide ou tronqué laisse les lignes précédentes en place :
 

@@ -35,9 +35,9 @@ système des images distantes est géré par apt : `pip install -e .` y échoue 
 le hook écrit dans `$CLAUDE_ENV_FILE`.
 
 Deux dépendances ne sont pas satisfiables sans réseau sortant : les extensions DuckDB
-`h3` et `sqlite` (voir `arpent/duckdb_ext.py`). Les tests qui en dépendent se
-skippent d'eux-mêmes ; pour les exécuter, exporte `ARPENT_DUCKDB_EXTENSION_REPO` vers un
-miroir local.
+`h3` et `sqlite` (voir `arpent/duckdb_ext.py`). Les tests qui en dépendent
+tournent alors sur les substituts de `tests/h3_shim.py` (extra `dev`) ; hors tests,
+exporte `ARPENT_DUCKDB_EXTENSION_REPO` vers un miroir local.
 
 Ne tombe sur `Read`/`Grep` bruts que pour confirmer un détail précis que CodeGraph
 n'a pas couvert, ou pour éditer/déboguer des lignes ciblées. Cette règle s'applique

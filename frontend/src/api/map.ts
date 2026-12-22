@@ -13,17 +13,27 @@ export function bboxParam(bbox: Bbox): string {
   return bbox.map((v) => v.toFixed(3)).join(',')
 }
 
-export function useCommunes(bbox: Bbox | null, kind: MapKind) {
+/** The rentals' side asked for; a sale has none. */
+const sideOf = (kind: MapKind, furnished?: boolean) => (kind === 'for_rent' ? furnished : undefined)
+
+export function useCommunes(bbox: Bbox | null, kind: MapKind, furnished?: boolean) {
   const key = bbox ? bboxParam(bbox) : ''
+  const side = sideOf(kind, furnished)
   return useQuery({
-    queryKey: ['map', 'communes', key, kind],
+    queryKey: ['map', 'communes', key, kind, side],
     // A box the map has already left (the drag went on, the market changed)
     // is cancelled rather than downloaded for nothing.
     queryFn: ({ signal }) =>
-      unwrap(api.GET('/api/v1/map/communes', { params: { query: { bbox: key, kind } }, signal })),
+      unwrap(
+        api.GET('/api/v1/map/communes', {
+          params: { query: { bbox: key, kind, furnished: side } },
+          signal,
+        }),
+      ),
     enabled: bbox !== null,
-    // Keep colours while panning, never across a change of market or units.
-    placeholderData: (data, previous) => (previous?.queryKey[3] === kind ? data : undefined),
+    // Keep colours while panning, never across a change of market, units or rentals counted.
+    placeholderData: (data, previous) =>
+      previous?.queryKey[3] === kind && previous.queryKey[4] === side ? data : undefined,
   })
 }
 
@@ -36,14 +46,26 @@ export function useCommunes(bbox: Bbox | null, kind: MapKind) {
 export const LISTINGS_ZOOM = 14
 
 /** The ads of a box at street level; asked only once the map is zoomed in that far. */
-export function useMapListings(bbox: Bbox | null, kind: MapKind, enabled: boolean) {
+export function useMapListings(
+  bbox: Bbox | null,
+  kind: MapKind,
+  enabled: boolean,
+  furnished?: boolean,
+) {
   const key = bbox ? bboxParam(bbox) : ''
+  const side = sideOf(kind, furnished)
   return useQuery({
-    queryKey: ['map', 'listings', key, kind],
+    queryKey: ['map', 'listings', key, kind, side],
     queryFn: ({ signal }) =>
-      unwrap(api.GET('/api/v1/map/listings', { params: { query: { bbox: key, kind } }, signal })),
+      unwrap(
+        api.GET('/api/v1/map/listings', {
+          params: { query: { bbox: key, kind, furnished: side } },
+          signal,
+        }),
+      ),
     enabled: enabled && bbox !== null,
-    placeholderData: (data, previous) => (previous?.queryKey[3] === kind ? data : undefined),
+    placeholderData: (data, previous) =>
+      previous?.queryKey[3] === kind && previous.queryKey[4] === side ? data : undefined,
   })
 }
 
@@ -119,16 +141,21 @@ export type LatLng = { lat: number; lng: number }
 /**
  * « Zones comparables »: one to four zones (INSEE codes and/or cadastral
  * sections), the first being the reference. Adding a zone keeps the previous
- * answer on screen while the next one loads.
+ * answer on screen while the next one loads; `furnished` narrows the rents and
+ * the yields, and the answer for the other rentals is not kept.
  */
-export function useZoneCompare(codes: string[], kind: SectionKind = 'all') {
+export function useZoneCompare(codes: string[], kind: SectionKind = 'all', furnished?: boolean) {
   const key = codes.join(',')
   return useQuery({
-    queryKey: ['map', 'zones', key, kind],
+    queryKey: ['map', 'zones', key, kind, furnished],
     queryFn: () =>
-      unwrap(api.GET('/api/v1/map/zones/compare', { params: { query: { codes: key, kind } } })),
+      unwrap(
+        api.GET('/api/v1/map/zones/compare', {
+          params: { query: { codes: key, kind, furnished } },
+        }),
+      ),
     enabled: codes.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[4] === furnished ? data : undefined),
     // Open data, rebuilt monthly at best: no need to ask again within the session.
     staleTime: 10 * 60_000,
   })

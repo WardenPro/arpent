@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from arpent import rent_market, rents
+from arpent import duck, rent_market, rents
 from arpent.web import data
 
 from .test_api_listings import api  # noqa: F401 — fixture re-export
@@ -39,14 +39,21 @@ def _scope(found: dict, scope: str) -> dict:
     return next(s for s in found["summaries"] if s["scope"] == scope)
 
 
+def _split(furnished: tuple = (0, None), unfurnished: tuple = (0, None)) -> dict:
+    return {side: {"n": n, "median": median} for side, (n, median) in
+            (("furnished", furnished), ("unfurnished", unfurnished))}
+
+
 def test_a_rental_is_set_beside_the_rents_around_it(world):  # noqa: F811
     found = _rents()
     # The five other flats (710 to 750 €) fill the first circle. Neither the ad
     # itself nor the nightly let counts.
     assert _scope(found, "nearby") == {
-        "scope": "nearby", "radius_m": 1000, "n": 5, "median": 730, "p25": 720, "p75": 740}
+        "scope": "nearby", "radius_m": 1000, "n": 5, "median": 730, "p25": 720, "p75": 740,
+        "by_furnishing": _split()}
     assert _scope(found, "commune") == {
-        "scope": "commune", "name": "Nancy", "n": 6, "median": 725, "p25": 712, "p75": 738}
+        "scope": "commune", "name": "Nancy", "n": 6, "median": 725, "p25": 712, "p75": 738,
+        "by_furnishing": _split()}
     assert _scope(found, "department")["name"] == "54"
     assert _scope(found, "department")["n"] == 6
     assert found["surface_band"] == [36, 84]
@@ -65,7 +72,45 @@ def test_the_circle_widens_until_it_holds_enough(world):  # noqa: F811
     thin = _scope(_rents("rent-lonely"), "nearby")
     # Two rents are two landlords, not a market.
     assert thin == {"scope": "nearby", "radius_m": 5000, "n": 2,
-                    "median": None, "p25": None, "p75": None}
+                    "median": None, "p25": None, "p75": None, "by_furnishing": _split()}
+
+
+@pytest.mark.parametrize("stored,said", [("1", True), ("0", False), ("NULL", None)])
+def test_the_market_says_the_state_of_the_ad_and_of_each_rental(world, stored, said):  # noqa: F811
+    _edit(world, f"UPDATE listings SET furnished = {stored} WHERE id = 'rent-0'")
+    _edit(world, "UPDATE listings SET furnished = 1 WHERE id = 'rent-1'")
+    _edit(world, "UPDATE listings SET furnished = 0 WHERE id = 'rent-2'")
+    found = _rents()
+    assert found["furnished"] is said
+    # By `repr`: the 1 and 0 of the file are equal to true and false, and are not them.
+    assert [repr(r["furnished"]) for r in found["nearby"]] == ["True", "False", "None", "None", "None"]
+
+
+def test_furnished_and_unfurnished_rents_are_told_apart(world):  # noqa: F811
+    # 710, 720 and 751 € furnished, 740 and 750 € unfurnished, 700 € unsaid.
+    _edit(world, "UPDATE listings SET furnished = 1 WHERE id IN ('rent-1', 'rent-2', 'rent-3')")
+    _edit(world, "UPDATE listings SET price = 751 WHERE id = 'rent-3'")
+    _edit(world, "UPDATE listings SET furnished = 0 WHERE id IN ('rent-4', 'rent-5')")
+    found = _rents()
+    # Two rents are no market: their count, no median.
+    for scope, n, median in (("nearby", 5, 740), ("commune", 6, 730), ("department", 6, 730)):
+        one = _scope(found, scope)
+        assert one["by_furnishing"] == _split((3, 720), (2, None))
+        # The headline stays that of every rental.
+        assert (one["n"], one["median"]) == (n, median)
+    _edit(world, "UPDATE listings SET furnished = 0 WHERE id = 'rent-lonely'")
+    assert _scope(_rents(), "commune")["by_furnishing"] == _split((3, 720), (3, 740))
+
+
+def test_a_file_without_the_column_keeps_its_rents(world):  # noqa: F811
+    """The site opens listings.db read-only: it may run before the migration."""
+    duck.close()
+    _edit(world, "ALTER TABLE listings DROP COLUMN furnished")
+    found = _rents()
+    assert found["furnished"] is None
+    assert (_scope(found, "nearby")["n"], _scope(found, "nearby")["median"]) == (5, 730)
+    assert _scope(found, "nearby")["by_furnishing"] == _split()
+    assert {r["furnished"] for r in found["nearby"]} == {None}
 
 
 def test_only_comparable_rentals_count(world):  # noqa: F811
@@ -125,19 +170,39 @@ def test_at_most_fifteen_rentals_are_listed(world):  # noqa: F811
     assert len(found["nearby"]) == 15 and _scope(found, "nearby")["n"] == 25
 
 
-def test_the_reference_estimates_this_dwelling(world, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("stored", ["0", "NULL"])
+def test_the_reference_estimates_this_dwelling(world, monkeypatch, stored):  # noqa: F811
     asked = {}
 
     def estimate(**kw):
         asked.update(kw)
-        return {"commune": "Nancy", "year": 2025,
+        return {"commune": "Nancy", "year": 2025, "premium": {"pct": 10.0},
                 "estimate": {"surface": 60.0, "rent_monthly": 690, "low": 520, "high": 900}}
 
     monkeypatch.setattr(rents, "estimate", estimate)
+    _edit(world, f"UPDATE listings SET furnished = {stored} WHERE id = 'rent-0'")
     assert _rents()["reference"] == {
-        "commune": "Nancy", "year": 2025, "rent": 690, "low": 520, "high": 900}
+        "commune": "Nancy", "year": 2025, "rent": 690, "low": 520, "high": 900,
+        "furnished": False, "premium_pct": None}
     assert asked == {"insee": "54395", "city": "Nancy", "department": "54",
-                     "property_type": "apartment", "rooms": 3, "surface": 60.0}
+                     "property_type": "apartment", "rooms": 3, "surface": 60.0,
+                     "furnished": False}
+
+
+def test_a_furnished_ad_is_set_beside_a_furnished_estimate(world, monkeypatch):  # noqa: F811
+    """Through the real `rents.estimate`, on a reference of 10 €/m²."""
+    row = {"segment": "apartment_3", "rent_ppsqm": 10.0, "low_ppsqm": 8.0, "high_ppsqm": 12.0,
+           "scope": "commune", "n_obs_commune": 500, "n_obs_maille": 500, "r2_adj": 0.8,
+           "year": 2025, "code_commune": "54395", "commune": "Nancy", "n_arrondissements": None}
+    monkeypatch.setattr(rents, "_available", lambda _con: True)
+    monkeypatch.setattr(rents, "_row", lambda *_a: dict(row))
+    plain = {"commune": "Nancy", "year": 2025, "rent": 600, "low": 480, "high": 720,
+             "furnished": False, "premium_pct": None}
+    assert _rents()["reference"] == plain
+    _edit(world, "UPDATE listings SET furnished = 1 WHERE id = 'rent-0'")
+    # Too few ads of either state here: the national premium.
+    assert _rents()["reference"] == {**plain, "rent": 660, "low": None, "high": None,
+                                     "furnished": True, "premium_pct": 10.0}
 
 
 def test_a_rental_across_the_department_border_is_still_around(world):  # noqa: F811
@@ -181,4 +246,5 @@ def test_the_api_serves_rents_and_sales_for_a_rental_and_no_rents_for_a_sale(api
     rental = api.get("/api/v1/listings/rent-0").json()
     assert rental["sales"] and rental["cells"]
     assert rental["rents"]["summaries"][0]["median"] == 730
+    assert rental["rents"]["summaries"][0]["by_furnishing"] == _split()
     assert api.get("/api/v1/listings/seaview").json()["rents"] is None

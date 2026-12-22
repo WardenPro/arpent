@@ -82,7 +82,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   const search = useListingsSearch(filters, view === 'list')
   const cards = useListingCards(selection?.ids ?? [])
   // « Zones comparables » and « Fiche bâtiment », over the map view.
-  const panels = useMapPanels(filters.kind === 'for_rent')
+  const panels = useMapPanels(filters.kind === 'for_rent', filters.furnished ?? undefined)
 
   // A new search starts at page 1, whatever the view.
   const go = (next: SearchFilters, nextView: View = view, nextPage = 1) => {
@@ -114,6 +114,8 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
   // A saved search is what is searched and how it is shown, not which page was open.
   const saved = new URLSearchParams(params)
   saved.delete('page')
+  // Nor a filter of the rentals left in the address of a sale.
+  if (filters.furnished == null) saved.delete('furnished')
 
   const dialogs = (
     <>

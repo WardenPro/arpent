@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CashflowFigures, CashflowItem } from '../../api/chats'
+import type { FurnishedChoice } from '../../lib/furnished'
 import { useDebounced } from '../../lib/useDebounced'
 import {
   BRACKETS,
@@ -28,6 +29,20 @@ type Status = 'busy' | 'saved' | { refused: string }
 const refused = (e: unknown): Status => ({ refused: e instanceof Error ? e.message : 'erreur' })
 
 const FIGURE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+
+const STATES: [FurnishedChoice, string][] = [
+  ['', 'Inconnu'],
+  ['true', 'Meublé'],
+  ['false', 'Non meublé'],
+]
+
+/** Where the premium left to its default comes from. */
+function premiumNote(item: CashflowItem, state: FurnishedChoice): string {
+  if (!state) return 'sans effet, état inconnu'
+  if (item.furnished_premium?.origin === 'local') return 'mesurée (commune)'
+  if (item.furnished_premium?.origin === 'national') return 'moyenne nationale'
+  return 'par défaut'
+}
 
 /** How a field left empty is computed, said next to its label. */
 function defaultNote(name: Amount, used: unknown, item: CashflowItem, lots: boolean): string {
@@ -125,7 +140,9 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
           <>
             {' '}
             <span className="ml-1 rounded bg-panel-hover px-1 text-[10px] text-muted">
-              {defaultNote(f.name, shown, item, !!lots)}
+              {f.name === 'furnished_premium_pct'
+                ? premiumNote(item, draft.furnished)
+                : defaultNote(f.name, shown, item, !!lots)}
             </span>
           </>
         )}
@@ -133,12 +150,14 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
           type="number"
           inputMode="decimal"
           min={0}
+          max={f.name === 'furnished_premium_pct' ? 100 : undefined}
           step={f.step}
           required={required}
           value={draft[f.name]}
           placeholder={typeof shown === 'number' ? FIGURE.format(shown) : undefined}
           onChange={(e) => change({ [f.name]: e.target.value })}
           {...(required ? invalid('amounts') : {})}
+          {...(f.name === 'furnished_premium_pct' ? invalid('premium') : {})}
           className={INPUT}
         />
       </label>
@@ -155,6 +174,20 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
       className="mt-2 flex flex-col gap-3 border-t border-line pt-2 text-xs"
     >
       <Group legend="Le bien">
+        <label className="col-span-full block">
+          <span className="text-muted">État du logement pour ce loyer</span>
+          <select
+            value={draft.furnished}
+            onChange={(e) => change({ furnished: e.target.value as FurnishedChoice })}
+            className={INPUT}
+          >
+            {STATES.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         {PROPERTY.map(amount)}
         <label className="block">
           <span className="text-muted">Type de bien</span>
@@ -349,7 +382,8 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
 }
 
 // Stryker disable next-line StringLiteral: the fields' look only, no behaviour hangs on it
-const INPUT = 'mt-0.5 w-full rounded-md border border-line bg-bg px-2 py-1 text-xs'
+const INPUT =
+  'mt-0.5 w-full rounded-md border border-line bg-bg px-2 py-1 text-xs pointer-coarse:min-h-11'
 
 function Group({ legend, children }: { legend: string; children: ReactNode }) {
   return (

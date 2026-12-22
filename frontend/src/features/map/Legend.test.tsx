@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { CommunesMap } from '../../api/client'
+import { SPLIT } from '../../test/mapFixtures'
 import { Legend } from './Legend'
 
 const LOADED: CommunesMap = {
@@ -12,6 +13,7 @@ const LOADED: CommunesMap = {
   too_wide: false,
   truncated: false,
   value_kind: 'weighted_cell_medians',
+  caveats: [],
   zone: { communes: 2, departments: 0, sales: 240, ads: 1, median_ppsqm: 2350 },
 }
 
@@ -31,6 +33,34 @@ describe('Legend', () => {
     expect(legend).toHaveTextContent('loyers par commune')
   })
 
+  it('sets the furnished and unfurnished rents side by side, with what they mix', () => {
+    const zone = { ...LOADED.zone!, rents: 20, median_ppsqm: 15, by_furnishing: SPLIT }
+    const rents = { ...LOADED, zone, caveats: ['loyer toutes locations confondues'] }
+    const { rerender } = render(<Legend data={rents} kind="for_rent" loading={false} />)
+    const legend = screen.getByRole('region', { name: 'Légende' })
+    expect(within(legend).getByText('Meublé').nextElementSibling).toHaveTextContent(
+      /^18,2 €\/m²\/mois850 € \/mois12 annonces$/,
+    )
+    expect(within(legend).getByText('Non meublé').nextElementSibling).toHaveTextContent(
+      'pas assez d’annonces2 annonces',
+    )
+    expect(within(legend).getByText('loyer toutes locations confondues.')).toBeVisible()
+
+    // One side asked for: named, no split left, and its caveat even over an empty zone.
+    const side = { ...rents, furnished: false, caveats: ['non meublées seules'] }
+    rerender(
+      <Legend
+        data={{ ...side, zone: { ...zone, by_furnishing: null } }}
+        kind="for_rent"
+        loading={false}
+      />,
+    )
+    expect(legend).toHaveTextContent('Loyers demandés (€/m²/mois) · non meublé · zone affichée')
+    expect(within(legend).queryByText('Meublé')).not.toBeInTheDocument()
+    rerender(<Legend data={{ ...side, zone: null }} kind="for_rent" loading={false} />)
+    expect(legend).toHaveTextContent('Aucun loyer exploitable dans la zone.non meublées seules.')
+  })
+
   it('shows a skeleton of its bar and lines while there is no zone to show', () => {
     render(<Legend loading />)
     expect(screen.getByRole('region', { name: 'Légende' })).toHaveAttribute('aria-busy', 'true')
@@ -43,6 +73,7 @@ describe('Legend', () => {
     const legend = screen.getByRole('region', { name: 'Légende' })
     expect(legend).toHaveAttribute('aria-busy', 'false')
     expect(legend).toHaveTextContent('240 ventes · 2 communes · 1 annonce')
+    expect(legend.textContent).not.toContain('  ')
     // French spacing (a narrow no-break space) made plain.
     const ranges = within(legend)
       .getAllByRole('listitem')

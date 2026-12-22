@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { COMPARE, zone } from '../../../test/mapFixtures'
+import { COMPARE, SPLIT, zone } from '../../../test/mapFixtures'
 import { holdReplies, renderPage, sent, stubApi } from '../../../test/utils'
 import { ZoneComparePanel } from './ZoneComparePanel'
 
@@ -112,6 +112,79 @@ describe('ZoneComparePanel', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
     expect(screen.getByText('médecins à moins de 650 m du centre')).toBeInTheDocument()
     expect(screen.getByText('médecin à moins de 2 000 m du centre')).toBeInTheDocument()
+  })
+
+  it('sets furnished and unfurnished side by side, each caveat said once', async () => {
+    const own = 'loyer mêlé : 12 meublées'
+    const shared = 'loyer pris dans la carte des loyers'
+    const of = (code: string, caveats: string[]) => {
+      const z = zone(code)
+      const extra = { by_furnishing: SPLIT, caveats }
+      return zone(code, { rents: { ...z.rents!, ...extra }, yield: { ...z.yield!, ...extra } })
+    }
+    const zones = [of('33063000HT', [own, shared]), of('33281', [shared])]
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show()
+    await userEvent.click(await screen.findByRole('tab', { name: 'Loyers' }))
+    const side = (label: string) => screen.getAllByText(label)[0]!.nextElementSibling
+    expect(side('Meublé')).toHaveTextContent(/18,2 €\/m²\/mois.*12 annonces/)
+    expect(side('Non meublé')).toHaveTextContent('pas assez d’annonces2 annonces')
+    expect(screen.getAllByText(`${own}.`)).toHaveLength(1)
+    expect(screen.getAllByText(`${shared}.`)).toHaveLength(1)
+    // A zone's own caveat under it, the shared one under the list.
+    expect(screen.getByText(`${own}.`).closest('li')).toHaveTextContent('33063000HT')
+    expect(screen.getByText(`${shared}.`).closest('li')).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
+    expect(side('Meublé')).toHaveTextContent('5,1 % brutventes : appartements12 annonces')
+    expect(side('Non meublé')).toHaveTextContent('pas assez d’annonces2 annonces')
+    expect(screen.getAllByText(`${shared}.`)).toHaveLength(1)
+  })
+
+  it('has no caveat and no split for zones without rents', async () => {
+    const none = { rents: null, yield: null }
+    const counted = { ...zone('33281').yield!, n_rents: 0, by_furnishing: SPLIT }
+    const zones = [zone('33063000HT', none), zone('33063', none), zone('33281', { yield: counted })]
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show(['33063000HT', '33063', '33281'], { furnished: true })
+    const panel = screen.getByRole('region', { name: 'Zones comparables' })
+    const paragraphs = () => [...panel.querySelectorAll('ul.space-y-2 p, ul.space-y-2 ~ p')]
+    await userEvent.click(await screen.findByRole('tab', { name: 'Loyers' }))
+    expect(screen.getAllByText('aucune location meublée en cache')).toHaveLength(2)
+    const count = paragraphs().length
+    expect(paragraphs().filter((p) => p.className.includes('first-letter:uppercase'))).toEqual([])
+    await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
+    expect(paragraphs()).toHaveLength(count)
+    expect(screen.queryByText('Meublé')).toBeNull()
+  })
+
+  it('blames the sales, not the ads, for a rent without a yield', async () => {
+    const by_furnishing = {
+      ...SPLIT,
+      furnished: { ...SPLIT.furnished, yield_pct: null, sale_basis: null },
+    }
+    const zones = [zone('33281', { yield: { ...zone('33281').yield!, by_furnishing } })]
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show(['33281'])
+    await userEvent.click(await screen.findByRole('tab', { name: 'Rendement' }))
+    expect(screen.getByText('Meublé').nextElementSibling).toHaveTextContent(
+      'pas assez de ventes12 annonces',
+    )
+  })
+
+  it('compares one side of the rentals only, and says which', async () => {
+    const spy = stubApi({ '/api/v1/map/zones/compare': () => ({ body: COMPARE }) })
+    show(CODES, { furnished: false })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Loyers' }))
+    expect(sent(spy)).toEqual([
+      'GET /api/v1/map/zones/compare?codes=33063000HT%2C33281&kind=all&furnished=false',
+    ])
+    expect(
+      screen.getByText('Loyers demandés €/m²/mois · annonces non meublées en cache'),
+    ).toBeVisible()
+    expect(screen.getByText('aucune location non meublée en cache')).toBeVisible()
+    expect(screen.queryByText('Meublé')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
+    expect(screen.getByText(/loyers demandés \(locations non meublées\)/)).toBeVisible()
   })
 
   it('moves between enabled tabs with the arrow keys, skipping the disabled ones', async () => {

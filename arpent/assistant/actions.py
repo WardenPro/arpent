@@ -53,8 +53,8 @@ SAID_MESSAGES = 2
 ALERTS = ("alert_new", "alert_price_drop", "alert_email")
 # The filters of a property search, as `search_cache` names them.
 FILTERS = ("kind", "q", "property_type", "city", "zipcode", "department", "price_min", "price_max",
-           "surface_min", "surface_max", "rooms_min", "dpe_max", "seller_kind", "near", "radius_km",
-           "seen_days", "station_max_m", "school_max_m", "school_level")
+           "surface_min", "surface_max", "rooms_min", "furnished", "dpe_max", "seller_kind", "near",
+           "radius_km", "seen_days", "station_max_m", "school_max_m", "school_level")
 PLACES = ("city", "zipcode", "department", "near")
 
 _ID = {"type": "string", "maxLength": 64}
@@ -362,6 +362,8 @@ def _filters(raw: Any) -> CacheFilters | str:
                 f"{', '.join(FILTERS)}")
     if given.get("kind") == "car":
         return "les alertes portent sur l'immobilier : kind for_sale ou for_rent"
+    if "furnished" in given and given.get("kind") != "for_rent":
+        return "furnished : seulement pour une location, avec kind for_rent"
     if "near" not in given:
         given.pop("radius_km", None)
     if not any(k in given for k in PLACES):

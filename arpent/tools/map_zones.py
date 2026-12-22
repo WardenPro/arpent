@@ -88,17 +88,20 @@ def tabs() -> list[dict[str, Any]]:
             for key, label, source in TABS]
 
 
-async def compare(codes: list[str], kind: str = "all") -> dict[str, Any]:
-    """The zones in the order given (the first is the reference), and the tabs."""
-    zones = await asyncio.gather(*(zone(code, kind) for code in codes))
-    return {"kind": kind, "zones": list(zones), "tabs": tabs()}
+async def compare(codes: list[str], kind: str = "all",
+                  furnished: Optional[bool] = None) -> dict[str, Any]:
+    """The zones in the order given (the first is the reference), and the tabs.
+    `furnished` narrows the rents and the yield, nothing else."""
+    zones = await asyncio.gather(*(zone(code, kind, furnished) for code in codes))
+    return {"kind": kind, "furnished": furnished, "zones": list(zones), "tabs": tabs()}
 
 
-async def zone(code: str, kind: str = "all") -> dict[str, Any]:
-    return await _memo.get_or_build((code, kind), lambda: _build_zone(code, kind))
+async def zone(code: str, kind: str = "all", furnished: Optional[bool] = None) -> dict[str, Any]:
+    return await _memo.get_or_build((code, kind, furnished),
+                                    lambda: _build_zone(code, kind, furnished))
 
 
-async def _build_zone(code: str, kind: str) -> dict[str, Any]:
+async def _build_zone(code: str, kind: str, furnished: Optional[bool]) -> dict[str, Any]:
     _, base, error = await guard("dvf", asyncio.to_thread(dvf_zone, code, kind))
     out: dict[str, Any] = base or _blank(code)
     errors: dict[str, str] = {}
@@ -109,7 +112,7 @@ async def _build_zone(code: str, kind: str) -> dict[str, Any]:
         return out
     pending = [
         guard("dpe", _dpe(out)),
-        guard("loyers", asyncio.to_thread(_rents, out["code_commune"], kind)),
+        guard("loyers", asyncio.to_thread(_rents, out["code_commune"], kind, furnished)),
         guard("medecins", _doctors(out), timeout=20.0),
     ]
     for name, payload, err in await asyncio.gather(*pending):
@@ -255,15 +258,24 @@ async def _dpe(z: dict) -> dict[str, Any]:
     return {"scope": "commune", **found}
 
 
-def _rents(insee: str, kind: str) -> tuple[dict, dict]:
+def _rents(insee: str, kind: str, furnished: Optional[bool] = None) -> tuple[dict, dict]:
     y = yields.commune_yield(insee=insee, property_type=kind if kind in _KIND_LOCAL else None,
-                             with_cells=False)
+                             # equivalent mutant: None is as falsy as False
+                             with_cells=False, furnished=furnished)
     r, s = y["rents"], y["sales"]
     rents = {"scope": "commune", "n": int(r["n"] or 0), "median_ppsqm": r["median_ppsqm"],
-             "median_rent": r["median_rent"], "dominant_type": r["dominant_type"]}
+             "median_rent": r["median_rent"], "dominant_type": r["dominant_type"],
+             "by_furnishing": y["by_furnishing"]}
     gross = {"scope": "commune", "gross_yield_pct": y["gross_yield_pct"],
              "sale_ppsqm": s.get("sale_ppsqm"), "sale_basis": s.get("basis"),
-             "n_rents": rents["n"], "n_sales": int(s.get("n_sales") or 0)}
+             "n_rents": rents["n"], "n_sales": int(s.get("n_sales") or 0),
+             "rent_source": y["rent_source"], "by_furnishing": y["by_furnishing"]}
+    caveat = yields.furnishing_caveat(rents["n"], y["by_furnishing"], furnished)
+    rents["caveats"] = gross["caveats"] = [caveat] if caveat else []
+    if y["rent_source"] == yields.FROM_REFERENCE:
+        # The yield rests on the reference then, not on the few ads beside it.
+        gross["caveats"] = [f"loyer pris dans la Carte des loyers ({yields.state_of(y['reference'])}) : "
+                            f"seulement {rents['n']} location(s) en cache"]
     return rents, gross
 
 

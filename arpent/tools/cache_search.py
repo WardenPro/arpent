@@ -32,7 +32,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .. import cars, market, scoring, store
-from ..duck import has_listing_column, query
+from ..duck import as_bool, furnished_sql, has_listing_column, query
 from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
 from . import keywords
@@ -80,6 +80,9 @@ class CacheFilters(BaseModel):
     surface_min: Optional[float] = Field(None, ge=0)
     surface_max: Optional[float] = Field(None, ge=0)
     rooms_min: Optional[int] = Field(None, ge=0, le=50)
+    furnished: Optional[bool] = Field(
+        None, description="true : meublé, false : non meublé. Une annonce qui ne le dit pas "
+                          "n'est retenue par aucun des deux")
     dpe_max: Optional[Literal["A", "B", "C", "D", "E", "F", "G"]] = None
     seller_kind: Optional[Literal["private", "pro"]] = None
     brand: Optional[str] = Field(None, max_length=40)
@@ -207,7 +210,7 @@ def _proximity_select() -> str:
 
 def _columns() -> str:
     images = "images" if _has_images_column() else "NULL AS images"
-    return f"{data._LISTING_COLUMNS}, {images}, {_proximity_select()}, removed_at"
+    return f"{data.listing_columns()}, {images}, {_proximity_select()}, removed_at"
 
 
 def _order(cq: CacheQuery) -> str:
@@ -375,6 +378,7 @@ def card(row: dict, scored: Optional[dict], *, assistant: Optional[CacheQuery] =
             "mileage_km", "fuel", "gearbox", "first_seen_at", "last_seen_at",
         )
     }
+    out["furnished"] = as_bool(row.get("furnished"))
     out["images"] = parse_images(row.get("images"))
     out["excerpt"] = (keywords.excerpt(desc, assistant.q, DESCRIPTION_CHARS)
                       if assistant else _excerpt(desc))
@@ -554,19 +558,21 @@ def texts(ids: list[str]) -> dict[str, str]:
 # The fields `listing_facts` answers with, beside the facts: enough to name
 # the ad and read its quotes in their place.
 FACTS_FIELDS = ("id", "title", "url", "price", "surface", "rooms", "property_type", "dpe",
-                "city", "zipcode", "insee_code")
+                "city", "zipcode", "insee_code", "furnished")
 
 
 def facts(listing_id: str, part: int = 1) -> Optional[dict]:
     """Read the whole ad for rental facts, returning one part of its original text."""
     from ..listing_facts import extract
 
-    sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?{cars.sql()}"  # nosec B608 — fixed columns
+    columns = ", ".join(FACTS_FIELDS[:-1])
+    sql = f"SELECT {columns}, {furnished_sql()} AS furnished, description FROM lbc.listings WHERE id = ?{cars.sql()}"  # nosec B608 — fixed columns
     rows = query(sql, (listing_id,))
     if not rows:
         return None
     row = rows[0]
     desc = row.pop("description") or ""
+    row["furnished"] = as_bool(row["furnished"])
     parts = max(1, math.ceil(len(desc) / DESCRIPTION_CHARS))
     if not 1 <= part <= parts:
         return {"error": f"description : partie hors limites (1 à {parts})"}

@@ -1,5 +1,6 @@
 import type { SearchField } from '../../api/chats'
 import type { SearchCriteria } from '../../api/client'
+import { fromChoice, furnishedLabel, toChoice, type FurnishedChoice } from '../../lib/furnished'
 import { eur } from './money'
 
 type Transaction = NonNullable<SearchCriteria['transaction']>
@@ -45,6 +46,8 @@ export interface Draft {
   budget_max: string
   surface_min: string
   rooms_min: string
+  /** '' for either; only a rental has it. */
+  furnished: FurnishedChoice
   goal: Goal | ''
   notes: string
 }
@@ -64,6 +67,7 @@ export function toDraft(c: SearchCriteria): Draft {
     budget_max: text(c.budget_max),
     surface_min: text(c.surface_min),
     rooms_min: text(c.rooms_min),
+    furnished: toChoice(c.furnished),
     goal: c.goal ?? '',
     notes: c.notes ?? '',
   }
@@ -82,6 +86,10 @@ const ERRORS: Record<NumberField, string> = {
   surface_min: 'Une surface de 1 à 100 000 m².',
   rooms_min: 'Un nombre entier de pièces, de 1 à 20.',
 }
+
+/** Whether furnished or not is a question here: a rental, of something one lives in. */
+export const asksFurnished = (d: Draft) =>
+  d.transaction === 'rent' && d.property_type !== 'land' && d.property_type !== 'parking'
 
 /** The criteria the draft says, and what is wrong with it, by field. */
 export function fromDraft(d: Draft): {
@@ -104,6 +112,8 @@ export function fromDraft(d: Draft): {
     }
     criteria[key] = n
   }
+  const furnished = asksFurnished(d) ? fromChoice(d.furnished) : undefined
+  if (furnished !== undefined) criteria.furnished = furnished
   if (d.goal) criteria.goal = d.goal
   const notes = d.notes.trim()
   if (notes) criteria.notes = notes
@@ -125,6 +135,8 @@ export function summary(c: SearchCriteria): string {
   if (c.budget_max) parts.push(`${eur(c.budget_max)}${c.transaction === 'rent' ? '/mois' : ''} max`)
   if (c.surface_min) parts.push(`${c.surface_min} m² min`)
   if (c.rooms_min) parts.push(`${c.rooms_min} pièce${c.rooms_min > 1 ? 's' : ''} min`)
+  const furnished = furnishedLabel(c.furnished)
+  if (furnished) parts.push(furnished.toLowerCase())
   if (c.goal) parts.push(label(GOALS, c.goal).toLowerCase())
   if (c.notes) parts.push(c.notes)
   const line = parts.join(' · ')
@@ -139,6 +151,7 @@ export const FIELD_ORDER: SearchField[] = [
   'budget_max',
   'surface_min',
   'rooms_min',
+  'furnished',
   'goal',
   'notes',
 ]

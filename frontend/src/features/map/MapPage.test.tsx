@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { CommunesMap, MapListings } from '../../api/client'
+import { SPLIT } from '../../test/mapFixtures'
 import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
 import { MapPage } from './MapPage'
 
@@ -69,6 +70,7 @@ const MAP: CommunesMap = {
   too_wide: false,
   truncated: false,
   value_kind: 'weighted_cell_medians',
+  caveats: [],
   zone: { communes: 2, departments: 0, sales: 240, ads: 1, median_ppsqm: 2350 },
 }
 
@@ -163,6 +165,145 @@ describe('MapPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'zoomer' }))
     expect(await within(legend).findByText('Aucun loyer exploitable dans la zone.')).toBeVisible()
     expect(screen.getByRole('complementary')).toHaveTextContent('Loyer médian—')
+  })
+
+  describe('furnished or not', () => {
+    const rents = (url: URL) => {
+      const asked = url.searchParams.get('furnished')
+      const split = asked === null ? SPLIT : null
+      const caveats = [asked === null ? 'loyers de la zone mêlés' : 'un seul côté compté']
+      const figures = { sales: 0, rents: 20, median_ppsqm: 15, by_furnishing: split }
+      return {
+        body: {
+          ...MAP,
+          furnished: asked === null ? null : asked === 'true',
+          caveats: url.searchParams.get('kind') === 'for_rent' ? caveats : [],
+          communes: [{ ...NANCY, ...figures }],
+          zone: { ...MAP.zone, ...figures },
+        },
+      }
+    }
+    const choice = () => screen.getByRole('group', { name: 'Meublé ou non' })
+
+    it('hands the estimates to the panel, and keeps none that is out of date', async () => {
+      const reference = { source: 'Carte des loyers', year: 2025, surface: 52, furnished: false }
+      stubApi({
+        '/api/v1/map/communes': (url) => {
+          const side = url.searchParams.get('furnished')
+          return {
+            body: {
+              ...MAP,
+              reference: url.searchParams.get('kind') === 'for_rent' ? reference : null,
+              communes: side ? [] : [{ ...NANCY, median_ppsqm: null, reference_ppsqm: 12.4 }],
+            },
+          }
+        },
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('bouger'))
+      await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+      await screen.findByText(/^Loyers estimés/)
+      await userEvent.click(screen.getByText('choisir Nancy'))
+      const panel = () => screen.getByRole('complementary', { name: 'Commune : Nancy' })
+      expect(panel()).toHaveTextContent('Loyer estimé12,4 €/m²/mois')
+      await userEvent.click(within(choice()).getByRole('button', { name: 'Meublé' }))
+      await screen.findByText(/locations meublées seulement/)
+      expect(panel()).toHaveTextContent('Loyer estimé—')
+    })
+
+    it('filters the rents, and forgets the filter on leaving them', async () => {
+      const spy = stubApi({
+        '/api/v1/map/communes': rents,
+        '/api/v1/map/listings': () => ({ body: PINS }),
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('zoomer'))
+      expect(screen.queryByRole('group', { name: 'Meublé ou non' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+      expect(within(choice()).getByRole('button', { name: 'Tous' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      await screen.findByText('loyers de la zone mêlés.')
+      await userEvent.click(screen.getByText('choisir Nancy'))
+      const panel = () => screen.getByRole('complementary', { name: 'Commune : Nancy' })
+      expect(within(panel()).getByText('Meublé').nextElementSibling).toHaveTextContent('18,2')
+      expect(panel()).toHaveTextContent('6 annonces ne précisent pas : dans le total seulement.')
+      // The zone's own count is the legend's to say, not the commune's.
+      expect(panel()).not.toHaveTextContent('loyers de la zone mêlés')
+
+      await userEvent.click(within(choice()).getByRole('button', { name: 'Non meublé' }))
+      expect(await screen.findByText(/locations non meublées seulement/)).toBeVisible()
+      expect(panel()).toHaveTextContent('un seul côté compté.')
+      expect(within(panel()).queryByText('Meublé')).not.toBeInTheDocument()
+      expect(
+        within(panel()).getByRole('link', { name: 'Voir les annonces filtrées' }),
+      ).toHaveAttribute('href', '/annonces?kind=for_rent&city=Nancy&furnished=false')
+      const box = 'bbox=6.180%2C48.690%2C6.190%2C48.700'
+      expect(sent(spy)).toContain(`GET /api/v1/map/communes?${box}&kind=for_rent&furnished=false`)
+      expect(sent(spy)).toContain(`GET /api/v1/map/listings?${box}&kind=for_rent&furnished=false`)
+
+      // Already there: the choice stays.
+      await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+      expect(within(choice()).getByRole('button', { name: 'Non meublé' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      // As tall as the choices beside it, on a phone too.
+      expect(within(choice()).getByRole('button', { name: 'Tous' }).className).toBe(
+        screen.getByRole('button', { name: 'Vente' }).className,
+      )
+      expect(screen.getByRole('button', { name: 'Vente' })).toHaveClass('px-3', 'py-1')
+
+      await userEvent.click(screen.getByRole('button', { name: 'Vente' }))
+      expect(screen.queryByRole('group', { name: 'Meublé ou non' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+      expect(within(choice()).getByRole('button', { name: 'Tous' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      expect(sent(spy).filter((r) => /for_sale.*furnished/.test(r))).toEqual([])
+    })
+
+    it.each([
+      ['a sale said furnished', { kind: 'for_sale', furnished: true }],
+      ['a rental that does not say', { kind: 'for_rent' }],
+    ])('leaves the market alone for %s, and has no filter to follow', async (_, filters) => {
+      stubApi({
+        '/api/v1/map/communes': rents,
+        '/api/v1/listings/parse': () => ({
+          body: { filters: { ...filters, city: 'Nancy', rooms_min: null }, chips: [] },
+        }),
+        '/api/v1/map/place': () => ({ body: { name: 'Nancy', bbox: [6.1, 48.6, 6.3, 48.8] } }),
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('bouger'))
+      await userEvent.type(screen.getByRole('textbox'), 'T2 à Nancy{Enter}')
+      await screen.findByText('Carte centrée sur Nancy.')
+      expect(screen.getByRole('button', { name: 'Vente' })).toHaveAttribute('aria-pressed', 'true')
+      await userEvent.click(screen.getByText('choisir Nancy'))
+      expect(
+        await screen.findByRole('link', { name: 'Voir les annonces de la commune' }),
+      ).toHaveAttribute('href', '/annonces?kind=for_sale&city=Nancy')
+    })
+
+    it('turns to the furnished rents when the description asks for them', async () => {
+      stubApi({
+        '/api/v1/map/communes': rents,
+        '/api/v1/listings/parse': () => ({
+          body: { filters: { kind: 'for_rent', furnished: true, city: 'Nancy' }, chips: [] },
+        }),
+        '/api/v1/map/place': () => ({ body: { name: 'Nancy', bbox: [6.1, 48.6, 6.3, 48.8] } }),
+      })
+      renderPage(<MapPage />)
+      await userEvent.click(await screen.findByText('bouger'))
+      await userEvent.type(screen.getByRole('textbox'), 'T2 meublé à Nancy{Enter}')
+      await screen.findByText('Carte centrée sur Nancy.')
+      expect(within(choice()).getByRole('button', { name: 'Meublé' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+    })
   })
 
   it.each([

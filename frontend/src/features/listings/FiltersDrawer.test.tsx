@@ -51,6 +51,32 @@ describe('FiltersDrawer', () => {
     expect(letters.map((o) => o.textContent)).toEqual(['Indifférent', ...'ABCDEFG'])
   })
 
+  it('asks a rental whether it is furnished, by keyboard too', async () => {
+    const { d, onApply } = open({ kind: 'for_rent', furnished: false })
+    const group = within(d.getByRole('group', { name: 'Meublé ou non' }))
+    expect(group.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual([
+      '',
+      'true',
+      'false',
+    ])
+    expect(group.getByRole('radio', { name: 'Non meublé' })).toBeChecked()
+    expect(group.getByText(/ne le précisent pas sont écartées/)).toBeVisible()
+    group.getByRole('radio', { name: 'Non meublé' }).focus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(group.getByRole('radio', { name: 'Meublé' })).toBeChecked()
+    await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
+    expect(onApply).toHaveBeenLastCalledWith({ kind: 'for_rent', furnished: true })
+    await userEvent.click(group.getByRole('radio', { name: 'Tous' }))
+    expect(group.queryByText(/sont écartées/)).not.toBeInTheDocument()
+    await userEvent.click(d.getByRole('button', { name: 'Appliquer' }))
+    expect(onApply).toHaveBeenLastCalledWith({ kind: 'for_rent' })
+  })
+
+  it('does not ask it of a sale', () => {
+    const { d } = open()
+    expect(d.queryByRole('group', { name: 'Meublé ou non' })).not.toBeInTheDocument()
+  })
+
   it('applies numbers as numbers and keeps the filters it does not edit', async () => {
     const { d, onApply, onClose } = open({
       city: 'Nancy',

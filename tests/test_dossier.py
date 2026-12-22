@@ -69,7 +69,8 @@ def stubs(monkeypatch):
 @pytest.mark.asyncio
 async def test_one_call_asks_every_free_source(stubs, monkeypatch):
     # With its INSEE code the commune also gets its rental yield.
-    monkeypatch.setattr(dossier.yields, "commune_yield", lambda insee: {"gross_yield_pct": 5.1})
+    monkeypatch.setattr(dossier.yields, "commune_yield",
+                        lambda insee, furnished: {"gross_yield_pct": 5.1})
     out = await dossier.build(place="Fessy", insee="74128")
 
     assert out["location"]["commune"] == "Fessy"
@@ -138,7 +139,7 @@ async def test_nothing_is_scraped_unless_asked(stubs, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scrape_true_is_the_only_paid_branch(stubs, monkeypatch):
-    async def live(where, property_type, kind, limit):
+    async def live(where, property_type, kind, limit, furnished=None):
         return {"n": 1, "items": [{"title": "terrain 800 m²"}]}
 
     monkeypatch.setattr(dossier, "_live_search", live)
@@ -787,7 +788,7 @@ async def test_the_cache_is_filtered_on_type_only_off_the_built_basis(
         stubs, monkeypatch, ptype, cache_type):
     seen = {}
 
-    def cached(lat, lng, radius_m, property_type, kind, limit):
+    def cached(lat, lng, radius_m, property_type, kind, limit, furnished):
         seen.update(property_type=property_type, kind=kind, limit=limit, radius_m=radius_m)
         return {"n": 0, "items": []}
 

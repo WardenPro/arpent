@@ -208,6 +208,8 @@ def test_the_alerts_asked_for_are_the_ones_set(ads):
     ({}, "en objet"),
     ({"filters": {"city": "Nancy", "pool": True, "brand": "Citroën"}}, "filtres inconnus ici : brand, pool"),
     ({"filters": {"city": "Nancy", "kind": "car"}}, "l'immobilier"),
+    ({"filters": {"city": "Nancy", "furnished": True}}, "furnished : seulement pour une location"),
+    ({"filters": {"city": "Nancy", "kind": "for_sale", "furnished": False}}, "avec kind for_rent"),
     ({"filters": {"city": "Nancy", "price_max": "cher", "dpe_max": "Z"}},
      "filtres invalides : price_max, dpe_max"),
     ({"filters": FILTERS, "name": "  "}, "valeur invalide : name"),
@@ -468,6 +470,20 @@ def test_the_query_is_written_as_the_explorer_writes_it(case):
     assert saved.validate_query(query) == query
     read = CacheQuery.model_validate(dict(parse_qsl(query)))
     assert read.model_dump(include=set(case["filters"])) == case["filters"]
+
+
+def test_every_filter_of_a_property_search_makes_an_alert():
+    """A filter added to the search is added here too, or named as a car's."""
+    of_cars = {"brand", "model", "year_min", "year_max", "mileage_max", "fuel", "gearbox"}
+    assert set(actions.FILTERS) == set(CacheFilters.model_fields) - of_cars
+
+
+def test_furnished_rentals_have_their_alert(ads):
+    filters = {"city": "Nancy", "kind": "for_rent", "furnished": True}
+    c, evs, _ = played([call("save_search", name="Meublés", filters=filters), {"text": "Créée."}],
+                       "Préviens-moi des locations meublées à Nancy")
+    assert oks(evs) == [("save_search", True)]
+    assert [r["query"] for r in my_searches(c)] == ["city=Nancy&furnished=true&kind=for_rent"]
 
 
 def test_two_queries_for_one_search_have_one_key():

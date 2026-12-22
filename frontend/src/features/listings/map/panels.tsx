@@ -16,6 +16,9 @@ export const MAX_ZONES = 4
  */
 export const BUILDING_ZOOM = 17
 
+/** Which market a clicked zone was read in. */
+type Rentals = { rental: boolean; furnished?: boolean }
+
 /**
  * The panels of the explorer's map, plugged into its slots (`map/slots.ts`):
  *
@@ -28,11 +31,12 @@ export const BUILDING_ZOOM = 17
  *
  * The state lives as long as the map view: a new page or a new filter keeps it.
  */
-export function useMapPanels(rental: boolean): MapSlots {
+export function useMapPanels(rental: boolean, furnished?: boolean): MapSlots {
   const [codes, setCodes] = useState<string[]>([])
   const [folded, setFolded] = useState(false)
-  const [zone, setZone] = useState<(MapZone & { rental: boolean }) | null>(null)
-  if (zone && zone.rental !== rental) setZone(null)
+  const [zone, setZone] = useState<(MapZone & Rentals) | null>(null)
+  // Its figures are those of the rentals it was clicked with.
+  if (zone && (zone.rental !== rental || zone.furnished !== furnished)) setZone(null)
   const [point, setPoint] = useState<LatLng | null>(null)
   const [pinned, setPinned] = useState(false)
 
@@ -66,7 +70,12 @@ export function useMapPanels(rental: boolean): MapSlots {
             />
           )}
           {codes.length > 0 && !folded && (
-            <ZoneComparePanel codes={codes} onCodesChange={setCodes} onClose={() => setCodes([])} />
+            <ZoneComparePanel
+              codes={codes}
+              furnished={furnished}
+              onCodesChange={setCodes}
+              onClose={() => setCodes([])}
+            />
           )}
         </div>
       ) : null,
@@ -88,7 +97,7 @@ export function useMapPanels(rental: boolean): MapSlots {
     compared: codes,
     onCompare: () => setFolded((f) => !f),
     onMapClick: (click) => {
-      setZone(click.zone ? { ...click.zone, rental } : null)
+      setZone(click.zone ? { ...click.zone, rental, furnished } : null)
       if (click.zoom >= BUILDING_ZOOM) openSheet(click)
     },
     onMapInspect: openSheet,

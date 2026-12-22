@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { imageUrl, type ListingCard } from '../../api/client'
 import { PlaceholderPhoto, SafePhoto } from '../../components/PlaceholderPhoto'
 import { formatPpsqm, formatPrice, headline, shortFacts, type SchoolLevel } from '../../lib/format'
+import { FurnishedTag } from './FurnishedTag'
 import { ProximityLine } from './ProximityLine'
 
 interface Props {
@@ -56,6 +57,7 @@ export const CompactCard = forwardRef<HTMLElement, Props>(function CompactCard(
         <p className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-semibold">{formatPrice(card.price, card.kind)}</span>
           {ppsqm && <span className="text-sm text-muted">{ppsqm}</span>}
+          {card.kind === 'for_rent' && <FurnishedTag furnished={card.furnished} />}
         </p>
         {card.price_warning && (
           <span className="text-xs font-medium text-accent-fg">

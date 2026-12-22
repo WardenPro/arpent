@@ -155,6 +155,7 @@ function world(extra: Routes = {}) {
         features: [],
         communes: [],
         breaks: [3000, 3500, 4000, 4500, 5000],
+        caveats: [],
         too_wide: false,
         truncated: false,
         value_kind: 'weighted_cell_medians',
@@ -755,6 +756,8 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
       '/api/v1/map/communes': () => ({
         body: {
           features: [],
+          communes: [],
+          caveats: [],
           breaks: [11.25, 16.25],
           too_wide: false,
           value_kind: 'median_asking_rent',
@@ -768,6 +771,34 @@ describe('Explorer — map view: sections, comparison, building sheet', () => {
     expect(legend()).toHaveTextContent('11,25 à 16,25 €/m²/mois')
     expect(legend()).not.toHaveTextContent(/vente/i)
     expect(requests(spy, '/api/v1/map/sections')).toHaveLength(0)
+  })
+
+  it('narrows the pins, the rents and the comparison to the furnished rentals', async () => {
+    const { spy } = await openMap('kind=for_rent&furnished=true&vue=carte', {
+      ...COMPARE_ROUTES,
+      '/api/v1/listings': () => ({
+        body: makePage([
+          makeCard('a', { kind: 'for_rent', furnished: true }),
+          makeCard('b', { kind: 'for_rent', furnished: null }),
+          makeCard('c', { kind: 'for_sale', furnished: false }),
+        ]),
+      }),
+    })
+    // The compact cards: known, unknown, and a sale.
+    expect(within(row('a')).getByText('Meublé')).toBeInTheDocument()
+    expect(row('b')).not.toHaveTextContent(/meublé/i)
+    expect(row('c')).not.toHaveTextContent(/meublé/i)
+    await userEvent.click(screen.getByRole('button', { name: 'clic sur La Ciotat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Comparer' }))
+    for (const path of ['map/listings', 'map/communes', 'map/zones/compare'])
+      await waitFor(() =>
+        expect(requests(spy, `/api/v1/${path}`).at(-1)?.searchParams.get('furnished')).toBe('true'),
+      )
+    // A zone read under one filter closes with it.
+    await userEvent.click(screen.getByRole('button', { name: 'clic sur La Ciotat' }))
+    expect(screen.getByRole('region', { name: 'Zone : La Ciotat' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer Meublé' }))
+    expect(screen.queryByRole('region', { name: 'Zone : La Ciotat' })).not.toBeInTheDocument()
   })
 
   it('reuses section prices on hover and updates them for a new box', async () => {

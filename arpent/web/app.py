@@ -145,7 +145,8 @@ async def cell(request: Request) -> JSONResponse:
             kind=request.query_params.get("kind") or None, filters=_filters(request),
         )
     else:
-        detail = await asyncio.to_thread(data.cell, res, cell_id)
+        detail = await asyncio.to_thread(data.cell, res, cell_id,
+            furnished=data.furnished_filter(request.query_params.get("furnished")))
     if detail is None:
         return JSONResponse({"error": "unknown cell"}, status_code=404)
     return JSONResponse(detail)

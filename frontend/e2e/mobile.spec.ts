@@ -4,7 +4,8 @@ import { expect, test } from './base'
  * The phone layout: the folded rail is a single floating button, not a
  * full-height strip, the open one is a drawer that scrolls as one page and
  * folds on a swipe to the left, and a conversation never slides sideways — a long link,
- * a wide table or a code block stays inside the column.
+ * a wide table or a code block stays inside the column. An ad's photo opens in
+ * full screen, where a swipe changes it and two fingers zoom in it.
  */
 test.beforeEach(({ isMobile }) => {
   test.skip(!isMobile, 'phone layout only')
@@ -163,4 +164,49 @@ test('a conversation does not scroll sideways', async ({ page }) => {
   // The link wraps within the column instead of widening it.
   const link = await page.getByRole('link', { name: /ventes_immobilieres/ }).boundingBox()
   expect((link?.x ?? 0) + (link?.width ?? 0)).toBeLessThanOrEqual(clientWidth)
+})
+
+test('an ad’s photo opens in full screen: a swipe changes it, two fingers zoom', async ({
+  page,
+}) => {
+  await page.goto('/annonces/demo011')
+  await page.getByRole('button', { name: 'Agrandir la photo' }).tap()
+  const viewer = page.getByRole('dialog', { name: 'Photos en plein écran' })
+  await expect(viewer.getByText(/^1 \/ \d+$/)).toBeVisible()
+  const photo = viewer.getByRole('img', { name: /^Photo \d+ sur \d+$/ })
+  await expect
+    .poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0)
+  const close = await viewer.getByRole('button', { name: 'Fermer' }).boundingBox()
+  expect(close?.width).toBeGreaterThanOrEqual(44)
+  expect(close?.height).toBeGreaterThanOrEqual(44)
+
+  // Fingers as a phone sends them: each goes from its first place to its second.
+  const cdp = await page.context().newCDPSession(page)
+  const drag = async (...fingers: { from: number; to: number }[]) => {
+    const at = (part: number) =>
+      fingers.map(({ from, to }, id) => ({ id, x: from + (to - from) * part, y: 300 }))
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / 8) })
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await drag({ from: 300, to: 120 })
+  await expect(viewer.getByText(/^2 \/ \d+$/)).toBeVisible()
+
+  const before = (await photo.boundingBox())!
+  await drag({ from: 180, to: 100 }, { from: 220, to: 300 })
+  await expect
+    .poll(async () => (await photo.boundingBox())!.width)
+    .toBeGreaterThan(before.width * 2)
+  // The photo grew, not the page.
+  expect(await page.evaluate(() => window.visualViewport!.scale)).toBe(1)
+
+  await viewer.getByRole('button', { name: 'Fermer' }).tap()
+  await expect(viewer).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Photo 2 sur/ })).toHaveAttribute(
+    'aria-current',
+    'true',
+  )
 })
