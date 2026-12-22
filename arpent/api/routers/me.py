@@ -143,7 +143,7 @@ def get_alert_settings(user: CurrentUser) -> Any:
     return AlertSettings(favorites_email=user.favorites_email)
 
 
-@router.put("/alerts", response_model=AlertSettings)
+@router.put("/alerts", response_model=AlertSettings, responses={400: {"model": ApiError}})
 def put_alert_settings(body: AlertSettings, user: CurrentUser, db: DB) -> Any:
     """« Par e-mail » pour les favoris : leurs baisses de prix et leurs retraits."""
     # The middleware's `user` belongs to its own database session, closed since.
