@@ -1,14 +1,33 @@
 import { Link } from 'react-router'
 import { imageUrl } from '../api/client'
-import { formatPrice } from '../lib/format'
+import { formatPrice, priceMove } from '../lib/format'
 import type { SavedListing } from '../api/client'
 import { PlaceholderPhoto, SafePhoto } from './PlaceholderPhoto'
 import { EmptyHint } from './SidebarSection'
 import { useUnroll } from './useUnroll'
 
+/** A recent view has no `price_now`: it shows the price of that visit. */
+type Saved = SavedListing & { price_now?: number | null }
+
 interface Props {
-  items: SavedListing[]
+  items: Saved[]
   empty: string
+}
+
+/** « 285 000 € −5 % »: the price today, and how it moved since the heart was pressed. */
+function PriceNow({ item }: { item: Saved }) {
+  const move = priceMove(item.price, item.price_now)
+  return (
+    <span className="block truncate text-xs font-medium">
+      {formatPrice(item.price_now ?? item.price, item.kind)}
+      {move && (
+        <span className={`ml-1.5 ${move.down ? 'text-success-fg' : 'text-accent-fg'}`}>
+          {move.change}
+          <span className="sr-only"> depuis l’ajout</span>
+        </span>
+      )}
+    </span>
+  )
 }
 
 /** Sidebar rows « vignette · prix · titre » for favourites and recent views: three, then « Voir plus ». */
@@ -36,9 +55,7 @@ export function SavedList({ items, empty }: Props) {
               <PlaceholderPhoto seed={item.id} label="" className="h-8 w-8 shrink-0 rounded" />
             )}
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium">
-                {formatPrice(item.price, item.kind)}
-              </span>
+              <PriceNow item={item} />
               <span className="block truncate text-xs text-muted">
                 {item.title ?? item.city ?? 'Annonce'}
               </span>

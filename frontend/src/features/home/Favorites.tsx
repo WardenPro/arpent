@@ -64,9 +64,15 @@ export function Favorites() {
           {pages.shown.map((f) => {
             const card = cards.get(f.id) ?? cardOf(f)
             return phone ? (
-              <AdTile key={f.id} card={card} described />
+              <AdTile key={f.id} card={card} described kept={f.price} />
             ) : (
-              <AdRow key={f.id} card={card} alone={pages.shown.length === 1} />
+              <AdRow
+                key={f.id}
+                card={card}
+                alone={pages.shown.length === 1}
+                kept={f.price}
+                checkedAt={f.checked_at}
+              />
             )
           })}
         </div>

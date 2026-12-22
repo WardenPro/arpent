@@ -59,7 +59,8 @@ pièces à Nancy ») et la carte s'y centre.
 - **Accueil** : poser une question, reprendre une conversation, voir les
   premiers biens de ses recherches et ses favoris, photos comprises.
 - **Alertes** : nouvelles annonces et baisses de prix des recherches
-  sauvegardées, dans le site et par e-mail.
+  sauvegardées, baisses de prix des favoris, dont le site relit les prix chaque
+  jour ; dans le site, par e-mail et sur le téléphone.
 - **Documents** : vos PDF (compromis, diagnostics, offre de prêt) lus par
   l'assistant.
 - **Comptes sur invitation**, quota mensuel par personne, administration.
@@ -129,7 +130,9 @@ arpent-worker (alertes, sauvegardes) ── listings.db → app.db
   contrat d'outils, testé une fois.
 - **Le scraping payant reste sous contrôle** : le site lit les annonces déjà
   indexées. Seul l'assistant d'un compte admin peut chercher en direct sur
-  BrightData, et toujours sous un plafond de dépense journalier.
+  BrightData, et toujours sous un plafond de dépense journalier. La relecture
+  quotidienne des prix (favoris, zones en alerte) a en plus son propre plafond,
+  bien plus bas.
 - **Les clés ne sortent pas du serveur** : celles des fournisseurs d'IA restent
   dans l'environnement. Les identifiants BrightData peuvent être saisis sur la
   page d'administration, qui les chiffre et ne les réaffiche jamais. Aucune clé

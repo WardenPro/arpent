@@ -1,6 +1,6 @@
 import type { ListingDetail } from '../../api/client'
-import { formatCount, formatPrice } from '../../lib/format'
-import { change, fell, moves, priceLevels, type Level } from './priceMoves'
+import { formatChange, formatCount, formatPrice } from '../../lib/format'
+import { fell, moves, priceLevels, type Level } from './priceMoves'
 
 const DAY = 86_400
 // The reader's calendar, wherever the page is rendered.
@@ -46,8 +46,9 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
         <>
           <p className="text-sm text-muted">
             {moves(levels)} en {span(days(first.observed_at, end))} :{' '}
-            <span className="font-medium text-fg">{change(first.price, last.price)}</span> depuis la
-            première observation. Dernier prix observé pendant {span(days(last.observed_at, end))}.
+            <span className="font-medium text-fg">{formatChange(first.price, last.price)}</span>{' '}
+            depuis la première observation. Dernier prix observé pendant{' '}
+            {span(days(last.observed_at, end))}.
           </p>
           <Curve
             levels={levels}
@@ -64,7 +65,7 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
                   <span className="font-medium">{price(level)}</span>
                   {before && (
                     <span className={drop ? 'text-success-fg' : 'text-accent-fg'}>
-                      {change(before.price, level.price)}
+                      {formatChange(before.price, level.price)}
                     </span>
                   )}
                 </li>

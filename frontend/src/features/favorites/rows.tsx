@@ -9,6 +9,7 @@ import type {
 } from '../../api/client'
 import { comparable } from '../../lib/comparison'
 import {
+  formatChange,
   formatCount,
   formatDate,
   formatDistance,
@@ -19,7 +20,7 @@ import {
 } from '../../lib/format'
 import { formatVisit } from '../../lib/tracking'
 import { DpeBadge } from '../listings/DpeBadge'
-import { change, moves, priceLevels } from '../listings/priceMoves'
+import { moves, priceLevels } from '../listings/priceMoves'
 
 /** What one source says of an ad: its answer, or why there is none. */
 export interface Source<T> {
@@ -127,7 +128,7 @@ function priceMoves(detail?: ListingDetail): ReactNode {
   const last = levels[levels.length - 1]!
   return (
     <>
-      {change(first.price, last.price)}
+      {formatChange(first.price, last.price)}
       {small(`${moves(levels)} depuis le ${formatDate(first.observed_at)}`)}
     </>
   )

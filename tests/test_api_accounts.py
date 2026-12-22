@@ -5,13 +5,18 @@ cookie jar does not send them over plain http — just like a browser.
 """
 from __future__ import annotations
 
+import sqlite3
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from arpent import store
 from arpent.api import __main__ as cli, main, ratelimit
 from arpent.appdb import accounts, db
 from arpent.appdb.models import AuditLog
+from arpent.schemas import Listing, Money
 
 PASSWORD = "correct horse battery"
 
@@ -43,7 +48,8 @@ def actions() -> list[str]:
 SNAP = {"id": "lbc1", "title": "T3 vue mer", "price": 250000, "kind": "for_sale",
         "image": "https://img.leboncoin.fr/a.jpg", "city": "La Ciotat"}
 # A favourite nobody has worked on yet: the first stage, nothing written.
-UNTRACKED = {"stage": "to_review", "note": "", "visit_at": None, "offer_amount": None}
+UNTRACKED = {"stage": "to_review", "note": "", "visit_at": None, "offer_amount": None,
+             "price_now": None, "checked_at": None}
 
 
 @pytest.mark.parametrize("path", [
@@ -187,6 +193,42 @@ def test_one_user_never_sees_another_users_data():
     assert len(alice.get("/api/v1/me/recent").json()) == 1
 
 
+def test_a_favourite_says_its_price_now_and_when_it_was_read(tmp_path, monkeypatch, caplog):
+    c = logged_in("a@b.fr")
+    c.put("/api/v1/me/favorites/lbc1", json={**SNAP, "price": 300_000})
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    store.upsert_listings([(Listing(site="leboncoin", id="lbc1", url="https://x/1", title="M",
+                                    price=Money(amount=285_000)), {"kind": "for_sale"})], path=path)
+    (fav,) = c.get("/api/v1/me/favorites").json()
+    assert (fav["price"], fav["price_now"]) == (300_000, 285_000)
+    assert fav["checked_at"] == pytest.approx(time.time(), abs=60)
+
+    c.put("/api/v1/me/favorites/lbc2", json={**SNAP, "id": "lbc2", "price": 200_000})
+    store.upsert_listings([(Listing(site="leboncoin", id="lbc2", url="https://x/2", title="M",
+                                    price=Money(amount=190_000)), {"kind": "for_sale"})], path=path)
+    assert {f["price"]: f["price_now"] for f in c.get("/api/v1/me/favorites").json()} == {
+        300_000: 285_000, 200_000: 190_000}
+    c.delete("/api/v1/me/favorites/lbc2")
+
+    def locked(ids):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("arpent.api.routers.me.prices_now", locked)
+    (fav,) = c.get("/api/v1/me/favorites").json()
+    assert (fav["price"], fav["price_now"], fav["checked_at"]) == (300_000, None, None)
+    assert "favorites: prices not read: OperationalError" in [r.getMessage() for r in caplog.records]
+
+
+def test_the_favourites_mail_is_each_persons_own_choice():
+    alice, bob = logged_in("alice@b.fr"), logged_in("bob@b.fr")
+    assert alice.get("/api/v1/me/alerts").json() == {"favorites_email": False}
+    assert alice.put("/api/v1/me/alerts", json={"favorites_email": True}).json() == {"favorites_email": True}
+    assert alice.get("/api/v1/me/alerts").json() == {"favorites_email": True}
+    assert bob.get("/api/v1/me/alerts").json() == {"favorites_email": False}
+    assert alice.put("/api/v1/me/alerts", json={}).status_code == 422
+
+
 def test_favorites_upsert_validate_and_cap(monkeypatch):
     c = logged_in("a@b.fr")
     assert c.put("/api/v1/me/favorites/other", json=SNAP).status_code == 400
@@ -206,8 +248,9 @@ def test_a_favourite_is_tracked_field_by_field():
     url = "/api/v1/me/favorites/lbc1"
     assert c.patch(url, json={"stage": "visit"}).json() == {**SNAP, **UNTRACKED, "stage": "visit"}
     note = "Rappeler l'agence :\n- charges ?\n- toiture  "
-    tracked = {"stage": "visit", "note": note, "visit_at": 1_800_000_000, "offer_amount": 240_000}
-    r = c.patch(url, json={k: v for k, v in tracked.items() if k != "stage"})
+    tracked = {**UNTRACKED, "stage": "visit", "note": note, "visit_at": 1_800_000_000,
+               "offer_amount": 240_000}
+    r = c.patch(url, json={k: tracked[k] for k in ("note", "visit_at", "offer_amount")})
     assert r.status_code == 200 and r.json() == {**SNAP, **tracked}   # as typed, spaces included
     # An empty patch, or a null stage or note, changes nothing…
     assert c.patch(url, json={}).json() == {**SNAP, **tracked}

@@ -16,6 +16,35 @@ export function formatPpsqm(value: number | null | undefined, kind?: string | nu
   return kind === 'for_rent' ? `${rentRate.format(value)} €/m²/mois` : `${euros.format(value)} €/m²`
 }
 
+const pct = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
+const sign = (moved: number) => ['−', '', '+'][Math.sign(moved) + 1]!
+
+/** « −3,9 % », « +2 % », « 0 % »: a price against an earlier one. */
+export function formatChange(from: number, to: number): string {
+  const moved = (to / from - 1) * 100
+  return `${sign(moved)}${pct.format(Math.abs(moved))} %`
+}
+
+/** « 1 € » stands for no price at all (arpent/scoring.py). */
+const SYMBOLIC = 1
+
+/** How a price moved, « −15 000 € » and « −5,2 % »; null when it did not, or
+ * when one of the two is unknown or symbolic. */
+export function priceMove(
+  from: number | null | undefined,
+  to: number | null | undefined,
+): { amount: string; change: string; down: boolean } | null {
+  if (!from || !to || Math.min(from, to) <= SYMBOLIC || Math.round(from) === Math.round(to))
+    return null
+  const moved = to - from
+  return {
+    amount: `${sign(moved)}${euros.format(Math.abs(moved))} €`,
+    change: formatChange(from, to),
+    // Stryker disable next-line EqualityOperator: two prices that round apart never move by 0
+    down: moved < 0,
+  }
+}
+
 export const PROPERTY_LABELS: Record<string, string> = {
   apartment: 'Appartement',
   house: 'Maison',
@@ -119,6 +148,14 @@ export function formatDate(epochSeconds: number | null | undefined): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+  })
+}
+
+/** « 22 déc. »: a day close enough to need no year. */
+export function formatDay(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'short',
   })
 }
 

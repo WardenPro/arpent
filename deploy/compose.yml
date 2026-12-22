@@ -118,6 +118,10 @@ services:
       # rebuilds everything at the next start.
       ARPENT_INIT: ${ARPENT_INIT:-1}
       ARPENT_INIT_REFRESH: ${ARPENT_INIT_REFRESH:-0}
+      # Prices read again every day, favourites first (worker/prices.py), once
+      # BrightData is set up: a ceiling in USD of its own, 0 turns it off.
+      ARPENT_PRICE_WATCH_USD_PER_DAY: ${ARPENT_PRICE_WATCH_USD_PER_DAY:-0.10}
+      ARPENT_PRICE_WATCH_PER_USER: ${ARPENT_PRICE_WATCH_PER_USER:-20}
       # Links in the alert e-mails, and the contact of the push messages.
       ARPENT_PUBLIC_URL: https://${ARPENT_DOMAIN:-localhost}
     volumes:
