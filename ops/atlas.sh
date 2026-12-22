@@ -3,7 +3,7 @@
 # http://127.0.0.1:5055
 #
 #   ./ops/atlas.sh                       # real estate for sale
-#   ./ops/atlas.sh car                   # vehicles
+#   ./ops/atlas.sh car                   # vehicles (ARPENT_CARS=1)
 #   ./ops/atlas.sh all 5060              # everything, on another port
 #   tailscale serve --bg --https=10000 http://127.0.0.1:5055 # private, tailnet only
 #

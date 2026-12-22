@@ -8,7 +8,7 @@ branché sur les données publiques.**
 ![React + TypeScript](https://img.shields.io/badge/front-React%20%2B%20TypeScript-149eca)
 ![MCP](https://img.shields.io/badge/protocole-MCP-f0612d)
 
-Arpent rassemble les annonces immobilières et automobiles, les compare aux
+Arpent rassemble les annonces immobilières, les compare aux
 ventes réelles (DVF) et aux données publiques (DPE, Géorisques, loyers), et
 les met à portée d'une question en français. Un site complet pour quelques
 proches, et un serveur [MCP](https://modelcontextprotocol.io) utilisable
@@ -26,9 +26,9 @@ pour 200 000 € ? », « mon budget avec 3 800 € net ? ». L'assistant interr
 le serveur MCP (recherche dans les annonces, prix DVF, capacité d'emprunt),
 montre chaque outil qu'il a appelé, et présente les annonces retenues dans une
 vue scindée. Le modèle est au choix : auto-hébergé (Ollama, vLLM, LM Studio)
-ou par clé API (Anthropic, OpenAI, OpenRouter…). Huit **agents** spécialisés
+ou par clé API (Anthropic, OpenAI, OpenRouter…). Sept **agents** spécialisés
 sont fournis (analyste foncier, conseiller budget, investisseur locatif,
-expert auto…), et chacun peut créer les siens.
+chasseur d'affaires…), et chacun peut créer les siens.
 
 ![Les agents fournis avec le site](docs/images/agents.png)
 
@@ -59,7 +59,8 @@ pièces à Nancy ») et la carte s'y centre.
 - **Accueil** : poser une question, reprendre une conversation, voir les
   premiers biens de ses recherches et ses favoris, photos comprises.
 - **Alertes** : nouvelles annonces et baisses de prix des recherches
-  sauvegardées, dans le site et par e-mail.
+  sauvegardées, baisses de prix des favoris, dont le site relit les prix chaque
+  jour ; dans le site, par e-mail et sur le téléphone.
 - **Documents** : vos PDF (compromis, diagnostics, offre de prêt) lus par
   l'assistant.
 - **Comptes sur invitation**, quota mensuel par personne, administration.
@@ -129,7 +130,9 @@ arpent-worker (alertes, sauvegardes) ── listings.db → app.db
   contrat d'outils, testé une fois.
 - **Le scraping payant reste sous contrôle** : le site lit les annonces déjà
   indexées. Seul l'assistant d'un compte admin peut chercher en direct sur
-  BrightData, et toujours sous un plafond de dépense journalier.
+  BrightData, et toujours sous un plafond de dépense journalier. La relecture
+  quotidienne des prix (favoris, zones en alerte) a en plus son propre plafond,
+  bien plus bas.
 - **Les clés ne sortent pas du serveur** : celles des fournisseurs d'IA restent
   dans l'environnement. Les identifiants BrightData peuvent être saisis sur la
   page d'administration, qui les chiffre et ne les réaffiche jamais. Aucune clé

@@ -21,6 +21,7 @@ function legacy() {
       maplibregl: { Map: MapStub, NavigationControl: MapStub, ScaleControl: MapStub },
       document: {
         documentElement: { dataset: {} },
+        body: { dataset: {} },
         getElementById: () => ({ addEventListener() {} }),
         querySelectorAll: () => [],
       },

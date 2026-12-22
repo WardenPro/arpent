@@ -169,167 +169,6 @@
       "type": "object"
     }
   },
-  "detect_underpriced_cars": {
-    "description_head": "Detect underpriced car listings against a fitted price model.",
-    "input": {
-      "properties": {
-        "brand": {
-          "title": "Brand",
-          "type": "string"
-        },
-        "city": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "City"
-        },
-        "department": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Department"
-        },
-        "enrich": {
-          "default": false,
-          "title": "Enrich",
-          "type": "boolean"
-        },
-        "fuel": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Fuel"
-        },
-        "gearbox": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Gearbox"
-        },
-        "k": {
-          "default": 20,
-          "title": "K",
-          "type": "integer"
-        },
-        "limit": {
-          "default": 10,
-          "title": "Limit",
-          "type": "integer"
-        },
-        "mileage_max": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Mileage Max"
-        },
-        "min_decote_pct": {
-          "default": 10.0,
-          "title": "Min Decote Pct",
-          "type": "number"
-        },
-        "model": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Model"
-        },
-        "pool_size": {
-          "default": 100,
-          "title": "Pool Size",
-          "type": "integer"
-        },
-        "price_max": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Price Max"
-        },
-        "year_max": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Year Max"
-        },
-        "year_min": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Year Min"
-        },
-        "zipcode": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Zipcode"
-        }
-      },
-      "required": [
-        "brand"
-      ],
-      "title": "detect_underpriced_carsArguments",
-      "type": "object"
-    }
-  },
   "dossier": {
     "description_head": "Everything this server knows about one place, in a single call.",
     "input": {
@@ -1855,18 +1694,6 @@
     "description_head": "Search listings ALREADY in the local cache — free, instant, no scraping.",
     "input": {
       "properties": {
-        "brand": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Brand"
-        },
         "city": {
           "anyOf": [
             {
@@ -1907,30 +1734,6 @@
           "default": "for_sale",
           "title": "Kind",
           "type": "string"
-        },
-        "mileage_max": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Mileage Max"
-        },
-        "model": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Model"
         },
         "near_lat": {
           "anyOf": [
@@ -2107,18 +1910,6 @@
           ],
           "default": null,
           "title": "Surface Min"
-        },
-        "year_min": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Year Min"
         },
         "zipcode": {
           "anyOf": [

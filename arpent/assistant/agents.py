@@ -19,8 +19,8 @@ from typing import Optional
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import playbook
-from ..appdb.models import Agent, now
+from .. import cars, playbook
+from ..appdb.models import Agent, Chat, now
 from . import mcp_bridge
 
 MAX_PERSONAL_AGENTS = 50
@@ -169,8 +169,21 @@ def provided(slug: Optional[str]) -> Optional[Seed]:
     return next((s for s in PROVIDED if s.slug == slug), None)
 
 
+def offered() -> tuple[Seed, ...]:
+    """The specialists on offer: not the car one while cars are switched off. It stays
+    in `SEED`, hence stored: `sync_system` deletes the rows of agents no longer
+    provided, and with them the schedules people gave them."""
+    return tuple(s for s in SEED if s.slug != cars.AGENT or cars.enabled())
+
+
 def specialist(slug: str) -> Optional[Seed]:
-    return next((s for s in SEED if s.slug == slug), None)
+    return next((s for s in offered() if s.slug == slug), None)
+
+
+def hidden(agent: Optional[Agent]) -> bool:
+    """Is this the provided car agent, while cars are switched off?"""
+    return (agent is not None and agent.owner_id is None and agent.slug == cars.AGENT
+            and not cars.enabled())
 
 
 def provided_ids(db: Session) -> dict[str, str]:
@@ -218,26 +231,44 @@ def visible(db: Session, user_id: str) -> list[Agent]:
     sync_system(db)
     rows = db.scalars(select(Agent).where(or_(Agent.owner_id.is_(None), Agent.owner_id == user_id))
                       .order_by(Agent.owner_id.is_not(None), Agent.position, Agent.created_at))
-    return list(rows)
+    return [a for a in rows if not hidden(a)]
 
 
 def get_visible(db: Session, user_id: str, agent_id: str) -> Optional[Agent]:
     sync_system(db)
-    return visible_to(db, user_id, agent_id)
+    agent = reachable(db, user_id, agent_id)
+    return None if hidden(agent) else agent
 
 
-def visible_to(db: Session, user_id: str, agent_id: str) -> Optional[Agent]:
-    """The agent if this person may use it. Unlike `get_visible` it does not seed
-    the provided agents first, and so never commits: a caller holding a transaction
-    open (a schedule's occurrence, assistant/schedules.py) must use this one."""
+def reachable(db: Session, user_id: str, agent_id: str) -> Optional[Agent]:
+    """The agent if it is provided or this person's, switched off or not. Unlike
+    `get_visible` it does not seed the provided agents first, and so never commits: a
+    caller holding a transaction open (a schedule's occurrence, assistant/schedules.py)
+    must use this one, and say itself what `hidden` means to it."""
     agent = db.get(Agent, agent_id)
     if agent is None or agent.owner_id not in (None, user_id):
         return None  # another person's agent is simply not found (T4)
     return agent
 
 
+def of_chat(db: Session, chat: Chat) -> Optional[Agent]:
+    """Who answers in this conversation; None is the site's own assistant. It also takes
+    over the car agent's conversations while cars are switched off: they stay readable,
+    and a new message is answered by an assistant that says it covers property only."""
+    agent = db.get(Agent, chat.agent_id) if chat.agent_id else None
+    return None if hidden(agent) else agent
+
+
 def tool_names(agent: Optional[Agent]) -> Optional[list[str]]:
-    return None if agent is None or agent.tools is None else list(json.loads(agent.tools))
+    """The tools this agent may use, None for all of the site's."""
+    if agent is None or agent.tools is None:
+        return None
+    return [t for t in json.loads(agent.tools) if cars.offers(t)]
+
+
+def withheld_tools(agent: Agent) -> list[str]:
+    """Its stored tools that are switched off: kept through an edit that never showed them."""
+    return [t for t in json.loads(agent.tools or "[]") if not cars.offers(t)]
 
 
 def policy(agent: Optional[Agent], paid: bool = False) -> mcp_bridge.ToolPolicy:

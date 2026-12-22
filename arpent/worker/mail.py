@@ -1,7 +1,7 @@
 """Optional e-mail digest of new notifications (lot 9).
 
-Off unless `ARPENT_SMTP_HOST` is set, and only for the saved searches whose
-owner ticked « par e-mail ». One message per person per pass, with links back
+Off unless `ARPENT_SMTP_HOST` is set, and only for the saved searches, and the
+favourites, whose owner ticked « par e-mail ». One message per person per pass, with links back
 to the site; nothing from the ad but its title and price goes in it. The
 SMTP password, like every secret, comes from the environment only.
 """
@@ -10,15 +10,16 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
-from collections import defaultdict
 from collections.abc import Callable
 from email.message import EmailMessage
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
+from .. import notices
 from ..appdb.models import Notification, SavedSearch, User
+from . import favorites
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,8 @@ def message(user: User, items: list[Notification]) -> EmailMessage:
     if more > 0:
         lines.append(f"… et {more} autre{'s' if more > 1 else ''}.")
     msg = EmailMessage()
-    msg["Subject"] = f"{len(items)} nouveauté{'s' if len(items) > 1 else ''} sur vos recherches"
+    msg["Subject"] = (f"{len(items)} nouveauté{'s' if len(items) > 1 else ''} "
+                      f"sur {favorites.whose(items)}")
     msg["From"] = os.getenv("ARPENT_SMTP_FROM", "arpent@localhost")
     msg["To"] = user.email
     msg.set_content(f"Bonjour {user.name},\n\n" + "\n".join(lines)
@@ -70,15 +72,18 @@ def send_digests(db: Session, now: int, send: Optional[Sender] = None) -> int:
             return 0
         send = smtp_send
     rows = db.scalars(
-        select(Notification).join(SavedSearch, SavedSearch.id == Notification.search_id)
-        .where(SavedSearch.alert_email, Notification.emailed.is_(False),
+        select(Notification).join(User, User.id == Notification.user_id)
+        .outerjoin(SavedSearch, SavedSearch.id == Notification.search_id)
+        .where(or_(SavedSearch.alert_email,
+                   # A deleted search leaves its notifications without a search too:
+                   # only its name tells them from the favourites'.
+                   and_(User.favorites_email, Notification.search_id.is_(None),
+                        Notification.search_name == favorites.SEARCH_NAME)),
+               Notification.emailed.is_(False),
                Notification.read_at.is_(None), Notification.created_at >= now - FRESH_S)
         .order_by(Notification.id)).all()
-    by_user: dict[str, list[Notification]] = defaultdict(list)
-    for n in rows:
-        by_user[n.user_id].append(n)
     sent = 0
-    for user_id, items in by_user.items():
+    for user_id, items in notices.to_send(db, rows, "emailed").items():
         user = db.get(User, user_id)
         if user is None or user.disabled:
             continue

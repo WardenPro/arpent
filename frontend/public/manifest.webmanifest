@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Arpent — annonces & marché",
   "short_name": "Arpent",
-  "description": "Annonces immobilier et auto, prix du marché et alertes.",
+  "description": "Annonces immobilières, prix du marché et alertes.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

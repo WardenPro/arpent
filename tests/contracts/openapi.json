@@ -260,6 +260,20 @@
         "title": "AgentTool",
         "type": "object"
       },
+      "AlertSettings": {
+        "description": "What the person is told by e-mail beyond their saved searches.",
+        "properties": {
+          "favorites_email": {
+            "title": "Favorites Email",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "favorites_email"
+        ],
+        "title": "AlertSettings",
+        "type": "object"
+      },
       "ApiError": {
         "properties": {
           "detail": {
@@ -2265,6 +2279,215 @@
         "title": "EnvironsLocation",
         "type": "object"
       },
+      "FavoriteOut": {
+        "description": "A favourite, and where it stands in the purchase project: `price` is what\nit cost when it was added.",
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "id": {
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "pattern": "^https://",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "for_sale",
+                  "for_rent",
+                  "car"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "offer_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Montant de l'offre, en euros",
+            "title": "Offer Amount"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "price_now": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Now"
+          },
+          "stage": {
+            "enum": [
+              "to_review",
+              "to_contact",
+              "visit",
+              "offer",
+              "agreement",
+              "discarded"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "visit_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Visite prévue (secondes Unix)",
+            "title": "Visit At"
+          }
+        },
+        "required": [
+          "id",
+          "stage",
+          "note"
+        ],
+        "title": "FavoriteOut",
+        "type": "object"
+      },
+      "FavoritePatch": {
+        "description": "Absent fields stay as they are; `null` clears the visit or the offer.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "offer_amount": {
+            "anyOf": [
+              {
+                "maximum": 1000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offer Amount"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "to_review",
+                  "to_contact",
+                  "visit",
+                  "offer",
+                  "agreement",
+                  "discarded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "visit_at": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visit At"
+          }
+        },
+        "title": "FavoritePatch",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2642,6 +2865,17 @@
                 "type": "null"
               }
             ]
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
           },
           "rooms": {
             "anyOf": [
@@ -4639,6 +4873,71 @@
         "title": "PriceTrend",
         "type": "object"
       },
+      "PriceWatchStatus": {
+        "description": "The worker's own re-reading of prices (worker/prices.py), today (UTC).",
+        "properties": {
+          "areas": {
+            "title": "Areas",
+            "type": "integer"
+          },
+          "ceiling_usd": {
+            "title": "Ceiling Usd",
+            "type": "number"
+          },
+          "favorites": {
+            "title": "Favorites",
+            "type": "integer"
+          },
+          "last_pass_at": {
+            "title": "Last Pass At",
+            "type": "integer"
+          },
+          "paused_until": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Until"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          },
+          "stopped": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "invalid",
+                  "unconfigured",
+                  "unreachable",
+                  "ceiling",
+                  "global_ceiling",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped"
+          }
+        },
+        "required": [
+          "last_pass_at",
+          "favorites",
+          "areas",
+          "spent_usd",
+          "ceiling_usd"
+        ],
+        "title": "PriceWatchStatus",
+        "type": "object"
+      },
       "ProfileIn": {
         "additionalProperties": false,
         "properties": {
@@ -6382,6 +6681,16 @@
           "mcp": {
             "$ref": "#/components/schemas/McpStatus"
           },
+          "price_watch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceWatchStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "problems": {
             "items": {
               "type": "string"
@@ -7270,7 +7579,7 @@
     }
   },
   "info": {
-    "summary": "Annonces immobilières et auto, marché DVF, assistant MCP",
+    "summary": "Annonces immobilières, marché DVF, assistant MCP",
     "title": "Arpent"
   },
   "openapi": "3.1.0",
@@ -10816,6 +11125,16 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -12244,8 +12563,100 @@
         ]
       }
     },
+    "/api/v1/me/alerts": {
+      "get": {
+        "operationId": "get_alert_settings_api_v1_me_alerts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Get Alert Settings",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "« Par e-mail » pour les favoris : leurs baisses de prix et leurs retraits.",
+        "operationId": "put_alert_settings_api_v1_me_alerts_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Alert Settings",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/v1/me/favorites": {
       "get": {
+        "description": "Vos favoris, le plus récent d'abord : leur suivi (étape, note, visite, offre), leur\nprix à l'ajout et le dernier relevé.",
         "operationId": "favorites_api_v1_me_favorites_get",
         "responses": {
           "200": {
@@ -12253,7 +12664,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/SavedListing"
+                    "$ref": "#/components/schemas/FavoriteOut"
                   },
                   "title": "Response Favorites Api V1 Me Favorites Get",
                   "type": "array"
@@ -12321,6 +12732,89 @@
           }
         },
         "summary": "Remove Favorite",
+        "tags": [
+          "me"
+        ]
+      },
+      "patch": {
+        "description": "Suit un favori : son étape, votre note, la date de visite, le montant de l'offre.",
+        "operationId": "track_favorite_api_v1_me_favorites__listing_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Listing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoritePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Track Favorite",
         "tags": [
           "me"
         ]
@@ -12705,6 +13199,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
-from .. import market, offer, store
+from .. import cars, market, offer, store
 from ..duck import has_listing_column, query
 from .cache_search import price_levels
 
@@ -19,7 +19,7 @@ _COLUMNS = """id, kind, property_type, surface, price, dpe, seller_kind, title, 
 def locate(listing_id: str) -> Optional[dict]:
     """The listing's own fields, or None when it is not cached."""
     posted = "posted_at" if has_listing_column("posted_at") else "NULL AS posted_at"
-    rows = query(f"SELECT {_COLUMNS}, {posted} FROM lbc.listings WHERE id = ?",  # nosec B608 — fixed fragments
+    rows = query(f"SELECT {_COLUMNS}, {posted} FROM lbc.listings WHERE id = ?{cars.sql()}",  # nosec B608 — fixed fragments
                  (listing_id,))
     return rows[0] if rows else None
 

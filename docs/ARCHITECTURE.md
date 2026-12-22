@@ -110,7 +110,7 @@ La même image fait tourner trois processus, choisis par la commande :
 |----------|------------------|----------------------------------------------|------------|
 | `api`    | `arpent-api`        | site, API, boucle des agents (SSE)           | un seul processus, limites de débit en mémoire |
 | `mcp`    | `arpent-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
-| `worker` | `arpent-worker`     | alertes, sauvegardes, runs d'agents          | un seul pour les alertes ; les runs se partagent |
+| `worker` | `arpent-worker`     | alertes, relecture des prix (par le MCP), sauvegardes, runs d'agents | un seul pour les alertes ; les runs se partagent |
 
 ### Où tournent les agents aujourd'hui
 

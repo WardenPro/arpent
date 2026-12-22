@@ -1,7 +1,6 @@
 import type { ListingDetail } from '../../api/client'
-import { formatCount, formatPrice } from '../../lib/format'
-
-type Level = ListingDetail['price_history'][number]
+import { formatChange, formatCount, formatPrice } from '../../lib/format'
+import { fell, moves, priceLevels, type Level } from './priceMoves'
 
 const DAY = 86_400
 // The reader's calendar, wherever the page is rendered.
@@ -11,20 +10,10 @@ const date = new Intl.DateTimeFormat('fr-FR', {
   year: 'numeric',
   timeZone: 'Europe/Paris',
 })
-const pct = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
 
 const on = (seconds: number): string => date.format(seconds * 1000)
 const days = (from: number, to: number): number => Math.round((to - from) / DAY)
 const span = (n: number): string => formatCount(n, 'jour', 'jours')
-
-/** A drop from a level to the next: two in a row never have the same price (see the block). */
-const fell = (from: Level, to: Level): boolean => Math.sign(from.price - to.price) === 1
-
-/** « −3,9 % », « +2 % », « 0 % »: a price against an earlier one. */
-function change(from: number, to: number): string {
-  const moved = (to / from - 1) * 100
-  return `${['−', '', '+'][Math.sign(moved) + 1]!}${pct.format(Math.abs(moved))} %`
-}
 
 /**
  * « Historique du prix » — the asking prices the ad went through since we
@@ -35,8 +24,7 @@ function change(from: number, to: number): string {
 export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
   // Stryker disable next-line ArrayDeclaration: a stand-in entry has no price, and the filter below drops it
   const seen = detail.price_history ?? []
-  // A level at the price of the one before it is the same price, seen again.
-  const levels = seen.filter((l, i) => l.price !== seen[i - 1]?.price)
+  const levels = priceLevels(seen)
   if (levels.length === 0) return null
   const first = levels[0]!
   const last = levels[levels.length - 1]!
@@ -58,8 +46,9 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
         <>
           <p className="text-sm text-muted">
             {moves(levels)} en {span(days(first.observed_at, end))} :{' '}
-            <span className="font-medium text-fg">{change(first.price, last.price)}</span> depuis la
-            première observation. Dernier prix observé pendant {span(days(last.observed_at, end))}.
+            <span className="font-medium text-fg">{formatChange(first.price, last.price)}</span>{' '}
+            depuis la première observation. Dernier prix observé pendant{' '}
+            {span(days(last.observed_at, end))}.
           </p>
           <Curve
             levels={levels}
@@ -76,7 +65,7 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
                   <span className="font-medium">{price(level)}</span>
                   {before && (
                     <span className={drop ? 'text-success-fg' : 'text-accent-fg'}>
-                      {change(before.price, level.price)}
+                      {formatChange(before.price, level.price)}
                     </span>
                   )}
                 </li>
@@ -87,18 +76,6 @@ export function PriceHistoryBlock({ detail }: { detail: ListingDetail }) {
       )}
     </section>
   )
-}
-
-/** « 2 baisses », « 1 baisse et 1 hausse »: how the price moved, level to level. */
-function moves(levels: Level[]): string {
-  const drops = levels.filter((l, i) => i > 0 && fell(levels[i - 1]!, l)).length
-  const raises = levels.length - 1 - drops
-  return [
-    drops > 0 && formatCount(drops, 'baisse', 'baisses'),
-    raises > 0 && formatCount(raises, 'hausse', 'hausses'),
-  ]
-    .filter(Boolean)
-    .join(' et ')
 }
 
 /**

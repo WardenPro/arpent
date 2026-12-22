@@ -10,9 +10,9 @@ from sqlalchemy import select
 
 from arpent import liveness, store
 from arpent.appdb import accounts, db
-from arpent.appdb.models import Favorite, Notification
+from arpent.appdb.models import Favorite, Notification, User
 from arpent.schemas import Listing, Money
-from arpent.worker import __main__ as worker_main, alerts, favorites, push
+from arpent.worker import __main__ as worker_main, alerts, favorites, mail, push
 
 T0 = 1_800_000_000
 DAY = 86400
@@ -235,3 +235,123 @@ def test_one_owner_skipped_does_not_stop_the_next(listings):
     with db.session() as s:
         assert favorites.notify_gone(s, now=T0) == 1
     assert sorted(uid for uid, *_ in _notes()) == sorted([a, c])
+
+
+# ---------- « Baisse de prix »
+
+def _move(path, listing_id, *levels):
+    """The ad's price levels, (when, price), the last one its price today."""
+    with sqlite3.connect(path) as conn:
+        conn.execute("DELETE FROM price_history WHERE listing_id=?", (listing_id,))
+        conn.executemany("INSERT INTO price_history (listing_id, observed_at, price) VALUES (?,?,?)",
+                         [(listing_id, at, price) for at, price in levels])
+        conn.execute("UPDATE listings SET price=? WHERE id=?", (levels[-1][1], listing_id))
+
+
+def _told(now=T0):
+    with db.session() as s:
+        return favorites.notify_drops(s, now=now)
+
+
+def test_a_favourite_that_got_cheaper_is_told_once_to_each_owner(listings):
+    a, b = _user("a@x.fr"), _user("b@x.fr")
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    for uid in (a, b):
+        _fav(uid, "up", T0 - 10 * DAY)
+    assert _told() == 2
+    assert _told(T0 + 3600) == 0
+    assert sorted(_notes()) == sorted((u, "price_drop", "up", "Favoris", T0 - DAY) for u in (a, b))
+    with db.session() as s:
+        n = s.scalars(select(Notification)).first()
+        assert (n.title, n.search_id) == ("Maison up", None)
+        assert n.detail == (f"−5 % : {alerts.euros(320_000)} → {alerts.euros(304_000)} · Annecy")
+
+
+@pytest.mark.parametrize(("levels", "added"), [
+    ([(T0 - 40 * DAY, 320_000)], T0 - 10 * DAY),                                   # never moved
+    ([(T0 - 40 * DAY, 300_000), (T0 - DAY, 320_000)], T0 - 10 * DAY),              # a raise
+    ([(T0 - 40 * DAY, 320_000), (T0 - DAY, 300_000)], T0 - DAY),                   # kept after it
+    ([(T0 - 40 * DAY, 320_000), (T0 - 8 * DAY, 300_000)], T0 - 10 * DAY),          # old news
+    ([(T0 - 40 * DAY, 320_000), (T0 - 60, 300_000)], T0 - 10 * DAY),               # not settled
+    ([(T0 - 40 * DAY, 320_000), (T0 - DAY, 1)], T0 - 10 * DAY),                    # « 1 € »: no price
+    # Down, then up again before anyone was told: no longer true.
+    ([(T0 - 40 * DAY, 320_000), (T0 - 2 * DAY, 300_000), (T0 - DAY, 330_000)], T0 - 10 * DAY),
+])
+def test_moves_that_are_not_told(listings, levels, added):
+    _move(listings, "up", *levels)
+    _fav(_user("a@x.fr"), "up", added)
+    assert _told() == 0
+
+
+def test_two_drops_in_a_row_are_one_piece_of_news(listings):
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - 2 * DAY, 310_000), (T0 - DAY, 300_000))
+    _fav(_user("a@x.fr"), "up", T0 - 10 * DAY)
+    assert _told() == 1 and _told(T0 + 60) == 0
+    assert _notes()[0][-1] == T0 - DAY
+
+
+def test_a_removed_favourite_is_told_as_removed_only(listings):
+    _move(listings, "sold", (T0 - 40 * DAY, 320_000), (T0 - 2 * DAY, 300_000))
+    _fav(_user("a@x.fr"), "sold", T0 - 10 * DAY)
+    assert _told() == 0
+
+
+@pytest.mark.parametrize("kind", ["price_drop", "ai_pick"])
+def test_a_drop_already_heard_of_is_not_told_again(listings, kind):
+    a, b = _user("a@x.fr"), _user("b@x.fr")
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    for uid in (a, b):
+        _fav(uid, "up", T0 - 10 * DAY)
+    with db.session() as s:
+        s.add(Notification(user_id=a, kind=kind, listing_id="up", event_at=T0 - DAY,
+                           title="t", detail="d", search_name="Annecy"))
+        s.commit()
+    assert _told() == 1  # b only
+
+
+def test_the_favourites_mail_is_asked_for(listings):
+    a, b = _user("a@x.fr"), _user("b@x.fr")
+    _move(listings, "up", (T0 - 40 * DAY, 320_000), (T0 - DAY, 304_000))
+    with db.session() as s:
+        s.get(User, a).favorites_email = True
+        s.commit()
+    for uid in (a, b):
+        _fav(uid, "up", T0 - 10 * DAY)
+        _fav(uid, "sold", T0 - 10 * DAY)
+    with db.session() as s:
+        favorites.notify_drops(s, now=T0)
+        favorites.notify_gone(s, now=T0)
+        # Of a search deleted since: not a favourite's news, whoever ticked the box.
+        s.add(Notification(user_id=a, kind="new_listing", listing_id="old", event_at=T0,
+                           title="Autre", detail="d", search_name="Annecy"))
+        for n in s.scalars(select(Notification)):
+            n.created_at = T0
+        s.commit()
+    outbox = []
+    with db.session() as s:
+        assert mail.send_digests(s, T0, send=outbox.append) == 1
+        assert mail.send_digests(s, T0, send=outbox.append) == 0
+    (msg,) = outbox
+    assert msg["To"] == "a@x.fr" and msg["Subject"] == "2 nouveautés sur vos favoris"
+    assert "−5 %" in msg.get_content() and "Autre" not in msg.get_content()
+
+
+def test_a_digest_names_what_it_is_about():
+    fav = Notification(kind="price_drop", listing_id="a", title="A", detail="", search_name="Favoris")
+    other = Notification(kind="price_drop", listing_id="b", title="B", detail="", search_name="Nancy")
+    assert push.message([fav, fav])["title"] == "2 nouveautés sur vos favoris"
+    assert push.message([fav, other])["title"] == "2 nouveautés sur vos favoris et vos recherches"
+    assert push.message([other, other])["title"] == "2 nouveautés sur vos recherches"
+    assert push.message([fav])["title"] == "Baisse de prix · Favoris"
+
+
+def test_the_worker_tells_drops_and_survives_a_locked_base(listings, monkeypatch):
+    now = int(time.time())
+    _move(listings, "up", (now - 40 * DAY, 320_000), (now - DAY, 304_000))
+    _fav(_user("a@x.fr"), "up", now - 10 * DAY)
+    with monkeypatch.context() as m:
+        m.setattr(favorites, "_drops", lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError()))
+        worker_main.tick()
+    assert _notes() == []
+    worker_main.tick()
+    assert [(k, lid) for _, k, lid, _, _ in _notes()] == [("price_drop", "up")]

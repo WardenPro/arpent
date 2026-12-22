@@ -51,6 +51,9 @@ class User(Base):
     # (salaire, apport, crédits…), read in every conversation as data.
     profile: Mapped[str] = mapped_column(Text, default="", server_default="")
     profile_updated_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # The favourites' price drops and removals in the e-mail digest too: asked
+    # for, like a saved search's `alert_email`.
+    favorites_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class UserSession(Base):
@@ -104,6 +107,52 @@ class Favorite(Base):
     # What the sidebar draws (« vignette, prix, titre ») without a lookup per row.
     snapshot: Mapped[str] = mapped_column(Text)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
+    # The purchase project (page « Favoris »): how far this ad has got, and the
+    # person's own words on it. The note is private: never logged.
+    stage: Mapped[str] = mapped_column(String(16), default="to_review", server_default="to_review")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    visit_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    offer_amount: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class PriceReading(Base):
+    """When the site last paid to re-read a favourite, or a saved search's area
+    (worker/prices.py): what spaces the readings and counts them per person.
+
+    One row per target, however many people keep it: it is read once for all.
+    `user_id` is whose daily allowance the last reading was taken from. The row
+    outlives the favourite, so removing and adding it back reads nothing again.
+    """
+
+    __tablename__ = "price_readings"
+
+    # A listing id, or « search: » and a digest of the area and its filters.
+    target: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # 0 = never read on its own page yet.
+    tried_at: Mapped[int] = mapped_column(Integer, default=0)
+    # Readings in a row that did not find it: each one spaces the next further.
+    misses: Mapped[int] = mapped_column(Integer, default=0)
+    # A search page shared with other favourites missed it: own page until then.
+    alone_until: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class PriceWatchDay(Base):
+    """What the price re-reading did and spent on a UTC day: its daily ceiling
+    holds across restarts, and the admin page reads it."""
+
+    __tablename__ = "price_watch_days"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    usd: Mapped[float] = mapped_column(Float, default=0.0)
+    favorites: Mapped[int] = mapped_column(Integer, default=0)
+    areas: Mapped[int] = mapped_column(Integer, default=0)
+    last_pass_at: Mapped[int] = mapped_column(Integer)
+    # The worker's own ceiling, which the API's environment may not have.
+    ceiling_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # Why the last pass stopped (`prices.Stop`); NULL = nothing stopped it.
+    stopped: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    paused_until: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 class RecentView(Base):

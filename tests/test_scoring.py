@@ -200,6 +200,220 @@ def test_scrap_car_is_crushed():
     assert S.combine_penalties(S.text_penalties("épave pour pièces", S.CAR_RULES)) < 0.05
 
 
+# --------------------------------------------------------- denied mentions
+
+_TABLES = {"immo": S.IMMO_RULES, "land": S.LAND_RULES, "parking": S.PARKING_RULES, "car": S.CAR_RULES}
+
+
+def _flags(table, text):
+    return {p.flag for p in S.text_penalties(text, _TABLES[table])}
+
+
+@pytest.mark.parametrize("table, text", [
+    ("car", "Clio 4 non accidentée"),
+    ("car", "Clio 4 non-accidentée"),
+    ("car", "Clio 4 jamais accidentée"),
+    ("car", "Elle n'a jamais été accidentée, ni sinistrée"),
+    ("car", "Aucun sinistre, pas de procédure VGE"),
+    ("car", "Véhicule accidenté : non"),
+    ("car", "Accidenté(e) : Non\nCT OK"),
+    ("car", "208, clim HS"),
+    ("car", "208, clim auto HS"),
+    ("car", "Clio 4, la clim est HS"),
+    ("car", "Golf 5, vitre avant droite HS, autoradio (HS)"),
+    ("car", "Compresseur de clim HS et capteur moteur HS"),
+    ("car", "MG HS 1.5 T-GDI Luxury"),
+    ("car", "Ce n'est pas une épave"),
+    ("car", "Aucun voyant moteur, pas de distribution à prévoir"),
+    ("car", "Joint de culasse refait, boîte à gants réfrigérée"),
+    ("immo", "T3, proche commerces et bureaux"),
+    ("immo", "T3 proche des écoles, commerces, bureaux et du tram"),
+    ("immo", "T3 à 5 min de la gare et des bureaux"),
+    ("immo", "Commerces et bureaux à proximité."),
+    ("immo", "Maison de 4 chambres, 2 bureaux"),
+    ("immo", "Maison à côté d'un camping"),
+    ("immo", "T2 neuf, jamais loué"),
+    ("immo", "T2 non loué"),
+    ("immo", "T2 qui n'a jamais été loué ni occupé"),
+    ("immo", "T2 qui n'est plus loué"),
+    ("immo", "T2, pas de locataire en place, sans bail en cours"),
+    ("immo", "T2, peut être loué 600 €"),
+    ("immo", "T3, aucun travaux à prévoir"),
+    ("immo", "T3, sans travaux à prévoir"),
+    ("immo", "T3, pas de gros travaux à prévoir"),
+    ("immo", "T3, rien à rénover"),
+    ("immo", "T3, gros travaux déjà effectués"),
+    ("immo", "Ni viager, ni indivision, ni usufruit"),
+    ("immo", "Vente classique, pas de vente à terme, pas de paiement échelonné"),
+    ("immo", "Pas une vente aux enchères"),
+    ("immo", "Viager : non"),
+    ("parking", "Box non loué, hors indivision"),
+    ("land", "Parcelle hors zone inondable"),
+    ("land", "Parcelle non inondable"),
+    ("land", "Parcelle non située en zone inondable, hors PPRI"),
+    ("land", "Parcelle pas de servitude"),
+    ("land", "Parcelle sans servitude ni droit de passage"),
+    ("land", "Parcelle libre de toute servitude"),
+    ("land", "Servitude : aucune"),
+    ("land", "Parcelle hors zone agricole, en lisière de bois"),
+    ("land", "Aucun assainissement à prévoir"),
+    ("land", "Sans assainissement à prévoir"),
+    ("immo", "T3 occupé par le vendeur, libre à la vente"),
+    ("immo", "T3 actuellement occupé par le vendeur, vendu libre"),
+    ("immo", "T3 libre à l'acte (actuellement occupé par le vendeur)"),
+    ("immo", "T3 occupé par le propriétaire mais libre sous 3 mois"),
+    ("land", "Parcelle avec abri en bois"),
+    ("land", "Parcelle avec abri de jardin en bois"),
+    ("land", "Parcelle avec chalet bois"),
+    ("land", "Parcelle pour maison ossature bois"),
+    ("land", "Parcelle en zone a urbaniser"),
+    ("land", "Parcelle en ZONE A BATIR"),
+    ("car", "308, pièces détachées neuves"),
+    ("car", "308, facture des pièces détachées"),
+    ("car", "308, factures de toutes les pièces détachées"),
+])
+def test_a_denied_or_neighbouring_mention_costs_nothing(table, text):
+    assert S.text_penalties(text, _TABLES[table]) == []
+
+
+@pytest.mark.parametrize("table, text, flag", [
+    ("car", "Clio 4 VGE réparable", "accidente"),
+    ("car", "Clio 4 en procédure VGE", "accidente"),
+    ("car", "Clio 4 accidentée", "accidente"),
+    ("car", "Clio 4 non roulante, accidentée", "accidente"),
+    ("car", "Moteur jamais accidenté. Vendu accidenté à l'arrière", "accidente"),
+    ("car", "Non fumeur, accidentée", "accidente"),
+    ("car", "Ascenseur : non\nAccidentée", "accidente"),
+    ("car", "Golf 2.0 accidentée", "accidente"),
+    ("car", "Moteur HS", "epave_pieces"),
+    ("car", "Véhicule HS", "epave_pieces"),
+    ("car", "206 HDI HS", "epave_pieces"),
+    ("car", "Renault Espace HS", "epave_pieces"),
+    ("car", "Clim HS, moteur HS", "epave_pieces"),
+    ("car", "Clim et moteur HS", "epave_pieces"),
+    ("car", "Autoradio HS, vendue pour pièces", "epave_pieces"),
+    ("car", "Boîte de vitesses HS", "epave_pieces"),
+    ("car", "Pas de clé, ne démarre pas", "epave_pieces"),
+    ("car", "Ne roule plus", "epave_pieces"),
+    ("car", "Non accidentée mais non roulant", "sans_ct"),
+    ("car", "Vendue sans CT", "sans_ct"),
+    ("car", "CT non fait", "sans_ct"),
+    ("car", "Turbo HS", "moteur_travaux"),
+    ("car", "Boîte à refaire", "moteur_travaux"),
+    ("car", "Joint de culasse à changer", "moteur_travaux"),
+    ("immo", "Loué, bail en cours", "occupe_loue"),
+    ("immo", "Bien non meublé, loué", "occupe_loue"),
+    ("immo", "Ascenseur : non\nLoué 600 €", "occupe_loue"),
+    ("immo", "Parking non loué, appartement loué", "occupe_loue"),
+    ("immo", "Bureaux 80 m², proche commerces", "local_commercial"),
+    ("immo", "Proche gare, plateau de bureaux", "local_commercial"),
+    ("immo", "Proche commerces, bureaux de 120 m²", "local_commercial"),
+    ("immo", "Proche gare et local commercial au rez-de-chaussée", "local_commercial"),
+    ("immo", "Bureaux à proximité de la gare", "local_commercial"),
+    ("immo", "À rénover entièrement", "travaux_lourds"),
+    ("immo", "Gros travaux à prévoir", "travaux_lourds"),
+    ("immo", "Pas mal de travaux à prévoir", "travaux"),
+    ("immo", "Sans vis-à-vis, travaux à prévoir", "travaux"),
+    ("immo", "Pas de charges. Viager occupé", "viager"),
+    ("immo", "Mobil-home proche plage", "residence_loisirs"),
+    ("land", "Terrain non constructible", "non_constructible"),
+    ("land", "Proche de Nancy, parcelle de bois", "non_constructible"),
+    ("land", "Terrain non viabilisé", "non_viabilise"),
+    ("land", "Sans assainissement", "non_viabilise"),
+    ("land", "Hors réseaux", "non_viabilise"),
+    ("land", "Non constructible, zone inondable", "zone_inondable"),
+    ("land", "Sans vis-à-vis, servitude de passage", "servitude"),
+    ("immo", "Viager occupé", "viager"),
+    ("immo", "Viager libre à la vente", "viager"),
+    ("immo", "Viager, vendu occupé par le vendeur, libre à la vente", "viager"),
+    ("immo", "Vendu occupé par le vendeur", "viager"),
+    ("immo", "Occupé par le vendeur, libre au décès", "viager"),
+    ("immo", "Occupé par le vendeur, non libre à la vente", "viager"),
+    ("immo", "Bouquet et rente", "viager"),
+    ("immo", "Studio 1 occupé par le vendeur, libre à la vente. Studio 2 loué", "occupe_loue"),
+    ("land", "Bois de 2 ha", "non_constructible"),
+    ("land", "Parcelle de bois", "non_constructible"),
+    ("land", "Cabane sur parcelle en bois", "non_constructible"),
+    ("land", "Chalet et bois", "non_constructible"),
+    ("land", "Abri en bois, parcelle de bois", "non_constructible"),
+    ("land", "Parcelle en zone A", "non_constructible"),
+    ("land", "Parcelle en zone N", "non_constructible"),
+    ("land", "Parcelle en zone agricole", "non_constructible"),
+    ("land", "Terrain non-constructible", "non_constructible"),
+    ("land", "Terrain non-viabilisé", "non_viabilise"),
+    ("car", "Véhicule non-roulant", "sans_ct"),
+    ("car", "Vendu pour pièces", "epave_pieces"),
+    ("car", "Vendu pour pièces détachées", "epave_pieces"),
+    ("car", "Vendu en pièces détachées", "epave_pieces"),
+    ("car", "Pièces détachées neuves, vendu pour pièces", "epave_pieces"),
+])
+def test_a_real_mention_keeps_its_penalty(table, text, flag):
+    assert flag in _flags(table, text)
+
+
+def test_a_rule_may_open_with_a_negation_of_its_own():
+    assert _flags("car", "Clio non accidentée, sans CT, ne démarre pas") == {"epave_pieces", "sans_ct"}
+    assert _flags("land", "Non viabilisé non constructible") == {"non_constructible", "non_viabilise"}
+
+
+def test_the_reason_quotes_the_real_mention_not_the_denied_one():
+    p, = S.text_penalties("Pas de locataire en place… bail en cours", S.PARKING_RULES)
+    assert "bail en cours" in p.reason
+
+
+def test_no_rule_pattern_holds_a_look_alike_letter():
+    """A Cyrillic « е » in « vge » once let every wrecked « VGE » car through."""
+    import unicodedata
+
+    rules = [r for rules in _TABLES.values() for r in rules]
+    patterns = [p.pattern for r in rules for p in (r.pattern, r.unless) if p]
+    for pattern in [*patterns, S.BUYER_TITLE.pattern, S.NEGATION, S.ANSWERED_NO, S.OWNER_LEAVES]:
+        foreign = {ch for ch in pattern if ch.isalpha() and "LATIN" not in unicodedata.name(ch)}
+        assert not foreign, pattern
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Pas de viager", None),
+    ("Vente classique, ni viager ni nue-propriété", None),
+    ("Viager : non.", None),
+    ("Aucun usufruit, libre de tout démembrement", None),
+    ("Vendu hors vente aux enchères", None),
+    ("Ce n'est plus un viager", None),
+    ("Pas de viager. Vente à terme", "Vente à terme"),
+    ("Pas de viager sur le lot 1, lot 2 en viager", "Viager"),
+    ("Ascenseur : non\nViager occupé", "Viager"),
+    ("Sans ascenseur, viager", "Viager"),
+    ("T3 occupé par le vendeur, libre à la vente", None),
+    ("T3 libre à l'acte, actuellement occupé par le vendeur", None),
+    ("Viager, occupé par le vendeur, libre à la vente", "Viager"),
+    ("Vendu occupé par le vendeur", "Viager"),
+    ("Occupé par le vendeur, libre au décès", "Viager"),
+    ("Occupé par le vendeur, libre à la vente. Bouquet et rente", "Viager"),
+    ("Viager occupé", "Viager"),
+])
+def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, expected):
+    """The SQL medians and the card must agree on which prices compare."""
+    import duckdb
+
+    from arpent.web import data
+
+    row = {"kind": "for_sale", "price": 90_000, "title": "Lot", "description": text}
+    assert S.sale_warning(row) == expected
+    comparable, = duckdb.execute(
+        f"SELECT {data.COMPARABLE_PRICE} FROM (SELECT 'for_sale' AS kind, 90000 AS price, "
+        "'Lot' AS title, ? AS description)", [text]).fetchone()
+    assert comparable is (expected is None)
+
+
+def test_an_ad_repeating_a_denied_mention_stays_linear():
+    """Counted, not timed: each mention reads a bounded context, once."""
+    from unittest.mock import Mock
+
+    guard = Mock(wraps=S.SPECIAL_SALES[0][0])
+    assert S._mention(guard, "pas de viager, " * 500) is None
+    assert guard.search.call_count == 501
+
+
 # ------------------------------------------------------------ comparability
 
 def test_typical_value_fits_the_cohort():

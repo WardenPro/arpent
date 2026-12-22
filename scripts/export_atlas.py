@@ -28,6 +28,7 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from arpent import cars  # noqa: E402
 from arpent.web import data  # noqa: E402
 
 # The whole planet: the cache holds mainland France plus the DOM (Réunion sits
@@ -158,6 +159,8 @@ def main() -> int:
     ap.add_argument("-o", "--out", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args()
 
+    if cars.hidden(args.kind):
+        ap.error(cars.REFUSED)
     items = rows(None if args.kind == "all" else args.kind, args.limit)
     if not items:
         print(f"no listings of kind={args.kind} in the cache", file=sys.stderr)

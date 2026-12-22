@@ -1,9 +1,15 @@
 import { AlertTriangle, SearchX } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { ApiError, type ListingCard, type SearchFilters } from '../../api/client'
+import type { ListingCard, SearchFilters } from '../../api/client'
 import { useListingCards } from '../../api/chats'
-import { pageLimit, parseQuery, useListingsSearch } from '../../api/listings'
+import {
+  pageLimit,
+  parseQuery,
+  searchError,
+  searchRefused,
+  useListingsSearch,
+} from '../../api/listings'
 import { formatCount, formatPpsqm, type SchoolLevel } from '../../lib/format'
 import {
   applyParsed,
@@ -232,6 +238,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         listings={listings}
         rows={!!selection}
         onClear={() => go(clearFilters(filters))}
+        onReset={() => go({})}
         schoolLevel={filters.school_level}
       />
       {dialogs}
@@ -254,11 +261,21 @@ interface ResultsProps {
   listings: ListingCard[]
   rows: boolean
   onClear: () => void
+  /** Back to every sale: the way out of a search the server refuses. */
+  onReset: () => void
   /** The school level searched for: the cards show its distance. */
   schoolLevel?: SchoolLevel | null
 }
 
-function Results({ state: search, more, listings, rows, onClear, schoolLevel }: ResultsProps) {
+function Results({
+  state: search,
+  more,
+  listings,
+  rows,
+  onClear,
+  onReset,
+  schoolLevel,
+}: ResultsProps) {
   const grid = rows ? ROWS : GRID
   if (search.isPending) {
     return (
@@ -270,18 +287,15 @@ function Results({ state: search, more, listings, rows, onClear, schoolLevel }: 
     )
   }
   if (search.isError) {
-    const unavailable = search.error instanceof ApiError && search.error.status === 503
+    const refused = searchRefused(search.error)
     return (
-      <State
-        icon={<AlertTriangle size={28} />}
-        title={unavailable ? 'Données indisponibles' : 'La recherche a échoué'}
-      >
+      <State icon={<AlertTriangle size={28} />} title={searchError(search.error)}>
         <button
           type="button"
-          onClick={() => void search.refetch()}
+          onClick={refused ? onReset : () => void search.refetch()}
           className="text-accent-fg hover:underline"
         >
-          Réessayer
+          {refused ? 'Voir les biens en vente' : 'Réessayer'}
         </button>
       </State>
     )
@@ -357,7 +371,7 @@ function State({ icon, title, children }: { icon: ReactNode; title: string; chil
   return (
     <div
       role="status"
-      className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line py-16 text-center"
+      className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line px-4 py-16 text-center"
     >
       <span className="text-muted">{icon}</span>
       <p className="font-medium">{title}</p>

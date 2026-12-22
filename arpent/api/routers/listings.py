@@ -14,6 +14,7 @@ import duckdb
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import StringConstraints
 
+from ... import cars
 from ...tools import borrowing, cache_search, environs, listing_budget, listing_offer, query_parse
 from ...tools.cache_search import CacheQuery
 from ..schemas import (
@@ -44,9 +45,13 @@ async def _run(fn: Callable[..., Any], *args: Any) -> Any:
         raise HTTPException(status_code=503, detail="données indisponibles") from e
 
 
-@router.get("", response_model=SearchPage, responses=_UNAVAILABLE)
+@router.get("", response_model=SearchPage, responses={409: {"model": ApiError}, **_UNAVAILABLE})
 async def search_listings(cq: Annotated[CacheQuery, Query()]) -> Any:
     """Recherche gratuite dans les annonces en cache, notées contre le marché local."""
+    if cars.hidden(cq.kind):
+        # Not an empty page: an old « voitures » link would read as « no such ad ».
+        # 409, not 400: the request is well formed, the site is not open to it.
+        raise HTTPException(status_code=409, detail=cars.REFUSED)
     return await _run(cache_search.search, cq)
 
 
