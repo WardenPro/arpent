@@ -51,7 +51,7 @@ test('a favourite is followed, compared, then removed after a question', async (
     await expect(card(first)).toContainText('Demander les charges')
     await expect(card(first)).toContainText(/sam\. 9 janv\. 2027.*14:30/)
     await expect(card(second)).toHaveCount(0)
-    await page.getByRole('button', { name: /^Toutes/ }).click()
+    await page.getByRole('button', { name: /^Tous/ }).click()
     await axe(page)
 
     await card(first)

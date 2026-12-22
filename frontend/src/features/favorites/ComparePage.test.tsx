@@ -142,6 +142,23 @@ describe('ComparePage', () => {
     expect(screen.queryByRole('link', { name: /^Ne plus comparer/ })).not.toBeInTheDocument()
   })
 
+  it('marks the furthest under the market as the lowest, not as the best', async () => {
+    const at = (id: string, decote_pct: number) => () => ({
+      body: detail(id, { market: { decote_pct } as ListingFull['market'] }),
+    })
+    show(SALES, 'a1,a2', {
+      ...TWO,
+      '/api/v1/listings/a1': at('a1', 33),
+      '/api/v1/listings/a2': at('a2', -6),
+    })
+    await says(
+      /^Écart au marché/,
+      /^33 % sous le marché\s?Le plus bas$/,
+      /^6 % au-dessus du marché$/,
+    )
+    expect(screen.getByText(/un repère et non un conseil/)).toBeInTheDocument()
+  })
+
   it('changes a stage from the table', async () => {
     const { spy } = show(SALES, 'a1,a2', {
       ...TWO,
@@ -159,7 +176,7 @@ describe('ComparePage', () => {
     const rental = (id: string, price: number, median: number | null) =>
       detail(
         id,
-        { kind: 'for_rent', price, price_per_sqm: price / 50 },
+        { kind: 'for_rent', price, price_per_sqm: id === 'r1' ? 18 : 18.02 },
         {
           rents: { summaries: [{ median: null }, { median }] } as unknown as ListingDetail['rents'],
         },
@@ -181,11 +198,15 @@ describe('ComparePage', () => {
       },
     )
     await says(/^Loyer$/, /^900\s€\s\/mois\s?Le plus bas$/, /^1\s000\s€\s\/mois$/)
+    // Two cents apart, and shown to the cent: only one is the lowest.
+    await says(/^Loyer au m²/, /^18\s€\/m²\/mois\s?Le plus bas$/, /^18,02\s€\/m²\/mois$/)
     await says(/^Écart au marché/, /^10 % sous le marché$/, /^Trop peu d’annonces$/)
     await says(/^Revenu net nécessaire$/, /^2\s700\s€\/mois$/, /^Non calculé$/)
     expect(screen.queryByRole('rowheader', { name: /^Mensualité/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('rowheader', { name: 'Votre offre' })).not.toBeInTheDocument()
     expect(screen.queryByText(/prêt sur/)).not.toBeInTheDocument()
+    expect(screen.getByText(/3 fois le loyer/)).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: 'Évolution du loyer' })).toBeInTheDocument()
   })
 
   it('leaves out what is not a favourite or not of the same kind, and says so', async () => {
