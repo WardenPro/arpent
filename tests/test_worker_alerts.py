@@ -50,12 +50,15 @@ def listings(world):  # noqa: F811 — pytest fixture injection
         _ad("fresh", 150_000, title="T3 lumineux", first_seen=T0 + HOUR),
         _ad("elsewhere", 150_000, title="Strasbourg", city="Strasbourg", zipcode="67000",
             dept="67", first_seen=T0 + HOUR),
+        _ad("symbolic", 1, title="Prix à débattre", first_seen=T0 - HOUR),
         _ad("cut", 180_000, title="Maison à saisir", first_seen=T0 - 30 * 86400),
     ])
     conn.executemany("INSERT INTO price_history (listing_id, observed_at, price) VALUES (?,?,?)", [
         ("cut", T0 - 30 * 86400, 200_000), ("cut", T0 + 2 * HOUR, 180_000),
         # A raise is not a drop.
         ("old", T0 - HOUR, 90_000), ("old", T0 + 2 * HOUR, 100_000),
+        # Nor is « 1 € », which stands for no price at all.
+        ("symbolic", T0 - HOUR, 90_000), ("symbolic", T0 + 2 * HOUR, 1),
     ])
     conn.commit()
     conn.close()

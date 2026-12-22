@@ -25,13 +25,17 @@ export function formatChange(from: number, to: number): string {
   return `${sign(moved)}${pct.format(Math.abs(moved))} %`
 }
 
+/** « 1 € » stands for no price at all (arpent/scoring.py). */
+const SYMBOLIC = 1
+
 /** How a price moved, « −15 000 € » and « −5,2 % »; null when it did not, or
- * when one of the two is unknown. */
+ * when one of the two is unknown or symbolic. */
 export function priceMove(
   from: number | null | undefined,
   to: number | null | undefined,
 ): { amount: string; change: string; down: boolean } | null {
-  if (!from || !to || Math.round(from) === Math.round(to)) return null
+  if (!from || !to || Math.min(from, to) <= SYMBOLIC || Math.round(from) === Math.round(to))
+    return null
   const moved = to - from
   return {
     amount: `${sign(moved)}${euros.format(Math.abs(moved))} €`,

@@ -259,6 +259,9 @@ BUYER_TITLE = re.compile(
     r"immeubles?|garages?|parkings?|[tf]\d|bien immobilier)\b", re.I,
 )
 
+# « 1 € »: a placeholder, not an asking price. Neither a value nor a move from or to it means anything.
+SYMBOLIC_PRICE = 1
+
 
 def sale_warning(row: dict) -> Optional[str]:
     """Why the advertised amount cannot be valued or financed as a sale."""
@@ -268,7 +271,7 @@ def sale_warning(row: dict) -> Optional[str]:
     title = row.get("title") or ""
     if BUYER_TITLE.match(title):
         return "Demande d’achat"
-    if row.get("price") is not None and row["price"] <= 1:
+    if row.get("price") is not None and row["price"] <= SYMBOLIC_PRICE:
         return "Prix symbolique"
     # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"

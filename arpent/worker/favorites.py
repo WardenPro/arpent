@@ -8,7 +8,8 @@ anything else that sets `removed_at`.
 **Cheaper** (`notify_drops`): read after the saved searches' alerts, from the same
 `price_cuts` view, whoever re-read the price (worker/prices.py, the indexer, a
 search). Only an ad's latest move counts, and only when it is a drop: a drop
-already followed by a raise is no longer true. A raise is not notified.
+already followed by a raise is no longer true. A raise is not notified, nor a
+price of 1 €: it stands for no price at all.
 
 No watermark: every pass looks back `LOOKBACK_DAYS`, and the notification's
 uniqueness `(user, kind, listing, event_at)` keeps a second look from notifying
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from .. import cars, store
 from ..appdb.models import Favorite, Notification
+from ..scoring import SYMBOLIC_PRICE
 from .alerts import SETTLE_S, euros, percent
 
 log = logging.getLogger(__name__)
@@ -130,7 +132,7 @@ def _drops(ids: list[str], since: int, until: int) -> dict[str, dict[str, Any]]:
             for row in map(dict, conn.execute(sql, (*chunk, until))):
                 out[row["listing_id"]] = row
     return {lid: r for lid, r in out.items()
-            if r["cut_abs"] > 0 and r["new_price"] > 0 and r["cut_at"] >= since}
+            if r["cut_abs"] > 0 and r["new_price"] > SYMBOLIC_PRICE and r["cut_at"] >= since}
 
 
 def drop_detail(row: dict[str, Any]) -> str:
