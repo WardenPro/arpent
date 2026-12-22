@@ -79,6 +79,14 @@ def _app_db(tmp_path, monkeypatch):
     for limiter in (ratelimit.LOGIN, ratelimit.REGISTER, ratelimit.CHAT, ratelimit.BRD_TEST):
         limiter._hits.clear()
     agents._synced.clear()  # each test's database must get its provided agents
+    agents._available = None  # the tools on offer depend on ARPENT_CARS
+
+
+@pytest.fixture
+def cars_on(monkeypatch):
+    """Used cars switched on (arpent/cars.py), as `ARPENT_CARS=1` does. Off by default,
+    here as on a real server: a test about cars asks for this one."""
+    monkeypatch.setenv("ARPENT_CARS", "1")
 
 
 @pytest.fixture(autouse=True)

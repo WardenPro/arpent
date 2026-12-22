@@ -325,7 +325,7 @@ async def test_the_guide_tool_serves_the_playbooks():
     from arpent import server
 
     assert (await server.guide("terrains"))["intent"] == "terrain"
-    assert sorted((await server.guide())["intents"]) == sorted(playbook.PLAYBOOKS)
+    assert sorted((await server.guide())["intents"]) == sorted(playbook.playbooks())
 
 
 # ---------- the routing text itself ----------
@@ -350,7 +350,7 @@ def test_intents_resolve_the_way_a_user_types_them(asked, expected):
 def test_an_unknown_intent_returns_the_index_rather_than_an_error():
     out = playbook.guide("météo de mars")
     assert out["unrecognised"] == "météo de mars"
-    assert sorted(out["intents"]) == sorted(playbook.PLAYBOOKS)
+    assert sorted(out["intents"]) == sorted(playbook.playbooks())
     assert "dossier" in out["how_to_use"]
 
 
@@ -363,8 +363,9 @@ def test_a_playbook_names_the_tool_it_wants_called():
     assert "terrain" not in out["other_intents"]
 
 
+@pytest.mark.usefixtures("cars_on")
 def test_the_server_instructions_carry_the_pitfalls():
-    txt = playbook.INSTRUCTIONS
+    txt = playbook.instructions()
     assert '`dossier`' in txt
     assert 'kind="car"' in txt            # the one that silently returns nothing
     assert "property_type" in txt         # the basis pitfall

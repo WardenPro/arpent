@@ -18,8 +18,8 @@ monthly quota and queue limit as a question asked by hand.
   due, once, late, then resumes the rhythm: the next one is the first after now.
 - **The quota decides, out loud.** An occurrence a person could not ask by hand
   (monthly quota used up, too many questions waiting, account disabled), or whose
-  agent is no longer theirs to use, or whose model is no longer configured, makes
-  no run. The schedule keeps the reason in `skipped` and waits for the next one.
+  agent is no longer theirs to use or is switched off (`cars.py`), or whose model is
+  no longer configured, makes no run. The schedule keeps the reason in `skipped` and waits for the next one.
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ MAX_SCHEDULES = 20  # per person, paused ones included: the table does not grow 
 FIRES_PER_PASS = 20  # occurrences turned into runs by one worker poll
 SKIP_DISABLED = "compte désactivé"
 SKIP_AGENT = "agent plus accessible"
+SKIP_CARS = "la recherche de voitures est désactivée"
 SKIP_MODEL = "modèle indisponible"
 SKIP_QUOTA = "quota du mois atteint"
 SKIP_QUEUE = "trop de questions déjà en attente"
@@ -187,6 +188,8 @@ def _refusal(db: Session, user: Optional[User], agent: Optional[Agent], model: O
         return SKIP_DISABLED
     if agent is None:
         return SKIP_AGENT
+    if agents.hidden(agent):  # comes back by itself when cars are switched on again
+        return SKIP_CARS
     if model and model not in offered():  # the configuration is read only for a named model
         return SKIP_MODEL
     if quota.month(db, user, at).exhausted:
@@ -212,7 +215,7 @@ def _fire(db: Session, due: Due, at: int, offered: Callable[[], Collection[str]]
         db.rollback()
         return None
     user = db.get(User, due.user_id)
-    agent = agents.visible_to(db, due.user_id, due.agent_id)
+    agent = agents.reachable(db, due.user_id, due.agent_id)
     refusal = _refusal(db, user, agent, due.model, offered, at)
     run: Optional[AgentRun] = None
     if user is not None and agent is not None and refusal is None:

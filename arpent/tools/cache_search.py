@@ -31,7 +31,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from .. import market, scoring, store
+from .. import cars, market, scoring, store
 from ..duck import has_listing_column, query
 from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
@@ -494,7 +494,7 @@ def cards(ids: list[str]) -> list[dict]:
     if not ids:
         return []
     marks = ", ".join("?" for _ in ids)
-    rows = query(f"SELECT {_columns()} FROM lbc.listings WHERE id IN ({marks})",  # nosec B608 — placeholders only
+    rows = query(f"SELECT {_columns()} FROM lbc.listings WHERE id IN ({marks}){cars.sql()}",  # nosec B608 — placeholders only
                  tuple(ids))
     scores = ranking.score_rows(rows)
     by_id = {r["id"]: r for r in rows}
@@ -507,7 +507,8 @@ def existing_ids(ids: list[str]) -> set[str]:
     if not ids:
         return set()
     marks = ", ".join("?" for _ in ids)
-    rows = query(f"SELECT id FROM lbc.listings WHERE id IN ({marks})", tuple(ids))  # nosec B608 — placeholders only
+    rows = query(f"SELECT id FROM lbc.listings WHERE id IN ({marks}){cars.sql()}",  # nosec B608 — placeholders only
+                 tuple(ids))
     return {r["id"] for r in rows}
 
 
@@ -517,7 +518,7 @@ def texts(ids: list[str]) -> dict[str, str]:
     if not ids:
         return {}
     marks = ", ".join("?" for _ in ids)
-    rows = query(f"SELECT id, title, description FROM lbc.listings WHERE id IN ({marks})",  # nosec B608 — placeholders only
+    rows = query(f"SELECT id, title, description FROM lbc.listings WHERE id IN ({marks}){cars.sql()}",  # nosec B608 — placeholders only
                  tuple(ids))
     return {r["id"]: "\n".join(t for t in (r.get("title"), r.get("description")) if t)
             for r in rows}
@@ -533,7 +534,7 @@ def facts(listing_id: str, part: int = 1) -> Optional[dict]:
     """Read the whole ad for rental facts, returning one part of its original text."""
     from ..listing_facts import extract
 
-    sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?"  # nosec B608 — fixed columns
+    sql = f"SELECT {', '.join(FACTS_FIELDS)}, description FROM lbc.listings WHERE id = ?{cars.sql()}"  # nosec B608 — fixed columns
     rows = query(sql, (listing_id,))
     if not rows:
         return None

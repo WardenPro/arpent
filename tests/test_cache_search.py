@@ -398,7 +398,7 @@ def test_any_real_coordinate_is_accepted(lat, lng):
 
 def test_playbook_routes_to_the_free_search_first():
     from arpent import playbook
-    text = playbook.INSTRUCTIONS
+    text = playbook.instructions()
     assert text.index("search_cache") < text.index("`search` (payant)")
 
 

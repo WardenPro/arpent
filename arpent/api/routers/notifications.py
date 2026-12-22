@@ -6,14 +6,16 @@ else's notification (T4).
 """
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from ... import cars
 from ...appdb.db import get_db
-from ...appdb.models import Notification, User, now
+from ...appdb.models import Favorite, Notification, SavedSearch, User, now
 from ..auth import current_user
 from ..schemas import ApiError, NotificationOut, NotificationsOut, NotificationsRead
 
@@ -25,9 +27,27 @@ CurrentUser = Annotated[User, Depends(current_user)]
 SHOWN = 100
 
 
-def _unread(db: Session, user_id: str) -> int:
+def _shown(db: Session, user_id: str) -> list[ColumnElement[bool]]:
+    """This person's notifications, minus those about cars while they are switched off:
+    from a car search, or about a car kept in the favourites. The rows stay, unread ones
+    too, so a badge never counts something the page does not show."""
+    shown: list[ColumnElement[bool]] = [Notification.user_id == user_id]
+    if cars.enabled():
+        return shown
+    searches = [s.id for s in db.scalars(select(SavedSearch).where(SavedSearch.user_id == user_id))
+                if cars.hidden_search(s.query)]
+    if searches:
+        shown.append(or_(Notification.search_id.is_(None), Notification.search_id.not_in(searches)))
+    saved = [f.listing_id for f in db.scalars(select(Favorite).where(Favorite.user_id == user_id))
+             if cars.hidden(json.loads(f.snapshot).get("kind"))]
+    if saved:
+        shown.append(Notification.listing_id.not_in(saved))
+    return shown
+
+
+def _unread(db: Session, shown: list[ColumnElement[bool]]) -> int:
     return db.scalar(select(func.count()).select_from(Notification).where(
-        Notification.user_id == user_id, Notification.read_at.is_(None))) or 0
+        *shown, Notification.read_at.is_(None))) or 0
 
 
 def out(n: Notification) -> NotificationOut:
@@ -41,20 +61,20 @@ def out(n: Notification) -> NotificationOut:
 def list_notifications(db: DB, user: CurrentUser,
                        unread_only: Annotated[bool, Query()] = False) -> Any:
     """Les 100 dernières, et le nombre de non lues (le badge de la barre latérale)."""
-    stmt = select(Notification).where(Notification.user_id == user.id)
+    shown = _shown(db, user.id)
+    stmt = select(Notification).where(*shown)
     if unread_only:
         stmt = stmt.where(Notification.read_at.is_(None))
     rows = db.scalars(stmt.order_by(Notification.created_at.desc(), Notification.id.desc())
                       .limit(SHOWN))
-    return NotificationsOut(unread=_unread(db, user.id), items=[out(n) for n in rows])
+    return NotificationsOut(unread=_unread(db, shown), items=[out(n) for n in rows])
 
 
 # 400 = a body that is not JSON at all, refused before validation.
 @router.post("/read", response_model=NotificationsOut, responses={400: {"model": ApiError}})
 def mark_read(body: NotificationsRead, db: DB, user: CurrentUser) -> Any:
     """Marque comme lues celles de `ids`, ou toutes."""
-    stmt = update(Notification).where(Notification.user_id == user.id,
-                                      Notification.read_at.is_(None))
+    stmt = update(Notification).where(*_shown(db, user.id), Notification.read_at.is_(None))
     if body.ids is not None:
         stmt = stmt.where(Notification.id.in_(body.ids))
     db.execute(stmt.values(read_at=now()))

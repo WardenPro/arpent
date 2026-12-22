@@ -7,7 +7,7 @@ shrink-swell map and the plot-vs-field distinction were one call away.
 
 So the routing lives here, in one place, served three ways:
 
-* `INSTRUCTIONS` goes into `FastMCP(instructions=...)`, which clients put in
+* `instructions()` goes into `FastMCP(instructions=...)`, which clients put in
   front of the model before it picks anything;
 * the `guide` tool returns a playbook for one intent, for clients that only
   speak tools;
@@ -21,10 +21,14 @@ that does not change a decision is a sentence that pushes out one that would.
 """
 from __future__ import annotations
 
+from . import cars
+
 # Kept short on purpose: this text is prepended to a client's context on every
 # session. The details live in the playbooks, one fetch away.
-INSTRUCTIONS = """\
-Scraper + analyse immobilier/auto en France (leboncoin, SeLoger, DVF, ADEME,
+# `<cars>` and `<no-cars>` passages depend on ARPENT_CARS: read the text through
+# `instructions()`, never as is.
+_INSTRUCTIONS = """\
+Scraper + analyse immobilier<cars>/auto</cars> en France (leboncoin, SeLoger, DVF, ADEME,
 Géorisques, INSEE). Deux familles d'outils : ceux qui **lisent** des données
 locales ou ouvertes (gratuits, illimités) et ceux qui **scrapent** leboncoin
 (payants, ~0,0015 $/page — voir `scrape_backends` pour la dépense du jour).
@@ -44,13 +48,13 @@ les POI et les annonces déjà en cache. Il ne scrape rien sauf si on le lui
 demande (`scrape=true`). Enchaîne ensuite avec les outils ciblés sur ce que le
 dossier a signalé.
 
-Trois pièges qui font répondre à côté :
-1. **Une voiture se cherche avec `kind="car"`** dans les filtres de `search`.
+<cars>Trois</cars><no-cars>Deux</no-cars> pièges qui font répondre à côté :
+<cars>1. **Une voiture se cherche avec `kind="car"`** dans les filtres de `search`.
    Sans ça la requête part sur l'immobilier et ne renvoie rien d'exploitable.
-2. **`property_type` décide de la base de prix** : un logement se compare au m²
+2</cars><no-cars>1</no-cars>. **`property_type` décide de la base de prix** : un logement se compare au m²
    habitable, un `land` au m² de *terrain*, un `parking` au prix entier. Passer
    `land` en `house` compare une parcelle à des maisons et ne renvoie rien.
-3. **Un `null` est une réponse.** Score absent = pas assez de comparables, pas
+<cars>3</cars><no-cars>2</no-cars>. **Un `null` est une réponse.** Score absent = pas assez de comparables, pas
    « pas d'affaire ». Les outils disent toujours sur quelle population ils ont
    mesuré (`basis`, `cohort_scope`, `reference_model`, `caveats`) : cite-le.
 
@@ -66,7 +70,10 @@ donne pour toute commune de France (Carte des loyers, charges comprises) ;
 plusieurs biens d'une commune en un seul appel avec `items`.
 
 `guide(intent)` donne la marche à suivre par intention : `terrain`, `logement`,
-`location`, `voiture`, `zone`, `budget`. `guide()` les liste toutes.
+`location`, <cars>`voiture`, </cars>`zone`, `budget`. `guide()` les liste toutes.<no-cars>
+
+Ce serveur ne couvre que l'immobilier. Si on te demande un véhicule, dis-le
+simplement, sans lancer de recherche.</no-cars>
 """
 
 _TERRAIN = """\
@@ -302,8 +309,19 @@ ALIASES: dict[str, str] = {
 }
 
 
+def instructions() -> str:
+    """What a client puts in front of the model, for what this server covers."""
+    return cars.text(_INSTRUCTIONS)
+
+
+def playbooks() -> dict[str, str]:
+    """The sheets offered: not the car one while cars are switched off."""
+    return {k: v for k, v in PLAYBOOKS.items() if k != cars.SHEET or cars.enabled()}
+
+
 def resolve(intent: str) -> str | None:
-    """Playbook key for whatever the caller typed, or None."""
+    """Playbook key for whatever the caller typed, or None. A word that names a
+    car still answers `voiture` while they are switched off: `guide` then says so."""
     from .text import fold
 
     words = fold(intent).replace("-", " ").split()
@@ -313,21 +331,24 @@ def resolve(intent: str) -> str | None:
     # Substring pass: "terrains" is in ALIASES but "terrain?" or "des terrains
     # constructibles à Fessy" needs the looser match.
     folded = fold(intent)
+    offered = playbooks()
     for key, target in ALIASES.items():
-        if key in folded:
+        if key in folded and target in offered:
             return target
     return None
 
 
 def guide(intent: str | None = None) -> dict:
     """The playbook for `intent`, or the index when nothing recognisable."""
+    offered = playbooks()
     key = resolve(intent) if intent else None
-    if key:
-        return {"intent": key, "playbook": PLAYBOOKS[key],
-                "other_intents": sorted(set(PLAYBOOKS) - {key})}
+    if key in offered:
+        return {"intent": key, "playbook": offered[key],
+                "other_intents": sorted(set(offered) - {key})}
     return {
-        "intents": sorted(PLAYBOOKS),
-        "how_to_use": INSTRUCTIONS,
+        **({"error": cars.REFUSED} if key else {}),
+        "intents": sorted(offered),
+        "how_to_use": instructions(),
         "hint": "guide('terrain') pour la marche à suivre d'une intention",
         **({"unrecognised": intent} if intent else {}),
     }
