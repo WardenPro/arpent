@@ -1,7 +1,17 @@
+import { useSyncExternalStore } from 'react'
+
 /** Below Tailwind's `md` breakpoint: the phone layout, where the rail is a drawer. */
 export function narrowScreen(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches
 }
+
+function onWidth(tell: () => void) {
+  window.addEventListener('resize', tell)
+  return () => window.removeEventListener('resize', tell)
+}
+
+/** `narrowScreen`, followed as the window is resized or the phone turned. */
+export const useNarrowScreen = () => useSyncExternalStore(onWidth, narrowScreen)
 
 /** The reader asked the system for less motion: a camera move jumps instead of flying. */
 export function reducedMotion(): boolean {

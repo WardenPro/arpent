@@ -87,6 +87,8 @@ def explorer_query(filters: CacheFilters) -> str:
 
 
 def _encoded(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, float) and value.is_integer():
         value = int(value)  # JavaScript writes 250000, not 250000.0
     # `quote_plus` differs from URLSearchParams on these two characters only.

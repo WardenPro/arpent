@@ -51,6 +51,34 @@ describe('searchParams', () => {
     )
   })
 
+  it('keeps the furnished filter of a rental, and drops it from anything else', () => {
+    const read = (q: string) => filtersFromParams(new URLSearchParams(q))
+    for (const furnished of [true, false]) {
+      const filters = { kind: 'for_rent' as const, furnished }
+      expect(paramsFromFilters(filters).toString()).toBe(`furnished=${furnished}&kind=for_rent`)
+      expect(read(`furnished=${furnished}&kind=for_rent`)).toEqual(filters)
+      expect(chipsFromFilters(filters)).toEqual([
+        { field: 'furnished', label: furnished ? 'Meublé' : 'Non meublé' },
+      ])
+      expect(drawerCount(filters)).toBe(1)
+      expect(removeChip(filters, { field: 'furnished', label: '' })).toEqual({ kind: 'for_rent' })
+      expect(paramsFromFilters({ ...filters, kind: 'for_sale' }).toString()).toBe('')
+    }
+    expect(read('furnished=true')).toEqual({})
+    expect(read('kind=for_rent')).not.toHaveProperty('furnished')
+    expect(read('furnished=maybe&kind=for_rent')).toEqual({ kind: 'for_rent' })
+    expect(chipsFromFilters({ kind: 'for_rent', furnished: null })).toEqual([])
+  })
+
+  it('reads « meublé » in the search box on a page of rentals, not of sales', () => {
+    expect(applyParsed({ kind: 'for_rent' }, { furnished: true }).furnished).toBe(true)
+    expect(applyParsed({}, { kind: 'for_rent', furnished: false }).furnished).toBe(false)
+    expect(applyParsed({ kind: 'for_sale' }, { furnished: true })).not.toHaveProperty('furnished')
+    expect(
+      applyParsed({ kind: 'for_rent' }, { kind: 'for_sale', furnished: true }),
+    ).not.toHaveProperty('furnished')
+  })
+
   it('ignores values the API would reject', () => {
     const filters = filtersFromParams(
       new URLSearchParams('kind=boat&price_max=abc&rooms_min=-2&dpe_max=Z&city=%20&sort=random'),

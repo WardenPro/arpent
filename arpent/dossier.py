@@ -178,13 +178,15 @@ async def _dpe(commune: Optional[str], code_postal: Optional[str]) -> dict:
 def _cached_listings(
     lat: float, lng: float, radius_m: int,
     property_type: Optional[str], kind: Optional[str], limit: int,
+    furnished: Optional[bool] = None,
 ) -> dict:
     """What the local cache already holds around the point — free, no scrape.
 
     Read through `duck` rather than the map's module: the same joined read
     model, without importing the web package into the MCP server.
     """
-    from .duck import query
+    from .duck import as_bool, furnished_sql, query
+    from .yields import furnished_where
 
     dlat = radius_m / market.M_PER_DEG_LAT
     dlng = dlat / max(abs(math.cos(math.radians(lat))), 0.01)
@@ -199,37 +201,60 @@ def _cached_listings(
     # equivalent mutant: every condition is joined by AND, so any of them can carry this
     # one, and it says nothing more once `kind` is set to something else than a car
     where[-1] += cars.sql(kind)
+    only = furnished_where(furnished) if kind == "for_rent" else ""
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    conditions = " AND ".join(where)
     rows = query(
         f"""SELECT id, kind, property_type, title, price, surface, rooms, dpe,
-                   city, url, first_seen_at, last_seen_at
-            FROM lbc.listings WHERE {' AND '.join(where)}
+                   city, url, first_seen_at, last_seen_at, {furnished_sql()} AS furnished
+            FROM lbc.listings WHERE {conditions}{only}
             ORDER BY last_seen_at DESC LIMIT {int(limit)}""",
         tuple(params),
     )
+    for r in rows:
+        r["furnished"] = as_bool(r["furnished"])
     prices = [r["price"] for r in rows if r.get("price")]
     return {
         "n": len(rows),
         "median_price": round(sorted(prices)[len(prices) // 2]) if prices else None,
         "items": rows,
         # Only within one kind: a median over sales, rents and cars is no price.
-        "asking_12m": _asking_12m(where[1:], params) if kind else None,
+        "asking_12m": (_asking_12m(where[1:], params, kind=kind, furnished=furnished,
+                                   housing=property_type not in ("land", "parking"))
+                       if kind else None),
     }
 
 
-def _asking_12m(where: list[str], params: list[Any]) -> dict:
+def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = None,
+                furnished: Optional[bool] = None, housing: bool = True) -> dict:
     """Asking prices over the last twelve months, the removed ads included.
 
     The ads' answer to DVF: what sellers asked around here this year, active or
     gone, where DVF says what buyers paid, a year or more ago. A removed ad's
     last price is an asking price, not a sale; `removed_median_days` says how
     fast they went, from the site's publication date when it is known.
+
+    Rentals come with `by_furnishing`, or are kept to the side asked for, and
+    those of homes within the €/m² band of the yields: a holiday let priced by
+    the night is no monthly rent there either. `housing=False` for a garage or
+    a plot, which that band does not describe.
     """
+    from . import yields
     from .duck import query, started_at_sql
     from .store import market_window_sql
 
     started = started_at_sql()
     # equivalent mutant: SQL keywords are case-insensitive
     conditions = " AND ".join(where)
+    rental = kind == "for_rent"
+    if rental:
+        conditions += yields.furnished_where(furnished)
+        if housing:
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            conditions += (" AND surface > 0 AND price / surface BETWEEN "
+                           f"{yields.RENT_PPSQM_MIN} AND {yields.RENT_PPSQM_MAX}")
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    split = ", " + yields.split_columns("CASE WHEN surface > 0 THEN price / surface END") if rental else ""
     # B608: `where` is the fixed fragments of `_cached_listings`, the window and
     # the start column come from module code; every value is bound.
     row = query(
@@ -239,10 +264,16 @@ def _asking_12m(where: list[str], params: list[Any]) -> dict:
                    median(price / surface) FILTER (WHERE surface > 0) AS median_ppsqm,
                    median((removed_at - {started}) / 86400.0)
                        FILTER (WHERE removed_at IS NOT NULL) AS removed_median_days
+                   {split}
             FROM lbc.listings
             WHERE {market_window_sql()} AND price > 0 AND {conditions}""",  # nosec B608
         tuple(params),
     )[0]
+    if rental:
+        row["by_furnishing"] = yields.by_furnishing(row, keep=furnished is None)
+        caveat = yields.furnishing_caveat(row["n_active"] + row["n_removed"],
+                                          row["by_furnishing"], furnished)
+        row["caveats"] = [caveat] if caveat else []
     for k in ("median_price", "median_ppsqm"):
         row[k] = round(row[k]) if row.get(k) is not None else None
     days = row.get("removed_median_days")
@@ -293,8 +324,12 @@ async def build(
     kind: Optional[str] = "for_sale",
     scrape: bool = False,
     limit: int = 20,
+    furnished: Optional[bool] = None,
 ) -> dict:
-    """Assemble the dossier. See the module docstring for the contract."""
+    """Assemble the dossier. See the module docstring for the contract.
+
+    `furnished` narrows what is about rents: the yield, and the ads when `kind`
+    is `for_rent`. A sale and its DVF prices know no such side."""
     where = await _resolve_place(place, lat, lng, insee)
     if where["lat"] is None or where["lng"] is None:
         return {
@@ -324,17 +359,18 @@ async def build(
         ),
         "cached_listings": asyncio.to_thread(
             _cached_listings, lat_f, lng_f, radius_m,
-            property_type if basis != market.BUILT else None, kind, limit,
+            property_type if basis != market.BUILT else None, kind, limit, furnished,
         ),
     }
     if where.get("insee"):
         jobs["yield"] = asyncio.to_thread(
-            yields.commune_yield, insee=where["insee"],
+            yields.commune_yield, insee=where["insee"], furnished=furnished,
         )
     if scrape:
         # The only paid branch, and only on request: ~0.0015 $/page.
         jobs["live_listings"] = _live_search(
             where, property_type, kind, limit,
+            furnished=furnished if kind == "for_rent" else None,
         )
 
     parcel_skipped = None
@@ -387,13 +423,15 @@ async def build(
 
 
 async def _live_search(where: dict, property_type: str, kind: Optional[str],
-                       limit: int) -> dict:
+                       limit: int, furnished: Optional[bool] = None) -> dict:
     """One paid page of leboncoin for this zone, indexed on the way in."""
     from . import search_index
     from .adapters import registry
 
     filters: dict[str, Any] = {"kind": kind or "for_sale",
                               "property_type": property_type}
+    if furnished is not None:
+        filters["furnished"] = furnished
     if where.get("postal_code"):
         filters["zipcode"] = where["postal_code"]
     elif where.get("commune"):

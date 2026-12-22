@@ -103,7 +103,7 @@ def test_a_rental_sweep_keeps_the_property_fields_and_department(sweeper):
     sweeper(lambda lo, hi: 1, kind="for_rent")._store([ad])
     assert sweeper.stored == [(ad, {
         "kind": "for_rent", "department": "74", "property_type": "apartment",
-        "surface": 48, "rooms": 2, "dpe": "B",
+        "surface": 48, "rooms": 2, "dpe": "B", "furnished": None,
     })]
 
 

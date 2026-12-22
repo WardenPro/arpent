@@ -428,8 +428,15 @@ describe('ResultsMap', () => {
       lng: 6.18,
       lat: 48.69,
       zoom: 10,
-      zone: { source: 'commune', code: '54395', label: 'Nancy', value: 2400 },
+      zone: { source: 'commune', code: '54395', label: 'Nancy', value: 2400, estimated: false },
     })
+    const rents = { reference_ppsqm: 12.4 }
+    const reference = { source: 'Carte des loyers', year: 2025, surface: 52, furnished: false }
+    rerender({ choropleth: { ...PRICES, reference, rents: new Map([['54395', rents]]) } })
+    fire('click', at)
+    expect(props.onMapClick).toHaveBeenLastCalledWith(
+      expect.objectContaining({ zone: expect.objectContaining({ rents, estimated: true }) }),
+    )
     rerender({ choropleth: { ...PRICES, source: 'section', unit: ['section', 'sections'] } })
     calls.under = [{ properties: { code: '54395000AB', label: 'Nancy · section AB', value: null } }]
     fire('click', at)

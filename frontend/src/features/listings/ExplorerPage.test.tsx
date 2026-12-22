@@ -52,6 +52,35 @@ describe('ExplorerPage', () => {
     expect(screen.getByText(/Médiane de la sélection/)).toBeInTheDocument()
   })
 
+  it('filters the rentals on furnished: request, chip, saved search, then a sale drops it', async () => {
+    let saved: { name?: string; query?: string } = {}
+    const spy = stubApi({
+      '/api/v1/listings': () => ({ body: makePage([makeCard('a')]) }),
+      'POST /api/v1/me/searches': async (_url, request) => {
+        saved = (await request.json()) as typeof saved
+        return { status: 500, body: {} }
+      },
+    })
+    const { location } = renderPage(<ExplorerPage />, { path: '/annonces?kind=for_rent' })
+    await screen.findAllByRole('article')
+    await userEvent.click(screen.getByRole('button', { name: 'Filtres' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Non meublé' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Appliquer' }))
+    expect(location.current).toBe('/annonces?furnished=false&kind=for_rent')
+    await waitFor(() => expect(queries(spy).at(-1)?.searchParams.get('furnished')).toBe('false'))
+    await userEvent.click(screen.getByRole('button', { name: 'Sauvegarder' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() =>
+      expect(saved).toMatchObject({ name: 'Non meublé', query: 'furnished=false&kind=for_rent' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer' }))
+    expect(screen.getByRole('button', { name: 'Retirer Non meublé' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Vente' }))
+    expect(location.current).toBe('/annonces')
+    expect(screen.queryByRole('button', { name: 'Retirer Non meublé' })).not.toBeInTheDocument()
+    await waitFor(() => expect(queries(spy).at(-1)?.searchParams.has('furnished')).toBe(false))
+  })
+
   it('searches from the box, shows chips, and removes them', async () => {
     const spy = stubApi({
       '/api/v1/listings': () => ({ body: makePage([makeCard('a')]) }),
@@ -212,6 +241,21 @@ describe('ExplorerPage — saved searches and favourites', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(spy.mock.calls.some(([r]) => (r as Request).method === 'POST')).toBe(true)
+  })
+
+  it('saves a sale without the rentals’ filter left in its address', async () => {
+    let query: string | undefined
+    stubApi({
+      '/api/v1/listings': () => ({ body: makePage([makeCard('a')]) }),
+      'POST /api/v1/me/searches': async (_u, req) => {
+        query = ((await req.json()) as { query: string }).query
+        return { status: 500, body: {} }
+      },
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces?city=Nancy&furnished=true' })
+    await userEvent.click(screen.getByRole('button', { name: /Sauvegarder/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(query).toBe('city=Nancy'))
   })
 
   it('ticks the veille IA with its kinds and rhythm when saving', async () => {

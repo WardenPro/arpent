@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections.abc import Callable
 from typing import Annotated, Optional
 
@@ -94,6 +95,11 @@ class SearchFilters(BaseModel):
     # token. Useful for "all listings in a department" searches.
     department: Optional[str] = None
     near: Optional[NearFilter] = None
+
+    # Rental state: True = furnished, False = unfurnished, None = no constraint.
+    # An ad that does not say is dropped by either value: unknown is not
+    # unfurnished. No adapter sends it upstream; `matches` applies it.
+    furnished: Optional[bool] = None
 
     # Seller type
     seller_kind: Optional[str] = None   # "private" | "pro"
@@ -318,6 +324,133 @@ def _listing_matches_property_type(l: Listing, pt: str) -> bool:
     return False
 
 
+# ---------- furnished / unfurnished ----------
+
+# In the normal form below, `meublx` is "meublé" written with its accent. Folding
+# it away would merge the adjective with the noun: "loué meublé" and "meuble TV".
+_M = r"(?:meublxe?s?|meublees?|meubles?)"
+# Without the accent, only the feminine is surely the adjective. "MEUBLE" is
+# read as one in a title, or right after the word for what is let, never as in
+# "un meuble vasque".
+_HOME = (r"(?:appartements?|apparts?|appt?|studios?|studettes?|[tf]\s?\d(?: ?bis)?|pieces?|chambres?|"
+         r"maisons?|villas?|logements?|duplex|lofts?|colocations?|residences?|biens?|m2)")
+_RENTED = r"(?:locations?|louer?|loues?|louees?|bail|baux)"
+_FULLY = r"(?:(?:entierement|completement|totalement|tout|toute|bien|est|sont) )*"
+_BARE_NOUN = (r"(?<!\bun )(?<!\ble )(?<!\bles )(?<!\bdes )(?<!\bdu )(?<!\bde )(?<!\bce )(?<!\bavec )"
+              r"\bmeubles?\b(?! (?:tv|tele\w*|vasques?|de|du|sous|hauts?|bas|eviers?|sur|lavabos?|a|en)\b)")
+
+# Phrases that hold the word and say nothing of the home itself.
+_NOT_THE_HOME = re.compile("|".join((
+    r"\bmeublx?e?s? (?:de|du) tourisme",
+    r"\b(?:loueur|loueurs|activite|statut|regime|fiscalite)(?: \w+){0,3} (?:en |de )?" + _M + r"\b",
+    # "cuisine équipée et meublée": one room, and only in the feminine, so that
+    # "studio avec cuisine équipée meublé" still speaks of the studio.
+    r"\b(?:cuisines?|kitchenettes?|salles? de bains?|salles? d eau|sdb|sde|terrasses?|entrees?|"
+    r"buanderies?|verandas?)(?:[ ,]+(?:est|et|toute|bien|entierement|totalement|completement|semi|"
+    r"americaine|amenagees?|equipees?|ouvertes?|fermees?|separees?|independantes?|integrees?|"
+    r"modernes?|neuves?|recentes?|fonctionnelles?))*[ ,]+(?:meublxes?|meublees?)\b",
+    r"\b(?:sejour|salon|dressing|placard|balcon)s? (?:" + _FULLY + r")meublxs?\b",
+)))
+_MAYBE = (r"(?:possibilites?|possibles?|possiblement|eventuel\w*|options?|choix|demande|souhait\w*|"
+          r"besoin|envisageable|peut|peuvent|pourra|pouvant|potentiel\w*|semi|partiellement|"
+          r"partielle?|partie|si)")
+_AMBIGUOUS = re.compile("|".join((
+    # "meublé ou non", "vide ou meublé", "meublé / non meublé"
+    _M + r" ?(?:ou|/|et/ou) ?(?:non|pas|vides?|nue?s?)\b",
+    _M + r" et (?:non " + _M + r"|vides?|nue?s?)\b",
+    r"\b(?:vides?|nue?s?|non " + _M + r"|non) ?(?:ou|et|/|et/ou) ?(?:en )?" + _M + r"\b",
+    # "possibilité meublé", "peut être loué meublé", "semi-meublé", "meublé sur demande"
+    r"\b" + _MAYBE + r"(?: [\w/]+){0,4}? " + _M + r"\b",
+    r"\b" + _M + r"(?: [\w/]+){0,2}? " + _MAYBE + r"\b",
+)))
+_UNFURNISHED = re.compile("|".join((
+    r"\b(?:non|pas|ni)(?: (?:loue|louee|est|entierement))? " + _M + r"\b",
+    _M + r" ?: ?non\b",
+    r"\b(?:loue|loues|louee|louees) (?:vides?|nue?s?)\b(?! de\b)",
+)))
+# Said of a let. In a sale ad they are a project or a vacancy ("idéal location
+# nue", "appartement vide"), not the state of the home.
+_LET_UNFURNISHED = re.compile("|".join((
+    r"\bsans (?:aucun )?meubles?\b",
+    r"\b(?:" + _RENTED + r"|" + _HOME + r") (?:vides?|nue?s?)\b"
+    r"(?! (?:de|des|du|d|sur|sanitaires?|ordures?|greniers?|a partir|a compter|depuis)\b)",
+)))
+_LET_FURNISHED = re.compile(r"\blocations? (?:en )?" + _M + r"\b")
+_FURNISHED = re.compile(r"\b(?:meublxe?s?|meublees?)\b|\b(?:" + _HOME + "|" + _RENTED + ") "
+                        + _FULLY + _BARE_NOUN)
+_FURNISHED_TITLE = re.compile(_FURNISHED.pattern + "|" + _BARE_NOUN)
+
+
+def _furnishing_text(text: Optional[str]) -> str:
+    # equivalent mutant: `fold` lowercases below, and a placeholder word says nothing of the state
+    s = re.sub(r"\bmeubl[éèê]", "meublx", unicodedata.normalize("NFC", text or "").lower())
+    s = re.sub(r"\(e\)", "", re.sub(r"[-‐‑–'’_]", " ", s))
+    # A line is a clause of its own: `fold` would glue it to the next one.
+    return " . ".join(fold(line) for line in s.splitlines())
+
+
+def furnished_from_text(title: Optional[str], description: Optional[str],
+                        *, for_sale: bool = False) -> Optional[bool]:
+    """Whether the ad's own words say the home is furnished; None when they do
+    not, or say two things.
+
+    `for_sale`: such an ad speaks of the letting it hopes for ("parfait pour une
+    location meublée"), which is not the state of the home it sells.
+    """
+    said: set[bool] = set()
+    for raw, furnished in ((title, _FURNISHED_TITLE), (description, _FURNISHED)):
+        text = _furnishing_text(raw)
+        # equivalent mutant: the full stop is what cuts the clause, whatever unknown word stands by it
+        text = _NOT_THE_HOME.sub(" . ", text)
+        if for_sale:
+            # equivalent mutant: the full stop is what cuts the clause, whatever unknown word stands by it
+            text = _LET_FURNISHED.sub(" . ", text)
+        if _AMBIGUOUS.search(text):
+            return None
+        negatives = (_UNFURNISHED,) if for_sale else (_UNFURNISHED, _LET_UNFURNISHED)
+        for pattern in negatives:
+            # equivalent mutant: the full stop is what cuts the clause, whatever unknown word stands by it
+            text, n = pattern.subn(" . ", text)
+            if n:
+                said.add(False)
+        if furnished.search(text):
+            said.add(True)
+    return said.pop() if len(said) == 1 else None
+
+
+# leboncoin's `furnished` attribute reads "Ce bien est" / "Meublé"; no recorded
+# page here holds one, so its raw key and codes (1, 2) are read too.
+_FURNISHED_LABEL_RE = re.compile(r"\b(?:ce bien est|(?:non )?meublee?|furnished)\b")
+_FURNISHED_VALUES = {
+    **dict.fromkeys(("meuble", "meublee", "oui", "1", "true", "furnished"), True),
+    **dict.fromkeys(("non meuble", "non meublee", "vide", "nu", "non", "0", "2", "false",
+                     "unfurnished"), False),
+}
+
+
+def site_furnished(l: Listing) -> Optional[bool]:
+    """What the site's own field says, None without one that can be read."""
+    for k, v in (l.attributes or {}).items():
+        if _FURNISHED_LABEL_RE.search(fold(k)):
+            # equivalent mutant: a placeholder is no known value, as an empty one
+            value = _FURNISHED_VALUES.get(fold((v or "").replace("-", " ")))
+            if value is not None:
+                return value
+    return None
+
+
+def listing_furnished(l: Listing) -> Optional[bool]:
+    """True = furnished, False = unfurnished, None = the ad does not say.
+
+    The site's own field first, the ad's words otherwise."""
+    said = site_furnished(l)
+    if said is not None:
+        return said
+    # equivalent mutant: a placeholder names no sale, as an empty text
+    where = fold(f"{l.category or ''} {l.url or ''}")
+    return furnished_from_text(l.title, l.description, for_sale="vente" in where or "achat" in where)
+
+
 def _matches_range(
     listing: Listing, read: Callable[[Listing], float | None],
     minimum: float | None, maximum: float | None,
@@ -361,6 +494,9 @@ def matches(l: Listing, f: SearchFilters) -> bool:
         for feat in f.features:
             if not listing_has_feature(l, feat):
                 return False
+
+    if f.furnished is not None and listing_furnished(l) is not f.furnished:
+        return False
 
     # Vehicle labels are compared through `fold` (lowercase + accents
     # stripped): leboncoin writes "Citroën" and "Électrique", callers type

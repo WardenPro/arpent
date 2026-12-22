@@ -26,6 +26,7 @@ from .filters import (
     listing_brand,
     listing_dpe,
     listing_fuel,
+    listing_furnished,
     listing_gearbox,
     listing_mileage,
     listing_model,
@@ -69,6 +70,7 @@ def property_fields(listing: Listing, property_type: str | None) -> dict[str, An
         "surface": listing_surface(listing),
         "rooms": listing_rooms(listing),
         "dpe": listing_dpe(listing),
+        "furnished": listing_furnished(listing),
     }
 
 

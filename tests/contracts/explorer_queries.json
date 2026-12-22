@@ -23,6 +23,14 @@
     "query": "department=2A&dpe_max=C&kind=for_rent&rooms_min=2&surface_min=42.5"
   },
   {
+    "filters": { "kind": "for_rent", "city": "Nancy", "furnished": true },
+    "query": "city=Nancy&furnished=true&kind=for_rent"
+  },
+  {
+    "filters": { "kind": "for_rent", "city": "Nancy", "furnished": false },
+    "query": "city=Nancy&furnished=false&kind=for_rent"
+  },
+  {
     "filters": {
       "near": "43.1748,5.6045",
       "radius_km": 10,

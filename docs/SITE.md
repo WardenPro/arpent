@@ -71,7 +71,10 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   seulement sur `/notifications`, et une recherche ne se supprime pas depuis
   le chat. Une tâche de fond ou planifiée n'a pas ces outils ;
 - **la carte** sur `/carte` (`GET /api/v1/map/communes?bbox=`) : prix de
-  vente au m² par commune dans la zone affichée (six classes), bulles orange
+  vente au m² par commune dans la zone affichée (six classes), ou, en
+  Location (`kind=for_rent`), loyer estimé au m² de la Carte des loyers
+  (`ref_rents` ; à défaut la médiane de nos annonces, donnée à côté dans tous
+  les cas ; voir [l'exploitation](EXPLOITATION.md)), bulles orange
   du nombre d'annonces actives, fonds Plan / Satellite / 3D, barre « Décrivez
   le bien » qui centre la carte sur la commune nommée, et panneau de commune
   menant à l'explorateur pré-filtré ;

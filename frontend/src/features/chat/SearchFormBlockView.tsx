@@ -2,7 +2,9 @@ import { Check, Search } from 'lucide-react'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import type { SearchField, SearchFormBlock } from '../../api/chats'
 import type { SearchCriteria } from '../../api/client'
+import { FURNISHED_CHOICES } from '../../lib/furnished'
 import {
+  asksFurnished,
   FIELD_ORDER,
   fromDraft,
   GOALS,
@@ -55,9 +57,13 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
     type === 'apartment' ||
     type === 'house' ||
     (type !== 'land' && type !== 'parking' && block.fields.includes('rooms_min'))
-  const fields = FIELD_ORDER.filter((f) =>
-    f === 'rooms_min' ? rooms(shown.property_type) : block.fields.includes(f),
-  )
+  // So is a rental. An answered card that never asked says nothing of it.
+  const furnished =
+    asksFurnished(shown) && (!answered || block.fields.includes('furnished') || !!shown.furnished)
+  const fields = FIELD_ORDER.filter((f) => {
+    if (f === 'rooms_min') return rooms(shown.property_type)
+    return f === 'furnished' ? furnished : block.fields.includes(f)
+  })
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
     setEmpty(false)
@@ -105,7 +111,9 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
             name={`${id}-transaction`}
             options={TRANSACTIONS}
             value={shown.transaction}
-            onChange={(v) => set({ transaction: v })}
+            onChange={(v) =>
+              set({ transaction: v, furnished: v === 'rent' ? draft.furnished : '' })
+            }
           />
         )
       case 'property_type':
@@ -116,7 +124,24 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
             name={`${id}-type`}
             options={PROPERTY_TYPES}
             value={shown.property_type}
-            onChange={(v) => set({ property_type: v, rooms_min: rooms(v) ? draft.rooms_min : '' })}
+            onChange={(v) =>
+              set({
+                property_type: v,
+                rooms_min: rooms(v) ? draft.rooms_min : '',
+                furnished: v === 'land' || v === 'parking' ? '' : draft.furnished,
+              })
+            }
+          />
+        )
+      case 'furnished':
+        return (
+          <Choices
+            key={f}
+            legend="Meublé ou non"
+            name={`${id}-furnished`}
+            options={FURNISHED_CHOICES}
+            value={shown.furnished}
+            onChange={(v) => set({ furnished: v })}
           />
         )
       case 'goal':

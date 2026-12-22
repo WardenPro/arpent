@@ -1,7 +1,8 @@
 import type { Feature, FeatureCollection } from 'geojson'
 import { useMemo } from 'react'
-import type { CommunesMap } from '../../../api/client'
+import type { ByFurnishing, CommunesMap, MapReference } from '../../../api/client'
 import { useCommunes, type Bbox, type MapKind, type SectionsMap } from '../../../api/map'
+import type { RentFigures } from '../../map/rents'
 import { SECTIONS_MIN_ZOOM, useSections } from '../../map/sections'
 
 /**
@@ -25,9 +26,18 @@ export interface ChoroplethZone {
   /** Sales-weighted €/m² over the box; null when nothing in it is priced. */
   medianPpsqm: number | null
   sales: number
+  /** Rentals only: the national estimate, over the box. */
+  referencePpsqm?: number
   rents?: number
+  /** The rents of each side, furnished or not; none for sales, or once one side is asked for. */
+  byFurnishing?: ByFurnishing | null
   /** Priced units on screen: communes, sections… */
   units: number
+}
+
+/** The rents of one commune, and how those of our ads split between furnished and not. */
+export interface CommuneRents extends RentFigures {
+  split?: ByFurnishing | null
 }
 
 export interface Choropleth {
@@ -42,6 +52,14 @@ export interface Choropleth {
   /** Up to five cut points between the six colours of the palette. */
   breaks: number[]
   zone: ChoroplethZone | null
+  /** Rentals only: the side asked for, unset for all of them. */
+  furnished?: boolean
+  /** What the rents mix or leave out, in the server's words. */
+  caveats?: string[]
+  /** Rentals only: the national estimates painted; none, and the rents are our ads'. */
+  reference?: MapReference
+  /** Rentals only, by commune code. */
+  rents?: Map<string, CommuneRents>
   /** The box is too wide for this source to draw: nothing is painted. */
   tooWide: boolean
   /** Dense box: only the busiest polygons were sent. */
@@ -68,10 +86,32 @@ export function fromCommunes(map: CommunesMap): Choropleth {
       ? {
           medianPpsqm: map.zone.median_ppsqm ?? null,
           sales: map.zone.sales,
+          referencePpsqm: map.zone.reference_ppsqm ?? undefined,
           rents: map.zone.rents ?? undefined,
+          byFurnishing: map.zone.by_furnishing ?? undefined,
           units: map.zone.communes,
         }
       : null,
+    furnished: map.furnished ?? undefined,
+    caveats: map.caveats,
+    reference: map.reference ?? undefined,
+    rents: new Map(
+      map.communes.flatMap((c) =>
+        c.by_furnishing || map.reference
+          ? [
+              [
+                c.code_commune,
+                {
+                  reference_ppsqm: c.reference_ppsqm,
+                  median_ppsqm: c.median_ppsqm,
+                  rents: c.rents,
+                  split: c.by_furnishing,
+                },
+              ] as const,
+            ]
+          : [],
+      ),
+    ),
     tooWide: map.too_wide,
     truncated: map.truncated,
   }
@@ -137,8 +177,9 @@ export function useChoropleth(
   bbox: Bbox | null,
   kind: MapKind,
   source: ChoroplethSource = DEFAULT_SOURCE,
+  furnished?: boolean,
 ): ChoroplethState {
-  const communes = useCommunes(source === 'commune' ? bbox : null, kind)
+  const communes = useCommunes(source === 'commune' ? bbox : null, kind, furnished)
   const sections = useSections(source === 'section' ? bbox : null)
   const query = source === 'section' ? sections : communes
   // A new object makes MapLibre reload every polygon, even on a row hover.
