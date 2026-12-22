@@ -233,7 +233,8 @@ describe('OfferBlock', () => {
     // Emptied, it is « no amount » again, not zero euros.
     await user.clear(field)
     expect(await screen.findByText('Première offre')).toBeInTheDocument()
-    expect(asked(spy).at(-1)).toBe(`GET ${OFFER}`)
+    // The kept figures show at once; the request that refreshes them leaves after.
+    await waitFor(() => expect(asked(spy).at(-1)).toBe(`GET ${OFFER}`))
   })
 
   it('refuses an amount out of range, says why, and sends nothing', async () => {
