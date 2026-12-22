@@ -86,7 +86,8 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   site doit d'abord être ajouté à l'écran d'accueil (`worker/push.py`,
   `public/sw.js`) ;
 - **l'accueil** sur `/` : une question part directement à l'assistant, et
-  les conversations, nouveautés, recherches et agents sont à portée ;
+  les conversations sont rangées par jour ; dessous, chaque recherche
+  sauvegardée montre ses premiers biens, et les favoris leur description ;
 - **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
   (coût estimé et tokens, `ARPENT_QUOTA_USD` / `ARPENT_QUOTA_TOKENS`), montré par
   la jauge « Votre mois » ;

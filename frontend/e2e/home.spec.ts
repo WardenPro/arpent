@@ -17,7 +17,10 @@ test('home: ask straight away, pick up the alerts', async ({ page }) => {
   // e2e/server.py saved « La Ciotat » with alerts: its news are on the home page.
   const news = page.getByRole('region', { name: 'Nouveautés' })
   await expect(news.getByRole('link').first()).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Vos recherches' })).toContainText('La Ciotat')
+  // The saved search shows its first ads, not just its name.
+  const searches = page.getByRole('region', { name: 'Vos recherches' })
+  await expect(searches).toContainText('La Ciotat')
+  await expect(searches.getByRole('article').first()).toBeVisible()
   await accessible(page)
   await page.getByLabel('Votre question').fill('Des appartements vue mer à La Ciotat ?')
   await page.getByRole('button', { name: 'Demander à l’assistant' }).click()
