@@ -59,7 +59,8 @@ pièces à Nancy ») et la carte s'y centre.
 - **Accueil** : poser une question, reprendre une conversation, voir les
   premiers biens de ses recherches et ses favoris, photos comprises.
 - **Alertes** : nouvelles annonces et baisses de prix des recherches
-  sauvegardées, dans le site et par e-mail.
+  sauvegardées, baisses de prix des favoris, dont le site relit les prix chaque
+  jour ; dans le site, par e-mail et sur le téléphone.
 - **Documents** : vos PDF (compromis, diagnostics, offre de prêt) lus par
   l'assistant.
 - **Comptes sur invitation**, quota mensuel par personne, administration.
