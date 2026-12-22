@@ -11,7 +11,7 @@ export function News() {
   return (
     <section
       aria-label="Nouveautés"
-      className="flex max-w-full min-w-0 items-center gap-3 rounded-full border border-line bg-panel px-4 py-1 text-sm"
+      className="col-span-full row-start-2 flex max-w-full min-w-0 items-center justify-self-start gap-3 rounded-full border border-line bg-panel px-4 py-1 text-sm @5xl:max-w-1/2 @5xl:shrink-0"
     >
       <BellRing size={18} aria-hidden="true" className="shrink-0 text-accent-fg" />
       <Link

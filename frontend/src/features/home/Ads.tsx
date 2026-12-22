@@ -64,7 +64,7 @@ interface TileProps {
 export function AdTile({ card, described = false, kept }: TileProps) {
   return (
     <article className="group relative flex min-h-0 min-w-0 flex-col">
-      <Photo card={card} className="aspect-[4/3] @5xl:aspect-auto @5xl:min-h-0 @5xl:flex-1" />
+      <Photo card={card} className="aspect-[4/3] @5xl:min-h-0 @5xl:flex-1" />
       <div className="mt-2">
         <Price card={card} />
         <SinceKept card={card} kept={kept} />
@@ -97,7 +97,7 @@ export function AdRow({ card, alone, kept, checkedAt }: RowProps) {
   const checked = checkedAt ? `prix vérifié le ${formatDay(checkedAt)}` : null
   return (
     <article className="group relative flex min-h-0 min-w-0 gap-4">
-      <Photo card={card} className="min-h-32 w-2/5 shrink-0 @5xl:min-h-0" />
+      <Photo card={card} className="min-h-32 w-2/5 shrink-0 @5xl:aspect-[4/3] @5xl:min-h-0" />
       <div className="min-w-0 flex-1 overflow-hidden">
         <Price card={card} />
         <SinceKept card={card} kept={kept} />

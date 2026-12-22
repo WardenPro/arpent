@@ -11,7 +11,7 @@ import { usePages } from './usePages'
 
 const TITLE = 'Favoris'
 const SHOWN = 2
-// Two rows of the same height; alone, a favourite takes the whole block.
+// Two favourites share the available height equally.
 // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
 const ROWS = 'grid min-h-0 flex-1 grid-cols-1 gap-4 @5xl:auto-rows-[minmax(0,1fr)]'
 

@@ -230,6 +230,31 @@ main > article aside a.bg-accent-strong:hover {
     justify-self: center;
   }
 }
+/* Match the home page's two-column layout (@5xl). Keep the search tabs at
+   the same height when switching from a full search to an empty one. */
+@container (min-width: 64rem) {
+  .home-panels {
+    grid-template-rows: 44% minmax(0, 1fr);
+  }
+  .home-panels > section:has(> .home-notice, article:only-child) {
+    align-self: start;
+    max-height: 100%;
+  }
+  /* With no results and at most one favourite, both fit below the question.
+     Give a long conversation list the right column, even on a short screen.
+     Keep paged favourites in place when the last page has just one ad. */
+  .home-panels:has([aria-labelledby='home-searches'] > .home-notice):has(
+      [data-many-chats='true']
+    ):not(:has(article + article, .home-pager)) {
+    grid-template-rows: 44% auto minmax(0, 1fr);
+
+    > [aria-labelledby='home-chats'] {
+      grid-area: 1 / 2 / -1;
+      align-self: start;
+      max-height: 100%;
+    }
+  }
+}
 @container workspace (min-width: 62rem) {
   .workspace-page:is(.documents-page, .account-page, .admin-page),
   .notification-columns {
