@@ -801,3 +801,9 @@ def test_the_context_of_a_mention_is_bounded():
     rules = [r for r in S.IMMO_RULES if r.flag == "occupe_loue"]
     assert not S.text_penalties(near + "libre à la vente", rules)
     assert S.text_penalties(far + "libre à la vente", rules)
+
+
+def test_a_cohort_larger_than_full_counts_as_full():
+    full, more = (S.confidence(cohort_size=n, cohort_values=[100.0] * 5, comparability_score=0.5)
+                  for n in (S.FULL_COHORT, 10 * S.FULL_COHORT))
+    assert full == more == (0.5, "medium")

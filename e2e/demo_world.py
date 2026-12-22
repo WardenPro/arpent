@@ -391,6 +391,9 @@ def build_listings(path: Path, now: int) -> int:
                         (now - 55 * day, round(cut["price"] * 1.03, -2), now - 17 * day),
                         (now - 16 * day, cut["price"], now)],
         }
+        # Online for 200 days at one price, for « Prix d'offre conseillé »: demo008,
+        # a La Ciotat sale asked at the price of its neighbours.
+        conn.execute("UPDATE listings SET posted_at = ? WHERE id = 'demo008'", (now - 200 * day,))
         # Every other ad has the one level `store.upsert_listings` writes at
         # first sight: a price that never moved.
         levels = [(lid, *level) for lid, history in moved.items() for level in history]

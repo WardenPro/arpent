@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import StringConstraints
 
 from ... import cars
-from ...tools import borrowing, cache_search, environs, listing_budget, query_parse
+from ...tools import borrowing, cache_search, environs, listing_budget, listing_offer, query_parse
 from ...tools.cache_search import CacheQuery
 from ..schemas import (
     ApiError,
@@ -23,6 +23,7 @@ from ..schemas import (
     ListingBudget,
     ListingCard,
     ListingDetail,
+    ListingOffer,
     ParsedQuery,
     SearchPage,
 )
@@ -129,4 +130,26 @@ async def get_budget(
     found = listing_budget.build(row, down_payment, terms)
     if found is None:
         raise HTTPException(status_code=404, detail="pas de budget pour cette annonce")
+    return found
+
+
+@router.get(
+    "/{listing_id}/offer",
+    response_model=ListingOffer,
+    responses={404: {"model": ApiError}, **_UNAVAILABLE},
+)
+async def get_offer(
+    listing_id: ListingId,
+    works: Annotated[Optional[float], Query(
+        ge=0, le=1e9, description="Travaux à prévoir, en euros")] = None,
+) -> Any:
+    """Combien proposer pour une annonce en vente : première offre, offre visée
+    et plafond, chaque ajustement avec sa source.
+
+    Le calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de
+    ventes comparables, `status` vaut `refused` et `reason` dit pourquoi.
+    """
+    found = await _run(listing_offer.find, listing_id, works)
+    if found is None:
+        raise HTTPException(status_code=404, detail="annonce introuvable")
     return found

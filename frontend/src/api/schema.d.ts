@@ -775,6 +775,30 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/listings/{listing_id}/offer': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Offer
+     * @description Combien proposer pour une annonce en vente : première offre, offre visée
+     *     et plafond, chaque ajustement avec sa source.
+     *
+     *     Le calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de
+     *     ventes comparables, `status` vaut `refused` et `reason` dit pourquoi.
+     */
+    get: operations['get_offer_api_v1_listings__listing_id__offer_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/building': {
     parameters: {
       query?: never
@@ -2530,6 +2554,22 @@ export interface components {
       /** Zipcode */
       zipcode?: string | null
     }
+    /**
+     * ListingOffer
+     * @description « Prix d'offre conseillé » : `advice`, ou la raison (`reason`) de son absence.
+     */
+    ListingOffer: {
+      advice?: components['schemas']['OfferAdvice'] | null
+      /** Listing Id */
+      listing_id: string
+      /** Reason */
+      reason?: string | null
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'advice' | 'refused'
+    }
     /** LoginIn */
     LoginIn: {
       /** Email */
@@ -2898,6 +2938,102 @@ export interface components {
     NotificationsRead: {
       /** Ids */
       ids?: number[] | null
+    }
+    /**
+     * OfferAdvice
+     * @description What to offer for an ad on sale. An estimate, never above the asking price.
+     */
+    OfferAdvice: {
+      /** Assumptions */
+      assumptions: string[]
+      /**
+       * Ceiling
+       * @description Plafond à ne pas dépasser
+       */
+      ceiling: number
+      /**
+       * Checks
+       * @description À vérifier avant d'offrir, non compté dans le prix
+       */
+      checks: string[]
+      /**
+       * Confidence
+       * @description Sous `medium`, aucun prix n'est donné
+       * @enum {string}
+       */
+      confidence: 'medium' | 'high'
+      /**
+       * Gap Pct
+       * @description Écart du prix affiché, travaux compris, aux ventes proches ; négatif en dessous
+       */
+      gap_pct: number
+      /** Lines */
+      lines: components['schemas']['OfferLine'][]
+      /**
+       * Margin Pct
+       * @description Précision de la médiane des ventes, en ± %
+       */
+      margin_pct: number
+      /** N Sales */
+      n_sales: number
+      /**
+       * Opening
+       * @description Première offre
+       */
+      opening: number
+      /**
+       * Position
+       * @description Le prix affiché, travaux compris, contre les ventes proches
+       * @enum {string}
+       */
+      position: 'below' | 'at' | 'above'
+      /**
+       * Price
+       * @description Prix affiché
+       */
+      price: number
+      /** Radius M */
+      radius_m: number
+      /**
+       * Target
+       * @description Offre visée : la somme des lignes
+       */
+      target: number
+      /** Verdict */
+      verdict: string
+      /**
+       * Works
+       * @description Travaux saisis par le lecteur ; 0 : non comptés
+       */
+      works: number
+    }
+    /**
+     * OfferLine
+     * @description One step from the nearby sales to the target; the amounts add up to it.
+     */
+    OfferLine: {
+      /**
+       * Amount
+       * @description En euros, signé ; absent quand rien n'est compté
+       */
+      amount?: number | null
+      /**
+       * Assumed
+       * @description Une hypothèse, pas une mesure
+       * @default false
+       */
+      assumed: boolean
+      /** Detail */
+      detail: string
+      /**
+       * Key
+       * @enum {string}
+       */
+      key: 'sales' | 'works' | 'asking' | 'time' | 'cuts' | 'rounding'
+      /** Label */
+      label: string
+      /** Source */
+      source?: string | null
     }
     /** ParsedQuery */
     ParsedQuery: {
@@ -6722,6 +6858,58 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['Environs']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  get_offer_api_v1_listings__listing_id__offer_get: {
+    parameters: {
+      query?: {
+        /** @description Travaux à prévoir, en euros */
+        works?: number | null
+      }
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ListingOffer']
         }
       }
       /** @description Not Found */

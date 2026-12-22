@@ -272,6 +272,26 @@ def test_whoever_used_the_least_pays_for_an_ad_they_share():
     assert [allowance.payer(["a", "b"]) for _ in range(4)] == ["b", "a", "b", None]
 
 
+def test_what_a_reading_leaves_behind(base):
+    uid = _user()
+    now = int(time.time())
+    _store(base, "a")
+    _store(base, "b")
+    _fav(uid, "a", "b")
+    _search(uid, "city=Metz")
+    with db.session() as s:
+        s.add(PriceReading(target="a", user_id=uid, tried_at=now - 9 * DAY, misses=3))
+        s.commit()
+    run(Server({"a": 1}), now=now)
+    # Found, the ad starts afresh; missing from the shared page, it is alone for a month.
+    assert (_reading("a").tried_at, _reading("a").misses) == (now, 0)
+    b = _reading("b")
+    assert (b.tried_at, b.misses, b.alone_until) == (0, 0, now + 30 * DAY)
+    with db.session() as s:
+        area, = s.scalars(select(PriceReading.target).where(PriceReading.target.like("search:%")))
+    assert len(area) == len("search:") + 40
+
+
 def test_an_ad_missing_from_a_shared_page_was_never_read(base):
     uid = _user()
     for lid in ("a", "b"):
@@ -483,7 +503,8 @@ def test_a_search_left_alone_does_not_hold_back_the_others(base, monkeypatch, ca
     monkeypatch.setenv("ARPENT_CARS", cars)
     uid = _user()
     with db.session() as s:
-        for i, query in enumerate(("kind=car&city=Nancy", "price_max=100000", "city=Metz")):
+        for i, query in enumerate(("kind=car&city=Nancy", "price_max=100000",
+                                   "city=Nancy&price_max=cher", "city=Metz")):
             s.add(SavedSearch(user_id=uid, name=query, query=query, alert_new=True, created_at=i + 1))
         s.commit()
     server = Server({"n": 1})
@@ -632,7 +653,8 @@ def test_its_own_ceiling_holds_across_restarts(base, monkeypatch):
     # Another process knows only what is in the database.
     assert run(server, now=now).calls == 0
     assert _day().usd == pytest.approx(0.0045)
-    assert run(server, now=now + DAY).calls == 3  # a new day, a new ceiling
+    # A new day, a new ceiling. An hour more: the ads read above carry the real time, later than `now`.
+    assert run(server, now=now + DAY + 3600).calls == 3
 
 
 def test_a_crash_in_the_middle_of_a_call_still_counts(base, monkeypatch):
