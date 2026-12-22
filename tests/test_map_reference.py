@@ -212,6 +212,16 @@ def test_an_ad_beside_another_communes_sales_keeps_its_own(explorer):  # noqa: F
     assert not _props(_rents(), "54999")
 
 
+def test_without_an_estimate_each_cell_keeps_the_rent_of_its_own_ads(explorer):  # noqa: F811
+    _write(explorer, _ref("54999", 9.0))
+    _add_ads(explorer, [
+        _map_ad("cheap", *FAR, kind="for_rent", insee="54998", city="Voisine", price=500),
+        _map_ad("dear", FAR[0] + 0.03, FAR[1], kind="for_rent", insee="54998", city="Voisine", price=700)])
+    drawn = _props(_rents(), "54998")
+    assert {(p["value"], p["value_source"]) for p in drawn} == {(12.0, "ads")}
+    assert sorted(p["cell_value"] for p in drawn) == [10.0, 14.0]
+
+
 def test_departements_weigh_their_communes_by_the_ads_of_the_model(explorer):  # noqa: F811
     _write(explorer,
            # Alsace-Moselle has no sales in DVF: coloured all the same.
