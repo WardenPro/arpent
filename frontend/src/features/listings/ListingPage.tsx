@@ -210,12 +210,10 @@ const BACK = '-my-2 inline-flex items-center gap-1 py-2 text-sm text-muted hover
 
 /**
  * « ← Annonces »: the explorer, or in the split view the list the ad came from.
- * An ad opened from a conversation goes back to that conversation instead, with
- * a small button to see the link as it was before, always to the explorer.
+ * An ad opened from a conversation goes back to that conversation instead.
  */
 function BackLink({ onBack }: { onBack?: () => void }) {
   const origin = useListingOrigin()
-  const [former, setFormer] = useState(false)
   if (onBack) {
     return (
       <button type="button" onClick={onBack} className={BACK}>
@@ -223,22 +221,10 @@ function BackLink({ onBack }: { onBack?: () => void }) {
       </button>
     )
   }
-  const chat = former ? undefined : origin?.chat
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
-      <Link to={chat ? `/chat/${chat}` : '/annonces'} className={BACK}>
-        <ArrowLeft size={15} /> {chat ? 'Retour à la conversation' : 'Annonces'}
-      </Link>
-      {origin && (
-        <button
-          type="button"
-          onClick={() => setFormer(!former)}
-          className="rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:bg-panel-hover hover:text-fg"
-        >
-          {former ? 'Nouvelle version' : 'Ancienne version'}
-        </button>
-      )}
-    </div>
+    <Link to={origin ? `/chat/${origin.chat}` : '/annonces'} className={BACK}>
+      <ArrowLeft size={15} /> {origin ? 'Retour à la conversation' : 'Annonces'}
+    </Link>
   )
 }
 

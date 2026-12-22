@@ -631,8 +631,6 @@ describe('ListingPage', () => {
       'true',
     )
     expect(screen.getByRole('link', { name: 'Annonces' })).toHaveAttribute('href', '/annonces')
-    // Nothing to compare: this link has not changed outside a conversation.
-    expect(screen.queryByRole('button', { name: /version/ })).not.toBeInTheDocument()
     expect(
       screen.getByRole('status', { name: 'Chargement de l’annonce' }).parentElement,
     ).toHaveProperty('className', 'mx-auto flex max-w-[1600px] flex-col gap-6 px-4 sm:px-8 py-6')
