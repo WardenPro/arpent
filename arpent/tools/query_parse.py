@@ -97,6 +97,17 @@ _ZIP = re.compile(r"\b(\d{5})\b")
 _DEPT = re.compile(r"\b(?:dept|departement|dpt)\s*(2[ab]|\d{2,3})\b")
 _DPE = re.compile(r"\bdpe\s*(?:max\s*)?([a-g])\b")
 
+# « meublé » as people type it, accent or not. « location vide » and « loué vide »
+# say it too, while « vide » alone is a cellar's, a view's or a « vide-grenier ».
+_EITHER = re.compile(r"\b(?:meublee?s? (?:ou|et) (?:non meublee?s?|non|vides?|pas)"
+                     r"|(?:non meublee?s?|vides?) (?:ou|et) meublee?s?)\b")
+_NOT_THE_HOME = re.compile(r"\b(?:cuisine|kitchenette)(?: (?:equipee|amenagee|et))* meublee\b")
+_UNFURNISHED = re.compile(r"\b(?:non|pas) meublee?s?\b"
+                          r"|\b(?:locations?|louer|louee?s?) (?:vides?|nue?s?)\b(?! greniers?\b)")
+_FURNISHED = re.compile(r"\bmeublee?s?\b")
+_BUY = re.compile(r"\b(?:achats?|acheter|achete|ventes?|vendre|vendue?s?|investir|investissement)\b")
+MAX_RENT = 10_000  # above, a budget is a purchase price
+
 CommuneLookup = Callable[[str], Optional[str]]
 
 # ------------------------------------------------------------- proximity
@@ -287,6 +298,28 @@ def _codes(text: str, filters: dict, chips: list) -> str:
     return text
 
 
+def _furnished(text: str, filters: dict, chips: list) -> str:
+    """« T2 meublé », « non meublé », « location vide ». « Meublé ou non » asks
+    for both, so it filters nothing; a let named with it stays one."""
+    text = _EITHER.sub(" ", text)
+    kitchen = _NOT_THE_HOME.search(text)
+    m, rest = _take(_UNFURNISHED, text)
+    if m is None and kitchen is None:
+        m, rest = _take(_FURNISHED, text)
+        value = True
+    else:
+        value = False
+    if m is None:
+        return text
+    filters["furnished"] = value
+    chips.append({"field": "furnished", "label": "Meublé" if value else "Non meublé"})
+    # The state of a home is what a tenant asks for: « T2 meublé » is a rental,
+    # unless the words or the budget say a purchase.
+    if not _BUY.search(text) and filters.get("price_max", 0) <= MAX_RENT:
+        filters["kind"] = "for_rent"
+    return rest
+
+
 def _features(text: str) -> tuple[list[str], str]:
     found = []
     for name, phrases in FEATURES.items():
@@ -342,6 +375,7 @@ def parse(text: str, lookup: Optional[CommuneLookup] = None) -> dict[str, Any]:
     folded = _proximity(folded, filters, near_chips)
     folded = _numbers(folded, filters, chips)
     folded = _codes(folded, filters, chips)
+    folded = _furnished(folded, filters, chips)
     features, folded = _features(folded)
     words = re.findall(r"\w+", folded)
     words = _words_filters(words, filters, chips)

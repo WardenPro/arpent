@@ -1714,6 +1714,15 @@ export interface components {
       zone_type?: string | null
     }
     /**
+     * ByFurnishing
+     * @description The two sides of a rent figure over all rentals. An ad that does not
+     *     say is in neither: `n` of the figure less both sides' counts them.
+     */
+    ByFurnishing: {
+      furnished: components['schemas']['FurnishingSide']
+      unfurnished: components['schemas']['FurnishingSide']
+    }
+    /**
      * CashflowFigures
      * @description One property's figures for the cash-flow, as `present_cashflow` takes
      *     them: a figure left out gets the calculator's stated default. The ranges
@@ -1725,6 +1734,16 @@ export interface components {
       co_ownership_annual?: number | null
       /** Down Payment */
       down_payment?: number | null
+      /**
+       * Furnished
+       * @description État auquel correspond le loyer : true meublé, false non meublé, null inconnu. Connu, les régimes de l'autre état sont comparés avec un loyer ajusté
+       */
+      furnished?: boolean | null
+      /**
+       * Furnished Premium Pct
+       * @description Prime du meublé en %, 0 à 100 ; par défaut celle de la commune (`insee`), sinon la moyenne nationale
+       */
+      furnished_premium_pct?: number | null
       /** Furniture Cost */
       furniture_cost?: number | null
       /**
@@ -1918,6 +1937,7 @@ export interface components {
     CommuneOut: {
       /** Ads */
       ads: number
+      by_furnishing?: components['schemas']['ByFurnishing'] | null
       /** Code Commune */
       code_commune: string
       /** Commune */
@@ -1943,6 +1963,11 @@ export interface components {
     CommunesMap: {
       /** Breaks */
       breaks: number[]
+      /**
+       * Caveats
+       * @default []
+       */
+      caveats: string[]
       /** Communes */
       communes: components['schemas']['CommuneOut'][]
       /**
@@ -1954,6 +1979,8 @@ export interface components {
       features: {
         [key: string]: unknown
       }[]
+      /** Furnished */
+      furnished?: boolean | null
       /** Too Wide */
       too_wide: boolean
       /**
@@ -1995,6 +2022,7 @@ export interface components {
       ads: number
       /** Bbox */
       bbox: number[]
+      by_furnishing?: components['schemas']['ByFurnishing'] | null
       /** Code */
       code: string
       /** Lat */
@@ -2143,6 +2171,24 @@ export interface components {
       /** Lng */
       lng?: number | null
     }
+    /**
+     * FurnishingSide
+     * @description The rentals announced as furnished, or as unfurnished. `n` always
+     *     counts them; the figures are null under three ads (`yields.MIN_RENTS`),
+     *     and `yield_pct` also where the block has no sale price to compare with.
+     */
+    FurnishingSide: {
+      /** N */
+      n: number
+      /** Rent Median */
+      rent_median?: number | null
+      /** Rent Ppsqm */
+      rent_ppsqm?: number | null
+      /** Sale Basis */
+      sale_basis?: string | null
+      /** Yield Pct */
+      yield_pct?: number | null
+    }
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -2205,6 +2251,8 @@ export interface components {
       first_seen_at?: number | null
       /** Fuel */
       fuel?: string | null
+      /** Furnished */
+      furnished?: boolean | null
       /** Gearbox */
       gearbox?: string | null
       /** Ges */
@@ -2309,6 +2357,8 @@ export interface components {
       first_seen_at?: number | null
       /** Fuel */
       fuel?: string | null
+      /** Furnished */
+      furnished?: boolean | null
       /** Gearbox */
       gearbox?: string | null
       /** Ges */
@@ -2382,6 +2432,8 @@ export interface components {
     MapListing: {
       /** City */
       city?: string | null
+      /** Furnished */
+      furnished?: boolean | null
       /** Id */
       id: string
       /**
@@ -2463,6 +2515,7 @@ export interface components {
     MapZone: {
       /** Ads */
       ads: number
+      by_furnishing?: components['schemas']['ByFurnishing'] | null
       /** Communes */
       communes: number
       /**
@@ -3281,6 +3334,8 @@ export interface components {
     SearchCriteria: {
       /** Budget Max */
       budget_max?: number | null
+      /** Furnished */
+      furnished?: boolean | null
       /** Goal */
       goal?: ('main_residence' | 'rental_investment') | null
       /** Notes */
@@ -3499,6 +3554,8 @@ export interface components {
     }
     /** ZoneCompare */
     ZoneCompare: {
+      /** Furnished */
+      furnished?: boolean | null
       /**
        * Kind
        * @enum {string}
@@ -3590,6 +3647,12 @@ export interface components {
     }
     /** ZoneRents */
     ZoneRents: {
+      by_furnishing?: components['schemas']['ByFurnishing'] | null
+      /**
+       * Caveats
+       * @default []
+       */
+      caveats: string[]
       /** Dominant Type */
       dominant_type?: string | null
       /** Median Ppsqm */
@@ -3615,12 +3678,20 @@ export interface components {
     }
     /** ZoneYield */
     ZoneYield: {
+      by_furnishing?: components['schemas']['ByFurnishing'] | null
+      /**
+       * Caveats
+       * @default []
+       */
+      caveats: string[]
       /** Gross Yield Pct */
       gross_yield_pct?: number | null
       /** N Rents */
       n_rents: number
       /** N Sales */
       n_sales: number
+      /** Rent Source */
+      rent_source?: string | null
       /** Sale Basis */
       sale_basis?: string | null
       /** Sale Ppsqm */
@@ -6053,6 +6124,8 @@ export interface operations {
         surface_min?: number | null
         surface_max?: number | null
         rooms_min?: number | null
+        /** @description true : meublé, false : non meublé. Une annonce qui ne le dit pas n'est retenue par aucun des deux */
+        furnished?: boolean | null
         dpe_max?: ('A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G') | null
         seller_kind?: ('private' | 'pro') | null
         brand?: string | null
@@ -6393,6 +6466,8 @@ export interface operations {
         /** @description ouest,sud,est,nord */
         bbox: string
         kind?: 'for_sale' | 'for_rent'
+        /** @description loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec la répartition dans by_furnishing */
+        furnished?: boolean | null
       }
       header?: never
       path?: never
@@ -6444,6 +6519,8 @@ export interface operations {
         surface_min?: number | null
         surface_max?: number | null
         rooms_min?: number | null
+        /** @description true : meublé, false : non meublé. Une annonce qui ne le dit pas n'est retenue par aucun des deux */
+        furnished?: boolean | null
         dpe_max?: ('A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G') | null
         seller_kind?: ('private' | 'pro') | null
         brand?: string | null
@@ -6639,6 +6716,8 @@ export interface operations {
         /** @description communes (INSEE) et/ou sections, séparées par des virgules ; la première est la référence */
         codes: string
         kind?: 'all' | 'apartment' | 'house'
+        /** @description loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec la répartition dans by_furnishing */
+        furnished?: boolean | null
       }
       header?: never
       path?: never

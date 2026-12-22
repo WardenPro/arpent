@@ -17,7 +17,7 @@ import time
 from typing import Any, Optional
 
 from .. import market, scoring, yields
-from ..duck import commune_key, commune_match, query
+from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -75,6 +75,11 @@ _LISTING_COLUMNS = """
     brand, model, year, mileage_km, fuel, gearbox, vehicle_type,
     lat, lng, description, first_seen_at, last_seen_at
 """
+
+
+def listing_columns() -> str:
+    """The columns of a listing row, `furnished` included as 1, 0 or NULL."""
+    return f"{_LISTING_COLUMNS}, {furnished_sql()} AS furnished"
 
 
 def res_for_zoom(zoom: float) -> int:
@@ -217,6 +222,7 @@ LISTING_CELL_METRICS = {
 _LISTING_CELL_SQL = """
 WITH pts AS (
     SELECT lat, lng, price, surface, mileage_km, year, city, insee_code,
+           property_type, {state} AS state,
            CASE WHEN surface > 0 THEN price / surface END AS ppsqm
     FROM lbc.listings
     WHERE removed_at IS NULL AND price IS NOT NULL
@@ -238,10 +244,34 @@ SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
        median(mileage_km)                 AS median_mileage,
        median(year)                       AS median_year,
        mode(city)                         AS commune,
-       mode(insee_code)                   AS code_commune
+       mode(insee_code)                   AS code_commune,
+       {split}
 FROM binned
 GROUP BY cell
 """
+
+
+def _listing_cell_sql(where: str, res: int) -> str:
+    return _LISTING_CELL_SQL.format(
+        where=where, res=int(res), state=furnished_sql(),
+        split=yields.split_columns("ppsqm", "state"))
+
+
+def _mesh_caveats(rows: list[dict], count: str, furnished: Optional[bool]) -> list[str]:
+    """One line for the whole mesh: the side asked for, or that its cells mix both."""
+    said = [c for r in rows
+            if (c := yields.furnishing_caveat(r[count], r["by_furnishing"], furnished))]
+    return [] if not said else [said[0] if furnished is not None else MESH_MIX_CAVEAT]
+
+
+def _split_rents(rows: list[dict], kind: Optional[str], filters: Optional[dict]) -> Optional[bool]:
+    """Give each cell of a rental mesh its `by_furnishing`; returns the side asked for."""
+    furnished = furnished_filter((filters or {}).get("furnished"))
+    for r in rows:
+        split = yields.by_furnishing(r, keep=kind == "for_rent" and furnished is None)
+        if kind == "for_rent":
+            r["by_furnishing"] = split
+    return furnished
 
 
 def _listing_cell_where(
@@ -274,11 +304,14 @@ def listing_cells(
     col = LISTING_CELL_METRICS.get(metric, "median_price")
     where, params = _listing_cell_where(bbox, kind, filters)
     rows = query(
-        _LISTING_CELL_SQL.format(where=where, res=int(res))
-        + f" ORDER BY n DESC LIMIT {CELL_LIMIT}",
+        _listing_cell_sql(where, res) + f" ORDER BY n DESC LIMIT {CELL_LIMIT}",
         tuple(params),
     )
-    return _collection(rows, res, metric, col, source="listings")
+    furnished = _split_rents(rows, kind, filters)
+    out = _collection(rows, res, metric, col, source="listings")
+    if kind == "for_rent":
+        out.update(furnished=furnished, caveats=_mesh_caveats(rows, "n", furnished))
+    return out
 
 
 # The yield mesh joins the two sides, so its metrics name both.
@@ -289,6 +322,10 @@ YIELD_CELL_METRICS = {
     "n_rent": "n_rent",
     "rent_median": "rent_median",
 }
+
+
+MESH_MIX_CAVEAT = ("loyers toutes locations confondues : meublées, non meublées et annonces "
+                   "sans indication ; un meublé se loue en général plus cher")
 
 
 def yield_cells(
@@ -306,11 +343,15 @@ def yield_cells(
     and call the ratio a yield.
     """
     col = YIELD_CELL_METRICS.get(metric, "yield_pct")
+    filters = dict(filters or {})
+    furnished = furnished_filter(filters.pop("furnished", None))
     fsql, fparams = filter_sql(filters, kind="for_rent")
     rows = yields.cell_yields(
-        bbox, res, filters_sql=fsql, filters_params=fparams, limit=CELL_LIMIT,
+        bbox, res, filters_sql=fsql, filters_params=fparams, furnished=furnished,
+        limit=CELL_LIMIT,
     )
-    return _collection(rows, res, metric, col, source="yield")
+    return {**_collection(rows, res, metric, col, source="yield"),
+            "furnished": furnished, "caveats": _mesh_caveats(rows, "n_rent", furnished)}
 
 
 def mesh(
@@ -361,7 +402,7 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 # Values we normalise ourselves at scrape time, so an exact match is right and
 # a substring one would let "A" (DPE) match every letter-A-containing label.
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
-FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS}
+FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS, "furnished"}
 
 # The same fixed patterns as sale_warning, before SQL pagination or aggregation.
 _SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALES)
@@ -384,6 +425,18 @@ SORTS = {
     "mileage_asc":  "mileage_km ASC NULLS LAST",
     "year_desc":    "year DESC NULLS LAST",
 }
+
+
+def furnished_filter(raw: Any) -> Optional[bool]:
+    """`true` / `false` from a filter dict or a query string, None when absent."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return raw
+    value = {"true": True, "1": True, "false": False, "0": False}.get(str(raw).strip().lower())
+    if value is None:
+        raise ValueError("furnished must be true or false")
+    return value
 
 
 def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[str, list]:
@@ -415,6 +468,10 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
         if raw:
             sql += f" AND lower(strip_accents({key})) = lower(strip_accents(?))"
             params.append(str(raw))
+    furnished = furnished_filter(filters.get("furnished"))
+    if furnished is not None:
+        # NULL equals neither value: an ad that does not say never passes.
+        sql += f" AND {furnished_sql()} = {int(furnished)}"
     return sql, params
 
 
@@ -455,7 +512,7 @@ def listings(
         where += " AND h3_latlng_to_cell(lat, lng, ?) = ?::UBIGINT"
         params += [int(cell[0]), str(cell[1])]
     rows = query(
-        f"""SELECT {_LISTING_COLUMNS} FROM lbc.listings
+        f"""SELECT {listing_columns()} FROM lbc.listings
             WHERE removed_at IS NULL AND {where}
             ORDER BY {SORTS.get(sort or "recent", SORTS["recent"])}
             LIMIT {int(limit)}""",
@@ -464,6 +521,7 @@ def listings(
     scores = score_rows(rows) if scored else {}
     out = []
     for r in rows:
+        r["furnished"] = as_bool(r["furnished"])
         if warning := scoring.sale_warning(r):
             r["price_warning"] = warning
         # The body is the bulk of the payload and the map points do not use it;
@@ -538,11 +596,12 @@ def listing(listing_id: str) -> Optional[dict]:
     flat, the comparable ads for a car.
     """
     rows = query(
-        f"SELECT {_LISTING_COLUMNS} FROM lbc.listings WHERE id = ?", (listing_id,)
+        f"SELECT {listing_columns()} FROM lbc.listings WHERE id = ?", (listing_id,)
     )
     if not rows:
         return None
     row = rows[0]
+    row["furnished"] = as_bool(row["furnished"])
     detail: dict[str, Any] = {"listing": row}
     if row.get("kind") == "car":
         scored = score_cars_batch([row]).get(listing_id)
@@ -629,8 +688,10 @@ WITH inside AS (
 """
 
 
-def cell(res: int, cell_id: str) -> Optional[dict]:
-    """Dossier for one mesh: its stats, the sales inside it, the listings on it."""
+def cell(res: int, cell_id: str, *, furnished: Optional[bool] = None) -> Optional[dict]:
+    """Dossier for one mesh: its stats, the sales inside it, the listings on it.
+
+    `furnished` narrows its rent only, as it narrows the yield mesh."""
     rows = query(
         f"SELECT {_CELL_COLUMNS} FROM dvf_h3 WHERE res = ? AND cell = ?::UBIGINT",
         (res, cell_id),
@@ -666,11 +727,12 @@ def cell(res: int, cell_id: str) -> Optional[dict]:
         "cell": stats, "geometry": {"type": "Polygon", "coordinates": [ring]},
         "source": "dvf", "res": res,
         "sales": sales, "series": series, "listings": inside,
-        "rent": cell_rent(res, cell_id, stats),
+        "rent": cell_rent(res, cell_id, stats, furnished=furnished),
     }
 
 
-def cell_rent(res: int, cell_id: str, stats: dict) -> Optional[dict]:
+def cell_rent(res: int, cell_id: str, stats: dict, *,
+              furnished: Optional[bool] = None) -> Optional[dict]:
     """The rent side of one DVF cell, and the gross yield it implies.
 
     Here rather than in `yields.cell_yields` because a dossier is one cell: the
@@ -681,29 +743,29 @@ def cell_rent(res: int, cell_id: str, stats: dict) -> Optional[dict]:
     rows = query(
         f"""SELECT count(*) AS n, median(price / surface) AS rent_ppsqm,
                    median(price) AS rent_median, median(surface) AS rent_surface,
-                   mode(property_type) AS rent_type
+                   mode(property_type ORDER BY property_type) AS rent_type,
+                   {yields.split_columns()}
             FROM lbc.listings
             WHERE kind IN {yields.RENTAL_KINDS} AND {market_window_sql()}
               AND price > 0 AND surface > 0
               AND price / surface BETWEEN {yields.RENT_PPSQM_MIN}
                                      AND {yields.RENT_PPSQM_MAX}
-              AND h3_latlng_to_cell(lat, lng, ?) = ?::UBIGINT""",
+              AND h3_latlng_to_cell(lat, lng, ?) = ?::UBIGINT
+              {yields.furnished_where(furnished)}""",
         (int(res), str(cell_id)),
     )
     rent = rows[0] if rows else None
     if not rent or not rent["n"]:
         return None
-    basis_col = {"apartment": "median_ppsqm_appart",
-                 "house": "median_ppsqm_maison"}.get(rent["rent_type"] or "")
-    sale = stats.get(basis_col) if basis_col else None
-    basis = {"median_ppsqm_appart": "appartements",
-             "median_ppsqm_maison": "maisons"}.get(basis_col or "", "tous logements")
-    if not sale:
-        sale, basis = stats.get("median_ppsqm"), "tous logements"
+    sale, basis = yields.cell_sale(stats, rent["rent_type"])
+    enough_sales = (stats.get("n") or 0) >= yields.MIN_SALES
+    split = yields.by_furnishing(
+        rent, lambda kind: yields.cell_sale(stats, kind) if enough_sales else (None, ""),
+        keep=furnished is None)
     yield_pct = None
-    if (rent["n"] >= yields.MIN_RENTS and (stats.get("n") or 0) >= yields.MIN_SALES
-            and sale):
+    if rent["n"] >= yields.MIN_RENTS and enough_sales and sale:
         yield_pct = round(rent["rent_ppsqm"] * 12 * 100.0 / sale, 2)
+    caveat = yields.furnishing_caveat(int(rent["n"]), split, furnished)
     return {
         "n": int(rent["n"]),
         "rent_ppsqm": round(rent["rent_ppsqm"], 2),
@@ -713,6 +775,9 @@ def cell_rent(res: int, cell_id: str, stats: dict) -> Optional[dict]:
         "sale_ppsqm": round(sale, 2) if sale else None,
         "sale_basis": basis,
         "yield_pct": yield_pct,
+        "furnished": furnished,
+        "by_furnishing": split,
+        "caveats": [caveat] if caveat else [],
     }
 
 
@@ -750,7 +815,7 @@ def listing_cell(
     bbox = _ring_bbox(ring)
     where, params = _listing_cell_where(bbox, kind, filters)
     rows = query(
-        _LISTING_CELL_SQL.format(where=where, res=int(res))
+        _listing_cell_sql(where, res)
         + " HAVING cell = ?::UBIGINT",
         (*params, str(cell_id)),
     )
@@ -758,6 +823,10 @@ def listing_cell(
         return None
     stats = rows[0]
     stats.pop("wkt", None)
+    furnished = _split_rents(rows, kind, filters)
+    if kind == "for_rent":
+        caveat = yields.furnishing_caveat(stats["n"], stats["by_furnishing"], furnished)
+        stats["caveats"] = [caveat] if caveat else []
     inside = listings(
         bbox, kind=kind, filters=filters, cell=(res, cell_id),
     )["listings"]

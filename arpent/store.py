@@ -29,6 +29,7 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from . import paths
+from .filters import furnished_from_text, site_furnished
 from .schemas import Listing
 from .text import fold
 
@@ -98,7 +99,13 @@ CREATE TABLE IF NOT EXISTS listings (
     station_m INTEGER, station_name TEXT,
     ecole_m INTEGER, maternelle_m INTEGER, elementaire_m INTEGER,
     college_m INTEGER, lycee_m INTEGER,
-    proximity_at INTEGER
+    proximity_at INTEGER,
+
+    -- Furnished (v9): 1 yes, 0 no, NULL the ad does not say. NULL is not 0.
+    furnished INTEGER,
+    -- 1 when the site's own field said it, NULL when it was read in the text,
+    -- which must not replace it. Internal: no answer shows it.
+    furnished_from_site INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_car
@@ -242,7 +249,8 @@ WHERE prev_price IS NOT NULL AND price <> prev_price;
 # v6: area_sweeps + search_leases (freshness of an area, one live search per area).
 # v7: distances to the nearest station and schools (proximity.py).
 # v8: posted_at, and the photo check's columns (liveness.py).
-SCHEMA_VERSION = 8
+# v9: furnished, read once from the text of the ads already stored.
+SCHEMA_VERSION = 9
 
 
 def _ensure_dir(path: Path) -> None:
@@ -285,6 +293,25 @@ _V8_COLUMNS = {
     "gone_votes": "INTEGER NOT NULL DEFAULT 0",
     "gone_since": "INTEGER",
 }
+
+
+def _add_furnished(conn: sqlite3.Connection) -> None:
+    """v9: the column, filled from the words of the ads already stored.
+
+    Both in one transaction, because the column being there is what says the
+    text was read: a file left with an empty column would never be filled.
+    """
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute("ALTER TABLE listings ADD COLUMN furnished INTEGER")
+    read = [
+        (furnished_from_text(r["title"], r["description"], for_sale=r["kind"] == "for_sale"), r["id"])
+        for r in conn.execute("SELECT id, kind, title, description FROM listings "
+                              "WHERE kind IS NULL OR kind <> 'car'")
+    ]
+    conn.executemany("UPDATE listings SET furnished=? WHERE id=?",
+                     [r for r in read if r[0] is not None])
+    conn.commit()
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -354,6 +381,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
             _log.warning("could not drop legacy raw_json column: %s", e)
         _log.info("migrated listings cache to v%d (%d descriptions recovered)",
                   SCHEMA_VERSION, recovered)
+
+    # After v3: the recovered descriptions are part of what it reads.
+    if "furnished" not in cols:
+        _add_furnished(conn)
+    # NULL for what the migration read: words, not the site's field.
+    if "furnished_from_site" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN furnished_from_site INTEGER")
 
     _migrate_price_history(conn)
 
@@ -494,7 +528,7 @@ def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
         "brand": None, "model": None, "year": None, "mileage_km": None,
         "fuel": None, "gearbox": None, "vehicle_type": None,
         "property_type": None, "surface": None, "rooms": None, "bedrooms": None,
-        "dpe": None, "ges": None, "insee_code": None,
+        "dpe": None, "ges": None, "insee_code": None, "furnished": None, "furnished_from_site": None,
     }
     for k, v in extra.items():
         # `department` is deliberately excluded: it was already resolved above,
@@ -502,6 +536,10 @@ def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
         # scope back on top and undo that — which is exactly what it did.
         if k in row and k != "department" and v is not None:
             row[k] = v
+    # Read here, so that no caller has to carry it. NULL rather than 0: a scan
+    # that only has words leaves the mark alone (COALESCE).
+    if row["furnished"] is not None and site_furnished(l) is not None:
+        row["furnished_from_site"] = 1
     return row
 
 
@@ -695,11 +733,12 @@ def upsert_listings(
     `items` is an iterable of (Listing, extra) tuples where `extra` is a dict
     of pre-extracted typed fields ({kind, brand, model, year, mileage_km,
     fuel, gearbox, vehicle_type, property_type, surface, rooms, bedrooms,
-    dpe, ges, insee_code, department}). Adapters know their data better
+    dpe, ges, insee_code, department, furnished}). Adapters know their data better
     than a generic re-parser, so they pass the typed values directly.
 
     Updates are merge-only: a field absent from `extra` leaves the stored
     value untouched rather than nulling it. Pass a real value to change one.
+    `furnished` read in the ad's words does not replace the site's own field.
 
     Returns: {inserted, updated, price_changed}.
     """
@@ -713,7 +752,7 @@ def upsert_listings(
     with _connect(path) as conn:
         for row in rows:
             existing = conn.execute(
-                "SELECT price, first_seen_at FROM listings WHERE id=?", (row["id"],)
+                "SELECT price, first_seen_at, furnished_from_site FROM listings WHERE id=?", (row["id"],)
             ).fetchone()
             if existing is None:
                 cols = ",".join(row.keys())
@@ -724,6 +763,8 @@ def upsert_listings(
                 )
                 inserted += 1
             else:
+                if existing["furnished_from_site"] and not row["furnished_from_site"]:
+                    row["furnished"] = None  # words do not replace the site's field
                 sql, params = _update_sql(tuple(row))
                 conn.execute(sql, [row[k] for k in params])
                 updated += 1

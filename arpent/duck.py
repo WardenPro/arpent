@@ -20,7 +20,7 @@ import os
 import re
 import threading
 import time
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from .duckdb_ext import load_extension
 from .opendata import DVF_DB_PATH
@@ -134,6 +134,17 @@ def has_listing_column(column: str) -> bool:
         "AND table_name = 'listings' AND column_name = ?", (column,))
     _columns_seen[key] = (time.monotonic(), bool(rows))
     return bool(rows)
+
+
+def furnished_sql() -> str:
+    """The `furnished` column (1, 0 or NULL), or NULL for a file not migrated
+    to v9 yet: the site opens it read-only and cannot add the column."""
+    return "furnished" if has_listing_column("furnished") else "NULL::INTEGER"
+
+
+def as_bool(stored: Any) -> Optional[bool]:
+    """SQLite's 1 / 0 / NULL as true / false / unknown."""
+    return None if stored is None else bool(stored)
 
 
 def started_at_sql() -> str:

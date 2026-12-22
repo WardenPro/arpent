@@ -17,6 +17,12 @@ every ad its distances to them, computed by `arpent.proximity` itself: the
 « près de la gare » search has something true to find. The other towns have
 none within 25 km, as a town without a reference would.
 
+Rents know furnished from unfurnished: of each town's four rentals one is
+furnished, two are not and one does not say. The specs count those four, too
+few for a median on each side, so every town also has rentals let and gone
+since (`_let_since`): off the lists and the pins, still in the year of rents
+that the yields and the furnished premium are measured on.
+
 Nothing here touches the network: photos are generated PNGs served by a
 patched image proxy (see server.py).
 """
@@ -212,13 +218,14 @@ def _listing(rng: random.Random, n: int, town: tuple, kind: str, now: int) -> di
     desc = " ".join(rng.sample(PHRASES, 3))
     if sea and n % 2 == 0:
         desc = SEA + " " + desc
+    section = "ventes_immobilieres" if kind == "for_sale" else "locations"
     city = name.split(" ")[0] if name.startswith("Paris") else name
     return {
         "id": f"demo{n:03d}", "site": "leboncoin", "kind": kind, "property_type": "apartment",
         "surface": surface, "rooms": rooms, "dpe": "ABCDEFG"[n % 7], "price": price,
         "seller_kind": "private" if n % 3 else "pro",
         "title": f"{'T' + str(rooms)} {('vue mer ' if sea and n % 2 == 0 else '')}{surface:.0f} m²",
-        "url": f"https://www.leboncoin.fr/ad/ventes_immobilieres/{1000 + n}",
+        "url": f"https://www.leboncoin.fr/ad/{section}/{1000 + n}",
         "lat": lat + rng.uniform(-0.003, 0.003), "lng": lng + rng.uniform(-0.004, 0.004),
         "zipcode": zipcode, "city": city, "department": dep, "insee_code": insee,
         # Fixed offsets from now: « Nouvelle annonce » and the recent sort are stable.
@@ -228,12 +235,61 @@ def _listing(rng: random.Random, n: int, town: tuple, kind: str, now: int) -> di
     }
 
 
+# Of a town's four rentals, in order: 1 furnished, 0 not, None the ad does not say.
+RENTAL_STATES = (0, 1, None, 0)
+STATE_WORDS = {1: "Loué meublé.", 0: "Location non meublée.", None: ""}
+FURNISHED_FACTOR = 1.14  # what a furnished home asks here over the same one empty
+
+# The rentals gone since, the same sizes on both sides so that the gap between
+# the two is the furniture's, and a few ads that do not say.
+LET_SURFACES = {
+    0: (28, 32, 36, 44, 48, 52, 56, 62, 68, 74, 80, 86),
+    1: (28, 32, 36, 44, 48, 52, 56, 62, 68, 74, 80, 86),
+    None: (30, 46, 58, 71),
+}
+
+
+def _state(row: dict, furnished: int | None) -> dict:
+    """The ad with its state, in its words and in its rent."""
+    if furnished:
+        row["price"] = round(row["price"] * FURNISHED_FACTOR, -1)
+    row["description"] = " ".join(filter(None, [row["description"], STATE_WORDS[furnished]]))
+    return {**row, "furnished": furnished, "removed_at": None}
+
+
+def _let_since(first: int, now: int) -> list[dict]:
+    """Rentals let in the last months. A generator of their own: the ads the
+    snapshots show keep the figures drawn for them."""
+    rng = random.Random(3)
+    rows: list[dict] = []
+    for town in TOWNS:
+        _name, _insee, _zip, _dep, lat, lng, ppsqm, _sea = town
+        for furnished, surfaces in LET_SURFACES.items():
+            for surface in surfaces:
+                n = first + len(rows)
+                rooms = 1 + surface // 22
+                seen = now - (40 + n % 90) * 86400
+                rows.append(_state({
+                    **_listing(rng, n, town, "for_rent", now),
+                    "surface": float(surface), "rooms": rooms,
+                    "title": f"T{rooms} {surface} m²",
+                    "price": round(surface * ppsqm / 330 * rng.uniform(0.96, 1.04), -1),
+                    # Close to the centre: enough of them in one cell of the mesh.
+                    "lat": lat + rng.uniform(-0.001, 0.001),
+                    "lng": lng + rng.uniform(-0.001, 0.001),
+                    "first_seen_at": seen - 20 * 86400, "last_seen_at": seen,
+                }, furnished) | {"removed_at": seen})
+    return rows
+
+
 def build_listings(path: Path, now: int) -> int:
     rng = random.Random(2)
     rows = []
     for town in TOWNS:
-        for kind in ["for_sale"] * 12 + ["for_rent"] * 4:
-            rows.append(_listing(rng, len(rows), town, kind, now))
+        for kind, furnished in ([("for_sale", None)] * 12
+                                + [("for_rent", state) for state in RENTAL_STATES]):
+            rows.append(_state(_listing(rng, len(rows), town, kind, now), furnished))
+    rows += _let_since(len(rows), now)
     cols = list(rows[0])
     with store._connect(path) as conn:
         conn.executemany(
@@ -257,7 +313,7 @@ def build_listings(path: Path, now: int) -> int:
         # Every other ad has the one level `store.upsert_listings` writes at
         # first sight: a price that never moved.
         levels = [(lid, *level) for lid, history in moved.items() for level in history]
-        levels += [(r["id"], r["first_seen_at"], r["price"], now)
+        levels += [(r["id"], r["first_seen_at"], r["price"], r["removed_at"] or now)
                    for r in rows if r["id"] not in moved]
         conn.executemany(
             "INSERT INTO price_history (listing_id, observed_at, price, last_observed_at) "

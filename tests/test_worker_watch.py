@@ -95,7 +95,7 @@ def figures(monkeypatch):
         return ["zone inondable"] if card["id"] == "fresh" else []
 
     monkeypatch.setattr(watch, "listing_cards", cards)
-    monkeypatch.setattr(watch, "commune_yield", lambda insee, ptype: 6.0)
+    monkeypatch.setattr(watch, "commune_yield", lambda insee, ptype, furnished=None: 6.0)
     monkeypatch.setattr(watch, "risks_near", risks)
     monkeypatch.setattr(watch.brd_secrets, "search_ready", lambda: True)
 
@@ -248,3 +248,18 @@ def test_other_families_count_as_soon_as_they_list_something(monkeypatch):
     monkeypatch.setattr(watch.dossier, "risks", risks)
     found = asyncio.run(watch.risks_near({"lat": 48.69, "lng": 6.18}))
     assert found == ["zone inondable", "site industriel classé proche"]
+
+
+def test_a_search_for_furnished_rentals_is_priced_on_furnished_rents(listings, figures, monkeypatch):  # noqa: F811 — pytest fixture injection
+    asked = []
+
+    def commune_yield(insee, ptype, furnished):
+        asked.append(furnished)
+        return 6.0
+
+    monkeypatch.setattr(watch, "commune_yield", commune_yield)
+    event = alerts.Event("new_listing", "fresh", 100_000, "T2", "")
+    [found] = asyncio.run(watch.shortlist([event], True))
+    assert asked == [True] and found.furnished is True
+    [plain] = asyncio.run(watch.shortlist([event]))
+    assert asked == [True, None] and plain.furnished is None

@@ -317,6 +317,25 @@ async def test_mcp_tool_wraps_the_same_search(explorer):
     assert out["listings"][0]["id"] == "pro-flat"
 
 
+@pytest.mark.parametrize(("furnished", "found"), [
+    (True, {"yes"}), (False, {"no"}), (None, {"yes", "no", "unsaid"})])
+async def test_the_search_the_assistant_runs_keeps_one_side_of_the_rentals(explorer, furnished, found):
+    """The search form's `furnished`, once the model passes it on."""
+    from arpent import server
+    with sqlite3.connect(explorer / "listings.db") as conn:
+        conn.executemany(
+            "INSERT INTO listings (id, site, kind, property_type, price, surface, furnished, "
+            "first_seen_at, last_seen_at) VALUES (?, 'leboncoin', 'for_rent', 'apartment', 700, "
+            "40, ?, ?, ?)", [(i, v, NOW, NOW) for i, v in (("yes", 1), ("no", 0), ("unsaid", None))])
+    conn.close()
+    out = await server.search_cache(kind="for_rent", furnished=furnished, price_max=700.0)
+    state = {"yes": True, "no": False, "unsaid": None}
+    got = {r["id"]: r["furnished"] for r in out["listings"]}
+    # The fixture's own rentals do not say: they only show without the filter.
+    assert {i: v for i, v in got.items() if i in state or furnished is not None} == {
+        i: state[i] for i in found}
+
+
 async def test_chat_reads_every_listing_including_late_matches(explorer):
     from mcp.shared.memory import create_connected_server_and_client_session
 

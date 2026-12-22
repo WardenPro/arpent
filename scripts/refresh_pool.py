@@ -32,6 +32,7 @@ from arpent.filters import (  # noqa: E402
     listing_brand,
     listing_dpe,
     listing_fuel,
+    listing_furnished,
     listing_gearbox,
     listing_mileage,
     listing_model,
@@ -158,6 +159,7 @@ def _extract(lst, kind: str) -> dict:
             "surface": listing_surface(lst),
             "rooms": listing_rooms(lst),
             "dpe": listing_dpe(lst),
+            "furnished": listing_furnished(lst),
         })
     return extra
 

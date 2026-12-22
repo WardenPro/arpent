@@ -62,6 +62,7 @@ from ..backends import normalize_backend
 from ..browser import get_pool, human_move, human_pause, human_scroll
 from ..filters import SearchFilters, matches
 from ..schemas import Listing, Location, Money, SearchResult, Seller
+from ..text import fold
 from .base import ScrapeAdapter, registry
 from .parsing import _JSON_ERRORS, _coordinate, _extract_next_data, _text, _walk
 
@@ -788,6 +789,17 @@ def _parse_seller(card: dict) -> Optional[Seller]:
 _TAG_SURF_RE  = re.compile(r"(\d+(?:[.,]\d+)?)\s*m[²2]", re.I)
 
 
+# Whole tags only: "Cuisine meublée" or "Immeuble récent" describe something else.
+_FURNISHED_TAGS = {
+    "meuble": "oui", "meublee": "oui", "location meublee": "oui",
+    "non meuble": "non", "non meublee": "non", "location vide": "non",
+}
+
+
+def _furnished_tag(text: Any) -> Optional[str]:
+    return _FURNISHED_TAGS.get(fold(str(text or "").replace("-", " ")))
+
+
 def _parse_attributes(card: dict) -> dict[str, str]:
     attrs: dict[str, str] = {}
 
@@ -813,6 +825,9 @@ def _parse_attributes(card: dict) -> dict[str, str]:
         if not isinstance(tag, str):
             continue
         tl = tag.lower()
+        furnished = _furnished_tag(tag)
+        if furnished:
+            attrs["Meublé"] = furnished
         if "terrasse" in tl:
             attrs["terrasse"] = "oui"
         elif "balcon" in tl:
@@ -1013,6 +1028,9 @@ def _parse_ufrn_detail(html: str, url: str) -> Optional[Listing]:
     for feat in all_features:
         if not isinstance(feat, dict):
             continue
+        furnished = _furnished_tag(feat.get("value"))
+        if furnished:
+            attrs["Meublé"] = furnished
         val_str = (str(feat.get("value") or "") + " " + str(feat.get("icon") or "")).lower()
         for kw, attr_key in _FEAT_MAP.items():
             if kw in val_str:

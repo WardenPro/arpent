@@ -1,7 +1,7 @@
 """`/api/v1/map/*` — the map page's data (lot 6)."""
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
@@ -29,6 +29,10 @@ _ZONE = r"\d[\dAB]\d{3}(\d{3}[0-9A-Z]{2})?"
 ZONE_CODES = rf"^{_ZONE}(,{_ZONE}){{0,3}}$"
 
 
+_FURNISHED = ("loyers : true les seuls meublés, false les seuls non meublés ; absent, tous, avec "
+              "la répartition dans by_furnishing")
+
+
 def parse_bbox(raw: str) -> tuple[float, float, float, float]:
     # The pattern guarantees four numbers. An empty, inverted or off-planet
     # box is not an error: it simply contains no commune.
@@ -40,10 +44,11 @@ def parse_bbox(raw: str) -> tuple[float, float, float, float]:
 async def communes(
     bbox: Annotated[str, Query(max_length=100, pattern=BBOX, description="ouest,sud,est,nord")],
     kind: Literal["for_sale", "for_rent"] = "for_sale",
+    furnished: Annotated[Optional[bool], Query(description=_FURNISHED)] = None,
 ) -> Any:
     """Prix de vente ou loyers mensuels demandés au m² et annonces actives par commune."""
     box = parse_bbox(bbox)
-    return await _run(map_communes.communes, box, kind)
+    return await _run(map_communes.communes, box, kind, furnished)
 
 
 class MapListingsQuery(CacheFilters):
@@ -83,10 +88,11 @@ async def compare_zones(
     codes: Annotated[str, Query(max_length=60, pattern=ZONE_CODES,
                                 description="communes (INSEE) et/ou sections, séparées par des virgules ; la première est la référence")],
     kind: Literal["all", "apartment", "house"] = "all",
+    furnished: Annotated[Optional[bool], Query(description=_FURNISHED)] = None,
 ) -> Any:
     """Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone."""
     # The pattern already holds every rule parse_codes checks; it also dedupes.
-    return await map_zones.compare(map_zones.parse_codes(codes), kind)
+    return await map_zones.compare(map_zones.parse_codes(codes), kind, furnished)
 
 
 @router.get("/building", response_model=BuildingSheet)

@@ -12,7 +12,9 @@ What the figure is, said with every answer (`caveats`):
 
 * an **asking** rent, **charges included**, for an **unfurnished** let — not
   a signed lease, not the « hors charges » rent `rental_cashflow` expects, and
-  not what the same flat would fetch furnished;
+  not what the same flat would fetch furnished. A furnished rent is that one
+  raised by a premium (`premium`), and its answer says where the premium comes
+  from; the model's interval does not cover it;
 * a **model**: the €/m² of a dwelling of reference (52 m² flat, 37 m² T1-T2,
   72 m² T3+, 92 m² house), with a 95 % prediction interval. A studio rents
   for more per m², a large house for less;
@@ -20,7 +22,8 @@ What the figure is, said with every answer (`caveats`):
   few ads, for a group of neighbouring communes (`"maille"`) or for its
   intercommunality (`"epci"`).
 
-Read-only and offline: one indexed lookup in the local DuckDB file.
+Read-only and offline: indexed lookups in the local DuckDB file, and our own
+cached rentals for the local premium.
 """
 from __future__ import annotations
 
@@ -52,6 +55,31 @@ THIN_OBS = 30
 # larger dwelling drifts from what it would really ask.
 TYPICAL_SURFACE = {"apartment": 52.0, "apartment_12": 37.0, "apartment_3": 72.0,
                    "house": 92.0}
+
+# What a furnished flat asks over the same one empty, when it cannot be measured
+# here: ANIL's study of leboncoin and SeLoger ads (2026) finds +10 % on average
+# at the same surface and number of rooms, over 15 % in the tightest markets.
+# An average over France, main residences, flats.
+# TO CHECK: these figures come from web search extracts. The study's page could
+# not be opened from the machine this was written on (host blocked): read it
+# before relying on them further.
+NATIONAL_PREMIUM_PCT = 10.0
+PREMIUM_SOURCE = ("ANIL, étude 2026 sur la location meublée de longue durée (annonces leboncoin "
+                  "et SeLoger) : +10 % en moyenne à surface et nombre de pièces comparables, "
+                  "plus de 15 % dans les zones les plus tendues ; chiffres repris d'extraits de "
+                  "recherche, page de l'étude à relire")
+PREMIUM_URL = ("https://www.anil.org/actualites-evenements/details/"
+               "location-meublee-des-loyers-en-moyenne-10-plus-eleves-que-dans-la-location-nue/")
+# The local measure compares ads of one type within the same surface band: small
+# homes ask more per m² and are more often let furnished, so a plain ratio of
+# medians would call their size a premium. A band counts with BAND_ADS ads on
+# each side, the measure with PREMIUM_ADS on each side over those bands.
+SURFACE_BANDS = (25, 40, 60, 90)
+BAND_ADS = 3
+PREMIUM_ADS = 10
+# Beyond this the two groups differ by more than their furniture (a holiday let
+# by the month, a serviced residence).
+PREMIUM_MAX_PCT = 50.0
 
 # Paris, Lyon and Marseille are published by arrondissement: the commune's own
 # code (what a geocoder gives) is answered with the mean of its arrondissements.
@@ -136,9 +164,81 @@ def _row(con: Any, insee: str, segment: str) -> Optional[dict]:
     return dict(zip([d[0] for d in cur.description], row, strict=True))
 
 
+def national_premium(property_type: Optional[str] = None, note: Optional[str] = None,
+                     n_furnished: Optional[int] = None,
+                     n_unfurnished: Optional[int] = None) -> dict[str, Any]:
+    """The default premium; `note` says why the local one is not used."""
+    notes = [note] if note else []
+    if property_type == "house":
+        notes.append("mesurée sur des appartements, appliquée à une maison par approximation")
+    return {"pct": NATIONAL_PREMIUM_PCT, "origin": "national", "source": PREMIUM_SOURCE,
+            "source_url": PREMIUM_URL, "n_furnished": n_furnished,
+            "n_unfurnished": n_unfurnished, "note": " ; ".join(notes) or None}
+
+
+def premium(insee: str, property_type: Optional[str] = None) -> dict[str, Any]:
+    """What a furnished home asks over an unfurnished one in the commune, in %.
+
+    Measured on our cached rentals when both sides hold enough of them at the
+    same type and size, else the national figure. `origin` says which, `note`
+    why."""
+    kind = "house" if property_type == "house" else "apartment"
+    try:
+        bands = _premium_bands(insee, kind)
+    except Exception as e:  # noqa: BLE001 — no listings cache: the national figure stands
+        log.info("no local furnished premium: %s", type(e).__name__)
+        bands = []
+    n_with = sum(b["n_furnished"] for b in bands)
+    n_without = sum(b["n_unfurnished"] for b in bands)
+    if min(n_with, n_without) < PREMIUM_ADS:
+        return national_premium(
+            kind, f"trop peu d'annonces comparables dans la commune ({n_with} meublée(s), "
+                  f"{n_without} non meublée(s), {PREMIUM_ADS} de chaque au moins)",
+            n_with, n_without)
+    weights = [min(b["n_furnished"], b["n_unfurnished"]) for b in bands]
+    pct = round((sum(w * b["furnished"] / b["unfurnished"] for w, b in zip(weights, bands, strict=True))
+                 / sum(weights) - 1) * 100, 1)
+    if not 0 < pct <= PREMIUM_MAX_PCT:
+        why = ("donnerait le meublé moins cher que le vide ou au même prix" if pct <= 0
+               else "dépasse ce que des meubles expliquent")
+        return national_premium(
+            kind, f"mesure locale écartée ({pct:+g} %) : elle {why}, un effet de mélange "
+                  "entre les annonces comparées", n_with, n_without)
+    return {"pct": pct, "origin": "local",
+            "source": f"annonces en cache de la commune, à type et surface comparables : "
+                      f"{n_with} meublées contre {n_without} non meublées, sur un an",
+            "source_url": None, "n_furnished": n_with, "n_unfurnished": n_without, "note": None}
+
+
+def _premium_bands(insee: str, kind: str) -> list[dict]:
+    """The surface bands where both sides hold enough ads, with their medians."""
+    from . import yields
+    from .duck import furnished_sql, query
+
+    where, params = yields.commune_rentals(insee, None, kind)
+    band = "CASE " + " ".join(f"WHEN surface < {b} THEN {b}" for b in SURFACE_BANDS) + " ELSE 0 END"
+    state = furnished_sql()
+    # B608: the bands, the state column and `where` are fixed fragments, every value is bound.
+    return query(
+        f"""SELECT {band} AS band,
+                   count(*) FILTER (WHERE {state} = 1) AS n_furnished,
+                   count(*) FILTER (WHERE {state} = 0) AS n_unfurnished,
+                   median(price / surface) FILTER (WHERE {state} = 1) AS furnished,
+                   median(price / surface) FILTER (WHERE {state} = 0) AS unfurnished
+            FROM lbc.listings WHERE {where}
+            GROUP BY band
+            HAVING n_furnished >= {BAND_ADS} AND n_unfurnished >= {BAND_ADS}
+            ORDER BY band""",  # nosec B608
+        tuple(params))
+
+
 def reference(insee: str, property_type: Optional[str] = None,
-              rooms: Optional[int] = None, surface: Optional[float] = None) -> Optional[dict]:
+              rooms: Optional[int] = None, surface: Optional[float] = None,
+              furnished: Optional[bool] = None) -> Optional[dict]:
     """The commune's reference rent, and the monthly rent for `surface`.
+
+    `furnished=True` raises it by the premium; None and False read the model
+    as it is, a rent for an unfurnished let.
 
     None when the reference is not built in this DVF file, or does not know
     the commune. A T1-T2 / T3+ the reference lacks falls back to all flats,
@@ -152,7 +252,7 @@ def reference(insee: str, property_type: Optional[str] = None,
         row = _lookup(con, insee, asked)
     if row is None:
         return None
-    return _shape(row, asked, surface)
+    return _shape(row, asked, surface, furnished, premium(insee, property_type))
 
 
 def _lookup(con: Any, insee: str, asked: str) -> Optional[dict]:
@@ -163,14 +263,34 @@ def _lookup(con: Any, insee: str, asked: str) -> Optional[dict]:
     return row
 
 
-def _shape(row: dict, asked: str, surface: Optional[float]) -> dict:
+def _state_caveats(furnished: Optional[bool], gap: dict) -> list[str]:
+    """What the figure says of a furnished let."""
+    if furnished is None:
+        return ["location VIDE (non meublée) : un meublé se loue plus cher, ce chiffre ne le dit pas"]
+    if not furnished:
+        return ["loyer d'une location VIDE (non meublée)"]
+    origin = ("mesurée sur les annonces de la commune" if gap["origin"] == "local"
+              else "moyenne nationale, pas une mesure de la commune")
+    lines = [f"loyer MEUBLÉ estimé : le loyer vide du modèle augmenté d'une prime de "
+             f"{gap['pct']:g} % ({origin})",
+             "pas d'intervalle à 95 % : celui du modèle ne vaut que pour une location vide"]
+    return lines + ([f"prime du meublé : {gap['note']}"] if gap["note"] else [])
+
+
+def _shape(row: dict, asked: str, surface: Optional[float],
+           furnished: Optional[bool], gap: dict) -> dict:
     segment = row["segment"]
-    rent, low, high = row["rent_ppsqm"], row["low_ppsqm"], row["high_ppsqm"]
+    unfurnished_rent = rent = row["rent_ppsqm"]
+    low, high = row["low_ppsqm"], row["high_ppsqm"]
+    if furnished:
+        # The interval is the model's, on unfurnished lets: scaling it would
+        # promise a coverage nobody computed.
+        rent, low, high = round(rent * (1 + gap["pct"] / 100), 2), None, None
     caveats = [
         "loyer d'annonce CHARGES COMPRISES : pour rental_cashflow (loyer hors charges), "
         "passe ses charges récupérables en rent_charges_monthly, ou compte les charges "
         "de copropriété entières dans co_ownership_annual",
-        "location VIDE (non meublée) : un meublé se loue plus cher, ce chiffre ne le dit pas",
+        *_state_caveats(furnished, gap),
         "modèle statistique sur les annonces, pas un bail signé : les loyers signés "
         "sont en général un peu plus bas",
     ]
@@ -201,7 +321,10 @@ def _shape(row: dict, asked: str, surface: Optional[float]) -> dict:
         "segment": segment,
         "segment_label": SEGMENT_LABELS[segment],
         "charges": "comprises",
+        "furnished": furnished,
+        "premium": gap,
         "rent_ppsqm": rent,
+        "unfurnished_rent_ppsqm": unfurnished_rent,
         "reference_surface": TYPICAL_SURFACE.get(segment),
         "interval_ppsqm": None if None in (low, high) else [low, high],
         "scope": row["scope"],
@@ -258,7 +381,8 @@ def _no_reference(insee: str) -> dict:
 
 def estimate(*, insee: Optional[str] = None, city: Optional[str] = None,
              department: Optional[str] = None, property_type: Optional[str] = None,
-             rooms: Optional[int] = None, surface: Optional[float] = None) -> dict:
+             rooms: Optional[int] = None, surface: Optional[float] = None,
+             furnished: Optional[bool] = None) -> dict:
     """`rent_estimate`: resolve the commune, then read its reference."""
     if property_type not in (None, "apartment", "house"):
         return dict(_BAD_TYPE)
@@ -266,7 +390,7 @@ def estimate(*, insee: Optional[str] = None, city: Optional[str] = None,
     if error is not None:
         return error
     assert insee is not None
-    ref = reference(insee, property_type, rooms, surface)
+    ref = reference(insee, property_type, rooms, surface, furnished)
     return _no_reference(insee) if ref is None else ref
 
 
@@ -289,19 +413,20 @@ _COMMUNE_KEYS = ("source", "year", "insee", "commune", "charges")
 
 def estimate_many(items: list[dict], *, insee: Optional[str] = None,
                   city: Optional[str] = None, department: Optional[str] = None,
-                  property_type: Optional[str] = None, rooms: Optional[int] = None) -> dict:
+                  property_type: Optional[str] = None, rooms: Optional[int] = None,
+                  furnished: Optional[bool] = None) -> dict:
     """`rent_estimate(items=[…])`: several dwellings of one commune in one call.
 
     The commune is resolved and the reference opened once; each segment is read
     once. What every dwelling shares (the commune, the source, the caveats all
     of them carry) is said once at the top; each entry of `estimates` keeps its
     own figures and its own caveats, in the order of `items`, with the `id` it
-    was given. `property_type` and `rooms` are the defaults of an item that
-    gives none. A dwelling the reference cannot price is an entry with an
+    was given. `property_type`, `rooms` and `furnished` are the defaults of an item that
+    gives none; the premium is said once when all share it. A dwelling the reference cannot price is an entry with an
     `error`, not a failed call.
     """
     if not items:
-        return {"error": "items est vide : un objet {surface, rooms, property_type, id} "
+        return {"error": "items est vide : un objet {surface, rooms, property_type, furnished, id} "
                          "par logement"}
     if len(items) > MAX_ITEMS:
         return {"error": f"{len(items)} logements : {MAX_ITEMS} au plus par appel"}
@@ -315,6 +440,7 @@ def estimate_many(items: list[dict], *, insee: Optional[str] = None,
         if not _available(con):
             return _no_reference(insee)
         rows: dict[str, Optional[dict]] = {}
+        gaps: dict[bool, dict] = {}  # the premium of houses, and that of flats
         for item in items:
             item = item if isinstance(item, dict) else {}
             ptype = item.get("property_type") or property_type
@@ -328,6 +454,10 @@ def estimate_many(items: list[dict], *, insee: Optional[str] = None,
             except (TypeError, ValueError):
                 entries.append({**entry, "error": "surface et rooms : des nombres"})
                 continue
+            state = furnished if item.get("furnished") is None else item["furnished"]
+            if state is not None and not isinstance(state, bool):
+                entries.append({**entry, "error": "furnished : true (meublé) ou false (non meublé)"})
+                continue
             item_rooms = rooms if item_rooms is None else item_rooms
             asked = segment_for(ptype, item_rooms)
             if asked not in rows:
@@ -337,11 +467,19 @@ def estimate_many(items: list[dict], *, insee: Optional[str] = None,
                 entries.append({**entry, "error": f"pas de loyer de référence "
                                                   f"« {SEGMENT_LABELS[asked]} » ici"})
                 continue
-            entries.append({**entry, **_shape(row, asked, surface)})
+            house = ptype == "house"
+            if house not in gaps:
+                gaps[house] = premium(insee, ptype)
+            entries.append({**entry, **_shape(row, asked, surface, state, gaps[house])})
     priced = [e for e in entries if "error" not in e]
     if not priced:
         return {**_no_reference(insee), "estimates": entries}
     commune = {k: priced[0][k] for k in _COMMUNE_KEYS}
+    # One premium for all, unless flats and houses are asked together.
+    if all(e["premium"] == priced[0]["premium"] for e in priced):
+        commune["premium"] = priced[0]["premium"]
+        for e in priced:
+            del e["premium"]
     shared = [c for c in priced[0]["caveats"] if all(c in e["caveats"] for e in priced)]
     for e in priced:
         for key in _COMMUNE_KEYS:

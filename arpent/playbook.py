@@ -151,6 +151,10 @@ _LOCATION = """\
    Les deux côtés viennent avec leur taille d'échantillon ; lis `caveats`.
    Moins de 3 locations en cache : le loyer vient de la Carte des loyers
    (`rent_source`, `reference`), jamais un rendement inventé.
+   Un **meublé** se loue plus cher qu'un non meublé : `by_furnishing` donne
+   les deux côtés, le chiffre principal les mélange et le dit. La personne
+   parle d'un meublé ou d'un non meublé → `furnished=true|false`, ici comme
+   dans `search_cache` et `rent_estimate`. Dis toujours lequel tu cites.
 2. `dossier(place=…)` porte le même rendement, avec les risques et le DPE.
 3. Le rendement est **brut** et c'est un **plafond** : loyers *demandés* contre
    prix *signés*, charges parfois comprises dans le loyer affiché, et ni taxe
@@ -165,10 +169,17 @@ _LOCATION = """\
    `rent_estimate(insee=…, property_type=…, surface=…, rooms=…)`, puis
    `estimate.rent_monthly` comme loyer. Plusieurs biens d'une commune : UN
    appel avec `items=[{id, surface, rooms}, …]`, jamais un appel par bien.
-   C'est un loyer d'annonce **charges comprises** et **non meublé** : passe
+   C'est un loyer d'annonce **charges comprises** et **non meublé** ; en
+   meublé, `furnished=true` lui ajoute une prime : cite `premium.pct` et son
+   origine (mesure locale ou moyenne nationale), et ne donne pas de
+   fourchette. Passe
    aussi les charges de copropriété de l'annonce (`co_ownership_annual`), dis
    d'où vient le loyer et donne la fourchette (`low`–`high`). Ne t'arrête
    jamais faute de loyer.
+   **Meublé ou non** : dis au calcul à quel état correspond le loyer
+   (`furnished`, lu dans `listing_facts` ou donné par la personne) ; les
+   régimes nu et LMNP sont alors comparés chacun avec son loyer. Inconnu : ne
+   le devine pas, laisse-le absent et cite la réserve.
    **Loyer charges comprises** (« CC », ou un total qui additionne des loyers
    HC et CC) : le total en `rent_monthly`, les charges qu'il contient en
    `rent_charges_monthly` — elles ne sont pas un revenu. Montant inconnu :

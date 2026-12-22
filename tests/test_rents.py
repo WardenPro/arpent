@@ -228,11 +228,19 @@ ALWAYS = [
 ]
 
 
+# No rental in cache there: the national premium, shown beside the unfurnished rent.
+NATIONAL = {"pct": 10.0, "origin": "national", "source": rents.PREMIUM_SOURCE,
+            "source_url": rents.PREMIUM_URL, "n_furnished": 0, "n_unfurnished": 0,
+            "note": "trop peu d'annonces comparables dans la commune (0 meublée(s), "
+                    "0 non meublée(s), 10 de chaque au moins)"}
+
+
 def test_a_t3_in_mulhouse_gets_its_monthly_rent_and_interval(reference):
     assert rents.reference("68224", "apartment", rooms=3, surface=69.74) == {
         "source": SOURCE, "year": 2025, "insee": "68224", "commune": "Mulhouse",
         "segment": "apartment_3", "segment_label": "appartements T3 et plus",
-        "charges": "comprises", "rent_ppsqm": 10.66, "reference_surface": 72.0,
+        "charges": "comprises", "furnished": None, "premium": NATIONAL,
+        "rent_ppsqm": 10.66, "unfurnished_rent_ppsqm": 10.66, "reference_surface": 72.0,
         "interval_ppsqm": [8.18, 13.89], "scope": "commune", "n_obs_commune": 13598,
         "n_obs_maille": 13598, "r2_adj": 0.703,
         "estimate": {"surface": 69.7, "rent_monthly": 743, "low": 570, "high": 969},
@@ -400,7 +408,9 @@ def test_several_dwellings_of_one_commune_are_priced_in_one_call(reference):
                                                                      round(13.9 * 45))
     assert b == {
         "id": "b", "segment": "apartment_3", "segment_label": "appartements T3 et plus",
-        "rent_ppsqm": 10.66, "reference_surface": 72.0, "interval_ppsqm": [8.18, 13.89],
+        "premium": NATIONAL,
+        "furnished": None, "rent_ppsqm": 10.66, "unfurnished_rent_ppsqm": 10.66,
+        "reference_surface": 72.0, "interval_ppsqm": [8.18, 13.89],
         "scope": "commune", "n_obs_commune": 13598, "n_obs_maille": 13598, "r2_adj": 0.703,
         "estimate": {"surface": 69.7, "rent_monthly": 743, "low": 570, "high": 969},
         "caveats": []}
@@ -445,7 +455,7 @@ def test_a_dwelling_the_reference_cannot_price_is_an_entry_not_a_failure(referen
 
 def test_a_batch_refuses_what_it_cannot_say(reference, tmp_path, monkeypatch):
     assert rents.estimate_many([], insee="68224") == {
-        "error": "items est vide : un objet {surface, rooms, property_type, id} par logement"}
+        "error": "items est vide : un objet {surface, rooms, property_type, furnished, id} par logement"}
     assert rents.estimate_many([{"surface": 1}] * (rents.MAX_ITEMS + 1), insee="68224") == {
         "error": f"{rents.MAX_ITEMS + 1} logements : {rents.MAX_ITEMS} au plus par appel"}
     assert "estimates" in rents.estimate_many([{"surface": 1}] * rents.MAX_ITEMS, insee="68224")
@@ -509,17 +519,26 @@ BASE_CAVEATS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _no_listings_file(monkeypatch):
+    """`_fake_market` stands for the cache: no file to look the column up in."""
+    monkeypatch.setattr(yields, "furnished_sql", lambda: "NULL::INTEGER")
+
+
 def _fake_market(n_rent: int, n_sales: int = 40, sale_ppsqm: float | None = 1700.0,
                  rent_type: str | None = "apartment", city: str | None = None,
                  seen: list | None = None):
     """`yields.query` answering without the listings cache or DVF sales;
     `seen` collects the parameters of the sales query."""
+    unsaid = {f"{side}_{k}": 0 if k == "n" else None
+              for side in ("furnished", "unfurnished") for k in ("n", "ppsqm", "rent", "type")}
+
     def query(sql, params=()):
         if "FROM lbc.listings" in sql:
             return [{"n_rent": n_rent, "rent_ppsqm": 12.0 if n_rent else None,
                      "rent_median": 600 if n_rent else None, "rent_surface": 50,
                      "rent_type": rent_type if n_rent else None, "city": city,
-                     "insee": None}]
+                     "insee": None, **unsaid}]
         if "AS name FROM dvf" in sql:
             return [{"name": "Mulhouse"}]
         assert "FROM dvf" in sql
@@ -562,7 +581,9 @@ def test_three_cached_rentals_keep_the_yield_on_our_own_ads(reference, monkeypat
     assert y["rent_source"] == "annonces en cache"
     assert y["gross_yield_pct"] == 8.47          # 12 × 12 / 1 700 = 8,471
     assert y["reference"]["rent_ppsqm"] == 11.4      # still shown, for comparison
-    assert y["caveats"] == BASE_CAVEATS
+    assert y["caveats"] == BASE_CAVEATS + [
+        "loyer toutes locations confondues : 0 meublée(s), 0 non meublée(s), 3 sans "
+        "indication ; un meublé se loue en général plus cher"]
 
 
 def test_three_rentals_of_no_known_type_are_priced_on_all_dwellings(reference, monkeypatch):
