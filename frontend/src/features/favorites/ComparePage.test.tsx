@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { configure, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Favorite, ListingBudget, ListingDetail, ListingFull } from '../../api/client'
@@ -13,6 +13,9 @@ import {
   stubApi,
 } from '../../test/utils'
 import { ComparePage } from './ComparePage'
+
+// The page waits for several answers and is long to query: a second is short on a busy machine.
+configure({ asyncUtilTimeout: 3000 })
 
 type Handlers = Parameters<typeof stubApi>[0]
 

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { configure, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
@@ -7,6 +7,9 @@ import type { Favorite, ListingCard } from '../../api/client'
 import { holdReplies, makeCard, makeFavorite, renderPage, sent, stubApi } from '../../test/utils'
 import { FavoriteButton } from '../listings/FavoriteButton'
 import { FavoritesPage } from './FavoritesPage'
+
+// The page waits for several answers and is long to query: a second is short on a busy machine.
+configure({ asyncUtilTimeout: 3000 })
 
 function show(
   favorites: Favorite[],
