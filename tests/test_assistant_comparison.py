@@ -157,6 +157,24 @@ def test_two_ads_share_the_best(ads):
     assert said["écarts"] == ["prix (€) : le 1 et le 2 le plus bas, écart de 40"]
 
 
+def test_three_prices_have_the_gap_of_each_pair(ads):
+    prices = {"a": 1620, "b": None, "c": 1650.5, "d": 540}
+    said, _ = compare(*prices, detail=lambda i: {
+        "listing": {"id": i, "kind": "for_rent", "price": prices[i], "surface": 35}})
+    assert said["écarts"] == [
+        "loyer (€/mois) : le 4 le plus bas, écart de 1110 (1-3 : 30, 1-4 : 1080, 3-4 : 1110)"]
+
+
+def test_two_gaps_are_enough_to_tell_each_pair_and_a_distance_keeps_one(ads):
+    prices, walks = {"a": 100, "b": 130, "c": 160}, {"a": 300, "b": 500, "c": 1200}
+    said, _ = compare(*prices, detail=lambda i: {"listing": {
+        "id": i, "kind": "for_sale", "price": prices[i], "proximity": {"station_m": walks[i]}}})
+    assert said["écarts"] == [
+        "prix (€) : le 1 le plus bas, écart de 60 (1-2 : 30, 1-3 : 60, 2-3 : 30)",
+        # Nobody writes « 200 m de moins que le 2 » as a figure to verify.
+        "gare (m) : le 1 le plus bas, écart de 900"]
+
+
 def test_surroundings_that_do_not_come_hold_nothing_back(ads, monkeypatch):
     async def slow(row):
         if row["id"] == "flat":

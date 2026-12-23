@@ -27,6 +27,28 @@ test('the general agent consults specialists and says who said what', async ({ p
   await expect(page.getByText('Points clés par agent')).toBeVisible()
   await expect(page.getByText(/Le Clerc de contexte/).first()).toBeVisible()
   await expect(page.getByText(/L'Investisseur locatif/).first()).toBeVisible()
+
+  // The server's own account of who was asked, and it is still there after a reload.
+  await page.reload()
+  const asked = page.getByRole('region', { name: 'Spécialistes consultés' })
+  await expect(asked.getByText('2 spécialistes consultés')).toBeVisible()
+  await expect(asked.getByRole('listitem')).toHaveCount(2)
+  await asked.getByText('Le Clerc de contexte').click()
+  await expect(asked.getByText(/Que sait-on du marché des appartements/)).toBeVisible()
+  const axe = await new AxeBuilder({ page }).analyze()
+  expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
+})
+
+test('without a choice the general agent answers, and the assistant alone stays a choice', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const picker = page.getByLabel('Choisir un agent')
+  await expect(picker.locator('option').first()).toHaveText("L'Agent général")
+  await expect(picker.locator('option').last()).toHaveText('Assistant seul, sans spécialistes')
+  await page.goto('/chat')
+  await expect(page.getByText("avec L'Agent général")).toBeVisible()
+  await expect(page.getByLabel('Modèle des spécialistes')).toBeVisible()
 })
 
 test('create an agent, chat with it, its tool list holds, delete it', async ({ page }, info) => {

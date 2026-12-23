@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useAgentTools } from '../../api/agents'
 import { useModels } from '../../api/chats'
+import { Select } from '../../components/Select'
 import type { AgentDraft } from './draft'
 
 const field =
@@ -90,7 +91,7 @@ export function AgentForm(props: {
       </fieldset>
       <label className="grid gap-1 text-sm">
         Modèle
-        <select
+        <Select
           value={draft.model ?? ''}
           onChange={(e) => set({ model: e.target.value })}
           className={field}
@@ -101,7 +102,7 @@ export function AgentForm(props: {
               {m.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       {props.error && (
         <p role="alert" className="text-sm text-red-500">

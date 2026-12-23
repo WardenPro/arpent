@@ -63,6 +63,8 @@ export type ChatMessage = Schemas['ChatMessageOut']
 export type PendingAnswer = Schemas['PendingOut']
 export type ModelOut = Schemas['ModelOut']
 export type ToolUse = Schemas['ToolUse']
+/** A specialist the general agent asked, with the question and the tools it ran. */
+export type Consulted = Schemas['Consulted']
 export type DocumentOut = Schemas['DocumentOut']
 export type DocumentPatch = Schemas['DocumentPatch']
 export type DocumentCategory = DocumentOut['category']

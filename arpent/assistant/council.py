@@ -112,9 +112,14 @@ class Council:
         except asyncio.TimeoutError:
             return json.dumps({"error": f"consultation trop longue ({TIMEOUT_S:.0f} s)"}), []
         answers, events = [], []
-        for (seed, _), (answer, evs) in zip(asks, done, strict=True):
+        consulted = []  # shown under the answer: the proof of who was really asked
+        # equivalent mutant: `gather` has one answer per question, strict or not
+        for (seed, question), (answer, evs) in zip(asks, done, strict=True):
             answers.append({"agent": seed.name, **answer})
+            consulted.append({**agents.card(seed, question), "ok": answer["ok"],
+                              "tools": list(dict.fromkeys(answer["tools"]))})
             events.extend(evs)
+        events = [loop.LoopEvent("consulted", {"agents": consulted}), *events]
         return json.dumps({"answers": answers}, ensure_ascii=False), events
 
     async def _one(self, seed: agents.Seed,
@@ -151,6 +156,13 @@ class Council:
         if any(ev.type == "ui_block" for ev in events):
             result["cashflow_shown"] = "carte de cash-flow affichée à l'utilisateur"
         return {**result, "tools": used}, events
+
+
+def asked(args: dict[str, Any]) -> list[dict[str, Any]]:
+    """Who a consultation is about to ask, for the page to say it while they work; empty
+    when it will be refused."""
+    asks = _asks(args)
+    return [] if isinstance(asks, str) else [agents.card(seed, q) for seed, q in asks]
 
 
 def _asks(args: dict[str, Any]) -> list[tuple[agents.Seed, str]] | str:

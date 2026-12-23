@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { SearchFilters } from '../../api/client'
+import { Select } from '../../components/Select'
 import {
   formatDistance,
   PROPERTY_LABELS,
@@ -97,14 +98,14 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
         </header>
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
           <Field label="Type de bien">
-            <select value={draft.property_type} onChange={set('property_type')} className={INPUT}>
+            <Select value={draft.property_type} onChange={set('property_type')} className={INPUT}>
               <option value="">Tous</option>
               {Object.entries(PROPERTY_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           {filters.kind === 'for_rent' && (
             <fieldset className="text-sm">
@@ -147,19 +148,19 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
             />
           </Field>
           <Field label="DPE au plus">
-            <select value={draft.dpe_max} onChange={set('dpe_max')} className={INPUT}>
+            <Select value={draft.dpe_max} onChange={set('dpe_max')} className={INPUT}>
               <option value="">Indifférent</option>
               {'ABCDEFG'.split('').map((l) => (
                 <option key={l}>{l}</option>
               ))}
-            </select>
+            </Select>
           </Field>
           <Field label="Vendeur">
-            <select value={draft.seller_kind} onChange={set('seller_kind')} className={INPUT}>
+            <Select value={draft.seller_kind} onChange={set('seller_kind')} className={INPUT}>
               <option value="">Tous</option>
               <option value="private">Particulier</option>
               <option value="pro">Professionnel</option>
-            </select>
+            </Select>
           </Field>
           <fieldset className="space-y-2 text-sm">
             <legend className="text-muted">Proximité</legend>
@@ -171,14 +172,14 @@ export function FiltersDrawer({ filters, onApply, onClose }: Props) {
                 <DistanceSelect value={draft.school_max_m} onChange={set('school_max_m')} />
               </Field>
               <Field label="Niveau" className="flex-1">
-                <select value={draft.school_level} onChange={set('school_level')} className={INPUT}>
+                <Select value={draft.school_level} onChange={set('school_level')} className={INPUT}>
                   <option value="">Maternelle ou élémentaire</option>
                   {Object.entries(SCHOOL_LEVEL_LABELS).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
             </div>
             <p className="text-xs text-muted">
@@ -239,14 +240,14 @@ function DistanceSelect({
       ? [...DISTANCES, current].sort((a, b) => a - b)
       : DISTANCES
   return (
-    <select value={value ?? ''} onChange={onChange} className={INPUT}>
+    <Select value={value} onChange={onChange} className={INPUT}>
       <option value="">Indifférent</option>
       {options.map((m) => (
         <option key={m} value={String(m)}>
           {formatDistance(m)}
         </option>
       ))}
-    </select>
+    </Select>
   )
 }
 

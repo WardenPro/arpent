@@ -11,7 +11,7 @@ from arpent.appdb import db
 from arpent.appdb.models import AuditLog
 from arpent.assistant import agents, loop, mcp_bridge
 
-from .test_api_chats import app_with, events, login
+from .test_api_chats import ALONE, app_with, events, login
 
 KEY = "f" * 64
 TOKEN = "brd-token-0123456789-wxyz"
@@ -134,7 +134,7 @@ ASK = [{"text": "ok"}]
 def _offered(email: str, admin: bool) -> list[str]:
     app, fake = app_with(ASK)
     c = login(app, email, admin=admin)
-    chat = c.post("/api/v1/chats", json={}).json()
+    chat = c.post("/api/v1/chats", json=ALONE).json()
     evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "cherche"}))
     assert evs[-1][0] == "done"
     system = fake.seen[0][0].content

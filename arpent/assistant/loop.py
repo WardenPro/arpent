@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .. import cars, playbook
-from . import actions, attachments, compact, comparison, mcp_bridge, profile, ui_tools
+from . import actions, attachments, compact, comparison, figures, mcp_bridge, profile, ui_tools
 from .mcp_bridge import ToolBox
 from .providers.base import (
     CHECK_MARK,
@@ -111,6 +111,19 @@ TRUNCATED = ("_La réponse a atteint la limite de longueur du modèle. "
              "Écris « continue » pour reprendre là où elle s’est arrêtée._")
 UNFINISHED = ("_Réponse incomplète : l'assistant a annoncé une suite sans la faire. "
               "Écris « continue » pour qu'il la fasse._")
+# The general agent consults specialists for every figure (`Turn.consult`). A reply that
+# gives one nobody gave (`figures.unsourced`) before any specialist answered is not shown:
+# it goes back to the model with this (not stored), at most `MAX_UNSOURCED` times.
+UNSOURCED = ("[Note du site, pas de la personne] Ta réponse n'a pas été montrée : elle donne des "
+             "chiffres que ni la personne ni un outil ne t'ont donnés ({figures}), et aucun agent "
+             "spécialisé ne t'a répondu. Consulte maintenant avec consult_agents celui qui peut "
+             "les établir, puis réponds avec ses chiffres. Si ta réponse n'a pas besoin de ces "
+             "chiffres, réécris-la sans eux.")
+MAX_UNSOURCED = 2
+# Added to one that insists, or that no call is left to redo: the person is told.
+UNVERIFIED = ("_Chiffres non vérifiés ({figures}) : aucun agent spécialisé n'a été consulté pour "
+              "cette réponse._")
+_UNVERIFIED_START = UNVERIFIED.partition("{")[0]
 # The last sentence of a reply that promises work instead of doing it. A
 # question (« Veux-tu que je calcule… ? ») or an offer (« si tu veux, je
 # vais… ») is an answer, not an announcement.
@@ -210,6 +223,8 @@ class Turn:
     # The general agent's sub-agents (`council.py`): its tool and the handler
     # that answers it, with the sub-agents' own events (their usage).
     consult: Optional[tuple[ToolSpec, Consult]] = None
+    # Whom a consultation asks, from its arguments (`council.asked`): said as it starts.
+    asked: Callable[[dict[str, Any]], list[dict[str, Any]]] = lambda args: []
     # Long results of earlier turns, taken out of the context (`compact.py`).
     shelf: Optional[compact.Shelf] = None
     # `time.monotonic()` past which no tool runs, and a running one is cut: the
@@ -347,10 +362,19 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     # output limit.
     # equivalent mutant: boost is read only with retry, and both are set again after each call
     empties, retry, boost = 0, False, False
+    # Whether a specialist answered during this turn; until then the general agent's
+    # words are held, and a reply with figures of its own is sent back (`UNSOURCED`).
+    consulted = turn.consult is None
+    refusals = 0
+    # The reply sent back and the note, until a new reply comes.
+    refused: list[Message] = []  # equivalent mutant: None is as falsy, and never read before set
+    unverified: list[str] = []  # the figures of its own that went out all the same
     for n in range(turn.max_calls):
         last = n > 0 and n == turn.max_calls - 1
         sent = history
-        if announced is not None:
+        if refused:
+            sent = [*history, *refused]
+        elif announced is not None:
             sent = [*history, announced, Message("user", ANNOUNCED)]
         if retry:
             sent = [*sent, Message("user", EMPTY)]
@@ -373,7 +397,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                                    info=info,
                                    max_tokens=boosted(turn.max_tokens)
                                    if retry and boost else None):
-                yield ev
+                if consulted or ev.type != "token":
+                    yield ev
         except ProviderError as e:
             _trace(turn, "provider_error", call=n + 1, error=str(e))
             if turn.check and (said or n):
@@ -392,8 +417,26 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                usage=info.get("usage"), text=reply.content[len(said):],
                tools=[{"name": c.name, "args": c.arguments, "invalid": c.invalid}
                       for c in reply.tool_calls])
+        written = reply.content[len(said):]
         reply.content = reply.content.rstrip() if said else reply.content
         retry = boost = False  # equivalent mutant: None is as false
+        if not consulted:
+            invented = [] if asking else figures.unsourced(written, _sources(history))
+            if (invented and not reply.tool_calls and refusals < MAX_UNSOURCED
+                    and _may_nudge(turn, n)):
+                refusals += 1
+                _trace(turn, "unsourced", call=n + 1, refusals=refusals, figures=invented)
+                refused = [Message("assistant", reply.content),
+                           Message("user", UNSOURCED.format(figures=_quoted(invented)))]
+                if said:
+                    # equivalent mutant: any role, `refused` is sent in its place
+                    announced = Message("assistant", said)
+                continue
+            unverified += [f for f in invented if f not in unverified]
+            if written.strip() or reply.tool_calls:
+                refused = []  # equivalent mutant: None is as falsy
+            if written:
+                yield LoopEvent("token", {"text": written})
         truncated = not reply.tool_calls and info.get("stop") == "length"
         if not reply.tool_calls and not reply.content[len(said):].strip():
             truncated = False  # equivalent mutant: None also fails both truth tests below
@@ -432,6 +475,10 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
         if promised and turn.check:
             reply.content += f"\n\n{UNFINISHED}"
             yield LoopEvent("token", {"text": f"\n\n{UNFINISHED}"})
+        if unverified and not consulted and not reply.tool_calls:
+            note = UNVERIFIED.format(figures=_quoted(unverified))
+            reply.content += f"\n\n{note}"
+            yield LoopEvent("token", {"text": f"\n\n{note}"})
         history.append(reply)
         if not reply.tool_calls:
             # An ad is shown as a card, never only as a link (`ui_tools.auto_block`).
@@ -457,8 +504,10 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 if ev.type == "ui_block":
                     cards.add(ev.data["type"])
                 yield ev
-            if turn.consult and call.name == turn.consult[0].name:
-                presented.extend(_presented(history[-1].content))
+            if turn.consult is not None and call.name == turn.consult[0].name:
+                answers = _answers(history[-1].content)
+                consulted = consulted or any(a.get("ok") for a in answers)
+                presented.extend(str(i) for a in answers for i in a.get("presented") or [])
     _trace(turn, "end", reason="out_of_calls", nudges=nudges, cards=sorted(cards))
     message = f"arrêt après {turn.max_calls} appels au modèle : demande-lui de continuer"
     if not turn.check:
@@ -540,13 +589,25 @@ def _may_nudge(turn: Turn, n: int) -> bool:
     return n + 2 < turn.max_calls and (left is None or left > NUDGE_MIN_LEFT_S)
 
 
-def _presented(consultation: str) -> list[str]:
-    """The ad ids the specialists showed, from `council.Council.consult`'s answer."""
+def _answers(consultation: str) -> list[dict[str, Any]]:
+    """What each specialist answered, from `council.Council.consult`'s result."""
     try:
         answers = json.loads(consultation).get("answers") or []
     except (ValueError, AttributeError):
         return []
-    return [str(i) for a in answers if isinstance(a, dict) for i in a.get("presented") or []]
+    return [a for a in answers if isinstance(a, dict)]
+
+
+def _sources(history: list[Message]) -> list[str]:
+    """Where a figure may come from: the person, the tools, the earlier answers. Not
+    one told unverified, whose figures would pass for sourced at the next question."""
+    return [m.content for m in history
+            if not (m.role == "assistant" and _UNVERIFIED_START in m.content)]
+
+
+def _quoted(invented: list[str]) -> str:
+    """The first of them, enough to say which."""
+    return ", ".join(invented[:5]) + (", …" if len(invented) > 5 else "")
 
 
 async def _model(turn: Turn, history: list[Message], tools: list[ToolSpec],
@@ -585,7 +646,11 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
     """Run one call; `listed`, `cashflow`, `asked`, `compared`: a listings card, a
     cash-flow card, a search form, a comparison already went out during this turn (a consulted
     specialist's included)."""
-    yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments})
+    consulting = turn.consult is not None and call.name == turn.consult[0].name
+    who = turn.asked(call.arguments) if consulting else []
+    yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments,
+                                   **({"consulted": who} if who else {})})
+    who = []  # equivalent mutant: None is as falsy as [], and only its truth is read
     started = time.monotonic()
     block: Optional[dict[str, Any]] = None
     if call.invalid is not None:
@@ -630,6 +695,9 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
     elif turn.consult and call.name == turn.consult[0].name:
         text, sub_events = await _consult(turn, turn.consult[1], call)
         for ev in sub_events:
+            if ev.type == "consulted":
+                who = ev.data["agents"]
+                continue
             if ev.type == "ui_block" and ev.data.get("type") == "cashflow":
                 if cashflow:
                     continue  # two specialists computed it: one card per answer
@@ -644,6 +712,7 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
     yield LoopEvent("tool_end", {
         "id": call.id, "name": call.name, "ok": not failed,
         "duration_ms": round((time.monotonic() - started) * 1000), "preview": text[:PREVIEW_CHARS],
+        **({"consulted": who} if who else {}),
     })
     if block:
         yield LoopEvent("ui_block", block)

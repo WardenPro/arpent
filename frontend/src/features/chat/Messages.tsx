@@ -14,6 +14,7 @@ import { CashflowBlockView } from './CashflowBlockView'
 import { ChartBlockView } from './ChartBlockView'
 import { ChatImage } from './ChatImage'
 import { ComparisonBlockView } from './ComparisonBlockView'
+import { ConsultedAgents, type ConsultedAgent } from './ConsultedAgents'
 import { joinAnswers } from './joinAnswers'
 import { blockKey } from './links'
 import { ListingsBlockView } from './ListingsBlockView'
@@ -210,7 +211,7 @@ function UserBubble({
 
 interface AnswerProps {
   text: string
-  tools: { name: string; ok?: boolean; duration_ms?: number }[]
+  tools: { name: string; ok?: boolean; duration_ms?: number; consulted?: ConsultedAgent[] }[]
   blocks: UiBlock[]
   chatId?: string
   onOpenRight: (block: ListingsBlock | null) => void
@@ -254,6 +255,7 @@ function Answer({
   return (
     <li className="flex flex-col gap-3" aria-busy={pending || undefined}>
       <ToolsDisclosure tools={tools} />
+      <ConsultedAgents tools={tools} pending={pending} />
       {text && (
         // react-markdown renders no raw HTML: a model echoing an ad's text
         // cannot inject markup (THREAT_MODEL T8). Its images go through the

@@ -18,6 +18,7 @@ import {
   useUpdateDocument,
   useUploadDocument,
 } from '../../api/documents'
+import { Select } from '../../components/Select'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { CATEGORIES, formatSize, isImage, memorySummary, readability } from './format'
 import { ProfileEditor } from './ProfileEditor'
@@ -100,7 +101,7 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
           </span>
           En mémoire<span className="sr-only"> : {doc.name}</span>
         </button>
-        <select
+        <Select
           value={doc.category}
           onChange={(e) =>
             update.mutate({ id: doc.id, category: e.target.value as DocumentCategory })
@@ -113,7 +114,7 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
               {c.label}
             </option>
           ))}
-        </select>
+        </Select>
         <button
           type="button"
           onClick={() => setEditing(true)}

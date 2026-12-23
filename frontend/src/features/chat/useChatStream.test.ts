@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { StreamEvent } from '../../api/chats'
 import { holdReplies, stubApi } from '../../test/utils'
 import { reduce, useChatStream, type LiveAnswer } from './useChatStream'
 
@@ -32,6 +33,27 @@ describe('reduce', () => {
     live = reduce(live, { event: 'token', data: { text: 'Page 1 récupérée.' } })
     expect(live.text).toBe('Je cherche.\n\nPage 1 récupérée.')
     expect(live.tools.map((t) => t.id)).toEqual(['t0', 't1', 't2'])
+  })
+
+  it('keeps whom a consultation asks, then who answered, or nobody once refused', () => {
+    const who = { agent: 'b', name: 'Budget', initials: 'CB', color: '#b4581c', question: 'Q ?' }
+    const start = (id: string): StreamEvent => ({
+      event: 'tool_start',
+      data: { id, name: 'consult_agents', arguments: {}, consulted: [who] },
+    })
+    const end = { name: 'consult_agents', duration_ms: 5, preview: '' }
+    let live = reduce(reduce(START, start('t0')), start('t1'))
+    expect(live.tools.map((t) => t.consulted)).toEqual([[who], [who]])
+    const answered = { ...who, ok: true, tools: ['dvf'] }
+    live = reduce(live, {
+      event: 'tool_end',
+      data: { ...end, id: 't0', ok: true, consulted: [answered] },
+    })
+    live = reduce(live, { event: 'tool_end', data: { ...end, id: 't1', ok: false } })
+    expect(live.tools.map((t) => [t.ok, t.consulted])).toEqual([
+      [true, [answered]],
+      [false, undefined],
+    ])
   })
 })
 

@@ -278,7 +278,8 @@ class Recorder:
         if ev.type == "tool_start":
             pending_args[d["id"]] = d["arguments"]
         elif ev.type == "tool_end":
-            self.meta["tools"].append({k: d[k] for k in ("name", "ok", "duration_ms")})
+            self.meta["tools"].append({k: d[k] for k in ("name", "ok", "duration_ms", "consulted")
+                                       if k in d})
             self.db.add(ToolCallLog(user_id=self.chat.user_id, chat_id=self.chat.id, name=d["name"],
                                     arguments=json.dumps(pending_args.pop(d["id"], {}))[:4000],
                                     ok=d["ok"], duration_ms=d["duration_ms"]))
@@ -487,6 +488,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              keeper=_keeper(db, chat, docs, routine),
                              actions=_actions(db, chat, interactive),
                              consult=_council(assistant, agent, s_name, s_provider, s_spec),
+                             asked=council.asked,
                              shelf=shelf, deadline=deadline, check=True,
                              # A scheduled run has nobody to fill in a form.
                              form=routine is None,

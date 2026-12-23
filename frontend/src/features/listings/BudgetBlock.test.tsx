@@ -161,12 +161,10 @@ describe('BudgetBlock', () => {
     expect(screen.getByLabelText('Logement neuf (frais de notaire réduits)')).not.toBeChecked()
     expect(localStorage.getItem('arpent.budget')).toBeNull()
     // The three fields look alike, and like the filters' own.
-    for (const field of [apport, years, rate]) {
-      expect(field).toHaveProperty(
-        'className',
-        'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm',
-      )
-    }
+    const look = 'mt-1 w-full rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm'
+    expect(apport).toHaveProperty('className', look)
+    expect(rate).toHaveProperty('className', look)
+    expect(years).toHaveProperty('className', `dropdown ${look}`)
   })
 
   it('words a new build, the reader’s own figures and the warnings', async () => {

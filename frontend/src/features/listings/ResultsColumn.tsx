@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, PanelLeftClose, SearchX, X } from 'lucide-react
 import { useEffect, useRef, type RefObject } from 'react'
 import type { ListingCard, SearchPage } from '../../api/client'
 import { lastPage } from '../../api/listings'
+import { Select } from '../../components/Select'
 import { formatCount, type SchoolLevel } from '../../lib/format'
 import { SORT_LABELS, type Sort } from '../../lib/searchParams'
 import { CompactCard } from './CompactCard'
@@ -89,7 +90,7 @@ export function ResultsColumn(p: Props) {
         <label className="sr-only" htmlFor="map-sort">
           Trier par
         </label>
-        <select
+        <Select
           id="map-sort"
           value={p.sort}
           onChange={(e) => p.onSort(e.target.value as Sort)}
@@ -100,7 +101,7 @@ export function ResultsColumn(p: Props) {
               {label}
             </option>
           ))}
-        </select>
+        </Select>
         <button
           type="button"
           onClick={p.onCollapse}

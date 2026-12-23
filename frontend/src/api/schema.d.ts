@@ -463,7 +463,8 @@ export interface paths {
     put?: never
     /**
      * Create Chat
-     * @description Une conversation, avec un agent (`agent_id`) ou l'assistant général.
+     * @description Une conversation : avec l'agent choisi (`agent_id`), l'agent général si le champ est
+     *     absent, ou l'assistant seul, sans spécialiste, s'il vaut `null`.
      */
     post: operations['create_chat_api_v1_chats_post']
     delete?: never
@@ -1910,7 +1911,10 @@ export interface components {
     }
     /** ChatCreate */
     ChatCreate: {
-      /** Agent Id */
+      /**
+       * Agent Id
+       * @description Absent : l'agent général, qui consulte les spécialistes. `null` : l'assistant seul, avec tous les outils du site et sans spécialiste.
+       */
       agent_id?: string | null
       /** Title */
       title?: string | null
@@ -2083,6 +2087,29 @@ export interface components {
       reason?: string | null
       /** Source */
       source?: string | null
+    }
+    /**
+     * Consulted
+     * @description A specialist the general agent really asked: who, what, and the tools it ran.
+     */
+    Consulted: {
+      /** Agent */
+      agent: string
+      /** Color */
+      color: string
+      /** Initials */
+      initials: string
+      /** Name */
+      name: string
+      /** Ok */
+      ok: boolean
+      /** Question */
+      question: string
+      /**
+       * Tools
+       * @default []
+       */
+      tools: string[]
     }
     /**
      * DepartmentOut
@@ -3939,6 +3966,11 @@ export interface components {
     }
     /** ToolUse */
     ToolUse: {
+      /**
+       * Consulted
+       * @default []
+       */
+      consulted: components['schemas']['Consulted'][]
       /** Duration Ms */
       duration_ms: number
       /** Name */

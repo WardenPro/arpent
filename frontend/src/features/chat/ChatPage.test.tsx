@@ -95,7 +95,7 @@ describe('ChatPage', () => {
           makeMessage(2, {
             role: 'assistant',
             content: 'Votre budget : **182 600 €**.',
-            tools: [{ name: 'borrowing_capacity', ok: true, duration_ms: 40 }],
+            tools: [{ name: 'borrowing_capacity', ok: true, duration_ms: 40, consulted: [] }],
             blocks: [BLOCK],
           }),
         ]
@@ -302,11 +302,35 @@ describe('ChatPage', () => {
       route: '/chat/:id?',
     })
     expect(await screen.findByText('Terrains.')).toBeInTheDocument()
+    expect(screen.getByText('L’Analyste foncier')).toBeInTheDocument()
     expect(screen.getByText('avec L’Analyste foncier')).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Votre message'), 'Un terrain à Fessy{Enter}')
     await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
     expect(created).toEqual({ agent_id: agent.id })
     expect(await screen.findByText('avec L’Analyste foncier')).toBeInTheDocument()
+  })
+
+  it('goes to the general agent when nobody was chosen, and still asks what is wanted', async () => {
+    let created: unknown = null
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      'GET /api/v1/agents': () => ({ body: [FONCIER, GENERAL] }),
+      'POST /api/v1/chats': async (_u, req) => {
+        created = await req.json()
+        return { status: 201, body: { ...CHAT, agent_id: GENERAL.id } }
+      },
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({ sse: [['done', { text: '' }]] }),
+    })
+    const { location } = page('/chat')
+    expect(await screen.findByText('avec L’Agent général')).toBeInTheDocument()
+    expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument()
+    expect(screen.queryByText(GENERAL.description)).toBeNull()
+    expect(screen.getByLabelText('Modèle des spécialistes')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Un T3 à Annecy{Enter}')
+    await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
+    // Left out, not null (the assistant alone): the server gives it to the general agent.
+    expect(created).toEqual({})
   })
 
   it('joins documents with « + » and from the Documents page link', async () => {
@@ -736,6 +760,26 @@ describe('the draft', () => {
     expect(await screen.findByLabelText('Votre message')).toHaveValue('Maison à Metz, 3 ch')
   })
 
+  it('is kept per agent before the conversation exists, and apart without one', async () => {
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      'GET /api/v1/agents': () => ({ body: [GENERAL, FONCIER] }),
+      [`GET /api/v1/agents/${FONCIER.id}`]: () => ({ body: FONCIER }),
+    })
+    const first = page('/chat')
+    await userEvent.type(await screen.findByLabelText('Votre message'), 'Sans agent')
+    // The general agent, known since, does not move the draft.
+    expect(await screen.findByText('avec L’Agent général')).toBeInTheDocument()
+    expect(screen.getByLabelText('Votre message')).toHaveValue('Sans agent')
+    expect(sessionStorage.getItem('arpent.draft.new:')).toContain('Sans agent')
+    first.unmount()
+    page(`/chat?agent=${FONCIER.id}`)
+    const box = await screen.findByLabelText('Votre message')
+    expect(box).toHaveValue('')
+    await userEvent.type(box, 'Un terrain')
+    expect(sessionStorage.getItem(`arpent.draft.new:${FONCIER.id}`)).toContain('Un terrain')
+  })
+
   it('belongs to its conversation and is cleared once sent', async () => {
     const other = 'd'.repeat(32)
     stubApi({
@@ -779,6 +823,8 @@ describe('the specialists’ model of the general agent', () => {
     await waitFor(() => expect(sent(spy)).toContain(`GET /api/v1/agents/${FONCIER.id}`))
     expect(await screen.findByLabelText('Modèle')).toBeInTheDocument()
     expect(screen.queryByLabelText('Modèle des spécialistes')).toBeNull()
+    // The conversation has its agent: the list, there to find the default one, is not asked.
+    expect(sent(spy)).not.toContain('GET /api/v1/agents')
   })
 
   it('lists the default and each model, priced relatively, for the general agent', async () => {

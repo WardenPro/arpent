@@ -15,7 +15,7 @@ from arpent.appdb.models import AgentRun, Chat, ChatMessage
 from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
-from .test_api_chats import PROVIDERS, login, memory_tools
+from .test_api_chats import ALONE, PROVIDERS, login, memory_tools
 
 
 class Slow:
@@ -55,7 +55,7 @@ def _wait(c: TestClient, chat_id: str, until=lambda d: d["pending"] is None, sec
 def test_leaving_mid_answer_does_not_stop_it():
     app = app_with(delay=0.3)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def leave_after_the_first_word():
         pool = turns.Turns()
@@ -82,7 +82,7 @@ def test_leaving_mid_answer_does_not_stop_it():
 def test_coming_back_shows_the_answer_being_written():
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
     with db.session() as s:
         turns.begin(s, s.get(Chat, chat_id), "Dossier ?", None)
     back = c.get(f"/api/v1/chats/{chat_id}").json()
@@ -104,7 +104,7 @@ def test_a_turn_past_its_timeout_ends_in_error_and_frees_the_chat():
     app = app_with(delay=5.0, timeout=0.2)
     with TestClient(app):
         c = login(app, "a@x.fr")
-        chat = c.post("/api/v1/chats", json={}).json()
+        chat = c.post("/api/v1/chats", json=ALONE).json()
         r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Long ?"})
         assert "délai dépassé" in r.text
         _wait(c, chat["id"])
@@ -117,7 +117,7 @@ def test_the_stream_ends_with_its_turn_even_a_broken_one(monkeypatch):
     ends the page's stream, rather than leaving it waiting for ever."""
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     def lost(*args, **kwargs):
         raise RuntimeError("base perdue")
@@ -142,7 +142,7 @@ def test_a_turn_passes_on_what_it_was_given(monkeypatch):
     criteria reach the answer as the page sent them."""
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
     got = []
 
     async def answer(helper, db, chat, text, model, **kw):
@@ -175,7 +175,7 @@ def _start(app, chat_id: str, pool: turns.Turns, text: str = "Dossier complet ?"
 def test_stopping_mid_answer_keeps_what_was_written():
     app = app_with(delay=30)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def stop_after_the_first_word():
         pool = turns.Turns()
@@ -202,7 +202,7 @@ def test_stopping_mid_answer_keeps_what_was_written():
 async def test_a_late_stop_in_another_session_keeps_its_status_and_time(monkeypatch):
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
     finish = runs.finish
 
     def stop_then_finish(*args):
@@ -222,7 +222,7 @@ async def test_a_late_stop_in_another_session_keeps_its_status_and_time(monkeypa
 async def test_api_shutdown_propagates_cancellation_without_a_user_stop_event():
     app = app_with(delay=30)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
     pool = turns.Turns()
     run_id, reading = _start(app, chat_id, pool)
     assert (await anext(reading)).data["text"] == "Je regarde"
@@ -238,7 +238,7 @@ def test_a_stop_asked_of_another_process_is_seen_by_the_turn():
     page asking while a worker answers): the turn's watcher cancels it."""
     app = app_with(delay=30)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def stop_from_elsewhere():
         pool = turns.Turns(poll=0.02)
@@ -255,7 +255,7 @@ def test_a_stop_asked_of_another_process_is_seen_by_the_turn():
 def test_the_stop_endpoint():
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
     nothing = c.post(f"/api/v1/chats/{chat_id}/stop")
     assert nothing.status_code == 409 and "aucune" in nothing.json()["detail"]
     with db.session() as s:
@@ -272,7 +272,7 @@ def test_the_stop_endpoint():
 def test_deleting_a_conversation_stops_the_answer_being_written():
     app = app_with(delay=30)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def delete_after_the_first_word():
         # The endpoint's own pool: the poll is too slow to be what stops the turn.
@@ -298,24 +298,29 @@ def test_a_tool_call_cut_short_is_answered_in_the_history():
     assert closed[3].content == service.STOPPED_TOOL and closed[-1].content == ""
 
 
-def test_a_background_run_can_be_stopped(monkeypatch):
+@pytest.mark.parametrize(("position", "kept"), [
+    (1, "Je regarde"),
+    # The general agent's words wait until a specialist answered or their figures are
+    # checked (`loop.UNSOURCED`): nobody saw them, none is kept.
+    (0, ""),
+])
+def test_a_background_run_can_be_stopped(monkeypatch, position, kept):
     monkeypatch.setattr(runs, "STOP_POLL_S", 0.02)
     app = app_with(delay=30)
     c = login(app, "a@x.fr")
-    agent = c.get("/api/v1/agents").json()[0]["id"]
+    agent = c.get("/api/v1/agents").json()[position]["id"]
     queued = c.post(f"/api/v1/agents/{agent}/runs", json={"question": "Dossier ?"}).json()
 
     async def answer_then_stop():
         first_word = asyncio.Event()
-        answer = service.answer
+        stream = Slow.stream
 
-        async def observed(*args, **kwargs):
-            async for event in answer(*args, **kwargs):
+        async def observed(self, *args, **kwargs):
+            async for event in stream(self, *args, **kwargs):
                 yield event
-                if event.type == "token":
-                    first_word.set()
+                first_word.set()  # the turn took it and asks for the next one
 
-        monkeypatch.setattr(service, "answer", observed)
+        monkeypatch.setattr(Slow, "stream", observed)
         with db.session() as s:
             run_id = runs.claim(s)
         task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
@@ -326,7 +331,7 @@ def test_a_background_run_can_be_stopped(monkeypatch):
     assert asyncio.run(answer_then_stop()) == "stopped"
     assert c.get(f"/api/v1/runs/{queued['id']}").json()["status"] == "stopped"
     msgs = c.get(f"/api/v1/chats/{queued['chat_id']}").json()["messages"]
-    assert msgs[-1]["content"] == "Je regarde" and msgs[-1]["stopped"]
+    assert msgs[-1]["content"] == kept and msgs[-1]["stopped"]
 
 
 def test_a_queued_run_stopped_is_never_claimed():
@@ -376,7 +381,7 @@ def test_the_words_before_a_long_tool_call_are_stored_at_once():
         config=config.parse(PROVIDERS), provider_for=lambda spec, model: CallsASlowTool(),
         tools=stuck_tools, exists=lambda ids: set())
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def until_the_tool_starts():
         pool = turns.Turns()

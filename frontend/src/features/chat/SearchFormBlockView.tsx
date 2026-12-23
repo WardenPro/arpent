@@ -2,6 +2,7 @@ import { Check, Search } from 'lucide-react'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import type { SearchField, SearchFormBlock } from '../../api/chats'
 import type { SearchCriteria } from '../../api/client'
+import { Select } from '../../components/Select'
 import { FURNISHED_CHOICES } from '../../lib/furnished'
 import {
   asksFurnished,
@@ -175,7 +176,7 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
             <label className="grid gap-1 text-xs text-muted">
               Rayon
               {/* The town alone is '' in the draft: matching no option, it shows the first. */}
-              <select
+              <Select
                 className={input}
                 value={shown.radius_km}
                 onChange={(e) => set({ radius_km: e.target.value === '0' ? '' : e.target.value })}
@@ -185,7 +186,7 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
                     {r === 0 ? 'Commune seule' : `${r} km`}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
         )

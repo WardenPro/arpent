@@ -4,12 +4,16 @@ import { Link } from 'react-router'
 import { useAgents } from '../../api/agents'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
+import { Select } from '../../components/Select'
 import { useAskInNewChat } from '../chat/useAskInNewChat'
 import { Conversations } from './Conversations'
 import { Favorites } from './Favorites'
 import { News } from './News'
 import { Searches } from './Searches'
 import { BLOCK } from './Section'
+
+/** The picker's value for the assistant alone: every tool, no specialist. */
+const ALONE = 'seul'
 
 /** The question box: creates a conversation and sends from the chat page. */
 function Ask() {
@@ -20,7 +24,7 @@ function Ask() {
   const { ask, isPending, isError } = useAskInNewChat()
   const send = () => {
     const question = text.trim()
-    if (question) ask(question, agentId || null)
+    if (question) ask(question, agentId === ALONE ? null : agentId || undefined)
   }
   return (
     <section
@@ -58,19 +62,23 @@ function Ask() {
         <div className="mt-2 flex items-center justify-between gap-2">
           <label className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel-hover px-3 py-2 text-xs">
             <Sparkles size={16} className="shrink-0 text-accent-fg" />
-            <select
-              className="min-w-0 max-w-48 truncate bg-panel-hover"
+            <Select
+              className="max-w-60 min-w-0 rounded"
               aria-label="Choisir un agent"
               value={agentId}
               onChange={(e) => setAgentId(e.target.value)}
             >
-              <option value="">Agent par défaut</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+              {/* The server's default: the general agent, which asks the others. */}
+              <option value="">{agents.find((a) => a.consults)?.name ?? 'Agent par défaut'}</option>
+              {agents
+                .filter((a) => !a.consults)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              <option value={ALONE}>Assistant seul, sans spécialistes</option>
+            </Select>
           </label>
           <button
             type="submit"

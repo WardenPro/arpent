@@ -11,6 +11,7 @@ import {
 } from '../../api/account'
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
+import { Select } from '../../components/Select'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { listingsUrl } from '../../lib/nav'
 import { DevicePush } from './DevicePush'
@@ -85,7 +86,7 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
         </label>
       ))}
       {search.watch && (
-        <select
+        <Select
           value={search.watch_every_h}
           disabled={set.isPending}
           onChange={(e) =>
@@ -102,7 +103,7 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
               {label}
             </option>
           ))}
-        </select>
+        </Select>
       )}
     </li>
   )

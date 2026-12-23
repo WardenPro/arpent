@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { fileUrl } from '../../api/documents'
 import type { DocumentRef, ModelOut } from '../../api/client'
+import { Select } from '../../components/Select'
 import { readDraft, writeDraft } from '../../lib/drafts'
 import { listen, speechSupported } from '../../lib/speech'
 import { readability } from '../documents/format'
@@ -208,17 +209,17 @@ export function Composer(props: Props) {
           <DocumentPicker attached={attached} onAttach={(d) => onAttached([...attached, d])} />
         </div>
         {modelOptions && (
-          <select
+          <Select
             aria-label="Modèle"
             value={model ?? ''}
             onChange={(e) => onModel(e.target.value)}
             className="rounded-md bg-transparent px-1.5 py-1 text-xs text-muted hover:text-fg"
           >
             {modelOptions}
-          </select>
+          </Select>
         )}
         {specialists && modelOptions && (
-          <select
+          <Select
             aria-label="Modèle des spécialistes"
             title="Modèle des spécialistes : « $ » moins cher, « $$$ » plus cher"
             value={specialists.value}
@@ -227,7 +228,7 @@ export function Composer(props: Props) {
           >
             <option value="">{specialists.defaultLabel}</option>
             {modelOptions}
-          </select>
+          </Select>
         )}
         {models.length === 1 && (
           <span className="px-1.5 text-xs text-muted">{models[0]?.label}</span>

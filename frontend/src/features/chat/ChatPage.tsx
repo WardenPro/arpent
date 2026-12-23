@@ -1,7 +1,7 @@
 import { ArrowDown, SquarePen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { useAgent } from '../../api/agents'
+import { useAgent, useAgents } from '../../api/agents'
 import {
   useChat,
   useCreateChat,
@@ -87,11 +87,14 @@ export function ChatPage() {
     setShownFor(id)
     setRightState(null)
   }
-  // `/chat?agent=…` starts a conversation with that agent; an existing chat
-  // keeps the agent it was started with.
+  // `/chat?agent=…` starts a conversation with that agent, `/chat` with the general
+  // agent (the server's default); an existing chat keeps the agent it was started with.
   const [params] = useSearchParams()
-  const agentId = id ? chat.data?.chat.agent_id : params.get('agent')
-  const agent = useAgent(agentId).data
+  const wanted = params.get('agent')
+  const chosenAgent = useAgent(id ? chat.data?.chat.agent_id : wanted).data
+  const byDefault = !id && !wanted
+  const general = useAgents({ enabled: byDefault }).data?.find((a) => a.consults)
+  const agent = byDefault ? general : chosenAgent
   // As the server picks it: this page's pick, the conversation's, the agent's
   // (its settings), then the file's default.
   const chosen = pick.model ?? ifOffered(stored?.model) ?? ifOffered(agent?.model) ?? defaultModel
@@ -132,7 +135,7 @@ export function ChatPage() {
     setPicked([])
     if (id)
       return void send(text, explicitModel, documents, chat.data?.messages.length ?? 0, council)
-    create.mutate(agentId, {
+    create.mutate(wanted ?? undefined, {
       onSuccess: (c) =>
         void navigate(`/chat/${c.id}`, {
           state: { send: text, documents, model: explicitModel, council },
@@ -166,6 +169,7 @@ export function ChatPage() {
       title={chat.data?.chat.title ?? 'Nouvelle conversation'}
       loading={loading}
       agent={agent}
+      byDefault={byDefault}
       empty={empty}
       // Said only once the models are known: while they load, none is not yet a fact.
       noModel={!modelQuery.isPending && models.length === 0}
@@ -198,7 +202,7 @@ export function ChatPage() {
         busy={(blank && chat.isRefetching) || busy || create.isPending || !!chat.data?.pending}
         onStop={id && (busy || chat.data?.pending) ? () => stop.mutate() : undefined}
         // A new conversation's draft is per agent: « /chat?agent=… » keeps its own.
-        draftKey={id ?? `new:${agentId ?? ''}`}
+        draftKey={id ?? `new:${wanted ?? ''}`}
         models={models}
         model={chosen}
         onModel={(value) => update({ model: value })}
@@ -227,6 +231,7 @@ function Conversation({
   title,
   loading,
   agent,
+  byDefault,
   empty,
   noModel,
   followKey,
@@ -235,6 +240,8 @@ function Conversation({
   title: string
   loading: boolean
   agent?: Agent
+  /** Nobody was chosen: the page asks what is wanted rather than introducing the agent. */
+  byDefault: boolean
   empty: boolean
   noModel: boolean
   followKey: string
@@ -277,10 +284,10 @@ function Conversation({
             <div className="pt-[10dvh] text-center">
               <img src="/favicon.svg" alt="" className="mx-auto mb-6 size-14" />
               <p className="text-3xl font-semibold tracking-tight md:text-4xl">
-                {agent ? agent.name : 'Que cherchez-vous ?'}
+                {agent && !byDefault ? agent.name : 'Que cherchez-vous ?'}
               </p>
               <p className="mt-2 text-sm text-muted">
-                {agent?.description ||
+                {(!byDefault && agent?.description) ||
                   '« Appartement à Paris, j’ai 22 ans, 3 800 € brut, je travaille à Boulogne »'}
               </p>
               {noModel && (

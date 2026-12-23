@@ -483,10 +483,14 @@ describe('HomePage', () => {
     expect(screen.queryByText('Aucune conversation pour l’instant.')).not.toBeInTheDocument()
     expect(screen.queryByText(/Sauvegardez une recherche/)).not.toBeInTheDocument()
     expect(screen.queryByText(/^Aucun favori/)).not.toBeInTheDocument()
-    // Until the agents arrive, only the default one can be picked.
+    // Until the agents arrive, only the default one or the assistant alone can be picked.
     const picker = screen.getByLabelText('Choisir un agent')
     expect(picker).toHaveValue('')
-    expect(within(picker).getAllByRole('option')).toHaveLength(1)
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Agent par défaut', 'Assistant seul, sans spécialistes'])
 
     hold.release()
     expect(await screen.findByRole('link', { name: /Budget à Nancy/ })).toBeInTheDocument()
@@ -539,6 +543,37 @@ describe('HomePage', () => {
     window.removeEventListener('submit', record)
     expect(submits).toEqual([true])
     await waitFor(() => expect(body).toEqual({ agent_id: agent.id }))
+  })
+
+  it('offers the general agent first, and the assistant alone last', async () => {
+    const general = makeAgent('general', { name: 'L’Agent général', consults: true })
+    const bodies: unknown[] = []
+    stubApi({
+      'GET /api/v1/agents': () => ({ body: [general, makeAgent('budget')] }),
+      'POST /api/v1/chats': async (_url, req) => {
+        bodies.push(await req.json())
+        return { status: 500, body: {} } // stays on the page, to ask again
+      },
+    })
+    renderPage(<HomePage me={ME} />)
+    const user = userEvent.setup()
+    const picker = screen.getByLabelText('Choisir un agent')
+    await screen.findByRole('option', { name: 'L’Agent général' })
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['L’Agent général', 'Agent budget', 'Assistant seul, sans spécialistes'])
+    expect(within(picker).getByRole('option', { name: 'L’Agent général' })).toHaveProperty(
+      'selected',
+      true,
+    )
+    await user.type(screen.getByLabelText('Votre question'), 'Un T3 ?{Enter}')
+    await waitFor(() => expect(bodies).toEqual([{}])) // the server's default: the general agent
+    await screen.findByRole('alert')
+    await user.selectOptions(picker, 'Assistant seul, sans spécialistes')
+    await user.type(screen.getByLabelText('Votre question'), '{Enter}')
+    await waitFor(() => expect(bodies).toEqual([{}, { agent_id: null }]))
   })
 
   it('starts the budget question in an empty box', async () => {
