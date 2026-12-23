@@ -237,7 +237,7 @@ jobs:
   # on every state it reaches. Not a required check (yet): it runs a few
   # minutes against the throwaway demo world, nothing leaves the runner. On a
   # violation the trace is in the `bombadil-trace` artifact; replay it with
-  # `bombadil browser test <origin> --reproduce trace.json`.
+  # `bombadil browser test <origin> --reproduce trace-1.json`.
   bombadil:
     name: Bombadil (exploration du site)
     needs: test-front
@@ -285,12 +285,23 @@ jobs:
       - name: Explore
         run: |
           mkdir -p bombadil-out
-          ./bombadil browser test --headless --no-sandbox \
-            --time-limit 4m --exit-on-violation \
-            --cookie "arpent_session=$ARPENT_SESSION" \
-            --output-path bombadil-out/trace.json \
-            http://127.0.0.1:8010/ 2>&1 | grep -v 'instrument' | tail -n 200
-          exit "${PIPESTATUS[0]}"
+          # Its first action, picked at random, may be to reload: it can then look at the
+          # page before React draws it, find nothing to click and no page to go back to,
+          # and stop. It has explored nothing: start again, three times at most. Any other
+          # stop is final: a violation, or a page left empty in the middle of a visit.
+          for attempt in 1 2 3; do
+            status=0
+            ./bombadil browser test --headless --no-sandbox \
+              --time-limit 4m --exit-on-violation \
+              --cookie "arpent_session=$ARPENT_SESSION" \
+              --output-path "bombadil-out/trace-$attempt.json" \
+              http://127.0.0.1:8010/ > explore.log 2>&1 || status=$?
+            grep -v 'instrument' explore.log | tail -n 200 || true
+            if ! grep -q 'no actions available' explore.log || grep -qE 'Clicking|Typing' explore.log; then
+              break
+            fi
+          done
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
