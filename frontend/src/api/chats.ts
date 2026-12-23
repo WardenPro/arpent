@@ -67,9 +67,8 @@ export function useCreateChat() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (agentId?: string | null) =>
-      unwrap(
-        api.POST('/api/v1/chats', { body: agentId === undefined ? {} : { agent_id: agentId } }),
-      ),
+      // Undefined, JSON leaves it out: the server then picks the general agent.
+      unwrap(api.POST('/api/v1/chats', { body: { agent_id: agentId } })),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['chats'] }),
   })
 }

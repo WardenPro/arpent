@@ -68,6 +68,7 @@ describe('ConsultedAgents', () => {
     const { rerender } = render(<ConsultedAgents tools={tools} pending />)
     expect(screen.getByText('Consultation de 2 spécialistes…')).toBeInTheDocument()
     expect(row('L’Analyste de zone').getByText('réfléchit…')).toBeInTheDocument()
+    expect(row('L’Analyste de zone').queryByText(/Outils utilisés/)).toBeNull()
     expect(row('Le Conseiller budget').getByText('n’a pas répondu')).toBeInTheDocument()
     // The stream broke: nobody is thinking any more.
     rerender(<ConsultedAgents tools={tools} />)

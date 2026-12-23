@@ -240,7 +240,7 @@ function DistanceSelect({
       ? [...DISTANCES, current].sort((a, b) => a - b)
       : DISTANCES
   return (
-    <Select value={value ?? ''} onChange={onChange} className={INPUT}>
+    <Select value={value} onChange={onChange} className={INPUT}>
       <option value="">Indifférent</option>
       {options.map((m) => (
         <option key={m} value={String(m)}>

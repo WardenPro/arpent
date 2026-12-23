@@ -217,7 +217,7 @@ describe('AgentsPage', () => {
 
   it('creates an agent with chosen tools and model', async () => {
     let posted: unknown = null
-    stub({
+    const spy = stub({
       'POST /api/v1/agents': async (_u, req) => {
         posted = await req.json()
         return { status: 201, body: posted }
@@ -241,6 +241,10 @@ describe('AgentsPage', () => {
       model: 'local/rapide',
       tools: ['dossier'],
     })
+    // The list is asked again, with the new agent in it.
+    await vi.waitFor(() =>
+      expect(sent(spy).filter((r) => r === 'GET /api/v1/agents')).toHaveLength(2),
+    )
   })
 
   it('edits, says why a save failed, and deletes', async () => {
