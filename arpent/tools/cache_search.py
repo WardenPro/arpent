@@ -220,7 +220,7 @@ def _order(cq: CacheQuery) -> str:
             return data.SORTS["recent"]
         column = "station_m" if cq.sort == "station_asc" else cq.school_column()
         return f"{column} ASC NULLS LAST"
-    return data.SORTS.get(cq.sort, data.SORTS["recent"])
+    return data.sort_sql(cq.sort)
 
 
 # B608 below: `where` is assembled only from fixed fragments (`where_clause`,
@@ -238,17 +238,16 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
         # equivalent mutant: DuckDB resolves COMPARABLE and comparable to the same column.
         totals = _TOTALS.format(comparable="comparable")
         sql = f"""WITH matches AS MATERIALIZED (
-                SELECT id, last_seen_at, price, surface, {data.COMPARABLE_PRICE} AS comparable
+                SELECT id, last_seen_at, price, surface, {data.comparable_sql()} AS comparable
                 FROM lbc.listings WHERE {where}
             ), totals AS (SELECT {totals} FROM matches),
             recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(RANK_POOL)})
             SELECT {_columns()}, totals.*
             FROM lbc.listings JOIN recent USING (id) CROSS JOIN totals
             ORDER BY {order}, id"""  # nosec B608
+        rows = query(sql, tuple(params))
     else:
-        totals = _TOTALS.format(comparable=data.COMPARABLE_PRICE)
-        sql = f"SELECT {totals} FROM lbc.listings WHERE {where}"  # nosec B608
-    rows = query(sql, tuple(params))
+        rows = _totals(where, params)
     if not rows:
         return {"total": 0, "median_price": None, "median_ppsqm": None}, []
     row = rows[0]
@@ -257,6 +256,22 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
         "median_price": _round(row["median_price"]),
         "median_ppsqm": _round(row["median_ppsqm"]),
     }, rows if with_pool else None
+
+
+def _totals(where: str, params: list) -> list[dict]:
+    """The words of the ads are read only if the store has not read them all: loading
+    them takes as long as everything else here."""
+    if has_listing_column("sale_read"):
+        totals = _TOTALS.format(comparable=data.STORED_COMPARABLE)
+        rows = query(
+            f"""SELECT {totals}, count(*) FILTER (WHERE {data.UNREAD_SALE}) AS unread
+                FROM lbc.listings WHERE {where}""",  # nosec B608
+            tuple(params),
+        )
+        if not rows[0]["unread"]:
+            return rows
+    totals = _TOTALS.format(comparable=data.comparable_sql())
+    return query(f"SELECT {totals} FROM lbc.listings WHERE {where}", tuple(params))  # nosec B608
 
 
 def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list[dict]:

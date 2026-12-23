@@ -633,7 +633,7 @@ def test_a_v7_file_gains_the_v8_columns(tmp_path):
     with store._connect(path) as c:
         r = dict(c.execute("SELECT posted_at, checked_at, check_status, gone_votes, "
                            "gone_since FROM listings").fetchone())
-        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 9
+        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 10
     assert r == {"posted_at": None, "checked_at": None, "check_status": None,
                  "gone_votes": 0, "gone_since": None}
 

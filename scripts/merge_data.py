@@ -98,7 +98,10 @@ def merge_listings(source: Path, target: Path) -> dict:
             before = _counts(conn)
             source_counts = _counts(conn, "src")
             source_cols = set(_columns(conn, "src", "listings"))
-            cols = [c for c in _columns(conn, "main", "listings") if c in source_cols]
+            # `sale_read` says what the words of a row say, and a merged row may take its
+            # words from both files: the merge leaves it, `store._read_sales` reads again.
+            cols = [c for c in _columns(conn, "main", "listings")
+                    if c in source_cols and c != "sale_read"]
             col_list = ", ".join(cols)
             conn.execute("BEGIN")
 
@@ -137,6 +140,8 @@ def merge_listings(source: Path, target: Path) -> dict:
                 WHERE s.site <> 'fake'
                   AND NOT EXISTS (SELECT 1 FROM listings m WHERE m.id = s.id)
             """).rowcount
+
+            store._read_sales(conn)
 
             # Price levels: the union, the later last sighting of a shared one.
             conn.execute("""

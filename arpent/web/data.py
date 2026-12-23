@@ -17,7 +17,7 @@ import time
 from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
+from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -413,12 +413,29 @@ _SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALE
 _DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}|{scoring.OWNER_LEAVES}"
                  .replace("'", "''"))
 _SALE_TEXT = "concat_ws(' ', title, description)"
-COMPARABLE_PRICE = f"""(kind <> 'for_sale' OR (
-    price > 1 AND NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
+_ORDINARY_TEXT = f"""(NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
     AND NOT CASE WHEN regexp_matches({_SALE_TEXT}, '{_SPECIAL_TERMS}', 'i')
         THEN regexp_matches(regexp_replace({_SALE_TEXT}, '{_DENIED_TERMS}', '.', 'gi'), '{_SPECIAL_TERMS}', 'i')
-        ELSE false END))"""
-_PPSQM = f"CASE WHEN surface > 0 AND {COMPARABLE_PRICE} THEN price / surface END"
+        ELSE false END)"""
+_COMPARABLE = f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {{text}}))"
+# Reading the words of every ad was most of the time of a search: the store keeps what
+# they say (`store._read_sales`). Right only where no ad is `UNREAD_SALE`.
+STORED_COMPARABLE = _COMPARABLE.format(text=f"sale_read = '{scoring.SALE_RULES}:0'")
+UNREAD_SALE = (f"kind = 'for_sale' AND (sale_read IS NULL OR "
+               f"sale_read NOT IN ('{scoring.SALE_RULES}:0', '{scoring.SALE_RULES}:1'))")
+
+
+def comparable_sql() -> str:
+    """Whether an ad's price compares with others, as `sale_warning` says it, read in its
+    words if the store has not. The column is missing from a file not migrated to v10
+    yet: the site opens it read-only."""
+    text = (f"CASE WHEN {UNREAD_SALE} THEN {_ORDINARY_TEXT} ELSE sale_read = '{scoring.SALE_RULES}:0' END"
+            if has_listing_column("sale_read") else _ORDINARY_TEXT)
+    return _COMPARABLE.format(text=text)
+
+
+# {comparable}: filled by `sort_sql`.
+_PPSQM = "CASE WHEN surface > 0 AND {comparable} THEN price / surface END"
 
 # `sort` → ORDER BY. Server-side because the payload is capped at
 # LISTING_LIMIT: sorting only in the browser would sort the wrong 3000 rows.
@@ -434,6 +451,12 @@ SORTS = {
     "mileage_asc":  "mileage_km ASC NULLS LAST",
     "year_desc":    "year DESC NULLS LAST",
 }
+
+
+def sort_sql(sort: Optional[str]) -> str:
+    """The ORDER BY of `sort`, the most recent first when there is none or it is unknown."""
+    order = SORTS.get(sort or "recent", SORTS["recent"])
+    return order.format(comparable=comparable_sql()) if "{comparable}" in order else order
 
 
 def furnished_filter(raw: Any) -> Optional[bool]:
@@ -528,7 +551,7 @@ def listings(
     rows = query(
         f"""SELECT {listing_columns()} FROM lbc.listings
             WHERE removed_at IS NULL AND {where}
-            ORDER BY {SORTS.get(sort or "recent", SORTS["recent"])}
+            ORDER BY {sort_sql(sort)}
             LIMIT {int(limit)}""",
         tuple(params),
     )

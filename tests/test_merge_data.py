@@ -116,6 +116,21 @@ def test_every_ad_of_both_files_is_kept_and_test_rows_are_not(pair):
     assert _row(target, "test-row") is None
 
 
+def test_a_sale_is_read_again_on_its_merged_words(pair):
+    """Its title from one file and its body from the other: neither mark holds."""
+    source, target = pair
+    conn = sqlite3.connect(source)
+    conn.execute("UPDATE listings SET description = 'Viager' WHERE id IN ('shared-old', 'old-only')")
+    conn.commit()
+    conn.close()
+    with merge_data.store._connect(target) as conn:
+        conn.execute("UPDATE listings SET description = 'Viager' WHERE id = 'shared-new'")
+    merge_data.merge_listings(source, target)
+    warned = {id_: _row(target, id_)["sale_read"][-2:]
+              for id_ in ("shared-new", "shared-old", "old-only", "new-only")}
+    assert warned == {"shared-new": ":1", "shared-old": ":1", "old-only": ":1", "new-only": ":0"}
+
+
 def test_the_latest_sighting_wins_and_the_first_one_is_kept(pair):
     source, target = pair
     merge_data.merge_listings(source, target)

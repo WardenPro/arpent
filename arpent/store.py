@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 from . import paths
 from .filters import furnished_from_text, site_furnished
 from .schemas import Listing
+from .scoring import SALE_RULES, sale_mark
 from .text import fold
 
 _log = logging.getLogger(__name__)
@@ -105,7 +106,10 @@ CREATE TABLE IF NOT EXISTS listings (
     furnished INTEGER,
     -- 1 when the site's own field said it, NULL when it was read in the text,
     -- which must not replace it. Internal: no answer shows it.
-    furnished_from_site INTEGER
+    furnished_from_site INTEGER,
+    -- What the words of a sale say of its price (v10, see scoring.sale_mark):
+    -- NULL until read, and again when the words change (trigger sale_reworded).
+    sale_read TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_car
@@ -240,6 +244,15 @@ FROM (
     WINDOW w AS (PARTITION BY listing_id ORDER BY observed_at, rowid)
 )
 WHERE prev_price IS NOT NULL AND price <> prev_price;
+
+-- Whoever rewrites an ad, an older build included, leaves it to be read again.
+-- Not dropped first: words written meanwhile would keep the old answer. A new
+-- definition needs a new name.
+CREATE TRIGGER IF NOT EXISTS sale_reworded AFTER UPDATE OF title, description ON listings
+WHEN NEW.title IS NOT OLD.title OR NEW.description IS NOT OLD.description
+BEGIN
+    UPDATE listings SET sale_read = NULL WHERE id = NEW.id;
+END;
 """
 
 # Bumped whenever _SCHEMA changes in a way a previous build would not have.
@@ -250,7 +263,8 @@ WHERE prev_price IS NOT NULL AND price <> prev_price;
 # v7: distances to the nearest station and schools (proximity.py).
 # v8: posted_at, and the photo check's columns (liveness.py).
 # v9: furnished, read once from the text of the ads already stored.
-SCHEMA_VERSION = 9
+# v10: sale_read, whether the text of a sale says its price compares with no other.
+SCHEMA_VERSION = 10
 
 
 def _ensure_dir(path: Path) -> None:
@@ -319,6 +333,18 @@ def _add_furnished(conn: sqlite3.Connection) -> None:
                      # equivalent mutant: writing NULL where the new column holds NULL changes nothing
                      [r for r in read if r[0] is not None])
     conn.commit()
+
+
+def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> None:
+    """Read the words of the sales not read yet, or read with other rules: all of them,
+    or those of `ids`. An ad left out is not wrong, only slower: `web.data.comparable_sql`
+    then reads it at every search."""
+    unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
+              "AND coalesce(substr(sale_read, 1, 8), '') <> ?")
+    rows = (conn.execute(unread, (SALE_RULES,)) if ids is None else
+            (r for i in ids for r in conn.execute(f"{unread} AND id = ?", (SALE_RULES, i))))
+    marks = [(sale_mark(title, description), i) for i, title, description in rows]
+    conn.executemany("UPDATE listings SET sale_read = ? WHERE id = ?", marks)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -396,6 +422,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "furnished_from_site" not in cols:
         # equivalent mutant: SQL keywords and column names are case-insensitive
         conn.execute("ALTER TABLE listings ADD COLUMN furnished_from_site INTEGER")
+    if "sale_read" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN sale_read TEXT")
+    # Not only with the column: the rules change with the code.
+    _read_sales(conn)
 
     _migrate_price_history(conn)
 
@@ -781,6 +811,7 @@ def upsert_listings(
                 updated += 1
             if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
+        _read_sales(conn, [row["id"] for row in rows])
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
 
 
