@@ -173,6 +173,9 @@ def test_a_promise_then_a_figure_of_its_own():
     assert ALONE_REPLY["text"] not in said(evs)
     assert fake.seen[2][-2].content == f"{promise['text']}\n\n{ALONE_REPLY['text']}"
     assert evs[-1][1]["text"] == SYNTHESIS["text"]
+    with db.session() as s:  # and in the stored conversation, as it was read
+        rows = [m.content for m in s.scalars(select(ChatMessage).order_by(ChatMessage.id))]
+    assert rows[1] == promise["text"]
 
 
 def test_the_assistant_alone_is_not_held_to_it():

@@ -429,6 +429,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 refused = [Message("assistant", reply.content),
                            Message("user", UNSOURCED.format(figures=_quoted(invented)))]
                 if said:
+                    # equivalent mutant: any role, `refused` is sent in its place
                     announced = Message("assistant", said)
                 continue
             unverified += [f for f in invented if f not in unverified]
