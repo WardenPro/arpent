@@ -20,6 +20,7 @@ from .test_api_chats import ALONE, app_with, events, login
 @pytest.mark.parametrize(("reply", "text", "found"), [
     # Made up: nothing in the conversation says it.
     ("Mensualité : **1 109 €** par mois.", "200 000 € sur 20 ans à 3 %", ["1 109 €"]),
+    ("Soit **1\u202f109**\u00a0€.", "rien", ["1 109 €"]),  # told without its typography
     ("Il reste 160 000 € à emprunter.", "prix 200 000 €, apport 40 000 €", ["160 000 €"]),
     ("Comptez 20 000 € de frais.", "sur 20 ans", ["20 000 €"]),  # a number of another size
     ("Environ 5 % et 1,3 M€, puis 5 %.", "rien", ["5 %", "1,3 M€"]),  # each told once
@@ -114,6 +115,15 @@ def test_an_answer_may_repeat_the_figures_already_given():
     evs, fake, _, _ = ask(script, "Quelle mensualité ?", "Tu confirmes ?")
     assert evs[-1][1]["text"] == "Oui, environ 1 100 €."
     assert len(fake.seen) == 4  # two for each side of the consultation, one for the second
+
+
+def test_an_answer_given_after_a_consultation_is_a_source_too():
+    """« 66 160 € » was in no specialist's words, only in the answer built on them."""
+    total = {"text": "À 1 109 € par mois, le crédit coûte 66 160 €."}
+    script = {"questions": [[CONSULT, total], [{"text": "66 160 €, oui."}]]}
+    evs, fake, _, _ = ask(script, "Quel coût ?", "Tu confirmes ?")
+    assert evs[-1][1]["text"] == "66 160 €, oui."
+    assert len(fake.seen) == 4
 
 
 def test_without_figures_it_answers_by_itself():

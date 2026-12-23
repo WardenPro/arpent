@@ -119,8 +119,8 @@ class Council:
             consulted.append({**agents.card(seed, question), "ok": answer["ok"],
                               "tools": list(dict.fromkeys(answer["tools"]))})
             events.extend(evs)
-        return (json.dumps({"answers": answers}, ensure_ascii=False),
-                [loop.LoopEvent("consulted", {"agents": consulted}), *events])
+        events = [loop.LoopEvent("consulted", {"agents": consulted}), *events]
+        return json.dumps({"answers": answers}, ensure_ascii=False), events
 
     async def _one(self, seed: agents.Seed,
                    question: str) -> tuple[dict[str, Any], list[loop.LoopEvent]]:

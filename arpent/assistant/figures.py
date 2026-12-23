@@ -27,11 +27,16 @@ _SCALE = {"k€": 1_000, "m€": 1_000_000, "mi": 1_000_000}  # by the unit's fi
 _IDIOMS = {0.0, 100.0}
 
 
-def _values(number: str, unit: str) -> set[float]:
+def _values(number: str, scale: int = 1) -> set[float]:
     """What a number as written may be worth: « 250.000 » is 250 or, in an ad, 250 000."""
     value = float(re.sub(r"\s", "", number).replace(",", "."))
     readings = {value, value * 1_000} if re.fullmatch(r"\d{1,3}[.,]\d{3}", number) else {value}
-    return {round(v * _SCALE.get(unit.lower()[:2], 1), 6) for v in readings}
+    return {round(v * scale, 6) for v in readings}
+
+
+def _amount(figure: re.Match[str]) -> set[float]:
+    """What a figure as written is worth: « 250 k€ » is 250 000."""
+    return _values(figure["number"], _SCALE.get(figure["unit"].lower()[:2], 1))
 
 
 def _roundings(value: float) -> set[float]:
@@ -46,10 +51,10 @@ def known(texts: Iterable[str]) -> set[float]:
     """Every number of these texts, and how it may be said."""
     out: set[float] = set()
     for text in texts:
-        found = [v for number in _ANY.findall(text) for v in _values(number, "")]
-        found += [v for m in _FIGURE.finditer(text) for v in _values(m["number"], m["unit"])]
+        found = [v for number in _ANY.findall(text) for v in _values(number)]
+        found += [v for m in _FIGURE.finditer(text) for v in _amount(m)]
         # A tool writes some rates as a share: 0.045 is 4,5 %.
-        found += [v * 100 for number in _ANY.findall(text) if (v := min(_values(number, ""))) < 1]
+        found += [v * 100 for number in _ANY.findall(text) if (v := min(_values(number))) < 1]
         for value in found:
             out |= _roundings(value)
     return out
@@ -62,5 +67,5 @@ def unsourced(reply: str, texts: Iterable[str]) -> list[str]:
         return []
     said = known(texts)
     invented = [m for m in figures if not (
-        _values(m["number"], m["unit"]) & (said | _IDIOMS if m["unit"] == "%" else said))]
+        _amount(m) & (said | _IDIOMS if m["unit"] == "%" else said))]
     return list(dict.fromkeys(re.sub(r"[*\s]+", " ", m.group()) for m in invented))
