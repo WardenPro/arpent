@@ -1493,6 +1493,19 @@
           "default": null,
           "title": "Rate Pct"
         },
+        "reading": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reading"
+        },
         "rent_charges_monthly": {
           "anyOf": [
             {

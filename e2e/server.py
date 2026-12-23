@@ -217,10 +217,13 @@ ZONE_SCRIPT = [
 
 # « Le Conseiller budget » asked for the cash-flow of two flats: the calculator
 # runs, then the site draws the card from the same figures (`present_cashflow`).
+# `reading` is empty: these ads say nothing of their taxe foncière nor of works.
 _F2 = {"label": "F2 31 m², La Ciotat", "listing_id": "demo000", "price": 44500,
-       "rent_monthly": 460, "rent_note": "annonce : « loué 460 € charges comprises »"}
+       "rent_monthly": 460, "rent_note": "annonce : « loué 460 € charges comprises »",
+       "reading": {}}
 _F2_BIS = {"label": "F2 31 m², centre", "listing_id": "demo002", "price": 44500,
-           "rent_monthly": 440, "rent_note": "annonce : « loué 440 € charges comprises »"}
+           "rent_monthly": 440, "rent_note": "annonce : « loué 440 € charges comprises »",
+           "reading": {}}
 CASHFLOW_SCRIPT = [
     {"tool_calls": [
         {"name": "rental_cashflow", "arguments": {"price": 44500, "rent_monthly": 460}},

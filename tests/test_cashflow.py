@@ -203,6 +203,17 @@ def test_lmnp_reel_depreciation_brings_the_result_to_zero_at_most():
 def test_micro_ceilings(regime, rent, warned):
     out = run(regime=regime, rent=rent, payment=0)
     assert any("le régime micro n'est plus possible" in w for w in out["warnings"]) is warned
+    # Never a headline on a regime the rents are not allowed: the réel, then.
+    reel = {"micro_foncier": "reel", "lmnp_micro": "lmnp_reel"}.get(regime, regime)
+    assert out["tax_regime"] == (reel if warned else regime)
+    chosen, = (r for r in out["regimes"] if r["chosen"])
+    assert chosen["available"] and chosen["regime"] == out["tax_regime"]
+    assert chosen["cashflow_after_tax"] == out["monthly"]["cashflow_after_tax"]
+    if warned:
+        assert out["monthly"] == run(regime=reel, rent=rent, payment=0)["monthly"]
+        ceiling = "15\u202f000 €" if regime == "micro_foncier" else "77\u202f700 €"
+        assert (f"Loyers au-dessus de {ceiling} : le régime micro n'est plus possible, le calcul "
+                "est fait au réel.") in out["warnings"]
 
 
 def test_savings_effort_is_flagged():
@@ -575,10 +586,6 @@ def test_the_property_type_agrees_with_the_units():
 @pytest.mark.parametrize("kwargs,message", [
     ({"property_type": "parking"},
      "property_type inconnu : parking (apartment, house, building)"),
-    ({"property_type": "building"},
-     "property_type building : passe units, le nombre de logements (2 ou plus)"),
-    ({"property_type": "building", "units": 1},
-     "property_type building : passe units, le nombre de logements (2 ou plus)"),
     ({"property_type": "house", "units": 2},
      "units 2 avec property_type house : plusieurs logements vendus ensemble, "
      "c'est property_type building"),
@@ -956,3 +963,108 @@ def test_the_figures_the_sums_ran_on_are_given_back():
         "co_ownership_annual": DEFAULTS["co_ownership_annual"], "property_tax_annual": 600,
         "down_payment": 10_000, "tax_bracket_pct": DEFAULTS["tax_bracket_pct"],
         "furnished": None, "furnished_premium_pct": None}
+
+
+# ------------------------------------------------------------------ a shop, an uncounted building
+
+def terms():
+    return borrowing.LoanTerms(rate_pct=3.45)
+
+
+def test_a_building_whose_dwellings_nobody_counted():
+    """Asked for « 2 ou plus », the model made a number up: none is asked for."""
+    home = Rental(130_000, 1000, property_type="building")
+    assert home.building and home.premises == 2 and home.units is None
+    out = rental_cashflow(home, Tax(), terms())
+    assert out["annual"]["owner_costs_detail"]["insurance"] == 400
+    assert any(a.startswith("Immeuble entier (nombre de logements non donné) : pas de copropriété")
+               for a in out["assumptions"])
+    one = rental_cashflow(Rental(130_000, 1000, property_type="building", units=1), Tax(), terms())
+    assert any(a.startswith("Immeuble entier de 1 logement : ") for a in one["assumptions"])
+
+
+@pytest.mark.parametrize("kinds,units,premises,said", [
+    (("logement", "local"), 1, 2, "(1 logement et 1 local commercial)"),
+    (("logement", "logement", "local", "local"), 2, 4, "(2 logements et 2 locaux commerciaux)"),
+    (("local", "local"), None, 2, "(logements non comptés et 2 locaux commerciaux)")])
+def test_shops_make_a_building_but_no_dwelling(kinds, units, premises, said):
+    home = Rental.from_lots(130_000, tuple(Lot(k, 500, "estime") for k in kinds))
+    assert (home.kind, home.units, home.premises) == ("building", units, premises)
+    out = rental_cashflow(home, Tax(), terms())
+    assert out["annual"]["owner_costs_detail"]["insurance"] == 200 * premises
+    assert any(a.startswith(f"Immeuble entier {said} : ") for a in out["assumptions"])
+
+
+def test_a_shop_alone_or_a_type_given_make_no_building():
+    shop = (Lot("local", 500, "estime"),)
+    assert Rental.from_lots(90_000, shop).kind == "apartment"
+    flat = Rental.from_lots(90_000, (*shop, Lot("logement", 400, "estime")),
+                            property_type="house")
+    assert flat.kind == "house" and flat.shops == 1
+
+
+SHOP_NO_LMNP = ("Local commercial : il ne se loue pas en LMNP, les régimes du meublé sont écartés "
+                "pour l'ensemble ; un logement meublé à côté en relèverait seul, calcul à part.")
+
+
+@pytest.mark.parametrize("asked,furnished,used", [
+    (None, False, "micro_foncier"), (None, True, "micro_foncier"), ("reel", False, "reel"),
+    ("lmnp_micro", None, "micro_foncier"), ("lmnp_reel", None, "reel")])
+def test_a_shop_is_never_let_as_lmnp(asked, furnished, used):
+    home = Rental.from_lots(130_000, (Lot("logement", 600, "estime"), Lot("local", 400, "estime")),
+                            furnished=furnished)
+    out = rental_cashflow(home, Tax(asked), terms())
+    assert out["tax_regime"] == used and SHOP_NO_LMNP in out["warnings"]
+    assert {r["regime"]: r["available"] for r in out["regimes"]} == {
+        "micro_foncier": True, "reel": True, "lmnp_micro": False, "lmnp_reel": False}
+    assert not any(r["rent_adjusted"] for r in out["regimes"])
+    assert not any("meublé LMNP" in w for w in out["warnings"])
+    assert not any("régime micro n'est plus possible" in w for w in out["warnings"])
+
+
+def test_a_shop_above_the_micro_ceiling_runs_on_the_reel():
+    home = Rental.from_lots(130_000, (Lot("logement", 900, "estime"), Lot("local", 900, "estime")))
+    out = rental_cashflow(home, Tax("lmnp_micro"), terms())
+    assert out["tax_regime"] == "reel" and SHOP_NO_LMNP in out["warnings"]
+    assert ("Loyers au-dessus de 15\u202f000 € : le régime micro n'est plus possible, le calcul est "
+            "fait au réel.") in out["warnings"]
+    assert SHOP_NO_LMNP not in run()["warnings"]
+
+
+def test_the_tax_of_the_ad_beats_the_estimate_not_the_one_given():
+    said = {"amount": 2200.4, "quote": "Taxe foncière : 2 200 €."}
+    out = rental_cashflow(Rental(130_000, 1000), Tax(), terms(), property_tax_ad=said,
+                          property_tax_estimate={"error": "never read"})
+    assert out["annual"]["owner_costs_detail"]["property_tax"] == 2200
+    assert out["property_tax_ad"] == {"amount": 2200, "quote": "Taxe foncière : 2 200 €."}
+    assert "property_tax_annual" not in out["defaults_used"]
+    assert ("Taxe foncière 2\u202f200 € par an, lue dans l'annonce (« Taxe foncière : 2 200 €. »)."
+            ) in out["assumptions"]
+    assert not any("non estimée" in w for w in out["warnings"])
+    given = rental_cashflow(Rental(130_000, 1000, property_tax_annual=900), Tax(), terms(),
+                            property_tax_ad=said)
+    assert given["annual"]["owner_costs_detail"]["property_tax"] == 900
+    assert "property_tax_ad" not in given
+
+
+async def test_the_mcp_tool_holds_the_figures_to_the_ad(monkeypatch):
+    from arpent import server
+    from arpent.tools import cache_search
+    from tests.test_listing_facts import FREVENT
+
+    monkeypatch.setattr(cache_search, "texts", lambda ids: {"f": FREVENT})
+    invented = await server.rental_cashflow(130_000, 1806, units=4, listing_id="f")
+    assert invented["error"].startswith("invalid input: units 4 : l'annonce vend 1 logement et 1 "
+                                        "local commercial")
+    out = await server.rental_cashflow(130_000, 1000, property_type="building", listing_id="f",
+                                       insee="62361")
+    assert out["figures"]["property_tax_annual"] == 2200 and "property_tax_estimate" not in out
+    assert any("(1 logement et 1 local commercial)" in a for a in out["assumptions"])
+    assert out["warnings"][0].startswith("Travaux annoncés, pas comptés ici\u00a0: toiture")
+    assert out["warnings"][1].startswith("Local commercial compté comme un logement")
+    with_works = await server.rental_cashflow(130_000, 1000, property_type="building",
+                                              listing_id="f", works_cost=15_000)
+    assert not any(w.startswith("Travaux annoncés") for w in with_works["warnings"])
+    # Without its ad in the cache, the sums still run.
+    monkeypatch.setattr(cache_search, "texts", lambda ids: {})
+    assert (await server.rental_cashflow(130_000, 1806, units=4, listing_id="f"))["monthly"]

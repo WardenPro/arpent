@@ -16,7 +16,14 @@ or the three?), a total that is not the sum of the lots. Each goes into
 `check_quote` is the other half: a lot that claims to come from the ad
 (`source: "annonce"`) is accepted by the cash-flow only if its quote is in the
 ad and holds its amount, so the model can no longer invent a rent or add two
-of them silently.
+of of them silently.
+
+A building sold with a shop on its ground floor was computed as four flats, at
+the commune's average taxe foncière, its roof to redo unmentioned — all three
+were in the ad. So it also reads what the ad sells (dwellings that exist, not
+the ones it « could » hold; shops) and the works it announces, and `for_card`
+gives the cash-flow what the ad says of it: a figure of the ad beats an
+estimate, and a count the ad contradicts is refused (`contradiction`).
 """
 from __future__ import annotations
 
@@ -55,12 +62,13 @@ _CC = re.compile(r"\bc\.?\s?c\b\.?|charges?\s+(?:compris|inclus)\w*|\bcac\b|tout
 _YEAR = re.compile(r"par\s+an\b|/\s*an\b|annuel\w*|l'an\b|par\s+ann[ée]e|/\s*ann[ée]e", re.I)
 _MONTH = re.compile(r"par\s+mois|/\s*mois|mensuel\w*|/\s*m\b", re.I)
 _EACH = re.compile(r"chacune?s?\b|l'unit[ée]|pi[eè]ce\b|par\s+(?:garage|box|place|lot|cave)", re.I)
-# « 40 € de charges », not « 625 € charges comprises », a rent.
-_CHARGES_AFTER = re.compile(r"\W{0,3}(?:de\s+)?(?:charges?|provisions?)\b(?!\s+(?:compris|inclus))",
+# « 40 € de charges », not « 625 € charges comprises », a rent, nor « 500 €, charges 50 € »,
+# where the word names the amount after it.
+_CHARGES_AFTER = re.compile(r"\s*(?:de\s+)?(?:charges?|provisions?)\b(?!\s+(?:compris|inclus))",
                             re.I)
 
 _ROLES = {
-    "tax": re.compile(r"taxe\s+fonci[eè]re|\bt\.?\s?f\b\.?|imp[oô]ts?\s+fonciers?", re.I),
+    "tax": re.compile(r"taxes?\s+fonci[eèé]re?s?|\bt\.?\s?f\b\.?|imp[oô]ts?\s+fonciers?", re.I),
     "charges": re.compile(r"charges?|copropri[ée]t[ée]|provisions?", re.I),
     "price": re.compile(r"\bprix\b|\bfai\b|honoraires|frais|travaux|net\s+vendeur|\bvaleur\b|"
                         r"\bvendu\b(?!\s+lou)|co[uû]t|budget|financ|apport|mensualit|cr[ée]dit|"
@@ -74,6 +82,14 @@ _POTENTIAL = re.compile(r"estim\w*|potentiel\w*|possible|pourrai\w*|pourra\b|env
 _TOTAL = re.compile(r"total\w*|ensemble|global\w*|l'immeuble|revenus?\s+locatifs?|"
                     r"[ée]tat\s+locatif", re.I)
 _PLURAL_RENT = re.compile(r"loyers|revenus", re.I)
+
+# « 2 200 € de taxe foncière »; without « de », the tax's amount comes after it.
+_TAX_AFTER = re.compile(r"\W{0,3}(?:(?:par\s+an|/\s*an|annuels?)\s+)?de\s+taxes?\s+fonci", re.I)
+# « Taxe foncière : 2200 », the euros left out: read only when no amount is
+# written, and never a year (« taxe foncière 2025 »).
+_TAX_BARE = re.compile(rf"taxes?\s+fonci[eèé]re?s?\s*(?:[:=]|de|environ)?\s*(?:environ\s+)?({_NUM})"
+                       r"(?!\w|[.,]\d|\s*(?:%|m²|m2|€|eur|k\b))", re.I)
+MIN_TAX, MAX_TAX = 100.0, 50_000.0
 
 # The kind of a lot: the word the ad names it by.
 _KINDS = (
@@ -95,6 +111,66 @@ _TIMES = re.compile(rf"{_COUNT}\s*[x×]\s*$", re.I)
 _INCLUDED = re.compile(r"\bdont\b", re.I)  # « 625 € dont 40 € de charges »
 _UNITS = re.compile(rf"(?<![\w,.]){_COUNT}\s+(appartements|logements|studios|apparts|"
                     r"unit[ée]s\s+d'habitation|lots\s+d'habitation)\b", re.I)
+# One dwelling, counted only beside a shop: « un appartement » alone is any flat's ad.
+_ONE_HOME = re.compile(r"(?<![\w,.])(?:1|une?)\s+(?:(?:grand|bel|bon|vaste|seul)e?\s+)?"
+                       r"(?:appartement|logement|studio|duplex|maison|[TF]\s?\d)\b", re.I)
+# What the building could hold, not what it holds: before the count (« possibilité
+# de créer 4 logements ») or right after it (« 4 logements possibles »).
+_COULD = re.compile(r"possib\w*|potentiel\w*|pourrai\w*|pourra\b|pourront\b|pouvant|peut\b|"
+                    r"peuvent\b|cr[ée]er\b|cr[ée]ation|transform(?:er|able)\w*|divis(?:er|ible)\w*|"
+                    r"am[ée]nag(?:er|eable)\w*|projet\w*|permis|envisag\w*|jusqu'[àa]", re.I)
+_COULD_AFTER = re.compile(r"\W+(?:sont\s+|serai\w*\s+)?(?:possibles?|potentiels?|envisageables?|"
+                          r"r[ée]alisables?|[àa]\s+(?:cr[ée]er|am[ée]nager))\b", re.I)
+# A shop of the property: named commercial, or counted (« un commerce »), as
+# « local » alone is also a bike shed, « bureau » a room, « commerces » the street's.
+_SHOP = re.compile(rf"(?:(?<![\w,.]){_COUNT}\s+)?(?:\w+\s+)?\b(?:"
+                   r"(?:local|locaux|murs|bail|surfaces?|espaces?|cellules?)\s+(?:commercia(?:l|ux|les?)|"
+                   r"professionnels?|d'activit[ée])\b)"
+                   rf"|(?<![\w,.]){_COUNT}\s+(?:commerces?|boutiques?|magasins?)\b"
+                   r"|\b(?:commerce|boutique|magasin)\s+(?:au|en)\s+(?:rdc|rez)\b", re.I)
+# What stands today, after a possibility: « potentiel de 5 lots, actuellement un appartement ».
+_TODAY = re.compile(r"actuel\w*|aujourd'hui|[àa]\s+ce\s+jour", re.I)
+# The dwellings around a home, not those sold: « dans une résidence de 24 logements ».
+_AROUND = re.compile(r"\b(?:dans|au\s+sein|parmi)\b|\bd'une?\b|copropri|r[ée]sidence|lotissement",
+                     re.I)
+_NEARBY = re.compile(r"proche|proximit[ée]|pr[eè]s\b|\bpas\b|quartier|centre|minutes?|\bmn\b|"
+                     r"entour[ée]", re.I)
+
+# The works an ad announces, by what they redo; « travaux » when it says no more.
+_WORKS = (
+    ("toiture", re.compile(r"\b(?:toitures?|toits?|tuiles|couverture|charpente)\b", re.I)),
+    ("façade", re.compile(r"\b(?:fa[çc]ades?|ravalement)\b", re.I)),
+    ("électricité", re.compile(r"\b[ée]lectri(?:cit[ée]|que)\b", re.I)),
+    ("chauffage", re.compile(r"\b(?:chauffage|chaudi[èe]re)\b", re.I)),
+    ("menuiseries", re.compile(r"\b(?:menuiseries?|fen[êe]tres?|huisseries?)\b", re.I)),
+    ("plomberie", re.compile(r"\b(?:plomberie|assainissement)\b", re.I)),
+    ("isolation", re.compile(r"\bisolation\b", re.I)),
+)
+_TODO = re.compile(r"[àa]\s+(?:refaire|faire|pr[ée]voir|r[ée]nover|revoir|r[ée]viser|reprendre|changer|"
+                   r"remplacer|finir|terminer|rafra[îi]chir|moderniser|restaurer|r[ée]parer|ravaler)\b|"
+                   r"\bfin\s+de\s+vie\b|[àa]\s+(?:r[ée]habiliter|am[ée]nager)\b|"
+                   r"(?:mettre|mise)\s+aux\s+normes|"
+                   r"\bpr[ée]voir\b|mauvais\s+[ée]tat|v[ée]tustes?\b|\bfuites?\b|infiltrations?|"
+                   r"n[ée]cessit\w+|besoin\s+de|\brefaire\b", re.I)
+# These say works too, unless the same words say them done (« réfection de la
+# toiture réalisée en 2020 »).
+_MAYBE_TODO = re.compile(r"\bdevis\b|r[ée]fection|n[ée]cessaires?\b|travaux\s+(?:de|d'|sur|en)\b",
+                         re.I)
+_DONE = re.compile(r"\brefait\w*|r[ée]nov[ée]e?s?\b|\bneu(?:f|ve)s?\b|r[ée]cente?s?\b|"
+                   r"(?:bon|parfait|excellent|tr[eè]s\s+bon)\s+[ée]tat|\bsaines?\b|"
+                   r"r[ée]vis[ée]e?s?\b|chang[ée]e?s?\b|effectu[ée]\w*|r[ée]alis[ée]\w*|termin[ée]e?s?\b|"
+                   r"\bfaite?s?\b|\ben\s+(?:19|20)\d\d\b", re.I)
+# Works said without what they redo.
+_ANY_WORKS = re.compile(r"travaux|r[ée]nov|r[ée]habilit|am[ée]nager|rafra|modernis|restaur", re.I)
+_NONE = re.compile(r"\b(?:aucune?s?|pas|sans|rien|ni)\b", re.I)
+_NOT_WORKS = re.compile(r"\bprix\b|\bfai\b|vente|vendeur|loyers?|taxes?|honoraires|charges?|"
+                        r"rapport|revenus?", re.I)
+MIN_WORKS = 300.0
+# What a part that only lists works may hold beside them: « la toiture », not
+# « chauffage gaz », which describes.
+_LISTING = re.compile(r"\b(?:les?|la|l'|des?|du|d'|une?|travaux|r[ée]fection|compl[èe]te?s?)(?!\w)|"
+                      r"[^\w']+", re.I)
+
 _RENTED = re.compile(r"vendu\s+lou[ée]e?s?|enti[eè]rement\s+lou[ée]e?s?|int[ée]gralement\s+"
                      r"lou[ée]e?s?|tous?\s+lou[ée]e?s?|actuellement\s+lou[ée]e?s?|lou[ée]e?s?\s+"
                      r"actuellement|locataires?\s+en\s+place|baux?\s+en\s+cours|"
@@ -136,7 +212,7 @@ class _Lot:
 
 # ------------------------------------------------------------------ amounts
 
-def _number(raw: str, thousand: bool) -> float:
+def _number(raw: str, thousand: bool = False) -> float:
     s = _SPACES.sub("", raw)
     if _DOTTED.fullmatch(s):
         s = s.replace(".", "")
@@ -161,6 +237,9 @@ def amounts(text: str) -> list[_Amount]:
         after = _CLAUSE_END.split(text[a.end:nxt])[0]
         near = " ".join(after.split()[:NEAR_WORDS])
         before = " ".join(_CLAUSE_END.split(text[prv:a.start])[-1].split()[-BEFORE_WORDS:])
+        # « charges 90 €/mois, taxe foncière 890 € »: the month is the charges'.
+        if tax := _last(_ROLES["tax"], before):
+            before = before[tax.start():]
         hc, cc = _HC.search(near), _CC.search(near)
         if hc or cc:
             # equivalent mutant: `<=` too, as HC (h…) and CC (c…, t…) never start alike
@@ -258,7 +337,7 @@ def extract(title: Optional[str], description: Optional[str],
     text = "\n".join(t for t in (title, description) if t and t.strip())
     facts: dict[str, Any] = {"units": None, "lots": [], "rent_total": None, "charges": None,
                              "property_tax_annual": None, "rented": None, "dpe": None,
-                             "unclear": []}
+                             "shops": None, "works": [], "unclear": []}
     unclear: list[dict[str, Any]] = facts["unclear"]
     lots: list[_Lot] = []
     found = amounts(text)
@@ -286,6 +365,7 @@ def extract(title: Optional[str], description: Optional[str],
         for a in mine:
             gap = text[prev_end:a.start]
             role = ("charges" if _CHARGES_AFTER.match(text, a.end, span[1])
+                    else "tax" if _TAX_AFTER.match(text, a.end, span[1])
                     else _role(gap) or prev_role)
             if role is None and (a.basis or a.period == "mois"
                                  or let and _kind(gap) is not None):
@@ -322,7 +402,10 @@ def extract(title: Optional[str], description: Optional[str],
     for kind, label, quote in unpriced:
         if not any(lot["kind"] == kind for lot in out_lots):
             _unclear(unclear, label, quote, "dit loué, sans loyer chiffré dans l'annonce")
+    _bare_tax(facts, text)
+    _shops(facts, text)
     _units(facts, text)
+    _works(facts, text)
     _rented(facts, text)
     _dpe(facts, text, attributes, dpe)
     _consistency(facts)
@@ -483,12 +566,64 @@ def _emit(lot: _Lot, unclear: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [base]
 
 
+def _bare_tax(facts: dict[str, Any], text: str) -> None:
+    """« Taxe foncière : 2200 », no euros written: the tax, when no amount said it."""
+    if facts["property_tax_annual"] is not None:
+        return
+    for m in _TAX_BARE.finditer(text):
+        v = _number(m.group(1))
+        if MIN_TAX <= v <= MAX_TAX and not 1990 <= v <= 2040:
+            facts["property_tax_annual"] = {"amount": v, "quote": _quote(
+                text, _clause_at(text, m.start()))}
+            return
+
+
+SHOP = ("local commercial : son loyer ne s'estime pas comme celui d'un logement, il ne peut pas "
+        "être en LMNP ; bail et loyer en cours à demander")
+COULD_BE = "nombre de logements possible ou en projet, pas ceux qui existent"
+
+
+def _shops(facts: dict[str, Any], text: str) -> None:
+    """The shops sold with the property. One named without its number counts as
+    one; two counts that disagree, as the larger."""
+    for m in _SHOP.finditer(text):
+        span = _clause_at(text, m.start())
+        before = text[span[0]:m.start()]
+        if _NEARBY.search(before) or _could(text, span, m):
+            continue
+        word = m.group(1) or m.group(2)
+        n = _count(word) if word else 1
+        if facts["shops"] is None or n > facts["shops"]["value"]:
+            facts["shops"] = {"value": n, "quote": _quote(text, span)}
+    if facts["shops"] and not any(lot["kind"] == "local" for lot in facts["lots"]):
+        _unclear(facts["unclear"], "local commercial", facts["shops"]["quote"], SHOP)
+
+
+def _could(text: str, span: tuple[int, int], m: re.Match[str]) -> bool:
+    """What `m` counts is a possibility, not what is sold."""
+    before = _TODAY.split(text[span[0]:m.start()])[-1]
+    return (_COULD.search(before) is not None
+            or _COULD_AFTER.match(text, m.end(), span[1]) is not None)
+
+
 def _units(facts: dict[str, Any], text: str) -> None:
+    """The dwellings that exist. One is said only beside a shop, and when the
+    ad names a single one: « un T2 au 1er, un T3 au 2e » is no count of one."""
     seen: dict[int, str] = {}
     for m in _UNITS.finditer(text):
         n = _count(m.group(1))
-        if 2 <= n <= 50:
-            seen.setdefault(n, _quote(text, _clause_at(text, m.start())))
+        if not 2 <= n <= 50:
+            continue
+        span = _clause_at(text, m.start())
+        if _could(text, span, m):
+            _unclear(facts["unclear"], "nombre de logements", _quote(text, span), COULD_BE)
+        else:
+            seen.setdefault(n, _quote(text, span))
+    if not seen and facts["shops"]:
+        ones = [m for m in _ONE_HOME.finditer(text)
+                if not _could(text, _clause_at(text, m.start()), m)]
+        if len(ones) == 1:
+            seen[1] = _quote(text, _clause_at(text, ones[0].start()))
     if len(seen) == 1:
         (n, quote), = seen.items()
         facts["units"] = {"value": n, "quote": quote}
@@ -497,6 +632,74 @@ def _units(facts: dict[str, Any], text: str) -> None:
                                  "quote": " / ".join(dict.fromkeys(seen.values())),
                                  "reason": f"plusieurs nombres de logements : "
                                            f"{', '.join(map(str, sorted(seen)))}"})
+
+
+def _works(facts: dict[str, Any], text: str) -> None:
+    """The works the ad announces: what is to redo, the passage, and the amount
+    when it gives one. « Toiture refaite, façade à prévoir » is the façade."""
+    # (clause, the part between two commas or « et », does the clause go on after it)
+    parts: list[tuple[tuple[int, int], str, bool]] = []
+    for span in _clauses(text):
+        pieces = re.split(r",|\+|/|\bet\b", text[span[0]:span[1]])
+        parts += [(span, piece, n < len(pieces) - 1) for n, piece in enumerate(pieces)]
+
+    def listed(i: int) -> list[str]:
+        """The items of a part that only lists them (« façade », « et la toiture »)."""
+        rest = parts[i][1]
+        items = [what for what, pattern in _WORKS if pattern.search(rest)]
+        for _, pattern in _WORKS:
+            rest = pattern.sub(" ", rest)
+        return [] if _LISTING.sub("", rest) else items
+
+    found: dict[str, tuple[int, int]] = {}
+    for i, (span, part, _) in enumerate(parts):
+        todo = _TODO.search(part) or (None if _DONE.search(part) else _MAYBE_TODO.search(part))
+        if (todo is None or _NONE.search(part[:todo.end()])
+                or _NONE.match(part[todo.end():].lstrip())):
+            continue
+        items = [what for what, pattern in _WORKS if pattern.search(part)]
+        if not items and not _ANY_WORKS.search(part):
+            continue
+        # « Toiture, façade et électricité à refaire »: the list before the words…
+        at = i
+        while at > 0 and parts[at - 1][0] == span and (more := listed(at - 1)):
+            items, at = more + items, at - 1
+        # … or after them: « à prévoir : toiture, façade », on one line or several.
+        # « À rénover, chauffage gaz » lists nothing.
+        after = part[todo.end():]
+        header = part.rstrip().endswith(":")
+        at = i
+        if header or any(pattern.search(after) for _, pattern in _WORKS):
+            while at + 1 < len(parts) and (header or parts[at][2]) and (more := listed(at + 1)):
+                items, at = items + more, at + 1
+        for what in items or ["travaux"]:
+            found.setdefault(what, span)
+    if len(found) > 1:
+        found.pop("travaux", None)  # « travaux à prévoir : toiture » is the roof
+    for what, span in found.items():
+        cost = _works_cost(text, span)
+        # Two items of one passage share its amount: said once.
+        shared = any(w["quote"] == _quote(text, span) for w in facts["works"])
+        facts["works"].append({"what": what, "amount": None if shared else cost,
+                               "quote": _quote(text, span)})
+        if cost is None:
+            _unclear(facts["unclear"], "travaux", _quote(text, span),
+                     f"{what} : annoncé sans montant, devis à demander" if what != "travaux"
+                     else "travaux annoncés sans montant, devis à demander")
+
+
+def _works_cost(text: str, span: tuple[int, int]) -> Optional[float]:
+    """The amount a passage about works gives them: neither a price nor a rent."""
+    prev = span[0]
+    for a in amounts(text):
+        # equivalent mutant: `<= span[1]` too, as an amount starts with a digit, a break never
+        if not span[0] <= a.start < span[1]:
+            continue
+        if (a.value >= MIN_WORKS and a.period is None and a.basis is None
+                and not _NOT_WORKS.search(text[prev:a.start])):
+            return a.value
+        prev = a.end
+    return None
 
 
 def _rented(facts: dict[str, Any], text: str) -> None:
@@ -565,6 +768,21 @@ def _norm(s: str) -> str:
     return " ".join(s.lower().split())
 
 
+def passages(text: str, quote: str) -> Optional[list[str]]:
+    """`quote` as the ad writes it, normalised: its parts (an ellipsis « … »
+    may skip one), or None when they are not in `text`, in that order."""
+    # equivalent mutant: more characters to strip, capitals, of which `_norm` leaves none
+    parts = [p.strip(" .,;:") for p in _norm(quote).split("...")]
+    parts = [p for p in parts if p]
+    body, at = _norm(text), 0
+    for p in parts:
+        i = body.find(p, at)
+        if i < 0:
+            return None
+        at = i + len(p)
+    return parts or None
+
+
 def check_quote(text: str, quote: Optional[str], rent: float,
                 charges: Optional[float] = None) -> Optional[str]:
     """Why `quote` cannot back a lot of `rent` € hors charges (and `charges` €
@@ -577,15 +795,9 @@ def check_quote(text: str, quote: Optional[str], rent: float,
     if not quote or not quote.strip():
         return "quote manquante : cite le passage de l'annonce qui donne ce loyer"
     said = quote.strip()[:120]
-    # equivalent mutant: more characters to strip, capitals, of which `_norm` leaves none
-    parts = [p.strip(" .,;:") for p in _norm(quote).split("...")]
-    parts = [p for p in parts if p]
-    body, at = _norm(text), 0
-    for p in parts:
-        i = body.find(p, at)
-        if i < 0:
-            return f"« {said} » ne figure pas dans l'annonce : cite son passage exact"
-        at = i + len(p)
+    parts = passages(text, quote)
+    if parts is None:
+        return f"« {said} » ne figure pas dans l'annonce : cite son passage exact"
     found = [(part, a) for part in parts for a in amounts(part)]
     if not found:
         return f"« {said} » ne contient aucun montant : cite le passage du loyer"
@@ -619,6 +831,117 @@ def check_quote(text: str, quote: Optional[str], rent: float,
     return (f"aucun montant de « {said} » ne fait {_eur(rent)} par mois"
             f"{total} ni le même chiffre par an : un loyer de l'annonce se recopie lot par "
             "lot, jamais additionné")
+
+
+# ------------------------------------------------------------------ the cash-flow
+
+def for_card(text: str) -> dict[str, Any]:
+    """What an ad says that a cash-flow must not contradict nor leave out: its
+    taxe foncière, its dwellings and shops, its works. Plain JSON, kept with
+    the card: it is computed again without the ad."""
+    facts = extract(None, text)
+    return {k: facts[k] for k in ("property_tax_annual", "units", "shops", "works")}
+
+
+def from_ad(ad: Optional[dict[str, Any]], given: dict[str, Any]) -> dict[str, Any]:
+    """The dwellings and shops sold for one rent, as the ad says them. Those the
+    patterns count are a building's only, as a flat's ad may count its
+    residence's; the ones the model read (`ad_reading`) are what is sold."""
+    if not ad:
+        return {}
+    sold = given.get("property_type") == "building" or (given.get("units") or 1) > 1
+    units, shops = (f if f and (sold or f.get("by")) else None for f in (ad["units"], ad["shops"]))
+    out: dict[str, Any] = {}
+    if units and not given.get("units"):
+        out["units"] = units["value"]
+    if shops:
+        out["shops"] = shops["value"]
+        if given.get("property_type") is None:
+            out["property_type"] = "building"
+    return out
+
+
+def contradiction(ad: Optional[dict[str, Any]], units: Optional[float],
+                  by_lots: bool, kind: Optional[str] = None) -> Optional[str]:
+    """Why the dwellings counted for a single rent cannot be the ad's, or None.
+    Rents given lot by lot say themselves where they come from; one dwelling is
+    a home whose ad may count its neighbours, unless its `kind` is a building."""
+    said = (ad or {}).get("units")
+    if (not ad or by_lots or not units or said and int(units) == said["value"]
+            or int(units) == 1 and kind != "building"):
+        return None
+    if not said:
+        return (f"units {int(units)} : rien ne le prouve dans l'annonce. Relis-la : si un passage "
+                "compte les logements, cite-le dans reading.units ; sinon retire units et passe "
+                "property_type building, le nombre est à demander. Si la personne a donné ce "
+                "nombre : un lot par logement (lots), source « utilisateur »")
+    return (f"units {int(units)} : l'annonce vend {_sold(said['value'], ad['shops'])} "
+            f"(« {said['quote']} »). Passe un lot par loyer (lots), kind local pour un local "
+            "commercial, source « estime » quand l'annonce ne donne pas le loyer ; si la "
+            "personne a donné un autre nombre, un lot par logement, source « utilisateur »")
+
+
+def _sold(homes: int, shops: Optional[dict[str, Any]]) -> str:
+    """« 1 logement et 1 local commercial »."""
+    text = f"{homes} logement{'s' if homes > 1 else ''}"
+    if not shops:
+        return text
+    n = shops["value"]
+    return f"{text} et {n} {'locaux commerciaux' if n > 1 else 'local commercial'}"
+
+
+def checks(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
+           # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
+           rent_note: str = "") -> list[str]:
+    """What the person must know of the ad before trusting the result, from what
+    it says (`for_card`) and the `figures` the sums ran on: works left out, a
+    count of dwellings it does not give, a shop let as a home, a taxe foncière
+    that is not its own, charges counted as income."""
+    ad = ad or {}
+    lines = []
+    # Two readings of the ad, or a count it only suggests; no longer a doubt
+    # once the person has set the figure themselves.
+    for doubt in ad.get("doubts") or []:
+        counted = figures.get(doubt["about"])
+        fact = ad[doubt["about"]]
+        if counted is None or abs(counted - fact.get("value", fact.get("amount"))) < 1:
+            lines.append(doubt["line"])
+    works = ad.get("works") or []
+    if works and not figures.get("works_cost"):
+        each = [f"{w['what']} {_eur(w['amount'])}" if w["amount"] else w["what"] for w in works]
+        quotes = " ; ".join(dict.fromkeys(f"« {w['quote']} »" for w in works))
+        ask = "" if any(w["amount"] for w in works) else " Aucun montant donné : devis à demander."
+        lines.append(f"Travaux annoncés, pas comptés ici : {', '.join(each)} ({quotes}).{ask}")
+    units, said, lots = figures.get("units"), ad.get("units"), figures.get("lots")
+    if units and units > 1 and said and said["value"] != units:
+        lines.append(f"{int(units)} logements comptés, l'annonce en vend {said['value']} "
+                     f"(« {said['quote']} »).")
+    elif ad and units and units > 1 and not said and not lots:
+        lines.append(f"{int(units)} logements comptés : l'annonce ne donne pas clairement leur "
+                     "nombre, à confirmer.")
+    elif not lots and figures.get("property_type") == "building" and not units:
+        lines.append("Nombre de logements inconnu : l'assurance et les loyers en dépendent, "
+                     "à demander.")
+    elif (not lots and said and said["value"] > 1 and (units or 1) == 1
+            and not _AROUND.search(said["quote"])):
+        lines.append(f"1 seul logement compté, l'annonce parle de {said['value']} "
+                     f"(« {said['quote']} ») : vendus ensemble, c'est un immeuble.")
+    shops = ad.get("shops")
+    if shops and not any(lot["kind"] == "local" for lot in lots or []):
+        lines.append(f"Local commercial compté comme un logement (« {shops['quote']} ») : son "
+                     "loyer dépend de son bail, à demander.")
+    tax, used = ad.get("property_tax_annual"), figures.get("property_tax_annual")
+    if tax and used is not None and abs(tax["amount"] - used) > 1:
+        lines.append(f"Taxe foncière {_eur(used)} retenue, l'annonce donne {_eur(tax['amount'])} "
+                     f"(« {tax['quote']} »).")
+    if not lots and not figures.get("rent_charges_monthly") and _CC.search(rent_note):
+        lines.append("Loyer charges comprises, montant des charges inconnu : compté en entier, "
+                     "le cash-flow est surestimé d'autant.")
+    # On a phone's narrow card, no line ends on a « nor starts on a €.
+    return [_GLUED.sub("\u00a0", line) for line in lines]
+
+
+_GLUED = re.compile(r"(?<=«) | (?=[»€:])")
 
 
 def verify_lots(lots: Sequence[Any], listing_id: Optional[str],

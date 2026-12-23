@@ -108,6 +108,11 @@ body {
   @apply bg-bg text-fg font-sans antialiased;
 }
 
+/* A quotation, its marks spaced as in French: browsers glue them to the words. */
+q {
+  quotes: '«\00a0' '\00a0»' '“' '”';
+}
+
 /* Every dropdown (components/Select.tsx). Closed: as wide as what is chosen, not as
    the longest choice, with the arrow right after it. */
 .dropdown {

@@ -17,6 +17,9 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional
 
+from .. import ad_reading
+from ..ad_reading import SCHEMA as READING
+from ..listing_facts import for_card
 from ..tools.cache_search import MAX_CARDS
 from ..tools.cashflow import LOT_KINDS, LOT_SOURCES, MAX_LOTS
 from . import actions, comparison
@@ -114,13 +117,20 @@ PRESENT_CASHFLOW = ToolSpec(
     "recopie ni n'additionne jamais les loyers toi-même. "
     "Un seul loyer charges comprises, ou qui additionne des loyers HC et CC : le total en "
     "rent_monthly et les charges qu'il contient en rent_charges_monthly. Plusieurs "
-    "logements vendus ensemble (immeuble) : leur nombre en units. Une maison : "
+    "logements vendus ensemble (immeuble) : leur nombre en units, celui que l'annonce ou la "
+    "personne donne, jamais déduit des pièces, de la surface ou de ce qu'on pourrait y créer ; "
+    "inconnu : property_type building sans units. Un local commercial n'est pas un logement : "
+    "un lot kind local. Une maison : "
     "property_type house. Des travaux à l'achat (annoncés, ou un DPE F ou G à rénover) : "
     "works_cost, et works_financed false s'ils sont payés comptant. "
     "Loyer d'un meublé ou d'un non meublé, quand tu le sais (l'annonce, listing_facts, la "
     "personne) : furnished true ou false ; les régimes de l'autre état sont alors comparés "
     "avec un loyer ajusté de la prime du meublé, le loyer donné ne change pas. Inconnu : ne "
     "le devine pas. "
+    "Passe toujours le listing_id d'une annonce, et reading : ce que TU as lu dans son texte "
+    "entier (logements, locaux, taxe foncière, travaux), chaque fait avec le passage exact qui "
+    "le prouve. Le site vérifie le passage, reprend ces chiffres et signale ce que le calcul "
+    "oublie ; un fait sans preuve est refusé, un fait absent de l'annonce ne se passe pas. "
     "Taxe foncière non donnée : passe insee (la commune) et surface (m² de tous les "
     "logements), la carte l'estime sur les taux de la commune au lieu d'un mois de loyer. "
     "Un seul appel par réponse, avec tous les biens calculés.",
@@ -136,6 +146,7 @@ PRESENT_CASHFLOW = ToolSpec(
                     "label": {"type": "string", "maxLength": 60,
                               "description": "ex. « F2 31 m², rue Danseuse »"},
                     "listing_id": {"type": "string", "description": "id de l'annonce, si c'en est une"},
+                    "reading": READING,
                     "price": {"type": "number", "exclusiveMinimum": 0},
                     "rent_monthly": {"type": "number", "exclusiveMinimum": 0},
                     "rent_note": {"type": "string", "maxLength": 80,
@@ -145,10 +156,11 @@ PRESENT_CASHFLOW = ToolSpec(
                         **_AMOUNT, "description": "charges récupérables comprises dans "
                         "rent_monthly (loyer CC, ou somme de loyers HC et CC)"},
                     "units": {"type": "integer", "minimum": 1, "maximum": 50,
-                              "description": "nombre de logements d'un immeuble vendu entier"},
+                              "description": "nombre de logements d'un immeuble vendu entier, "
+                              "dit par l'annonce ou la personne ; sinon absent"},
                     "property_type": {"type": "string", "enum": PROPERTY_TYPES,
                                       "description": "maison : pas de copropriété, assurance "
-                                      "et entretien plus élevés ; building avec units"},
+                                      "et entretien plus élevés ; building : immeuble entier"},
                     "furnished": {"type": "boolean",
                                   "description": "état auquel correspond le loyer : true "
                                   "meublé, false non meublé, absent si inconnu"},
@@ -417,15 +429,21 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
                 "rent_note": str(r.get("rent_note") or "").strip()[:80],
                 "inputs": _inputs(r)}
                for n, r in enumerate(rentals, 1)]
+    ads = texts(ids) if ids else {}
     try:
+        # equivalent mutant: one entry per rental, made from that same list
+        for n, (e, r) in enumerate(zip(entries, rentals, strict=True), 1):
+            if ad := ads.get(str(e["listing_id"])):
+                e["ad"] = _ad(ad, r.get("reading"), n)
         block, summaries = cashflow_block(title, str(args.get("subtitle") or "")[:120],
-                                          terms, entries, texts)
+                                          terms, entries, lambda ids: ads)
     except _Refused as e:
         return _error(str(e)), None
     except (ValueError, TypeError) as e:
         return _error(f"chiffres invalides : {e}"), None
     answer = {"shown": title, "biens": [
-        {"bien": i["label"], "resume": s, "rendements": i["yields"], "alertes": i["warnings"]}
+        {"bien": i["label"], "resume": s, "rendements": i["yields"],
+         "alertes": [*i.get("checks", []), *i["warnings"]]}
         # equivalent mutant: one summary per item, popped from that same list
         for i, s in zip(block["items"], summaries, strict=True)],
         "hypotheses": block["assumptions"], "alertes": block["warnings"], "consigne": (
@@ -477,6 +495,17 @@ class _Refused(ValueError):
     """Lots the ad does not back: said as they are, not as « chiffres invalides »."""
 
 
+def _ad(text: str, reading: Any, n: int) -> dict[str, Any]:
+    """What the ad of property `n` says: the model's `reading`, checked against
+    its text, beside the site's own."""
+    if reading is None:
+        raise _Refused(f"bien {n} : reading manquant ; {ad_reading.ASK}")
+    try:
+        return ad_reading.merge(for_card(text), ad_reading.read(text, reading))
+    except ad_reading.Unproved as e:
+        raise _Refused(f"bien {n}, {e}") from None
+
+
 def _inputs(r: dict[str, Any]) -> dict[str, Any]:
     """One property's figures, as the model gave them and the card keeps them."""
     kept: dict[str, Any] = {f: v for f in OWN_AMOUNTS if (v := _number(r.get(f))) is not None}
@@ -495,14 +524,19 @@ def _inputs(r: dict[str, Any]) -> dict[str, Any]:
 
 def calculate(figures: dict[str, Any], n: int = 1, *, listing_id: Optional[str] = None,
               texts: Optional[Texts] = None,
-              checked: Optional[tuple[Any, ...]] = None) -> dict[str, Any]:
+              checked: Optional[tuple[Any, ...]] = None,
+              ad: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """`rental_cashflow` on one property's figures (`FIGURES`), as the card and
     the API pass them: a figure left out is the calculator's stated default.
 
     The lots: with `texts`, those said read in the ad are verified against
     `listing_id`'s text (the model's figures, when the card is made). With
     `checked`, they are the person's (`_own_lots`). With neither, they are
-    taken as the card stored them, verified when it was made."""
+    taken as the card stored them, verified when it was made.
+
+    `ad`: what the ad says (`listing_facts.for_card`): its taxe foncière, and
+    the dwellings and shops of a building, stand for those not given."""
+    from ..listing_facts import from_ad
     from ..tools import borrowing, cashflow
     price, rent = _number(figures.get("price")), _number(figures.get("rent_monthly"))
     lots = figures.get("lots")
@@ -519,6 +553,7 @@ def calculate(figures: dict[str, Any], n: int = 1, *, listing_id: Optional[str] 
         raise ValueError("furnished : true (meublé), false (non meublé) ou absent")
     given.update(property_type=kind, furnished=furnished)
     if rent is not None:
+        given.update(from_ad(ad, given))
         home = cashflow.Rental(price, rent, **given)
     else:
         home = cashflow.Rental.from_lots(price, _lots(lots, n, listing_id, texts, checked),
@@ -527,16 +562,21 @@ def calculate(figures: dict[str, Any], n: int = 1, *, listing_id: Optional[str] 
     terms = borrowing.LoanTerms(int(figures.get("years") or 25), _number(figures.get("rate_pct")),
                                 new_build=figures.get("new_build") is True)
     financed = figures.get("works_financed") is not False
+    ad_tax = (ad or {}).get("property_tax_annual")
     out = cashflow.rental_cashflow(home, tax, terms, loan["down_payment"],
                                    loan["monthly_payment"], works_financed=financed,
-                                   property_tax_estimate=_property_tax(figures, home),
-                                   furnished_premium=_local_premium(figures, home))
+                                   property_tax_estimate=(None if ad_tax else
+                                                          _property_tax(figures, home)),
+                                   furnished_premium=_local_premium(figures, home),
+                                   property_tax_ad=ad_tax)
     # Every figure the sums ran on, the defaults included: what the form shows.
     insee = figures.get("insee")
     out["figures"] = {
         **out["figures"], "price": price, "rent_monthly": home.rent_monthly,
         "rent_charges_monthly": home.rent_charges_monthly or 0.0, "lots": out.get("lots"),
-        "units": home.dwellings, "property_type": home.kind,
+        # A building whose dwellings nobody counted has no number of them.
+        "units": None if home.building and not home.units else home.dwellings,
+        "property_type": home.kind,
         "surface": _number(figures.get("surface")),
         "insee": insee.strip() if isinstance(insee, str) and insee.strip() else None,
         "works_cost": home.works_cost, "works_financed": financed,
@@ -618,7 +658,7 @@ def edit_cashflow(block: dict[str, Any], item: int,
     if not all(isinstance(i, dict) and isinstance(i.get("inputs"), dict) for i in items):
         raise NotEditable("carte calculée avant que ses chiffres soient gardés : "
                           "demandez-la de nouveau à l'assistant")
-    entries = [{k: i.get(k) for k in ("label", "listing_id", "rent_note", "inputs", "edited")}
+    entries = [{k: i.get(k) for k in ("label", "listing_id", "rent_note", "inputs", "edited", "ad")}
                for i in items]
     entries[item]["edited"] = figures
     terms = block.get("terms")
@@ -637,18 +677,28 @@ def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
 
 def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
             texts: Optional[Texts] = None) -> dict[str, Any]:
+    from ..listing_facts import checks, contradiction
     from ..tools import cashflow
     theirs = {**terms, **entry["inputs"]}
-    out = calculate(theirs, n, listing_id=entry["listing_id"], texts=texts)
+    ad = entry.get("ad")
+    if texts is not None and (why := contradiction(ad, theirs.get("units"), "lots" in theirs,
+                                                 theirs.get("property_type"))):
+        raise _Refused(f"bien {n}, {why}")
+    out = calculate(theirs, n, listing_id=entry["listing_id"], texts=texts, ad=ad)
     mine = entry.get("edited")
     changes: list[str] = []  # equivalent mutant: None is as empty as [] where it is read
     if mine:
         checked = tuple(cashflow.Lot(**lot) for lot in out.get("lots", []))
-        own = calculate(mine, n, checked=checked)
+        own = calculate(mine, n, checked=checked, ad=ad)
         changes = _changes(mine, own, theirs, out)
         # Figures typed back to what the model's were: the model's card again.
         if changes:
             out = own
+    # The note says what the model's rent is: nothing of the one the person set.
+    same_rent = _same(out["figures"]["rent_monthly"], entry["inputs"].get("rent_monthly"))
+    # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
+    notes = checks(ad, out["figures"], rent_note=entry["rent_note"] if same_rent else "")
+    said = ad_reading.lines(ad, out["figures"]["property_type"] == "building")
     return {
         "label": entry["label"], "listing_id": entry["listing_id"],
         **({"lots": out["lots"]} if "lots" in out else {}),
@@ -664,6 +714,8 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
         "property_tax_estimate": out.get("property_tax_estimate"),
+        **({"ad": ad} if ad else {}), **({"checks": notes} if notes else {}),
+        **({"said": said} if said else {}),
         "inputs": entry["inputs"], "figures": out["figures"],
         **({"edited": mine, "changes": changes} if changes else {}),
     }
@@ -829,6 +881,8 @@ def _origin(name: str, figures: dict[str, Any], out: dict[str, Any]) -> str:
     lots, or the calculator's default."""
     if name == "property_tax_annual" and out.get("property_tax_estimate"):
         return "estimée"
+    if name == "property_tax_annual" and out.get("property_tax_ad"):
+        return "de l'annonce"
     return "des lots" if name in _FROM_LOTS and "lots" in figures else "par défaut"
 
 
@@ -946,7 +1000,7 @@ def _cashflow_line(i: dict[str, Any]) -> str:
             f"crédit {m.get('loan_payment')} €) ; rendement brut {y.get('gross_pct')} %, "
             f"net {y.get('net_pct')} %, après impôt {y.get('net_after_tax_pct')} %"
             f"{_works_line(i.get('works'))}{_regimes_line(i.get('regimes'))}"
-            f"{_lots_line(i.get('lots'))}" + _edited_line(i))
+            f"{_lots_line(i.get('lots'))}{_checks_line(i.get('checks'))}" + _edited_line(i))
 
 
 def _works_line(works: Any) -> str:
@@ -963,6 +1017,12 @@ def _lots_line(lots: Any) -> str:
     shown = [f"{lot.get('label')} {lot.get('rent_monthly')} € ({lot.get('source')})"
              for lot in lots or [] if isinstance(lot, dict)]
     return f" ; loyers par lot : {', '.join(shown)}" if shown else ""
+
+
+def _checks_line(checks: Any) -> str:
+    """« ; à vérifier : Travaux annoncés, pas comptés ici : toiture… » — still
+    open at the next turn."""
+    return f" ; à vérifier : {' '.join(map(str, checks))}" if checks else ""
 
 
 def _edited_line(i: dict[str, Any]) -> str:

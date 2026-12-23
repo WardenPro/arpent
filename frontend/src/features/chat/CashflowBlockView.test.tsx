@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { render } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { CashflowBlock, CashflowItem } from '../../api/chats'
 import type { ChatMessage } from '../../api/client'
@@ -74,6 +75,59 @@ function row(table: HTMLElement, label: RegExp) {
 function tile(card: HTMLElement, label: string) {
   return within(card).getByText(label, { selector: 'dt' }).nextElementSibling as HTMLElement
 }
+
+describe('what the ad says and the result does not hold', () => {
+  const roof =
+    'Travaux annoncés, pas comptés ici : toiture (« Toiture à prévoir. »). Aucun montant donné : devis à demander.'
+
+  it('says it above the figures, never folded under the month', () => {
+    draw({ ...BLOCK, items: [item('Immeuble', 125, { checks: [roof, 'Local commercial.'] })] })
+    const card = article('Immeuble')
+    expect(within(card).getByText('À vérifier avant de s’y fier')).toBeVisible()
+    const list = within(card).getByRole('list', { name: 'À vérifier' })
+    expect(within(list).getAllByRole('listitem').map(flat)).toEqual([roof, 'Local commercial.'])
+    expect(list.closest('details')).toBeNull()
+    expect(
+      list.compareDocumentPosition(within(card).getByText('Avant impôt', { selector: 'dt' })),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it.each([undefined, []])('says nothing when there is nothing to check (%o)', (checks) => {
+    draw({ ...BLOCK, items: [item('F2', 12, { checks })] })
+    expect(screen.queryByText('À vérifier avant de s’y fier')).toBeNull()
+  })
+})
+
+describe('what was read in the ad', () => {
+  const said = [
+    { what: '1 logement', quote: 'logement à l’étage' },
+    { what: '1 local commercial', quote: 'Ancienne boulangerie' },
+  ]
+
+  it('names the facts at a glance, and their passages on a click', async () => {
+    draw({ ...BLOCK, items: [item('Immeuble', 125, { said, checks: ['Toiture.'] })] })
+    const card = article('Immeuble')
+    const summary = within(card).getByText(/^Lu dans l’annonce/)
+    expect(flat(summary)).toBe('Lu dans l’annonce : 1 logement, 1 local commercial')
+    const quote = within(card).getByText('Ancienne boulangerie')
+    expect(quote).not.toBeVisible()
+    await userEvent.click(summary)
+    expect(quote).toBeVisible()
+    const list = within(card).getByRole('list', { name: 'Passages de l’annonce' })
+    expect(within(list).getAllByRole('listitem').map(flat)).toEqual([
+      '1 logement : logement à l’étage',
+      '1 local commercial : Ancienne boulangerie',
+    ])
+    expect(
+      summary.compareDocumentPosition(within(card).getByText('À vérifier avant de s’y fier')),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it.each([undefined, []])('says nothing when nothing was read (%o)', (none) => {
+    draw({ ...BLOCK, items: [item('F2', 12, { said: none })] })
+    expect(screen.queryByText(/^Lu dans l’annonce/)).toBeNull()
+  })
+})
 
 describe('money', () => {
   it('writes amounts whole, a true minus first, and rates the French way', () => {

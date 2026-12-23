@@ -256,7 +256,7 @@ function Lots({ lots }: { lots: CashflowLot[] }) {
           // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
           <li key={`${lot.label}-${i}`} className="flex flex-col">
             <span className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 truncate">{lot.label}</span>
+              <span className="min-w-0 break-words">{lot.label}</span>
               <span className="shrink-0 tabular-nums">
                 {eur(lot.rent_monthly)} HC
                 {lot.charges_monthly > 0 && (
@@ -272,6 +272,40 @@ function Lots({ lots }: { lots: CashflowLot[] }) {
         )
       })}
     </ul>
+  )
+}
+
+/** What the ad says and the result does not hold: read before the figures are
+ * trusted, so never folded under « Détail du mois ». */
+function Checks({ checks }: { checks: string[] }) {
+  return (
+    <div className="mt-2 rounded-md bg-accent/15 px-2 py-1.5 text-xs">
+      <p className="font-medium text-accent-fg">À vérifier avant de s’y fier</p>
+      <ul aria-label="À vérifier" className="mt-1 flex list-disc flex-col gap-1 pl-4">
+        {checks.map((c) => (
+          <li key={c}>{c}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** What the sums take from the ad: the facts at a glance, their passages one click away. */
+function Said({ said }: { said: NonNullable<CashflowItem['said']> }) {
+  return (
+    <details className="mt-2 text-xs">
+      <summary className="cursor-pointer text-muted hover:text-fg">
+        Lu dans l’annonce : <span className="text-fg">{said.map((s) => s.what).join(', ')}</span>
+      </summary>
+      <ul aria-label="Passages de l’annonce" className="mt-1 flex flex-col gap-1 pl-4">
+        {said.map((s, i) => (
+          // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
+          <li key={`${s.what}-${i}`}>
+            {s.what} : <q className="italic text-muted">{s.quote}</q>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -314,7 +348,6 @@ function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?
               Meilleur cash-flow
             </span>
           )}
-          {item.lots && item.lots.length > 0 && <Lots lots={item.lots} />}
           {item.changes && item.changes.length > 0 && (
             <div className="mt-1 text-[11px]">
               <span className="inline-block rounded-full bg-accent/15 px-2 py-0.5 font-medium text-accent-fg">
@@ -338,6 +371,10 @@ function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?
           </p>
         </div>
       </div>
+
+      {item.lots && item.lots.length > 0 && <Lots lots={item.lots} />}
+      {item.said && item.said.length > 0 && <Said said={item.said} />}
+      {item.checks && item.checks.length > 0 && <Checks checks={item.checks} />}
 
       <dl className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
         <div className="rounded-md bg-panel-hover px-1 py-1">

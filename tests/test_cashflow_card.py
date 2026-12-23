@@ -50,10 +50,14 @@ def test_the_card_holds_the_calculators_own_figures():
     assert first["price"] == 44500 and block["subtitle"] == ""
     assert "ne les répète pas" in text  # written as is, not as \u escapes
     second = block["items"][1]
+    # « 460 € CC » with no charges given: said, first of its warnings.
+    assert [c[:24] for c in first["checks"]] == ["Loyer charges comprises,"]
+    assert "checks" not in second
     assert json.loads(text) == {
         "shown": "Cash-flow des F2",
         "biens": [{"bien": i["label"], "resume": r["summary"], "rendements": i["yields"],
-                   "alertes": i["warnings"]} for i, r in ((first, own), (second, _own(440)))],
+                   "alertes": [*i.get("checks", []), *i["warnings"]]}
+                  for i, r in ((first, own), (second, _own(440)))],
         "hypotheses": block["assumptions"], "alertes": block["warnings"],
         "consigne": "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le "
                     "texte, ton avis, le bien à retenir et les chiffres réels à obtenir."}
@@ -217,9 +221,11 @@ def test_the_card_takes_a_house_and_its_works():
     assert "works" not in flat["items"][0]
 
 
-def test_the_card_refuses_a_building_without_its_dwellings():
-    text, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "building"}]})
-    assert block is None and "units" in text
+def test_the_card_takes_a_building_whose_dwellings_nobody_counted():
+    _, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "building"}]})
+    item, = block["items"]
+    assert item["figures"]["units"] is None and item["figures"]["property_type"] == "building"
+    assert any("(nombre de logements non donné)" in a for a in block["assumptions"])
     # A type the schema does not know is left out, not an error.
     _, block = show({"title": "x", "rentals": [{**F2_BIS, "property_type": "parking"}]})
     assert block is not None and block["items"][0]["monthly"] == _own(440)["monthly"]
@@ -281,7 +287,7 @@ def test_the_card_offers_the_commune_and_the_surface():
 
 MULHOUSE = ("Immeuble de rapport 3 appartements\nVendu loué. Au RDC : T2 loué 300 € HC.\n"
             "Au 1er étage : T3 loué 410 € HC + 30 € de charges.\n3 garages loués 50 € chacun.")
-BUILDING = {"label": "Mulhouse, 3 appartements", "listing_id": "a1", "price": 165000,
+BUILDING = {"label": "Mulhouse, 3 appartements", "listing_id": "a1", "price": 165000, "reading": {},
             "lots": [
                 {"kind": "logement", "label": "T2", "rent_monthly": 300, "source": "annonce",
                  "quote": "T2 loué 300 € HC"},
@@ -648,3 +654,99 @@ def test_the_recap_lists_every_change():
     assert ui_tools.recap([edited]).endswith(
         ": prix 40\u202f000 € (au lieu de 44\u202f500 €) ; loyer 500 €/mois (au lieu de "
         "440 €/mois)]")
+
+
+# ------------------------------------------------------------------ held to the ad
+
+# The figures the model sent for the building of Frévent, four flats at the
+# commune's rent; its ad says one flat, one shop, 2 200 € of tax, a roof.
+FREVENT = {"label": "Immeuble 220 m²", "listing_id": "a1", "price": 130000,
+           "rent_monthly": 1806, "down_payment": 13600, "furnished": False,
+           "rent_note": "Estimation Carte des loyers 2025, CC, non meublé"}
+FREVENT_LOTS = [{"kind": "logement", "label": "Appartement", "rent_monthly": 700,
+                 "source": "estime"},
+                {"kind": "local", "label": "Local", "rent_monthly": 450, "source": "estime"}]
+
+
+def plain(checks):
+    """The checks, their non-breaking spaces read as spaces."""
+    return [c.replace("\u00a0", " ") for c in checks]
+
+
+def show_ad(rental, ad=None):
+    from tests.test_listing_facts import FREVENT as SAID
+    # Without a reading of its own, the model found nothing: the site's patterns stand.
+    return ui_tools.handle("present_cashflow", {"title": "T", "rentals": [{"reading": {}, **rental}],
+                                                "rate_pct": 3.45},
+                           exists, texts=lambda ids: {"a1": ad or SAID})
+
+
+def test_dwellings_the_ad_does_not_sell_are_refused():
+    text, block = show_ad({**FREVENT, "units": 4})
+    assert block is None and json.loads(text)["error"].startswith(
+        "bien 1, units 4 : l'annonce vend 1 logement et 1 local commercial (« ")
+
+
+def test_the_card_says_what_the_sums_leave_out():
+    rental = {k: v for k, v in FREVENT.items() if k not in ("rent_monthly", "rent_note")}
+    text, block = show_ad({**rental, "lots": FREVENT_LOTS})
+    item, = block["items"]
+    roof = ("Travaux annoncés, pas comptés ici : toiture (« Toiture à prévoir. »). Aucun montant "
+            "donné : devis à demander.")
+    assert plain(item["checks"]) == [roof]
+    assert plain(json.loads(text)["biens"][0]["alertes"])[0] == roof
+    assert item["owner_costs_detail"]["property_tax"] == 2200
+    assert item["figures"]["units"] == 1 and item["figures"]["property_type"] == "building"
+    line, = plain([ui_tools._cashflow_line(item)])
+    assert " ; à vérifier : Travaux annoncés, pas comptés ici : toiture" in line
+    # The works given: nothing is left out. A property without an ad: nothing to say.
+    _, block = show_ad({**rental, "lots": FREVENT_LOTS, "works_cost": 15000})
+    assert "checks" not in block["items"][0]
+    assert "à vérifier" not in ui_tools._cashflow_line(block["items"][0])
+    _, block = show({"title": "x", "rentals": [F2_BIS]})
+    assert "checks" not in block["items"][0] and "ad" not in block["items"][0]
+
+
+def test_a_count_the_ad_does_not_give_and_a_rent_with_its_charges_are_said():
+    vague = "Bel immeuble de rapport"
+    text, block = show_ad({**FREVENT, "units": 4}, vague)
+    assert block is None and json.loads(text)["error"].startswith(
+        "bien 1, units 4 : rien ne le prouve dans l'annonce.")
+    _, block = show_ad({**FREVENT, "property_type": "building"}, vague)
+    item, = block["items"]
+    whole = ("Loyer charges comprises, montant des charges inconnu : compté en entier, le "
+             "cash-flow est surestimé d'autant.")
+    assert plain(item["checks"]) == [
+        "Nombre de logements inconnu : l'assurance et les loyers en dépendent, à demander.", whole]
+    assert item["tax_regime"] == "reel"  # above the micro ceiling
+    # The person may say 4: theirs, and still not the ad's.
+    mine = {k: v for k, v in item["figures"].items() if v is not None}
+    item, = ui_tools.edit_cashflow(block, 0, {**mine, "units": 4})["items"]
+    assert plain(item["checks"]) == [
+        "4 logements comptés : l'annonce ne donne pas clairement leur nombre, à confirmer.", whole]
+
+
+def test_the_card_changed_by_the_person_still_knows_its_ad():
+    """Computed again without the ad, whose facts the card kept."""
+    _, block = show_ad({**FREVENT, "property_type": "building"})
+    before, = block["items"]
+    assert before["figures"]["units"] == 1 and len(before["checks"]) == 3
+    mine = {k: v for k, v in before["figures"].items() if v is not None}
+    same = ui_tools.edit_cashflow(json.loads(json.dumps(block)), 0, mine)["items"][0]
+    assert same["checks"] == before["checks"] and "changes" not in same
+    after = ui_tools.edit_cashflow(block, 0, {**mine, "rent_monthly": 1100, "works_cost": 9000})
+    item, = after["items"]
+    assert item["checks"] == [before["checks"][1]]  # the shop; the note was the other rent's
+    # Its taxe foncière emptied: the ad's again, not the commune's.
+    del mine["property_tax_annual"]
+    emptied = ui_tools.edit_cashflow(block, 0, {**mine, "rent_monthly": 1100})["items"][0]
+    assert emptied["owner_costs_detail"]["property_tax"] == 2200
+
+
+def test_a_tax_the_person_gives_is_said_against_the_one_of_the_ad():
+    _, block = show_ad({**FREVENT, "property_type": "building"})
+    mine = {k: v for k, v in block["items"][0]["figures"].items() if v is not None}
+    item, = ui_tools.edit_cashflow(block, 0, {**mine, "property_tax_annual": 900})["items"]
+    assert item["changes"] == ["taxe foncière 900 €/an (au lieu de 2\u202f200 €/an de l'annonce)"]
+    assert any(c.startswith("Taxe foncière 900 € retenue, l'annonce donne 2\u202f200 €")
+               for c in plain(item["checks"]))
