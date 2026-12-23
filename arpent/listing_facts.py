@@ -62,8 +62,9 @@ _CC = re.compile(r"\bc\.?\s?c\b\.?|charges?\s+(?:compris|inclus)\w*|\bcac\b|tout
 _YEAR = re.compile(r"par\s+an\b|/\s*an\b|annuel\w*|l'an\b|par\s+ann[ée]e|/\s*ann[ée]e", re.I)
 _MONTH = re.compile(r"par\s+mois|/\s*mois|mensuel\w*|/\s*m\b", re.I)
 _EACH = re.compile(r"chacune?s?\b|l'unit[ée]|pi[eè]ce\b|par\s+(?:garage|box|place|lot|cave)", re.I)
-# « 40 € de charges », not « 625 € charges comprises », a rent.
-_CHARGES_AFTER = re.compile(r"\W{0,3}(?:de\s+)?(?:charges?|provisions?)\b(?!\s+(?:compris|inclus))",
+# « 40 € de charges », not « 625 € charges comprises », a rent, nor « 500 €, charges 50 € »,
+# where the word names the amount after it.
+_CHARGES_AFTER = re.compile(r"\s*(?:de\s+)?(?:charges?|provisions?)\b(?!\s+(?:compris|inclus))",
                             re.I)
 
 _ROLES = {
@@ -123,16 +124,21 @@ _COULD_AFTER = re.compile(r"\W+(?:sont\s+|serai\w*\s+)?(?:possibles?|potentiels?
 # A shop of the property: named commercial, or counted (« un commerce »), as
 # « local » alone is also a bike shed, « bureau » a room, « commerces » the street's.
 _SHOP = re.compile(rf"(?:(?<![\w,.]){_COUNT}\s+)?(?:\w+\s+)?\b(?:"
-                   r"(?:local|locaux|murs|bail|surface|espace)\s+(?:commercia(?:l|ux|le)|"
+                   r"(?:local|locaux|murs|bail|surfaces?|espaces?|cellules?)\s+(?:commercia(?:l|ux|les?)|"
                    r"professionnels?|d'activit[ée])\b)"
                    rf"|(?<![\w,.]){_COUNT}\s+(?:commerces?|boutiques?|magasins?)\b"
                    r"|\b(?:commerce|boutique|magasin)\s+(?:au|en)\s+(?:rdc|rez)\b", re.I)
+# What stands today, after a possibility: « potentiel de 5 lots, actuellement un appartement ».
+_TODAY = re.compile(r"actuel\w*|aujourd'hui|[àa]\s+ce\s+jour", re.I)
+# The dwellings around a home, not those sold: « dans une résidence de 24 logements ».
+_AROUND = re.compile(r"\b(?:dans|au\s+sein|parmi)\b|\bd'une?\b|copropri|r[ée]sidence|lotissement",
+                     re.I)
 _NEARBY = re.compile(r"proche|proximit[ée]|pr[eè]s\b|\bpas\b|quartier|centre|minutes?|\bmn\b|"
                      r"entour[ée]", re.I)
 
 # The works an ad announces, by what they redo; « travaux » when it says no more.
 _WORKS = (
-    ("toiture", re.compile(r"\b(?:toitures?|toits?|couverture|charpente)\b", re.I)),
+    ("toiture", re.compile(r"\b(?:toitures?|toits?|tuiles|couverture|charpente)\b", re.I)),
     ("façade", re.compile(r"\b(?:fa[çc]ades?|ravalement)\b", re.I)),
     ("électricité", re.compile(r"\b[ée]lectri(?:cit[ée]|que)\b", re.I)),
     ("chauffage", re.compile(r"\b(?:chauffage|chaudi[èe]re)\b", re.I)),
@@ -141,7 +147,9 @@ _WORKS = (
     ("isolation", re.compile(r"\bisolation\b", re.I)),
 )
 _TODO = re.compile(r"[àa]\s+(?:refaire|faire|pr[ée]voir|r[ée]nover|revoir|r[ée]viser|reprendre|changer|"
-                   r"remplacer|finir|terminer|rafra[îi]chir|moderniser|restaurer|r[ée]parer)\b|"
+                   r"remplacer|finir|terminer|rafra[îi]chir|moderniser|restaurer|r[ée]parer|ravaler)\b|"
+                   r"\bfin\s+de\s+vie\b|[àa]\s+(?:r[ée]habiliter|am[ée]nager)\b|"
+                   r"(?:mettre|mise)\s+aux\s+normes|"
                    r"\bpr[ée]voir\b|mauvais\s+[ée]tat|v[ée]tustes?\b|\bfuites?\b|infiltrations?|"
                    r"n[ée]cessit\w+|besoin\s+de|\brefaire\b", re.I)
 # These say works too, unless the same words say them done (« réfection de la
@@ -152,6 +160,8 @@ _DONE = re.compile(r"\brefait\w*|r[ée]nov[ée]e?s?\b|\bneu(?:f|ve)s?\b|r[ée]ce
                    r"(?:bon|parfait|excellent|tr[eè]s\s+bon)\s+[ée]tat|\bsaines?\b|"
                    r"r[ée]vis[ée]e?s?\b|chang[ée]e?s?\b|effectu[ée]\w*|r[ée]alis[ée]\w*|termin[ée]e?s?\b|"
                    r"\bfaite?s?\b|\ben\s+(?:19|20)\d\d\b", re.I)
+# Works said without what they redo.
+_ANY_WORKS = re.compile(r"travaux|r[ée]nov|r[ée]habilit|am[ée]nager|rafra|modernis|restaur", re.I)
 _NONE = re.compile(r"\b(?:aucune?s?|pas|sans|rien|ni)\b", re.I)
 _NOT_WORKS = re.compile(r"\bprix\b|\bfai\b|vente|vendeur|loyers?|taxes?|honoraires|charges?|"
                         r"rapport|revenus?", re.I)
@@ -227,6 +237,9 @@ def amounts(text: str) -> list[_Amount]:
         after = _CLAUSE_END.split(text[a.end:nxt])[0]
         near = " ".join(after.split()[:NEAR_WORDS])
         before = " ".join(_CLAUSE_END.split(text[prv:a.start])[-1].split()[-BEFORE_WORDS:])
+        # « charges 90 €/mois, taxe foncière 890 € »: the month is the charges'.
+        if tax := _last(_ROLES["tax"], before):
+            before = before[tax.start():]
         hc, cc = _HC.search(near), _CC.search(near)
         if hc or cc:
             # equivalent mutant: `<=` too, as HC (h…) and CC (c…, t…) never start alike
@@ -588,7 +601,8 @@ def _shops(facts: dict[str, Any], text: str) -> None:
 
 def _could(text: str, span: tuple[int, int], m: re.Match[str]) -> bool:
     """What `m` counts is a possibility, not what is sold."""
-    return (_COULD.search(text[span[0]:m.start()]) is not None
+    before = _TODAY.split(text[span[0]:m.start()])[-1]
+    return (_COULD.search(before) is not None
             or _COULD_AFTER.match(text, m.end(), span[1]) is not None)
 
 
@@ -644,7 +658,7 @@ def _works(facts: dict[str, Any], text: str) -> None:
                 or _NONE.match(part[todo.end():].lstrip())):
             continue
         items = [what for what, pattern in _WORKS if pattern.search(part)]
-        if not items and not re.search(r"travaux|r[ée]nov|rafra|modernis|restaur", part, re.I):
+        if not items and not _ANY_WORKS.search(part):
             continue
         # « Toiture, façade et électricité à refaire »: the list before the words…
         at = i
@@ -829,11 +843,13 @@ def from_ad(ad: Optional[dict[str, Any]], given: dict[str, Any]) -> dict[str, An
 
 
 def contradiction(ad: Optional[dict[str, Any]], units: Optional[float],
-                  by_lots: bool) -> Optional[str]:
+                  by_lots: bool, kind: Optional[str] = None) -> Optional[str]:
     """Why the dwellings counted for a single rent cannot be the ad's, or None.
-    Rents given lot by lot say themselves where they come from."""
+    Rents given lot by lot say themselves where they come from; one dwelling is
+    a home whose ad may count its neighbours, unless its `kind` is a building."""
     said = (ad or {}).get("units")
-    if not said or by_lots or not units or int(units) in (said["value"], 1):
+    if (not said or by_lots or not units or int(units) == said["value"]
+            or int(units) == 1 and kind != "building"):
         return None
     shops = ad["shops"] if ad else None
     return (f"units {int(units)} : l'annonce vend {_sold(said['value'], shops)} "
@@ -872,6 +888,13 @@ def checks(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
     elif ad and units and units > 1 and not said and not lots:
         lines.append(f"{int(units)} logements comptés : l'annonce ne donne pas clairement leur "
                      "nombre, à confirmer.")
+    elif not lots and figures.get("property_type") == "building" and not units:
+        lines.append("Nombre de logements inconnu : l'assurance et les loyers en dépendent, "
+                     "à demander.")
+    elif (not lots and said and said["value"] > 1 and (units or 1) == 1
+            and not _AROUND.search(said["quote"])):
+        lines.append(f"1 seul logement compté, l'annonce parle de {said['value']} "
+                     f"(« {said['quote']} ») : vendus ensemble, c'est un immeuble.")
     shops = ad.get("shops")
     if shops and not any(lot["kind"] == "local" for lot in lots or []):
         lines.append(f"Local commercial compté comme un logement (« {shops['quote']} ») : son "

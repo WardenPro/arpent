@@ -1587,7 +1587,7 @@ async def rental_cashflow(
         if (rent_monthly is None) == (lots is None):
             raise ValueError("rent_monthly ou lots, l'un des deux (pas les deux : un loyer "
                              "par lot ne s'ajoute pas à un total)")
-        if why := contradiction(ad, units, lots is not None):
+        if why := contradiction(ad, units, lots is not None, property_type):
             raise ValueError(why)
         if rent_monthly is not None:
             home = cashflow.Rental(price, rent_monthly, **{**given, **from_ad(ad, given)})
@@ -1622,7 +1622,8 @@ async def rental_cashflow(
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
     out["warnings"] = checks(ad, {
-        "units": home.units, "lots": out.get("lots"), "works_cost": works_cost,
+        "units": home.units, "property_type": home.kind, "lots": out.get("lots"),
+        "works_cost": works_cost,
         "property_tax_annual": out["figures"]["property_tax_annual"]}) + out["warnings"]
     if listing_id:
         out["listing_id"] = listing_id

@@ -964,3 +964,91 @@ def test_a_rent_said_charges_included_is_not_all_income():
     assert checks(None, {"rent_charges_monthly": 90}, rent_note=note) == []
     assert checks(None, {"lots": [{"kind": "logement"}]}, rent_note=note) == []
     assert checks(None, {}, rent_note="annonce : 460 € HC") == []
+
+
+# --------------------------------------------- phrasings other ads use
+
+@pytest.mark.parametrize("text, what", [
+    ("Maison, couverture en fin de vie", ["toiture"]),
+    ("Immeuble de quatre logements, façade à ravaler", ["façade"]),
+])
+def test_works_said_in_other_words(text, what):
+    assert [w["what"] for w in lf.for_card(text)["works"]] == what
+
+
+@pytest.mark.parametrize("text, shops", [
+    ("Une cellule commerciale louée 550 €", 1),
+    ("Deux cellules commerciales louées", 2),
+    ("Deux surfaces commerciales au rdc", 2),
+])
+def test_a_shop_said_in_other_words(text, shops):
+    assert lf.for_card(text)["shops"]["value"] == shops
+
+
+def test_what_stands_today_after_a_possibility_is_counted():
+    ad = lf.for_card("Immeuble avec potentiel de 5 lots, actuellement un appartement et une boutique.")
+    assert (ad["units"]["value"], ad["shops"]["value"]) == (1, 1)
+    # A possibility said after « actuellement » is still one.
+    assert lf.for_card("Actuellement vide, possibilité de créer 4 logements")["units"] is None
+
+
+def test_a_building_counted_as_one_home_is_refused():
+    ad = lf.for_card("Immeuble composé de 3 appartements loués.")
+    assert "units 1 : l'annonce vend 3 logements" in (lf.contradiction(ad, 1, False, "building") or "")
+    assert lf.contradiction(ad, 1, False, "apartment") is None
+    assert lf.contradiction(ad, 3, False, "building") is None
+    assert lf.contradiction(ad, None, False, "building") is None  # the ad's count is used
+    assert lf.contradiction(ad, 1, True, "building") is None
+
+
+def test_a_home_whose_ad_sells_several_is_flagged_not_its_neighbours():
+    ad = lf.for_card("Maison divisée en 3 appartements loués.")
+    said = ["1 seul logement compté, l'annonce parle de 3 (« Maison divisée en 3 appartements "
+            "loués. ») : vendus ensemble, c'est un immeuble."]
+    assert checks(ad, {"units": 1, "property_type": "house"}) == said
+    assert checks(ad, {"units": None, "property_type": "apartment"}) == said
+    assert checks(ad, {"units": 1, "lots": [{"kind": "logement"}]}) == []
+    for around in ("Bel appartement dans une résidence de 24 logements",
+                   "Appartement au 2e étage d'un immeuble de 8 logements",
+                   "Copropriété de 12 logements"):
+        assert lf.for_card(around)["units"], around
+        assert checks(lf.for_card(around), {"units": 1, "property_type": "apartment"}) == []
+
+
+def test_a_building_nobody_counted_is_flagged():
+    unknown = ["Nombre de logements inconnu : l'assurance et les loyers en dépendent, à demander."]
+    silent = lf.for_card("Bel immeuble")
+    assert checks(silent, {"units": None, "property_type": "building"}) == unknown
+    assert checks(None, {"units": None, "property_type": "building"}) == unknown
+    assert checks(silent, {"units": 3, "property_type": "building"}) != unknown
+    assert checks(silent, {"units": None, "property_type": "building",
+                           "lots": [{"kind": "logement"}]}) == []
+    assert checks(silent, {"units": None, "property_type": "house"}) == []
+
+
+@pytest.mark.parametrize("text, tax, charges", [
+    ("Charges 90 €/mois, taxe foncière 890 €", 890, 90),
+    ("Taxe foncière 890 €, charges 90 €/mois", 890, 90),
+    ("Taxe foncière 75 € par mois", None, None),  # still its own month
+])
+def test_the_tax_beside_the_charges(text, tax, charges):
+    facts = lf.extract(None, text)
+    assert [f and f["amount"] for f in (facts["property_tax_annual"], facts["charges"])] == [
+        tax, charges]
+
+
+@pytest.mark.parametrize("text", ["T2 loué 500 €, charges 50 €", "T2 loué 500 € (charges 50 €)",
+                                  "T2 loué 500 € + 50 € de charges"])
+def test_a_rent_followed_by_its_charges_is_the_rent(text):
+    lot, = lf.extract(None, text)["lots"]
+    assert (lot["rent_monthly"], lot["charges_monthly"]) == (500, 50)
+
+
+@pytest.mark.parametrize("text, what", [
+    ("Maison 5 pièces, électricité à mettre aux normes", ["électricité"]),
+    ("Corps de ferme à réhabiliter", ["travaux"]),
+    ("Deux plateaux à aménager", ["travaux"]),
+    ("Maison avec tuiles à changer", ["toiture"]),
+])
+def test_more_works_said_in_other_words(text, what):
+    assert [w["what"] for w in lf.for_card(text)["works"]] == what

@@ -664,7 +664,8 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
     from ..tools import cashflow
     theirs = {**terms, **entry["inputs"]}
     ad = entry.get("ad")
-    if texts is not None and (why := contradiction(ad, theirs.get("units"), "lots" in theirs)):
+    if texts is not None and (why := contradiction(ad, theirs.get("units"), "lots" in theirs,
+                                                 theirs.get("property_type"))):
         raise _Refused(f"bien {n}, {why}")
     out = calculate(theirs, n, listing_id=entry["listing_id"], texts=texts, ad=ad)
     mine = entry.get("edited")
