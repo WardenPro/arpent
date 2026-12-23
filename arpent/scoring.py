@@ -287,7 +287,7 @@ def sale_warning(row: dict) -> Optional[str]:
 
 # Names the words above. A mark left by other words is not read (`web.data.comparable_sql`)
 # and is replaced (`store._read_sales`), so a new wording needs no migration. Only words
-# count: after a change of `sale_warning` or `_mention` themselves, change the prefix.
+# count: after a change of the code of `sale_warning` or `_mention`, raise the "1" below.
 SALE_RULES = hashlib.sha256("\n".join([
     "1", BUYER_TITLE.pattern, *(p.pattern for p, _ in SPECIAL_SALES), NEGATION, ANSWERED_NO, OWNER_LEAVES,
 ]).encode()).hexdigest()[:8]
