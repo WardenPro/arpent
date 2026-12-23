@@ -15,6 +15,7 @@ from arpent.web import data
 
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
 from .test_regression_listings import _insert, _row
+from .test_store import v9_file
 from .test_web import world  # noqa: F401 — fixture re-export
 
 ORDINARY, WARNED = f"{scoring.SALE_RULES}:0", f"{scoring.SALE_RULES}:1"
@@ -82,16 +83,12 @@ def test_words_changed_by_anyone_are_no_longer_read(tmp_path, change, kept):
 def test_the_ads_already_stored_are_read_when_the_file_is_opened(tmp_path):
     """A v9 file, then one read with other rules: the next process reads them again."""
     path = tmp_path / "v9.db"
-    old = store._SCHEMA[:store._SCHEMA.index("    furnished_from_site INTEGER")]
-    rest = store._SCHEMA[store._SCHEMA.index("\n);", len(old)):]
+    v9_file(path)
     conn = sqlite3.connect(path)
-    conn.executescript(f"{old}    furnished_from_site INTEGER{rest}")
-    assert "sale_read" not in {c[1] for c in conn.execute("PRAGMA table_info(listings)")}
     conn.executemany("INSERT INTO listings (id, site, kind, title, description, first_seen_at, "
                      "last_seen_at) VALUES (?, 'leboncoin', ?, ?, ?, 1, 1)",
                      [("plain", "for_sale", "T3", None), ("viager", "for_sale", "T3", "Viager"),
                       ("mute", "for_sale", None, None), ("rent", "for_rent", "T3", "Viager")])
-    conn.execute("PRAGMA user_version = 9")
     conn.commit()
     conn.close()
     read = {"plain": ORDINARY, "viager": WARNED, "mute": ORDINARY, "rent": None}

@@ -659,18 +659,19 @@ def test_a_removed_flat_stays_in_the_immo_cohort(db):
 
 # ---------- several programs on one file ----------
 
-def _without_sale_read(path):
-    """A file from before the last column, as a new version finds it."""
-    with store._connect(path):
-        pass
+def v9_file(path):
+    """A file from before `sale_read`, as a new version finds it. Its table is written
+    without the column: an older SQLite cannot drop one that follows a comment."""
+    last = "    furnished_from_site INTEGER"
+    old, new = store._SCHEMA.split(last)
     conn = sqlite3.connect(path)
-    conn.executescript("DROP TRIGGER sale_reworded; ALTER TABLE listings DROP COLUMN sale_read; "
-                       "PRAGMA user_version = 9;")
+    conn.executescript(f"{old}{last}{new[new.index(chr(10) + ');'):]}PRAGMA user_version = 9;")
+    assert "sale_read" not in {c[1] for c in conn.execute("PRAGMA table_info(listings)")}
     conn.close()
 
 
 @pytest.mark.parametrize("before", [
-    lambda path: None, lambda path: store.upsert_listings([(car(), FULL_EXTRA)], path=path), _without_sale_read,
+    lambda path: None, lambda path: store.upsert_listings([(car(), FULL_EXTRA)], path=path), v9_file,
 ], ids=["new", "current", "to migrate"])
 def test_programs_started_together_all_open_the_file(tmp_path, before):
     """The API, the MCP server and the worker do, at each deployment. Each one used to
@@ -718,8 +719,7 @@ def test_a_file_that_cannot_change_mode_yet_is_read_all_the_same(db, monkeypatch
 
 
 def test_a_migration_cut_short_leaves_the_file_as_it_was(db, monkeypatch):
-    _without_sale_read(db)
-    store._initialized.discard(str(db))
+    v9_file(db)
     with monkeypatch.context() as m:
         m.setattr(store, "_migrate_price_history", lambda conn: 1 / 0)
         with pytest.raises(ZeroDivisionError), store._connect(db):
