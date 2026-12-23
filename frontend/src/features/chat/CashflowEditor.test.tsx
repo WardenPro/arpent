@@ -277,6 +277,9 @@ describe('the cash-flow card, changed by the person', () => {
         .getAllByText(/./, { selector: 'summary' })
         .map((s) => s.textContent),
     ).toEqual(['Autres réglages'])
+    expect(
+      [...fields.querySelectorAll('fieldset')].map((f) => f.querySelector('legend')?.textContent),
+    ).toEqual([undefined, 'Le bien', 'Charges du propriétaire', 'Crédit et impôt'])
   })
 
   it('says why the server refused a figure, and keeps the card', async () => {
@@ -403,6 +406,7 @@ describe('a property let by lots, changed by the person', () => {
     const fields = await form(user)
     expect(within(fields).queryByRole('spinbutton', { name: /^Loyer \(/ })).toBeNull()
     expect(within(fields).queryByRole('spinbutton', { name: /charges comprises/ })).toBeNull()
+    expect(within(fields).getByText('Loyers par lot (2)')).toBeVisible()
     const first = within(fields).getByRole('listitem', { name: 'Lot 1' })
     expect(within(first).getByRole('combobox', { name: 'Nature' })).toHaveDisplayValue('Logement')
     expect(within(first).getByRole('textbox', { name: 'Libellé' })).toHaveValue('T2')

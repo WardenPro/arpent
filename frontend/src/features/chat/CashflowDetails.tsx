@@ -47,7 +47,7 @@ function Month({ item }: { item: CashflowItem }) {
     [m.income_tax < 0 ? 'Économie d’impôt' : 'Impôt', signed(-m.income_tax)],
   ]
   return (
-    <Rows caption="Le mois, en moyenne" className="text-sm" rows={rows}>
+    <Rows caption="Le mois, en moyenne" rows={rows}>
       <tr className="border-t border-line font-semibold">
         <th scope="row" className="py-1.5 pr-2 text-left">
           Il vous reste
@@ -64,16 +64,14 @@ function Month({ item }: { item: CashflowItem }) {
 function Rows({
   caption,
   rows,
-  className = '',
   children,
 }: {
   caption: string
   rows: [string, string][]
-  className?: string
   children?: ReactNode
 }) {
   return (
-    <table className={`w-full ${className}`}>
+    <table className="w-full">
       <caption className="sr-only">{caption}</caption>
       <tbody>
         {rows.map(([label, value]) => (
@@ -164,12 +162,10 @@ function Regimes({ regimes }: { regimes: CashflowRegime[] }) {
             <li
               key={r.regime}
               aria-current={r.chosen ? 'true' : undefined}
-              className="flex items-baseline justify-between gap-3"
+              className="group flex items-baseline justify-between gap-3"
             >
               <span className="min-w-0">
-                <span
-                  className={`inline-block first-letter:uppercase ${r.chosen ? 'font-medium text-fg' : ''}`}
-                >
+                <span className="inline-block group-aria-[current=true]:font-medium group-aria-[current=true]:text-fg first-letter:uppercase">
                   {r.label}
                 </span>
                 {r.chosen && ' (retenu)'}
@@ -194,7 +190,7 @@ const PREMIUM_ORIGIN: Record<CashflowPremium['origin'], string> = {
 }
 
 /** The state the rent stands for, and the premium the other regimes' rent was moved by. */
-function Furnishing({ item }: { item: CashflowItem }) {
+function Furnishing({ item, regimes }: { item: CashflowItem; regimes: CashflowRegime[] }) {
   // A card stored before the state was asked says nothing of it.
   if (item.furnished === undefined) return null
   if (item.furnished === null) {
@@ -207,7 +203,7 @@ function Furnishing({ item }: { item: CashflowItem }) {
   }
   const state = item.furnished ? 'meublé' : 'non meublé'
   const premium = item.furnished_premium
-  if (!premium || !item.regimes?.some((r) => r.rent_adjusted)) {
+  if (!premium || !regimes.some((r) => r.rent_adjusted)) {
     return <p>Loyer d’un logement {state}, le même pour tous les régimes.</p>
   }
   return (
@@ -292,7 +288,9 @@ export function CashflowDetails({
   const alerts = [...checks, ...item.warnings, ...block.warnings]
   return (
     <div id={id} className="mt-4">
-      <Month item={item} />
+      <div className="text-sm">
+        <Month item={item} />
+      </div>
       <div className="mt-3">
         {changes && changes.length > 0 && (
           <Fold title="Ce que vous avez changé">
@@ -321,7 +319,7 @@ export function CashflowDetails({
         {regimes && regimes.length > 0 && (
           <Fold title="L’impôt">
             <Regimes regimes={regimes} />
-            <Furnishing item={item} />
+            <Furnishing item={item} regimes={regimes} />
           </Fold>
         )}
         <Fold title="Tous les chiffres">

@@ -402,20 +402,22 @@ describe('the tax regimes', () => {
         regime('nu réel', 460, { chosen: true, cashflow_after_tax: -149 }),
         regime('LMNP réel', 522, { rent_adjusted: true, cashflow_after_tax: 29 }),
         regime('LMNP micro', undefined, { rent_adjusted: true, available: false }),
+        regime('LMNP neuf', 460, { cashflow_after_tax: 40 }),
+        regime('nu zone', 460, { cashflow_after_tax: 10 }),
       ],
     })
     const held = await subject('L’impôt')
     const list = screen.getByRole('list', { name: 'Reste par mois selon le régime' })
     expect(lines(list)).toEqual([
+      'régime LMNP neuf+40 €',
       'régime LMNP réel, loyer 522 €+29 €',
+      'régime nu zone+10 €',
       'régime nu réel (retenu)−149 €',
     ])
-    const [first, kept] = within(list).getAllByRole('listitem')
+    const [first, , , kept] = within(list).getAllByRole('listitem')
     expect(kept).toHaveAttribute('aria-current', 'true')
     expect(first).not.toHaveAttribute('aria-current')
     expect(within(kept!).getByText('−149 €')).toHaveClass('text-red-500')
-    expect(within(kept!).getByText('régime nu réel')).toHaveClass('font-medium', 'text-fg')
-    expect(within(first!).getByText('régime LMNP réel')).not.toHaveClass('text-fg')
     expect(within(held).getByText('Impossible ici : nu micro, LMNP micro.')).toBeVisible()
   })
 
@@ -434,7 +436,7 @@ describe('the tax regimes', () => {
   })
 
   it('say the premium the rent was moved by, and its source', async () => {
-    const regimes = [regime('LMNP réel', 522, { rent_adjusted: true })]
+    const regimes = [regime('nu réel', 460), regime('LMNP réel', 522, { rent_adjusted: true })]
     await details({ regimes, furnished: false, furnished_premium: PREMIUM })
     const line = screen.getByText(/^Loyer d’un logement non meublé/)
     expect(flat(line)).toBe(
@@ -505,10 +507,8 @@ describe('several properties', () => {
     const first = article('F2 rue Danseuse')
     const line = within(first).getByRole('button')
     expect(line).toHaveAttribute('aria-expanded', 'false')
-    expect(line.querySelector('.rotate-90')).toBeNull()
     await userEvent.click(line)
     expect(line).toHaveAttribute('aria-expanded', 'true')
-    expect(line.querySelector('.rotate-90')).not.toBeNull()
     expect(document.getElementById(line.getAttribute('aria-controls')!)).toContainElement(
       within(first).getByText('Le bien se paie presque tout seul.'),
     )

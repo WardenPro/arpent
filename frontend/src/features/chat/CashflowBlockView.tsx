@@ -99,8 +99,8 @@ function Summary({ item, block, edit, link }: RentalProps & { link?: ReactNode }
   )
 }
 
-// Stryker disable next-line StringLiteral: the buttons' look only, no behaviour hangs on it
 const BUTTON =
+  // Stryker disable next-line StringLiteral: the buttons' look only, no behaviour hangs on it
   'rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-panel-hover pointer-coarse:min-h-11'
 
 /** The ad of a property, back to this conversation from there. */
@@ -150,14 +150,14 @@ function Line(props: RentalProps) {
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-center justify-between gap-3 py-2 text-left hover:text-accent-fg"
+          className="group flex w-full items-center justify-between gap-3 py-2 text-left hover:text-accent-fg"
         >
           <span className="min-w-0 text-sm break-words">{item.label}</span>
           <span className="flex shrink-0 items-baseline gap-2">
             <span className={`text-lg font-bold tabular-nums ${tone(after)}`}>{signed(after)}</span>
             <span
               aria-hidden="true"
-              className={`text-muted transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+              className="text-muted transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
             >
               ›
             </span>

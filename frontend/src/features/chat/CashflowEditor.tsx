@@ -111,6 +111,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
       const last = pending.current
       if (last && JSON.stringify(last) !== sent.current) save.current(last).catch(() => {})
     },
+    // Stryker disable next-line ArrayDeclaration: a list that never changes, whatever it holds
     [],
   )
 
