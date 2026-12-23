@@ -87,8 +87,14 @@ def test_a_figure_of_its_own_sends_it_to_a_specialist():
     assert ALONE_REPLY["text"] not in [text for _, text in rows]
 
 
-def test_one_that_insists_is_marked_unverified():
+def test_one_that_insists_is_marked_unverified(caplog):
+    caplog.set_level("INFO", logger="arpent.assistant.trace")
     evs, fake, c, chat = ask([ALONE_REPLY])
+    traced = [json.loads(r.getMessage()) for r in caplog.records]
+    assert [{k: t[k] for k in ("call", "refusals", "figures")}
+            for t in traced if t["event"] == "unsourced"] == [
+        {"call": 1, "refusals": 1, "figures": ["1 109 €"]},
+        {"call": 2, "refusals": 2, "figures": ["1 109 €"]}]
     assert len(fake.seen) == 1 + loop.MAX_UNSOURCED
     note = loop.UNVERIFIED.format(figures="1 109 €")
     assert evs[-1] == ("done", {"text": f"{ALONE_REPLY['text']}\n\n{note}"})
@@ -146,6 +152,18 @@ def test_a_figure_said_before_another_tool_is_marked_too():
         "series": [{"name": "Prix", "values": [1]}]}}]}
     evs, *_ = ask([{**ALONE_REPLY, **chart}, {"text": "Voilà."}])
     assert evs[-1][1]["text"] == f"Voilà.\n\n{loop.UNVERIFIED.format(figures='1 109 €')}"
+
+
+def test_the_words_under_a_search_form_are_not_held_to_it():
+    """The form is the answer: no tool is left to consult with, and the words only say
+    what to fill in."""
+    form = {"tool_calls": [{"name": "present_search_form", "arguments": {
+        "fields": ["place", "budget_max"], "values": {"property_type": "apartment"}}}]}
+    words = "Indiquez votre budget, par exemple 200 000 €."
+    evs, fake, _, _ = ask([form, {"text": words}], "Je cherche un appartement")
+    assert [d["type"] for t, d in evs if t == "ui_block"] == ["search_form"]
+    assert evs[-1] == ("done", {"text": words})
+    assert len(fake.seen) == 2
 
 
 def test_a_promise_then_a_figure_of_its_own():

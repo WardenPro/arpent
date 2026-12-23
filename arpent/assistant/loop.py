@@ -366,7 +366,8 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
     # words are held, and a reply with figures of its own is sent back (`UNSOURCED`).
     consulted = turn.consult is None
     refusals = 0
-    refused: list[Message] = []  # the reply sent back and the note: until a new reply comes
+    # The reply sent back and the note, until a new reply comes.
+    refused: list[Message] = []  # equivalent mutant: None is as falsy, and never read before set
     unverified: list[str] = []  # the figures of its own that went out all the same
     for n in range(turn.max_calls):
         last = n > 0 and n == turn.max_calls - 1
