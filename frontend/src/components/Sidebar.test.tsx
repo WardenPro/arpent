@@ -53,6 +53,21 @@ describe('Sidebar', () => {
     await waitFor(() => expect(link).toHaveTextContent('Notifications3 non lues'))
   })
 
+  it('marks the conversation on screen', async () => {
+    const chat = { created_at: 1, updated_at: 1, pending: false }
+    stubApi({
+      'GET /api/v1/chats': () => ({
+        body: [
+          { ...chat, id: 'a', title: 'Ouverte' },
+          { ...chat, id: 'b', title: 'Une autre' },
+        ],
+      }),
+    })
+    renderSidebar({}, '/chat/a')
+    expect(await screen.findByRole('link', { name: 'Ouverte' })).toHaveClass('bg-panel-hover')
+    expect(screen.getByRole('link', { name: 'Une autre' })).not.toHaveClass('bg-panel-hover')
+  })
+
   it('marks the current page active', () => {
     stubApi()
     renderSidebar({}, '/annonces')

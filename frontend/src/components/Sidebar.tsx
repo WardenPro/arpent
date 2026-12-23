@@ -235,6 +235,9 @@ function RailButton({
 }
 
 const CHATS_SHOWN = 5
+const CHAT_ROW =
+  // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+  'block truncate rounded-md px-2 py-1.5 text-sm group-focus-within:pr-8 group-hover:bg-panel-hover group-hover:pr-8 md:py-1 pointer-coarse:pr-8'
 
 function RecentChats() {
   const chatsQuery = useChats()
@@ -259,9 +262,7 @@ function RecentChats() {
             <li key={c.id} className="group relative">
               <NavLink
                 to={`/chat/${c.id}`}
-                className={({ isActive }) =>
-                  `block truncate rounded-md px-2 py-1.5 text-sm group-focus-within:pr-8 group-hover:bg-panel-hover group-hover:pr-8 md:py-1 pointer-coarse:pr-8 ${isActive ? 'bg-panel-hover' : ''}`
-                }
+                className={({ isActive }) => (isActive ? `${CHAT_ROW} bg-panel-hover` : CHAT_ROW)}
               >
                 {c.pending && (
                   <span

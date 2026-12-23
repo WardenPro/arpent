@@ -565,6 +565,8 @@ describe('HomePage', () => {
     // Enter sends rather than breaking the line, and a blank box sends nothing.
     await user.keyboard('{Enter}')
     expect(question).toHaveValue('   ')
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+    expect(posts()).toBe(0)
     await user.type(question, 'Mon budget ?{Enter}')
     expect(question).toHaveValue('   Mon budget ?')
     await waitFor(() => expect(posts()).toBe(1))

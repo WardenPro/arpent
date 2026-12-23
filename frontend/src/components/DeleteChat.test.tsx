@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useNavigate } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -31,6 +31,7 @@ function stub() {
     },
   })
 }
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
 const rail = <Sidebar me={ME} collapsed={false} onToggle={() => {}} />
 
 describe('DeleteChat', () => {
@@ -69,12 +70,18 @@ describe('DeleteChat', () => {
     ['/chat/a', '/chat'],
     ['/chat/b', '/chat/b'],
   ])('from the rail, on %s, leads to %s', async (path, end) => {
-    stub()
+    const spy = stub()
+    const asked = (what: string) => sent(spy).filter((r) => r === `GET /api/v1/${what}`).length
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { location } = renderPage(rail, { path })
     await userEvent.click((await bins())[0]!)
-    await waitFor(() => expect(links()).toEqual(['/chat/b']))
+    await waitFor(() => expect(asked('chats')).toBe(2))
+    // The router moves in a transition, drawn after the list: let it end.
+    await settle()
+    expect(links()).toEqual(['/chat/b'])
     expect(location.current).toBe(end)
+    // Only the conversations are asked for again.
+    expect(asked('me/favorites')).toBe(1)
   })
 
   it('does not leave the deleted conversation behind « Précédent »', async () => {

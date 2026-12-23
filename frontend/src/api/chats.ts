@@ -77,6 +77,7 @@ export function useDeleteChat(onDeleted: (id: string) => void) {
       done(api.DELETE('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } } })),
     onSuccess: (_, id) => {
       onDeleted(id)
+      // Stryker disable next-line OptionalChaining: the bin is on a row of this list, so the list is loaded
       client.setQueryData<Chat[]>(['chats'], (old) => old?.filter((c) => c.id !== id))
     },
     onError: () => window.alert('Suppression impossible. Réessayez.'),
