@@ -129,7 +129,21 @@ worker ────────────── runs.execute ┘              
 - **Délégation** — L’agent général utilise `consult_agents` pour réunir
   jusqu’à trois spécialistes par consultation, au plus deux fois par question.
   `assistant/council.py` limite leurs appels et leur durée. Les spécialistes
-  consultés n’ont jamais accès aux outils payants.
+  consultés n’ont jamais accès aux outils payants. Le serveur note qui a été
+  consulté, sur quelle question et avec quels outils ; le chat l’affiche sous
+  la réponse (`meta.tools[].consulted`, `ConsultedAgents.tsx`).
+- **Pas de chiffre sans source** — Tant qu’aucun spécialiste n’a répondu, le
+  texte de l’agent général est retenu jusqu’à la fin de chaque réponse, et ses
+  montants et pourcentages sont comparés à la conversation et aux résultats
+  d’outils (`assistant/figures.py`). Une réponse qui en contient d’autres
+  repart au modèle, deux fois au plus, puis sort avec la mention « Chiffres non
+  vérifiés ». Une fois un spécialiste consulté, les chiffres ajoutés par
+  l’agent général ne sont plus comparés ; ceux d’un graphique ne le sont
+  jamais.
+- **Agent par défaut** — `POST /api/v1/chats` sans `agent_id` ouvre la
+  conversation avec l’agent général. `"agent_id": null` choisit l’assistant
+  seul : tous les outils du compte, aucun spécialiste, aucun contrôle des
+  chiffres. Les conversations sans agent d’avant ce choix le gardent.
 - **Modèle des spécialistes** — Le choix de la conversation
   (`chats.council_model`) prime sur `council_model` dans `providers.yaml`.
   À défaut, les spécialistes utilisent le modèle principal, qui assure

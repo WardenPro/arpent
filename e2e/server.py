@@ -150,25 +150,27 @@ def _accounts(workdir: Path) -> None:
         s.commit()
 
 
-# The La Ciotat capture, played by the scripted model: search the cache, show
-# the three sea-view flats (demo000/002/004 are La Ciotat sales with « vue mer »),
-# then answer. The tools really run, against the demo world.
+# The La Ciotat capture's card: the three sea-view flats (demo000/002/004 are La
+# Ciotat sales with « vue mer »).
+LA_CIOTAT_CARD = {"name": "present_listings", "arguments": {
+    "title": "Annonces à La Ciotat", "subtitle": "Appartements avec vue sur la mer",
+    "listing_ids": ["demo002", "demo000", "demo004"],
+    "filters": {"city": "La Ciotat", "property_type": "apartment", "q": "vue mer"},
+    "total": 6}}
+# The capture as the assistant alone or a personal agent plays it: search the cache, show
+# the flats, then answer. The tools really run, against the demo world.
 CHAT_SCRIPT = [
     {"tool_calls": [{"name": "search_cache", "arguments": {
         "city": "La Ciotat", "property_type": "apartment", "q": "vue mer"}}]},
-    {"tool_calls": [{"name": "present_listings", "arguments": {
-        "title": "Annonces à La Ciotat", "subtitle": "Appartements avec vue sur la mer",
-        "listing_ids": ["demo002", "demo000", "demo004"],
-        "filters": {"city": "La Ciotat", "property_type": "apartment", "q": "vue mer"},
-        "total": 6}}]},
+    {"tool_calls": [LA_CIOTAT_CARD]},
     {"text": "J’ai trouvé **6 appartements avec vue mer** à La Ciotat. "
              "Voici les trois qui correspondent le mieux à votre demande."},
 ]
 
 
-# « L'Agent général » (any question): it consults two specialists in
-# parallel — each plays its own role script and really runs its tools — then
-# writes a synthesis that says who said what.
+# « L'Agent général », who answers when nobody was chosen (any question): it consults two
+# specialists in parallel — each plays its own role script and really runs its tools —,
+# shows the flats, then writes a synthesis that says who said what.
 GENERAL_SCRIPT = [
     {"tool_calls": [{"name": "consult_agents", "arguments": {"consultations": [
         {"agent": "clerc-de-contexte",
@@ -176,8 +178,10 @@ GENERAL_SCRIPT = [
         {"agent": "investisseur-locatif",
          "question": "Un appartement vue mer à La Ciotat est-il un bon investissement locatif ?"},
     ]}}]},
-    {"text": "**En bref** : La Ciotat offre plusieurs appartements vue mer en cache ; "
-             "c'est un bon cadre de vie, un rendement locatif à vérifier.\n\n"
+    {"tool_calls": [LA_CIOTAT_CARD]},
+    {"text": "**En bref** : j’ai trouvé **6 appartements avec vue mer** à La Ciotat. Voici les "
+             "trois qui correspondent le mieux à votre demande ; le rendement locatif reste à "
+             "vérifier.\n\n"
              "**Points clés par agent**\n"
              "- **Le Clerc de contexte** : 6 appartements vue mer indexés, sur un marché "
              "littoral tendu.\n"
@@ -291,7 +295,7 @@ ASK_SCRIPTS: list[list[object]] = [
         {"text": "Elle est dans vos favoris."},
     ]],
     # « Compare… » : the table of /favoris/comparer in the answer (`assistant/comparison.py`).
-    # demo002 and demo004 are the 1 and the 3 of CHAT_SCRIPT's card.
+    # demo002 and demo004 are the 1 and the 3 of LA_CIOTAT_CARD.
     ["la vente et la location", [
         _compare("demo002", "demo012"),
         {"text": "Je ne peux pas les mettre dans un même tableau : l’un est **à vendre**, l’autre "
