@@ -434,7 +434,7 @@ async def run(turn: Turn, history: list[Message]) -> AsyncIterator[LoopEvent]:
                 continue
             unverified += [f for f in invented if f not in unverified]
             if written.strip() or reply.tool_calls:
-                refused = []
+                refused = []  # equivalent mutant: None is as falsy
             if written:
                 yield LoopEvent("token", {"text": written})
         truncated = not reply.tool_calls and info.get("stop") == "length"

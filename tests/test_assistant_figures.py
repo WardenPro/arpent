@@ -80,6 +80,7 @@ def test_a_figure_of_its_own_sends_it_to_a_specialist():
     reply, note = fake.seen[1][-2:]
     assert (reply.role, reply.content) == ("assistant", ALONE_REPLY["text"])
     assert note.role == "user" and "(1 109 €)" in note.content and "consult_agents" in note.content
+    assert fake.seen[3][-1].role == "tool"  # once it obeyed, the note is not repeated
     # Neither is stored: the conversation holds the question, the call and the answer.
     with db.session() as s:
         rows = [(m.role, m.content) for m in s.scalars(select(ChatMessage).order_by(ChatMessage.id))]
