@@ -46,16 +46,18 @@ function ZoneTable({ caption, zones, rows }: Props & { caption: string; rows: Ro
   )
 }
 
+/** The living conditions of the zones that have some. */
+const knownOf = (zones: Zone[]) => zones.flatMap((z) => (z.living ? [z.living] : []))
+
 const NO_FIGURE = 'pas de donnée pour cette commune'
 
 /** « Cadre de vie »: each commune's score and rank, criterion by criterion, then mafrance.app's. */
 export function LivingScores({ zones }: Props) {
-  const criteria = zones.find((z) => z.living?.score != null)?.living?.criteria ?? []
-  const other = zones.find((z) => z.living?.mafrance)?.living?.mafrance
-  const caveats = zones.flatMap((z) => [
-    ...(z.living?.caveats ?? []),
-    ...(z.living?.mafrance?.caveats ?? []),
-  ])
+  const known = knownOf(zones)
+  // A village has no criterion: the rows are those of the first commune ranked.
+  const criteria = known.find((l) => l.criteria.length > 0)?.criteria
+  const other = known.find((l) => l.mafrance)?.mafrance
+  const caveats = known.flatMap((l) => [...l.caveats, ...(l.mafrance?.caveats ?? [])])
   return (
     <>
       <Heading>Score d’Arpent sur 100 · rang parmi les communes de même taille</Heading>
@@ -64,7 +66,7 @@ export function LivingScores({ zones }: Props) {
           const l = z.living
           return (
             <ZoneLine key={z.code} zone={z} index={i} tab="cadre_de_vie">
-              {l?.score != null && l.rank != null && l.rank_of != null ? (
+              {l?.score != null ? (
                 <>
                   <span className="font-medium tabular-nums">{l.score}/100</span>{' '}
                   <span className="tabular-nums">· {rankOf(l.rank, l.rank_of)}</span>
@@ -79,7 +81,7 @@ export function LivingScores({ zones }: Props) {
           )
         })}
       </ul>
-      {criteria.length > 0 && (
+      {criteria && (
         <ZoneTable
           caption="Ce qui fait le score, chaque critère sur 100"
           zones={zones}
@@ -112,7 +114,7 @@ export function LivingScores({ zones }: Props) {
 /** « Sécurité »: the crime recorded in each commune, beside that of the communes of its size. */
 export function Safety({ zones }: Props) {
   const caveats = sortCaveats(zones, (z) => z.living?.safety.caveats)
-  const first = zones.find((z) => z.living)?.living?.safety
+  const first = knownOf(zones)[0]?.safety
   return (
     <>
       <Heading>

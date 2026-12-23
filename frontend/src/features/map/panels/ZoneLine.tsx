@@ -45,6 +45,7 @@ export function ZoneLine({
   tab: string
   children: ReactNode
 }) {
+  // Stryker disable next-line StringLiteral: no source is called '', nor by the mutant's word
   const failed = zone.errors[SOURCE[tab] ?? '']
   return (
     <li className="text-sm">

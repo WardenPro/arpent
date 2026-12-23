@@ -40,9 +40,7 @@ function Figures({ living }: { living: Living }) {
         <>
           <p className="mt-1">
             <span className="text-base font-semibold tabular-nums">{living.score}/100</span>
-            {living.rank != null && living.rank_of != null && (
-              <span className="tabular-nums"> · {rankOf(living.rank, living.rank_of)}</span>
-            )}
+            <span className="tabular-nums"> · {rankOf(living.rank, living.rank_of)}</span>
           </p>
           <p className="text-[11px] text-muted">parmi les {living.peers}, selon Arpent</p>
           <ul aria-label="Détail du score" className="mt-2 space-y-1">

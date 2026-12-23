@@ -3,7 +3,7 @@ import { beforeEach, expect, it } from 'vitest'
 import type { Commune } from '../../api/client'
 import { LIVING, SPLIT, VILLAGE } from '../../test/mapFixtures'
 import { PanelProviders } from '../../test/PanelProviders'
-import { holdReplies, sent, stubApi } from '../../test/utils'
+import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
 import { CommunePanel } from './CommunePanel'
 import { FurnishingSplit } from './FurnishingSplit'
 
@@ -70,7 +70,9 @@ const ROUTE = 'GET /api/v1/map/living/54395'
 const living = () => screen.getByRole('region', { name: 'Cadre de vie' })
 
 it('says what living there is like: rank, criteria, burglaries, emergencies', async () => {
-  const spy = stubApi({ [ROUTE]: () => ({ body: LIVING }) })
+  // The burglaries are found by their key, not by their place.
+  const safety = { ...LIVING.safety, indicators: [...LIVING.safety.indicators].reverse() }
+  const spy = stubApi({ [ROUTE]: () => ({ body: { ...LIVING, safety } }) })
   show(NANCY)
   expect(await screen.findByText('49/100')).toBeVisible()
   expect(sent(spy)).toEqual([ROUTE])
@@ -112,15 +114,35 @@ it('says why a village has no rank, and which figures are estimates', async () =
   expect(await screen.findByText('Pas de classement : moins de 2 000 habitants.')).toBeVisible()
   expect(living()).toHaveTextContent('Cambriolages≈ 4 pour 1 000 logementsUrgencesnon renseigné')
   expect(living()).not.toHaveTextContent(/comparables|mafrance|\/100|parmi/)
+  expect(screen.getByRole('group')).toHaveTextContent(
+    /^Comment lire ces chiffresfaits enregistrés\.non publié ici\.$/,
+  )
   expect(screen.queryByRole('list', { name: 'Détail du score' })).toBeNull()
 })
 
-it('leaves out a rank and a burglary rate it was not given', async () => {
-  const safety = { ...LIVING.safety, indicators: [] }
-  stubApi({ [ROUTE]: () => ({ body: { ...LIVING, rank: null, rank_of: null, safety } }) })
-  show(NANCY)
-  expect(await screen.findByText('49/100')).toBeVisible()
-  expect(living()).not.toHaveTextContent(/23e|Cambriolages/)
+it.each([[[]], [[{ ...LIVING.safety.indicators[0]!, rate: null }]]])(
+  'leaves out a burglary rate it was not given (%#)',
+  async (indicators) => {
+    const safety = { ...LIVING.safety, indicators }
+    stubApi({ [ROUTE]: () => ({ body: { ...LIVING, safety } }) })
+    show(NANCY)
+    expect(await screen.findByText('49/100')).toBeVisible()
+    expect(living()).not.toHaveTextContent('Cambriolages')
+  },
+)
+
+it('keeps the figures of each commune under its own key', async () => {
+  stubApi({ '/api/v1/map/living/*': () => ({ body: LIVING }) })
+  const { client } = renderPage(
+    <CommunePanel commune={NANCY} kind="for_sale" filters={{}} onClose={() => {}} />,
+  )
+  await screen.findByText('49/100')
+  expect(
+    client
+      .getQueryCache()
+      .getAll()
+      .map((q) => q.queryKey),
+  ).toEqual([['map', 'living', '54395']])
 })
 
 it('holds the place of the figures, then says when there are none', async () => {

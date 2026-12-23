@@ -19,6 +19,7 @@ from hypothesis import HealthCheck, settings
 
 from arpent.api import main
 
+from .living_world import add_living
 from .test_cache_search import explorer  # noqa: F401 — fixture re-export
 from .test_web import world  # noqa: F401 — explorer depends on it
 
@@ -26,7 +27,10 @@ EXAMPLES = int(os.getenv("ARPENT_FUZZ_EXAMPLES", "25"))
 
 
 @pytest.fixture
-def api_schema(explorer, monkeypatch):  # noqa: F811
+def api_schema(explorer, tmp_path, monkeypatch):  # noqa: F811
+    # The living conditions are tables of their own: without them the route
+    # answers 503, which it documents but a fuzz run takes for a crash.
+    add_living(explorer / "dvf.duckdb", tmp_path)
     # The map panels' open-data sources (zones comparables, fiche bâtiment)
     # answer "down" at once: no network, and the degraded answers must honour
     # the schema too. Their real readings are covered in test_map_*.py.

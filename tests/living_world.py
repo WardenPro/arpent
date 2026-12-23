@@ -110,10 +110,15 @@ def write_mafrance(db: Path, scores: dict[str, tuple[int, int]]) -> None:
     assert build_mafrance.build(db, fetch_json=lambda url: answer, min_rows=1) == 0
 
 
+def add_living(db: Path, tmp_path: Path, **kw: Any) -> None:
+    """The living tables, in a DVF file that exists."""
+    assert build_living.build(db, safety_file=write_safety(tmp_path / "safety.parquet"),
+                              bpe_file=write_bpe(tmp_path / "bpe.parquet"), min_rows=1, **kw) == 0
+
+
 def build_db(tmp_path: Path, **kw: Any) -> Path:
     """A DVF file with the living tables only."""
     db = tmp_path / "dvf.duckdb"
     duckdb.connect(str(db)).close()
-    assert build_living.build(db, safety_file=write_safety(tmp_path / "safety.parquet"),
-                              bpe_file=write_bpe(tmp_path / "bpe.parquet"), min_rows=1, **kw) == 0
+    add_living(db, tmp_path, **kw)
     return db

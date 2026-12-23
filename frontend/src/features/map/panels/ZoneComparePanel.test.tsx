@@ -161,6 +161,45 @@ describe('ZoneComparePanel', () => {
     )
   })
 
+  it('takes the criteria from a ranked zone, wherever it stands', async () => {
+    const panel = await open('Cadre de vie', [
+      zone('01001', { label: 'Le village', living: VILLAGE }),
+      zone('33063', { label: 'Bordeaux' }),
+    ])
+    const [ours, theirs] = within(panel).getAllByRole('table')
+    expect(cells(ours!)[1]).toEqual(['Sécurité', '—', '12'])
+    expect(cells(theirs!)[1]).toEqual(['Sécurité', '—', '29e sur 39'])
+  })
+
+  it.each([
+    ['Prix', 'dvf'],
+    ['Évolution', 'dvf'],
+    ['Loyers', 'loyers'],
+    ['Rendement', 'loyers'],
+    ['Cadre de vie', 'living'],
+    ['Sécurité', 'living'],
+    ['DPE', 'dpe'],
+  ])('says the source of « %s » is down when %s failed', async (tab, source) => {
+    const failed = zone('33063', { label: 'Bordeaux', errors: { [source]: 'délai dépassé' } })
+    const panel = await open(tab, [
+      failed,
+      zone('33281', { label: 'Mérignac', errors: { x: 'y' } }),
+    ])
+    const [first, second] = lines(panel)
+    expect(first).toBe('Bordeauxsource indisponible')
+    expect(second).not.toContain('source indisponible')
+  })
+
+  it('gives each zone one colour, in the list, the lines and the tables', async () => {
+    const panel = await open('Cadre de vie', [zone('33063'), zone('33281')])
+    const dots = (within_: Element) =>
+      [...within_.querySelectorAll<HTMLElement>('span.rounded-full')].map((d) => d.style.background)
+    const colours = ['rgb(240, 97, 45)', 'rgb(42, 157, 143)']
+    expect(dots(screen.getByRole('list', { name: 'Zones comparées' }))).toEqual(colours)
+    expect(dots(panel.querySelector('ul')!)).toEqual(colours)
+    expect(dots(within(panel).getAllByRole('table')[0]!)).toEqual(colours)
+  })
+
   it('has no table and no caveat when no zone is ranked', async () => {
     const panel = await open('Cadre de vie', [zone('01001', { living: VILLAGE })])
     expect(within(panel).queryByRole('table')).toBeNull()
