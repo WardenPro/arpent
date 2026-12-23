@@ -391,18 +391,30 @@ def test_no_rule_pattern_holds_a_look_alike_letter():
     ("Occupé par le vendeur, libre à la vente. Bouquet et rente", "Viager"),
     ("Viager occupé", "Viager"),
 ])
-def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, expected):
-    """The SQL medians and the card must agree on which prices compare."""
+def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, expected, monkeypatch):
+    """The SQL medians and the card must agree on which prices compare, whether the
+    store has read the words, has not, or read them with other rules."""
     import duckdb
 
     from arpent.web import data
 
     row = {"kind": "for_sale", "price": 90_000, "title": "Lot", "description": text}
     assert S.sale_warning(row) == expected
-    comparable, = duckdb.execute(
-        f"SELECT {data.COMPARABLE_PRICE} FROM (SELECT 'for_sale' AS kind, 90000 AS price, "
-        "'Lot' AS title, ? AS description)", [text]).fetchone()
-    assert comparable is (expected is None)
+    mark = S.sale_mark("Lot", text)
+    assert mark == f"{S.SALE_RULES}:{0 if expected is None else 1}"
+
+    def ask(sql, sale_read):
+        return duckdb.execute(
+            f"SELECT {sql} FROM (SELECT 'for_sale' AS kind, 90000 AS price, 'Lot' AS title, "
+            "? AS description, ?::VARCHAR AS sale_read)", [text, sale_read]).fetchone()[0]
+
+    ordinary = expected is None
+    assert ask(data.STORED_COMPARABLE, mark) is ordinary
+    for migrated in (True, False):
+        monkeypatch.setattr(data, "has_listing_column", lambda name, there=migrated: there)
+        for sale_read in (mark, None, "00000000:0", "00000000:1"):
+            assert ask(data.comparable_sql(), sale_read) is ordinary, (migrated, sale_read)
+    assert [ask(data.UNREAD_SALE, r) for r in (mark, None, "00000000:1")] == [False, True, True]
 
 
 def test_an_ad_repeating_a_denied_mention_stays_linear():

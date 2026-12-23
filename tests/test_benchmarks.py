@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+from arpent import store
 from arpent.tools import cache_search, map_communes
 from arpent.tools.cache_search import CacheQuery
 
@@ -46,6 +47,7 @@ def big_cache(world):  # noqa: F811
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         rows,
     )
+    store._read_sales(conn)  # `upsert_listings` does it as it writes the ads
     conn.commit()
     conn.close()
     cache_search._has_images_column.cache_clear()

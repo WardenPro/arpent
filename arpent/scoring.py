@@ -32,6 +32,7 @@ Pure functions, no I/O — everything here is unit-tested offline.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import statistics
@@ -282,6 +283,21 @@ def sale_warning(row: dict) -> Optional[str]:
         if _mention(pattern, text):
             return label
     return None
+
+
+# Names the words above. A mark left by other words is not read (`web.data.comparable_sql`)
+# and is replaced (`store._read_sales`), so a new wording needs no migration. Only words
+# count: after a change of the code of `sale_warning` or `_mention`, raise the "1" below.
+SALE_RULES = hashlib.sha256("\n".join([
+    "1", BUYER_TITLE.pattern, *(p.pattern for p, _ in SPECIAL_SALES), NEGATION, ANSWERED_NO, OWNER_LEAVES,
+]).encode()).hexdigest()[:8]
+
+
+def sale_mark(title: Optional[str], description: Optional[str]) -> str:
+    """What `sale_warning` reads in the words of a sale, to store: the rules, then 1 if
+    it warns. Not the price, which moves on its own and which SQL compares fast."""
+    warned = sale_warning({"kind": "for_sale", "title": title, "description": description})
+    return f"{SALE_RULES}:{int(warned is not None)}"
 
 
 LAND_RULES: tuple[_Rule, ...] = _shared + (

@@ -276,7 +276,7 @@ même, avec son diff et sa raison.
 |---|---|---|
 | Mutation tests | en PR, les lignes modifiées (jobs `mutation-diff`, Python, et `mutation-diff-front`, voir la grille par PR) ; la nuit, mutmut sur tout `tools/borrowing.py` (`[tool.mutmut]` du `pyproject.toml`) ; score affiché dans le résumé, échec sous 95 % ; 368 mutants tués sur 375, les 7 restants équivalents (même sortie pour toute entrée) ; survivants en artefact | ✅ |
 | Fuzz tests (long) | schemathesis à 500 exemples par route (`ARPENT_FUZZ_EXAMPLES`) ; toutes les propriétés hypothesis (`pytest tests -m hypothesis --hypothesis-profile=nightly`, schemathesis à part) à 20 fois leur budget de PR, avec une graine nouvelle chaque nuit et le blob qui rejoue un échec ; 20 min au plus | ✅ |
-| Benchmark (tendance) | pytest-benchmark comparé à la nuit précédente (cache) : échec si une médiane prend plus de 20 % | ✅ |
+| Benchmark (tendance) | pytest-benchmark comparé à la dernière nuit réussie (artefact gardé 30 jours) : échec si une médiane prend plus de 20 %, et le reste jusqu'à la correction | ✅ |
 | Performance / Load | k6 (`perf/load.js`) : recherche, carte, parseur, montée à 30 utilisateurs ; p95 < 800 ms, < 1 % d'erreurs | ✅ |
 | Soak tests | k6 (`perf/soak.js`) : 5 requêtes/s pendant 30 min ; p95 < 500 ms, p99 < 1,5 s | ✅ |
 | Penetration | OWASP ZAP baseline (règles passives) sur `e2e/server.py` ; rapport en artefact | ✅ |

@@ -21,7 +21,7 @@ import os
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 from . import paths
 from .filters import furnished_from_text, site_furnished
 from .schemas import Listing
+from .scoring import SALE_RULES, sale_mark
 from .text import fold
 
 _log = logging.getLogger(__name__)
@@ -105,7 +106,10 @@ CREATE TABLE IF NOT EXISTS listings (
     furnished INTEGER,
     -- 1 when the site's own field said it, NULL when it was read in the text,
     -- which must not replace it. Internal: no answer shows it.
-    furnished_from_site INTEGER
+    furnished_from_site INTEGER,
+    -- What the words of a sale say of its price (v10, see scoring.sale_mark):
+    -- NULL until read, and again when the words change (trigger sale_reworded).
+    sale_read TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_car
@@ -240,6 +244,15 @@ FROM (
     WINDOW w AS (PARTITION BY listing_id ORDER BY observed_at, rowid)
 )
 WHERE prev_price IS NOT NULL AND price <> prev_price;
+
+-- Whoever rewrites an ad, an older build included, leaves it to be read again.
+-- Not dropped first: words written meanwhile would keep the old answer. A new
+-- definition needs a new name.
+CREATE TRIGGER IF NOT EXISTS sale_reworded AFTER UPDATE OF title, description ON listings
+WHEN NEW.title IS NOT OLD.title OR NEW.description IS NOT OLD.description
+BEGIN
+    UPDATE listings SET sale_read = NULL WHERE id = NEW.id;
+END;
 """
 
 # Bumped whenever _SCHEMA changes in a way a previous build would not have.
@@ -250,7 +263,8 @@ WHERE prev_price IS NOT NULL AND price <> prev_price;
 # v7: distances to the nearest station and schools (proximity.py).
 # v8: posted_at, and the photo check's columns (liveness.py).
 # v9: furnished, read once from the text of the ads already stored.
-SCHEMA_VERSION = 9
+# v10: sale_read, whether the text of a sale says its price compares with no other.
+SCHEMA_VERSION = 10
 
 
 def _ensure_dir(path: Path) -> None:
@@ -298,12 +312,9 @@ _V8_COLUMNS = {
 def _add_furnished(conn: sqlite3.Connection) -> None:
     """v9: the column, filled from the words of the ads already stored.
 
-    Both in one transaction, because the column being there is what says the
-    text was read: a file left with an empty column would never be filled.
+    Both in the one transaction of `_connect`, because the column being there is
+    what says the text was read: a file left with an empty column would never be filled.
     """
-    if not conn.in_transaction:
-        # equivalent mutant: SQL keywords and column names are case-insensitive
-        conn.execute("BEGIN")
     # equivalent mutant: SQL keywords and column names are case-insensitive
     conn.execute("ALTER TABLE listings ADD COLUMN furnished INTEGER")
     read = [
@@ -318,7 +329,21 @@ def _add_furnished(conn: sqlite3.Connection) -> None:
     conn.executemany("UPDATE listings SET furnished=? WHERE id=?",
                      # equivalent mutant: writing NULL where the new column holds NULL changes nothing
                      [r for r in read if r[0] is not None])
-    conn.commit()
+
+
+def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> None:
+    """Read the words of the sales not read yet, or read with other rules: all of them,
+    or those of `ids`. An ad left out is not wrong, only slower: `web.data.comparable_sql`
+    then reads it at every search."""
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
+              # equivalent mutant: SQL keywords and column names are case-insensitive
+              "AND coalesce(substr(sale_read, 1, 8), '') <> ?")
+    rows = (conn.execute(unread, (SALE_RULES,)) if ids is None else
+            (r for i in ids for r in conn.execute(f"{unread} AND id = ?", (SALE_RULES, i))))
+    marks = [(sale_mark(title, description), i) for i, title, description in rows]
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    conn.executemany("UPDATE listings SET sale_read = ? WHERE id = ?", marks)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -327,7 +352,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     `CREATE TABLE IF NOT EXISTS` cannot add a column to a table that already
     exists, so a database written by an earlier build keeps its old shape
     until this runs. Each step is guarded and idempotent — the version stamp
-    is a hint, not a contract, because early builds never wrote one.
+    is a hint, not a contract, because early builds never wrote one. All of it
+    in the caller's transaction: a migration cut short leaves the file as it was.
     """
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(listings)")}
     if not cols:
@@ -396,6 +422,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "furnished_from_site" not in cols:
         # equivalent mutant: SQL keywords and column names are case-insensitive
         conn.execute("ALTER TABLE listings ADD COLUMN furnished_from_site INTEGER")
+    if "sale_read" not in cols:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
+        conn.execute("ALTER TABLE listings ADD COLUMN sale_read TEXT")
+    # Not only with the column: the rules change with the code.
+    _read_sales(conn)
 
     _migrate_price_history(conn)
 
@@ -467,24 +498,33 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
     conn.create_function("fold", 1, fold, deterministic=True)
     try:
-        conn.execute("PRAGMA journal_mode=WAL")
+        # Of two programs creating the file at once, SQLite refuses one without waiting. The
+        # mode is the file's, so the other one sets it for both, or else the next opening.
+        with suppress(sqlite3.OperationalError):
+            conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         key = str(path)
         # `not exists` covers the file being deleted under a long-running
         # server: sqlite recreates it empty, and skipping the DDL would then
         # fail every query with "no such table".
         if key not in _initialized or not existed:
-            conn.executescript(_SCHEMA)
+            # One at a time: the API, the MCP server and the worker start together on this
+            # file, and each would add the column or the view another has just added. The
+            # lock is taken before the first read: SQLite does not wait for it after one.
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA}")
             if existed:
                 _migrate(conn)
             # After _migrate: the view reads last_observed_at, which the
             # migration may have just added. Creating it first would work
             # (SQLite resolves view bodies lazily) but would leave a window
             # where a concurrent reader sees a view over a missing column.
-            conn.executescript(_VIEWS)
+            # `executescript` commits the migration, hence a second transaction.
             # PRAGMA does not accept a bound parameter; the value is our own
             # module constant, never caller input.
-            conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+            conn.executescript(
+                # equivalent mutant: SQL keywords and column names are case-insensitive
+                f"BEGIN IMMEDIATE;{_VIEWS}PRAGMA user_version = {int(SCHEMA_VERSION)};COMMIT;")
             _initialized.add(key)
         yield conn
         conn.commit()
@@ -781,6 +821,7 @@ def upsert_listings(
                 updated += 1
             if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
+        _read_sales(conn, [row["id"] for row in rows])
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
 
 
