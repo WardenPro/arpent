@@ -906,13 +906,17 @@ def test_a_count_the_ad_contradicts_is_refused():
     assert lf.contradiction(three, 3, False) is None
     alone = lf.for_card("Immeuble de 3 appartements")
     assert "vend 3 logements (« " in (lf.contradiction(alone, 2, False) or "")
-    assert lf.contradiction(lf.for_card("Bel immeuble"), 4, False) is None  # it does not say
+    silent = lf.for_card("Bel immeuble")
+    assert (lf.contradiction(silent, 4, False) or "").startswith(
+        "units 4 : rien ne le prouve dans l'annonce.")
+    assert lf.contradiction(silent, 4, True) is lf.contradiction(silent, None, False) is None
+    assert lf.contradiction(silent, 1, False) is None
 
 
 def test_what_the_ad_gives_a_building_and_not_a_flat():
     ad = lf.for_card(FREVENT)
     assert lf.from_ad(ad, {"property_type": "building"}) == {"units": 1, "shops": 1}
-    assert lf.from_ad(ad, {"units": 4}) == {"shops": 1}
+    assert lf.from_ad(ad, {"units": 4}) == {"shops": 1, "property_type": "building"}
     assert lf.from_ad(ad, {"units": 1}) == lf.from_ad(ad, {"property_type": "house"}) == {}
     assert lf.from_ad(None, {"property_type": "building"}) == {}
     residence = lf.for_card("T2 dans une résidence de 50 logements")

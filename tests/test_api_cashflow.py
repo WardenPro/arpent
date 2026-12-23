@@ -234,7 +234,7 @@ SENT = [{k: v for k, v in lot.items() if k in ("kind", "label", "rent_monthly")}
 
 def _building(**rental):
     _, block = ui_tools.present_cashflow(
-        {"title": "Immeuble", "rentals": [{"label": "Immeuble", "listing_id": "a1",
+        {"title": "Immeuble", "rentals": [{"label": "Immeuble", "reading": {}, "listing_id": "a1",
                                            "price": 120000, "lots": LOTS, **rental}]},
         lambda ids: set(ids), lambda ids: dict.fromkeys(ids, AD))
     assert block is not None

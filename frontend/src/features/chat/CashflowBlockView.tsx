@@ -290,6 +290,25 @@ function Checks({ checks }: { checks: string[] }) {
   )
 }
 
+/** What the sums take from the ad: the facts at a glance, their passages one click away. */
+function Said({ said }: { said: NonNullable<CashflowItem['said']> }) {
+  return (
+    <details className="mt-2 text-xs">
+      <summary className="cursor-pointer text-muted hover:text-fg">
+        Lu dans l’annonce : <span className="text-fg">{said.map((s) => s.what).join(', ')}</span>
+      </summary>
+      <ul aria-label="Passages de l’annonce" className="mt-1 flex flex-col gap-1 pl-4">
+        {said.map((s, i) => (
+          // Stryker disable next-line StringLiteral: a key is never shown, only kept unique
+          <li key={`${s.what}-${i}`}>
+            {s.what} : <q className="italic text-muted">{s.quote}</q>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 /** Changing a property's figures, when the card is stored and kept them. */
 interface Edit {
   terms: Partial<CashflowFigures>
@@ -354,6 +373,7 @@ function Rental({ item, best, edit }: { item: CashflowItem; best: boolean; edit?
       </div>
 
       {item.lots && item.lots.length > 0 && <Lots lots={item.lots} />}
+      {item.said && item.said.length > 0 && <Said said={item.said} />}
       {item.checks && item.checks.length > 0 && <Checks checks={item.checks} />}
 
       <dl className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">

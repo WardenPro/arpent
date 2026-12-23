@@ -238,7 +238,14 @@ _LOCATION = """\
    `listing_facts(listing_id)` D'ABORD — il lit dans le texte les loyers par
    lot (HC ou CC), garages et caves loués, charges, taxe foncière, nombre de
    logements, locaux commerciaux (`shops`), travaux annoncés (`works`),
-   chacun avec sa `quote`. Des travaux sans montant (« toiture à prévoir ») :
+   chacun avec sa `quote`. Ce sont des règles : elles oublient ce qui est dit
+   autrement. **Lis donc toi-même toute la `description`** et passe `reading`
+   au calcul et à la carte : `units` (logements qui existent : « 3 T2 et 1
+   T3 » en fait 4), `shops` (« ancienne boulangerie » en est un),
+   `property_tax_annual`, `works`, chacun avec sa `quote`, le passage exact.
+   Le site vérifie chaque passage ; ce que l'annonce ne dit pas reste absent,
+   jamais deviné. Deux lectures qui diffèrent : la carte le signale, dis-le.
+   Des travaux sans montant (« toiture à prévoir ») :
    dis-le dans ton avis et demande un devis. Passe `lots` tels quels avec
    `listing_id` (plus `units`, `property_tax_annual`), et complète les lots
    que l'annonce ne chiffre pas avec `source: "estime"` (`rent_estimate`) ou

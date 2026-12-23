@@ -287,7 +287,7 @@ def test_the_card_offers_the_commune_and_the_surface():
 
 MULHOUSE = ("Immeuble de rapport 3 appartements\nVendu loué. Au RDC : T2 loué 300 € HC.\n"
             "Au 1er étage : T3 loué 410 € HC + 30 € de charges.\n3 garages loués 50 € chacun.")
-BUILDING = {"label": "Mulhouse, 3 appartements", "listing_id": "a1", "price": 165000,
+BUILDING = {"label": "Mulhouse, 3 appartements", "listing_id": "a1", "price": 165000, "reading": {},
             "lots": [
                 {"kind": "logement", "label": "T2", "rent_monthly": 300, "source": "annonce",
                  "quote": "T2 loué 300 € HC"},
@@ -675,7 +675,9 @@ def plain(checks):
 
 def show_ad(rental, ad=None):
     from tests.test_listing_facts import FREVENT as SAID
-    return ui_tools.handle("present_cashflow", {"title": "T", "rentals": [rental], "rate_pct": 3.45},
+    # Without a reading of its own, the model found nothing: the site's patterns stand.
+    return ui_tools.handle("present_cashflow", {"title": "T", "rentals": [{"reading": {}, **rental}],
+                                                "rate_pct": 3.45},
                            exists, texts=lambda ids: {"a1": ad or SAID})
 
 
@@ -706,12 +708,22 @@ def test_the_card_says_what_the_sums_leave_out():
 
 
 def test_a_count_the_ad_does_not_give_and_a_rent_with_its_charges_are_said():
-    _, block = show_ad({**FREVENT, "units": 4}, "Bel immeuble de rapport")
-    assert plain(block["items"][0]["checks"]) == [
-        "4 logements comptés : l'annonce ne donne pas clairement leur nombre, à confirmer.",
-        "Loyer charges comprises, montant des charges inconnu : compté en entier, le cash-flow "
-        "est surestimé d'autant."]
-    assert block["items"][0]["tax_regime"] == "reel"  # above the micro ceiling
+    vague = "Bel immeuble de rapport"
+    text, block = show_ad({**FREVENT, "units": 4}, vague)
+    assert block is None and json.loads(text)["error"].startswith(
+        "bien 1, units 4 : rien ne le prouve dans l'annonce.")
+    _, block = show_ad({**FREVENT, "property_type": "building"}, vague)
+    item, = block["items"]
+    whole = ("Loyer charges comprises, montant des charges inconnu : compté en entier, le "
+             "cash-flow est surestimé d'autant.")
+    assert plain(item["checks"]) == [
+        "Nombre de logements inconnu : l'assurance et les loyers en dépendent, à demander.", whole]
+    assert item["tax_regime"] == "reel"  # above the micro ceiling
+    # The person may say 4: theirs, and still not the ad's.
+    mine = {k: v for k, v in item["figures"].items() if v is not None}
+    item, = ui_tools.edit_cashflow(block, 0, {**mine, "units": 4})["items"]
+    assert plain(item["checks"]) == [
+        "4 logements comptés : l'annonce ne donne pas clairement leur nombre, à confirmer.", whole]
 
 
 def test_the_card_changed_by_the_person_still_knows_its_ad():

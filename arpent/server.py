@@ -1477,6 +1477,7 @@ async def rental_cashflow(
     rent_monthly: Optional[float] = None,
     lots: Optional[list[dict]] = None,
     listing_id: Optional[str] = None,
+    reading: Optional[dict] = None,
     rent_charges_monthly: Optional[float] = None,
     units: Optional[int] = None,
     insee: Optional[str] = None,
@@ -1544,8 +1545,17 @@ async def rental_cashflow(
       on top of the down payment. First year: deducted in réel (the loss off
       the other income up to 10 700 €), depreciated in LMNP réel, nothing in micro
     - listing_id: always pass it for an ad: its taxe foncière stands for the
-      one not given, `units` the ad contradicts is refused, and `warnings`
-      say what the ad announces that the sums leave out (works, a shop)
+      one not given, `units` the ad contradicts or does not back is refused,
+      and `warnings` say what the ad announces that the sums leave out
+    - reading: with listing_id, what YOU read in the whole ad (the
+      `description` of `listing_facts`), each fact with the exact passage that
+      proves it: {units: {value, quote}, shops: {value, quote},
+      property_tax_annual: {value, quote}, works: [{what, quote, cost}]}.
+      Homes that exist (« 3 T2 et 1 T3 »: 4), shops however said (« ancienne
+      boulangerie »), works to do (what: toiture, façade, électricité,
+      chauffage, menuiseries, plomberie, isolation, travaux). The passage is
+      checked; a fact the ad does not state is left out, never guessed. Where
+      the site's own patterns read otherwise, `warnings` give both
     - insee, surface: the commune and the m² habitable (all dwellings): with
       no property_tax_annual, the taxe foncière is the commune's estimate
       (`property_tax_estimate`, TEOM left out as the tenant pays it back)
@@ -1569,6 +1579,7 @@ async def rental_cashflow(
     Quote `summary`, the `assumptions` and every `warnings`. The numbers are a
     calculation, not an opinion: give yours as well (`next`).
     """
+    from . import ad_reading
     from .listing_facts import checks, contradiction, for_card, from_ad, verify_lots
     from .tools import borrowing, cashflow
 
@@ -1576,6 +1587,11 @@ async def rental_cashflow(
     found = await asyncio.to_thread(_cached_texts, [listing_id]) if listing_id else {}
     ad = for_card(found[listing_id]) if listing_id and found.get(listing_id) else None
     try:
+        if reading is not None:
+            if ad is None or not listing_id:
+                raise ValueError("reading : passe le listing_id d'une annonce du cache, dont le "
+                                 "texte vérifie les passages")
+            ad = ad_reading.merge(ad, ad_reading.read(found[listing_id], reading))
         given: dict[str, Any] = {
             "co_ownership_annual": co_ownership_annual, "property_tax_annual": property_tax_annual,
             "insurance_annual": insurance_annual, "management_pct": management_pct,
@@ -1643,13 +1659,17 @@ async def listing_facts(listing_id: str, part: int = 1) -> dict:
     """Read a cached property's original description and rental facts, free.
 
     Check details missing from a search excerpt here. Read `description`
-    from part 1 through `parts` in order. Facts always cover the entire ad.
+    from part 1 through `parts` in order. Facts always cover the entire ad,
+    but patterns read them and miss what is said in other words: read the
+    description yourself, and give the cash-flow what you read (`reading`,
+    each fact with its exact passage).
 
     For the cash-flow of an ad (a building, a flat « vendu loué »): its lots
     and their rents (HC or CC), charges, rented garages, taxe foncière,
     « vendu loué », DPE, the shops (`shops`) and works (`works`) it announces,
     each with `quote`, the exact passage of the ad. `units` is what exists,
-    not what could be created: null, the ad does not say, and neither do you.
+    not what could be created; null, the patterns did not find it: look for it
+    in the description, and never give a number no passage backs.
     Pass `facts.lots` as they are to `rental_cashflow(lots=…, listing_id=…)`
     (and `units`, `property_tax_annual`); add the lots the ad does not price
     with `source: "estime"`. `listing.furnished` (true, false, or null when the

@@ -767,6 +767,21 @@ def _norm(s: str) -> str:
     return " ".join(s.lower().split())
 
 
+def passages(text: str, quote: str) -> Optional[list[str]]:
+    """`quote` as the ad writes it, normalised: its parts (an ellipsis « … »
+    may skip one), or None when they are not in `text`, in that order."""
+    # equivalent mutant: more characters to strip, capitals, of which `_norm` leaves none
+    parts = [p.strip(" .,;:") for p in _norm(quote).split("...")]
+    parts = [p for p in parts if p]
+    body, at = _norm(text), 0
+    for p in parts:
+        i = body.find(p, at)
+        if i < 0:
+            return None
+        at = i + len(p)
+    return parts or None
+
+
 def check_quote(text: str, quote: Optional[str], rent: float,
                 charges: Optional[float] = None) -> Optional[str]:
     """Why `quote` cannot back a lot of `rent` € hors charges (and `charges` €
@@ -779,15 +794,9 @@ def check_quote(text: str, quote: Optional[str], rent: float,
     if not quote or not quote.strip():
         return "quote manquante : cite le passage de l'annonce qui donne ce loyer"
     said = quote.strip()[:120]
-    # equivalent mutant: more characters to strip, capitals, of which `_norm` leaves none
-    parts = [p.strip(" .,;:") for p in _norm(quote).split("...")]
-    parts = [p for p in parts if p]
-    body, at = _norm(text), 0
-    for p in parts:
-        i = body.find(p, at)
-        if i < 0:
-            return f"« {said} » ne figure pas dans l'annonce : cite son passage exact"
-        at = i + len(p)
+    parts = passages(text, quote)
+    if parts is None:
+        return f"« {said} » ne figure pas dans l'annonce : cite son passage exact"
     found = [(part, a) for part in parts for a in amounts(part)]
     if not found:
         return f"« {said} » ne contient aucun montant : cite le passage du loyer"
@@ -834,12 +843,21 @@ def for_card(text: str) -> dict[str, Any]:
 
 
 def from_ad(ad: Optional[dict[str, Any]], given: dict[str, Any]) -> dict[str, Any]:
-    """The dwellings and shops of a building let for one rent, as its ad says
-    them; nothing for a flat, whose ad may count those of its residence."""
-    if not ad or not (given.get("property_type") == "building" or (given.get("units") or 1) > 1):
+    """The dwellings and shops sold for one rent, as the ad says them. Those the
+    patterns count are a building's only, as a flat's ad may count its
+    residence's; the ones the model read (`ad_reading`) are what is sold."""
+    if not ad:
         return {}
-    out = {} if given.get("units") or not ad["units"] else {"units": ad["units"]["value"]}
-    return {**out, "shops": ad["shops"]["value"]} if ad["shops"] else out
+    sold = given.get("property_type") == "building" or (given.get("units") or 1) > 1
+    units, shops = (f if f and (sold or f.get("by")) else None for f in (ad["units"], ad["shops"]))
+    out: dict[str, Any] = {}
+    if units and not given.get("units"):
+        out["units"] = units["value"]
+    if shops:
+        out["shops"] = shops["value"]
+        if given.get("property_type") is None:
+            out["property_type"] = "building"
+    return out
 
 
 def contradiction(ad: Optional[dict[str, Any]], units: Optional[float],
@@ -848,9 +866,14 @@ def contradiction(ad: Optional[dict[str, Any]], units: Optional[float],
     Rents given lot by lot say themselves where they come from; one dwelling is
     a home whose ad may count its neighbours, unless its `kind` is a building."""
     said = (ad or {}).get("units")
-    if (not said or by_lots or not units or int(units) == said["value"]
+    if (not ad or by_lots or not units or said and int(units) == said["value"]
             or int(units) == 1 and kind != "building"):
         return None
+    if not said:
+        return (f"units {int(units)} : rien ne le prouve dans l'annonce. Relis-la : si un passage "
+                "compte les logements, cite-le dans reading.units ; sinon retire units et passe "
+                "property_type building, le nombre est à demander. Si la personne a donné ce "
+                "nombre : un lot par logement (lots), source « utilisateur »")
     shops = ad["shops"] if ad else None
     return (f"units {int(units)} : l'annonce vend {_sold(said['value'], shops)} "
             f"(« {said['quote']} »). Passe un lot par loyer (lots), kind local pour un local "
@@ -875,6 +898,13 @@ def checks(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
     that is not its own, charges counted as income."""
     ad = ad or {}
     lines = []
+    # Two readings of the ad, or a count it only suggests; no longer a doubt
+    # once the person has set the figure themselves.
+    for doubt in ad.get("doubts") or []:
+        counted = figures.get(doubt["about"])
+        fact = ad[doubt["about"]]
+        if counted is None or abs(counted - fact.get("value", fact.get("amount"))) < 1:
+            lines.append(doubt["line"])
     works = ad.get("works") or []
     if works and not figures.get("works_cost"):
         each = [f"{w['what']} {_eur(w['amount'])}" if w["amount"] else w["what"] for w in works]

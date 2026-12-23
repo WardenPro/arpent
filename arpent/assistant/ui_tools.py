@@ -17,6 +17,9 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional
 
+from .. import ad_reading
+from ..ad_reading import SCHEMA as READING
+from ..listing_facts import for_card
 from ..tools.cache_search import MAX_CARDS
 from ..tools.cashflow import LOT_KINDS, LOT_SOURCES, MAX_LOTS
 from . import actions, comparison
@@ -124,8 +127,10 @@ PRESENT_CASHFLOW = ToolSpec(
     "personne) : furnished true ou false ; les régimes de l'autre état sont alors comparés "
     "avec un loyer ajusté de la prime du meublé, le loyer donné ne change pas. Inconnu : ne "
     "le devine pas. "
-    "Passe toujours le listing_id d'une annonce : sa taxe foncière est reprise, et la carte "
-    "signale ce qu'elle dit et que le calcul oublie (travaux, local commercial). "
+    "Passe toujours le listing_id d'une annonce, et reading : ce que TU as lu dans son texte "
+    "entier (logements, locaux, taxe foncière, travaux), chaque fait avec le passage exact qui "
+    "le prouve. Le site vérifie le passage, reprend ces chiffres et signale ce que le calcul "
+    "oublie ; un fait sans preuve est refusé, un fait absent de l'annonce ne se passe pas. "
     "Taxe foncière non donnée : passe insee (la commune) et surface (m² de tous les "
     "logements), la carte l'estime sur les taux de la commune au lieu d'un mois de loyer. "
     "Un seul appel par réponse, avec tous les biens calculés.",
@@ -141,6 +146,7 @@ PRESENT_CASHFLOW = ToolSpec(
                     "label": {"type": "string", "maxLength": 60,
                               "description": "ex. « F2 31 m², rue Danseuse »"},
                     "listing_id": {"type": "string", "description": "id de l'annonce, si c'en est une"},
+                    "reading": READING,
                     "price": {"type": "number", "exclusiveMinimum": 0},
                     "rent_monthly": {"type": "number", "exclusiveMinimum": 0},
                     "rent_note": {"type": "string", "maxLength": 80,
@@ -423,12 +429,11 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
                 "rent_note": str(r.get("rent_note") or "").strip()[:80],
                 "inputs": _inputs(r)}
                for n, r in enumerate(rentals, 1)]
-    from ..listing_facts import for_card
     ads = texts(ids) if ids else {}
-    for e in entries:
-        if ad := ads.get(str(e["listing_id"])):
-            e["ad"] = for_card(ad)
     try:
+        for n, (e, r) in enumerate(zip(entries, rentals, strict=True), 1):
+            if ad := ads.get(str(e["listing_id"])):
+                e["ad"] = _ad(ad, r.get("reading"), n)
         block, summaries = cashflow_block(title, str(args.get("subtitle") or "")[:120],
                                           terms, entries, lambda ids: ads)
     except _Refused as e:
@@ -487,6 +492,17 @@ class NotEditable(Exception):
 
 class _Refused(ValueError):
     """Lots the ad does not back: said as they are, not as « chiffres invalides »."""
+
+
+def _ad(text: str, reading: Any, n: int) -> dict[str, Any]:
+    """What the ad of property `n` says: the model's `reading`, checked against
+    its text, beside the site's own."""
+    if reading is None:
+        raise _Refused(f"bien {n} : reading manquant ; {ad_reading.ASK}")
+    try:
+        return ad_reading.merge(for_card(text), ad_reading.read(text, reading))
+    except ad_reading.Unproved as e:
+        raise _Refused(f"bien {n}, {e}") from None
 
 
 def _inputs(r: dict[str, Any]) -> dict[str, Any]:
@@ -680,6 +696,7 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
     # The note says what the model's rent is: nothing of the one the person set.
     same_rent = _same(out["figures"]["rent_monthly"], entry["inputs"].get("rent_monthly"))
     notes = checks(ad, out["figures"], rent_note=entry["rent_note"] if same_rent else "")
+    said = ad_reading.lines(ad, out["figures"]["property_type"] == "building")
     return {
         "label": entry["label"], "listing_id": entry["listing_id"],
         **({"lots": out["lots"]} if "lots" in out else {}),
@@ -696,6 +713,7 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
         "warnings": out["warnings"],
         "property_tax_estimate": out.get("property_tax_estimate"),
         **({"ad": ad} if ad else {}), **({"checks": notes} if notes else {}),
+        **({"said": said} if said else {}),
         "inputs": entry["inputs"], "figures": out["figures"],
         **({"edited": mine, "changes": changes} if changes else {}),
     }
