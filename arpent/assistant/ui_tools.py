@@ -697,9 +697,10 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
             out = own
     # The note says what the model's rent is: nothing of the one the person set.
     same_rent = _same(out["figures"]["rent_monthly"], entry["inputs"].get("rent_monthly"))
-    # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
-    points = open_points(ad, out["figures"], rent_note=entry["rent_note"] if same_rent else "")
-    to_check = _to_check(points, out.get("lots", []), entry["rent_note"] if same_rent else "")
+    # equivalent mutant: « XXXX » says no « charges comprises » nor « estimé », as an empty note
+    note = entry["rent_note"] if same_rent else ""
+    points = open_points(ad, out["figures"], rent_note=note)
+    to_check = _to_check(points, out.get("lots", []), note)
     said = ad_reading.lines(ad, out["figures"]["property_type"] == "building")
     return {
         "label": entry["label"], "listing_id": entry["listing_id"],

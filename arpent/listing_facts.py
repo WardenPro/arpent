@@ -962,7 +962,7 @@ def _quote_for(works: Sequence[dict[str, Any]]) -> str:
     what = works[0]["what"]
     if len(works) > 1 or what == "travaux":
         return "devis des travaux"
-    return f"devis d'{what}" if what[0] in "éi" else f"devis de {what}"
+    return f"devis d'{what}" if what.startswith(("é", "i")) else f"devis de {what}"
 
 
 def verify_lots(lots: Sequence[Any], listing_id: Optional[str],

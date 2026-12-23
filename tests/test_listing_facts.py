@@ -984,6 +984,7 @@ def points(*args, **kwargs):
     ("Immeuble de 3 appartements", {"units": 4, "property_type": "building"},
      ["nombre de logements"]),
     ("Maison. Taxe foncière : 1 200 €", {"property_tax_annual": 900}, ["taxe foncière"]),
+    ("Une cellule commerciale louée 550 €", {}, ["loyer du local"]),
 ])
 def test_what_to_check_is_said_in_a_few_words(ad, figures, words):
     found = lf.open_points(lf.for_card(ad), figures)
