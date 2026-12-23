@@ -58,6 +58,7 @@ def test_a_shop_and_a_home_said_in_other_words():
     ("Un appartement T4 traversant", 1),
     ("Appartement de type T3 bis", 1),
     ("potentiel de 5 lots, actuellement un appartement", 1),
+    ("2 logements : 1 T2 et 1 T3", 2), ("Immeuble de 50 logements", 50),
     ("Trois beaux appartements, possibilité d'en créer un 4e", 3)])
 def test_homes_counted_in_their_passage(text, n):
     found = ar.read(text, units(n, text))
@@ -85,7 +86,9 @@ def test_a_passage_that_is_not_in_the_ad_is_refused():
     ("Un appartement de 4 pièces, 4 chambres, loué 4 ans, 4 €, 4 m²", "Un appartement de 4 "
      "pièces, 4 chambres, loué 4 ans, 4 €, 4 m²", 4)])
 def test_a_number_the_passage_does_not_hold_is_refused(text, quote, n):
-    assert f"ne dit pas {n} logements" in refused(text, units(n, quote))
+    assert refused(text, units(n, quote)) == (
+        f"reading.units : « {lf._norm(quote)} » ne dit pas {n} logements ; cite le passage qui les "
+        "compte, ou retire units")
 
 
 @pytest.mark.parametrize("text, quote", [
@@ -99,12 +102,20 @@ def test_homes_that_could_be_made_are_refused(text, quote):
 @pytest.mark.parametrize("text", [
     "Immeuble proche commerces", "Commerces à pied", "À deux pas des boutiques"])
 def test_the_shops_of_the_street_are_refused(text):
-    assert "parle des environs" in refused(text, shops(1, text))
+    assert refused(text, shops(1, text)) == (
+        f"reading.shops : « {lf._norm(text)} » parle des environs, pas d'un local vendu ; "
+        "retire shops")
 
 
 def test_a_shop_that_could_be_made_is_refused():
-    for text in ("Possibilité de créer un commerce", "Rez-de-chaussée transformable en atelier"):
-        assert "dit un local possible" in refused(text, shops(1, text))
+    for text, quote in (("Possibilité de créer un commerce", "possibilité de créer un commerce"),
+                        ("Rez-de-chaussée transformable en atelier",
+                         "rez-de-chaussée transformable en atelier"),
+                        # The passage cut short, whether the patterns know the word or not.
+                        ("Possibilité de créer un commerce", "un commerce"),
+                        ("Possibilité de créer une boulangerie", "une boulangerie")):
+        assert refused(text, shops(1, quote)) == (
+            f"reading.shops : « {quote} » dit un local possible, pas un local vendu ; retire shops")
 
 
 @pytest.mark.parametrize("text, n, sure", [
@@ -113,34 +124,45 @@ def test_a_shop_that_could_be_made_is_refused():
     ("Deux cellules commerciales", 2, True), ("Boulangerie et salon de coiffure", 2, False)])
 def test_shops_backed_or_to_confirm(text, n, sure):
     found = ar.read(text, shops(n, text))
-    assert found["shops"]["value"] == n
-    assert [d["line"] for d in found["doubts"]] == ([] if sure else [
-        f"Nombre de locaux commerciaux à confirmer : l'assistant en compte {n} d'après « {text} »."])
+    assert found["shops"] == {"value": n, "quote": text, "by": "assistant"}
+    assert found["doubts"] == ([] if sure else [{"about": "shops", "line": (
+        f"Nombre de locaux commerciaux à confirmer : l'assistant en compte {n} d'après « {text} ».")}])
 
 
 @pytest.mark.parametrize("text, value", [
     ("Foncier 1 950 €/an", 1950), ("TF : 890 €", 890), ("Taxe foncière 2200", 2200),
-    ("Taxe foncière 75 € par mois", 900)])
+    ("Taxe foncière 75 € par mois", 900), ("Taxe foncière 890,60 €", 891),
+    ("Taxe foncière 890 €", 891),  # rounded by the model
+    ("Taxe foncière 100 €", 100), ("Taxe foncière 50 000 €", 50000)])
 def test_the_tax_of_its_passage(text, value):
     assert ar.read(text, tax(value, text))["property_tax_annual"] == {
         "amount": float(value), "quote": text, "by": "assistant"}
 
 
 @pytest.mark.parametrize("text, value, why", [
-    ("Taxe foncière 2 200 €", 876, "ne contient pas 876"),
-    ("Charges 1 200 € par an", 1200, "ne parle pas de taxe foncière"),
-    ("Taxe foncière 20 €", 20, "value en € par an"),
-    ("Taxe foncière 890 €", True, "value en € par an"),
-    ("Taxe foncière 890 €", "890", "value en € par an")])
+    ("Taxe foncière 2 200 €", 876, "« taxe foncière 2 200 € » ne contient pas 876 € ; recopie le "
+     "montant de l'annonce"),
+    ("Taxe foncière 890 €", 892, "« taxe foncière 890 € » ne contient pas 892 € ; recopie le "
+     "montant de l'annonce"),
+    ("Charges 1 200 € par an", 1200, "« charges 1 200 € par an » ne parle pas de taxe foncière ; "
+     "cite son passage"),
+    *((f"Taxe foncière {n} €", v, "value en € par an, entre 100 € et 50 000 €")
+      for n, v in ((20, 20), (890, True), (890, "890")))])
 def test_a_tax_its_passage_does_not_back_is_refused(text, value, why):
-    assert why in refused(text, tax(value, text))
+    assert refused(text, tax(value, text)).replace("\u202f", " ") == (
+        f"reading.property_tax_annual : {why}")
 
 
 @pytest.mark.parametrize("text, cost, amount", [
     ("Prévoir un coup de neuf sur les huisseries", {}, None),
     ("La toiture n'est pas en bon état", {}, None),
     ("Le toit prend l'eau", {}, None),
-    ("Toiture à refaire, devis 18 000 €", {"cost": 18000}, 18000.0)])
+    ("Toiture à refaire, devis 18 000 €", {"cost": 18000}, 18000.0),
+    ("Toiture à refaire, devis 18 000 €", {"cost": 18001}, 18001.0),  # rounded
+    # Read piece by piece: what one says done or not needed is not the other's.
+    ("Façade refaite, toiture à prévoir", {}, None), ("Façade refaite et toiture à prévoir", {}, None),
+    ("Pas de travaux intérieurs, toiture à prévoir", {}, None),
+    ("Pas de travaux intérieurs et toiture à prévoir", {}, None)])
 def test_works_however_said(text, cost, amount):
     assert ar.read(text, work("toiture", text, **cost))["works"] == [
         {"what": "toiture", "amount": amount, "quote": text, "by": "assistant"}]
@@ -148,22 +170,67 @@ def test_works_however_said(text, cost, amount):
 
 @pytest.mark.parametrize("text", ["Toiture refaite en 2022", "Aucun travaux à prévoir"])
 def test_works_done_or_not_needed_are_refused(text):
-    assert "dit des travaux déjà faits, ou aucun à prévoir" in refused(text, work("toiture", text))
+    assert refused(text, work("toiture", text)) == (
+        f"reading.works : « {text.lower()} » dit des travaux déjà faits, ou aucun à prévoir ; "
+        "retire-les")
+
+
+GIVE = {
+    "units": lambda quote: units(2, quote), "shops": lambda quote: shops(1, quote),
+    "property_tax_annual": lambda quote: tax(900, quote),
+    "works": lambda quote: work("toiture", quote)}
+
+
+@pytest.mark.parametrize("name", GIVE)
+def test_each_fact_says_what_it_lacks(name):
+    text = "Toiture à refaire. Un appartement"
+    assert refused(text, {name: [1] if name == "works" else 1}) == (
+        f"reading.{name} : {{value, quote}} attendu")
+    assert refused(text, GIVE[name](" ")) == (
+        f"reading.{name} : quote manquante, cite le passage exact de l'annonce")
+    assert refused(text, GIVE[name]("2 studios " * 20)) == (
+        f"reading.{name} : « {('2 studios ' * 12).strip()} » ne figure pas dans l'annonce, cite "
+        "son passage exact ; ce que l'annonce ne dit pas ne se passe pas").replace(
+            "studios »", "studios  »")  # cut at 120 characters, a space
 
 
 def test_malformed_readings_say_what_to_give():
     text = "Toiture à refaire. Un appartement"
     assert refused(text, []).startswith("reading : un objet attendu ; lis l'annonce entière")
-    assert "{value, quote} attendu" in refused(text, {"units": 1})
-    assert "quote manquante" in refused(text, units(1, " "))
     for n in (0, 51, 1.5, True, "1"):
         assert "value entier entre 1 et 50" in refused(text, units(n, "Un appartement"))
-    assert "une liste de {what, quote, cost}" in refused(text, {"works": {}})
-    assert "what parmi toiture" in refused(text, work("piscine", "Toiture à refaire"))
-    for cost in (9000, True, "x"):
-        assert "ne contient pas ce montant" in refused(
-            text, work("toiture", "Toiture à refaire", cost=cost))
+    assert refused(text, {"works": {}}) == "reading.works : une liste de {what, quote, cost}"
+    assert refused(text, work("piscine", "Toiture à refaire")) == (
+        "reading.works : what parmi toiture, façade, électricité, chauffage, menuiseries, "
+        "plomberie, isolation, travaux")
+    text = "Toiture à refaire, devis 2 €"
+    for cost in (9000, 4, True, "x"):
+        assert refused(text, work("toiture", text, cost=cost)) == (
+            "reading.works : « toiture à refaire, devis 2 € » ne contient pas ce montant ; cost "
+            "absent quand l'annonce ne le donne pas")
     assert ar.read(text, {}) == {"doubts": []}
+
+
+# What the clause says before the passage is read with it, wherever it is cut.
+@pytest.mark.parametrize("text, quote, n, homes", [
+    ("Un T2, possibilité de créer un T2", "un T2", 1, True),  # the first of the two
+    ("Un T2 avec grand jardin, possibilité de créer un T2 avec grand balcon",
+     "un T2 avec grand balcon", 1, False),
+    # Over two clauses: found by its first words.
+    ("Possibilité de créer 4 logements avec jardin. Cour", "4 logements avec jardin. Cour", 4, False),
+    ("4 logements. Possibilité de créer 4 logements", "4 logements", 4, True),
+    ("3 T2 rénovés et 1 T3", "3 T2 … 1 T3", 4, True)])
+def test_a_passage_is_read_with_what_comes_before_it(text, quote, n, homes):
+    if homes:
+        assert ar.read(text, units(n, quote))["doubts"] == []
+    else:
+        assert refused(text, units(n, quote)) == (
+            f"reading.units : « {quote.lower()} » dit ce qu'on pourrait y créer, pas ce qui existe ; "
+            "passe les logements existants, ou retire units")
+
+
+def test_a_passage_over_several_clauses_has_nothing_before_it():
+    assert ar._passage("Cave. T2. T3. T4.", "T2. T3 … T4.", "units") == ("", "t2. t3 t4")
 
 
 # --------------------------------------------- two readings
@@ -196,6 +263,23 @@ def test_the_same_reading_twice_is_no_doubt():
     assert ar.merge(rules, ar.read(text, {})) == {**rules, "doubts": []}
 
 
+def test_two_counts_of_shops_are_both_said():
+    text = "Deux boutiques.\nTrois commerces loués"
+    ad = ar.merge(lf.for_card(text), ar.read(text, shops(2, "Deux boutiques")))
+    assert [d["line"] for d in ad["doubts"]] == [
+        "Nombre de locaux commerciaux à confirmer, deux lectures de l'annonce : 2 (« Deux "
+        "boutiques ») ou 3 (« Trois commerces loués »)."]
+
+
+@pytest.mark.parametrize("text, what, quote, works", [
+    ("Toiture à refaire. Façade à ravaler", "façade", "Façade à ravaler", ["façade", "toiture"]),
+    # « travaux », said no more precisely, are those the model named.
+    ("Travaux à prévoir. Le toit prend l'eau", "toiture", "Le toit prend l'eau", ["toiture"])])
+def test_the_works_only_the_patterns_saw_stay(text, what, quote, works):
+    ad = ar.merge(lf.for_card(text), ar.read(text, work(what, quote)))
+    assert [w["what"] for w in ad["works"]] == works
+
+
 def test_a_doubt_on_the_passage_gives_way_to_the_other_reading():
     text = "Immeuble de 4 appartements.\nUn logement par niveau, sur 3 niveaux"
     ad = ar.merge(lf.for_card(text), ar.read(text, units(3, "Un logement par niveau, sur 3 niveaux")))
@@ -213,6 +297,9 @@ def test_what_was_read_is_shown_with_its_passage():
     many = lf.for_card("3 appartements et 2 locaux commerciaux, travaux à prévoir : 9 000 €")
     assert [s["what"].replace("\u202f", " ").replace("\u00a0", " ") for s in ar.lines(many, True)] == [
         "3 logements", "2 locaux commerciaux", "travaux annoncés (9 000 €)"]
+    two = "Deux appartements à vendre"  # what the model read is what is sold, a building or not
+    ad = ar.merge(lf.for_card(two), ar.read(two, units(2, "Deux appartements")))
+    assert ar.lines(ad, False) == [{"what": "2 logements", "quote": "Deux appartements"}]
     # A flat's neighbours, counted by the patterns, are not what it sells.
     flat = lf.for_card("T2 dans une résidence de 50 logements")
     assert ar.lines(flat, False) == ar.lines(None, True) == []
@@ -259,6 +346,49 @@ def test_the_card_refuses_what_the_ad_does_not_prove():
     assert block is None and "rien ne le prouve dans l'annonce" in answer["error"]
 
 
+def test_the_card_refuses_a_building_counted_against_its_ad():
+    sold = "Immeuble de 3 appartements"
+    # One home, for a building; another count, its type given or not; lots say theirs.
+    for given in ({"units": 1, "property_type": "building"}, {"units": 4, "property_type": "building"},
+                  {"units": 4}):
+        answer, block = _show({**given, "reading": units(3, "3 appartements")}, sold)
+        assert block is None and answer["error"].startswith(
+            f"bien 1, units {given['units']} : l'annonce vend 3 logements")
+    lots = [{"kind": "logement", "label": f"T{n}", "rent_monthly": 400, "source": "estime"}
+            for n in (1, 2)]
+    _, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [
+        {"label": "x", "listing_id": "a1", "price": 9e4, "lots": lots, "units": 2,
+         "reading": {}}]}, set, texts=lambda ids: {"a1": sold})
+    assert block is not None
+
+
+def test_the_card_shows_what_the_patterns_read_of_a_building_only():
+    _, block = _show({"property_type": "building", "reading": {}}, "Immeuble de 3 appartements")
+    assert block["items"][0]["said"] == [
+        {"what": "3 logements", "quote": "Immeuble de 3 appartements"}]
+    _, block = _show({"reading": {}}, "T2 dans une résidence de 50 logements")
+    assert "said" not in block["items"][0]
+
+
+def test_the_tax_of_the_ad_asks_no_estimate(monkeypatch):
+    from arpent import property_tax
+    monkeypatch.setattr(property_tax, "for_cashflow", lambda *a: pytest.fail("looked up"))
+    _, block = _show({"insee": "62361", "reading": {}})
+    assert block["items"][0]["owner_costs_detail"]["property_tax"] == 1400
+
+
+def test_a_card_without_an_ad_reads_none():
+    _, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [
+        {"label": "x", "price": 9e4, "rent_monthly": 900}]},
+        set, texts=lambda ids: pytest.fail("ads read for none"))
+    assert "said" not in block["items"][0]
+
+
+def test_the_checks_left_open_are_told_at_the_next_turn():
+    assert ui_tools._checks_line(["Un.", "Deux."]) == " ; à vérifier : Un. Deux."
+    assert ui_tools._checks_line(None) == ""
+
+
 def test_the_mcp_tool_checks_the_reading_too(monkeypatch):
     from arpent import server
     monkeypatch.setattr(server, "_cached_texts", lambda ids: {"a1": BAKERY})
@@ -281,3 +411,10 @@ def test_the_schema_names_the_works_the_patterns_know():
     assert ar.SCHEMA["properties"]["works"]["items"]["properties"]["what"]["enum"] == [
         "toiture", "façade", "électricité", "chauffage", "menuiseries", "plomberie", "isolation",
         "travaux"]
+
+
+def test_a_fact_of_the_schema_comes_with_its_passage():
+    assert ar._fact({"type": "integer"}, "logements") == {
+        "type": "object", "description": "logements",
+        "properties": {"value": {"type": "integer"}, "quote": ar._QUOTED},
+        "required": ["value", "quote"]}

@@ -212,7 +212,7 @@ class _Lot:
 
 # ------------------------------------------------------------------ amounts
 
-def _number(raw: str, thousand: bool) -> float:
+def _number(raw: str, thousand: bool = False) -> float:
     s = _SPACES.sub("", raw)
     if _DOTTED.fullmatch(s):
         s = s.replace(".", "")
@@ -571,7 +571,7 @@ def _bare_tax(facts: dict[str, Any], text: str) -> None:
     if facts["property_tax_annual"] is not None:
         return
     for m in _TAX_BARE.finditer(text):
-        v = _number(m.group(1), False)
+        v = _number(m.group(1))
         if MIN_TAX <= v <= MAX_TAX and not 1990 <= v <= 2040:
             facts["property_tax_annual"] = {"amount": v, "quote": _quote(
                 text, _clause_at(text, m.start()))}
@@ -692,6 +692,7 @@ def _works_cost(text: str, span: tuple[int, int]) -> Optional[float]:
     """The amount a passage about works gives them: neither a price nor a rent."""
     prev = span[0]
     for a in amounts(text):
+        # equivalent mutant: `<= span[1]` too, as an amount starts with a digit, a break never
         if not span[0] <= a.start < span[1]:
             continue
         if (a.value >= MIN_WORKS and a.period is None and a.basis is None
@@ -874,8 +875,7 @@ def contradiction(ad: Optional[dict[str, Any]], units: Optional[float],
                 "compte les logements, cite-le dans reading.units ; sinon retire units et passe "
                 "property_type building, le nombre est à demander. Si la personne a donné ce "
                 "nombre : un lot par logement (lots), source « utilisateur »")
-    shops = ad["shops"] if ad else None
-    return (f"units {int(units)} : l'annonce vend {_sold(said['value'], shops)} "
+    return (f"units {int(units)} : l'annonce vend {_sold(said['value'], ad['shops'])} "
             f"(« {said['quote']} »). Passe un lot par loyer (lots), kind local pour un local "
             "commercial, source « estime » quand l'annonce ne donne pas le loyer ; si la "
             "personne a donné un autre nombre, un lot par logement, source « utilisateur »")
@@ -891,6 +891,7 @@ def _sold(homes: int, shops: Optional[dict[str, Any]]) -> str:
 
 
 def checks(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
+           # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
            rent_note: str = "") -> list[str]:
     """What the person must know of the ad before trusting the result, from what
     it says (`for_card`) and the `figures` the sums ran on: works left out, a

@@ -431,6 +431,7 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
                for n, r in enumerate(rentals, 1)]
     ads = texts(ids) if ids else {}
     try:
+        # equivalent mutant: one entry per rental, made from that same list
         for n, (e, r) in enumerate(zip(entries, rentals, strict=True), 1):
             if ad := ads.get(str(e["listing_id"])):
                 e["ad"] = _ad(ad, r.get("reading"), n)
@@ -695,6 +696,7 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
             out = own
     # The note says what the model's rent is: nothing of the one the person set.
     same_rent = _same(out["figures"]["rent_monthly"], entry["inputs"].get("rent_monthly"))
+    # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
     notes = checks(ad, out["figures"], rent_note=entry["rent_note"] if same_rent else "")
     said = ad_reading.lines(ad, out["figures"]["property_type"] == "building")
     return {

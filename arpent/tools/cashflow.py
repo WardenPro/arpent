@@ -572,7 +572,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         out["lots"] = [lot.as_dict() for lot in home.lots]
     out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
-    out["warnings"] = _warnings(home, asked, regime, collected, deficit, imputed, bracket,
+    out["warnings"] = _warnings(home, asked, regime, deficit, imputed, bracket,
                                 before_tax, used)
     if missed:
         out["warnings"].append(f"Taxe foncière non estimée ({missed}) : un mois de loyer "
@@ -766,7 +766,7 @@ def _lots_line(home: Rental) -> str:
     return f"Loyers par lot : {each} — {_eur(home.rent_hc)} hors charges par mois{extra}."
 
 
-def _warnings(home: Rental, asked: str, regime: str, collected: float, deficit: float, imputed: float,
+def _warnings(home: Rental, asked: str, regime: str, deficit: float, imputed: float,
               bracket: int, before_tax: float, used: list[str]) -> list[str]:
     warn = []
     if home.shops:

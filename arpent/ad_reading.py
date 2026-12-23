@@ -23,6 +23,7 @@ from . import listing_facts as lf
 
 MAX_QUOTE = 400
 MAX_WORKS = 10
+MAX_SAID = 120  # what a refusal repeats of the passage
 WORKS = (*(what for what, _ in lf._WORKS), "travaux")
 
 _QUOTED = {"type": "string", "minLength": 1, "maxLength": MAX_QUOTE,
@@ -78,7 +79,7 @@ _HOME = re.compile(
 # A number that counts something: not an amount, a surface, a term, a room.
 _ANY = re.compile(rf"(?<![\w,.]){lf._COUNT}(?!\w|[.,]\d|\s*(?:€|eur|m²|m2|%|ans?\b|mois\b|km\b|"
                   r"mn\b|min|pi[eè]ces?\b|chambres?\b))", re.I)
-_OF_WHICH = re.compile(r"\bdont\b.*", re.I)
+_OF_WHICH = re.compile(r"\bdont\b")
 # The street's shops: « proche commerces », « commerces à pied ».
 _STREET = re.compile(r"(?:proches?|proximit[ée]|pr[eè]s|\bpas|minutes?|quartier|entour\w*)\b[^,.;:]{0,40}?"
                      r"\b(?:commerces?|commer[çc]ants?|boutiques?|magasins?)\b|"
@@ -89,6 +90,10 @@ _TAX = re.compile(r"\bfonci[eè]re?s?\b|\bt\.?\s?f\b", re.I)
 
 class Unproved(ValueError):
     """A fact its passage does not back; the message tells the model what to do."""
+
+
+def _unproved(name: str, passage: str, why: str) -> Unproved:
+    return Unproved(f"reading.{name} : « {passage[:MAX_SAID]} » {why}")
 
 
 def read(text: str, said: Any) -> dict[str, Any]:
@@ -199,8 +204,8 @@ def _passage(text: str, quote: str, name: str) -> tuple[str, str]:
     quote cut after « possibilité de » would hide what it says."""
     parts = lf.passages(text, quote)
     if parts is None:
-        raise Unproved(f"reading.{name} : « {quote[:120]} » ne figure pas dans l'annonce, cite "
-                       "son passage exact ; ce que l'annonce ne dit pas ne se passe pas")
+        raise _unproved(name, quote, "ne figure pas dans l'annonce, cite son passage exact ; "
+                                     "ce que l'annonce ne dit pas ne se passe pas")
     head = parts[0]
     opening = " ".join(head.split()[:4])
     for s, e in lf._clauses(text):
@@ -229,19 +234,18 @@ def _homes(n: int, lead: str, passage: str) -> bool:
     Refused: homes that could be made, or no such number in it."""
     real, only_possible = _real(_HOME, lead, passage)
     if only_possible:
-        raise Unproved(f"reading.units : « {passage[:120]} » dit ce qu'on pourrait y créer, pas "
-                       "ce qui existe ; passe les logements existants, ou retire units")
-    cut = _OF_WHICH.sub("", passage)
-    for within in (len(passage), len(cut)):  # « 4 logements dont 1 studio »: 4, not 5
-        counts = [lf._count(m.group(1)) if m.group(1) else 1 for m in real if m.start() < within]
+        raise _unproved("units", passage, "dit ce qu'on pourrait y créer, pas ce qui existe ; "
+                                          "passe les logements existants, ou retire units")
+    for said in (passage, _OF_WHICH.split(passage)[0]):  # « 4 logements dont 1 studio »: 4, not 5
+        counts = [lf._count(m.group(1)) if m.group(1) else 1 for m in real if m.end() <= len(said)]
         # The homes named add up to n, or n is said, then detailed (« 4 logements : 3 T2, 1 T3 »).
         if sum(counts) == n or n > 1 and n in counts and sum(counts) == 2 * n:
             return True
     if n == 1 or any(lf._count(m.group(1)) == n for m in [*real, *_ANY.finditer(passage)]
                      if m.group(1)):
         return False
-    raise Unproved(f"reading.units : « {passage[:120]} » ne dit pas {n} logements ; cite le "
-                   "passage qui les compte, ou retire units")
+    raise _unproved("units", passage, f"ne dit pas {n} logements ; cite le passage qui les "
+                                      "compte, ou retire units")
 
 
 def _shops(n: int, lead: str, passage: str) -> bool:
@@ -249,11 +253,11 @@ def _shops(n: int, lead: str, passage: str) -> bool:
     understand; a possible one, or the street's, is refused."""
     real, only_possible = _real(lf._SHOP, lead, passage)
     if only_possible or not real and _possible(lead, passage):
-        raise Unproved(f"reading.shops : « {passage[:120]} » dit un local possible, pas un local "
-                       "vendu ; retire shops")
+        raise _unproved("shops", passage, "dit un local possible, pas un local vendu ; "
+                                          "retire shops")
     if _STREET.search(f"{lead} {passage}"):
-        raise Unproved(f"reading.shops : « {passage[:120]} » parle des environs, pas d'un local "
-                       "vendu ; retire shops")
+        raise _unproved("shops", passage, "parle des environs, pas d'un local vendu ; "
+                                          "retire shops")
     return n == 1 or any(lf._count(m.group(1)) == n for m in _ANY.finditer(passage))
 
 
@@ -265,13 +269,13 @@ def _tax(text: str, fact: Any) -> dict[str, Any]:
                        f"{lf._eur(lf.MIN_TAX)} et {lf._eur(lf.MAX_TAX)}")
     lead, passage = _passage(text, quote, "property_tax_annual")
     if not _TAX.search(f"{lead} {passage}"):
-        raise Unproved(f"reading.property_tax_annual : « {passage[:120]} » ne parle pas de taxe "
-                       "foncière ; cite son passage")
+        raise _unproved("property_tax_annual", passage, "ne parle pas de taxe foncière ; cite "
+                                                        "son passage")
     sums = [a.value * (12 if a.period == "mois" else 1) for a in lf.amounts(passage)]
-    sums += [lf._number(m.group(1), False) for m in lf._TAX_BARE.finditer(passage)]
+    sums += [lf._number(m.group(1)) for m in lf._TAX_BARE.finditer(passage)]
     if not any(abs(s - value) <= 1 for s in sums):
-        raise Unproved(f"reading.property_tax_annual : « {passage[:120]} » ne contient pas "
-                       f"{lf._eur(value)} ; recopie le montant de l'annonce")
+        raise _unproved("property_tax_annual", passage, f"ne contient pas {lf._eur(value)} ; "
+                                                        "recopie le montant de l'annonce")
     return {"amount": float(value), "quote": quote, "by": "assistant"}
 
 
@@ -282,20 +286,23 @@ def _work(text: str, w: Any) -> dict[str, Any]:
     if what not in WORKS:
         raise Unproved(f"reading.works : what parmi {', '.join(WORKS)}")
     _, passage = _passage(text, quote, "works")
-    todo = settled = False
-    for piece in re.split(r",|;|\+|\bet\b", passage):
-        due = lf._TODO.search(piece) or lf._MAYBE_TODO.search(piece)
-        if due and not lf._NONE.search(piece[:due.end()]):
-            todo = True
-        elif due or lf._DONE.search(piece) and not lf._NONE.search(piece):
-            settled = True
-    if settled and not todo:
-        raise Unproved(f"reading.works : « {passage[:120]} » dit des travaux déjà faits, ou "
-                       "aucun à prévoir ; retire-les")
+    due = [_due(piece) for piece in re.split(r",|;|\+|\bet\b", passage)]
+    if False in due and True not in due:
+        raise _unproved("works", passage, "dit des travaux déjà faits, ou aucun à prévoir ; "
+                                          "retire-les")
     cost = w.get("cost")
     if cost is not None and (isinstance(cost, bool) or not isinstance(cost, (int, float))
                              or not any(abs(a.value - cost) <= 1 for a in lf.amounts(passage))):
-        raise Unproved(f"reading.works : « {passage[:120]} » ne contient pas ce montant ; cost "
-                       "absent quand l'annonce ne le donne pas")
+        raise _unproved("works", passage, "ne contient pas ce montant ; cost absent quand "
+                                          "l'annonce ne le donne pas")
     return {"what": what, "amount": float(cost) if cost is not None else None, "quote": quote,
             "by": "assistant"}
+
+
+def _due(piece: str) -> Optional[bool]:
+    """Whether a piece of a passage says works to do; False, done or not needed;
+    None, neither: how a defect is said is the model's to understand."""
+    todo = lf._TODO.search(piece) or lf._MAYBE_TODO.search(piece)
+    if todo:
+        return not lf._NONE.search(piece[:todo.end()])
+    return False if lf._DONE.search(piece) and not lf._NONE.search(piece) else None
