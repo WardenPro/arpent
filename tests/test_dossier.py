@@ -66,6 +66,31 @@ def stubs(monkeypatch):
     return calls
 
 
+def skip_the_waits(monkeypatch):
+    """From here on, time only passes when nothing is left to run.
+
+    A source that hangs reaches its deadline at once; one that answers never
+    does, however slow the machine. On the real clock these tests gave the
+    stubs 0.2 s, which a busy CI runner overran now and then."""
+    loop = asyncio.get_running_loop()
+    selector, now = loop._selector, loop.time()
+    select = selector.select
+
+    def jump(timeout=None):
+        nonlocal now
+        if timeout is None:
+            return select(None)
+        now += timeout
+        return select(0)
+
+    async def inline(fn, *args, **kw):
+        return fn(*args, **kw)
+
+    monkeypatch.setattr(selector, "select", jump)
+    monkeypatch.setattr(loop, "time", lambda: now)
+    monkeypatch.setattr(asyncio, "to_thread", inline)
+
+
 @pytest.mark.asyncio
 async def test_one_call_asks_every_free_source(stubs, monkeypatch):
     # With its INSEE code the commune also gets its rental yield.
@@ -171,9 +196,9 @@ async def test_one_source_failing_costs_only_its_own_block(stubs, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_hanging_source_does_not_hold_the_dossier(stubs, monkeypatch):
     async def forever(**kw):
-        await asyncio.sleep(30)
+        await asyncio.sleep(3600)
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
+    skip_the_waits(monkeypatch)
     monkeypatch.setattr(dossier, "ods_market_stats", forever)
     out = await dossier.build(place="Fessy")
     assert out["sources"]["market_stats"]["ok"] is False
@@ -555,14 +580,14 @@ async def test_one_risk_family_hanging_times_out_alone(stubs, monkeypatch, fessy
     avaient répondu étaient perdues."""
     async def georisques(kind, **kw):
         if kind == "radon":
-            await asyncio.sleep(30)
+            await asyncio.sleep(3600)
         return {"data": []}
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
+    skip_the_waits(monkeypatch)
     monkeypatch.setattr(dossier, "od_georisques", georisques)
     out = await dossier.build(place=fessy_insee)
     assert out["sources"]["risks"] == {"ok": True}
-    assert out["risks"]["radon"] == {"error": "timeout after 0s"}
+    assert out["risks"]["radon"] == {"error": "timeout after 12s"}
     for kind in set(dossier.RISK_KINDS) - {"radon"}:
         assert out["risks"][kind] == {"n": 0, "first": None}
 
@@ -571,14 +596,14 @@ async def test_one_risk_family_hanging_times_out_alone(stubs, monkeypatch, fessy
 async def test_one_poi_family_hanging_times_out_alone(stubs, monkeypatch):
     async def pois(kind, lat, lng, radius_m, limit=30):
         if kind == "train_station":
-            await asyncio.sleep(30)
+            await asyncio.sleep(3600)
         return [_Poi(300.0)]
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
+    skip_the_waits(monkeypatch)
     monkeypatch.setattr(dossier, "geo_pois", pois)
     out = await dossier.build(place="Fessy")
     assert out["sources"]["pois"] == {"ok": True}
-    assert out["pois"]["train_station"] == {"error": "timeout after 0s"}
+    assert out["pois"]["train_station"] == {"error": "timeout after 12s"}
     for kind in set(dossier.POI_KINDS) - {"train_station"}:
         assert out["pois"][kind] == {"n": 1, "nearest_m": 300}
 
@@ -594,12 +619,12 @@ async def test_a_block_that_hangs_as_a_whole_still_times_out(stubs, monkeypatch)
     """Le délai plus long des blocs en éventail reste un délai : un bloc qui
     pend en entier (et non une famille) finit en erreur, le reste sort."""
     async def hung(*a, **kw):
-        await asyncio.sleep(30)
+        await asyncio.sleep(3600)
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
+    skip_the_waits(monkeypatch)
     monkeypatch.setattr(dossier, "_pois", hung)
     out = await dossier.build(place="Fessy")
-    assert out["sources"]["pois"] == {"ok": False, "error": "timeout after 0s"}
+    assert out["sources"]["pois"] == {"ok": False, "error": "timeout after 24s"}
     assert out["sources"]["risks"] == {"ok": True}
 
 
@@ -617,10 +642,10 @@ async def test_a_hanging_risk_family_never_costs_the_other_blocks(stubs, monkeyp
     """Quoi qu'il advienne du bloc « risks », les autres blocs du dossier sortent."""
     async def georisques(kind, **kw):
         if kind == "radon":
-            await asyncio.sleep(30)
+            await asyncio.sleep(3600)
         return {"data": []}
 
-    monkeypatch.setattr(dossier, "TIMEOUT_S", 0.2)
+    skip_the_waits(monkeypatch)
     monkeypatch.setattr(dossier, "od_georisques", georisques)
     out = await dossier.build(place="Fessy")
     for block in ("pois", "prices", "dpe", "market_stats", "cached_listings"):
