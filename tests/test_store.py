@@ -1,6 +1,8 @@
 """Offline tests for the listings cache — real SQLite in a temp dir."""
 from __future__ import annotations
 
+import sqlite3
+import threading
 import time
 from types import SimpleNamespace
 
@@ -653,3 +655,77 @@ def test_a_removed_flat_stays_in_the_immo_cohort(db):
         conn.execute("UPDATE listings SET price=NULL WHERE id='up'")
     got = {r["id"] for r in store.query_cohort_immo(zipcode="54000", path=db)}
     assert got == {"sold"}
+
+
+# ---------- several programs on one file ----------
+
+def _without_sale_read(path):
+    """A file from before the last column, as a new version finds it."""
+    with store._connect(path):
+        pass
+    conn = sqlite3.connect(path)
+    conn.executescript("DROP TRIGGER sale_reworded; ALTER TABLE listings DROP COLUMN sale_read; "
+                       "PRAGMA user_version = 9;")
+    conn.close()
+
+
+@pytest.mark.parametrize("before", [
+    lambda path: None, lambda path: store.upsert_listings([(car(), FULL_EXTRA)], path=path), _without_sale_read,
+], ids=["new", "current", "to migrate"])
+def test_programs_started_together_all_open_the_file(tmp_path, before):
+    """The API, the MCP server and the worker do, at each deployment. Each one used to
+    add the column or the view another had just added, and failed."""
+    errors = []
+
+    def start(path, barrier):
+        barrier.wait()
+        try:
+            with store._connect(path) as conn:
+                conn.execute("SELECT sale_read FROM listings").fetchall()
+        except sqlite3.Error as e:
+            errors.append(str(e))
+
+    for i in range(25):  # a race: each round only had a chance of failing
+        path = tmp_path / f"{i}.db"
+        before(path)
+        store._initialized.discard(str(path))
+        barrier = threading.Barrier(4)
+        programs = [threading.Thread(target=start, args=(path, barrier)) for _ in range(4)]
+        for program in programs:
+            program.start()
+        for program in programs:
+            program.join()
+        with store._connect(path) as conn:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION
+    assert errors == []
+
+
+def test_a_file_that_cannot_change_mode_yet_is_read_all_the_same(db, monkeypatch):
+    store.upsert_listings([(car(), FULL_EXTRA)], path=db)
+    other = sqlite3.connect(db)
+    assert other.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    other.execute("BEGIN")
+    assert other.execute("SELECT count(*) FROM listings").fetchone()[0] == 1  # reading: the mode is locked
+    connect = sqlite3.connect
+    with monkeypatch.context() as m:
+        m.setattr(store.sqlite3, "connect", lambda path, timeout: connect(path, timeout=0))
+        with store._connect(db) as conn:
+            assert conn.execute("SELECT id FROM listings").fetchone()["id"] == "42"
+    other.close()
+    with store._connect(db) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_a_migration_cut_short_leaves_the_file_as_it_was(db, monkeypatch):
+    _without_sale_read(db)
+    store._initialized.discard(str(db))
+    with monkeypatch.context() as m:
+        m.setattr(store, "_migrate_price_history", lambda conn: 1 / 0)
+        with pytest.raises(ZeroDivisionError), store._connect(db):
+            pass
+    conn = sqlite3.connect(db)
+    assert "sale_read" not in {c[1] for c in conn.execute("PRAGMA table_info(listings)")}
+    conn.close()
+    with store._connect(db) as conn:
+        assert "sale_read" in {c[1] for c in conn.execute("PRAGMA table_info(listings)")}
