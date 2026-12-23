@@ -455,7 +455,7 @@ SORTS = {
 
 def sort_sql(sort: Optional[str]) -> str:
     """The ORDER BY of `sort`, the most recent first when there is none or it is unknown."""
-    order = SORTS.get(sort or "recent", SORTS["recent"])
+    order = SORTS[sort] if sort in SORTS else SORTS["recent"]
     return order.format(comparable=comparable_sql()) if "{comparable}" in order else order
 
 

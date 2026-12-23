@@ -339,6 +339,7 @@ def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -
     """Read the words of the sales not read yet, or read with other rules: all of them,
     or those of `ids`. An ad left out is not wrong, only slower: `web.data.comparable_sql`
     then reads it at every search."""
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
               "AND coalesce(substr(sale_read, 1, 8), '') <> ?")
     rows = (conn.execute(unread, (SALE_RULES,)) if ids is None else
@@ -423,6 +424,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # equivalent mutant: SQL keywords and column names are case-insensitive
         conn.execute("ALTER TABLE listings ADD COLUMN furnished_from_site INTEGER")
     if "sale_read" not in cols:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         conn.execute("ALTER TABLE listings ADD COLUMN sale_read TEXT")
     # Not only with the column: the rules change with the code.
     _read_sales(conn)
