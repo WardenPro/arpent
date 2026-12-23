@@ -648,7 +648,7 @@ async def _tool(turn: Turn, call: ToolCall, history: list[Message],
     who = turn.asked(call.arguments) if consulting else []
     yield LoopEvent("tool_start", {"id": call.id, "name": call.name, "arguments": call.arguments,
                                    **({"consulted": who} if who else {})})
-    who = []
+    who = []  # equivalent mutant: None is as falsy as [], and only its truth is read
     started = time.monotonic()
     block: Optional[dict[str, Any]] = None
     if call.invalid is not None:

@@ -113,13 +113,14 @@ class Council:
             return json.dumps({"error": f"consultation trop longue ({TIMEOUT_S:.0f} s)"}), []
         answers, events = [], []
         consulted = []  # shown under the answer: the proof of who was really asked
+        # equivalent mutant: `gather` has one answer per question, strict or not
         for (seed, question), (answer, evs) in zip(asks, done, strict=True):
             answers.append({"agent": seed.name, **answer})
             consulted.append({**agents.card(seed, question), "ok": answer["ok"],
                               "tools": list(dict.fromkeys(answer["tools"]))})
             events.extend(evs)
-        events.append(loop.LoopEvent("consulted", {"agents": consulted}))
-        return json.dumps({"answers": answers}, ensure_ascii=False), events
+        return (json.dumps({"answers": answers}, ensure_ascii=False),
+                [loop.LoopEvent("consulted", {"agents": consulted}), *events])
 
     async def _one(self, seed: agents.Seed,
                    question: str) -> tuple[dict[str, Any], list[loop.LoopEvent]]:

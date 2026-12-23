@@ -25,11 +25,14 @@ from .test_api_chats import ALONE, app_with, events, login
     ("Environ 5 % et 1,3 M€, puis 5 %.", "rien", ["5 %", "1,3 M€"]),  # each told once
     ("Soit 4 000 €/m².", "3 400 €/m²", ["4 000 €"]),
     ("Soit 1 000 €.", "987 €", ["1 000 €"]),  # one digit left is another figure
+    ("Un taux de 3,625 %.", '{"rate": 3.6249}', ["3,625 %"]),  # and so is a third decimal
+    ("Comptez 100 €.", "1 bien à Nancy", ["100 €"]),  # 1 is no share: only 0.045 is 4,5 %
     # Said by the person or a tool, as it is…
     ("Vos 3\u202f800 € par mois.", "je gagne 3 800 € net", []),
     ("**4 025** €/m²", '{"median": 4025.0}', []),
     ("Un T3 200 000 €.", '{"price":200000}', []),
     ("À 250 000 €.", "prix : 250.000 euros", []),
+    ("À 253 412 €.", "prix : 253.412 euros", []),
     ("À 250 k€, soit 0,25 million d’euros.", "250 000", []),
     ("À 1 200 000 €.", "budget 1,2 M€", []),
     # … or rounded.
@@ -37,6 +40,8 @@ from .test_api_chats import ALONE, app_with, events, login
     ("Environ 1 110 € par mois.", '{"monthly": 1109.2}', []),
     ("Un rendement de 4 %, ou 3,6 %.", '{"gross": 3.62}', []),
     ("Un taux de 4,5 %.", '{"rate": 0.045}', []),
+    ("Un rendement de 3,62 %.", '{"net": 0.0362}', []),
+    ("Soit 0,1234567 %.", '{"share": 0.123457}', []),  # past the millionth, the same figure
     # Not an amount, or a way of speaking.
     ("60 m² en 2024, sur 20 ans, à 100 % d’accord et 0 % de risque.", "", []),
     ("Bonjour !", "", []),
@@ -88,6 +93,15 @@ def test_one_that_insists_is_marked_unverified():
     assert evs[-1] == ("done", {"text": f"{ALONE_REPLY['text']}\n\n{note}"})
     assert said(evs) == evs[-1][1]["text"]
     assert c.get(f"/api/v1/chats/{chat['id']}").json()["messages"][-1]["content"].endswith(note)
+
+
+@pytest.mark.parametrize(("reply", "told"), [
+    ("11 €, 12 €, 13 €, 14 €, 15 €.", "11 €, 12 €, 13 €, 14 €, 15 €"),
+    ("11 €, 12 €, 13 €, 14 €, 15 €, 16 €.", "11 €, 12 €, 13 €, 14 €, 15 €, …"),
+])
+def test_the_note_names_five_figures_at_most(reply, told):
+    evs, *_ = ask([{"text": reply}], "Bonjour")
+    assert evs[-1][1]["text"] == f"{reply}\n\n{loop.UNVERIFIED.format(figures=told)}"
 
 
 def test_an_unverified_figure_is_no_source_for_the_next_question():
@@ -170,6 +184,13 @@ def test_the_page_is_told_who_was_consulted():
     # Kept with the answer: a page opened later says the same.
     tools = c.get(f"/api/v1/chats/{chat['id']}").json()["messages"][-1]["tools"]
     assert [(t["name"], t["consulted"]) for t in tools] == [("consult_agents", done)]
+
+
+def test_another_tool_given_a_consultation_consults_nobody():
+    wrong = {"tool_calls": [{**CONSULT["tool_calls"][0], "name": "present_chart"}]}
+    evs, *_ = ask([wrong, {"text": "Je n'ai pas pu."}])
+    assert next(d for t, d in evs if t == "tool_start")["name"] == "present_chart"
+    assert all("consulted" not in d for t, d in evs if t in ("tool_start", "tool_end"))
 
 
 def test_a_refused_consultation_names_nobody():
