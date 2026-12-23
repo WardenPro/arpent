@@ -234,10 +234,12 @@ jobs:
   # Bombadil (antithesishq/bombadil) explores the signed-in demo site at
   # random — clicks, typing, back and forward — and checks its default
   # properties (no uncaught exception, no console error, no failed request…)
-  # on every state it reaches. Not a required check (yet): it runs a few
-  # minutes against the throwaway demo world, nothing leaves the runner. On a
-  # violation the trace is in the `bombadil-trace` artifact; replay it with
-  # `bombadil browser test <origin> --reproduce trace.json`.
+  # on every state it reaches. e2e/bombadil.ts keeps it signed in, and
+  # waiting while a page is slow to render. Not a required check (yet): it
+  # runs a few minutes against the throwaway demo world, nothing leaves the
+  # runner. On a violation the trace is in the `bombadil-trace` artifact;
+  # replay it with
+  # `bombadil browser test <origin> e2e/bombadil.ts --reproduce trace.json`.
   bombadil:
     name: Bombadil (exploration du site)
     needs: test-front
@@ -289,7 +291,7 @@ jobs:
             --time-limit 4m --exit-on-violation \
             --cookie "arpent_session=$ARPENT_SESSION" \
             --output-path bombadil-out/trace.json \
-            http://127.0.0.1:8010/ 2>&1 | grep -v 'instrument' | tail -n 200
+            http://127.0.0.1:8010/ e2e/bombadil.ts 2>&1 | grep -v 'instrument' | tail -n 200
           exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
