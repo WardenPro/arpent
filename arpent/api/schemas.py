@@ -1223,13 +1223,29 @@ class ChatIn(BaseModel):
 
 
 class ChatCreate(ChatIn):
-    agent_id: Optional[str] = Field(None, pattern=r"^[a-f0-9]{32}$")
+    agent_id: Optional[str] = Field(None, pattern=r"^[a-f0-9]{32}$", description=(
+        "Absent : l'agent général, qui consulte les spécialistes. `null` : l'assistant seul, "
+        "avec tous les outils du site et sans spécialiste."))
+
+
+class Consulted(BaseModel):
+    """A specialist the general agent really asked: who, what, and the tools it ran."""
+
+    agent: str
+    name: str
+    initials: str
+    color: str
+    question: str
+    ok: bool
+    tools: list[str] = []
 
 
 class ToolUse(BaseModel):
     name: str
     ok: bool
     duration_ms: int
+    # Only on a consultation (`consult_agents`); empty when it was refused or cut short.
+    consulted: list[Consulted] = []
 
 
 class DocumentRef(BaseModel):

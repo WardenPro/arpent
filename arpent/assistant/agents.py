@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -186,12 +186,25 @@ def hidden(agent: Optional[Agent]) -> bool:
             and not cars.enabled())
 
 
+def card(seed: Seed, question: str) -> dict[str, Any]:
+    """A consulted specialist as the page shows it: who, and what it was asked."""
+    return {"agent": seed.slug, "name": seed.name, "initials": seed.initials,
+            "color": seed.color, "question": question}
+
+
 def provided_ids(db: Session) -> dict[str, str]:
     """Slug → id of the provided agents: a consulted specialist's calls are charged
     to its own row (`service.Recorder`). Their rows exist once anyone has an agent
     to chat with (`sync_system`), which a consultation always requires."""
     return {a.slug: a.id for a in db.scalars(select(Agent).where(
         Agent.owner_id.is_(None))) if a.slug is not None}
+
+
+def default_id(db: Session) -> str:
+    """Who answers a new conversation when nobody was chosen: the general agent, which
+    asks the specialists, rather than an assistant that does everything by itself."""
+    sync_system(db)
+    return provided_ids(db)[GENERAL.slug]
 
 
 def is_general(agent: Optional[Agent]) -> bool:

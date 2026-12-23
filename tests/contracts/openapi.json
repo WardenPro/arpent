@@ -1546,6 +1546,7 @@
                 "type": "null"
               }
             ],
+            "description": "Absent : l'agent général, qui consulte les spécialistes. `null` : l'assistant seul, avec tous les outils du site et sans spécialiste.",
             "title": "Agent Id"
           },
           "title": {
@@ -2012,6 +2013,53 @@
           "available"
         ],
         "title": "CompareTab",
+        "type": "object"
+      },
+      "Consulted": {
+        "description": "A specialist the general agent really asked: who, what, and the tools it ran.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "color": {
+            "title": "Color",
+            "type": "string"
+          },
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "initials",
+          "color",
+          "question",
+          "ok"
+        ],
+        "title": "Consulted",
         "type": "object"
       },
       "DepartmentOut": {
@@ -7264,6 +7312,14 @@
       },
       "ToolUse": {
         "properties": {
+          "consulted": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Consulted"
+            },
+            "title": "Consulted",
+            "type": "array"
+          },
           "duration_ms": {
             "title": "Duration Ms",
             "type": "integer"
@@ -9902,7 +9958,7 @@
         ]
       },
       "post": {
-        "description": "Une conversation, avec un agent (`agent_id`) ou l'assistant général.",
+        "description": "Une conversation : avec l'agent choisi (`agent_id`), l'agent général si le champ est\nabsent, ou l'assistant seul, sans spécialiste, s'il vaut `null`.",
         "operationId": "create_chat_api_v1_chats_post",
         "requestBody": {
           "content": {

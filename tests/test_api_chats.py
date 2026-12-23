@@ -18,6 +18,9 @@ from arpent.assistant import config, mcp_bridge, service
 from arpent.assistant.providers.fake import FakeProvider
 
 PASSWORD = "correct horse battery"
+# The site's assistant by itself: every tool and no specialist, its words streamed as they
+# come. Left out, `agent_id` is the general agent (tests/test_assistant_figures.py).
+ALONE = {"agent_id": None}
 PROVIDERS = """
 providers:
   local: {type: fake, models: {rapide: {label: Rapide, cost_in: 1, cost_out: 2}}}
@@ -77,7 +80,7 @@ def test_models_hide_everything_but_labels():
 def test_a_conversation_streams_and_is_stored():
     app, fake = app_with(SCRIPT)
     c = login(app, "a@x.fr")
-    chat = c.post("/api/v1/chats", json={}).json()
+    chat = c.post("/api/v1/chats", json=ALONE).json()
     r = c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "Mon budget avec 3000 net ?"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     assert r.headers["cache-control"] == "private, no-store"

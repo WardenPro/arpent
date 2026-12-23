@@ -99,10 +99,12 @@ def _out(chat: Chat, pending: bool = False) -> ChatOut:
 
 @router.post("/chats", response_model=ChatOut, status_code=201, responses={**_400, **_404})
 def create_chat(body: ChatCreate, db: DB, user: CurrentUser) -> Any:
-    """Une conversation, avec un agent (`agent_id`) ou l'assistant général."""
+    """Une conversation : avec l'agent choisi (`agent_id`), l'agent général si le champ est
+    absent, ou l'assistant seul, sans spécialiste, s'il vaut `null`."""
     if body.agent_id and agents.get_visible(db, user.id, body.agent_id) is None:
         raise HTTPException(status_code=404, detail="agent introuvable")
-    chat = Chat(user_id=user.id, agent_id=body.agent_id,
+    chosen = body.agent_id if "agent_id" in body.model_fields_set else agents.default_id(db)
+    chat = Chat(user_id=user.id, agent_id=chosen,
                 **({"title": body.title} if body.title else {}))
     db.add(chat)
     db.commit()
