@@ -6,8 +6,12 @@ map's commune panel, « Zones comparables » and the `dossier` tool.
 
 No official ranking of the well-being of every commune exists: `score` and
 `rank` are Arpent's, among the communes of the same size, and `caveats` says
-so with every answer. A commune under 2 000 inhabitants has its figures and no
+so with every answer; `safety` and `mafrance` carry their own. A commune under 2 000 inhabitants has its figures and no
 rank (`unranked` says why).
+
+`mafrance` holds the two rankings of mafrance.app (`docker/dvf/build_mafrance.py`)
+as that site scores them, ranked among the same communes; `score` reads none of
+them, and a file without them only lacks this block.
 
 Read-only and offline.
 """
@@ -51,6 +55,13 @@ SAFETY_CAVEAT = (
     "faits enregistrés par la police et la gendarmerie, là où ils ont eu lieu, rapportés aux "
     "habitants : une ville touristique ou commerçante paraît moins sûre qu'elle ne l'est pour "
     "eux")
+MAFRANCE_URL = "https://mafrance.app/classements"
+# Named so that the 1st place reads as the best one.
+MAFRANCE = (("safety", "Sécurité"), ("environment", "Environnement"))
+MAFRANCE_CAVEAT = (
+    "mafrance.app est un site indépendant, avec sa propre méthode : son score monte avec "
+    "l'insécurité ou avec les atteintes à l'environnement (surtout les sols construits), le 1er "
+    "rang est donc le meilleur. Le score d'Arpent n'en tient pas compte")
 
 # The tables are missing: a DVF file built before build_living.py.
 MISSING = "données de cadre de vie non construites (docker/dvf/build_living.py)"
@@ -92,14 +103,15 @@ def commune(insee: str, lat: Optional[float] = None,
             "indicators": [{"key": key, "label": label, "unit": unit, "rate": row[key],
                             "published": row[f"{key}_published"], "peers_rate": peers.get(key)}
                            for key, label, unit in INDICATORS],
+            "caveats": [SAFETY_CAVEAT, *([_estimated_caveat(estimated)] if estimated else [])],
         },
         "health": {
             "emergency": _nearest("emergency", lat, lng),
             "maternity": _nearest("maternity", lat, lng),
             "doctors_10k": row["doctors_10k"], "peers_doctors_10k": peers.get("doctors_10k"),
         },
-        "caveats": [*([SCORE_CAVEAT, EQUIPMENT_CAVEAT] if ranked else []), SAFETY_CAVEAT,
-                    *([_estimated_caveat(estimated)] if estimated else [])],
+        "mafrance": _mafrance(insee, row["size_class"]),
+        "caveats": [SCORE_CAVEAT, EQUIPMENT_CAVEAT] if ranked else [],
     }
 
 
@@ -118,6 +130,35 @@ def _peers(size_class: Optional[str]) -> dict[str, Any]:
     # B608: this module's column names, the class is bound.
     return query(f"SELECT {medians} FROM ref_living WHERE size_class = ?",  # nosec B608
                  (size_class,))[0]
+
+
+def _mafrance(insee: str, size_class: Optional[str]) -> Optional[dict[str, Any]]:
+    """The two rankings of mafrance.app among the communes of the same size, the
+    lowest score first; None for a commune too small for one, or unknown there."""
+    if size_class is None:
+        return None
+    try:
+        rows = query("""
+            WITH peers AS (
+                SELECT code_commune, m.safety, m.environment,
+                       rank() OVER (ORDER BY m.safety) AS safety_rank,
+                       rank() OVER (ORDER BY m.environment) AS environment_rank,
+                       count(*) OVER () AS rank_of
+                FROM ref_mafrance m JOIN ref_living l USING (code_commune)
+                WHERE l.size_class = ?)
+            SELECT p.*, strftime(built_at, '%Y-%m-%d') AS fetched_on
+            FROM peers p, ref_mafrance_meta WHERE code_commune = ?
+        """, (size_class, insee))
+    except duckdb.CatalogException:
+        return None
+    if not rows:
+        return None
+    row = rows[0]
+    return {"source": "mafrance.app", "url": MAFRANCE_URL, "fetched_on": row["fetched_on"],
+            "rankings": [{"key": key, "label": label, "score": row[key],
+                          "rank": row[f"{key}_rank"], "rank_of": row["rank_of"]}
+                         for key, label in MAFRANCE],
+            "caveats": [MAFRANCE_CAVEAT]}
 
 
 def _nearest(kind: str, lat: Optional[float], lng: Optional[float]) -> Optional[dict[str, Any]]:

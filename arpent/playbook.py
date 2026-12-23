@@ -281,6 +281,8 @@ _ZONE = """\
    classement officiel : dis-le, et compare un taux à `peers_rate`, jamais
    seul. `published: false` : moyenne du département, pas un chiffre de la
    commune. `rank: null` : donne `unranked`, n'invente pas de rang.
+   `living.mafrance` : deux classements d'un autre site, à citer sous son nom,
+   jamais mélangés au rang d'Arpent.
 2. `dvf_stats` / `opendata_market` pour la commune entière, `dvf` pour les
    transactions ligne à ligne.
 3. La carte (`./ops/map.sh`) fait ça visuellement : mailles H3, comparateur de

@@ -81,7 +81,10 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   les cas ; voir [l'exploitation](EXPLOITATION.md)), bulles orange
   du nombre d'annonces actives, fonds Plan / Satellite / 3D, barre « Décrivez
   le bien » qui centre la carte sur la commune nommée, et panneau de commune
-  menant à l'explorateur pré-filtré ;
+  avec son cadre de vie (`GET /api/v1/map/living/{insee}` : classement parmi
+  les communes de même taille, cambriolages, urgences les plus proches),
+  menant à l'explorateur pré-filtré. « Zones comparables » a les mêmes chiffres
+  en détail, onglets Cadre de vie, Sécurité et Santé ;
 - **les agents** sur `/agents` (`/api/v1/agents`) : sept assistants
   spécialisés fournis (analyste foncier, conseiller budget, investisseur locatif…),
   chacun avec son rôle et sa liste d'outils, et les vôtres (instructions,

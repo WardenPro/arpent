@@ -679,6 +679,7 @@ class LivingSafety(BaseModel):
     from_year: int
     to_year: int
     indicators: list[SafetyIndicator]
+    caveats: list[str]
 
 
 class NearestHospital(BaseModel):
@@ -691,6 +692,24 @@ class LivingHealth(BaseModel):
     maternity: Optional[NearestHospital] = None
     doctors_10k: Optional[float] = None
     peers_doctors_10k: Optional[float] = None
+
+
+class MafranceRanking(BaseModel):
+    """`score` as mafrance.app computes it, the lower the better; the rank is
+    among the communes of the same size, 1 the best."""
+    key: Literal["safety", "environment"]
+    label: str
+    score: int
+    rank: int
+    rank_of: int
+
+
+class MafranceRankings(BaseModel):
+    source: str
+    url: str
+    fetched_on: str
+    rankings: list[MafranceRanking]
+    caveats: list[str]
 
 
 class Living(BaseModel):
@@ -707,6 +726,7 @@ class Living(BaseModel):
     criteria: list[LivingCriterion]
     safety: LivingSafety
     health: LivingHealth
+    mafrance: Optional[MafranceRankings] = None
     caveats: list[str]
 
 

@@ -19,7 +19,8 @@ alors que sur du foncier, **ce sont elles le prix**.
 
 `dossier(place=…, property_type=…)` lance donc tout en parallèle, chaque source
 isolée : prix DVF sur la bonne base, six familles de risques Géorisques, DPE de
-la commune, rendement locatif, POI, annonces déjà en cache. Une source qui
+la commune, rendement locatif, cadre de vie (sécurité, hôpitaux, classement ;
+avec le code INSEE), POI, annonces déjà en cache. Une source qui
 tombe (Overpass down, commune hors ADEME) dégrade son propre bloc et rien
 d'autre — `sources` dit qui a répondu et qui a échoué, `read_this_first` dit ce
 que ces chiffres **ne peuvent pas** trancher. **Coût : zéro** sauf

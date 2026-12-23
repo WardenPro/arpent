@@ -71,12 +71,16 @@ async def test_one_call_asks_every_free_source(stubs, monkeypatch):
     # With its INSEE code the commune also gets its rental yield.
     monkeypatch.setattr(dossier.yields, "commune_yield",
                         lambda insee, furnished: {"gross_yield_pct": 5.1})
+    monkeypatch.setattr(dossier.living, "commune",
+                        lambda insee, lat, lng: {"asked": (insee, lat, lng)})
     out = await dossier.build(place="Fessy", insee="74128")
 
     assert out["location"]["commune"] == "Fessy"
     assert set(out["sources"]) == {
         "prices", "risks", "pois", "dpe", "market_stats", "cached_listings", "yield",
+        "living",
     }
+    assert out["living"] == {"asked": ("74128", out["location"]["lat"], out["location"]["lng"])}
     assert all(s["ok"] for s in out["sources"].values())
     # One HTTP round-trip per risk family and per POI preset, no more.
     assert stubs["risks"] == len(dossier.RISK_KINDS)
@@ -733,8 +737,10 @@ async def test_sources_lists_every_block_and_only_those(stubs, monkeypatch):
 
     monkeypatch.setattr(dossier, "insee_from_postal", from_postal)
     monkeypatch.setattr(dossier.yields, "commune_yield", lambda **kw: {"gross_yield_pct": 4})
+    monkeypatch.setattr(dossier.living, "commune", lambda *a: {"score": 66})
     out = await dossier.build(place="74890")
-    blocks = {"prices", "risks", "pois", "dpe", "market_stats", "cached_listings", "yield"}
+    blocks = {"prices", "risks", "pois", "dpe", "market_stats", "cached_listings", "yield",
+              "living"}
     assert set(out["sources"]) == blocks
     assert blocks <= set(out)
 

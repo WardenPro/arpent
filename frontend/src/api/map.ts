@@ -132,6 +132,7 @@ export type SectionKind = 'all' | 'apartment' | 'house'
 export type SectionsMap = Schemas['SectionsMap']
 export type ZoneCompare = Schemas['ZoneCompare']
 export type Zone = Schemas['ZoneOut']
+export type Living = Schemas['Living']
 export type CompareTab = Schemas['CompareTab']
 export type BuildingSheet = Schemas['BuildingSheet']
 export type BuildingFloor = Schemas['BuildingFloor']
@@ -158,6 +159,15 @@ export function useZoneCompare(codes: string[], kind: SectionKind = 'all', furni
     placeholderData: (data, previous) => (previous?.queryKey[4] === furnished ? data : undefined),
     // Open data, rebuilt monthly at best: no need to ask again within the session.
     staleTime: 10 * 60_000,
+  })
+}
+
+/** « Cadre de vie » of a commune: rebuilt twice a year, so never asked twice in a session. */
+export function useLiving(insee: string) {
+  return useQuery({
+    queryKey: ['map', 'living', insee],
+    queryFn: () => unwrap(api.GET('/api/v1/map/living/{insee}', { params: { path: { insee } } })),
+    staleTime: Infinity,
   })
 }
 

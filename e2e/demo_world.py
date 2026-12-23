@@ -255,6 +255,14 @@ HOSPITALS = [
     ("emergency", "CHRU Nancy Hôpital Central", NANCY, 48.6840, 6.1895),
     ("maternity", "CHRU Nancy Maternité", NANCY, 48.6813, 6.1902),
 ]
+# The two scores of mafrance.app, the lower the better: ranked among the demo's
+# own communes of the same size, so out of three to five and not the country's.
+MAFRANCE = [("13028", 171, 190), ("13022", 171, 77), ("92012", 103, 145), ("54395", 307, 217),
+            ("75115", 145, 149),
+            *((f"{size[:3]}{i:02d}", safety + 40 * i, environment + 30 * i)
+              for size, safety, environment in (("20000", 112, 146), ("5000", 52, 144),
+                                                ("100000", 205, 150), ("arrondissement", 222, 121))
+              for i in range(3))]
 
 
 def build_living(con: Any) -> None:
@@ -277,6 +285,10 @@ def build_living(con: Any) -> None:
         con.execute(f"INSERT INTO ref_living ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                     list(row.values()))
     con.executemany("INSERT INTO ref_hospitals VALUES (?, ?, ?, ?, ?)", HOSPITALS)
+    con.execute(_load("build_mafrance", "build_mafrance.py").DDL)
+    con.executemany("INSERT INTO ref_mafrance VALUES (?, ?, ?)", MAFRANCE)
+    con.execute("INSERT INTO ref_mafrance_meta VALUES ('demo', ?, TIMESTAMP '2026-12-01 08:00:00')",
+                [len(MAFRANCE)])
     con.executemany("INSERT INTO ref_living_meta VALUES (?, 'demo', ?, ?, 0, current_timestamp)",
                     [("ssmsi", 2023, 2025), ("bpe", None, None)])
 

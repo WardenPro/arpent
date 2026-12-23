@@ -175,6 +175,8 @@ async def dossier(
                        violence, thefts, damage), nearest emergency and
                        maternity units, doctors per inhabitant. The rank is
                        Arpent's, not an official one: quote `caveats`.
+                       `mafrance`: the safety and environment rankings of
+                       mafrance.app, to cite under that name.
     - `cached_listings` what the local cache already holds nearby, and
                        `asking_12m`: the asking prices of the last twelve
                        months, ads removed since included (like a year of DVF,

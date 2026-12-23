@@ -4,6 +4,7 @@ import type { Commune, MapReference } from '../../api/client'
 import type { MapKind } from '../../api/map'
 import { Caveats, FurnishingSplit } from './FurnishingSplit'
 import { FoldedCaveats, FromOurAds } from './LegendRents'
+import { LivingBlock } from './LivingBlock'
 import { explorerHref } from './links'
 import { sourceLine } from './rents'
 import { formatPpsqm } from '../../lib/format'
@@ -23,7 +24,7 @@ type Props = {
   onClose: () => void
 }
 
-/** A clicked commune: its market and a way into its ads. */
+/** A clicked commune: its market, what living there is like and a way into its ads. */
 export function CommunePanel(props: Props) {
   const { commune, kind, filters, furnished, caveats, reference, onClose } = props
   const name = commune.commune ?? commune.code_commune
@@ -83,6 +84,7 @@ export function CommunePanel(props: Props) {
         .
       </p>
       {reference ? <FoldedCaveats lines={caveats} /> : <Caveats lines={caveats} />}
+      <LivingBlock insee={commune.code_commune} />
       <Link
         to={explorerHref(commune, kind, filters, furnished)}
         className="mt-4 inline-block rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"

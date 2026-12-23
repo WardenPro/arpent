@@ -3745,6 +3745,232 @@
         "title": "ListingOffer",
         "type": "object"
       },
+      "Living": {
+        "description": "What living in a commune is like, beside the communes of its size\n(`peers`). `score` and `rank` are Arpent's own, no official ranking; null\nunder 2 000 inhabitants, and `unranked` says why.",
+        "properties": {
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
+          "code_commune": {
+            "title": "Code Commune",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/LivingCriterion"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "health": {
+            "$ref": "#/components/schemas/LivingHealth"
+          },
+          "mafrance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MafranceRankings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peers": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peers"
+          },
+          "population": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Population"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "rank_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Of"
+          },
+          "safety": {
+            "$ref": "#/components/schemas/LivingSafety"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "unranked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unranked"
+          }
+        },
+        "required": [
+          "code_commune",
+          "criteria",
+          "safety",
+          "health",
+          "caveats"
+        ],
+        "title": "Living",
+        "type": "object"
+      },
+      "LivingCriterion": {
+        "properties": {
+          "key": {
+            "enum": [
+              "safety",
+              "health",
+              "shops",
+              "leisure",
+              "station"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "score"
+        ],
+        "title": "LivingCriterion",
+        "type": "object"
+      },
+      "LivingHealth": {
+        "properties": {
+          "doctors_10k": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doctors 10K"
+          },
+          "emergency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NearestHospital"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maternity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NearestHospital"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peers_doctors_10k": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peers Doctors 10K"
+          }
+        },
+        "title": "LivingHealth",
+        "type": "object"
+      },
+      "LivingSafety": {
+        "properties": {
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
+          "from_year": {
+            "title": "From Year",
+            "type": "integer"
+          },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/SafetyIndicator"
+            },
+            "title": "Indicators",
+            "type": "array"
+          },
+          "to_year": {
+            "title": "To Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_year",
+          "to_year",
+          "indicators",
+          "caveats"
+        ],
+        "title": "LivingSafety",
+        "type": "object"
+      },
       "LoginIn": {
         "properties": {
           "email": {
@@ -3763,6 +3989,83 @@
           "password"
         ],
         "title": "LoginIn",
+        "type": "object"
+      },
+      "MafranceRanking": {
+        "description": "`score` as mafrance.app computes it, the lower the better; the rank is\namong the communes of the same size, 1 the best.",
+        "properties": {
+          "key": {
+            "enum": [
+              "safety",
+              "environment"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "rank_of": {
+            "title": "Rank Of",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "score",
+          "rank",
+          "rank_of"
+        ],
+        "title": "MafranceRanking",
+        "type": "object"
+      },
+      "MafranceRankings": {
+        "properties": {
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
+          "fetched_on": {
+            "title": "Fetched On",
+            "type": "string"
+          },
+          "rankings": {
+            "items": {
+              "$ref": "#/components/schemas/MafranceRanking"
+            },
+            "title": "Rankings",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "url",
+          "fetched_on",
+          "rankings",
+          "caveats"
+        ],
+        "title": "MafranceRankings",
         "type": "object"
       },
       "MapListing": {
@@ -4643,6 +4946,30 @@
           "dist_m"
         ],
         "title": "NearbyRental",
+        "type": "object"
+      },
+      "NearestHospital": {
+        "properties": {
+          "distance_km": {
+            "title": "Distance Km",
+            "type": "number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "distance_km"
+        ],
+        "title": "NearestHospital",
         "type": "object"
       },
       "NotificationOut": {
@@ -6355,6 +6682,62 @@
         "title": "RunSpend",
         "type": "object"
       },
+      "SafetyIndicator": {
+        "properties": {
+          "key": {
+            "enum": [
+              "burglary",
+              "violence",
+              "theft",
+              "damage"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "peers_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peers Rate"
+          },
+          "published": {
+            "title": "Published",
+            "type": "boolean"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "published"
+        ],
+        "title": "SafetyIndicator",
+        "type": "object"
+      },
       "SavedListing": {
         "description": "What the sidebar shows of a favourite or a recent view.",
         "properties": {
@@ -7781,6 +8164,16 @@
               }
             ],
             "title": "Lat"
+          },
+          "living": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Living"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "lng": {
             "anyOf": [
@@ -12828,6 +13221,70 @@
         ]
       }
     },
+    "/api/v1/map/living/{insee}": {
+      "get": {
+        "description": "Cadre de vie d'une commune : classement, délinquance enregistrée, urgences les plus proches.",
+        "operationId": "living_conditions_api_v1_map_living__insee__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "insee",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d[\\dAB]\\d{3}$",
+              "title": "Insee",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Living"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "commune inconnue"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Living Conditions",
+        "tags": [
+          "map"
+        ]
+      }
+    },
     "/api/v1/map/place": {
       "get": {
         "description": "Emprise des ventes ou des annonces d’une commune, pour centrer la carte.",
@@ -13024,7 +13481,7 @@
     },
     "/api/v1/map/zones/compare": {
       "get": {
-        "description": "Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone.",
+        "description": "Zones comparables : prix, loyers, DPE, cadre de vie, sécurité et santé, zone par zone.",
         "operationId": "compare_zones_api_v1_map_zones_compare_get",
         "parameters": [
           {
