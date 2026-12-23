@@ -456,7 +456,7 @@ def test_a_shard_that_does_not_exist_is_refused(text, capsys):
 
 
 @pytest.mark.parametrize(("lines", "count"), [
-    (0, 0), (1, 1), (170, 1), (171, 2), (340, 2), (341, 3), (909, 6), (1020, 6), (1021, 6), (50_000, 6)])
+    (0, 0), (1, 1), (100, 1), (101, 2), (200, 2), (201, 3), (500, 5), (501, 6), (601, 6), (50_000, 6)])
 def test_the_plan_grows_with_the_changed_lines_up_to_six_shards(lines, count):
     assert mutate_diff.plan(lines) == [Shard(i, count) for i in range(1, count + 1)]
 
