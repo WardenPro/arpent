@@ -335,7 +335,7 @@ def test_the_prompts_say_when_to_show_the_form_and_when_not():
     assert "present_search_form" in loop.system_prompt(delegate=True)
     assert "present_search_form" not in loop.system_prompt(form=False)
     # Without it, nothing in its place.
-    assert ("les chiffres réels à obtenir.\n- Une réponse précédente"
+    assert ("ce qu'il faut encore obtenir.\n- Une réponse précédente"
             in loop.system_prompt(form=False))
     assert loop.PAID_RULE.strip() not in loop.system_prompt()
     # A consulted specialist answers another agent, never a person.

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Optional
 
 from .. import ad_reading
@@ -447,8 +447,9 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
         # equivalent mutant: one summary per item, popped from that same list
         for i, s in zip(block["items"], summaries, strict=True)],
         "hypotheses": block["assumptions"], "alertes": block["warnings"], "consigne": (
-            "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le texte, "
-            "ton avis, le bien à retenir et les chiffres réels à obtenir.")}
+            "La carte montre ce qu'il reste par mois, et tout le calcul derrière « Détails » : "
+            "n'en recopie pas les chiffres. Dans le texte, en deux ou trois phrases simples : "
+            "ton avis, le bien à retenir et ce qu'il faut encore obtenir.")}
     return json.dumps(answer, ensure_ascii=False), block  # equivalent mutant: ensure_ascii=None is as falsy as False
 
 
@@ -677,7 +678,7 @@ def _shared(items: list[dict[str, Any]], key: str) -> list[str]:
 
 def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
             texts: Optional[Texts] = None) -> dict[str, Any]:
-    from ..listing_facts import checks, contradiction
+    from ..listing_facts import contradiction, open_points
     from ..tools import cashflow
     theirs = {**terms, **entry["inputs"]}
     ad = entry.get("ad")
@@ -697,7 +698,8 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
     # The note says what the model's rent is: nothing of the one the person set.
     same_rent = _same(out["figures"]["rent_monthly"], entry["inputs"].get("rent_monthly"))
     # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
-    notes = checks(ad, out["figures"], rent_note=entry["rent_note"] if same_rent else "")
+    points = open_points(ad, out["figures"], rent_note=entry["rent_note"] if same_rent else "")
+    to_check = _to_check(points, out.get("lots", []), entry["rent_note"] if same_rent else "")
     said = ad_reading.lines(ad, out["figures"]["property_type"] == "building")
     return {
         "label": entry["label"], "listing_id": entry["listing_id"],
@@ -714,11 +716,27 @@ def _rental(entry: dict[str, Any], n: int, terms: dict[str, Any],
         "summary": out["summary"], "assumptions": out["assumptions"],
         "warnings": out["warnings"],
         "property_tax_estimate": out.get("property_tax_estimate"),
-        **({"ad": ad} if ad else {}), **({"checks": notes} if notes else {}),
+        **({"ad": ad} if ad else {}), **({"checks": [line for _, line in points]} if points else {}),
+        **({"to_check": to_check} if to_check else {}),
         **({"said": said} if said else {}),
         "inputs": entry["inputs"], "figures": out["figures"],
         **({"edited": mine, "changes": changes} if changes else {}),
     }
+
+
+_ESTIMATED = re.compile(r"\bestim", re.I)
+
+
+def _to_check(points: Sequence[tuple[str, str]], lots: Sequence[dict[str, Any]],
+              rent_note: str) -> list[str]:
+    """What to settle first, in a few words each: all the card shows of it
+    before « Détails ». A rent nobody pays yet is one of them."""
+    short = [s for s, _ in points]
+    if any(lot["source"] == "estime" for lot in lots):
+        short.append("loyers estimés")
+    elif not lots and _ESTIMATED.search(rent_note):
+        short.append("loyer estimé")
+    return list(dict.fromkeys(short))
 
 
 FORM_TITLE = "Précisez votre recherche"

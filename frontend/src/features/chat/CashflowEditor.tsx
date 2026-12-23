@@ -8,6 +8,7 @@ import {
   COSTS,
   draftOf,
   figuresOf,
+  FIRST,
   FROM_LOTS,
   KINDS,
   LOAN,
@@ -67,11 +68,12 @@ interface Props {
 }
 
 /**
- * « Modifier » on a cash-flow card: every figure of the property, filled with
- * those it was computed from. A field the assistant left to its default stays
- * empty and shows that default, marked so; typing in it makes it the person's.
- * Each change is computed again by the server (one request per pause), which
- * keeps it in the card for the assistant to read at the next turn.
+ * « Modifier » on a cash-flow card: the few figures one changes, then every
+ * other one, folded, all filled with those it was computed from. A field the
+ * assistant left to its default stays empty and shows that default, marked so;
+ * typing in it makes it the person's. Each change is computed again by the
+ * server (one request per pause, or on closing), which keeps it in the card for
+ * the assistant to read at the next turn.
  */
 export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
   const [draft, setDraft] = useState(() => draftOf(item.edited ?? { ...terms, ...item.inputs }))
@@ -98,6 +100,19 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
       (e: unknown) => setStatus(refused(e)),
     )
   }, [late])
+
+  // Closed before the pause was over (« Détails », to see the effect): sent all the same.
+  const pending = useRef(figures)
+  useEffect(() => {
+    pending.current = figures
+  })
+  useEffect(
+    () => () => {
+      const last = pending.current
+      if (last && JSON.stringify(last) !== sent.current) save.current(last).catch(() => {})
+    },
+    [],
+  )
 
   function change(patch: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...patch }))
@@ -140,7 +155,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
         {empty && !required && (
           <>
             {' '}
-            <span className="ml-1 rounded bg-panel-hover px-1 text-[10px] text-muted">
+            <span className="rounded bg-panel-hover px-1 text-[10px] whitespace-nowrap text-muted">
               {f.name === 'furnished_premium_pct'
                 ? premiumNote(item, draft.furnished)
                 : defaultNote(f.name, shown, item, !!lots)}
@@ -172,64 +187,11 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
       id={id}
       aria-label={`Chiffres de ${item.label}`}
       onSubmit={(e) => e.preventDefault()}
-      className="mt-2 flex flex-col gap-3 border-t border-line pt-2 text-xs"
+      className="mt-4 flex flex-col gap-3 text-xs"
     >
-      <Group legend="Le bien">
-        <label className="col-span-full block">
-          <span className="text-muted">État du logement pour ce loyer</span>
-          <Select
-            value={draft.furnished}
-            onChange={(e) => change({ furnished: e.target.value as FurnishedChoice })}
-            className={INPUT}
-          >
-            {STATES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </label>
-        {PROPERTY.map(amount)}
-        <label className="block">
-          <span className="text-muted">Type de bien</span>
-          <Select
-            value={draft.property_type}
-            onChange={(e) => change({ property_type: e.target.value })}
-            className={INPUT}
-          >
-            <option value="">Par défaut : {kindUsed}</option>
-            {KINDS.map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label className="block">
-          <span className="text-muted">Commune (code INSEE)</span>
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={5}
-            value={draft.insee}
-            onChange={(e) => change({ insee: e.target.value })}
-            {...invalid('insee')}
-            className={INPUT}
-          />
-        </label>
-        <label className="col-span-full flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={draft.works_financed}
-            onChange={(e) => change({ works_financed: e.target.checked })}
-            className="size-4 accent-accent"
-          />
-          Travaux financés par le prêt (sinon payés comptant)
-        </label>
-      </Group>
+      <Group>{FIRST.map(amount)}</Group>
       {lots && (
-        <fieldset>
-          <legend className="mb-1 font-medium">Loyers par lot</legend>
+        <More title={`Loyers par lot (${lots.length})`}>
           <p className="mb-1 text-muted">
             Un loyer lu dans l’annonce que vous changez devient le vôtre : sa citation n’est plus
             montrée.
@@ -301,55 +263,110 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
           <button
             type="button"
             onClick={() => change({ lots: [...lots, NEW_LOT] })}
-            className="mt-2 rounded-md border border-line px-2 py-0.5 hover:bg-panel-hover"
+            className="self-start rounded-md border border-line px-2 py-0.5 hover:bg-panel-hover"
           >
             Ajouter un lot
           </button>
-        </fieldset>
+        </More>
       )}
-      <Group legend="Charges du propriétaire">{COSTS.map(amount)}</Group>
-      <Group legend="Crédit et impôt">
-        {LOAN.map(amount)}
-        <label className="block">
-          <span className="text-muted">Régime fiscal</span>
-          <Select
-            value={draft.tax_regime}
-            onChange={(e) => change({ tax_regime: e.target.value })}
-            className={INPUT}
-          >
-            <option value="">Par défaut : {regimeUsed}</option>
-            {REGIMES.map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label className="block">
-          <span className="text-muted">Tranche d’imposition</span>
-          <Select
-            value={draft.tax_bracket_pct}
-            onChange={(e) => change({ tax_bracket_pct: e.target.value })}
-            className={INPUT}
-          >
-            <option value="">Par défaut : {text(used.tax_bracket_pct)} %</option>
-            {BRACKETS.map((b) => (
-              <option key={b} value={b}>
-                {b} %
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label className="col-span-full flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={draft.new_build}
-            onChange={(e) => change({ new_build: e.target.checked })}
-            className="size-4 accent-accent"
-          />
-          Logement neuf (frais de notaire réduits)
-        </label>
-      </Group>
+      <More title="Autres réglages">
+        <Group legend="Le bien">
+          <label className="col-span-full block">
+            <span className="text-muted">État du logement pour ce loyer</span>
+            <Select
+              value={draft.furnished}
+              onChange={(e) => change({ furnished: e.target.value as FurnishedChoice })}
+              className={INPUT}
+            >
+              {STATES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {PROPERTY.map(amount)}
+          <label className="block">
+            <span className="text-muted">Type de bien</span>
+            <Select
+              value={draft.property_type}
+              onChange={(e) => change({ property_type: e.target.value })}
+              className={INPUT}
+            >
+              <option value="">Par défaut : {kindUsed}</option>
+              {KINDS.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="block">
+            <span className="text-muted">Commune (code INSEE)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={5}
+              value={draft.insee}
+              onChange={(e) => change({ insee: e.target.value })}
+              {...invalid('insee')}
+              className={INPUT}
+            />
+          </label>
+          <label className="col-span-full flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.works_financed}
+              onChange={(e) => change({ works_financed: e.target.checked })}
+              className="size-4 accent-accent"
+            />
+            Travaux financés par le prêt (sinon payés comptant)
+          </label>
+        </Group>
+        <Group legend="Charges du propriétaire">{COSTS.map(amount)}</Group>
+        <Group legend="Crédit et impôt">
+          {LOAN.map(amount)}
+          <label className="block">
+            <span className="text-muted">Régime fiscal</span>
+            <Select
+              value={draft.tax_regime}
+              onChange={(e) => change({ tax_regime: e.target.value })}
+              className={INPUT}
+            >
+              <option value="">Par défaut : {regimeUsed}</option>
+              {REGIMES.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="block">
+            <span className="text-muted">Tranche d’imposition</span>
+            <Select
+              value={draft.tax_bracket_pct}
+              onChange={(e) => change({ tax_bracket_pct: e.target.value })}
+              className={INPUT}
+            >
+              <option value="">Par défaut : {text(used.tax_bracket_pct)} %</option>
+              {BRACKETS.map((b) => (
+                <option key={b} value={b}>
+                  {b} %
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="col-span-full flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.new_build}
+              onChange={(e) => change({ new_build: e.target.checked })}
+              className="size-4 accent-accent"
+            />
+            Logement neuf (frais de notaire réduits)
+          </label>
+        </Group>
+      </More>
       {problem && (
         <p id={`${id}-problem`} className="text-accent-fg">
           {PROBLEMS[problem]}
@@ -386,11 +403,22 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
 const INPUT =
   'mt-0.5 w-full rounded-md border border-line bg-bg px-2 py-1 text-xs pointer-coarse:min-h-11'
 
-function Group({ legend, children }: { legend: string; children: ReactNode }) {
+/** Fields few people change, closed until asked for. */
+function More({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details>
+      <summary className="cursor-pointer font-medium hover:text-accent-fg">{title}</summary>
+      <div className="mt-2 flex flex-col gap-3">{children}</div>
+    </details>
+  )
+}
+
+/** Fields two by two, level even when a label takes two lines. */
+function Group({ legend, children }: { legend?: string; children: ReactNode }) {
   return (
     <fieldset>
-      <legend className="mb-1 font-medium">{legend}</legend>
-      <div className="grid grid-cols-2 gap-2">{children}</div>
+      {legend && <legend className="mb-1 font-medium">{legend}</legend>}
+      <div className="grid grid-cols-2 items-end gap-2">{children}</div>
     </fieldset>
   )
 }

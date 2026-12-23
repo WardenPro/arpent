@@ -246,6 +246,9 @@ def test_two_readings_that_differ_are_both_said():
         "ou 3 (« Immeuble de 3 appartements. »).",
         "Taxe foncière à confirmer, deux lectures de l'annonce : 1 100 € (« Foncier 1 100 € ») "
         "ou 2 200 € (« Taxe foncière 2 200 €. »)."]
+    used = {"units": 4, "property_tax_annual": 1100, "property_type": "building"}
+    assert [short for short, _ in lf.open_points(ad, used)] == [
+        "nombre de logements", "taxe foncière"]
     lines = lf.checks(ad, {"units": 4, "property_tax_annual": 1100, "property_type": "building"})
     assert len(lines) == 2
     # Set by the person: no longer a doubt between two readings, but not the ad's.
@@ -269,6 +272,7 @@ def test_two_counts_of_shops_are_both_said():
     assert [d["line"] for d in ad["doubts"]] == [
         "Nombre de locaux commerciaux à confirmer, deux lectures de l'annonce : 2 (« Deux "
         "boutiques ») ou 3 (« Trois commerces loués »)."]
+    assert lf.open_points(ad, {})[0][0] == "nombre de locaux"
 
 
 @pytest.mark.parametrize("text, what, quote, works", [

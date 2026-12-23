@@ -48,7 +48,7 @@ def test_the_card_holds_the_calculators_own_figures():
     assert first["warnings"][0].startswith("Régime le plus favorable ici : meublé LMNP")
     assert first["regimes"] == own["regimes"]
     assert first["price"] == 44500 and block["subtitle"] == ""
-    assert "ne les répète pas" in text  # written as is, not as \u escapes
+    assert "derrière « Détails »" in text  # written as is, not as \u escapes
     second = block["items"][1]
     # « 460 € CC » with no charges given: said, first of its warnings.
     assert [c[:24] for c in first["checks"]] == ["Loyer charges comprises,"]
@@ -59,8 +59,10 @@ def test_the_card_holds_the_calculators_own_figures():
                    "alertes": [*i.get("checks", []), *i["warnings"]]}
                   for i, r in ((first, own), (second, _own(440)))],
         "hypotheses": block["assumptions"], "alertes": block["warnings"],
-        "consigne": "La carte montre tous ces chiffres : ne les répète pas en liste. Dans le "
-                    "texte, ton avis, le bien à retenir et les chiffres réels à obtenir."}
+        "consigne": "La carte montre ce qu'il reste par mois, et tout le calcul derrière "
+                    "« Détails » : n'en recopie pas les chiffres. Dans le texte, en deux ou trois "
+                    "phrases simples : ton avis, le bien à retenir et ce qu'il faut encore "
+                    "obtenir."}
 
 
 def _own(rent, **kw):
@@ -705,6 +707,38 @@ def test_the_card_says_what_the_sums_leave_out():
     assert "à vérifier" not in ui_tools._cashflow_line(block["items"][0])
     _, block = show({"title": "x", "rentals": [F2_BIS]})
     assert "checks" not in block["items"][0] and "ad" not in block["items"][0]
+
+
+def test_the_card_says_what_to_check_in_a_few_words():
+    rental = {k: v for k, v in FREVENT.items() if k not in ("rent_monthly", "rent_note")}
+    _, block = show_ad({**rental, "lots": FREVENT_LOTS})
+    assert block["items"][0]["to_check"] == ["devis de toiture", "loyers estimés"]
+    # The works given, the rents the person's own: nothing left to check.
+    mine = {k: v for k, v in block["items"][0]["figures"].items()
+            if v is not None and k not in ("rent_monthly", "rent_charges_monthly")}
+    theirs = [{**lot, "source": "utilisateur", "rent_monthly": 500} for lot in FREVENT_LOTS]
+    done, = ui_tools.edit_cashflow(block, 0, {**mine, "lots": theirs, "works_cost": 9000})["items"]
+    assert "to_check" not in done
+    # One estimated lot is enough; one read in the ad or given is not one.
+    _, block = show_ad({**rental, "lots": [theirs[0], FREVENT_LOTS[1]], "works_cost": 9000})
+    assert block["items"][0]["to_check"] == ["loyers estimés"]
+
+
+def test_an_estimated_rent_is_to_check_until_the_person_gives_theirs():
+    _, block = show_ad({**FREVENT, "works_cost": 9000, "property_type": "building"},
+                       "Immeuble de 2 appartements")
+    before, = block["items"]
+    assert before["to_check"] == ["charges du loyer", "loyer estimé"]
+    mine = {k: v for k, v in before["figures"].items() if v is not None}
+    after, = ui_tools.edit_cashflow(block, 0, {**mine, "rent_monthly": 1100})["items"]
+    assert "to_check" not in after
+    _, block = show({"title": "x", "rentals": [{**F2_BIS, "rent_note": "bail en cours"}]})
+    assert "to_check" not in block["items"][0]
+
+
+def test_the_same_words_are_said_once():
+    points = [("devis de toiture", "a"), ("taxe foncière", "b"), ("devis de toiture", "c")]
+    assert ui_tools._to_check(points, [], "") == ["devis de toiture", "taxe foncière"]
 
 
 def test_a_count_the_ad_does_not_give_and_a_rent_with_its_charges_are_said():

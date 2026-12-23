@@ -145,6 +145,8 @@ q {
     overflow: clip;
     overflow-clip-margin: content-box;
     white-space: nowrap;
+    /* In the middle of a field made taller for a finger. */
+    align-items: center;
   }
   .dropdown::picker-icon {
     display: none;

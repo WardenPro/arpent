@@ -195,6 +195,8 @@ export interface CashflowItem {
   works?: CashflowWorks
   /** What the ad says that the sums leave out or contradict: works, a shop, a count of dwellings. */
   checks?: string[]
+  /** The same in a few words each (« devis de toiture »), all the card shows of them at first. */
+  to_check?: string[]
   /** What was read in the ad, each fact with the passage that proves it. */
   said?: { what: string; quote: string }[]
   /** The rent lot by lot, when the property is let in lots (a building, a flat and its garage). */

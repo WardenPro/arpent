@@ -199,11 +199,13 @@ describe('the cash-flow card, changed by the person', () => {
       years: 25,
     })
     const property = screen.getByRole('article', { name: 'F2 rue Danseuse' })
-    expect(within(property).getByText('Modifié par vous')).toBeInTheDocument()
+    expect(within(property).getByText('Calculé avec vos chiffres.')).toBeInTheDocument()
+    expect(within(property).getByText('−90 €')).toBeInTheDocument()
+    await user.click(within(property).getByRole('button', { name: /^Détails/ }))
+    expect(screen.queryByRole('form')).toBeNull() // one panel at a time
     expect(within(property).getByRole('list', { name: 'Vos chiffres' })).toHaveTextContent(
       'taxe foncière 1 200 €/an (au lieu de 460 €/an par défaut)',
     )
-    expect(within(property).getAllByText(/−90/).length).toBeGreaterThan(0)
     // The shared assumptions follow the card the server sent back.
     expect(screen.getByText('Vacance 0 mois par an.')).toBeInTheDocument()
     expect(screen.queryByText('Vacance 1 mois par an.')).toBeNull()
@@ -219,15 +221,62 @@ describe('the cash-flow card, changed by the person', () => {
     await user.click(screen.getByRole('button', { name: 'Revenir au calcul de l’assistant' }))
     expect(within(fields).getByRole('status')).toHaveTextContent('Recalcul…')
     slow.release()
-    await waitFor(() => expect(screen.queryByText('Modifié par vous')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Calculé avec vos chiffres.')).toBeNull())
     expect(within(fields).getByRole('status')).toBeEmptyDOMElement()
     expect(within(fields).getByRole('spinbutton', { name: 'Prix (€)' })).toHaveValue(44500)
     expect(writes(spy)).toEqual([`DELETE ${CARD}`])
     expect(tax).toHaveValue(null)
-    expect(screen.getByText('Vacance 1 mois par an.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Revenir/ })).toBeNull()
     await new Promise((r) => setTimeout(r, 500))
+    await user.click(screen.getByRole('button', { name: /^Détails/ }))
+    expect(screen.getByText('Vacance 1 mois par an.')).toBeInTheDocument()
     expect(writes(spy)).toEqual([`DELETE ${CARD}`]) // the reset is not sent again as a change
+  })
+
+  it('sends a change even when the form is closed before the pause', async () => {
+    const user = userEvent.setup()
+    const spy = open(ASSISTANTS, { [`PUT ${CARD}`]: () => ({ body: EDITED }) })
+    const fields = await form(user)
+    fireEvent.change(within(fields).getByRole('spinbutton', { name: /Taxe foncière/ }), {
+      target: { value: '1200' },
+    })
+    await user.click(screen.getByRole('button', { name: /^Détails/ }))
+    await screen.findByText('Calculé avec vos chiffres.')
+    expect(writes(spy)).toEqual([`PUT ${CARD}`])
+    expect(await body(spy, 0)).toMatchObject({ property_tax_annual: 1200 })
+  })
+
+  it('sends no figure missing its price when closed', async () => {
+    const user = userEvent.setup()
+    const spy = open()
+    const fields = await form(user)
+    fireEvent.change(within(fields).getByRole('spinbutton', { name: 'Prix (€)' }), {
+      target: { value: '' },
+    })
+    await user.click(screen.getByRole('button', { name: /^Fermer/ }))
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(writes(spy)).toEqual([])
+  })
+
+  it('shows few figures first, the others folded', async () => {
+    const user = userEvent.setup()
+    open()
+    const fields = await form(user)
+    const first = within(fields)
+      .getAllByRole('spinbutton')
+      .filter((box) => !box.closest('details'))
+    expect(first.map((box) => box.closest('label')?.firstChild?.textContent)).toEqual([
+      'Prix (€)',
+      'Loyer (€/mois)',
+      'Travaux à l’achat (€)',
+      'Apport (€)',
+    ])
+    expect(fields.querySelectorAll('details[open]')).toHaveLength(0)
+    expect(
+      within(fields)
+        .getAllByText(/./, { selector: 'summary' })
+        .map((s) => s.textContent),
+    ).toEqual(['Autres réglages'])
   })
 
   it('says why the server refused a figure, and keeps the card', async () => {
@@ -240,7 +289,7 @@ describe('the cash-flow card, changed by the person', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Chiffres refusés : vacance entre 0 et 12',
     )
-    expect(screen.queryByText('Modifié par vous')).toBeNull()
+    expect(screen.queryByText('Calculé avec vos chiffres.')).toBeNull()
   })
 
   it('sends nothing without a price and a rent', async () => {
@@ -268,7 +317,7 @@ describe('the cash-flow card, changed by the person', () => {
     await user.type(tax, '9')
     await waitFor(() => expect(calls).toBe(1))
     await user.type(tax, '00')
-    await screen.findByText('Modifié par vous')
+    await screen.findByText('Calculé avec vos chiffres.')
     slow.release()
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByText(/−500/)).toBeNull()
@@ -300,9 +349,9 @@ describe('the cash-flow card, changed by the person', () => {
     )
     const fields = screen.getByRole('form', { name: 'Chiffres de F2 rue Danseuse' })
     await user.type(within(fields).getByRole('spinbutton', { name: /Taxe foncière/ }), '1200')
-    await screen.findByText('Modifié par vous')
+    await screen.findByText('Calculé avec vos chiffres.')
     expect(screen.getByRole('article', { name: 'Autre bien' })).toBeInTheDocument()
-    expect(screen.getAllByText('Modifié par vous')).toHaveLength(1)
+    expect(screen.getAllByText('Calculé avec vos chiffres.')).toHaveLength(1)
   })
 
   it('says « Fermer » once open, and nothing changed for no change', async () => {
@@ -312,7 +361,7 @@ describe('the cash-flow card, changed by the person', () => {
     expect(screen.getByRole('button', { name: /Fermer/ })).toHaveAccessibleName(
       'Fermer les chiffres de F2 rue Danseuse',
     )
-    expect(screen.queryByText('Modifié par vous')).toBeNull()
+    expect(screen.queryByText('Calculé avec vos chiffres.')).toBeNull()
   })
 
   it('is only shown for a card being streamed, or stored before its figures were kept', () => {
@@ -485,11 +534,12 @@ describe('the form, field by field', () => {
     const names = [
       'Prix (€)',
       'Loyer (€/mois)',
+      'Travaux à l’achat (€) par défaut',
+      'Apport (€) par défaut',
       'Dont charges comprises (€/mois) par défaut',
       'Prime du meublé (%) sans effet, état inconnu',
       'Logements (immeuble entier) par défaut',
       'Surface habitable (m²) facultative',
-      'Travaux à l’achat (€) par défaut',
       'Taxe foncière (€/an) par défaut',
       'Copropriété non récupérable (€/an) par défaut',
       'Assurance (€/an) par défaut',
@@ -498,7 +548,6 @@ describe('the form, field by field', () => {
       'Vacance (mois par an) par défaut',
       'Impayés (% des loyers) par défaut',
       'Mobilier (meublé) (€) par défaut',
-      'Apport (€) par défaut',
       'Mensualité du crédit (€/mois) calculée',
       'Durée (ans)',
       'Taux (% par an) indicatif',
@@ -553,20 +602,20 @@ describe('the form, field by field', () => {
     expect(await body(spy, 0)).toEqual({
       price: 1,
       rent_monthly: 2,
-      rent_charges_monthly: 3,
-      furnished_premium_pct: 4,
-      units: 5,
-      surface: 6,
-      works_cost: 7,
-      property_tax_annual: 8,
-      co_ownership_annual: 9,
-      insurance_annual: 10,
-      maintenance_pct: 11,
-      management_pct: 12,
-      vacancy_months: 13,
-      unpaid_pct: 14,
-      furniture_cost: 15,
-      down_payment: 16,
+      works_cost: 3,
+      down_payment: 4,
+      rent_charges_monthly: 5,
+      furnished_premium_pct: 6,
+      units: 7,
+      surface: 8,
+      property_tax_annual: 9,
+      co_ownership_annual: 10,
+      insurance_annual: 11,
+      maintenance_pct: 12,
+      management_pct: 13,
+      vacancy_months: 14,
+      unpaid_pct: 15,
+      furniture_cost: 16,
       monthly_payment: 17,
       years: 18,
       rate_pct: 19,
@@ -761,7 +810,7 @@ describe('the form, field by field', () => {
     await user.type(tax, '9')
     await waitFor(() => expect(calls).toBe(1))
     await user.type(tax, '00')
-    await screen.findByText('Modifié par vous')
+    await screen.findByText('Calculé avec vos chiffres.')
     release()
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByRole('alert')).toBeNull()

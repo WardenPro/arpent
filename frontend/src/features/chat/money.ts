@@ -15,5 +15,10 @@ export function signed(v: number): string {
   return `${v > 0 ? '+' : ''}${eur(v)}`
 }
 
+/** A gain in green, a loss in red; nothing left is no loss. */
+export function tone(v: number): string {
+  return v < 0 ? 'text-red-500' : 'text-success-fg'
+}
+
 /** A loan rate: « 3,45 % », « 3,5 % ». */
 export const RATE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
