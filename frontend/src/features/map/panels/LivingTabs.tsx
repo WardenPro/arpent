@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Zone } from '../../../api/map'
 import { Caveats } from '../FurnishingSplit'
+import { FoldedCaveats } from '../LegendRents'
 import { figure, hospital, rankOf } from '../living'
 import { Heading, ZoneDot, ZoneLine } from './ZoneLine'
 import { sortCaveats } from './caveats'
@@ -18,7 +19,7 @@ function ZoneTable({ caption, zones, rows }: Props & { caption: string; rows: Ro
         <tr>
           <td />
           {zones.map((z, i) => (
-            <th key={z.code} scope="col" className="w-14 pb-1">
+            <th key={z.code} scope="col" className="w-16 pb-1">
               <span className="flex justify-end">
                 <ZoneDot index={i} />
               </span>
@@ -57,7 +58,7 @@ export function LivingScores({ zones }: Props) {
   ])
   return (
     <>
-      <Heading>Score sur 100 · rang parmi les communes de même taille</Heading>
+      <Heading>Score d’Arpent sur 100 · rang parmi les communes de même taille</Heading>
       <ul className="space-y-2">
         {zones.map((z, i) => {
           const l = z.living
@@ -103,7 +104,7 @@ export function LivingScores({ zones }: Props) {
           }))}
         />
       )}
-      <Caveats lines={[...new Set(caveats)]} />
+      <FoldedCaveats summary="Comment lire ces chiffres" lines={[...new Set(caveats)]} />
     </>
   )
 }

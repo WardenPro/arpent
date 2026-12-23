@@ -44,7 +44,7 @@ function Figures({ living }: { living: Living }) {
               <span className="tabular-nums"> · {rankOf(living.rank, living.rank_of)}</span>
             )}
           </p>
-          <p className="text-[11px] text-muted">parmi les {living.peers}</p>
+          <p className="text-[11px] text-muted">parmi les {living.peers}, selon Arpent</p>
           <ul aria-label="Détail du score" className="mt-2 space-y-1">
             {living.criteria.map((c) => (
               <li key={c.key} className="flex items-center gap-2 text-xs">

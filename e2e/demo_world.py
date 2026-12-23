@@ -242,10 +242,18 @@ LIVING = [
     ("75115", 229713, "arrondissement", 7.93, 3.36, 26.98, 5.74, 9.2, 1.4, 1.4, 76, 33, 48, 8, 52, 43,
      36, 45),
 ]
-# The median commune of each size: enough of it that the demo's towns, one or
-# two per size, are compared with the country's figures.
-LIVING_PEERS = [("20000", 6.0, 3.4, 8.3, 9.1, 8.0), ("5000", 5.7, 2.2, 4.6, 6.9, 9.0),
-                ("100000", 5.2, 4.8, 15.2, 10.9, 11.4), ("arrondissement", 8.3, 4.3, 34.6, 11.2, 13.0)]
+# The other communes of each size: how many, their median rates and doctors, then
+# the two scores of mafrance.app (first, step from one commune to the next), so
+# that the demo's towns are compared with, and ranked among, the country's.
+LIVING_PEERS = [
+    ("20000", 349, (6.0, 3.4, 8.3, 9.1, 8.0), (0, 0.7755), (0, 0.929)),
+    ("5000", 1202, (5.7, 2.2, 4.6, 6.9, 9.0), (0, 0.1529), (0, 0.911)),
+    ("100000", 37, (5.2, 4.8, 15.2, 10.9, 11.4), (95, 8.7), (128, 3.2)),
+    ("arrondissement", 19, (8.3, 4.3, 34.6, 11.2, 13.0), (150, 10), (110, 7)),
+]
+# code, then mafrance.app's scores for safety and the environment: the lower, the better.
+MAFRANCE = [("13028", 171, 190), ("13022", 171, 77), ("92012", 103, 145), ("54395", 307, 217),
+            ("75115", 145, 149)]
 HOSPITALS = [
     ("emergency", "Centre Hospitalier de La Ciotat", LA_CIOTAT, 43.1793, 5.6095),
     ("maternity", "Centre Hospitalier de La Ciotat", LA_CIOTAT, 43.1796, 5.6055),
@@ -255,16 +263,6 @@ HOSPITALS = [
     ("emergency", "CHRU Nancy Hôpital Central", NANCY, 48.6840, 6.1895),
     ("maternity", "CHRU Nancy Maternité", NANCY, 48.6813, 6.1902),
 ]
-# The two scores of mafrance.app, the lower the better: ranked among the demo's
-# own communes of the same size, so out of three to five and not the country's.
-MAFRANCE = [("13028", 171, 190), ("13022", 171, 77), ("92012", 103, 145), ("54395", 307, 217),
-            ("75115", 145, 149),
-            *((f"{size[:3]}{i:02d}", safety + 40 * i, environment + 30 * i)
-              for size, safety, environment in (("20000", 112, 146), ("5000", 52, 144),
-                                                ("100000", 205, 150), ("arrondissement", 222, 121))
-              for i in range(3))]
-
-
 def build_living(con: Any) -> None:
     """The living conditions, in the tables their builder creates."""
     living = _load("build_living", "build_living.py")
@@ -278,17 +276,20 @@ def build_living(con: Any) -> None:
                          *(f"score_{s}" for s in living.SCORES), "score", "rank", "rank_of"),
                         figures[4:], strict=True))}
             for code, people, size, *figures in LIVING]
-    rows += [{"code_commune": f"{size[:3]}{i:02d}", "size_class": size,
-              **dict(zip((*rates, "doctors_10k"), medians, strict=True))}
-             for size, *medians in LIVING_PEERS for i in range(3)]
     for row in rows:
         con.execute(f"INSERT INTO ref_living ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                     list(row.values()))
     con.executemany("INSERT INTO ref_hospitals VALUES (?, ?, ?, ?, ?)", HOSPITALS)
     con.execute(_load("build_mafrance", "build_mafrance.py").DDL)
     con.executemany("INSERT INTO ref_mafrance VALUES (?, ?, ?)", MAFRANCE)
-    con.execute("INSERT INTO ref_mafrance_meta VALUES ('demo', ?, TIMESTAMP '2026-12-01 08:00:00')",
-                [len(MAFRANCE)])
+    for size, count, medians, safety, environment in LIVING_PEERS:
+        con.execute(f"INSERT INTO ref_living (code_commune, size_class, {', '.join(rates)}, doctors_10k) "
+                    "SELECT ? || '-' || i, ?, ?, ?, ?, ?, ? FROM range(?) t(i)",
+                    [size, size, *medians, count])
+        con.execute("INSERT INTO ref_mafrance SELECT ? || '-' || i, ? + ? * i, ? + ? * i "
+                    "FROM range(?) t(i)", [size, *safety, *environment, count])
+    con.execute("INSERT INTO ref_mafrance_meta SELECT 'demo', count(*), TIMESTAMP '2026-12-01 08:00:00' "
+                "FROM ref_mafrance")
     con.executemany("INSERT INTO ref_living_meta VALUES (?, 'demo', ?, ?, 0, current_timestamp)",
                     [("ssmsi", 2023, 2025), ("bpe", None, None)])
 

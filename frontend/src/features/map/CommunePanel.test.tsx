@@ -75,7 +75,7 @@ it('says what living there is like: rank, criteria, burglaries, emergencies', as
   expect(await screen.findByText('49/100')).toBeVisible()
   expect(sent(spy)).toEqual([ROUTE])
   expect(living()).toHaveTextContent(
-    '49/100 · 23e sur 39parmi les communes de plus de 100 000 habitants',
+    '49/100 · 23e sur 39parmi les communes de plus de 100 000 habitants, selon Arpent',
   )
   const criteria = screen.getByRole('list', { name: 'Détail du score' })
   expect([...criteria.children].map((li) => li.textContent)).toEqual([

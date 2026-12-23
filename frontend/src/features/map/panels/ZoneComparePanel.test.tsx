@@ -156,14 +156,15 @@ describe('ZoneComparePanel', () => {
       ['Sécurité', '29e sur 39', '—', '—', '—'],
       ['Environnement', '1er sur 39', '—', '—', '—'],
     ])
-    expect(within(panel).getByText('classement calculé par Arpent.')).toBeVisible()
-    expect(within(panel).getByText('un site indépendant.')).toBeVisible()
+    expect(within(panel).getByRole('group')).toHaveTextContent(
+      'Comment lire ces chiffresclassement calculé par Arpent.un site indépendant.',
+    )
   })
 
   it('has no table and no caveat when no zone is ranked', async () => {
     const panel = await open('Cadre de vie', [zone('01001', { living: VILLAGE })])
     expect(within(panel).queryByRole('table')).toBeNull()
-    expect(panel.querySelector('p')).toBeNull()
+    expect(within(panel).queryByRole('group')).toBeNull()
   })
 
   it('says each caveat of the ranking once', async () => {
