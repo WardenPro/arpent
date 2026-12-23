@@ -140,7 +140,7 @@ def _blank(code: str) -> dict[str, Any]:
     return {"code": code, "type": kind, "label": code, "commune": None,
             "code_commune": code[:5], "found": False, "lat": None, "lng": None,
             "bbox": None, "prices": None, "evolution": None, "dpe": None,
-            "rents": None, "yield": None, "living": None, "doctors": None, "errors": {}}
+            "rents": None, "yield": None, "living": None, "doctors": None}
 
 
 # ------------------------------------------------------------------ DVF

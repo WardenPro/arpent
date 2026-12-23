@@ -25,6 +25,7 @@ def world(tmp_path, monkeypatch):
 
 def test_a_ranked_commune_beside_those_of_its_size(world):
     out = living.commune(B)
+    assert (out["code_commune"], out["population"]) == (B, 120_000)
     assert out["peers"] == "communes de plus de 100 000 habitants"
     assert (out["score"], out["rank"], out["rank_of"], out["unranked"]) == (50, 2, 4, None)
     assert [(c["key"], c["label"], c["score"]) for c in out["criteria"]] == [
@@ -60,8 +61,15 @@ def test_a_village_says_why_it_has_no_rank_and_what_is_estimated(world):
     assert out["caveats"] == []
     counted, estimated = out["safety"]["caveats"]
     assert counted == living.SAFETY_CAVEAT
-    assert "(violences physiques hors famille)" in estimated
+    assert estimated == (
+        "non publié pour cette commune (violences physiques hors famille) : trop peu de faits. "
+        "Le chiffre est la moyenne des communes non publiées du département")
     assert out["mafrance"] is None  # no size to rank it in
+
+
+def test_the_estimated_rates_are_named_one_after_the_other():
+    assert "(cambriolages de logement, vols sans violence) :" in living._estimated_caveat(
+        ["Cambriolages de logement", "Vols sans violence"])
 
 
 def test_a_commune_lacking_a_criterion_says_so(world):

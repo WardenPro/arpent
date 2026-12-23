@@ -75,7 +75,9 @@ def commune(insee: str, lat: Optional[float] = None,
 
     Raises RuntimeError when the file has no such tables."""
     try:
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         rows = query("SELECT * FROM ref_living WHERE code_commune = ?", (insee,))
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         years = query("SELECT from_year, to_year FROM ref_living_meta WHERE source = 'ssmsi'")
     except duckdb.CatalogException as exc:
         raise RuntimeError(MISSING) from exc
