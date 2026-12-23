@@ -1,6 +1,7 @@
 import { SquarePen } from 'lucide-react'
 import { Link } from 'react-router'
 import { useChats } from '../../api/chats'
+import { DeleteChat } from '../../components/DeleteChat'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { formatDate } from '../../lib/format'
 import { byPeriod } from '../../lib/periods'
@@ -60,10 +61,13 @@ export function Conversations() {
               <h3 className="sticky top-0 bg-panel py-1 text-xs font-medium text-muted">{label}</h3>
               <ul aria-label={label}>
                 {items.map((c) => (
-                  <li key={c.id}>
+                  <li
+                    key={c.id}
+                    className="-mx-2 flex items-center rounded-lg pr-1 hover:bg-panel-hover"
+                  >
                     <Link
                       to={`/chat/${c.id}`}
-                      className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2 text-sm hover:bg-panel-hover"
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-sm"
                     >
                       {c.pending && (
                         <span
@@ -80,6 +84,7 @@ export function Conversations() {
                           : formatDate(c.updated_at)}
                       </span>
                     </Link>
+                    <DeleteChat chat={c} />
                   </li>
                 ))}
               </ul>

@@ -1,6 +1,6 @@
 import { ArrowLeft, Clock, MessageSquare, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import {
   useAgentTools,
   useAgents,
@@ -8,10 +8,11 @@ import {
   useDeleteAgent,
   useUpdateAgent,
 } from '../../api/agents'
-import { useCreateChat, useModels } from '../../api/chats'
+import { useModels } from '../../api/chats'
 import type { Agent } from '../../api/client'
 import { Modal } from '../../components/Modal'
 import { Skeleton } from '../../components/Skeleton'
+import { useAskInNewChat } from '../chat/useAskInNewChat'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentForm } from './AgentForm'
 import { draftOf, type AgentDraft } from './draft'
@@ -164,14 +165,9 @@ function Consults({ agent, all }: { agent: Agent; all: Agent[] }) {
 
 /** A question to try: one click opens a conversation with the agent and sends it. */
 function Examples({ agent }: { agent: Agent }) {
-  const create = useCreateChat()
-  const navigate = useNavigate()
+  const { ask, isPending, isError } = useAskInNewChat()
   const examples = agent.examples
   if (examples.length === 0) return null
-  const ask = (question: string) =>
-    create.mutate(agent.id, {
-      onSuccess: (c) => void navigate(`/chat/${c.id}`, { state: { send: question } }),
-    })
   return (
     <>
       <Heading>Essayer</Heading>
@@ -180,8 +176,8 @@ function Examples({ agent }: { agent: Agent }) {
           <li key={q}>
             <button
               type="button"
-              onClick={() => ask(q)}
-              disabled={create.isPending}
+              onClick={() => ask(q, agent.id)}
+              disabled={isPending}
               aria-label={`Demander : ${q}`}
               className="group flex w-full items-center gap-2 rounded-lg border border-line bg-bg px-3 py-2 text-left text-sm hover:bg-panel-hover disabled:opacity-60"
             >
@@ -195,7 +191,7 @@ function Examples({ agent }: { agent: Agent }) {
           </li>
         ))}
       </ul>
-      {create.isError && (
+      {isError && (
         <p role="alert" className="mt-2 text-sm">
           La conversation ne s’ouvre pas. Réessayez.
         </p>

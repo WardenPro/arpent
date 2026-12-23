@@ -7,11 +7,11 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from arpent.api import main
 from arpent.appdb import db
-from arpent.appdb.models import AgentRun, Chat
+from arpent.appdb.models import AgentRun, Chat, ChatMessage
 from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
@@ -267,6 +267,26 @@ def test_the_stop_endpoint():
     assert back["pending"] is None and back["chat"]["pending"] is False
     # The conversation is free again.
     assert c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": "Et Metz ?"}).status_code == 200
+
+
+def test_deleting_a_conversation_stops_the_answer_being_written():
+    app = app_with(delay=30)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+
+    async def delete_after_the_first_word():
+        # The endpoint's own pool: the poll is too slow to be what stops the turn.
+        pool = app.state.turns = turns.Turns(poll=60)
+        _, reading = _start(app, chat_id, pool)
+        assert (await reading.__anext__()).data["text"] == "Je regarde"
+        assert c.delete(f"/api/v1/chats/{chat_id}").status_code == 204
+        await asyncio.wait_for(asyncio.gather(*pool.tasks), 2)
+
+    asyncio.run(asyncio.wait_for(delete_after_the_first_word(), 10))
+    assert c.get("/api/v1/chats").json() == []
+    assert c.get("/api/v1/runs").json()[0]["status"] == "stopped"
+    with db.session() as s:
+        assert s.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat_id)).all() == []
 
 
 def test_a_tool_call_cut_short_is_answered_in_the_history():

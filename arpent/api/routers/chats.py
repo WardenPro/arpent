@@ -145,8 +145,13 @@ def rename_chat(chat_id: ChatId, body: ChatIn, db: DB, user: CurrentUser) -> Any
 
 
 @router.delete("/chats/{chat_id}", status_code=204, responses=_404)
-def delete_chat(chat_id: ChatId, db: DB, user: CurrentUser) -> Response:
+def delete_chat(chat_id: ChatId, request: Request, db: DB, user: CurrentUser) -> Response:
     chat = _own_chat(db, user, chat_id)
+    # Nobody will read an answer still being written: stop paying for it. A queued
+    # one has cost nothing, and ends by itself when claimed (`runs.execute`).
+    run = turns.pending(db, chat.id)
+    if run is not None and run.status == "running":
+        turns.stop(db, running(request), chat.id)
     # The images pasted here and never kept live only in this conversation.
     pasted = [d for d in service.joined_documents(db, chat).values() if d.chat_only]
     for doc in pasted:

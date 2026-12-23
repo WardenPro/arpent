@@ -565,6 +565,8 @@ describe('HomePage', () => {
     // Enter sends rather than breaking the line, and a blank box sends nothing.
     await user.keyboard('{Enter}')
     expect(question).toHaveValue('   ')
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+    expect(posts()).toBe(0)
     await user.type(question, 'Mon budget ?{Enter}')
     expect(question).toHaveValue('   Mon budget ?')
     await waitFor(() => expect(posts()).toBe(1))
@@ -574,12 +576,32 @@ describe('HomePage', () => {
     hold.release()
   })
 
-  it('says when the question could not be sent', async () => {
-    stubApi({ 'POST /api/v1/chats': () => ({ status: 500, body: { detail: 'boom' } }) })
+  it('opens one conversation for a double click', async () => {
+    const hold = holdReplies()
+    const spy = stubApi({ 'POST /api/v1/chats': hold.reply(CHAT) })
+    renderPage(<HomePage me={ME} />)
+    await userEvent.type(screen.getByLabelText('Votre question'), 'Mon budget ?')
+    const ask = screen.getByRole('button', { name: 'Demander à l’assistant' })
+    // Both clicks land before the button is drawn disabled.
+    act(() => {
+      ask.click()
+      ask.click()
+    })
+    await waitFor(() => expect(ask).toBeDisabled())
+    expect(sent(spy).filter((r) => r === 'POST /api/v1/chats')).toHaveLength(1)
+    hold.release()
+  })
+
+  it('says when the question could not be sent, and sends it again when asked', async () => {
+    const spy = stubApi({
+      'POST /api/v1/chats': () => ({ status: 500, body: { detail: 'boom' } }),
+    })
     renderPage(<HomePage me={ME} />)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Votre question'), 'Mon budget ?{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('Envoi impossible. Réessayez.')
+    await userEvent.click(screen.getByRole('button', { name: 'Demander à l’assistant' }))
+    await waitFor(() => expect(sent(spy).filter((r) => r === 'POST /api/v1/chats')).toHaveLength(2))
   })
 
   it('starts a conversation from the question box', async () => {
