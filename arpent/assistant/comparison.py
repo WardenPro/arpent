@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
+from itertools import combinations
 from typing import Any, Optional
 
 from .. import cars
@@ -172,7 +173,9 @@ def _name(n: int, c: dict[str, Any]) -> str:
 
 
 def _apart(label: str, values: list[Any], better: str) -> Optional[str]:
-    """« prix (€) : le 2 le plus bas, écart de 25000 »; None unless two are known and differ."""
+    """« prix (€) : le 2 le plus bas, écart de 25000 »; None unless two are known and differ.
+    Amounts that are not all one gap apart have the gap of each pair too (« 1-2 : 30 »): the
+    answer tells ads apart two by two, a sum the model must not do itself (`figures.py`)."""
     known = [v for v in values if v is not None]
     if len(known) < MIN_COMPARED or min(known) == max(known):
         return None
@@ -180,7 +183,12 @@ def _apart(label: str, values: list[Any], better: str) -> Optional[str]:
     which = " et ".join(f"le {n}" for n, v in enumerate(values, 1) if v == best)
     # equivalent mutant: the values have two decimals at most, their gap as well
     gap = round(max(known) - min(known), 2)
-    return f"{label} : {which} le plus {better}, écart de {gap:.10g}"
+    pairs = {f"{a}-{b}": f"{abs(v - w):.10g}"
+             for (a, v), (b, w) in combinations(enumerate(values, 1), 2)
+             if v is not None and w is not None and v != w} if "€" in label else {}
+    each = (f" ({', '.join(f'{k} : {v}' for k, v in pairs.items())})"
+            if len(set(pairs.values())) > 1 else "")
+    return f"{label} : {which} le plus {better}, écart de {gap:.10g}{each}"
 
 
 def _whole(v: Any) -> Optional[int]:
