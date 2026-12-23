@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CashflowFigures, CashflowItem } from '../../api/chats'
+import { Select } from '../../components/Select'
 import type { FurnishedChoice } from '../../lib/furnished'
 import { useDebounced } from '../../lib/useDebounced'
 import {
@@ -176,7 +177,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
       <Group legend="Le bien">
         <label className="col-span-full block">
           <span className="text-muted">État du logement pour ce loyer</span>
-          <select
+          <Select
             value={draft.furnished}
             onChange={(e) => change({ furnished: e.target.value as FurnishedChoice })}
             className={INPUT}
@@ -186,12 +187,12 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {PROPERTY.map(amount)}
         <label className="block">
           <span className="text-muted">Type de bien</span>
-          <select
+          <Select
             value={draft.property_type}
             onChange={(e) => change({ property_type: e.target.value })}
             className={INPUT}
@@ -202,7 +203,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="block">
           <span className="text-muted">Commune (code INSEE)</span>
@@ -239,7 +240,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
               <li key={n} aria-label={`Lot ${n + 1}`} className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className="text-muted">Nature</span>
-                  <select
+                  <Select
                     value={lot.kind}
                     onChange={(e) => changeLot(n, { kind: e.target.value as DraftLot['kind'] })}
                     className={INPUT}
@@ -249,7 +250,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
                         {label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label className="block">
                   <span className="text-muted">Libellé</span>
@@ -311,7 +312,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
         {LOAN.map(amount)}
         <label className="block">
           <span className="text-muted">Régime fiscal</span>
-          <select
+          <Select
             value={draft.tax_regime}
             onChange={(e) => change({ tax_regime: e.target.value })}
             className={INPUT}
@@ -322,11 +323,11 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="block">
           <span className="text-muted">Tranche d’imposition</span>
-          <select
+          <Select
             value={draft.tax_bracket_pct}
             onChange={(e) => change({ tax_bracket_pct: e.target.value })}
             className={INPUT}
@@ -337,7 +338,7 @@ export function CashflowEditor({ id, item, terms, onSave, onReset }: Props) {
                 {b} %
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="col-span-full flex items-center gap-2">
           <input

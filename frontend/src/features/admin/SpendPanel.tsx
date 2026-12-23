@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSpend } from '../../api/admin'
 import type { RunSpend, SpendLine } from '../../api/client'
+import { Select } from '../../components/Select'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 
 // A run costs a few cents: two decimals would show it as zero.
@@ -105,7 +106,7 @@ export function SpendPanel() {
         </h2>
         <div className="flex items-center gap-2 text-xs text-muted">
           <label htmlFor="spend-days">Période</label>
-          <select
+          <Select
             id="spend-days"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
@@ -116,7 +117,7 @@ export function SpendPanel() {
                 {d} jours
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
       {spend.isPending && <SpendSkeleton />}

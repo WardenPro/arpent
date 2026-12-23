@@ -17,4 +17,17 @@ export default tseslint.config(
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
     },
   },
+  {
+    files: ['src/**/*.tsx'],
+    ignores: ['src/components/Select.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXOpeningElement[name.name='select']",
+          message: 'Every dropdown is a <Select> (components/Select.tsx), never a bare <select>.',
+        },
+      ],
+    },
+  },
 )

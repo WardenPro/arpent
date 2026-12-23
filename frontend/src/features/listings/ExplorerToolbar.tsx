@@ -2,6 +2,7 @@ import { Bookmark, List, Map as MapIcon, RotateCcw, SlidersHorizontal } from 'lu
 import { formatCount } from '../../lib/format'
 import { SORT_LABELS, type Sort } from '../../lib/searchParams'
 import { SegButton, Segmented } from '../../components/Segmented'
+import { Select } from '../../components/Select'
 
 export type View = 'list' | 'map'
 type Mode = 'for_sale' | 'for_rent'
@@ -68,7 +69,7 @@ export function ExplorerToolbar(p: Props) {
         <label className="sr-only" htmlFor="sort">
           Trier par
         </label>
-        <select
+        <Select
           id="sort"
           value={p.sort}
           onChange={(e) => p.onSort(e.target.value as Sort)}
@@ -79,7 +80,7 @@ export function ExplorerToolbar(p: Props) {
               {label}
             </option>
           ))}
-        </select>
+        </Select>
         <Segmented label="Affichage">
           <SegButton active={p.view === 'list'} onClick={() => p.onView('list')}>
             <List size={15} /> Liste

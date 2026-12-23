@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useSaveSearch, WATCH_EVERY } from '../../api/account'
 import type { SavedSearch } from '../../api/client'
 import { Modal } from '../../components/Modal'
+import { Select } from '../../components/Select'
 
 interface Props {
   query: string
@@ -78,7 +79,7 @@ export function SaveSearchDialog({ query, suggestedName, onClose }: Props) {
               </label>
               <label className="flex items-center gap-1.5">
                 <span className="text-muted">Fréquence</span>
-                <select
+                <Select
                   value={every}
                   onChange={(e) => setEvery(Number(e.target.value) as typeof every)}
                   className="rounded-md border border-line bg-bg px-2 py-1"
@@ -88,7 +89,7 @@ export function SaveSearchDialog({ query, suggestedName, onClose }: Props) {
                       {label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             </div>
           )}

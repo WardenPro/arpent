@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import type { ListingFull, PurchaseBudget, RentBudget } from '../../api/client'
 import { useListingBudget } from '../../api/listings'
+import { Select } from '../../components/Select'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import {
   DURATIONS,
@@ -141,7 +142,7 @@ function Purchase({ id }: { id: string }) {
           />
         </Field>
         <Field label="Durée">
-          <select
+          <Select
             value={draft.years || text(budget?.years ?? null)}
             onChange={(e) => change({ years: e.target.value })}
             className={INPUT}
@@ -153,7 +154,7 @@ function Purchase({ id }: { id: string }) {
                 {years} ans
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field
           label="Taux (% par an)"

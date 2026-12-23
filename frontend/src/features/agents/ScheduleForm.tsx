@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import type { Agent } from '../../api/client'
+import { Select } from '../../components/Select'
 import { WEEKDAYS, ZONES } from './schedule-format'
 
 const field =
@@ -46,7 +47,7 @@ export function ScheduleForm(props: {
     <form onSubmit={submit} className="grid gap-3 p-4">
       <label className="grid gap-1 text-sm">
         Agent
-        <select
+        <Select
           required
           value={draft.agentId}
           onChange={(e) => set({ agentId: e.target.value })}
@@ -57,7 +58,7 @@ export function ScheduleForm(props: {
               {a.name}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label className="grid gap-1 text-sm">
         Question
@@ -100,13 +101,13 @@ export function ScheduleForm(props: {
         </label>
         <label className="grid gap-1 text-sm">
           Fuseau horaire
-          <select value={draft.tz} onChange={(e) => set({ tz: e.target.value })} className={field}>
+          <Select value={draft.tz} onChange={(e) => set({ tz: e.target.value })} className={field}>
             {ZONES.map((z) => (
               <option key={z} value={z}>
                 {z}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       <p className="text-xs text-muted">

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useTrackFavorite } from '../../api/account'
 import type { Favorite, FavoriteStage } from '../../api/client'
+import { Select } from '../../components/Select'
 import { refusal, STAGES } from '../../lib/tracking'
 
 /** Space opens the list, as Alt with an arrow does; the other keys step through the closed one. */
@@ -9,8 +10,9 @@ const opens = (e: { key: string; altKey: boolean }) =>
 
 /**
  * Where a favourite stands: a native list, so one gesture on a phone and the
- * keys one expects. On a closed list each arrow already changes the value: the
- * choice is then saved on Enter or when the field is left, not at every step.
+ * keys one expects. Where an arrow changes the closed list's value (browsers that
+ * keep their own list, `components/Select`), the choice is saved on Enter or when
+ * the field is left, not at every step.
  */
 export function StageSelect({
   favorite,
@@ -39,7 +41,7 @@ export function StageSelect({
     <div className="text-sm">
       <label className="flex items-center gap-2">
         {!bare && <span className="text-muted">Étape</span>}
-        <select
+        <Select
           value={chosen ?? favorite.stage}
           aria-label={`Étape : ${name}`}
           onPointerDown={() => (stepping.current = false)}
@@ -60,7 +62,7 @@ export function StageSelect({
               {label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       {track.isError && (
         <p role="alert" className="mt-1 text-xs text-accent-fg">

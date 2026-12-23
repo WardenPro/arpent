@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { useAgents } from '../../api/agents'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
+import { Select } from '../../components/Select'
 import { useAskInNewChat } from '../chat/useAskInNewChat'
 import { Conversations } from './Conversations'
 import { Favorites } from './Favorites'
@@ -61,8 +62,8 @@ function Ask() {
         <div className="mt-2 flex items-center justify-between gap-2">
           <label className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel-hover px-3 py-2 text-xs">
             <Sparkles size={16} className="shrink-0 text-accent-fg" />
-            <select
-              className="min-w-0 max-w-48 truncate bg-panel-hover"
+            <Select
+              className="max-w-60 min-w-0 rounded"
               aria-label="Choisir un agent"
               value={agentId}
               onChange={(e) => setAgentId(e.target.value)}
@@ -77,7 +78,7 @@ function Ask() {
                   </option>
                 ))}
               <option value={ALONE}>Assistant seul, sans spécialistes</option>
-            </select>
+            </Select>
           </label>
           <button
             type="submit"
