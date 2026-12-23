@@ -658,6 +658,58 @@ class ZoneYield(BaseModel):
     caveats: list[str] = []
 
 
+class LivingCriterion(BaseModel):
+    key: Literal["safety", "health", "shops", "leisure", "station"]
+    label: str
+    score: int
+
+
+class SafetyIndicator(BaseModel):
+    key: Literal["burglary", "violence", "theft", "damage"]
+    label: str
+    unit: str
+    # Mean yearly rate; when `published` is false, that of the department's
+    # communes too small for a figure of their own.
+    rate: Optional[float] = None
+    published: bool
+    peers_rate: Optional[float] = None
+
+
+class LivingSafety(BaseModel):
+    from_year: int
+    to_year: int
+    indicators: list[SafetyIndicator]
+
+
+class NearestHospital(BaseModel):
+    name: Optional[str] = None
+    distance_km: float
+
+
+class LivingHealth(BaseModel):
+    emergency: Optional[NearestHospital] = None
+    maternity: Optional[NearestHospital] = None
+    doctors_10k: Optional[float] = None
+    peers_doctors_10k: Optional[float] = None
+
+
+class Living(BaseModel):
+    """What living in a commune is like, beside the communes of its size
+    (`peers`). `score` and `rank` are Arpent's own, no official ranking; null
+    under 2 000 inhabitants, and `unranked` says why."""
+    code_commune: str
+    population: Optional[int] = None
+    peers: Optional[str] = None
+    score: Optional[int] = None
+    rank: Optional[int] = None
+    rank_of: Optional[int] = None
+    unranked: Optional[str] = None
+    criteria: list[LivingCriterion]
+    safety: LivingSafety
+    health: LivingHealth
+    caveats: list[str]
+
+
 class ZoneDoctors(BaseModel):
     radius_m: int
     n: int
@@ -678,6 +730,7 @@ class ZoneOut(BaseModel):
     dpe: Optional[ZoneDpe] = None
     rents: Optional[ZoneRents] = None
     yield_: Optional[ZoneYield] = Field(None, alias="yield")
+    living: Optional[Living] = None
     doctors: Optional[ZoneDoctors] = None
     # Source → message, for the sources that failed on this zone.
     errors: dict[str, str]

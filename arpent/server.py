@@ -170,6 +170,11 @@ async def dossier(
     - `market_stats`   the open-data price index for the commune.
     - `yield`          gross rental yield, when an INSEE code is known, with the
                        furnished and unfurnished sides (`by_furnishing`).
+    - `living`         when an INSEE code is known: the commune's rank among
+                       those of its size, recorded crime (burglaries,
+                       violence, thefts, damage), nearest emergency and
+                       maternity units, doctors per inhabitant. The rank is
+                       Arpent's, not an official one: quote `caveats`.
     - `cached_listings` what the local cache already holds nearby, and
                        `asking_12m`: the asking prices of the last twelve
                        months, ads removed since included (like a year of DVF,
@@ -196,7 +201,7 @@ async def dossier(
                        covers.
         lat, lng:      exact point, wins over `place`; on a land it also unlocks
                        the `parcel` block
-        insee:         INSEE code, unlocks the `yield` block
+        insee:         INSEE code, unlocks the `yield` and `living` blocks
         property_type: "house" | "apartment" | "land" | "parking" — decides
                        the price basis, so passing a plot as "house" compares
                        it to houses and returns nothing usable
@@ -215,7 +220,7 @@ async def dossier(
 
     Returns:
         {location, basis, unit, read_this_first[], prices, prices_bounded_on_m2,
-         risks, pois, dpe, market_stats, yield, cached_listings, parcel?,
+         risks, pois, dpe, market_stats, yield, living, cached_listings, parcel?,
          sources{}, cost}
     """
     from . import dossier as dossier_mod

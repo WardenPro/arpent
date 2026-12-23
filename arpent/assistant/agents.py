@@ -103,9 +103,10 @@ SEED: tuple[Seed, ...] = (
          examples=("Une Clio IV de 2017 à 9 000 € avec 80 000 km, c'est cher ?",
                    "Quelles Golf d'occasion sont sous leur prix attendu ?")),
     Seed("analyste-zone", "L'Analyste de zone", "AZ", "#0f5c66",
-         "Compare des communes et des quartiers : prix, risques, rendement.",
+         "Compare des communes et des quartiers : prix, rendement, risques, cadre de vie.",
          "Tu compares des zones entre elles, au rayon le plus fin qui garde assez "
-         "de ventes.",
+         "de ventes. Pour vivre dans une zone, tu ajoutes sécurité, hôpitaux et "
+         "cadre de vie (le bloc `living` du dossier).",
          "zone", (*_MARKET, "rental_yield", "rent_estimate", "georisques", "pois",
                   "list_poi_categories"),
          examples=("Annecy-le-Vieux ou Seynod pour acheter un T3 ?",

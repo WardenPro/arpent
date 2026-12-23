@@ -8,8 +8,8 @@ are what the price *is*.
 
 So this fans out instead: the DVF price on the right basis, the risk families
 that actually move a value, the commune's DPE stock, the gross rental yield, a
-few POI counts, and whatever the local cache already holds nearby — all in
-parallel, all isolated. One source failing (Overpass down, no DVF file, a
+few POI counts, the commune's living conditions (safety, hospitals, rank), and
+whatever the local cache already holds nearby — all in parallel, all isolated. One source failing (Overpass down, no DVF file, a
 commune outside ADEME) degrades its own block and nothing else; `sources` says
 which answered, which failed and why.
 
@@ -32,7 +32,7 @@ import logging
 import math
 from typing import Any, Optional
 
-from . import cars, market, parcel as parcel_mod, yields
+from . import cars, living, market, parcel as parcel_mod, yields
 from .geo import geocode as geo_geocode, pois as geo_pois
 from .opendata import (
     dpe_aggregate,
@@ -366,6 +366,8 @@ async def build(
         jobs["yield"] = asyncio.to_thread(
             yields.commune_yield, insee=where["insee"], furnished=furnished,
         )
+        # From the point of the dossier, not the middle of the commune.
+        jobs["living"] = asyncio.to_thread(living.commune, where["insee"], lat_f, lng_f)
     if scrape:
         # The only paid branch, and only on request: ~0.0015 $/page.
         jobs["live_listings"] = _live_search(
