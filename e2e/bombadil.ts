@@ -5,7 +5,8 @@
 //       http://127.0.0.1:8010/ e2e/bombadil.ts
 //
 // The import resolves inside the bombadil binary: nothing to install.
-import { type ActionTemplate, weighted } from '@antithesishq/bombadil/browser'
+import { always, eventually } from '@antithesishq/bombadil'
+import { type ActionTemplate, extract, weighted } from '@antithesishq/bombadil/browser'
 import { defaultActions } from '@antithesishq/bombadil/browser/defaults'
 
 export {
@@ -31,3 +32,10 @@ export const exploration = weighted([
   [50, defaultActions.filter((action) => !signsOut(action))],
   [1, 'Wait'],
 ])
+
+// Waiting must not hide a page that never comes: every screen of the site has
+// something to click or type in, the login page included.
+const usable = extract(
+  (state) => state.document.querySelector('a[href], button, input, textarea') !== null,
+)
+export const neverStaysBlank = always(eventually(() => usable.current).within(30, 'seconds'))
