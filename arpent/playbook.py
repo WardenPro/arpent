@@ -207,9 +207,18 @@ _LOCATION = """\
    **Loyer charges comprises** (« CC », ou un total qui additionne des loyers
    HC et CC) : le total en `rent_monthly`, les charges qu'il contient en
    `rent_charges_monthly` — elles ne sont pas un revenu. Montant inconnu :
-   dis-le, et cite-le parmi les chiffres à obtenir. **Immeuble entier**
+   dis-le, et cite-le parmi les chiffres à obtenir. Un loyer de
+   `rent_estimate` est toujours dans ce cas. **Immeuble entier**
    (plusieurs logements vendus ensemble) : `units=<nombre de logements>`,
-   l'assurance et l'entretien par défaut sont alors ceux d'un immeuble.
+   l'assurance et l'entretien par défaut sont alors ceux d'un immeuble. Ce
+   nombre vient de l'annonce ou de la personne : jamais déduit des pièces, de
+   la surface, ni de ce qu'on « pourrait » y créer. L'annonce ne le dit pas :
+   `property_type="building"` sans `units`, et demande-le. Un **local
+   commercial** n'est pas un logement : un lot `kind: "local"`, un loyer de
+   bail commercial (`rent_estimate` ne vaut que pour un logement), jamais de
+   LMNP. Loyer estimé d'un immeuble : un appel par logement avec SA surface,
+   jamais la surface totale ; des surfaces de l'annonce qui ne s'additionnent
+   pas se disent.
    **Maison** (annonce de maison) : `property_type="house"` — pas de
    copropriété, mais assurance et entretien d'une maison. **Travaux** :
    `works_cost=<montant>` dès que l'annonce ou la personne en annonce, ou
@@ -224,10 +233,13 @@ _LOCATION = """\
    `present_cashflow` ; elle est alors estimée sur les taux de la commune
    (`property_tax_estimate`) au lieu d'un mois de loyer. C'est une
    estimation : cite sa fourchette et demande l'avis de taxe foncière.
-   **Une annonce précise** (immeuble, « vendu loué », appartement et garage) :
+   **Une annonce précise** (immeuble, « vendu loué », appartement et garage),
+   ou chacun des immeubles d'une sélection :
    `listing_facts(listing_id)` D'ABORD — il lit dans le texte les loyers par
    lot (HC ou CC), garages et caves loués, charges, taxe foncière, nombre de
-   logements, chacun avec sa `quote`. Passe `lots` tels quels avec
+   logements, locaux commerciaux (`shops`), travaux annoncés (`works`),
+   chacun avec sa `quote`. Des travaux sans montant (« toiture à prévoir ») :
+   dis-le dans ton avis et demande un devis. Passe `lots` tels quels avec
    `listing_id` (plus `units`, `property_tax_annual`), et complète les lots
    que l'annonce ne chiffre pas avec `source: "estime"` (`rent_estimate`) ou
    `"utilisateur"`. Ne recopie ni n'additionne jamais un loyer toi-même : un

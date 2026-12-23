@@ -1531,8 +1531,11 @@ async def rental_cashflow(
       counted as income. CC with charges unknown: say so, never sum silently
     - units: number of dwellings when several are sold together (immeuble de
       rapport, « vendu loué », « 3 appartements »): no co-ownership, so the
-      insurance and upkeep defaults are a whole building's
-    - property_type: apartment (default) | house | building (with units ≥ 2).
+      insurance and upkeep defaults are a whole building's. Only a number the
+      ad or the person gives, never deduced from the rooms, the surface or
+      what could be created there; a shop is no dwelling (a lot `local`).
+      Unknown: property_type "building" alone
+    - property_type: apartment (default) | house | building (sold whole).
       A house has no co-ownership but a dearer landlord insurance and upkeep
       (roof, front, grounds): pass it for every house ad
     - works_cost: works at purchase (renovation, a DPE F or G to bring up —
@@ -1540,6 +1543,9 @@ async def rental_cashflow(
       person mentions). works_financed (default true): in the loan, else paid
       on top of the down payment. First year: deducted in réel (the loss off
       the other income up to 10 700 €), depreciated in LMNP réel, nothing in micro
+    - listing_id: always pass it for an ad: its taxe foncière stands for the
+      one not given, `units` the ad contradicts is refused, and `warnings`
+      say what the ad announces that the sums leave out (works, a shop)
     - insee, surface: the commune and the m² habitable (all dwellings): with
       no property_tax_annual, the taxe foncière is the commune's estimate
       (`property_tax_estimate`, TEOM left out as the tenant pays it back)
@@ -1563,9 +1569,12 @@ async def rental_cashflow(
     Quote `summary`, the `assumptions` and every `warnings`. The numbers are a
     calculation, not an opinion: give yours as well (`next`).
     """
-    from .listing_facts import verify_lots
+    from .listing_facts import checks, contradiction, for_card, from_ad, verify_lots
     from .tools import borrowing, cashflow
 
+    # The ad, read once: what it says, and what the lots quote from it.
+    found = await asyncio.to_thread(_cached_texts, [listing_id]) if listing_id else {}
+    ad = for_card(found[listing_id]) if listing_id and found.get(listing_id) else None
     try:
         given: dict[str, Any] = {
             "co_ownership_annual": co_ownership_annual, "property_tax_annual": property_tax_annual,
@@ -1578,11 +1587,13 @@ async def rental_cashflow(
         if (rent_monthly is None) == (lots is None):
             raise ValueError("rent_monthly ou lots, l'un des deux (pas les deux : un loyer "
                              "par lot ne s'ajoute pas à un total)")
+        if why := contradiction(ad, units, lots is not None):
+            raise ValueError(why)
         if rent_monthly is not None:
-            home = cashflow.Rental(price, rent_monthly, **given)
+            home = cashflow.Rental(price, rent_monthly, **{**given, **from_ad(ad, given)})
         else:
             parsed = cashflow.lots_from(lots)
-            why = await asyncio.to_thread(verify_lots, parsed, listing_id, _cached_texts)
+            why = verify_lots(parsed, listing_id, lambda ids: found)
             if why:
                 return {"error": f"invalid lots: {why}"}
             home = cashflow.Rental.from_lots(price, parsed, **given)
@@ -1591,7 +1602,8 @@ async def rental_cashflow(
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
     estimate = None
-    if property_tax_annual is None and insee:
+    ad_tax = ad["property_tax_annual"] if ad else None
+    if property_tax_annual is None and ad_tax is None and insee:
         from . import property_tax
 
         # home.units: the dwellings of the lots when `units` is not given.
@@ -1606,9 +1618,12 @@ async def rental_cashflow(
         out = cashflow.rental_cashflow(home, tax, terms, down_payment, monthly_payment,
                                        works_financed=works_financed,
                                        property_tax_estimate=estimate,
-                                       furnished_premium=premium)
+                                       furnished_premium=premium, property_tax_ad=ad_tax)
     except ValueError as e:
         return {"error": f"invalid input: {e}"}
+    out["warnings"] = checks(ad, {
+        "units": home.units, "lots": out.get("lots"), "works_cost": works_cost,
+        "property_tax_annual": out["figures"]["property_tax_annual"]}) + out["warnings"]
     if listing_id:
         out["listing_id"] = listing_id
     return out
@@ -1631,7 +1646,9 @@ async def listing_facts(listing_id: str, part: int = 1) -> dict:
 
     For the cash-flow of an ad (a building, a flat « vendu loué »): its lots
     and their rents (HC or CC), charges, rented garages, taxe foncière,
-    « vendu loué », DPE, each with `quote`, the exact passage of the ad.
+    « vendu loué », DPE, the shops (`shops`) and works (`works`) it announces,
+    each with `quote`, the exact passage of the ad. `units` is what exists,
+    not what could be created: null, the ad does not say, and neither do you.
     Pass `facts.lots` as they are to `rental_cashflow(lots=…, listing_id=…)`
     (and `units`, `property_tax_annual`); add the lots the ad does not price
     with `source: "estime"`. `listing.furnished` (true, false, or null when the

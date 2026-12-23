@@ -75,6 +75,28 @@ function tile(card: HTMLElement, label: string) {
   return within(card).getByText(label, { selector: 'dt' }).nextElementSibling as HTMLElement
 }
 
+describe('what the ad says and the result does not hold', () => {
+  const roof =
+    'Travaux annoncés, pas comptés ici : toiture (« Toiture à prévoir. »). Aucun montant donné : devis à demander.'
+
+  it('says it above the figures, never folded under the month', () => {
+    draw({ ...BLOCK, items: [item('Immeuble', 125, { checks: [roof, 'Local commercial.'] })] })
+    const card = article('Immeuble')
+    expect(within(card).getByText('À vérifier avant de s’y fier')).toBeVisible()
+    const list = within(card).getByRole('list', { name: 'À vérifier' })
+    expect(within(list).getAllByRole('listitem').map(flat)).toEqual([roof, 'Local commercial.'])
+    expect(list.closest('details')).toBeNull()
+    expect(
+      list.compareDocumentPosition(within(card).getByText('Avant impôt', { selector: 'dt' })),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it.each([undefined, []])('says nothing when there is nothing to check (%o)', (checks) => {
+    draw({ ...BLOCK, items: [item('F2', 12, { checks })] })
+    expect(screen.queryByText('À vérifier avant de s’y fier')).toBeNull()
+  })
+})
+
 describe('money', () => {
   it('writes amounts whole, a true minus first, and rates the French way', () => {
     expect(eur(-1274)).toBe('−1\u202f274\u00a0€')

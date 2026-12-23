@@ -13,12 +13,15 @@ First year of ownership, French rules (2026 orders of magnitude):
   total adding « HC » and « CC » rents) has its recoverable charges taken
   out first (`rent_charges_monthly`), as they pay the tenants' own bills;
 - rent collected = rent × (12 − vacant months) × (1 − unpaid provision);
-- owner's costs: taxe foncière (the one given; else the commune's estimate
-  from `arpent.property_tax`, when the caller passes it; else one month of
-  rent), non-recoverable co-ownership charges,
+- owner's costs: taxe foncière (the one given; else the one the ad says; else
+  the commune's estimate from `arpent.property_tax`, when the caller passes
+  them; else one month of rent), non-recoverable co-ownership charges,
   landlord insurance (PNO), management fees, upkeep provision. A whole
   building (`units` ≥ 2) has no co-ownership: its owner insures and keeps up
-  the whole of it, so the insurance and upkeep defaults are a building's; a
+  the whole of it, so the insurance and upkeep defaults are a building's —
+  also for one flat over a shop (`lots`), or when nobody said how many
+  dwellings it has (`property_type="building"` alone): a count is never asked
+  for at the price of inventing one; a
   house (`property_type="house"`) has none either, and its own defaults;
 - works at purchase (`works_cost`): paid by the loan (`works_financed`) or the
   down payment, counted in the investment; deducted the first year in réel,
@@ -34,7 +37,9 @@ First year of ownership, French rules (2026 orders of magnitude):
   I-3°): an income-tax saving at the marginal rate, counted; the rest of the
   loss, carried forward, is mentioned, not computed.
   The four regimes are computed side by side (`regimes`), and a better one
-  than the regime chosen is said;
+  than the regime chosen is said. A regime the rents are not allowed is never
+  the headline: above the ceiling of a micro regime the sums run on its réel,
+  and a shop is never let as LMNP;
 - furnished or not (`furnished`): the state the rent given stands for. A
   furnished home rents for more, so when it is known the regimes of the other
   state are compared on that rent moved by the premium, and say so
@@ -62,6 +67,10 @@ SHORT = {"micro_foncier": "nu micro", "reel": "nu réel", "lmnp_micro": "LMNP mi
          "lmnp_reel": "LMNP réel"}
 ALLOWANCE = {"micro_foncier": 0.30, "lmnp_micro": 0.50}
 MICRO_CEILING = {"micro_foncier": 15_000, "lmnp_micro": 77_700}
+# What the law puts in the place of a regime not allowed: the réel above a micro
+# ceiling, the location nue for a shop.
+REEL_OF = {"micro_foncier": "reel", "lmnp_micro": "lmnp_reel"}
+BARE_OF = {"lmnp_micro": "micro_foncier", "lmnp_reel": "reel"}
 TAX_BRACKETS = (0, 11, 30, 41, 45)
 SOCIAL_PCT = 17.2
 # LMNP réel: the building (not the land, ~15 % of the price) over 30 years,
@@ -205,6 +214,7 @@ class Rental:
     lots: tuple[Lot, ...] = ()
     furnished: Optional[bool] = None  # the state the rent stands for; None, not said
     furnished_premium_pct: Optional[float] = None  # rent_estimate's; None, the national one
+    shops: int = 0  # « local commercial », beside the dwellings: the lots', or the ad's
 
     @property
     def kind(self) -> str:
@@ -217,10 +227,28 @@ class Rental:
         """How many dwellings are sold together: one when not said."""
         return int(self.units or 1)
 
+    @property
+    def premises(self) -> int:
+        """Dwellings and shops of a building, each insured: at least the two it
+        takes to make one, when their number is not known."""
+        return max(2, int(self.units or 0) + self.shops)
+
+    @property
+    def described(self) -> str:
+        """« Immeuble entier de 4 logements », « … (1 logement et 1 local commercial) »."""
+        homes = int(self.units or 0)
+        if not self.shops:
+            return f"de {homes} logement{'s' if homes > 1 else ''}" if homes else (
+                "(nombre de logements non donné)")
+        shops = f"{self.shops} {'locaux commerciaux' if self.shops > 1 else 'local commercial'}"
+        said = f"{homes} logement{'s' if homes > 1 else ''}" if homes else "logements non comptés"
+        return f"({said} et {shops})"
+
     @classmethod
     def from_lots(cls, price: float, lots: tuple[Lot, ...], **given: Any) -> Rental:
         """The property let lot by lot: its rent is the lots' rents hors charges,
-        its charges theirs; several dwellings make a building unless `units` says."""
+        its charges theirs; several dwellings, or one and a shop, make a building
+        unless `units` or `property_type` says."""
         if not lots:
             raise ValueError("lots : au moins un lot")
         if given.get("rent_charges_monthly") is not None:
@@ -230,8 +258,12 @@ class Rental:
         rent = sum(lot.rent_monthly for lot in lots)
         charges = sum(lot.charges_monthly for lot in lots)
         homes = sum(1 for lot in lots if lot.kind == "logement")
-        if given.get("units") is None and homes > 1:
+        shops = sum(1 for lot in lots if lot.kind == "local")
+        if given.get("units") is None and homes and homes + shops > 1:
             given["units"] = homes
+        if given.get("property_type") is None and homes + shops > 1:
+            given["property_type"] = "building"
+        given["shops"] = shops
         return cls(price, rent + charges, rent_charges_monthly=charges or None, lots=lots,
                    **given)
 
@@ -284,8 +316,6 @@ class Rental:
             raise ValueError(f"property_type inconnu : {self.property_type} "
                              f"({', '.join(PROPERTY_TYPES)})")
         several = (self.units or 1) > 1
-        if self.property_type == "building" and not several:
-            raise ValueError("property_type building : passe units, le nombre de logements (2 ou plus)")
         if self.property_type in ("apartment", "house") and several:
             raise ValueError(f"units {self.dwellings} avec property_type {self.property_type} : "
                              "plusieurs logements vendus ensemble, c'est property_type building")
@@ -331,9 +361,12 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
                     monthly_payment: Optional[float] = None,
                     works_financed: bool = True,
                     property_tax_estimate: Optional[dict[str, Any]] = None,
-                    furnished_premium: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """`property_tax_estimate`: what `property_tax.for_cashflow` answered for
-    the commune, used when no taxe foncière was given. Its TEOM is left out:
+                    furnished_premium: Optional[dict[str, Any]] = None,
+                    property_tax_ad: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """`property_tax_ad`: the taxe foncière the ad says, {amount, quote}
+    (`listing_facts`), used when none was given: it is this property's, where
+    the estimate is the commune's. `property_tax_estimate`: what `property_tax.for_cashflow` answered for
+    the commune, used when neither gave one. Its TEOM is left out:
     the tenant pays it back with the charges. An answer with an `error` keeps
     the month of rent, and says why. `furnished_premium`: `rents.premium` for
     the commune, when the caller knows it; else the national one."""
@@ -347,11 +380,14 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         if home.maintenance_pct is None:
             maintenance = DEFAULTS[f"{home.kind}_maintenance_pct"]
         if home.insurance_annual is None:
-            insurance = (DEFAULTS["building_insurance_per_unit"] * home.dwellings
+            insurance = (DEFAULTS["building_insurance_per_unit"] * home.premises
                          if home.building else DEFAULTS["house_insurance_annual"])
     co_ownership = _pick(home.co_ownership_annual, "co_ownership_annual", used)
     estimated, missed = None, None
-    if home.property_tax_annual is None:
+    ad_tax = property_tax_ad if home.property_tax_annual is None else None
+    if ad_tax is not None:
+        property_tax = float(ad_tax["amount"])
+    elif home.property_tax_annual is None:
         used.append("property_tax_annual")
         if property_tax_estimate is not None and "error" in property_tax_estimate:
             missed = property_tax_estimate["error"]
@@ -384,6 +420,11 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
 
     collected, costs = costs_of(rent)
     owner_costs = sum(costs.values())
+    asked = regime
+    if home.shops:
+        regime = BARE_OF.get(regime, regime)
+    if collected > MICRO_CEILING.get(regime, math.inf):
+        regime = REEL_OF[regime]
 
     # The loan: the payment given (its capital is found back from it, for the
     # interest a réel regime deducts), or the one the price and the works ask
@@ -447,7 +488,8 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     clash = home.furnished is not None and home.furnished != _is_furnished(regime)
     regimes = []
     for name in REGIMES:
-        its_rent = rent if clash or premium is None else home.rent_as(
+        allowed = not (home.shops and _is_furnished(name))
+        its_rent = rent if clash or premium is None or not allowed else home.rent_as(
             _is_furnished(name), premium["pct"])
         its_collected, its_costs = costs_of(its_rent)
         its_owner_costs = sum(its_costs.values())
@@ -455,7 +497,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         regimes.append({
             "regime": name, "label": REGIMES[name], "short": SHORT[name],
             "chosen": name == regime,
-            "available": its_collected <= MICRO_CEILING.get(name, math.inf),
+            "available": allowed and its_collected <= MICRO_CEILING.get(name, math.inf),
             "income_tax": round(other / 12),
             "cashflow_after_tax": round(
                 (its_collected - its_owner_costs - payment * 12 - other) / 12),
@@ -516,6 +558,8 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
     if works:
         out["works"] = {"cost": round(works), "financed": works_financed,
                         "tax": WORKS_TAX[regime]}
+    if ad_tax is not None:
+        out["property_tax_ad"] = {"amount": round(property_tax), "quote": ad_tax["quote"]}
     if estimated is not None:
         est = estimated["estimate"]
         out["property_tax_estimate"] = {
@@ -528,7 +572,7 @@ def rental_cashflow(home: Rental, tax: Tax, terms: borrowing.LoanTerms,
         out["lots"] = [lot.as_dict() for lot in home.lots]
     out["assumptions"] = _assumptions(home, terms, out, used, vacancy, unpaid, maintenance,
                                       management, regime, bracket, tax.social_pct, notary)
-    out["warnings"] = _warnings(home, regime, collected, deficit, imputed, bracket,
+    out["warnings"] = _warnings(home, asked, regime, collected, deficit, imputed, bracket,
                                 before_tax, used)
     if missed:
         out["warnings"].append(f"Taxe foncière non estimée ({missed}) : un mois de loyer "
@@ -630,7 +674,7 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
                      f"{_eur(home.rent_charges_monthly)} de charges récupérables retirées : "
                      f"{_eur(home.rent_hc)} hors charges retenus.")
     if home.building and "co_ownership_annual" in used:
-        co_ownership = (f"Immeuble entier de {home.dwellings} logements : pas de copropriété, "
+        co_ownership = (f"Immeuble entier {home.described} : pas de copropriété, "
                         "le gros entretien des parties communes (toiture, façade, réseaux) "
                         "est compté dans l'entretien.")
     elif home.kind == "house" and "co_ownership_annual" in used:
@@ -672,6 +716,8 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
 
 
 def _property_tax_line(out: dict[str, Any], amount: float, tag: str) -> str:
+    if ad := out.get("property_tax_ad"):
+        return f"Taxe foncière {_eur(amount)} par an, lue dans l'annonce (« {ad['quote']} »)."
     est = out.get("property_tax_estimate")
     if est is None:
         return f"Taxe foncière {_eur(amount)} par an{tag}."
@@ -720,13 +766,17 @@ def _lots_line(home: Rental) -> str:
     return f"Loyers par lot : {each} — {_eur(home.rent_hc)} hors charges par mois{extra}."
 
 
-def _warnings(home: Rental, regime: str, collected: float, deficit: float, imputed: float,
+def _warnings(home: Rental, asked: str, regime: str, collected: float, deficit: float, imputed: float,
               bracket: int, before_tax: float, used: list[str]) -> list[str]:
     warn = []
-    ceiling = MICRO_CEILING.get(regime)
-    if ceiling and collected > ceiling:
-        warn.append(f"Loyers au-dessus de {_eur(ceiling)} : le régime micro n'est plus "
-                    "possible, le réel s'applique.")
+    if home.shops:
+        warn.append("Local commercial : il ne se loue pas en LMNP, les régimes du meublé sont "
+                    "écartés pour l'ensemble ; un logement meublé à côté en relèverait seul, "
+                    "calcul à part.")
+    micro = BARE_OF.get(asked, asked) if home.shops else asked
+    if micro != regime:
+        warn.append(f"Loyers au-dessus de {_eur(MICRO_CEILING[micro])} : le régime micro n'est "
+                    "plus possible, le calcul est fait au réel.")
     if deficit and regime == "reel":
         rest = deficit - imputed
         carried = (f" ; le reste ({_eur(rest)}) se reporte sur les revenus fonciers des "

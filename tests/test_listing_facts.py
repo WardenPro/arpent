@@ -248,7 +248,8 @@ def test_a_clause_up_to_the_longest_quote_is_quoted_whole(size):
 # ------------------------------------------------------------------ extract, ad by ad
 
 NOTHING = {"units": None, "lots": [], "rent_total": None, "charges": None,
-           "property_tax_annual": None, "rented": None, "dpe": None, "unclear": []}
+           "property_tax_annual": None, "rented": None, "dpe": None, "shops": None,
+           "works": [], "unclear": []}
 
 
 def read(label, rent, quote, kind="logement", basis=None, charges=None, amount=None,
@@ -350,6 +351,7 @@ ADS = {
         "unclear": [doubt("places de parking", PLACES_EACH,
                           "40 € chacun sans leur nombre : un seul compté, à confirmer", 40)]}),
     "locaux-each": (None, "2 locaux commerciaux loués 800 € HC chacun.", {
+        "shops": {"value": 2, "quote": "2 locaux commerciaux loués 800 € HC chacun."},
         "lots": [read(f"local {n}/2", 800, "2 locaux commerciaux loués 800 € HC chacun.",
                       kind="local", basis="hc") for n in (1, 2)]}),
     "n-times-a-rent": (None, "4 box loués 4 X 55 €.", {
@@ -369,6 +371,7 @@ ADS = {
     "a-local-without-hc-or-cc": (None, "Local commercial loué 850 € par mois.", {
         "lots": [read("local commercial", 850, "Local commercial loué 850 € par mois.",
                       kind="local")],
+        "shops": {"value": 1, "quote": "Local commercial loué 850 € par mois."},
         "unclear": [doubt("local commercial", "Local commercial loué 850 € par mois.",
                           lf.BASIS_UNKNOWN, 850)]}),
     "a-garage-rented-by-the-year": (None, "Garage loué 610 € par an.", {
@@ -497,7 +500,10 @@ ADS = {
                           "plusieurs nombres de logements : 2, 3")]}),
     "two-numbers-of-flats-in-two-places": (
         "Immeuble 4 appartements", "Immeuble de 3 logements, un local commercial au RDC.", {
-            "unclear": [doubt("nombre de logements", "Immeuble 4 appartements / Immeuble de 3 "
+            "shops": {"value": 1, "quote": "Immeuble de 3 logements, un local commercial au RDC."},
+            "unclear": [doubt("local commercial", "Immeuble de 3 logements, un local "
+                              "commercial au RDC.", lf.SHOP),
+                        doubt("nombre de logements", "Immeuble 4 appartements / Immeuble de 3 "
                               "logements, un local commercial au RDC.",
                               "plusieurs nombres de logements : 3, 4")]}),
     "fifty-flats": (None, "Résidence de 50 logements.", {
@@ -798,3 +804,163 @@ def test_what_verify_lots_says():
     assert lf.verify_lots([lot(380, quote="loué 410 € HC", charges=30, label="T3")], "m1",
                           texts) == ("lot 1 (T3) : « loué 410 € HC » donne déjà un loyer hors "
                                      "charges : rent_monthly = 410 €, sans en retirer de charges")
+
+
+# ------------------------------------------------------------------ what a building holds
+
+# A building of Frévent (62), one flat over a shop, was computed as four flats
+# at the commune's average taxe foncière, its roof unmentioned. The passages
+# below are written after what its ad says, not copied from it.
+FREVENT = ("Immeuble 220 m²\nImmeuble comprenant 1 local commercial de 138 m² (bail jusqu'en "
+           "09/2027) et 1 appartement de 135 m². Taxe foncière : 2 200 €. Toiture à prévoir.")
+FREVENT_SOLD = ("Immeuble comprenant 1 local commercial de 138 m² (bail jusqu'en 09/2027) et 1 "
+                "appartement de 135 m².")
+
+
+def test_a_flat_over_a_shop_is_one_dwelling_a_shop_a_tax_and_a_roof():
+    f = facts(FREVENT)
+    assert f["units"] == {"value": 1, "quote": FREVENT_SOLD}
+    assert f["shops"] == {"value": 1, "quote": FREVENT_SOLD}
+    assert f["property_tax_annual"] == {"amount": 2200, "quote": "Taxe foncière : 2 200 €."}
+    assert f["works"] == [{"what": "toiture", "amount": None, "quote": "Toiture à prévoir."}]
+    assert f["unclear"] == [
+        doubt("local commercial", FREVENT_SOLD, lf.SHOP),
+        doubt("travaux", "Toiture à prévoir.",
+              "toiture : annoncé sans montant, devis à demander")]
+    assert lf.for_card(FREVENT) == {
+        k: f[k] for k in ("property_tax_annual", "units", "shops", "works")}
+
+
+@pytest.mark.parametrize("text", [
+    "Immeuble avec possibilité de créer 4 appartements.", "Peut être divisé en 4 logements",
+    "Immeuble de rapport, 4 logements possibles.", "Permis accordé pour 4 logements",
+    "Plateau transformable en 4 studios", "Jusqu'à 4 logements", "4 appartements à créer"])
+def test_the_dwellings_a_building_could_hold_are_not_those_it_has(text):
+    f = facts(text)
+    assert f["units"] is None and f["unclear"] == [doubt("nombre de logements", text, lf.COULD_BE)]
+
+
+@pytest.mark.parametrize("text,units", [
+    ("Immeuble divisé en 4 appartements", 4), ("Ancienne ferme aménagée en 4 logements", 4),
+    ("Immeuble de 3 appartements. Possibilité d'en créer un autre.", 3),
+    ("Un T2 au 1er, un T3 au 2e, un commerce en RDC", None),  # two named: no count of one
+    ("Un appartement de 60 m²", None),  # a flat's own ad
+    ("Local commercial et possibilité de créer un logement", None)])
+def test_the_dwellings_a_building_has(text, units):
+    assert (facts(text)["units"] or {"value": None})["value"] == units
+
+
+@pytest.mark.parametrize("text,shops", [
+    ("Local commercial au RDC", 1), ("Deux locaux commerciaux et un appartement", 2),
+    ("Un appartement et une boutique", 1), ("Commerce au rez-de-chaussée, logement au 1er", 1),
+    ("Murs commerciaux. 3 locaux commerciaux loués.", 3), ("Bail commercial en cours", 1),
+    ("Proche commerces et écoles", None), ("À deux pas d'un commerce", None),
+    ("Local à vélos, un bureau", None), ("Possibilité de créer un local commercial", None)])
+def test_the_shops_sold_with_it(text, shops):
+    assert (facts(text)["shops"] or {"value": None})["value"] == shops
+
+
+@pytest.mark.parametrize("text,tax", [
+    ("Taxes foncières : 2 200 €", 2200), ("taxe fonciére 2200 €", 2200),
+    ("2 200 € de taxe foncière", 2200), ("2 200 € par an de taxe foncière", 2200),
+    ("Taxe foncière : 2200", 2200), ("Taxe foncière 2200. Belle vue.", 2200),
+    ("Taxe foncière 1 250,50", 1250.5), ("Taxe foncière 2025 : 2 200 €", 2200),
+    ("Taxe foncière 2025", None), ("Taxe foncière 12 %", None), ("Taxe foncière 90", None),
+    ("Loyer 650 € HC taxe foncière 900 €", 900)])
+def test_the_ways_an_ad_writes_its_tax(text, tax):
+    assert (facts(text)["property_tax_annual"] or {"amount": None})["amount"] == tax
+
+
+@pytest.mark.parametrize("text,works", [
+    ("Toiture à prévoir", [("toiture", None)]), ("Refaire la toiture", [("toiture", None)]),
+    ("La toiture est en mauvais état", [("toiture", None)]),
+    ("Travaux de toiture nécessaires", [("toiture", None)]),
+    ("Toiture, façade et électricité à refaire",
+     [("toiture", None), ("façade", None), ("électricité", None)]),
+    ("Travaux à prévoir :\n- toiture\n- façade\nChauffage gaz.",
+     [("toiture", None), ("façade", None)]),
+    ("À prévoir : toiture, menuiseries", [("toiture", None), ("menuiseries", None)]),
+    ("Toiture refaite en 2015 et façade à refaire", [("façade", None)]),
+    ("Appartement à rénover, chauffage gaz", [("travaux", None)]),
+    ("Gros travaux à prévoir. Toiture à refaire.", [("toiture", None)]),
+    ("Toiture à refaire (devis 15 000 €), prix 130 000 €", [("toiture", 15000)]),
+    ("Prix 130 000 €, toiture à refaire", [("toiture", None)]),
+    ("Toiture et façade à refaire : 20 000 €", [("toiture", 20000), ("façade", None)]),
+    ("Travaux de toiture réalisés en 2020", []), ("Toiture neuve. Rien à prévoir.", []),
+    ("Aucuns travaux à prévoir", []), ("Ne nécessite aucuns travaux", []),
+    ("Belle toiture en ardoise", []), ("Visite à prévoir", [])])
+def test_the_works_an_ad_announces(text, works):
+    assert [(w["what"], w["amount"]) for w in facts(text)["works"]] == works
+
+
+def test_a_count_the_ad_contradicts_is_refused():
+    ad = lf.for_card(FREVENT)
+    why = lf.contradiction(ad, 4, by_lots=False)
+    assert why and why.startswith(f"units 4 : l'annonce vend 1 logement et 1 local commercial "
+                                  f"(« {FREVENT_SOLD} »). Passe un lot par loyer")
+    assert lf.contradiction(ad, 4, by_lots=True) is None  # each lot has its source
+    assert lf.contradiction(ad, 1, by_lots=False) is lf.contradiction(ad, None, False) is None
+    assert lf.contradiction(None, 4, False) is None
+    three = lf.for_card("Immeuble de 3 appartements et 2 locaux commerciaux")
+    assert "3 logements et 2 locaux commerciaux" in (lf.contradiction(three, 4, False) or "")
+    assert lf.contradiction(three, 3, False) is None
+    alone = lf.for_card("Immeuble de 3 appartements")
+    assert "vend 3 logements (« " in (lf.contradiction(alone, 2, False) or "")
+    assert lf.contradiction(lf.for_card("Bel immeuble"), 4, False) is None  # it does not say
+
+
+def test_what_the_ad_gives_a_building_and_not_a_flat():
+    ad = lf.for_card(FREVENT)
+    assert lf.from_ad(ad, {"property_type": "building"}) == {"units": 1, "shops": 1}
+    assert lf.from_ad(ad, {"units": 4}) == {"shops": 1}
+    assert lf.from_ad(ad, {"units": 1}) == lf.from_ad(ad, {"property_type": "house"}) == {}
+    assert lf.from_ad(None, {"property_type": "building"}) == {}
+    residence = lf.for_card("T2 dans une résidence de 50 logements")
+    assert lf.from_ad(residence, {"property_type": "apartment"}) == {}
+    assert lf.from_ad(lf.for_card("Bel immeuble"), {"property_type": "building"}) == {}
+
+
+def checks(*args, **kwargs):
+    """`lf.checks`, its non-breaking spaces read as spaces."""
+    return [line.replace("\u00a0", " ") for line in lf.checks(*args, **kwargs)]
+
+
+def test_a_check_never_breaks_inside_its_marks():
+    line, = lf.checks(lf.for_card("Toiture à refaire, devis 15 000 €"), {})
+    assert line.startswith("Travaux annoncés, pas comptés ici\u00a0: toiture 15\u202f000\u00a0€ («\u00a0")
+    assert line.endswith("\u00a0»).")
+
+
+def test_the_checks_the_card_shows():
+    ad = lf.for_card(FREVENT)
+    roof = ("Travaux annoncés, pas comptés ici : toiture (« Toiture à prévoir. »). Aucun montant "
+            "donné : devis à demander.")
+    local = {"kind": "local"}
+    full = {"lots": [local], "property_tax_annual": 2200}
+    assert checks(ad, full) == [roof]
+    assert checks(ad, {**full, "works_cost": 15000}) == []
+    assert checks(ad, {"units": 4, "property_tax_annual": 876, "works_cost": 1}) == [
+        f"4 logements comptés, l'annonce en vend 1 (« {FREVENT_SOLD} »).",
+        f"Local commercial compté comme un logement (« {FREVENT_SOLD} ») : son loyer dépend de "
+        "son bail, à demander.",
+        "Taxe foncière 876 € retenue, l'annonce donne 2\u202f200 € (« Taxe foncière : 2 200 €. »)."]
+    silent = lf.for_card("Bel immeuble")
+    unsaid = ("4 logements comptés : l'annonce ne donne pas clairement leur nombre, à confirmer.")
+    assert checks(silent, {"units": 4}) == [unsaid]
+    assert checks(silent, {"units": 1}) == checks(silent, {"units": None}) == []
+    assert checks(silent, {"units": 2, "lots": [{"kind": "logement"}]}) == []
+    assert checks(None, {"units": 4}) == []  # no ad to compare with
+    priced = lf.for_card("Toiture à refaire, devis 15 000 €")
+    assert checks(priced, {})[0].startswith(
+        "Travaux annoncés, pas comptés ici : toiture 15\u202f000 € (« ")
+    assert "devis à demander" not in checks(priced, {})[0]
+
+
+def test_a_rent_said_charges_included_is_not_all_income():
+    said = ["Loyer charges comprises, montant des charges inconnu : compté en entier, le "
+            "cash-flow est surestimé d'autant."]
+    note = "Estimation Carte des loyers 2025, CC, non meublé"
+    assert checks(None, {}, rent_note=note) == said
+    assert checks(None, {"rent_charges_monthly": 90}, rent_note=note) == []
+    assert checks(None, {"lots": [{"kind": "logement"}]}, rent_note=note) == []
+    assert checks(None, {}, rent_note="annonce : 460 € HC") == []

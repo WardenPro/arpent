@@ -193,6 +193,8 @@ export interface CashflowItem {
   regimes?: CashflowRegime[]
   /** Works at purchase, when there are some. */
   works?: CashflowWorks
+  /** What the ad says that the sums leave out or contradict: works, a shop, a count of dwellings. */
+  checks?: string[]
   /** The rent lot by lot, when the property is let in lots (a building, a flat and its garage). */
   lots?: CashflowLot[]
   /** The commune's taxe foncière, used when the model gave the commune and no tax. */
