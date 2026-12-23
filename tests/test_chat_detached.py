@@ -272,7 +272,7 @@ def test_the_stop_endpoint():
 def test_deleting_a_conversation_stops_the_answer_being_written():
     app = app_with(delay=30)
     c = login(app, "a@x.fr")
-    chat_id = c.post("/api/v1/chats", json={}).json()["id"]
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def delete_after_the_first_word():
         # The endpoint's own pool: the poll is too slow to be what stops the turn.
