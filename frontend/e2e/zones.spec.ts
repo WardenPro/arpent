@@ -169,7 +169,7 @@ test('zoomed out, the communes: Nancy → « Comparer » → the tabs with data'
   const panel = page.getByRole('region', { name: 'Zones comparables' })
   await expect(panel.getByRole('list', { name: 'Zones comparées' })).toContainText('Nancy (réf.)')
   await expect(panel.getByRole('tabpanel')).toContainText(/2\s389 €\/m²/)
-  for (const name of ['Négociation', 'Tension', 'Vacance', 'Revenus', 'Sécurité']) {
+  for (const name of ['Négociation', 'Tension', 'Vacance', 'Revenus']) {
     await expect(panel.getByRole('tab', { name: `${name} (donnée non disponible)` })).toBeDisabled()
   }
   await panel.getByRole('tab', { name: 'Évolution' }).click()
@@ -177,7 +177,12 @@ test('zoomed out, the communes: Nancy → « Comparer » → the tabs with data'
   await expect(panel.getByRole('tabpanel')).toContainText('+1,3 %')
   await panel.getByRole('tab', { name: 'DPE' }).click()
   await expect(panel.getByRole('tabpanel')).toContainText('20 % F+G')
-  await panel.getByRole('tab', { name: 'Médecins' }).click()
+  await panel.getByRole('tab', { name: 'Cadre de vie' }).click()
+  await expect(panel.getByRole('tabpanel')).toContainText('53/100 · 16e sur 39')
+  await panel.getByRole('tab', { name: 'Sécurité' }).click()
+  await expect(panel.getByRole('tabpanel')).toContainText('moyenne 2023-2025')
+  await panel.getByRole('tab', { name: 'Santé' }).click()
+  await expect(panel.getByRole('tabpanel')).toContainText('CHRU Nancy Hôpital Central')
   await expect(panel.getByRole('tabpanel')).toContainText(/médecins à moins de/)
 })
 

@@ -14,11 +14,17 @@ export function FromOurAds() {
 }
 
 /** How to read estimates and ads side by side: too long to lie open over the map. */
-export function FoldedCaveats({ lines }: { lines?: string[] }) {
+export function FoldedCaveats({
+  lines,
+  summary = 'Comment lire ces loyers',
+}: {
+  lines?: string[]
+  summary?: string
+}) {
   if (!lines?.length) return null
   return (
     <details className="mt-1.5 text-[11px] text-muted">
-      <summary className="cursor-pointer">Comment lire ces loyers</summary>
+      <summary className="cursor-pointer">{summary}</summary>
       <Caveats lines={lines} />
     </details>
   )

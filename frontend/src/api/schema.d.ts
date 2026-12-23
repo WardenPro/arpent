@@ -860,6 +860,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/map/living/{insee}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Living Conditions
+     * @description Cadre de vie d'une commune : classement, délinquance enregistrée, urgences les plus proches.
+     */
+    get: operations['living_conditions_api_v1_map_living__insee__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/map/place': {
     parameters: {
       query?: never
@@ -929,7 +949,7 @@ export interface paths {
     }
     /**
      * Compare Zones
-     * @description Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone.
+     * @description Zones comparables : prix, loyers, DPE, cadre de vie, sécurité et santé, zone par zone.
      */
     get: operations['compare_zones_api_v1_map_zones_compare_get']
     put?: never
@@ -2597,12 +2617,106 @@ export interface components {
        */
       status: 'advice' | 'refused'
     }
+    /**
+     * Living
+     * @description What living in a commune is like, beside the communes of its size
+     *     (`peers`). `score` and `rank` are Arpent's own, no official ranking; null
+     *     under 2 000 inhabitants, and `unranked` says why.
+     */
+    Living: {
+      /** Caveats */
+      caveats: string[]
+      /** Code Commune */
+      code_commune: string
+      /** Criteria */
+      criteria: components['schemas']['LivingCriterion'][]
+      health: components['schemas']['LivingHealth']
+      mafrance?: components['schemas']['MafranceRankings'] | null
+      /** Peers */
+      peers?: string | null
+      /** Population */
+      population?: number | null
+      /** Rank */
+      rank?: number | null
+      /** Rank Of */
+      rank_of?: number | null
+      safety: components['schemas']['LivingSafety']
+      /** Score */
+      score?: number | null
+      /** Unranked */
+      unranked?: string | null
+    }
+    /** LivingCriterion */
+    LivingCriterion: {
+      /**
+       * Key
+       * @enum {string}
+       */
+      key: 'safety' | 'health' | 'shops' | 'leisure' | 'station'
+      /** Label */
+      label: string
+      /** Score */
+      score: number
+    }
+    /** LivingHealth */
+    LivingHealth: {
+      /** Doctors 10K */
+      doctors_10k?: number | null
+      emergency?: components['schemas']['NearestHospital'] | null
+      maternity?: components['schemas']['NearestHospital'] | null
+      /** Peers Doctors 10K */
+      peers_doctors_10k?: number | null
+    }
+    /** LivingSafety */
+    LivingSafety: {
+      /** Caveats */
+      caveats: string[]
+      /** From Year */
+      from_year: number
+      /** Indicators */
+      indicators: components['schemas']['SafetyIndicator'][]
+      /** To Year */
+      to_year: number
+    }
     /** LoginIn */
     LoginIn: {
       /** Email */
       email: string
       /** Password */
       password: string
+    }
+    /**
+     * MafranceRanking
+     * @description `score` as mafrance.app computes it, the lower the better; the rank is
+     *     among the communes of the same size, 1 the best.
+     */
+    MafranceRanking: {
+      /**
+       * Key
+       * @enum {string}
+       */
+      key: 'safety' | 'environment'
+      /** Label */
+      label: string
+      /** Rank */
+      rank: number
+      /** Rank Of */
+      rank_of: number
+      /** Score */
+      score: number
+    }
+    /** MafranceRankings */
+    MafranceRankings: {
+      /** Caveats */
+      caveats: string[]
+      /** Fetched On */
+      fetched_on: string
+      /** Rankings */
+      rankings: components['schemas']['MafranceRanking'][]
+      /** Source */
+      source: string
+      /** Url */
+      url: string
     }
     /**
      * MapListing
@@ -2926,6 +3040,13 @@ export interface components {
       rooms?: number | null
       /** Surface */
       surface?: number | null
+    }
+    /** NearestHospital */
+    NearestHospital: {
+      /** Distance Km */
+      distance_km: number
+      /** Name */
+      name?: string | null
     }
     /** NotificationOut */
     NotificationOut: {
@@ -3652,6 +3773,24 @@ export interface components {
       /** Status */
       status: string
     }
+    /** SafetyIndicator */
+    SafetyIndicator: {
+      /**
+       * Key
+       * @enum {string}
+       */
+      key: 'burglary' | 'violence' | 'theft' | 'damage'
+      /** Label */
+      label: string
+      /** Peers Rate */
+      peers_rate?: number | null
+      /** Published */
+      published: boolean
+      /** Rate */
+      rate?: number | null
+      /** Unit */
+      unit: string
+    }
     /**
      * SavedListing
      * @description What the sidebar shows of a favourite or a recent view.
@@ -4112,6 +4251,7 @@ export interface components {
       label: string
       /** Lat */
       lat?: number | null
+      living?: components['schemas']['Living'] | null
       /** Lng */
       lng?: number | null
       prices?: components['schemas']['ZonePrices'] | null
@@ -7106,6 +7246,55 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['MapListings']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  living_conditions_api_v1_map_living__insee__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        insee: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Living']
+        }
+      }
+      /** @description commune inconnue */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
         }
       }
       /** @description Validation Error */

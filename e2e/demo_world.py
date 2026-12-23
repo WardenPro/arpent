@@ -23,6 +23,9 @@ few for a median on each side, so every town also has rentals let and gone
 since (`_let_since`): off the lists and the pins, still in the year of rents
 that the yields and the furnished premium are measured on.
 
+Every town has its living conditions (safety, hospitals, rank) beside the
+median of the communes of its size: the « Cadre de vie » of the map.
+
 Nothing here touches the network: photos are generated PNGs served by a
 patched image proxy (see server.py).
 """
@@ -227,6 +230,70 @@ def build_rents_reference(con: Any) -> None:
          (LA_CIOTAT, "apartment_3", 14.1, 10.9, 18.2), (LA_CIOTAT, "house", 14.6, 11.0, 19.3)])
 
 
+# code, population, size class, then per 1 000 (dwellings, inhabitants…) the
+# burglaries, violence, thefts and damage, the doctors per 10 000, the km to the
+# emergencies and to a station, and the scores: safety, health, shops, leisure,
+# station, overall, rank and out of how many.
+LIVING = [
+    ("13028", 38477, "20000", 7.2, 2.77, 13.77, 10.98, 12.2, 0.6, 2.6, 34, 70, 89, 9, 57, 52, 151, 349),
+    ("13022", 6661, "5000", 5.02, 2.7, 18.57, 14.61, 18.0, 6.8, 2.3, 25, 72, 98, 70, 73, 68, 66, 1196),
+    ("92012", 119019, "100000", 3.83, 1.74, 13.73, 7.56, 12.9, 1.5, 1.8, 85, 61, 50, 5, 53, 51, 18, 39),
+    ("54395", 103671, "100000", 3.96, 6.7, 22.18, 11.57, 11.1, 1.0, 0.4, 35, 49, 82, 49, 53, 53, 16, 39),
+    ("75115", 229713, "arrondissement", 7.93, 3.36, 26.98, 5.74, 9.2, 1.4, 1.4, 76, 33, 48, 8, 52, 43,
+     36, 45),
+]
+# The other communes of each size: how many, their median rates and doctors, then
+# the two scores of mafrance.app (first, step from one commune to the next), so
+# that the demo's towns are compared with, and ranked among, the country's.
+LIVING_PEERS = [
+    ("20000", 349, (6.0, 3.4, 8.3, 9.1, 8.0), (0, 0.7755), (0, 0.929)),
+    ("5000", 1202, (5.7, 2.2, 4.6, 6.9, 9.0), (0, 0.1529), (0, 0.911)),
+    ("100000", 37, (5.2, 4.8, 15.2, 10.9, 11.4), (95, 8.7), (128, 3.2)),
+    ("arrondissement", 19, (8.3, 4.3, 34.6, 11.2, 13.0), (150, 10), (110, 7)),
+]
+# code, then mafrance.app's scores for safety and the environment: the lower, the better.
+MAFRANCE = [("13028", 171, 190), ("13022", 171, 77), ("92012", 103, 145), ("54395", 307, 217),
+            ("75115", 145, 149)]
+HOSPITALS = [
+    ("emergency", "Centre Hospitalier de La Ciotat", LA_CIOTAT, 43.1793, 5.6095),
+    ("maternity", "Centre Hospitalier de La Ciotat", LA_CIOTAT, 43.1796, 5.6055),
+    ("emergency", "Hôpital Ambroise Paré", "92012", 48.8491, 2.2371),
+    ("emergency", "Hôpital Européen Georges Pompidou", "75115", 48.8388, 2.2741),
+    ("maternity", "Hôpital Necker Enfants Malades", "75115", 48.8460, 2.3145),
+    ("emergency", "CHRU Nancy Hôpital Central", NANCY, 48.6840, 6.1895),
+    ("maternity", "CHRU Nancy Maternité", NANCY, 48.6813, 6.1902),
+]
+def build_living(con: Any) -> None:
+    """The living conditions, in the tables their builder creates."""
+    living = _load("build_living", "build_living.py")
+    con.execute(living.DDL)
+    at = {code: (lat, lng) for _name, code, _zip, _dep, lat, lng, *_ in (*TOWNS, CASSIS)}
+    rates = tuple(living.INDICATORS)
+    rows = [{"code_commune": code, "population": people, "size_class": size,
+             "lat": at[code][0], "lng": at[code][1],
+             **dict(zip(rates, figures[:4], strict=True)), **{f"{r}_published": True for r in rates},
+             **dict(zip(("doctors_10k", "emergency_km", "station_km",
+                         *(f"score_{s}" for s in living.SCORES), "score", "rank", "rank_of"),
+                        figures[4:], strict=True))}
+            for code, people, size, *figures in LIVING]
+    for row in rows:
+        con.execute(f"INSERT INTO ref_living ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                    list(row.values()))
+    con.executemany("INSERT INTO ref_hospitals VALUES (?, ?, ?, ?, ?)", HOSPITALS)
+    con.execute(_load("build_mafrance", "build_mafrance.py").DDL)
+    con.executemany("INSERT INTO ref_mafrance VALUES (?, ?, ?)", MAFRANCE)
+    for size, count, medians, safety, environment in LIVING_PEERS:
+        con.execute(f"INSERT INTO ref_living (code_commune, size_class, {', '.join(rates)}, doctors_10k) "
+                    "SELECT ? || '-' || i, ?, ?, ?, ?, ?, ? FROM range(?) t(i)",
+                    [size, size, *medians, count])
+        con.execute("INSERT INTO ref_mafrance SELECT ? || '-' || i, ? + ? * i, ? + ? * i "
+                    "FROM range(?) t(i)", [size, *safety, *environment, count])
+    con.execute("INSERT INTO ref_mafrance_meta SELECT 'demo', count(*), TIMESTAMP '2026-12-01 08:00:00' "
+                "FROM ref_mafrance")
+    con.executemany("INSERT INTO ref_living_meta VALUES (?, 'demo', ?, ?, 0, current_timestamp)",
+                    [("ssmsi", 2023, 2025), ("bpe", None, None)])
+
+
 def build_dvf(path: Path) -> None:
     con = duckdb.connect(str(path))
     con.execute(DVF_DDL)
@@ -238,6 +305,7 @@ def build_dvf(path: Path) -> None:
     sections.write_sections(con, section_features(), keep=None)
     build_pois(con)
     build_rents_reference(con)
+    build_living(con)
     con.close()
     if _load("build_h3", "build_h3.py").build(path) != 0:
         raise RuntimeError("H3 grid build failed")

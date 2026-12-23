@@ -1,6 +1,6 @@
 """`arpent-init`: the reference data, built when missing or too old.
 
-The DVF file holds seven open datasets, each with its own builder in
+The DVF file holds nine datasets, each with its own builder in
 `docker/dvf/` (shipped in the image under /opt/arpent/builders):
 
     dvf           notarial sales              build_dvf.py           every 6 months
@@ -10,6 +10,8 @@ The DVF file holds seven open datasets, each with its own builder in
     places        shops, health, stops        build_places.py        every 3 months
     rents         rents per commune           build_rents.py         every 6 months
     property_tax  taxe foncière per commune   build_property_tax.py  every 6 months
+    living        safety, hospitals, ranking  build_living.py        every 6 months
+    mafrance      mafrance.app's rankings     build_mafrance.py      every 6 months
 
 The worker runs it at start and then every day (`arpent/worker`), `serve.sh
 site` at launch, anyone by hand. For each dataset, in that order: absent →
@@ -95,6 +97,10 @@ DATASETS: tuple[Dataset, ...] = (
     # After the sales: the median surface sold per commune comes from them.
     Dataset("property_tax", "taxe foncière par commune", "ref_property_tax",
             "build_property_tax.py", "SELECT max(year)::VARCHAR FROM ref_property_tax", 183),
+    Dataset("living", "cadre de vie par commune", "ref_living", "build_living.py",
+            "SELECT max(to_year)::VARCHAR FROM ref_living_meta", 183),
+    Dataset("mafrance", "classements de mafrance.app", "ref_mafrance", "build_mafrance.py",
+            "SELECT max(built_at)::DATE::VARCHAR FROM ref_mafrance_meta", 183),
 )
 
 
@@ -309,7 +315,8 @@ def _build_plain(module: ModuleType, path: Path, tmp: Path) -> int:
 BUILD: dict[str, Callable[[ModuleType, Path, Path], int]] = {
     "dvf": _build_dvf, "h3": _build_plain, "sections": _build_sections,
     "pois": _build_plain, "places": _build_plain, "rents": _build_plain,
-    "property_tax": _build_plain,
+    "property_tax": _build_plain, "living": _build_plain,
+    "mafrance": _build_plain,
 }
 
 

@@ -291,8 +291,17 @@ export : lis `penalties`.
 _ZONE = """\
 # Comparer des ZONES / des quartiers
 
-1. `dossier(place=…)` par zone, puis compare les blocs `prices`, `risks`,
-   `yield`, `pois`.
+1. `dossier(place=…, insee=…)` par zone, puis compare les blocs `prices`,
+   `risks`, `yield`, `living`, `pois`. Code INSEE inconnu : `insee_lookup`
+   d'abord, sans lui `yield` et `living` manquent.
+   `living` répond à « on y vit bien ? », « c'est sûr ? », « l'hôpital est
+   loin ? » : rang parmi les communes de même taille, délinquance enregistrée,
+   urgences et maternité les plus proches. Ce rang est celui d'Arpent, pas un
+   classement officiel : dis-le, et compare un taux à `peers_rate`, jamais
+   seul. `published: false` : moyenne du département, pas un chiffre de la
+   commune. `rank: null` : donne `unranked`, n'invente pas de rang.
+   `living.mafrance` : deux classements d'un autre site, à citer sous son nom,
+   jamais mélangés au rang d'Arpent.
 2. `dvf_stats` / `opendata_market` pour la commune entière, `dvf` pour les
    transactions ligne à ligne.
 3. La carte (`./ops/map.sh`) fait ça visuellement : mailles H3, comparateur de

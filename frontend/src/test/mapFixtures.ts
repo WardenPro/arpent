@@ -1,5 +1,5 @@
 import type { ByFurnishing } from '../api/client'
-import type { BuildingSheet, CompareTab, Zone, ZoneCompare } from '../api/map'
+import type { BuildingSheet, CompareTab, Living, Zone, ZoneCompare } from '../api/map'
 
 /** Test fixtures shared by the panel tests and the page test. */
 
@@ -8,14 +8,15 @@ export const TABS: CompareTab[] = [
   ['evolution', 'Évolution', true],
   ['loyers', 'Loyers', true],
   ['rendement', 'Rendement', true],
+  ['cadre_de_vie', 'Cadre de vie', true],
+  ['securite', 'Sécurité', true],
+  ['sante', 'Santé', true],
   ['negociation', 'Négociation', false],
   ['tension', 'Tension', false],
   ['dpe', 'DPE', true],
   ['vacance', 'Vacance', false],
   ['revenus', 'Revenus', false],
-  ['securite', 'Sécurité', false],
   ['taxe_fonciere', 'Taxe foncière', false],
-  ['medecins', 'Médecins', true],
 ].map(([key, label, available]) => ({
   key: key as string,
   label: label as string,
@@ -34,6 +35,83 @@ export const SPLIT: ByFurnishing = {
     sale_basis: 'appartements',
   },
   unfurnished: { n: 2, rent_ppsqm: null, rent_median: null, yield_pct: null, sale_basis: null },
+}
+
+const RATE = 'pour 1 000 habitants'
+
+/** Bordeaux: ranked, every figure published. */
+export const LIVING: Living = {
+  code_commune: '33063',
+  population: 267991,
+  peers: 'communes de plus de 100 000 habitants',
+  score: 49,
+  rank: 23,
+  rank_of: 39,
+  unranked: null,
+  criteria: [
+    { key: 'safety', label: 'Sécurité', score: 12 },
+    { key: 'health', label: 'Santé', score: 76 },
+    { key: 'shops', label: 'Commerces et restaurants', score: 100 },
+    { key: 'leisure', label: 'Sport, culture et loisirs', score: 3 },
+    { key: 'station', label: 'Gare', score: 53 },
+  ],
+  safety: {
+    from_year: 2023,
+    to_year: 2025,
+    indicators: [
+      {
+        key: 'burglary',
+        label: 'Cambriolages de logement',
+        unit: 'pour 1 000 logements',
+        rate: 8.44,
+        published: true,
+        peers_rate: 5.2,
+      },
+      { key: 'theft', label: 'Vols sans violence', unit: RATE, rate: 36.4, published: true },
+    ],
+    caveats: ['faits enregistrés'],
+  },
+  health: {
+    emergency: { name: 'Hôpital Saint-André', distance_km: 0.6 },
+    maternity: { name: null, distance_km: 11.1 },
+    doctors_10k: 16.9,
+    peers_doctors_10k: 11.4,
+  },
+  mafrance: {
+    source: 'mafrance.app',
+    url: 'https://mafrance.app/classements',
+    fetched_on: '2026-12-23',
+    rankings: [
+      { key: 'safety', label: 'Sécurité', score: 315, rank: 29, rank_of: 39 },
+      { key: 'environment', label: 'Environnement', score: 91, rank: 1, rank_of: 39 },
+    ],
+    caveats: ['un site indépendant'],
+  },
+  caveats: ['classement calculé par Arpent'],
+}
+
+/** A village: estimated crime figures, no rank, unknown to mafrance.app. */
+export const VILLAGE: Living = {
+  ...LIVING,
+  code_commune: '01001',
+  population: 800,
+  peers: null,
+  score: null,
+  rank: null,
+  rank_of: null,
+  unranked: 'moins de 2 000 habitants',
+  criteria: [],
+  safety: {
+    ...LIVING.safety,
+    indicators: [
+      { ...LIVING.safety.indicators[0]!, rate: 4, published: false, peers_rate: null },
+      { ...LIVING.safety.indicators[1]!, rate: null, published: false },
+    ],
+    caveats: ['faits enregistrés', 'non publié ici'],
+  },
+  health: { emergency: null, maternity: null, doctors_10k: 0, peers_doctors_10k: null },
+  mafrance: null,
+  caveats: [],
 }
 
 export function zone(code: string, extra: Partial<Zone> = {}): Zone {
@@ -81,6 +159,7 @@ export function zone(code: string, extra: Partial<Zone> = {}): Zone {
       n_sales: 300,
       caveats: [],
     },
+    living: LIVING,
     doctors: { radius_m: 650, n: 7 },
     errors: {},
     ...extra,

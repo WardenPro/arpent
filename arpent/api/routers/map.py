@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import Field
 
+from ... import living
 from ...tools import map_building, map_communes, map_pois, map_sections, map_zones
 from ...tools.cache_search import CacheFilters
 from ..schemas import (
     ApiError,
     BuildingSheet,
     CommunesMap,
+    Living,
     MapListings,
     MapPois,
     Place,
@@ -90,9 +92,19 @@ async def compare_zones(
     kind: Literal["all", "apartment", "house"] = "all",
     furnished: Annotated[Optional[bool], Query(description=_FURNISHED)] = None,
 ) -> Any:
-    """Zones comparables : prix, évolution, DPE, loyers, rendement et médecins, zone par zone."""
+    """Zones comparables : prix, loyers, DPE, cadre de vie, sécurité et santé, zone par zone."""
     # The pattern already holds every rule parse_codes checks; it also dedupes.
     return await map_zones.compare(map_zones.parse_codes(codes), kind, furnished)
+
+
+@router.get("/living/{insee}", response_model=Living,
+            responses={**_UNAVAILABLE, 404: {"model": ApiError, "description": "commune inconnue"}})
+async def living_conditions(insee: Annotated[str, Path(pattern=r"^\d[\dAB]\d{3}$")]) -> Any:
+    """Cadre de vie d'une commune : classement, délinquance enregistrée, urgences les plus proches."""
+    found = await _run(living.commune, insee)
+    if found is None:
+        raise HTTPException(status_code=404, detail="commune inconnue")
+    return found
 
 
 @router.get("/building", response_model=BuildingSheet)

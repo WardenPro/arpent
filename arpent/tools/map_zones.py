@@ -12,7 +12,10 @@ disponible », rather than filled with a plausible guess.
                      bounding box when it is a section, on the commune else.
     Loyers,          our cached rental ads against DVF (yields.py), at the
     Rendement        commune level — a section rarely holds enough rentals.
-    Médecins         OpenStreetMap doctors (Overpass) around the zone's centre.
+    Cadre de vie,    the commune's score and rank, its recorded crime and the
+    Sécurité, Santé  nearest emergency and maternity units (living.py) — the
+                     distances from the section's centre when it is one; and
+                     OpenStreetMap doctors (Overpass) around the zone's centre.
 
 Each source is isolated (map_sources.guard): ADEME down empties the DPE tab of
 that zone and nothing else.
@@ -26,7 +29,7 @@ from typing import Any, Optional
 
 import duckdb
 
-from .. import geo, market, opendata, yields
+from .. import geo, living, market, opendata, yields
 from ..duck import query
 from .map_sections import section_label
 from .map_sources import Memo, guard
@@ -48,14 +51,15 @@ TABS: list[tuple[str, str, Optional[str]]] = [
     ("evolution", "Évolution", "DVF (ventes notariées)"),
     ("loyers", "Loyers", "annonces de location en cache"),
     ("rendement", "Rendement", "loyers en cache contre ventes DVF"),
+    ("cadre_de_vie", "Cadre de vie", "SSMSI et base des équipements de l'Insee"),
+    ("securite", "Sécurité", "SSMSI (délinquance enregistrée)"),
+    ("sante", "Santé", "base des équipements de l'Insee, OpenStreetMap"),
     ("negociation", "Négociation", None),
     ("tension", "Tension", None),
     ("dpe", "DPE", "ADEME (DPE logements existants)"),
     ("vacance", "Vacance", None),
     ("revenus", "Revenus", None),
-    ("securite", "Sécurité", None),
     ("taxe_fonciere", "Taxe foncière", None),
-    ("medecins", "Médecins", "OpenStreetMap (Overpass)"),
 ]
 
 _memo = Memo()
@@ -113,6 +117,7 @@ async def _build_zone(code: str, kind: str, furnished: Optional[bool]) -> dict[s
     pending = [
         guard("dpe", _dpe(out)),
         guard("loyers", asyncio.to_thread(_rents, out["code_commune"], kind, furnished)),
+        guard("living", asyncio.to_thread(_living, out)),
         guard("medecins", _doctors(out), timeout=20.0),
     ]
     for name, payload, err in await asyncio.gather(*pending):
@@ -122,6 +127,8 @@ async def _build_zone(code: str, kind: str, furnished: Optional[bool]) -> dict[s
             out["dpe"] = payload
         elif name == "loyers":
             out["rents"], out["yield"] = payload
+        elif name == "living":
+            out["living"] = payload
         else:
             out["doctors"] = payload
     out["errors"] = errors
@@ -133,7 +140,7 @@ def _blank(code: str) -> dict[str, Any]:
     return {"code": code, "type": kind, "label": code, "commune": None,
             "code_commune": code[:5], "found": False, "lat": None, "lng": None,
             "bbox": None, "prices": None, "evolution": None, "dpe": None,
-            "rents": None, "yield": None, "doctors": None, "errors": {}}
+            "rents": None, "yield": None, "living": None, "doctors": None}
 
 
 # ------------------------------------------------------------------ DVF
@@ -277,6 +284,12 @@ def _rents(insee: str, kind: str, furnished: Optional[bool] = None) -> tuple[dic
         gross["caveats"] = [f"loyer pris dans la Carte des loyers ({yields.state_of(y['reference'])}) : "
                             f"seulement {rents['n']} location(s) en cache"]
     return rents, gross
+
+
+def _living(z: dict) -> Optional[dict[str, Any]]:
+    if z["type"] == "section":
+        return living.commune(z["code_commune"], z["lat"], z["lng"])
+    return living.commune(z["code_commune"])
 
 
 def doctor_radius(bbox: Optional[list[float]], lat: float) -> int:

@@ -1,8 +1,9 @@
 import { act, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Commune, CommunesMap, MapReference } from '../../api/client'
 import { SPLIT } from '../../test/mapFixtures'
+import { PanelProviders } from '../../test/PanelProviders'
+import { stubApi } from '../../test/utils'
 import { fromCommunes } from '../listings/map/choropleth'
 import { PriceRamp } from '../listings/map/PriceRamp'
 import { ZoneCard } from '../listings/map/ZoneCard'
@@ -60,6 +61,7 @@ let narrow = false
 beforeEach(() => {
   narrow = false
   vi.stubGlobal('matchMedia', () => ({ matches: narrow }))
+  stubApi()
 })
 
 it.each<[Partial<MapReference>, string]>([
@@ -216,7 +218,7 @@ describe.each<[string, (c: Commune, reference?: MapReference | null) => void]>([
           reference={reference}
           onClose={() => {}}
         />,
-        { wrapper: MemoryRouter },
+        { wrapper: PanelProviders },
       ),
   ],
   [
@@ -290,7 +292,7 @@ it('cites the estimates in the panel of a commune, and whose total it gives', ()
       onClose={() => {}}
     />
   )
-  const { rerender } = render(panel(REFERENCE), { wrapper: MemoryRouter })
+  const { rerender } = render(panel(REFERENCE), { wrapper: PanelProviders })
   const said = () => text(screen.getByRole('complementary'))
   expect(said()).toContain('Carte des loyers 2025 (ANIL)')
   expect(said()).toContain('Nos annonces : total de la commune dans la zone affichée')

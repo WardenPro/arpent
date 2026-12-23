@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { COMPARE, SPLIT, zone } from '../../../test/mapFixtures'
+import { COMPARE, SPLIT, VILLAGE, zone } from '../../../test/mapFixtures'
 import { holdReplies, renderPage, sent, stubApi } from '../../../test/utils'
 import { ZoneComparePanel } from './ZoneComparePanel'
 
@@ -49,17 +49,18 @@ describe('ZoneComparePanel', () => {
       'Évolution',
       'Loyers',
       'Rendement',
+      'Cadre de vie',
+      'Sécurité',
+      'Santé',
       'Négociation',
       'Tension',
       'DPE',
       'Vacance',
       'Revenus',
-      'Sécurité',
       'Taxe foncière',
-      'Médecins',
     ])
     await screen.findByText('Prix ventes €/m² · P25 · médiane · P75')
-    for (const name of ['Négociation', 'Tension', 'Vacance', 'Revenus', 'Sécurité']) {
+    for (const name of ['Négociation', 'Tension', 'Vacance', 'Revenus']) {
       const tab = screen.getByRole('tab', { name: new RegExp(name) })
       expect(tab).toBeDisabled()
       expect(tab).toHaveAttribute('title', 'donnée non disponible')
@@ -109,9 +110,156 @@ describe('ZoneComparePanel', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Rendement' }))
     expect(screen.getByText('4,2 %')).toBeInTheDocument()
     expect(screen.getByText('pas assez de données (0 loyer, 3 ventes)')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
-    expect(screen.getByText('médecins à moins de 650 m du centre')).toBeInTheDocument()
-    expect(screen.getByText('médecin à moins de 2 000 m du centre')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Santé' }))
+    expect(screen.getByText(/^7 médecins à moins de 650 m du centre/)).toBeInTheDocument()
+    expect(screen.getByText(/^1 médecin à moins de 2 000 m du centre/)).toBeInTheDocument()
+  })
+
+  const open = async (tab: string, zones: ReturnType<typeof zone>[]) => {
+    stubApi({ '/api/v1/map/zones/compare': () => ({ body: { ...COMPARE, zones } }) })
+    show(zones.map((z) => z.code))
+    await userEvent.click(await screen.findByRole('tab', { name: tab }))
+    return screen.getByRole('tabpanel')
+  }
+  const lines = (panel: HTMLElement) =>
+    [...panel.querySelectorAll('ul > li')].map((li) => li.textContent)
+  const cells = (table: HTMLElement) =>
+    within(table)
+      .getAllByRole('row')
+      .map((r) => [...r.children].map((c) => c.textContent))
+
+  it('ranks the zones on what living there is like', async () => {
+    const panel = await open('Cadre de vie', [
+      zone('33063', { label: 'Bordeaux' }),
+      zone('01001', { label: 'Le village', living: VILLAGE }),
+      zone('33281', { label: 'Mérignac', living: null }),
+      zone('99999', { label: 'Ailleurs', living: null, errors: { living: 'indisponible' } }),
+    ])
+    expect(lines(panel)).toEqual([
+      'Bordeaux49/100 · 23e sur 39communes de plus de 100 000 habitants',
+      'Le villagepas de classement : moins de 2 000 habitants',
+      'Mérignacpas de donnée pour cette commune',
+      'Ailleurssource indisponible',
+    ])
+    const [ours, theirs] = within(panel).getAllByRole('table')
+    expect(ours).toHaveAccessibleName('Ce qui fait le score, chaque critère sur 100')
+    expect(cells(ours!)).toEqual([
+      ['', 'Bordeaux', 'Le village', 'Mérignac', 'Ailleurs'],
+      ['Sécurité', '12', '—', '—', '—'],
+      ['Santé', '76', '—', '—', '—'],
+      ['Commerces et restaurants', '100', '—', '—', '—'],
+      ['Sport, culture et loisirs', '3', '—', '—', '—'],
+      ['Gare', '53', '—', '—', '—'],
+    ])
+    expect(theirs).toHaveAccessibleName('Selon mafrance.app, le 1er est le mieux classé')
+    expect(cells(theirs!).slice(1)).toEqual([
+      ['Sécurité', '29e sur 39', '—', '—', '—'],
+      ['Environnement', '1er sur 39', '—', '—', '—'],
+    ])
+    expect(within(panel).getByRole('group')).toHaveTextContent(
+      'Comment lire ces chiffresclassement calculé par Arpent.un site indépendant.',
+    )
+  })
+
+  it('takes the criteria from a ranked zone, wherever it stands', async () => {
+    const panel = await open('Cadre de vie', [
+      zone('01001', { label: 'Le village', living: VILLAGE }),
+      zone('33063', { label: 'Bordeaux' }),
+    ])
+    const [ours, theirs] = within(panel).getAllByRole('table')
+    expect(cells(ours!)[1]).toEqual(['Sécurité', '—', '12'])
+    expect(cells(theirs!)[1]).toEqual(['Sécurité', '—', '29e sur 39'])
+  })
+
+  it.each([
+    ['Prix', 'dvf'],
+    ['Évolution', 'dvf'],
+    ['Loyers', 'loyers'],
+    ['Rendement', 'loyers'],
+    ['Cadre de vie', 'living'],
+    ['Sécurité', 'living'],
+    ['DPE', 'dpe'],
+  ])('says the source of « %s » is down when %s failed', async (tab, source) => {
+    const failed = zone('33063', { label: 'Bordeaux', errors: { [source]: 'délai dépassé' } })
+    const panel = await open(tab, [
+      failed,
+      zone('33281', { label: 'Mérignac', errors: { x: 'y' } }),
+    ])
+    const [first, second] = lines(panel)
+    expect(first).toBe('Bordeauxsource indisponible')
+    expect(second).not.toContain('source indisponible')
+  })
+
+  it('gives each zone one colour, in the list, the lines and the tables', async () => {
+    const panel = await open('Cadre de vie', [zone('33063'), zone('33281')])
+    const dots = (within_: Element) =>
+      [...within_.querySelectorAll<HTMLElement>('span.rounded-full')].map((d) => d.style.background)
+    const colours = ['rgb(240, 97, 45)', 'rgb(42, 157, 143)']
+    expect(dots(screen.getByRole('list', { name: 'Zones comparées' }))).toEqual(colours)
+    expect(dots(panel.querySelector('ul')!)).toEqual(colours)
+    expect(dots(within(panel).getAllByRole('table')[0]!)).toEqual(colours)
+  })
+
+  it('has no table and no caveat when no zone is ranked', async () => {
+    const panel = await open('Cadre de vie', [zone('01001', { living: VILLAGE })])
+    expect(within(panel).queryByRole('table')).toBeNull()
+    expect(within(panel).queryByRole('group')).toBeNull()
+  })
+
+  it('says each caveat of the ranking once', async () => {
+    const panel = await open('Cadre de vie', [zone('33063'), zone('33281')])
+    expect([...panel.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+      'classement calculé par Arpent.',
+      'un site indépendant.',
+    ])
+  })
+
+  it('sets the recorded crime beside that of the communes of the same size', async () => {
+    const panel = await open('Sécurité', [
+      zone('99999', { label: 'Ailleurs', living: null }),
+      zone('33063', { label: 'Bordeaux' }),
+      zone('01001', { label: 'Le village', living: VILLAGE }),
+    ])
+    expect(within(panel).getByRole('heading')).toHaveTextContent(
+      'Délinquance enregistrée · moyenne 2023-2025',
+    )
+    expect(lines(panel)).toEqual([
+      'Ailleurspas de donnée pour cette commune',
+      'Bordeauxcommunes de plus de 100 000 habitants',
+      // Its own caveat under it; the one both have, under the table.
+      'Le villagecommune de moins de 2 000 habitantsnon publié ici.',
+    ])
+    expect(cells(within(panel).getByRole('table')).slice(1)).toEqual([
+      ['Cambriolages de logementpour 1 000 logements', '—', '8,45,2', '≈ 4'],
+      ['Vols sans violencepour 1 000 habitants', '—', '36,4', '—'],
+    ])
+    expect(within(panel).getByText('faits enregistrés.').closest('li')).toBeNull()
+  })
+
+  it('has no crime table without any figure', async () => {
+    const panel = await open('Sécurité', [zone('33063', { living: null })])
+    expect(within(panel).getByRole('heading')).toHaveTextContent(/^Délinquance enregistrée$/)
+    expect(within(panel).queryByRole('table')).toBeNull()
+  })
+
+  it('names the nearest hospitals and counts the doctors, each source on its own', async () => {
+    const lost = { living: null, doctors: null }
+    const panel = await open('Santé', [
+      zone('33063', { label: 'Bordeaux' }),
+      zone('01001', { label: 'Le village', living: VILLAGE, doctors: { radius_m: 900, n: 1 } }),
+      zone('33281', { label: 'Mérignac', ...lost, errors: { living: 'x', medecins: 'y' } }),
+      zone('33318', { label: 'Pessac', ...lost }),
+    ])
+    expect(lines(panel)).toEqual([
+      'BordeauxUrgencesHôpital Saint-André · 0,6 kmMaternité11,1 km' +
+        'Généralistes16,9 pour 10 000 habitants (comparables : 11,4)' +
+        'Autour7 médecins à moins de 650 m du centre (OpenStreetMap)',
+      'Le villageUrgencesnon renseignéMaterniténon renseigné' +
+        'Généralistes0 pour 10 000 habitants' +
+        'Autour1 médecin à moins de 900 m du centre (OpenStreetMap)',
+      'MérignacHôpitauxsource indisponibleAutoursource indisponible',
+      'PessacHôpitauxpas de donnée pour cette communeAutourcentre de la zone inconnu',
+    ])
   })
 
   it('sets furnished and unfurnished side by side, each caveat said once', async () => {
@@ -190,17 +338,17 @@ describe('ZoneComparePanel', () => {
   it('moves between enabled tabs with the arrow keys, skipping the disabled ones', async () => {
     stubApi({ 'GET /api/v1/map/zones/compare': () => ({ body: COMPARE }) })
     show()
-    const rent = await screen.findByRole('tab', { name: 'Rendement' })
+    const rent = await screen.findByRole('tab', { name: 'Santé' })
     await userEvent.click(rent)
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'DPE' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'DPE' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'Prix' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{ArrowLeft}')
-    expect(screen.getByRole('tab', { name: 'Médecins' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'DPE' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: 'Médecins' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'DPE' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('recomputes price gaps and percentage point differences when the reference moves', async () => {
@@ -310,7 +458,7 @@ describe('ZoneComparePanel', () => {
     expect(await screen.findByText('zone inconnue')).toBeInTheDocument()
     expect(screen.getByText('source indisponible')).toBeInTheDocument()
     expect(screen.getByText('pas de vente retenue')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Santé' }))
     expect(screen.getAllByText(/à moins de/)).toHaveLength(2)
     await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
     expect(screen.getAllByTestId('evolution-line')).toHaveLength(3)
@@ -325,7 +473,7 @@ describe('ZoneComparePanel', () => {
     show(['33063'])
     await userEvent.click(await screen.findByRole('tab', { name: 'DPE' }))
     expect(screen.getByText('aucun DPE')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('tab', { name: 'Médecins' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Santé' }))
     expect(screen.getByText('centre de la zone inconnu')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Évolution' }))
     expect(screen.queryByRole('img')).not.toBeInTheDocument()

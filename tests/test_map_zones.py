@@ -10,11 +10,17 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from arpent import duck, geo, opendata
+from arpent import duck, geo, living, opendata
 from arpent.api import main
 from arpent.tools import map_sources, map_zones
 
 from .sections_world import bordeaux, build_db, build_listings, point_duck  # noqa: F401
+
+LIVING = {
+    "code_commune": "33063", "population": 267991, "score": 49, "rank": 23, "rank_of": 39,
+    "criteria": [], "safety": {"from_year": 2023, "to_year": 2025, "indicators": [], "caveats": []},
+    "health": {}, "caveats": [],
+}
 
 DPE = {"counts": {"A": 1, "B": 2, "C": 3, "D": 4, "E": 2, "F": 2, "G": 1},
        "total": 15, "passoires_pct": 20.0}
@@ -22,8 +28,8 @@ DPE = {"counts": {"A": 1, "B": 2, "C": 3, "D": 4, "E": 2, "F": 2, "G": 1},
 
 @pytest.fixture
 def sources(monkeypatch):
-    """ADEME and Overpass stubs; `calls` records what each was asked."""
-    calls: dict[str, list] = {"dpe": [], "pois": []}
+    """ADEME, Overpass and living conditions stubs; `calls` records what each was asked."""
+    calls: dict[str, list] = {"dpe": [], "pois": [], "living": []}
 
     async def dpe_distribution(*, code_insee=None, bbox=None):
         calls["dpe"].append({"code_insee": code_insee, "bbox": bbox})
@@ -35,6 +41,7 @@ def sources(monkeypatch):
 
     monkeypatch.setattr(opendata, "dpe_distribution", dpe_distribution)
     monkeypatch.setattr(geo, "pois", pois)
+    monkeypatch.setattr(living, "commune", lambda *a: calls["living"].append(a) or LIVING)
     return calls
 
 
@@ -54,10 +61,11 @@ def test_codes_are_parsed_deduplicated_and_bounded():
 def test_tabs_only_switch_on_what_a_dataset_backs():
     tabs = map_zones.tabs()
     assert [t["label"] for t in tabs] == [
-        "Prix", "Évolution", "Loyers", "Rendement", "Négociation", "Tension", "DPE",
-        "Vacance", "Revenus", "Sécurité", "Taxe foncière", "Médecins"]
+        "Prix", "Évolution", "Loyers", "Rendement", "Cadre de vie", "Sécurité", "Santé",
+        "Négociation", "Tension", "DPE", "Vacance", "Revenus", "Taxe foncière"]
     on = {t["key"] for t in tabs if t["available"]}
-    assert on == {"prix", "evolution", "loyers", "rendement", "dpe", "medecins"}
+    assert on == {"prix", "evolution", "loyers", "rendement", "dpe", "cadre_de_vie", "securite",
+                  "sante"}
     for t in tabs:
         assert (t["reason"] is None) == t["available"]
         assert t["reason"] in (None, "donnée non disponible")
@@ -69,7 +77,7 @@ def test_tabs_only_switch_on_what_a_dataset_backs():
 async def test_a_section_and_a_commune_side_by_side(bordeaux, sources):  # noqa: F811
     out = await map_zones.compare(["33063000HT", "33281"])
     ht, merignac = out["zones"]
-    assert out["kind"] == "all" and len(out["tabs"]) == 12
+    assert out["kind"] == "all" and len(out["tabs"]) == 13
 
     assert ht["type"] == "section" and ht["found"] and ht["label"] == "Bordeaux · section HT"
     assert ht["bbox"] == [-0.58, 44.83, -0.57, 44.84]
@@ -101,6 +109,27 @@ async def test_rents_and_yield_are_the_communes(bordeaux, sources):  # noqa: F81
     assert merignac["rents"]["n"] == 0 and merignac["yield"]["gross_yield_pct"] is None
 
 
+async def test_living_conditions_are_the_communes_from_the_sections_centre(
+        bordeaux, sources):  # noqa: F811
+    ht = await map_zones.zone("33063000HT")
+    assert ht["living"] == LIVING
+    await map_zones.zone("33063")
+    # The hospitals: from the section itself, or from the middle of the commune.
+    (code, lat, lng), commune = sources["living"]
+    assert (code, round(lat, 3), round(lng, 3)) == ("33063", 44.835, -0.575)
+    assert commune == ("33063",)
+
+
+async def test_missing_living_tables_cost_only_their_block(bordeaux, monkeypatch, sources):  # noqa: F811
+    def missing(*a):
+        raise RuntimeError(living.MISSING)
+
+    monkeypatch.setattr(living, "commune", missing)
+    z = await map_zones.zone("33063")
+    assert z["errors"] == {"living": "source indisponible"} and z["living"] is None
+    assert z["prices"]["n"] > 0 and z["doctors"]["n"] == 7
+
+
 async def test_the_kind_restricts_prices(bordeaux, sources):  # noqa: F811
     flats = await map_zones.zone("33063000HT", "apartment")
     assert flats["prices"]["n"] == 21
@@ -115,7 +144,7 @@ async def test_unknown_zones_cost_no_request(bordeaux, sources):  # noqa: F811
     out = await map_zones.compare(["99999", "33063000ZZ"])
     assert [z["found"] for z in out["zones"]] == [False, False]
     assert out["zones"][1]["label"] == "33063000ZZ"
-    assert sources == {"dpe": [], "pois": []}
+    assert sources == {"dpe": [], "pois": [], "living": []}
 
 
 async def test_a_section_without_an_outline_falls_back_on_the_commune_dpe(
@@ -220,7 +249,8 @@ def test_route(api):
     body = r.json()
     assert [z["code"] for z in body["zones"]] == ["33063000HT", "33281"]
     assert body["zones"][0]["yield"]["scope"] == "commune"
-    assert body["tabs"][4] == {"key": "negociation", "label": "Négociation", "available": False,
+    assert body["zones"][0]["living"]["rank"] == 23
+    assert body["tabs"][7] == {"key": "negociation", "label": "Négociation", "available": False,
                                "source": None, "reason": "donnée non disponible"}
     flats = api.get("/api/v1/map/zones/compare", params={"codes": "33063", "kind": "apartment"})
     assert flats.json()["kind"] == "apartment"

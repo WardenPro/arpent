@@ -1,14 +1,16 @@
 import { Star, Trash2, X } from 'lucide-react'
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import { useZoneCompare, type CompareTab, type SectionKind, type Zone } from '../../../api/map'
 import { Caveats, FurnishingSplit } from '../FurnishingSplit'
 import { Skeleton, SkeletonGroup } from '../../../components/Skeleton'
+import { Health, LivingScores, Safety } from './LivingTabs'
+import { Heading, ZoneDot, ZoneLine } from './ZoneLine'
+import { sortCaveats } from './caveats'
 import {
   DPE_COLORS,
   DPE_LETTERS,
   DPE_TEXT,
   ZONE_COLORS,
-  count,
   pct,
   plural,
   ppsqm,
@@ -27,31 +29,22 @@ type Props = {
   className?: string
 }
 
-// The tabs as the API lists them; before it answers, the same twelve, all off.
+// The tabs as the API lists them; before it answers, the same thirteen, all off.
 const FALLBACK_TABS: CompareTab[] = [
   'Prix',
   'Évolution',
   'Loyers',
   'Rendement',
+  'Cadre de vie',
+  'Sécurité',
+  'Santé',
   'Négociation',
   'Tension',
   'DPE',
   'Vacance',
   'Revenus',
-  'Sécurité',
   'Taxe foncière',
-  'Médecins',
 ].map((label) => ({ key: label, label, available: false }))
-
-// Which source of a zone feeds which tab (the keys of `zone.errors`).
-const SOURCE: Record<string, string> = {
-  prix: 'dvf',
-  evolution: 'dvf',
-  dpe: 'dpe',
-  loyers: 'loyers',
-  rendement: 'loyers',
-  medecins: 'medecins',
-}
 
 /**
  * « Zones comparables »: two to four zones side by side, tab by tab. Only the
@@ -119,11 +112,7 @@ export function ZoneComparePanel({
               key={code}
               className="flex items-center gap-1.5 rounded-full border border-line py-0.5 pr-1 pl-2 text-xs"
             >
-              <span
-                aria-hidden
-                className="h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{ background: ZONE_COLORS[i] }}
-              />
+              <ZoneDot index={i} />
               <span>
                 {label}
                 {i === 0 && <span className="text-muted"> (réf.)</span>}
@@ -224,55 +213,15 @@ function TabBody({ tab, zones, furnished }: RentalProps & { tab: string }) {
       return <Rents zones={zones} furnished={furnished} />
     case 'rendement':
       return <Yields zones={zones} furnished={furnished} />
-    case 'medecins':
-      return <Doctors zones={zones} />
+    case 'cadre_de_vie':
+      return <LivingScores zones={zones} />
+    case 'securite':
+      return <Safety zones={zones} />
+    case 'sante':
+      return <Health zones={zones} />
     default:
       return <p className="text-sm text-muted">Donnée non disponible.</p>
   }
-}
-
-function Heading({ children }: { children: ReactNode }) {
-  return (
-    <h3 className="mb-2 text-[11px] font-semibold tracking-wider text-muted uppercase">
-      {children}
-    </h3>
-  )
-}
-
-/** One zone's line: colour, name, then the tab's figure — or why there is none. */
-function ZoneLine({
-  zone,
-  index,
-  tab,
-  children,
-}: {
-  zone: Zone
-  index: number
-  tab: string
-  children: ReactNode
-}) {
-  const failed = zone.errors[SOURCE[tab] ?? '']
-  return (
-    <li className="text-sm">
-      <div className="flex items-center gap-2">
-        <span
-          aria-hidden
-          className="h-2.5 w-2.5 shrink-0 rounded-full"
-          style={{ background: ZONE_COLORS[index] }}
-        />
-        <span className="min-w-0 flex-1 truncate">{zone.label}</span>
-      </div>
-      <div className="mt-1 pl-4.5">
-        {!zone.found ? (
-          <span className="text-muted italic">zone inconnue</span>
-        ) : failed ? (
-          <span className="text-muted italic">source indisponible</span>
-        ) : (
-          children
-        )}
-      </div>
-    </li>
-  )
 }
 
 const gapNumber = new Intl.NumberFormat('fr-FR', {
@@ -507,16 +456,6 @@ function Dpe({ zones }: { zones: Zone[] }) {
 const sideName = (furnished?: boolean) =>
   furnished === undefined ? '' : furnished ? 'meublées' : 'non meublées'
 
-/**
- * The caveats of each zone, and apart those several zones share word for word:
- * said once under the list rather than again and again.
- */
-function sortCaveats(zones: Zone[], of: (z: Zone) => string[] | undefined) {
-  const all = zones.flatMap((z) => of(z) ?? [])
-  const shared = [...new Set(all.filter((line, i) => all.indexOf(line) !== i))]
-  return { shared, own: (z: Zone) => (of(z) ?? []).filter((line) => !shared.includes(line)) }
-}
-
 function Rents({ zones, furnished }: RentalProps) {
   const side = sideName(furnished)
   const caveats = sortCaveats(zones, (z) => z.rents?.caveats)
@@ -586,31 +525,6 @@ function Yields({ zones, furnished }: RentalProps) {
         })}
       </ul>
       <Caveats lines={caveats.shared} />
-    </>
-  )
-}
-
-function Doctors({ zones }: { zones: Zone[] }) {
-  return (
-    <>
-      <Heading>Médecins · OpenStreetMap</Heading>
-      <ul className="space-y-2">
-        {zones.map((z, i) => (
-          <ZoneLine key={z.code} zone={z} index={i} tab="medecins">
-            {z.doctors ? (
-              <span>
-                <span className="font-medium tabular-nums">{count(z.doctors.n)}</span>{' '}
-                <span className="text-muted">
-                  {z.doctors.n > 1 ? 'médecins' : 'médecin'} à moins de {count(z.doctors.radius_m)}{' '}
-                  m du centre
-                </span>
-              </span>
-            ) : (
-              <span className="text-muted">centre de la zone inconnu</span>
-            )}
-          </ZoneLine>
-        ))}
-      </ul>
     </>
   )
 }
