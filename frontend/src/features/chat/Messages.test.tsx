@@ -52,6 +52,25 @@ describe('Messages', () => {
     expect(screen.queryByRole('list', { name: 'Documents joints' })).toBeNull()
   })
 
+  it('says who is being consulted while the answer is written, then who was', () => {
+    const agent = { agent: 'b', name: 'Le Conseiller budget', initials: 'CB', color: '#b4581c' }
+    const asked = { ...agent, question: 'Quelle mensualité ?' }
+    const live = {
+      ...LIVE,
+      finished: false,
+      tools: [{ id: 't', name: 'consult_agents', consulted: [asked] }],
+    }
+    const turn = (messages: ChatMessage[], current: LiveAnswer | null) => (
+      <Messages messages={messages} live={current} onOpenRight={vi.fn()} />
+    )
+    const { rerender } = render(turn([], live))
+    expect(screen.getByText('Consultation de 1 spécialiste…')).toBeInTheDocument()
+    const done = { ...asked, ok: true, tools: ['borrowing_capacity'] }
+    const tools = [{ name: 'consult_agents', ok: true, duration_ms: 9, consulted: [done] }]
+    rerender(turn([makeMessage(1), makeMessage(2, { role: 'assistant', tools })], null))
+    expect(screen.getByText('1 spécialiste consulté')).toBeInTheDocument()
+  })
+
   it('draws the live turn until its stored copy arrives, never both', () => {
     draw(STORED, LIVE)
     expect(screen.getAllByText('Budget ?')).toHaveLength(1)
@@ -299,7 +318,7 @@ describe('joinAnswers', () => {
     makeMessage(id, { role, content, ...extra })
 
   it('joins the pieces of each answer, never across a question', () => {
-    const tool: ToolUse = { name: 'search', ok: true, duration_ms: 3 }
+    const tool: ToolUse = { name: 'search', ok: true, duration_ms: 3, consulted: [] }
     const out = joinAnswers([
       msg(1, 'user', 'Q1'),
       msg(2, 'assistant', 'A', { tools: [tool] }),

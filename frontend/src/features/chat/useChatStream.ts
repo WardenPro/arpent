@@ -3,12 +3,14 @@ import { useCallback, useEffect, useRef } from 'react'
 import { accountChanged } from '../../api/account'
 import { streamMessage, type StreamEvent, type UiBlock } from '../../api/chats'
 import type { ChatDetail, DocumentRef, SearchCriteria } from '../../api/client'
+import type { ConsultedAgent } from './ConsultedAgents'
 
 export interface LiveTool {
   id: string
   name: string
   ok?: boolean
   duration_ms?: number
+  consulted?: ConsultedAgent[]
 }
 
 /** The answer being written: drawn until the stored version replaces it. */
@@ -57,13 +59,16 @@ export function reduce(live: LiveAnswer, e: StreamEvent): LiveAnswer {
         // What the model writes after the tool starts a new paragraph, as in
         // the stored answer (`joinAnswers`): not glued to the sentence before.
         text: live.text && !live.text.endsWith('\n\n') ? `${live.text}\n\n` : live.text,
-        tools: [...live.tools, { id: e.data.id, name: e.data.name }],
+        tools: [...live.tools, { id: e.data.id, name: e.data.name, consulted: e.data.consulted }],
       }
     case 'tool_end':
       return {
         ...live,
         tools: live.tools.map((t) =>
-          t.id === e.data.id ? { ...t, ok: e.data.ok, duration_ms: e.data.duration_ms } : t,
+          t.id === e.data.id
+            ? // A consultation refused after all names nobody: whom it was to ask goes away.
+              { ...t, ok: e.data.ok, duration_ms: e.data.duration_ms, consulted: e.data.consulted }
+            : t,
         ),
       }
     case 'ui_block':

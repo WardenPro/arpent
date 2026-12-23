@@ -11,6 +11,9 @@ import { News } from './News'
 import { Searches } from './Searches'
 import { BLOCK } from './Section'
 
+/** The picker's value for the assistant alone: every tool, no specialist. */
+const ALONE = 'seul'
+
 /** The question box: creates a conversation and sends from the chat page. */
 function Ask() {
   const [text, setText] = useState('')
@@ -20,7 +23,7 @@ function Ask() {
   const { ask, isPending, isError } = useAskInNewChat()
   const send = () => {
     const question = text.trim()
-    if (question) ask(question, agentId || null)
+    if (question) ask(question, agentId === ALONE ? null : agentId || undefined)
   }
   return (
     <section
@@ -64,12 +67,16 @@ function Ask() {
               value={agentId}
               onChange={(e) => setAgentId(e.target.value)}
             >
-              <option value="">Agent par défaut</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
+              {/* The server's default: the general agent, which asks the others. */}
+              <option value="">{agents.find((a) => a.consults)?.name ?? 'Agent par défaut'}</option>
+              {agents
+                .filter((a) => !a.consults)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              <option value={ALONE}>Assistant seul, sans spécialistes</option>
             </select>
           </label>
           <button

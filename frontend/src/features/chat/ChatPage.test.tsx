@@ -95,7 +95,7 @@ describe('ChatPage', () => {
           makeMessage(2, {
             role: 'assistant',
             content: 'Votre budget : **182 600 €**.',
-            tools: [{ name: 'borrowing_capacity', ok: true, duration_ms: 40 }],
+            tools: [{ name: 'borrowing_capacity', ok: true, duration_ms: 40, consulted: [] }],
             blocks: [BLOCK],
           }),
         ]
@@ -307,6 +307,29 @@ describe('ChatPage', () => {
     await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
     expect(created).toEqual({ agent_id: agent.id })
     expect(await screen.findByText('avec L’Analyste foncier')).toBeInTheDocument()
+  })
+
+  it('goes to the general agent when nobody was chosen, and still asks what is wanted', async () => {
+    let created: unknown = null
+    stubApi({
+      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+      'GET /api/v1/agents': () => ({ body: [FONCIER, GENERAL] }),
+      'POST /api/v1/chats': async (_u, req) => {
+        created = await req.json()
+        return { status: 201, body: { ...CHAT, agent_id: GENERAL.id } }
+      },
+      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({ sse: [['done', { text: '' }]] }),
+    })
+    const { location } = page('/chat')
+    expect(await screen.findByText('avec L’Agent général')).toBeInTheDocument()
+    expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument()
+    expect(screen.queryByText(GENERAL.description)).toBeNull()
+    expect(screen.getByLabelText('Modèle des spécialistes')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Votre message'), 'Un T3 à Annecy{Enter}')
+    await waitFor(() => expect(location.current).toBe(`/chat/${CHAT.id}`))
+    // Left out, not null (the assistant alone): the server gives it to the general agent.
+    expect(created).toEqual({})
   })
 
   it('joins documents with « + » and from the Documents page link', async () => {

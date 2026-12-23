@@ -1,8 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, unwrap, type AgentInput, type AgentPatch } from './client'
 
-export function useAgents() {
-  return useQuery({ queryKey: ['agents'], queryFn: () => unwrap(api.GET('/api/v1/agents')) })
+export function useAgents({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: ['agents'],
+    enabled,
+    queryFn: () => unwrap(api.GET('/api/v1/agents')),
+  })
 }
 
 export function useAgent(id: string | null | undefined) {

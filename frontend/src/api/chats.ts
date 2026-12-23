@@ -8,6 +8,7 @@ import {
   unwrap,
   type Chat,
   type ChatDetail,
+  type Consulted,
   type SavedListing,
   type SavedSearch,
   type SearchCriteria,
@@ -60,11 +61,15 @@ export function useStopAnswer(chatId: string | undefined) {
   })
 }
 
+/** Its argument: an agent, nothing for the general agent (the server's default), or
+ * `null` for the assistant alone, which has every tool and asks no specialist. */
 export function useCreateChat() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (agentId?: string | null) =>
-      unwrap(api.POST('/api/v1/chats', { body: agentId ? { agent_id: agentId } : {} })),
+      unwrap(
+        api.POST('/api/v1/chats', { body: agentId === undefined ? {} : { agent_id: agentId } }),
+      ),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['chats'] }),
   })
 }
@@ -97,10 +102,26 @@ export function useListingCards(ids: string[]) {
 
 export type StreamEvent =
   | { event: 'token'; data: { text: string } }
-  | { event: 'tool_start'; data: { id: string; name: string; arguments: Record<string, unknown> } }
+  | {
+      event: 'tool_start'
+      data: {
+        id: string
+        name: string
+        arguments: Record<string, unknown>
+        /** Whom a consultation asks, before they answer. */
+        consulted?: Omit<Consulted, 'ok' | 'tools'>[]
+      }
+    }
   | {
       event: 'tool_end'
-      data: { id: string; name: string; ok: boolean; duration_ms: number; preview: string }
+      data: {
+        id: string
+        name: string
+        ok: boolean
+        duration_ms: number
+        preview: string
+        consulted?: Consulted[]
+      }
     }
   | { event: 'ui_block'; data: UiBlock }
   | { event: 'usage'; data: { input_tokens: number; output_tokens: number } }
