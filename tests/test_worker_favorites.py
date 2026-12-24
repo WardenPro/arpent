@@ -114,8 +114,30 @@ def test_the_worker_checks_the_favourites_first_then_notifies(listings, monkeypa
     assert [(k, lid) for _, k, lid, _, _ in _notes()] == [("gone", "sold")]
 
 
+def test_the_worker_takes_the_ads_without_a_photo_off_the_site(listings, monkeypatch, caplog):
+    _fav(_user("a@x.fr"), "up", T0 - 40 * DAY)
+    with sqlite3.connect(listings) as conn:
+        conn.execute("UPDATE listings SET removed_at=NULL, last_seen_at=?",
+                     (int(time.time()) - 30 * DAY,))
+
+    async def fake_run(limit=None, *, priority=(), **kw):
+        return liveness.Pass()
+
+    monkeypatch.setattr(liveness, "run_once", fake_run)
+    with caplog.at_level("INFO", "arpent.worker"):
+        asyncio.run(worker_main.liveness_tick())
+        asyncio.run(worker_main.liveness_tick())
+    with sqlite3.connect(listings) as conn:
+        on = [i for i, in conn.execute("SELECT id FROM listings WHERE removed_at IS NULL")]
+    assert on == ["up"]  # someone's favourite
+    assert _notes() == []
+    assert [r.getMessage() for r in caplog.records] == [
+        "liveness: 2 ad(s) without a photo taken off the site, kept as data"]
+
+
 def test_the_worker_skips_it_all_when_turned_off(listings, monkeypatch):
     monkeypatch.setenv("ARPENT_LIVENESS_BATCH", "0")
+    monkeypatch.setattr(liveness, "retire_without_photos", None)  # calling it would fail
 
     async def boom(*a, **kw):
         raise AssertionError("not called")

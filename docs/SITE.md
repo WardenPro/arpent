@@ -154,7 +154,11 @@ sans DataDome ni BrightData), les favoris d'abord. Une annonce dont toutes les
 photos ont disparu à deux vérifications espacées de 12 h est marquée retirée, et
 ceux qui l'avaient en favori reçoivent « Annonce retirée ». Elle quitte alors
 l'explorateur et la carte, mais reste un prix demandé pendant un an : cohortes
-de la décote, loyers du rendement, bloc `asking_12m` du dossier.
+de la décote, loyers du rendement, bloc `asking_12m` du dossier. Une annonce
+enregistrée sans photo (surtout celles d'avant la collecte des photos) n'a rien à
+vérifier : elle quitte le site de la même façon quand aucune recherche ne l'a vue
+depuis 7 jours, sauf si quelqu'un l'a en favori. Une recherche qui la revoit la
+remet en ligne, avec ses photos.
 `ARPENT_LIVENESS_BATCH` (500 par passe, 0 pour couper) ;
 `python -m arpent.liveness --report` donne les comptes sans rien demander.
 

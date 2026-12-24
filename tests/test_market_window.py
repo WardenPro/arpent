@@ -61,6 +61,14 @@ def test_a_file_without_the_publication_date_counts_from_the_first_sighting(lbc)
     assert got["removed_median_days"] == 37.5  # 25 and 50 days
 
 
+def test_an_ad_taken_off_for_want_of_a_photo_counts_for_its_price_only(lbc):
+    lbc.execute("ALTER TABLE lbc.listings ADD COLUMN check_status VARCHAR")
+    lbc.execute("UPDATE lbc.listings SET check_status = 'no_photo' WHERE id = 'sold-2'")
+    got = dossier._asking_12m(["lat BETWEEN ? AND ?", "kind = ?"], [45.0, 46.0, "for_sale"])
+    assert (got["n_active"], got["n_removed"], got["median_price"]) == (1, 2, 250_000)
+    assert got["removed_median_days"] == 30.0  # « sold » alone: a NULL status counts
+
+
 def test_a_missing_column_is_asked_again_once_the_file_is_migrated(lbc, monkeypatch):
     lbc.execute("ALTER TABLE lbc.listings DROP COLUMN posted_at")
     assert duck.has_listing_column("posted_at") is False

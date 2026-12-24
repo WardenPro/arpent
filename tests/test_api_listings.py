@@ -536,6 +536,16 @@ def test_detail_counts_from_the_publication_to_the_removal(explorer):  # noqa: F
     assert full["days_online"] == 35.0
 
 
+def test_detail_of_an_ad_taken_off_for_want_of_a_photo(explorer):  # noqa: F811
+    with sqlite3.connect(explorer / "listings.db") as conn:
+        conn.execute("UPDATE listings SET removed_at=last_seen_at, check_status='no_photo' "
+                     "WHERE id='seaview'")
+    duck.close()
+    full = cache_search.detail("seaview")["listing"]
+    assert full["removed_at"] == full["last_seen_at"]
+    assert full["days_online"] is None  # nobody knows when it left
+
+
 def test_detail_on_a_file_without_the_publication_date(explorer):  # noqa: F811
     with sqlite3.connect(explorer / "listings.db") as conn:
         conn.execute("ALTER TABLE listings DROP COLUMN posted_at")

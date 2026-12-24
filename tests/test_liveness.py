@@ -444,6 +444,63 @@ def test_the_ceiling_needs_enough_answers(monkeypatch):
     assert liveness._guard({"c": "present", "a": "missing"}, {"c"}) is None
 
 
+# ---------- the ads without a photo
+
+def test_an_old_ad_without_a_photo_leaves_the_site(db):
+    add(db, "bare", seen=T0 - 8 * DAY, images=[])
+    add(db, "pictured", seen=T0 - 8 * DAY)
+    add(db, "recent", seen=T0 - 6 * DAY, images=[])
+    assert liveness.retire_without_photos(now=T0, path=db) == 1
+    gone = row(db, "bare")
+    # Nobody saw it go: its last sighting is all we know. Its price stays.
+    assert (gone["removed_at"], gone["check_status"]) == (T0 - 8 * DAY, "no_photo")
+    assert (gone["gone_since"], gone["price"]) == (None, 100_000)
+    assert store.days_online(gone) is None
+    assert row(db, "pictured")["removed_at"] is None
+    assert row(db, "recent")["removed_at"] is None
+    assert liveness.retire_without_photos(now=T0, path=db) == 0  # once
+
+
+def test_seven_days_unseen_is_not_yet_over_seven(db):
+    add(db, "edge", seen=T0 - 7 * DAY, images=[])
+    assert liveness.retire_without_photos(now=T0, path=db) == 0
+    assert liveness.retire_without_photos(now=T0 + 1, path=db) == 1
+
+
+def test_a_favourite_without_a_photo_stays(db):
+    for ad_id in ("kept", "other"):
+        add(db, ad_id, seen=T0 - 30 * DAY, images=[])
+    assert liveness.retire_without_photos(iter(["kept", "unknown"]), now=T0, path=db) == 1
+    assert row(db, "kept")["removed_at"] is None
+    assert row(db, "other")["removed_at"] == T0 - 30 * DAY
+
+
+def test_an_ad_already_removed_keeps_its_date(db):
+    add(db, "swept", seen=T0 - 30 * DAY, images=[])
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE listings SET removed_at=? WHERE id='swept'", (T0 - 9 * DAY,))
+    assert liveness.retire_without_photos(now=T0, path=db) == 0
+    assert (row(db, "swept")["removed_at"], row(db, "swept")["check_status"]) == (T0 - 9 * DAY, None)
+
+
+def test_a_search_that_sees_it_again_puts_it_back_with_its_photos(db):
+    add(db, "back", seen=T0 - 30 * DAY, images=[])
+    liveness.retire_without_photos(now=T0, path=db)
+    add(db, "back", seen=T0)
+    again = row(db, "back")
+    assert (again["removed_at"], again["check_status"]) == (None, None)
+    assert json.loads(again["images"]) == photos("back")
+
+
+def test_retiring_uses_the_real_clock_and_the_default_file(db, monkeypatch):
+    monkeypatch.setattr(store, "_DEFAULT_PATH", db)
+    now = int(time.time())
+    add(db, "old", seen=now - 8 * DAY, images=[])
+    add(db, "new", seen=now - 6 * DAY, images=[])
+    assert liveness.retire_without_photos() == 1
+    assert row(db, "new")["removed_at"] is None
+
+
 # ---------- the report and the CLI
 
 def test_the_report_in_full(db):
@@ -462,15 +519,23 @@ def test_the_report_in_full(db):
                      (T0 - 3 * DAY + 106666, T0 - 3 * DAY + 106666))
         # Removed by a sweep: not counted as removed by the photos.
         conn.execute("UPDATE listings SET removed_at=? WHERE id='swept'", (T0,))
+    # Without a photo: two leave the site, one is still on it.
+    add(db, "bare-1", seen=T0 - 8 * DAY, images=[])
+    add(db, "bare-2", seen=T0 - 9 * DAY, images=[])
+    liveness.retire_without_photos(now=T0, path=db)
+    add(db, "bare-3", seen=T0 - DAY, images=[])
     assert liveness.report(path=db) == {
-        "active_by_last_check": {"never": 1, "present": 1, "unknown": 1, "missing": 1},
-        "suspects": 1, "removed_by_photos": 1, "mean_days_last_seen_to_missing": 1.2,
+        "active_by_last_check": {"never": 2, "present": 1, "unknown": 1, "missing": 1},
+        "suspects": 1, "removed_by_photos": 1,
+        "active_without_photos": 1, "removed_without_photos": 2,
+        "mean_days_last_seen_to_missing": 1.2,
     }
 
 
 def test_the_report_of_an_empty_cache(db):
     assert liveness.report(path=db) == {
         "active_by_last_check": {}, "suspects": 0, "removed_by_photos": 0,
+        "active_without_photos": 0, "removed_without_photos": 0,
         "mean_days_last_seen_to_missing": None}
 
 
