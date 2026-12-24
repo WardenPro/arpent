@@ -1,0 +1,13 @@
+{
+  "id": "P062",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Nous, on regarde les photos sur Leboncoin, on s'envoie les liens et on va visiter, tout ça gratuitement. Payer 9,90 € par mois pour des chiffres que je regarde après le coup de cœur, je ne le ferai pas en simple passant.",
+  "objection": "Encore un abonnement que je vais oublier de résilier, pour des annonces relues une fois par jour qu'on voit déjà ailleurs : le bien qui nous plaît peut être parti, et je ne sais même pas si notre ville est bien couverte.",
+  "would_change_my_mind": "Au moment de faire une offre sur un bien qui nous a plu, pouvoir payer une seule fois pour sa fiche (ventes comparables et prix d'offre conseillé), sans abonnement, après avoir vu que notre secteur est bien couvert.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 13
+}

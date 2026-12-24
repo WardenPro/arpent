@@ -1,0 +1,13 @@
+{
+  "id": "P063",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je passe par mon agent et mon courtier, ils me trouvent les biens et me disent combien offrir, et je leur fais confiance. Je ne vais pas payer un abonnement pour refaire leur travail avec des annonces surtout de Leboncoin, relues une fois par jour.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Visiblement non : c'est surtout Leboncoin et la couverture varie selon les villes, donc je risque de rater les biens d'agence.",
+  "would_change_my_mind": "La preuve, avant de payer, que toutes les annonces de ma ville y sont, agences comprises, ou que mon agent me le recommande.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 20
+}

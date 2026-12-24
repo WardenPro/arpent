@@ -1,0 +1,13 @@
+{
+  "id": "P060",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais une appli : les ventes réelles sont publiques et les annonces sont sur Leboncoin, avec des alertes gratuites. Dans ma ville il y a très peu d'annonces, donc 9,90 € par mois pour en voir trois passer, non.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème ; et avec une relecture une fois par jour, sur une ville moyenne peut-être mal couverte, je ne sais même pas si j'aurai assez de résultats.",
+  "would_change_my_mind": "Une version gratuite ou un essai sans carte bancaire qui me montre, dans ma ville, des biens sous le marché avec la raison de l'écart (travaux, DPE, risques, occupation) et qui bat mes alertes Leboncoin.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 6,
+  "price_too_expensive": 10
+}

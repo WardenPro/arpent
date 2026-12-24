@@ -1,0 +1,13 @@
+{
+  "id": "P029",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Ici tout part en quelques heures : des annonces relues une fois par jour, moi je les vois déjà sur Leboncoin avec les alertes gratuites. Et je choisis sur les photos et la visite, pas sur un écart au marché, donc je ne vais pas payer 9,90 € par mois pour ça.",
+  "objection": "Encore un abonnement que je vais oublier de résilier, pour des annonces qui arriveront peut-être après que le bien soit déjà parti.",
+  "would_change_my_mind": "Des alertes en quelques minutes sur les nouvelles annonces de ma ville, toutes sources confondues, avec un paiement unique d'un mois qui s'arrête tout seul.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

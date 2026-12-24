@@ -1,0 +1,13 @@
+{
+  "id": "P016",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "Je fais déjà mes tableurs et je vais chercher les ventes DVF moi-même, gratuitement. Avec 29 000 € par an, je ne mets pas 9,90 € par mois sans savoir si ma ville est bien couverte et si la décote affichée est fiable.",
+  "objection": "Un bien très en dessous du marché cache souvent un problème, et je ne sais pas si le classement voit l'état réel, les travaux ou les charges de copro. Avec des annonces relues une fois par jour, la bonne affaire peut aussi être déjà partie.",
+  "would_change_my_mind": "Une semaine gratuite sur ma ville, avec des comparables DVF vérifiables et exportables dans mon tableur, et l'explication de la décote de chaque bien.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

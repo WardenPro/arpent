@@ -1,0 +1,13 @@
+{
+  "id": "P021",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je ne sais pas qui est derrière ce site, et avant de donner mon adresse et ma carte je veux lire des avis et les mentions légales. Payer 9,90 € par mois pour des annonces qui viennent surtout de Leboncoin, sans être sûre que ma ville soit bien couverte, non.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? On me dit que non, pas partout au même niveau, et elles ne sont relues qu'une fois par jour : je paierais peut-être pour voir moins que sur Leboncoin, où c'est gratuit.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement, sans carte bancaire, la couverture de ma ville, avec une société clairement identifiée (mentions légales, adresse) et des avis d'utilisateurs indépendants.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

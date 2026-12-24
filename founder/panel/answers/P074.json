@@ -1,0 +1,13 @@
+{
+  "id": "P074",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Chez moi les locations partent en quelques heures : des annonces relues une fois par jour, je les verrai quand les visites seront déjà prises. Savoir qu'un loyer est au-dessus du marché ne m'aide pas à décrocher l'appart.",
+  "objection": "Payer 9,90 € pour des annonces surtout reprises de Leboncoin, où j'ai déjà des alertes gratuites et plus rapides, avec en plus le risque d'oublier de résilier.",
+  "would_change_my_mind": "Des alertes quasi en temps réel (quelques minutes après la mise en ligne), sur plusieurs sites, dans ma ville, avec une résiliation en un clic ou un pass d'un mois sans renouvellement automatique.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

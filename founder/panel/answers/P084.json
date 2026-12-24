@@ -1,0 +1,13 @@
+{
+  "id": "P084",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Pour mon premier achat, je passe par un agent immobilier et un courtier, je leur fais confiance. Je ne vais pas payer 9,90 € par mois pour des annonces que je peux voir sur Leboncoin et pour un prix d'offre que mon agent me conseillera.",
+  "objection": "Les bonnes affaires partent en deux heures : si les annonces sont relues une fois par jour, l'alerte arrivera trop tard.",
+  "would_change_my_mind": "Que mon agent ou mon courtier me le recommande, avec des alertes en quelques minutes sur les nouvelles annonces de ma ville.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 12
+}

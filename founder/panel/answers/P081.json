@@ -1,0 +1,13 @@
+{
+  "id": "P081",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "J'ai déjà un agent et un courtier qui s'occupent de tout, et le soir je regarde les annonces gratuitement sur mon téléphone. Je ne vois pas pourquoi je paierais 9,90 € à un site que je ne connais pas, et encore moins pour lui dire combien je gagne.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site inconnu, et je ne sais pas si ses prix conseillés sont plus fiables que l'avis de mon agent, surtout avec des annonces relues une fois par jour et des villes mal couvertes.",
+  "would_change_my_mind": "Que mon courtier ou mon agent me le recommande et me dise qu'il s'en sert lui-même.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

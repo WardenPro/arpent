@@ -1,0 +1,13 @@
+{
+  "id": "P002",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et mon appli, que je regarde plusieurs fois par jour. Payer 9,90 € par mois pour des annonces relues une fois par jour, je ne le fais pas avec mon salaire.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Vu que ça vient surtout de Leboncoin, que toutes les villes ne sont pas couvertes pareil et que c'est relu une fois par jour, je risque de rater des biens ou d'arriver après les autres.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement que ma ville est bien couverte, avec toutes les annonces que je vois déjà ailleurs et l'écart avec les ventes réelles sur quelques biens que je suis.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

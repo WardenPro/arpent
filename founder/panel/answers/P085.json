@@ -1,0 +1,13 @@
+{
+  "id": "P085",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Moi je marche au coup de cœur : je fais défiler Leboncoin le soir, je regarde les photos et je vais visiter. Je suis déjà propriétaire et je ne vais pas payer 9,90 € par mois pour des chiffres que je regarde après.",
+  "objection": "Si un bien est très en dessous du marché, c'est qu'il cache un problème, et un classement par décote risque surtout de me montrer les biens à problèmes, avec en plus des annonces relues une fois par jour donc peut-être déjà parties.",
+  "would_change_my_mind": "Si j'avais un vrai projet d'achat en cours et que je pouvais essayer gratuitement, en voyant sur un bien que j'aime que le prix d'offre conseillé me fait économiser plusieurs milliers d'euros.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

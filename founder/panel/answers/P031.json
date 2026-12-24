@@ -1,0 +1,13 @@
+{
+  "id": "P031",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais pour une appli, et là on me demande 9,90 € sans version gratuite ni essai annoncés. Dans ma ville il y a très peu d'annonces, je les vois toutes passer sur Leboncoin avec mes alertes gratuites.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème, et le classement risque de surtout me remonter des passoires ou des ruines. Avec une relecture une fois par jour et une couverture inégale selon les villes, je ne sais même pas si la mienne est bien couverte.",
+  "would_change_my_mind": "Une version gratuite ou un essai qui me montre, sur ma ville, des biens sous le prix avec assez de ventes comparables et une explication du pourquoi de la décote. Je m'en servirais, mais je résilierais avant de payer.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 5,
+  "price_too_expensive": 9
+}

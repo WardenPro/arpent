@@ -1,0 +1,13 @@
+{
+  "id": "P030",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Mon projet, c'est dans un an ou deux, et aujourd'hui j'ouvre les annonces surtout par curiosité, gratuitement. Je ne vais pas payer 9,90 € chaque mois juste pour regarder.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Si c'est surtout du Leboncoin, relu une fois par jour et avec des villes moins bien couvertes, je devrai quand même aller voir ailleurs.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement, avant de payer, que ma ville est bien couverte avec les annonces des agences et des autres sites, puis m'abonner le jour où je cherche vraiment.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 10,
+  "price_too_expensive": 18
+}

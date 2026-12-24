@@ -1,0 +1,13 @@
+{
+  "id": "P053",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je ne sais pas qui est derrière ce site et il reprend des annonces Leboncoin relues une fois par jour : je ne sors pas ma carte bancaire pour ça. Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard.",
+  "objection": "Les alertes avec un jour de retard ne servent à rien pour une vraie bonne affaire, et un bien très en dessous du marché cache souvent un problème que le classement ne voit pas.",
+  "would_change_my_mind": "Un essai gratuit sans carte bancaire, avec l'éditeur clairement identifié et des avis vérifiables, des alertes dans l'heure qui suit la publication, et la preuve que ma ville est bien couverte.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P050",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "Je cherche une location avec 29 000 € par an, et ce que je vois de fort ici (écart aux ventes réelles, prix d'offre conseillé) sert surtout à acheter. Pour les ventes DVF et mon tableur, je me débrouille déjà seule et gratuitement.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Si c'est surtout du Leboncoin relu une fois par jour, je risque de rater des locations déjà parties et je devrai quand même surveiller les autres sites.",
+  "would_change_my_mind": "La preuve, avant de payer, que les locations de ma ville sont quasi toutes là (plusieurs sources) avec des alertes rapides, par exemple grâce à quelques jours d'essai gratuit.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

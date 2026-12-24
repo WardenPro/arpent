@@ -1,0 +1,13 @@
+{
+  "id": "P076",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà mes alertes gratuites Leboncoin, SeLoger et mon appli, que je regarde plusieurs fois par jour. Payer 9,90 € par mois pour des annonces surtout reprises de Leboncoin, je ne le fais pas.",
+  "objection": "Les annonces ne sont relues qu'une fois par jour : le bon bien sera parti avant qu'Arpent me le montre. Et je ne sais même pas si ma ville est bien couverte.",
+  "would_change_my_mind": "Pouvoir essayer gratuitement sur ma ville et voir le prix comparé aux vraies ventes et le prix d'offre conseillé sur un bien que je vise, puis payer seulement au moment de faire une offre.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 6,
+  "price_too_expensive": 10
+}

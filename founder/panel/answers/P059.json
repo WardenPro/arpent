@@ -1,0 +1,13 @@
+{
+  "id": "P059",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et mon appli, que je regarde plusieurs fois par jour. Payer 9,90 € par mois pour des annonces reprises surtout de Leboncoin et relues une fois par jour, non.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas, et avec une lecture par jour les bonnes affaires seront déjà parties quand il me préviendra.",
+  "would_change_my_mind": "Un essai gratuit sans carte bancaire ni revenus à donner, qui me montre sur des biens que je suis en ce moment dans ma ville un écart avec les ventes réelles et un prix d'offre crédibles.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

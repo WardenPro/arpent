@@ -1,0 +1,13 @@
+{
+  "id": "P003",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais une appli, et là je ne vois ni version gratuite ni essai pour me faire une idée. Dans ma ville il sort tellement peu d'annonces que je les vois déjà toutes sur Leboncoin avec mes alertes.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Si c'est surtout du Leboncoin relu une fois par jour et que les villes ne sont pas toutes aussi bien couvertes, je risque de payer 9,90 € pour voir moins, et en retard.",
+  "would_change_my_mind": "Une version gratuite qui montre pour ma ville toutes les annonces avec l'écart aux ventes réelles, pour vérifier la couverture moi-même avant de sortir un euro.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 6,
+  "price_too_expensive": 9
+}

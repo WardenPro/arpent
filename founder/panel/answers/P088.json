@@ -1,0 +1,13 @@
+{
+  "id": "P088",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Mon projet est pour dans un an ou deux, je regarde les annonces le soir par curiosité : je ne vais pas payer 9,90 € par mois maintenant pour ça. Et Leboncoin, je le consulte déjà gratuitement.",
+  "objection": "Je ne connais pas ce site et je ne vais pas lui confier mes revenus ou mes documents. Je ne sais pas non plus si ses écarts au marché sont fiables, avec des annonces relues une fois par jour et des villes inégalement couvertes.",
+  "would_change_my_mind": "Pouvoir l'essayer gratuitement, sans carte ni revenus à saisir, et vérifier sur une ville que je vise que les écarts au marché et les loyers tiennent la route ; je m'abonnerais alors un mois ou deux quand le projet deviendra concret.",
+  "price_too_cheap": 2,
+  "price_cheap": 4.9,
+  "price_expensive": 9.9,
+  "price_too_expensive": 15
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P078",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je fais déjà mes tableurs et je vais chercher les ventes DVF moi-même, c'est gratuit. 9,90 € par mois pour des annonces relues une fois par jour, sans savoir si mon secteur est bien couvert, je ne paie pas avant d'avoir vu.",
+  "objection": "Un écart avec le prix au m² des ventes ne dit rien sur l'état du bien, l'étage, les travaux ou la copropriété : un bien très en dessous du marché, c'est qu'il cache un problème, et le classement risque de me faire remonter surtout ceux-là.",
+  "would_change_my_mind": "Un essai gratuit sur mon secteur montrant que les comparables sont fiables et que chaque décote est expliquée (travaux, DPE, copro, occupé, viager), avec un export de la comparaison vers mon tableur.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 16
+}

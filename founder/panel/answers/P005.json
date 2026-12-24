@@ -1,0 +1,13 @@
+{
+  "id": "P005",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Les ventes DVF, je vais déjà les chercher gratuitement et mes tableurs sont faits. Payer 9,90 € par mois pour des annonces relues une fois par jour, non : la bonne affaire sera partie avant que je la voie.",
+  "objection": "Les bonnes affaires partent en deux heures, avec une alerte une fois par jour on arrivera trop tard. Et je ne sais même pas si notre ville est bien couverte.",
+  "would_change_my_mind": "Des alertes en moins d'une heure après la mise en ligne, sur notre secteur, avec une couverture vérifiable avant de payer.",
+  "price_too_cheap": 2,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 13
+}

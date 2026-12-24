@@ -1,0 +1,13 @@
+{
+  "id": "P099",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais une appli : je prendrais un essai ou une version gratuite et je résilierais avant la fin. Je suis déjà propriétaire, et les prix des ventes réelles, je peux les consulter gratuitement.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème : un classement par écart de prix, avec des annonces relues une fois par jour, risque surtout de me montrer des biens à défauts ou déjà partis.",
+  "would_change_my_mind": "Une version gratuite, sans carte bancaire, avec les ventes comparables et les alertes.",
+  "price_too_cheap": 1,
+  "price_cheap": 2,
+  "price_expensive": 5,
+  "price_too_expensive": 8
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P028",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Je cherche à louer, et des annonces relues une fois par jour ça ne me sert à rien : quand l'alerte tombe, l'appartement est déjà pris. L'écart avec les ventes DVF, c'est surtout pour les acheteurs, et mon tableur je le fais moi-même gratuitement.",
+  "objection": "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard.",
+  "would_change_my_mind": "Des alertes en quasi temps réel (moins d'un quart d'heure) sur les locations, dans ma ville, avec un classement par rapport aux loyers du secteur.",
+  "price_too_cheap": 2,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 13
+}

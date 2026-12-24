@@ -1,0 +1,13 @@
+{
+  "id": "P092",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je choisis sur les photos et la visite, et on s'envoie déjà les liens Leboncoin gratuitement. Les chiffres, je les regarde une fois que j'ai eu le coup de cœur, pas avec un abonnement pour trier avant.",
+  "objection": "Un bien très en dessous du marché, pour moi c'est qu'il cache un problème. Et avec des annonces relues une fois par jour, la vraie bonne affaire sera déjà partie.",
+  "would_change_my_mind": "Pouvoir coller le lien d'une annonce qui me plaît et voir gratuitement une première fois pourquoi elle est sous le marché et si le prix d'offre conseillé tient la route.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

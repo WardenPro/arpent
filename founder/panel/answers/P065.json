@@ -1,0 +1,13 @@
+{
+  "id": "P065",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "Je fais déjà mes tableaux avec les ventes DVF, et dans une ville moyenne où il sort peu d'annonces je les vois toutes avec les alertes gratuites de Leboncoin. Payer 9,90 € par mois pour des annonces relues une fois par jour, dans une ville peut-être mal couverte, non.",
+  "objection": "Je ne sais pas si ma ville est bien couverte ni sur quels comparables reposent les écarts ; avec peu de ventes, un « sous le marché » peut ne rien valoir, et je ne veux pas confier mes revenus à un site inconnu.",
+  "would_change_my_mind": "Un essai gratuit sur ma ville, sans saisir mes revenus, qui montre des annonces d'au-delà de Leboncoin et les ventes comparables détaillées et exportables dans mon tableur.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 18
+}

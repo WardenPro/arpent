@@ -1,0 +1,13 @@
+{
+  "id": "P037",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais une appli, et il n'y a ni version gratuite ni essai annoncé. Leboncoin et les alertes des autres sites me coûtent zéro, je ne vais pas sortir 9,90 € par mois pour ça.",
+  "objection": "Les annonces sont relues une fois par jour : là où je cherche, tout part en quelques heures, le bien sera déjà pris. Et un bien très en dessous du marché, c'est qu'il cache un problème.",
+  "would_change_my_mind": "Une version gratuite avec des alertes de location en temps réel, qui me fasse arriver avant les autres.",
+  "price_too_cheap": 0.5,
+  "price_cheap": 2,
+  "price_expensive": 4,
+  "price_too_expensive": 7
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P093",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je ne sais pas qui est derrière ce site, et je ne vais pas payer 9,90 € ni confier mon budget et mes revenus à un inconnu. Les ventes réelles sont des données publiques que je peux consulter moi-même, et les annonces viennent de Leboncoin, où je vais déjà.",
+  "objection": "Qui édite ce site, que deviennent mes données, et a-t-il le droit de reprendre les annonces de Leboncoin ? Avec une lecture une fois par jour, les bonnes affaires seront déjà parties.",
+  "would_change_my_mind": "Une société clairement identifiée avec des mentions légales et une politique de confidentialité sérieuses, des avis indépendants vérifiables, et la possibilité d'essayer gratuitement sans inscription ni carte bancaire sur ma ville.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

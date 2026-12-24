@@ -1,0 +1,13 @@
+{
+  "id": "P010",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "quality",
+  "reason": "Surtout du Leboncoin, relu une fois par jour, et des villes inégalement couvertes : je devrais quand même refaire le tour des autres sites. Les ventes DVF et le rendement, je les calcule déjà dans mon tableur, et je ne m'abonne pas avant d'avoir vu ce que ça donne sur ma ville.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Si j'en rate, ou si j'arrive le lendemain sur une bonne affaire, l'écart au marché ne me sert à rien.",
+  "would_change_my_mind": "Voir gratuitement, avant de m'inscrire, combien d'annonces de ma ville sont dedans, de quels sites elles viennent et la qualité des comparables sur deux ou trois biens que je suis déjà. Si c'est à peu près complet, je prends un mois pendant que je cherche.",
+  "price_too_cheap": 2,
+  "price_cheap": 6,
+  "price_expensive": 15,
+  "price_too_expensive": 30
+}

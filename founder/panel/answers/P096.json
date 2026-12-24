@@ -1,0 +1,13 @@
+{
+  "id": "P096",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà mes alertes gratuites partout et je les regarde plusieurs fois par jour. Payer 9,90 € pour des annonces reprises et relues une fois par jour, les bonnes affaires seraient parties avant que je les voie.",
+  "objection": "Une IA peut se tromper, et là on parle de l'achat de ma vie : un écart calculé sur des ventes comparables ne voit ni l'état du bien, ni la copropriété, ni la rue, et je ne sais pas si mes villes sont bien couvertes.",
+  "would_change_my_mind": "Pouvoir essayer gratuitement sur mes secteurs et vérifier que les écarts et les loyers sont justes sur des biens que je connais, avec des alertes rapides sur les baisses de prix.",
+  "price_too_cheap": 2,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 12
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P004",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Le soir je scrolle les annonces gratuitement sur mon téléphone, et ce qui me décide c'est les photos et la visite. Payer 9,90 € tous les mois pour des chiffres que je regarde après coup, non.",
+  "objection": "Une IA peut se tromper, et là c'est l'achat de ma vie : si son prix conseillé est faux, je perds le bien ou je le paie trop cher. En plus les annonces ne sont relues qu'une fois par jour, donc la bonne affaire sera déjà partie.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement sur un bien qui me plaît, avec les ventes comparables visibles, qu'il est vraiment bien estimé, puis payer seulement le mois où je suis prêt à faire une offre.",
+  "price_too_cheap": 2,
+  "price_cheap": 4,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

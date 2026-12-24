@@ -1,0 +1,13 @@
+{
+  "id": "P045",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et une appli qui les regroupe, et je les regarde plusieurs fois par jour. Payer 9,90 € par mois pour des annonces relues une fois par jour, je ne vois pas pourquoi : les bonnes affaires seraient déjà parties.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème, et un écart calculé sur des ventes passées ne me dit pas lequel. En plus je ne sais pas si ma ville est bien couverte.",
+  "would_change_my_mind": "Pouvoir essayer gratuitement sur mon secteur et voir qu'il me signale, pour chaque bien sous le marché, pourquoi il l'est (travaux, DPE, copropriété, risques), avec des alertes assez rapides.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 6,
+  "price_too_expensive": 10
+}

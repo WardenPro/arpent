@@ -1,0 +1,13 @@
+{
+  "id": "P018",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Je cherche une location dans une ville où tout part en quelques heures : des annonces relues une fois par jour, je les aurai après tout le monde, alors que les alertes de Leboncoin sont gratuites. Payer 9,90 € sans savoir qui est derrière le site ni si ma ville est bien couverte, non.",
+  "objection": "Ça reprend des annonces d'ailleurs avec un jour de retard, et un bien très en dessous du marché, c'est qu'il cache un problème, voire une arnaque. L'écart avec les prix de vente, ça parle surtout à un acheteur, pas à un locataire comme moi.",
+  "would_change_my_mind": "Des alertes de location en quasi temps réel dans ma ville, avec repérage des annonces suspectes, une société clairement identifiée (mentions légales, avis vérifiables) et un essai gratuit sans carte bancaire.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 12
+}

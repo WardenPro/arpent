@@ -1,0 +1,13 @@
+{
+  "id": "P027",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et une appli qui les regroupe, que je regarde plusieurs fois par jour. Payer pour des annonces relues une fois par jour, c'est arriver après tout le monde.",
+  "objection": "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard. Et ça reprend surtout Leboncoin, avec des villes moins bien couvertes que d'autres.",
+  "would_change_my_mind": "Des alertes quasi en temps réel sur Leboncoin et SeLoger, avec la preuve que ma ville est bien couverte et un essai gratuit pour vérifier l'écart de prix sur des biens que j'ai déjà visités.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 18
+}
