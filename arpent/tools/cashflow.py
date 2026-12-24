@@ -717,7 +717,7 @@ def _assumptions(home: Rental, terms: borrowing.LoanTerms, out: dict[str, Any],
 
 def _property_tax_line(out: dict[str, Any], amount: float, tag: str) -> str:
     if ad := out.get("property_tax_ad"):
-        return f"Taxe foncière {_eur(amount)} par an, lue dans l'annonce (« {ad['quote']} »)."
+        return f"Taxe foncière {_eur(amount)} par an, lue dans l'annonce («\u00a0{ad['quote']}\u00a0»)."
     est = out.get("property_tax_estimate")
     if est is None:
         return f"Taxe foncière {_eur(amount)} par an{tag}."

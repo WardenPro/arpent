@@ -1038,7 +1038,8 @@ def test_the_tax_of_the_ad_beats_the_estimate_not_the_one_given():
     assert out["annual"]["owner_costs_detail"]["property_tax"] == 2200
     assert out["property_tax_ad"] == {"amount": 2200, "quote": "Taxe foncière : 2 200 €."}
     assert "property_tax_annual" not in out["defaults_used"]
-    assert ("Taxe foncière 2\u202f200 € par an, lue dans l'annonce (« Taxe foncière : 2 200 €. »)."
+    assert ("Taxe foncière 2\u202f200 € par an, lue dans l'annonce ("
+            "«\u00a0Taxe foncière : 2 200 €.\u00a0»)."
             ) in out["assumptions"]
     assert not any("non estimée" in w for w in out["warnings"])
     given = rental_cashflow(Rental(130_000, 1000, property_tax_annual=900), Tax(), terms(),

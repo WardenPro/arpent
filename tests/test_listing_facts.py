@@ -965,6 +965,33 @@ def checks(*args, **kwargs):
     return [line.replace("\u00a0", " ") for line in lf.checks(*args, **kwargs)]
 
 
+def points(*args, **kwargs):
+    """`lf.open_points`, the non-breaking spaces of its lines read as spaces."""
+    return [(short, line.replace("\u00a0", " "))
+            for short, line in lf.open_points(*args, **kwargs)]
+
+
+@pytest.mark.parametrize("ad, figures, words", [
+    ("Toiture à refaire", {}, ["devis de toiture"]),
+    ("Électricité à refaire", {}, ["devis d'électricité"]),
+    ("Isolation à prévoir", {}, ["devis d'isolation"]),
+    ("Travaux à prévoir", {}, ["devis des travaux"]),
+    ("Toiture à refaire, électricité à refaire", {}, ["devis des travaux"]),
+    ("Toiture à refaire, devis 15 000 €", {}, ["travaux à ajouter"]),
+    ("Toiture à refaire", {"works_cost": 9000}, []),
+    ("Bel immeuble", {"units": 4, "property_type": "building"}, ["nombre de logements"]),
+    ("Bel immeuble", {"property_type": "building"}, ["nombre de logements"]),
+    ("Immeuble de 3 appartements", {"units": 4, "property_type": "building"},
+     ["nombre de logements"]),
+    ("Maison. Taxe foncière : 1 200 €", {"property_tax_annual": 900}, ["taxe foncière"]),
+    ("Une cellule commerciale louée 550 €", {}, ["loyer du local"]),
+])
+def test_what_to_check_is_said_in_a_few_words(ad, figures, words):
+    found = lf.open_points(lf.for_card(ad), figures)
+    assert [short for short, _ in found] == words
+    assert [line for _, line in found] == lf.checks(lf.for_card(ad), figures)
+
+
 def test_a_check_never_breaks_inside_its_marks():
     line, = lf.checks(lf.for_card("Toiture à refaire, devis 15 000 €"), {})
     assert line.startswith("Travaux annoncés, pas comptés ici\u00a0: toiture 15\u202f000\u00a0€ («\u00a0")
@@ -1011,13 +1038,13 @@ def test_the_checks_the_card_shows():
 
 
 def test_a_rent_said_charges_included_is_not_all_income():
-    said = ["Loyer charges comprises, montant des charges inconnu : compté en entier, le "
-            "cash-flow est surestimé d'autant."]
+    said = ("Loyer charges comprises, montant des charges inconnu : compté en entier, le "
+            "cash-flow est surestimé d'autant.")
     note = "Estimation Carte des loyers 2025, CC, non meublé"
-    assert checks(None, {}, rent_note=note) == said
-    assert checks(None, {"rent_charges_monthly": 90}, rent_note=note) == []
-    assert checks(None, {"lots": [{"kind": "logement"}]}, rent_note=note) == []
-    assert checks(None, {}, rent_note="annonce : 460 € HC") == []
+    assert points(None, {}, rent_note=note) == [("charges du loyer", said)]
+    assert points(None, {"rent_charges_monthly": 90}, rent_note=note) == []
+    assert points(None, {"lots": [{"kind": "logement"}]}, rent_note=note) == []
+    assert points(None, {}, rent_note="annonce : 460 € HC") == []
 
 
 # --------------------------------------------- phrasings other ads use

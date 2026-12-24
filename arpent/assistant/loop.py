@@ -168,9 +168,10 @@ Règles :
 - Prix d'une ville (niveau, évolution) : present_price_chart. Autres
   chiffres déjà obtenus à comparer : present_chart.
 - Un cash-flow calculé se montre avec present_cashflow : tous les biens en un
-  appel, avec les chiffres passés au calcul. La carte donne les montants, le
-  détail et les hypothèses : ne les recopie pas en liste ; le texte dit ton
-  avis, le bien à retenir et les chiffres réels à obtenir.{compare}{form}
+  appel, avec les chiffres passés au calcul. La carte montre ce qu'il reste
+  par mois et garde tout le calcul derrière « Détails » : n'en recopie pas les
+  chiffres. Le texte dit, en deux ou trois phrases simples, ton avis, le bien à
+  retenir et ce qu'il faut encore obtenir.{compare}{form}
 - Une réponse précédente peut finir par « [Cartes affichées par le site… »
   : le site y rappelle les cartes montrées sous elle, avec leurs chiffres,
   déjà calculés et sous les yeux de l'utilisateur. Appuie-toi dessus ; ne

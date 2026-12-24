@@ -14,14 +14,18 @@ export interface Field {
   step: number
 }
 
-export const PROPERTY: Field[] = [
+/** What one changes first; the rest waits under « Autres réglages ». */
+export const FIRST: Field[] = [
   { name: 'price', label: 'Prix', unit: '€', step: 1000 },
   { name: 'rent_monthly', label: 'Loyer', unit: '€/mois', step: 10 },
+  { name: 'works_cost', label: 'Travaux à l’achat', unit: '€', step: 1000 },
+  { name: 'down_payment', label: 'Apport', unit: '€', step: 1000 },
+]
+export const PROPERTY: Field[] = [
   { name: 'rent_charges_monthly', label: 'Dont charges comprises', unit: '€/mois', step: 5 },
   { name: 'furnished_premium_pct', label: 'Prime du meublé', unit: '%', step: 0.5 },
   { name: 'units', label: 'Logements (immeuble entier)', unit: '', step: 1 },
   { name: 'surface', label: 'Surface habitable', unit: 'm²', step: 1 },
-  { name: 'works_cost', label: 'Travaux à l’achat', unit: '€', step: 1000 },
 ]
 /** Taken from the lots when the property is let by lots: not asked then. */
 export const FROM_LOTS: Amount[] = ['rent_monthly', 'rent_charges_monthly']
@@ -36,12 +40,11 @@ export const COSTS: Field[] = [
   { name: 'furniture_cost', label: 'Mobilier (meublé)', unit: '€', step: 500 },
 ]
 export const LOAN: Field[] = [
-  { name: 'down_payment', label: 'Apport', unit: '€', step: 1000 },
   { name: 'monthly_payment', label: 'Mensualité du crédit', unit: '€/mois', step: 10 },
   { name: 'years', label: 'Durée', unit: 'ans', step: 1 },
   { name: 'rate_pct', label: 'Taux', unit: '% par an', step: 0.05 },
 ]
-const AMOUNTS = [...PROPERTY, ...COSTS, ...LOAN].map((f) => f.name)
+const AMOUNTS = [...FIRST, ...PROPERTY, ...COSTS, ...LOAN].map((f) => f.name)
 const CHOICES: Choice[] = ['tax_regime', 'tax_bracket_pct', 'property_type', 'insee']
 
 export const REGIMES: [string, string][] = [

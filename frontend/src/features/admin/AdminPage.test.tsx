@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AdminUser } from '../../api/client'
 import { holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../../test/utils'
 import { AdminPage } from './AdminPage'
@@ -214,8 +214,10 @@ describe('AdminPage', () => {
     )
   })
 
+  // At noon: a minute before midnight is another day, and the page then says which.
+  const NOON = new Date(2026, 11, 9, 12)
   const WATCH = {
-    last_pass_at: Date.now() / 1000 - 60,
+    last_pass_at: NOON.getTime() / 1000 - 60,
     favorites: 1,
     areas: 4,
     spent_usd: 0.0225,
@@ -223,8 +225,11 @@ describe('AdminPage', () => {
     stopped: null,
     paused_until: null,
   }
-  const withWatch = (price_watch: unknown) =>
+  const withWatch = (price_watch: unknown) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOON })
+    onTestFinished(() => void vi.useRealTimers())
     stubAdmin({ 'GET /api/v1/admin/status': () => ({ body: { ...STATUS, price_watch } }) })
+  }
 
   it('says what the price readings did today and spent', async () => {
     withWatch(WATCH)
@@ -232,7 +237,7 @@ describe('AdminPage', () => {
     expect(await screen.findByText(/^Relus aujourd’hui/)).toHaveTextContent(
       /1 favori et 4 zones de recherche — 0,0225.\$US sur 0,10.\$US$/,
     )
-    expect(screen.getByText(/^Dernière passe : \d\d:\d\d$/)).toBeInTheDocument()
+    expect(screen.getByText('Dernière passe : 11:59')).toBeInTheDocument()
     expect(screen.queryByText(/Coupée|Arrêtée|À l’arrêt|En pause/)).not.toBeInTheDocument()
   })
 
@@ -260,9 +265,9 @@ describe('AdminPage', () => {
   })
 
   it('says until when they are paused, and when no worker ever ran', async () => {
-    withWatch({ ...WATCH, stopped: 'blocked', paused_until: Date.now() / 1000 })
+    withWatch({ ...WATCH, stopped: 'blocked', paused_until: NOON.getTime() / 1000 })
     const { unmount } = renderPage(<AdminPage me={ADMIN} />)
-    expect(await screen.findByText(/^En pause jusqu’à \d\d:\d\d : trois pages/)).toBeInTheDocument()
+    expect(await screen.findByText(/^En pause jusqu’à 12:00 : trois pages/)).toBeInTheDocument()
     unmount()
     withWatch(null)
     renderPage(<AdminPage me={ADMIN} />)

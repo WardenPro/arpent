@@ -890,58 +890,79 @@ def _sold(homes: int, shops: Optional[dict[str, Any]]) -> str:
     return f"{text} et {n} {'locaux commerciaux' if n > 1 else 'local commercial'}"
 
 
-def checks(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
-           # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
-           rent_note: str = "") -> list[str]:
+def checks(ad: Optional[dict[str, Any]], figures: dict[str, Any]) -> list[str]:
+    """The lines of `open_points`, for a reader who has room for them."""
+    return [line for _, line in open_points(ad, figures)]
+
+
+def open_points(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
+                # equivalent mutant: « XXXX » no more says « charges comprises » than an empty note
+                rent_note: str = "") -> list[tuple[str, str]]:
     """What the person must know of the ad before trusting the result, from what
     it says (`for_card`) and the `figures` the sums ran on: works left out, a
     count of dwellings it does not give, a shop let as a home, a taxe foncière
-    that is not its own, charges counted as income."""
+    that is not its own, charges counted as income. Each in a few words, all the
+    card shows at first, and as a line that says why."""
     ad = ad or {}
-    lines = []
+    points: list[tuple[str, str]] = []
     # Two readings of the ad, or a count it only suggests; no longer a doubt
     # once the person has set the figure themselves.
     for doubt in ad.get("doubts") or []:
         counted = figures.get(doubt["about"])
         fact = ad[doubt["about"]]
         if counted is None or abs(counted - fact.get("value", fact.get("amount"))) < 1:
-            lines.append(doubt["line"])
+            points.append((_DOUBTED[doubt["about"]], doubt["line"]))
     works = ad.get("works") or []
     if works and not figures.get("works_cost"):
         each = [f"{w['what']} {_eur(w['amount'])}" if w["amount"] else w["what"] for w in works]
         quotes = " ; ".join(dict.fromkeys(f"« {w['quote']} »" for w in works))
-        ask = "" if any(w["amount"] for w in works) else " Aucun montant donné : devis à demander."
-        lines.append(f"Travaux annoncés, pas comptés ici : {', '.join(each)} ({quotes}).{ask}")
+        priced = any(w["amount"] for w in works)
+        ask = "" if priced else " Aucun montant donné : devis à demander."
+        points.append(("travaux à ajouter" if priced else _quote_for(works),
+                       f"Travaux annoncés, pas comptés ici : {', '.join(each)} ({quotes}).{ask}"))
     units, said, lots = figures.get("units"), ad.get("units"), figures.get("lots")
     if units and units > 1 and said and said["value"] != units:
-        lines.append(f"{int(units)} logements comptés, l'annonce en vend {said['value']} "
-                     f"(« {said['quote']} »).")
+        points.append((HOMES, f"{int(units)} logements comptés, l'annonce en vend "
+                              f"{said['value']} (« {said['quote']} »)."))
     elif ad and units and units > 1 and not said and not lots:
-        lines.append(f"{int(units)} logements comptés : l'annonce ne donne pas clairement leur "
-                     "nombre, à confirmer.")
+        points.append((HOMES, f"{int(units)} logements comptés : l'annonce ne donne pas "
+                              "clairement leur nombre, à confirmer."))
     elif not lots and figures.get("property_type") == "building" and not units:
-        lines.append("Nombre de logements inconnu : l'assurance et les loyers en dépendent, "
-                     "à demander.")
+        points.append((HOMES, "Nombre de logements inconnu : l'assurance et les loyers en "
+                              "dépendent, à demander."))
     elif (not lots and said and said["value"] > 1 and (units or 1) == 1
             and not _AROUND.search(said["quote"])):
-        lines.append(f"1 seul logement compté, l'annonce parle de {said['value']} "
-                     f"(« {said['quote']} ») : vendus ensemble, c'est un immeuble.")
+        points.append((HOMES, f"1 seul logement compté, l'annonce parle de {said['value']} "
+                              f"(« {said['quote']} ») : vendus ensemble, c'est un immeuble."))
     shops = ad.get("shops")
     if shops and not any(lot["kind"] == "local" for lot in lots or []):
-        lines.append(f"Local commercial compté comme un logement (« {shops['quote']} ») : son "
-                     "loyer dépend de son bail, à demander.")
+        points.append(("loyer du local", f"Local commercial compté comme un logement "
+                                         f"(« {shops['quote']} ») : son loyer dépend de son "
+                                         "bail, à demander."))
     tax, used = ad.get("property_tax_annual"), figures.get("property_tax_annual")
     if tax and used is not None and abs(tax["amount"] - used) > 1:
-        lines.append(f"Taxe foncière {_eur(used)} retenue, l'annonce donne {_eur(tax['amount'])} "
-                     f"(« {tax['quote']} »).")
+        points.append((TAX, f"Taxe foncière {_eur(used)} retenue, l'annonce donne "
+                            f"{_eur(tax['amount'])} (« {tax['quote']} »)."))
     if not lots and not figures.get("rent_charges_monthly") and _CC.search(rent_note):
-        lines.append("Loyer charges comprises, montant des charges inconnu : compté en entier, "
-                     "le cash-flow est surestimé d'autant.")
+        points.append(("charges du loyer", "Loyer charges comprises, montant des charges "
+                                           "inconnu : compté en entier, le cash-flow est "
+                                           "surestimé d'autant."))
     # On a phone's narrow card, no line ends on a « nor starts on a €.
-    return [_GLUED.sub("\u00a0", line) for line in lines]
+    return [(short, _GLUED.sub("\u00a0", line)) for short, line in points]
 
 
 _GLUED = re.compile(r"(?<=«) | (?=[»€:])")
+HOMES, TAX = "nombre de logements", "taxe foncière"
+# A doubt between two readings (`ad_reading`), by the fact it is about.
+_DOUBTED = {"units": HOMES, "shops": "nombre de locaux", "property_tax_annual": TAX}
+
+
+def _quote_for(works: Sequence[dict[str, Any]]) -> str:
+    """« devis de toiture », « devis d'électricité »; « devis des travaux » for several."""
+    what = works[0]["what"]
+    if len(works) > 1 or what == "travaux":
+        return "devis des travaux"
+    return f"devis d'{what}" if what.startswith(("é", "i")) else f"devis de {what}"
 
 
 def verify_lots(lots: Sequence[Any], listing_id: Optional[str],
