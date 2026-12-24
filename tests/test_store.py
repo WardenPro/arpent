@@ -641,9 +641,50 @@ def test_a_v7_file_gains_the_v8_columns(tmp_path):
     with store._connect(path) as c:
         r = dict(c.execute("SELECT posted_at, checked_at, check_status, gone_votes, "
                            "gone_since FROM listings").fetchone())
-        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 11
+        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 12
     assert r == {"posted_at": None, "checked_at": None, "check_status": None,
                  "gone_votes": 0, "gone_since": None}
+
+
+def _sweep(path, at, **kw):
+    store.sweep_record(site="leboncoin", kind="for_sale", area_kind="city", area_value="nancy",
+                       scope="{}", source="search", swept_at=at, path=path, **kw)
+    with store._connect(path) as conn:
+        return dict(conn.execute("SELECT swept_at, total, scanned, complete, full_at, full_total, "
+                                 "full_scanned FROM area_sweeps").fetchone())
+
+
+def test_a_partial_reading_keeps_the_last_whole_one(db):
+    """The daily page of an alert (worker/prices.py) must not erase it."""
+    first = _sweep(db, 100, total=60, scanned=35)
+    assert (first["complete"], first["full_at"]) == (0, None)
+    whole = _sweep(db, 200, total=61, scanned=60, complete=True)
+    assert (whole["full_at"], whole["full_total"], whole["full_scanned"]) == (200, 61, 60)
+    assert _sweep(db, 300, total=62, scanned=35) == {
+        "swept_at": 300, "total": 62, "scanned": 35, "complete": 0,
+        "full_at": 200, "full_total": 61, "full_scanned": 60}
+    # What the newest whole one did not count is not taken from the one before.
+    assert _sweep(db, 400, complete=True)["full_total"] is None
+
+
+def test_a_v11_file_keeps_its_whole_readings(tmp_path):
+    path = tmp_path / "v11.db"
+    old = store._SCHEMA
+    for column in ("full_at      REAL,", "full_total   INTEGER,", "full_scanned INTEGER,"):
+        assert column in old
+        old = old.replace(column, "")
+    conn = sqlite3.connect(path)
+    conn.executescript(old)
+    conn.executemany("INSERT INTO area_sweeps (site, kind, area_kind, area_value, scope, swept_at, "
+                     "total, scanned, complete, source) VALUES "
+                     "('leboncoin', 'for_sale', 'department', ?, '{}', 50, 9, 8, ?, 'indexer')",
+                     [("54", 1), ("57", 0)])
+    conn.commit()
+    conn.close()
+    with store._connect(path) as c:
+        rows = c.execute("SELECT area_value, full_at, full_total, full_scanned FROM area_sweeps "
+                         "ORDER BY area_value").fetchall()
+    assert [tuple(r) for r in rows] == [("54", 50, 9, 8), ("57", None, None, None)]
 
 
 def test_a_removed_flat_stays_in_the_immo_cohort(db):
