@@ -546,6 +546,16 @@ def test_detail_of_an_ad_taken_off_for_want_of_a_photo(explorer):  # noqa: F811
     assert full["days_online"] is None  # nobody knows when it left
 
 
+def test_detail_on_a_file_without_the_photo_check(explorer):  # noqa: F811
+    with sqlite3.connect(explorer / "listings.db") as conn:
+        conn.execute("ALTER TABLE listings DROP COLUMN check_status")
+        conn.execute("UPDATE listings SET posted_at=?, removed_at=? WHERE id='seaview'",
+                     (1_000_000, 1_000_000 + 3 * 86400))
+    duck.close()
+    duck._columns_seen.clear()
+    assert cache_search.detail("seaview")["listing"]["days_online"] == 3.0
+
+
 def test_detail_on_a_file_without_the_publication_date(explorer):  # noqa: F811
     with sqlite3.connect(explorer / "listings.db") as conn:
         conn.execute("ALTER TABLE listings DROP COLUMN posted_at")
