@@ -70,6 +70,7 @@ export function useListingsPage(filters: SearchFilters, page: number) {
 /** Whether a town's ads are read, as the explorer's `city` filter names it. */
 export function useCityCoverage(city: string, kind: 'for_sale' | 'for_rent') {
   return useQuery({
+    // Stryker disable next-line StringLiteral: a cache key only, and no other query has one of this shape
     queryKey: ['coverage', 'city', city, kind],
     queryFn: () =>
       unwrap(api.GET('/api/v1/listings/coverage', { params: { query: { city, kind } } })),

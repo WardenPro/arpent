@@ -8,6 +8,7 @@ import { cityName } from '../map/links'
 import { ago, delay, followQuery, follows, fullReadLine, missingLines, STATUS } from './wording'
 
 const ICONS = { followed: CircleCheck, partial: CircleAlert, none: CircleDashed }
+// Stryker disable next-line ObjectLiteral,StringLiteral: the colour only, the words beside it say the verdict
 const TONES = { followed: 'text-success-fg', partial: 'text-accent-fg', none: 'text-muted' }
 
 /** The verdict, in words beside its icon: the colour alone never says it. */
@@ -15,7 +16,12 @@ export function CoverageStatus({ status }: { status: Coverage['status'] }) {
   const Icon = ICONS[status]
   return (
     <span className="inline-flex items-center gap-1.5 font-medium">
-      <Icon size={16} aria-hidden className={`shrink-0 ${TONES[status]}`} />
+      <Icon
+        size={16}
+        aria-hidden
+        // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+        className={`shrink-0 ${TONES[status]}`}
+      />
       {STATUS[status]}
     </span>
   )

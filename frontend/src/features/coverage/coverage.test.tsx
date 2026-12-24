@@ -94,6 +94,15 @@ describe('the proof', () => {
     expect(screen.queryByText('Délai habituel')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['for_sale', 1, '1 vente notariée (DVF)'],
+    ['for_rent', 2, '2 loyers relevés depuis un an'],
+  ] as const)('counts what prices are compared with (%s, %d)', async (kind, comparables, said) => {
+    block({ kind, comparables })
+    expect(await screen.findByText('Ville bien suivie')).toBeVisible()
+    expect(fact('Comparables')).toHaveTextContent(said)
+  })
+
   it('of a town never read: an empty list proves nothing', async () => {
     block({
       status: 'none',
