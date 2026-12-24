@@ -67,6 +67,15 @@ export function useListingsPage(filters: SearchFilters, page: number) {
   })
 }
 
+/** Whether a town's ads are read, as the explorer's `city` filter names it. */
+export function useCityCoverage(city: string, kind: 'for_sale' | 'for_rent') {
+  return useQuery({
+    queryKey: ['coverage', 'city', city, kind],
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/listings/coverage', { params: { query: { city, kind } } })),
+  })
+}
+
 /** The first ads of a saved search, and how many it finds (the home page). */
 export function useListingsPreview(filters: SearchFilters) {
   return useQuery({

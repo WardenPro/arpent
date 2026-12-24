@@ -22,6 +22,7 @@ import {
   removeChip,
   type Sort,
 } from '../../lib/searchParams'
+import { CoverageLine } from '../coverage/CoverageLine'
 import { ExplorerToolbar, type View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
 import { FiltersDrawer } from './FiltersDrawer'
@@ -233,6 +234,9 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
         onReset={() => go({})}
         onSave={() => setSaving(true)}
       />
+      {!picked && filters.city && filters.kind !== 'car' && (
+        <CoverageLine city={filters.city} kind={filters.kind ?? 'for_sale'} />
+      )}
       {!picked && <ResultLimit result={first} />}
       <Results
         state={picked ? cards : search}

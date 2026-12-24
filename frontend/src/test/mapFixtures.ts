@@ -1,5 +1,5 @@
 import type { ByFurnishing } from '../api/client'
-import type { BuildingSheet, CompareTab, Living, Zone, ZoneCompare } from '../api/map'
+import type { BuildingSheet, CompareTab, Coverage, Living, Zone, ZoneCompare } from '../api/map'
 
 /** Test fixtures shared by the panel tests and the page test. */
 
@@ -38,6 +38,32 @@ export const SPLIT: ByFurnishing = {
 }
 
 const RATE = 'pour 1 000 habitants'
+
+/** Nancy: read whole on 12 December 2026, and again two days later. */
+export const COVERAGE: Coverage = {
+  name: 'Nancy',
+  kind: 'for_sale',
+  status: 'followed',
+  missing: [],
+  ads: 57,
+  new_ads: 4,
+  sources: [
+    { site: 'leboncoin', label: 'Leboncoin', ads: 55 },
+    { site: 'seloger', label: 'SeLoger', ads: 2 },
+  ],
+  read_at: Date.UTC(2026, 11, 14, 12) / 1000,
+  full_read: {
+    at: Date.UTC(2026, 11, 12, 12) / 1000,
+    area: 'city',
+    area_value: 'nancy',
+    read: 57,
+    announced: 57,
+  },
+  delay_hours: 4.2,
+  comparables: 1204,
+  daily_reading: false,
+  caveats: ['Le suivi est mesuré sur Leboncoin.'],
+}
 
 /** Bordeaux: ranked, every figure published. */
 export const LIVING: Living = {

@@ -34,6 +34,19 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   sur `/favoris/comparer?biens=a,b` : prix, €/m², écart au marché, mensualité,
   DPE, évolution du prix, gare, école, risques… L'adresse garde la sélection,
   et une donnée absente est dite absente ;
+- la **preuve qu'une ville est suivie**, au-dessus des annonces d'une recherche
+  sur une ville et dans le panneau d'une commune de la carte : « bien suivie »,
+  « suivie en partie » ou « pas encore suivie », et ce qui le fonde (dernière
+  lecture, dernière lecture de toute la ville, annonces par site, délai entre la
+  mise en ligne et la lecture, ventes ou loyers comparables). « Bien suivie »
+  demande une lecture entière depuis 30 jours et une lecture depuis 48 h. Une
+  recherche filtrée, un cercle ou un seul code postal sur deux ne prouvent rien
+  et ne comptent pas (`arpent/coverage.py`,
+  `GET /api/v1/listings/coverage?city=`, `GET /api/v1/map/coverage/{insee}`).
+  « Suivre cette ville » enregistre la recherche de toutes ses annonces avec
+  l'alerte des nouveautés : le worker en lit alors la page la plus récente chaque
+  jour, dans son plafond de dépense. Seul le balayage d'un département
+  (`python -m arpent.indexer`) lit une grande ville en entier ;
 - `GET /api/v1/listings` : la recherche gratuite dans le cache (la même
   fonction que l'outil MCP `search_cache`), `GET /api/v1/listings/{id}` et
   `GET /api/v1/listings/parse?text=` (texte libre → filtres et puces, par

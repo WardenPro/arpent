@@ -133,6 +133,7 @@ export type SectionsMap = Schemas['SectionsMap']
 export type ZoneCompare = Schemas['ZoneCompare']
 export type Zone = Schemas['ZoneOut']
 export type Living = Schemas['Living']
+export type Coverage = Schemas['Coverage']
 export type CompareTab = Schemas['CompareTab']
 export type BuildingSheet = Schemas['BuildingSheet']
 export type BuildingFloor = Schemas['BuildingFloor']
@@ -168,6 +169,17 @@ export function useLiving(insee: string) {
     queryKey: ['map', 'living', insee],
     queryFn: () => unwrap(api.GET('/api/v1/map/living/{insee}', { params: { path: { insee } } })),
     staleTime: Infinity,
+  })
+}
+
+/** « Suivi des annonces » of a commune: read again when the panel opens anew. */
+export function useCommuneCoverage(insee: string, kind: MapKind) {
+  return useQuery({
+    queryKey: ['coverage', 'insee', insee, kind],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/map/coverage/{insee}', { params: { path: { insee }, query: { kind } } }),
+      ),
   })
 }
 

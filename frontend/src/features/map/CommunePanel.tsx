@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import { Link } from 'react-router'
 import type { Commune, MapReference } from '../../api/client'
 import type { MapKind } from '../../api/map'
+import { CoverageBlock } from '../coverage/CoverageBlock'
 import { Caveats, FurnishingSplit } from './FurnishingSplit'
 import { FoldedCaveats, FromOurAds } from './LegendRents'
 import { LivingBlock } from './LivingBlock'
@@ -84,6 +85,7 @@ export function CommunePanel(props: Props) {
         .
       </p>
       {reference ? <FoldedCaveats lines={caveats} /> : <Caveats lines={caveats} />}
+      <CoverageBlock insee={commune.code_commune} kind={kind} />
       <LivingBlock insee={commune.code_commune} />
       <Link
         to={explorerHref(commune, kind, filters, furnished)}

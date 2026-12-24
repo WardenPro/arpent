@@ -2,7 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { makeCard, makePage, renderPage, stubApi } from '../../test/utils'
+import { COVERAGE } from '../../test/mapFixtures'
+import { makeCard, makePage, renderPage, sent, stubApi } from '../../test/utils'
 import { Explorer, ExplorerPage } from './ExplorerPage'
 
 // The map view has its own tests (MapExplorer.test.tsx): here only that it opens.
@@ -50,6 +51,34 @@ describe('ExplorerPage', () => {
     expect(second.queryByText(/€\/m²/)).not.toBeInTheDocument()
     expect(screen.getByText(/1.234 biens/)).toBeInTheDocument()
     expect(screen.getByText(/Médiane de la sélection/)).toBeInTheDocument()
+  })
+
+  it('says above a town’s ads how well it is followed, and only there', async () => {
+    const spy = stubApi({
+      '/api/v1/listings': () => ({ body: makePage([]) }),
+      '/api/v1/listings/coverage': (url) => ({
+        body: { ...COVERAGE, kind: url.searchParams.get('kind') },
+      }),
+    })
+    const asked = () => sent(spy).filter((r) => r.includes('coverage'))
+    const { unmount } = renderPage(<ExplorerPage />, { path: '/annonces?city=Nancy' })
+    // An empty list too: is there nothing to sell, or was nothing read?
+    expect(await screen.findByText('Aucune annonce ne correspond')).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Suivi des annonces : Nancy' })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Location' }))
+    await waitFor(() =>
+      expect(asked()).toEqual([
+        'GET /api/v1/listings/coverage?city=Nancy&kind=for_sale',
+        'GET /api/v1/listings/coverage?city=Nancy&kind=for_rent',
+      ]),
+    )
+    unmount()
+    for (const path of ['/annonces', '/annonces?department=54', '/annonces?city=Nancy&kind=car']) {
+      const page = renderPage(<ExplorerPage />, { path })
+      expect(await screen.findByText('Aucune annonce ne correspond')).toBeVisible()
+      page.unmount()
+    }
+    expect(asked()).toHaveLength(2)
   })
 
   it('filters the rentals on furnished: request, chip, saved search, then a sale drops it', async () => {
