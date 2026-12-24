@@ -13,7 +13,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from sqlalchemy import func, select
@@ -392,14 +392,14 @@ def _specialists_model(assistant: Assistant, chat: Chat) -> Optional[str]:
 
 
 def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: Provider,
-             spec: cfg.ModelSpec) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
+             spec: cfg.ModelSpec, read_pages: int = 0) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
     """The general agent's sub-agents, on the model `name` (its provider and specs)."""
     if not agents.is_general(agent):
         return None
     # The model's own longest reply: a model that thinks before it writes spent a
     # 2 048-token cap on its reasoning and its specialists came back empty.
     c = council.Council(provider, assistant.tools, assistant.exists,
-                        max_tokens=spec.max_output, model=name)
+                        max_tokens=spec.max_output, model=name, read_pages=read_pages)
     return council.consult_agents(), c.consult
 
 
@@ -468,8 +468,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     live = routine is not None and policy.allow_paid
     if live and policy.allowlist is not None and "search" not in policy.allowlist:
         # A scheduled occurrence wants NEW ads: the cache only knows the old ones.
-        policy = mcp_bridge.ToolPolicy(allow_paid=True, allowlist=policy.allowlist | {"search"},
-                                       max_chars=policy.max_chars)
+        policy = replace(policy, allowlist=policy.allowlist | {"search"})
     prompt = history(db, chat, agent, docs, policy.allow_paid and _offers_search(policy),
                      # equivalent mutant: left out, `history` reads the same memory again
                      remembered, vision=spec.vision, acts=interactive)
@@ -487,7 +486,8 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              documents=attachments.Library(library) if library else None,
                              keeper=_keeper(db, chat, docs, routine),
                              actions=_actions(db, chat, interactive),
-                             consult=_council(assistant, agent, s_name, s_provider, s_spec),
+                             consult=_council(assistant, agent, s_name, s_provider, s_spec,
+                                              policy.read_pages),
                              asked=council.asked,
                              shelf=shelf, deadline=deadline, check=True,
                              # A scheduled run has nobody to fill in a form.

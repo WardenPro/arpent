@@ -774,5 +774,9 @@ async def _call_mcp(turn: Turn, call: ToolCall) -> tuple[str, bool]:
 
 def timeout_for(turn: Turn, name: str) -> float:
     """The longer delay only for a tool that may scrape live, when it is allowed to."""
-    paid = turn.toolbox is not None and turn.toolbox.policy.allow_paid
-    return turn.paid_tool_timeout if paid and name in mcp_bridge.LIVE else turn.tool_timeout
+    policy = turn.toolbox.policy if turn.toolbox is not None else mcp_bridge.ToolPolicy()
+    if policy.allow_paid and name in mcp_bridge.LIVE:
+        return turn.paid_tool_timeout
+    # It may read the ad's own page first (`ToolBox._read_page`).
+    page = mcp_bridge.READ_PAGE_S if policy.read_pages and name == "listing_facts" else 0.0
+    return turn.tool_timeout + page

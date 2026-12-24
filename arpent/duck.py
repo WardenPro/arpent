@@ -143,6 +143,11 @@ def furnished_sql() -> str:
     return "furnished" if has_listing_column("furnished") else "NULL::INTEGER"
 
 
+def full_text_sql() -> str:
+    """The `full_text` column (v11), or NULL for a file not migrated yet."""
+    return "full_text" if has_listing_column("full_text") else "NULL::INTEGER"
+
+
 def as_bool(stored: Any) -> Optional[bool]:
     """SQLite's 1 / 0 / NULL as true / false / unknown."""
     return None if stored is None else bool(stored)

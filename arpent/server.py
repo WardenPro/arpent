@@ -1593,12 +1593,15 @@ async def rental_cashflow(
     # The ad, read once: what it says, and what the lots quote from it.
     found = await asyncio.to_thread(_cached_texts, [listing_id]) if listing_id else {}
     ad = for_card(found[listing_id]) if listing_id and found.get(listing_id) else None
+    partial = ad is not None and bool(await asyncio.to_thread(_cached_cut, [listing_id]))
     try:
         if reading is not None:
             if ad is None or not listing_id:
                 raise ValueError("reading : passe le listing_id d'une annonce du cache, dont le "
                                  "texte vérifie les passages")
             ad = ad_reading.merge(ad, ad_reading.read(found[listing_id], reading))
+        if partial:
+            ad = {**(ad or {}), "partial": True}
         given: dict[str, Any] = {
             "co_ownership_annual": co_ownership_annual, "property_tax_annual": property_tax_annual,
             "insurance_annual": insurance_annual, "management_pct": management_pct,
@@ -1661,6 +1664,14 @@ def _cached_texts(ids: list[str]) -> dict[str, str]:
         return {}
 
 
+def _cached_cut(ids: list[str]) -> set[str]:
+    from .tools import cache_search
+    try:
+        return cache_search.cut_short(ids)
+    except Exception:  # noqa: BLE001 — a file being replaced: the sums still run
+        return set()
+
+
 @mcp.tool()
 async def listing_facts(listing_id: str, part: int = 1) -> dict:
     """Read a cached property's original description and rental facts, free.
@@ -1684,6 +1695,8 @@ async def listing_facts(listing_id: str, part: int = 1) -> dict:
     ad. `unclear` lists what the ad leaves open (a CC
     rent without its charges, an estimated rent, a total that is not the sum
     of the lots): say each one, never settle it yourself.
+    `incomplete`, when present: only the beginning of the ad is stored. Follow
+    what it says before any cash-flow, and never take silence for « no works ».
     """
     from .tools import cache_search
 

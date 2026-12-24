@@ -2,6 +2,8 @@
 search they open to admins' conversations (and only theirs)."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import pytest
 from sqlalchemy import select
 
@@ -11,7 +13,7 @@ from arpent.appdb import db
 from arpent.appdb.models import AuditLog
 from arpent.assistant import agents, loop, mcp_bridge
 
-from .test_api_chats import ALONE, app_with, events, login
+from .test_api_chats import ALONE, app_with, events, login, memory_tools
 
 KEY = "f" * 64
 TOKEN = "brd-token-0123456789-wxyz"
@@ -154,6 +156,37 @@ def test_a_member_never_gets_live_search():
     assert "search" not in offered and "PAID_RULE" not in offered
 
 
+@pytest.mark.parametrize("admin, ready, pages", [
+    (True, True, mcp_bridge.READ_PAGES), (True, False, 0), (False, True, 0)])
+@pytest.mark.parametrize("slug", ["investisseur-locatif", agents.GENERAL.slug])
+def test_the_site_reads_an_ads_page_for_an_admin_only(monkeypatch, slug, admin, ready, pages):
+    """Whichever agent answers, the general agent's specialists included, and
+    without offering any of them a paid tool."""
+    if ready:
+        brd_secrets.update({"BRD_TOKEN": TOKEN})
+    seen = []
+
+    @asynccontextmanager
+    async def tools(policy):
+        seen.append(policy)
+        async with memory_tools(policy) as box:
+            yield box
+
+    ask = {"name": "consult_agents", "arguments": {
+        "consultations": [{"agent": "investisseur-locatif", "question": "Quel cash-flow ?"}]}}
+    script = [{"text": "", "tool_calls": [ask]}, *ASK * 2] if slug == agents.GENERAL.slug else ASK
+    app, _ = app_with(script, tools)
+    c = login(app, "boss@x.fr", admin=admin)
+    name = agents.GENERAL.name if slug == agents.GENERAL.slug else agents.specialist(slug).name
+    agent_id = next(a["id"] for a in c.get("/api/v1/agents").json() if a["name"] == name)
+    chat = c.post("/api/v1/chats", json={"agent_id": agent_id}).json()
+    evs = events(c.post(f"/api/v1/chats/{chat['id']}/messages", json={"text": "cash-flow ?"}))
+    assert evs[-1][0] == "done"
+    assert len(seen) == (2 if slug == agents.GENERAL.slug else 1)
+    assert [p.read_pages for p in seen] == [pages] * len(seen)
+    assert not any(p.permits("get_listing") for p in seen)  # no agent of ours lists it
+
+
 def test_an_agents_list_still_caps_paid_tools():
     seed = agents.SEED[0]
     assert "search" not in seed.tools
@@ -172,3 +205,14 @@ def test_live_tools_get_the_longer_delay_only_when_paid():
     assert loop.timeout_for(turn(True), "dossier") == loop.PAID_TOOL_TIMEOUT_S
     assert loop.timeout_for(turn(True), "geocode") == loop.TOOL_TIMEOUT_S
     assert loop.timeout_for(turn(False), "dossier") == loop.TOOL_TIMEOUT_S
+    assert loop.timeout_for(turn(True), "listing_facts") == loop.TOOL_TIMEOUT_S
+    alone = loop.Turn(provider=None, toolbox=None, exists=lambda ids: set())  # type: ignore[arg-type]
+    assert loop.timeout_for(alone, "listing_facts") == loop.TOOL_TIMEOUT_S
+
+
+def test_the_facts_of_an_ad_are_waited_for_while_its_page_is_read():
+    policy = mcp_bridge.ToolPolicy(read_pages=1)
+    turn = loop.Turn(provider=None, toolbox=mcp_bridge.ToolBox(session=None, policy=policy),  # type: ignore[arg-type]
+                     exists=lambda ids: set())
+    assert loop.timeout_for(turn, "listing_facts") == loop.TOOL_TIMEOUT_S + mcp_bridge.READ_PAGE_S
+    assert loop.timeout_for(turn, "search_cache") == loop.TOOL_TIMEOUT_S

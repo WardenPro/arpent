@@ -154,6 +154,15 @@ def test_get_listing_stores_the_ad_it_fetched(paged):
     assert (row["kind"], row["property_type"], row["price"]) == ("for_rent", "apartment", 120_000)
 
 
+@pytest.mark.parametrize("text, full", [("Toiture à prévoir.", 1), (None, None)])
+async def test_an_ads_own_page_gives_its_whole_text(text, full):
+    ad = _listing(f"own-{uuid.uuid4().hex}", price=130_000).model_copy(update={"description": text})
+    await search_index.index_detail(ad)
+    with store._connect() as conn:
+        row = conn.execute("SELECT description, full_text FROM listings WHERE id=?", (ad.id,)).fetchone()
+    assert tuple(row) == (text, full)
+
+
 def test_a_dossier_scrape_stores_the_whole_page(paged, monkeypatch):
     from arpent import dossier
 

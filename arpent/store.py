@@ -109,7 +109,10 @@ CREATE TABLE IF NOT EXISTS listings (
     furnished_from_site INTEGER,
     -- What the words of a sale say of its price (v10, see scoring.sale_mark):
     -- NULL until read, and again when the words change (trigger sale_reworded).
-    sale_read TEXT
+    sale_read TEXT,
+    -- Whose words `description` holds (v11): 1 the ad's own page, the whole text;
+    -- 0 a page of results, often its first lines only; NULL, written before v11.
+    full_text INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_car
@@ -264,7 +267,8 @@ END;
 # v8: posted_at, and the photo check's columns (liveness.py).
 # v9: furnished, read once from the text of the ads already stored.
 # v10: sale_read, whether the text of a sale says its price compares with no other.
-SCHEMA_VERSION = 10
+# v11: full_text, whether the description is the whole one of the ad's own page.
+SCHEMA_VERSION = 11
 
 
 def _ensure_dir(path: Path) -> None:
@@ -387,6 +391,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
             # From `_V8_COLUMNS`, never caller input. Nothing below reads
             # these columns from `cols`.
             conn.execute(f"ALTER TABLE listings ADD COLUMN {col} {sql_type}")
+
+    # v11: NULL on the ads already stored, whose words nobody can place.
+    if "full_text" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN full_text INTEGER")
 
     # v3 replaced the write-only `raw_json` blob with `description`. Recover
     # the descriptions already captured inside those blobs before dropping
@@ -577,6 +585,7 @@ def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
         "fuel": None, "gearbox": None, "vehicle_type": None,
         "property_type": None, "surface": None, "rooms": None, "bedrooms": None,
         "dpe": None, "ges": None, "insee_code": None, "furnished": None, "furnished_from_site": None,
+        "full_text": 0 if l.description else None,
     }
     for k, v in extra.items():
         # `department` is deliberately excluded: it was already resolved above,
@@ -719,6 +728,14 @@ def _assignment(col: str) -> str:
     return f"{col}=COALESCE(?,{col})"
 
 
+def _begins(stored: Optional[str], fresh: Optional[str]) -> bool:
+    """Whether `fresh` says no more than the beginning of the `stored` words: the
+    extract of a page of results, beside the text its own page gave. Other words
+    are an ad its seller rewrote, and replace the old ones."""
+    extract = " ".join((fresh or "").split()).rstrip(".… ")
+    return " ".join((stored or "").split()).startswith(extract)
+
+
 @lru_cache(maxsize=2)  # rows with and without proximity columns
 def _update_sql(keys: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
     """The merge statement and its parameter order, shared by rows with the same keys."""
@@ -801,7 +818,8 @@ def upsert_listings(
         for row in rows:
             existing = conn.execute(
                 # equivalent mutant: SQL keywords and column names are case-insensitive
-                "SELECT price, first_seen_at, furnished_from_site FROM listings WHERE id=?", (row["id"],)
+                "SELECT price, first_seen_at, furnished_from_site, description FROM listings WHERE id=?",
+                (row["id"],)
             ).fetchone()
             if existing is None:
                 cols = ",".join(row.keys())
@@ -816,6 +834,8 @@ def upsert_listings(
                 if existing["furnished_from_site"] and not row["furnished_from_site"]:
                     # equivalent mutant: SQLite ignores the case of a column and keeps the last of its two assignments
                     row["furnished"] = None  # words do not replace the site's field
+                if not row["full_text"] and _begins(existing["description"], row["description"]):
+                    row["description"] = row["full_text"] = None  # the whole text stays
                 sql, params = _update_sql(tuple(row))
                 conn.execute(sql, [row[k] for k in params])
                 updated += 1

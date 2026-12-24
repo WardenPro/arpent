@@ -134,5 +134,8 @@ async def index(result: SearchResult, filters: Optional[dict[str, Any]] = None,
 
 
 async def index_detail(listing: Listing) -> None:
-    """Store one ad fetched on its own page (`get_listing`), typed from itself."""
-    await asyncio.to_thread(store.upsert_listings, [(listing, typed_fields(listing, {}))])
+    """Store one ad fetched on its own page (`get_listing`), typed from itself: its
+    text is the whole one."""
+    whole = {"full_text": 1} if listing.description else {}
+    await asyncio.to_thread(store.upsert_listings,
+                            [(listing, {**typed_fields(listing, {}), **whole})])
