@@ -30,12 +30,17 @@ count of active ads; a click zooms in to its communes.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
+
+import duckdb
 
 from .. import departements, yields
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
 from ..web import data
 from . import cache_search, map_reference
+
+log = logging.getLogger(__name__)
 
 CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
@@ -387,10 +392,7 @@ def listings(bbox: tuple[float, float, float, float],
     sql = (f"SELECT {_PIN_COLUMNS}, {furnished_sql()} AS furnished, count(*) OVER () AS total FROM lbc.listings "  # nosec B608
            f"WHERE {where} AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? "
            "ORDER BY first_seen_at DESC, id LIMIT ?")
-    try:
-        rows = query(sql, (*params, *_box(bbox), LISTING_LIMIT))
-    except Exception:  # noqa: BLE001 — no listings cache: an empty street, as for the bubbles
-        return out
+    rows = _read_ads(sql, (*params, *_box(bbox), LISTING_LIMIT))
     total = int(rows[0]["total"]) if rows else 0
     for r in rows:
         r["furnished"] = as_bool(r["furnished"])
@@ -427,18 +429,25 @@ def place(name: str) -> Optional[dict[str, Any]]:
             "lat": row["lat"], "lng": row["lng"]}
 
 
-def _ads(kind: str, bbox: tuple[float, float, float, float]) -> list[dict]:
+def _read_ads(sql: str, params: tuple) -> list[dict]:
+    """Rows of the listings cache; none when it cannot be read, so that the
+    prices still draw. A cache with no ads table yet is a fresh install.
+    Anything else is logged: on the map, it looks like a town without an ad."""
     try:
-        return query(_ADS_SQL, (kind, *_box(bbox)))
-    except Exception:  # noqa: BLE001 — no listings cache: prices still draw, bubbles do not
+        return query(sql, params)
+    except duckdb.CatalogException:
         return []
+    except Exception as e:  # noqa: BLE001 — the prices do not depend on the ads
+        log.warning("map: ads not read: %s", type(e).__name__)
+        return []
+
+
+def _ads(kind: str, bbox: tuple[float, float, float, float]) -> list[dict]:
+    return _read_ads(_ADS_SQL, (kind, *_box(bbox)))
 
 
 def _department_ads(kind: str) -> list[dict]:
-    try:
-        return query(_DEPARTMENT_ADS_SQL, (kind,))
-    except Exception:  # noqa: BLE001 — no listings cache: the overview's prices still draw
-        return []
+    return _read_ads(_DEPARTMENT_ADS_SQL, (kind,))
 
 
 def _zone(found: list[dict]) -> dict[str, Any]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
+import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -122,12 +123,29 @@ def test_no_listings_cache_still_draws_prices(explorer, monkeypatch):  # noqa: F
     assert map_communes.place("Nancy") is not None
 
 
-def _failing_on_listings(real):
+def _failing_on_listings(real, error=RuntimeError):
     def q(sql, params=()):
         if "lbc.listings" in sql:
-            raise RuntimeError("listings.db missing")
+            raise error("listings.db missing")
         return real(sql, params)
     return q
+
+
+@pytest.mark.parametrize("read", [
+    lambda: map_communes.communes(BOX)["communes"],
+    lambda: map_communes.communes(FRANCE)["features"],
+    lambda: [map_communes.listings(BOX)],
+], ids=["bubbles", "overview", "pins"])
+@pytest.mark.parametrize(("error", "logged"), [
+    # A failure would pass for a town without an ad: the log tells them apart.
+    (duckdb.IOException, ["map: ads not read: IOException"]),
+    # No ads table yet: a fresh install, asked again at every move of the map.
+    (duckdb.CatalogException, []),
+])
+def test_ads_that_cannot_be_read_are_logged(explorer, monkeypatch, caplog, read, error, logged):  # noqa: F811
+    monkeypatch.setattr(map_communes, "query", _failing_on_listings(map_communes.query, error))
+    assert read()  # the prices, or the empty street, all the same
+    assert [r.getMessage() for r in caplog.records if r.name == map_communes.__name__] == logged
 
 
 @pytest.fixture
