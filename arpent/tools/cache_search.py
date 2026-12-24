@@ -467,9 +467,12 @@ def detail(listing_id: str) -> Optional[dict]:
     # equivalent mutant: SQL keywords and column names are case-insensitive; a column reference
     # keeps its stored name, and the missing column reads None under any alias
     posted = "posted_at" if has_listing_column("posted_at") else "NULL AS posted_at"
-    # B608: `images`, `posted` and the distances are fixed fragments (see above).
+    # equivalent mutant: SQL keywords and column names are case-insensitive, and an absent
+    # status reads None under any alias
+    status = "check_status" if has_listing_column("check_status") else "NULL AS check_status"
+    # B608: `images`, `posted`, `status` and the distances are fixed fragments (see above).
     found = query(
-        f"SELECT {images}, {posted}, {_proximity_select()}, department, region, "  # nosec B608
+        f"SELECT {images}, {posted}, {status}, {_proximity_select()}, department, region, "  # nosec B608
         # equivalent mutant: SQL keywords and column names are case-insensitive
         "removed_at FROM lbc.listings WHERE id = ?",
         (listing_id,),

@@ -586,6 +586,12 @@ def test_days_online():
     assert store.days_online({"posted_at": 0, "removed_at": 86_404_321}) == 1000.1
 
 
+def test_days_online_is_unknown_for_an_ad_taken_off_for_want_of_a_photo():
+    left = {"posted_at": 0, "removed_at": 5 * 86400}
+    assert store.days_online({**left, "check_status": "no_photo"}) is None
+    assert store.days_online({**left, "check_status": "missing"}) == 5.0
+
+
 def test_days_online_reads_the_clock():
     now = time.time()
     assert store.days_online({"posted_at": now - 2 * 86400}) == 2.0

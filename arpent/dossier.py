@@ -240,10 +240,14 @@ def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = No
     a plot, which that band does not describe.
     """
     from . import yields
-    from .duck import query, started_at_sql
-    from .store import market_window_sql
+    from .duck import has_listing_column, query, started_at_sql
+    from .store import NO_PHOTO, market_window_sql
 
     started = started_at_sql()
+    # An ad taken off for want of a photo: its price counts, how fast it went is unknown.
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    left = "removed_at IS NOT NULL" + (f" AND check_status IS DISTINCT FROM '{NO_PHOTO}'"
+                                       if has_listing_column("check_status") else "")
     # equivalent mutant: SQL keywords are case-insensitive
     conditions = " AND ".join(where)
     rental = kind == "for_rent"
@@ -263,7 +267,7 @@ def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = No
                    median(price) AS median_price,
                    median(price / surface) FILTER (WHERE surface > 0) AS median_ppsqm,
                    median((removed_at - {started}) / 86400.0)
-                       FILTER (WHERE removed_at IS NOT NULL) AS removed_median_days
+                       FILTER (WHERE {left}) AS removed_median_days
                    {split}
             FROM lbc.listings
             WHERE {market_window_sql()} AND price > 0 AND {conditions}""",  # nosec B608

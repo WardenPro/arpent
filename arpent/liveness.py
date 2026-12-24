@@ -30,6 +30,13 @@ online, are checked with the batch, and one of them missing voids every vote
 of the pass; and a **ceiling** — a pass where more than `MAX_MISSING_SHARE` of
 the conclusive answers say missing votes nothing either. Both log an error.
 
+An ad stored without any photo has nothing to ask: most date from before the
+photos were stored. `retire_without_photos` takes it off the site once no search
+has seen it for `NO_PHOTO_DAYS`, and keeps it as market data like any removed
+ad. Nobody saw it go, so `removed_at` is its last sighting and `check_status`
+says `no_photo`: no time on market is read from it. A search that sees it again
+puts it back, with its photos.
+
 How long leboncoin keeps the photos of a removed ad was not measurable when
 this was written (the ad pages are walled from a datacenter). Each pass logs
 its counts, and `report()` gives the shares over the whole cache, so the
@@ -76,6 +83,7 @@ VOTES = 2                 # missing checks in a row before removed_at
 CANARIES = 3
 MAX_MISSING_SHARE = 0.8
 MIN_FOR_SHARE = 50        # under this many conclusive answers the ceiling is not read
+NO_PHOTO_DAYS = 7.0       # an ad without a photo, unseen for this long: off the site
 BATCH = 500
 CONCURRENCY = 8
 HOUR_S = 3600
@@ -188,6 +196,13 @@ _MISSING_SQL = ("UPDATE listings SET checked_at=?, check_status=?, "  # nosec B6
 _REMOVE_SQL = ("UPDATE listings SET removed_at=gone_since WHERE id=? AND removed_at IS NULL "
                "AND gone_votes >= ? AND ? - gone_since >= ?")
 _UNKNOWN_SQL = f"UPDATE listings SET checked_at=?, check_status=? {_GUARD}"  # nosec B608
+# json_each: one bound value however many ids are kept.
+_NO_PHOTO_SQL = ("UPDATE listings SET removed_at=last_seen_at, check_status=? "
+                 "WHERE removed_at IS NULL AND images IS NULL AND last_seen_at < ? "
+                 "AND id NOT IN (SELECT value FROM json_each(?))")
+_NO_PHOTO_COUNT_SQL = ("SELECT COUNT(*) FILTER (WHERE removed_at IS NULL AND images IS NULL), "
+                       "COUNT(*) FILTER (WHERE removed_at IS NOT NULL AND check_status = ?) "
+                       "FROM listings")
 _BY_STATUS_SQL = ("SELECT check_status s, COUNT(*) n FROM listings "
                   "WHERE removed_at IS NULL GROUP BY check_status")
 _SUSPECT_COUNT_SQL = "SELECT COUNT(*) FROM listings WHERE removed_at IS NULL AND gone_votes > 0"
@@ -236,6 +251,18 @@ def canaries(n: int = CANARIES, *, now: Optional[float] = None,
     since = int(_clock(now) - DAY_S)
     with store._connect(path or store._DEFAULT_PATH) as conn:
         return [dict(r) for r in conn.execute(_CANARIES_SQL, (since, n))]
+
+def retire_without_photos(keep: Iterable[str] = (), *, now: Optional[float] = None,
+                          path: Optional[Path] = None) -> int:
+    """Take off the site the ads nothing can check; returns how many.
+
+    `keep` is the favourites: their price is read again one by one (worker/prices.py),
+    which brings their photos, and that reading skips a removed ad.
+    """
+    before = int(_clock(now) - NO_PHOTO_DAYS * DAY_S)
+    with store._connect(path or store._DEFAULT_PATH) as conn:
+        return conn.execute(_NO_PHOTO_SQL,
+                            (store.NO_PHOTO, before, json.dumps(list(keep)))).rowcount
 
 
 def record(results: dict[str, str], seen: dict[str, int], *, votes_allowed: bool,
@@ -346,8 +373,10 @@ def report(*, path: Optional[Path] = None) -> dict[str, Any]:
         by_status = {s or "never": n for s, n in conn.execute(_BY_STATUS_SQL)}
         suspects = conn.execute(_SUSPECT_COUNT_SQL).fetchone()[0]
         removed, days = conn.execute(_LAG_SQL).fetchone()
+        bare, retired = conn.execute(_NO_PHOTO_COUNT_SQL, (store.NO_PHOTO,)).fetchone()
     return {"active_by_last_check": by_status, "suspects": suspects,
             "removed_by_photos": removed,
+            "active_without_photos": bare, "removed_without_photos": retired,
             "mean_days_last_seen_to_missing": None if days is None else round(days, 1)}
 
 
