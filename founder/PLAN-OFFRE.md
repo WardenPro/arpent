@@ -6,7 +6,9 @@ entrer, elles ne sont pas le produit. Le prix visé est de 5 € par mois, avec 
 quota, pour amortir l'IA et le scraping. Les avis qui ont mené ici sont dans
 [AVIS-ET-IDEES.md](AVIS-ET-IDEES.md).
 
-Rien de ce plan n'est encore développé.
+Fait : la preuve que la ville est suivie, et la séparation entre gratuit et abonné
+(lots 1 et 2). L'abonnement s'ouvre à la main sur `/admin` ; le paiement, les alertes
+dans l'heure et le cash-flow sur les fiches restent à faire.
 
 ## Gratuit et payant (proposition, à valider)
 
@@ -23,8 +25,13 @@ Rien de ce plan n'est encore développé.
 - **Ce qui est bloqué se voit** : un cadenas et une phrase qui dit ce que la fonction
   apporte. Jamais de faux chiffres floutés.
 - **Le blocage est tenu par le serveur**, pas seulement caché à l'écran.
-- **3 questions offertes coûtent au plus 0,24 $ par inscrit** (0,05 à 0,08 $ par
-  question, coûts simulés dans `TODO.md`). Tous les mois, ce serait une dépense sans fin.
+- **3 questions offertes coûtent environ 0,40 $ par inscrit.** Une question à l'Agent
+  général coûte 0,13 $ avec Sonnet, 0,035 $ si une autre vient d'être posée, le double
+  avec Opus (simulé par `scripts/mesure_cache.py`). Tous les mois, ce serait une dépense
+  sans fin.
+- **30 questions coûtent jusqu'à 4 $ par mois et par abonné**, sur les 5 € payés : à
+  surveiller dans « Coût de l'assistant » avant d'ouvrir le paiement. Un spécialiste
+  interrogé directement coûte 0,05 $, soit 1,50 $ pour 30 questions.
 - **Le cash-flow ne coûte rien à calculer** : `POST /api/v1/cashflow` ne passe pas par
   l'IA. Il n'apparaît aujourd'hui que dans le chat ; il a sa place sur chaque fiche.
 

@@ -25,13 +25,14 @@ Dans cet ordre, chacun une PR :
       le vrai code, contre un faux serveur qui applique les règles documentées du
       cache. Aucun appel à l'API réelle : tokens estimés à 3,5 caractères par token,
       tarifs de la skill claude-api.
-      - run de spécialiste, 4 appels : ×2,12 à froid ; ×3,50 si son préfixe (outils
+      - run de spécialiste, 4 appels : ×2,38 à froid ; ×5,55 si son préfixe (outils
         et système) est déjà écrit, c.-à-d. un run récent du même agent (5 min) ;
-      - run plein, 8 appels (le plafond d'un tour) : ×3,33 à froid ; ×4,25 préfixe écrit ;
-      - agent général, 3 spécialistes consultés, 10 appels : ×1,65 à froid ; ×4,31
+      - run plein, 8 appels (le plafond d'un tour) : ×3,77 à froid ; ×6,01 préfixe écrit ;
+      - agent général, 3 spécialistes consultés, 10 appels : ×1,75 à froid ; ×6,67
         préfixe écrit (chaque spécialiste écrit son propre préfixe).
-      Coût simulé à froid, Sonnet 5.5 : ~0,03 $ par run de spécialiste, ~0,05 $
-      pour le plein, ~0,08 $ pour l'agent général. Opus 5.5 : même facteur, coûts doublés.
+      Coût simulé à froid, Sonnet 5.5 : ~0,05 $ par run de spécialiste, ~0,08 $
+      pour le plein, ~0,13 $ pour l'agent général (chiffres relancés le 24 décembre
+      2026). Opus 5.5 : même facteur, coûts doublés.
       La mesure de production viendra du panneau « Coût de l'assistant », sur un mois
       de trafic réel ; ces chiffres ne doivent pas être relus comme une mesure de production.
       Non simulé : les conversations de plusieurs tours, qui relisent l'historique
