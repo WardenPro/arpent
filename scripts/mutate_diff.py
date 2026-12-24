@@ -96,13 +96,14 @@ WORKERS_PER_CPU = 2
 # parsed the files, which takes the whole installation: the plan counts changed
 # lines instead, at three mutants a line (2.1 to 3.4 on the PRs of ten mutants or
 # more). It only sizes the jobs: what each one tests comes from the mutants.
-# About 300 mutants a shard: a shard first spends about ten minutes on what
-# every one repeats (installation, statistics, clean tests), so that smaller ones
-# would mostly pay for that. 500 mutants usually take from five to twelve, but
+# About 180 mutants a shard: a shard first spends about ten minutes on what
+# every one repeats (installation, statistics, clean tests), so that much smaller
+# ones would mostly pay for that. 500 mutants usually take from five to twelve, but
 # those of a function most tests go through (`assistant.loop.run`) are done at
-# five a minute: 415 of them were stopped at 30 minutes with 69 left (#203),
-# where the first 300 had taken 14.
-LINES_PER_SHARD = 100
+# five a minute: 415 of them were stopped at 30 minutes with 69 left (#203). Those
+# of the chat's turns (`assistant.turns`) go down to three a minute at the end: two
+# shards of 171 were stopped with 1 and 16 left (#217).
+LINES_PER_SHARD = 60
 MAX_SHARDS = 6
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests"})

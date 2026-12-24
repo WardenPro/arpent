@@ -194,7 +194,7 @@ modifiées (environ trois mutants par ligne en Python) :
 
 | | Lignes par lot | Lots au plus | Un seul lot jusqu'à |
 |---|---|---|---|
-| Python (`LINES_PER_SHARD`, `MAX_SHARDS` de `scripts/mutate_diff.py`) | 100 | 6 | 300 mutants environ |
+| Python (`LINES_PER_SHARD`, `MAX_SHARDS` de `scripts/mutate_diff.py`) | 60 | 6 | 180 mutants environ |
 | Front (mêmes noms dans `frontend/scripts/mutate-diff.mjs`) | 600 | 4 | 480 mutants environ |
 
 Chaque lot repaie la préparation (installation, statistiques, tests sans
