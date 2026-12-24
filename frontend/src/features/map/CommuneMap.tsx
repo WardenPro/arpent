@@ -17,6 +17,12 @@ const EMPTY = { type: 'FeatureCollection' as const, features: [] }
 // Bubbles are DOM nodes (focusable, readable); past this many the DOM is the
 // bottleneck, and the smallest towns are the ones that get dropped.
 const MAX_BUBBLES = 150
+/**
+ * The flight to the town searched, however far: the time ResultsMap takes too.
+ * Its prices and ads are asked only on landing (`moveend`), and MapLibre's own
+ * pace takes 3.6 s from France on a phone, 6 s from Nancy to La Ciotat.
+ */
+const FLIGHT_MS = 800
 
 type Props = {
   data?: CommunesMap
@@ -304,7 +310,7 @@ export default function CommuneMap(props: Props) {
   }, [data, listings])
 
   useEffect(() => {
-    if (focus) mapRef.current?.fitBounds(focus, { padding: 40, maxZoom: 13 })
+    if (focus) mapRef.current?.fitBounds(focus, { padding: 40, maxZoom: 13, duration: FLIGHT_MS })
   }, [focus])
 
   return (

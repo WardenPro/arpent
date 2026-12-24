@@ -27,13 +27,15 @@ test('describe a place → the map centres on it → a commune → its ads', asy
   await expect(page.getByRole('status').filter({ hasText: 'Carte centrée' })).toHaveText(
     'Carte centrée sur Nancy.',
   )
+  // The bubble first: it comes with the town's own box, once the map has landed.
+  // The legend and the cells of France would pass for the town's until then.
+  const bubble = page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })
+  await expect(bubble).toBeVisible()
+  await expect(legend).not.toContainText('Vue par département')
   await expect(legend).toContainText('€/m²')
   await expect(legend.getByRole('listitem').first()).toBeVisible()
   // The choropleth is really on the canvas, not only in the legend.
   await expect(page.getByTestId('commune-map')).toHaveAttribute('data-drawn-cells', /^[1-9]\d*$/)
-
-  const bubble = page.getByRole('button', { name: /^Nancy : \d+ annonces$/ })
-  await expect(bubble).toBeVisible()
   await bubble.click()
   const panel = page.getByRole('complementary', { name: 'Commune : Nancy' })
   await expect(panel).toContainText('€/m²')

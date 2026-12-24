@@ -68,8 +68,8 @@ const fake = vi.hoisted(() => {
     easeTo(opts: unknown) {
       state.calls.push(['easeTo', opts])
     }
-    fitBounds(b: unknown) {
-      state.calls.push(['fitBounds', b])
+    fitBounds(b: unknown, opts: unknown) {
+      state.calls.push(['fitBounds', b, opts])
     }
     flyTo(opts: unknown) {
       state.calls.push(['flyTo', opts])
@@ -380,6 +380,24 @@ describe('CommuneMap', () => {
     fake.state.styleLoaded = false
     fire('error')
     expect(called('setStyle')).toHaveLength(0)
+  })
+
+  it('flies to the town searched in under a second: its ads are asked only on landing', () => {
+    reset()
+    const props = { base: 'plan' as const, selected: null, onSelect: vi.fn() }
+    const onMove = vi.fn()
+    const { rerender } = render(<CommuneMap {...props} focus={null} onMove={onMove} />)
+    fire('style.load')
+    onMove.mockClear()
+    rerender(<CommuneMap {...props} focus={[6.17, 48.68, 6.19, 48.69]} onMove={onMove} />)
+    // Without a duration, MapLibre takes the time the distance asks: seconds.
+    expect(called('fitBounds')).toEqual([
+      ['fitBounds', [6.17, 48.68, 6.19, 48.69], { padding: 40, maxZoom: 13, duration: 800 }],
+    ])
+    fire('move')
+    expect(onMove).not.toHaveBeenCalled()
+    fire('moveend')
+    expect(onMove).toHaveBeenCalledExactlyOnceWith([6, 48, 7, 49], 11, false)
   })
 
   it('follows a drag all along, glide included, and a zoom only where it ends', () => {
