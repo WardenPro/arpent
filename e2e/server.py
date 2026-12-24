@@ -39,7 +39,7 @@ import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 import uvicorn  # noqa: E402
 from autologin import AutoLogin  # noqa: E402
 
-from arpent import dossier, duck, geo, opendata, store  # noqa: E402
+from arpent import budget, dossier, duck, geo, opendata, store  # noqa: E402
 from arpent.api import images, main, ratelimit  # noqa: E402
 from arpent.appdb import accounts, db  # noqa: E402
 from arpent.tools import environs  # noqa: E402
@@ -102,7 +102,7 @@ def _favorites(tracked: bool) -> None:
 
     from arpent.appdb.models import Favorite, PriceWatchDay, User
     from arpent.tools import cache_search
-    from arpent.worker import favorites, prices
+    from arpent.worker import favorites
 
     now = int(time.time())
     today = now - now % 86400
@@ -130,7 +130,7 @@ def _favorites(tracked: bool) -> None:
                     "image": next(iter(card.get("images") or []), None)})))
         # Fifteen pages: the site's own ledger counts them too.
         store.spend_add(unlocker_requests=15)
-        s.add(PriceWatchDay(day=prices.utc_day(now), usd=0.0225, favorites=11, areas=4,
+        s.add(PriceWatchDay(day=budget.utc_day(now), usd=0.0225, favorites=11, areas=4,
                             last_pass_at=now - 300, ceiling_usd=0.10))
         s.commit()
         favorites.notify_drops(s, now=now)
