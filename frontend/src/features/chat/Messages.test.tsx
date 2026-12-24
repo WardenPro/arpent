@@ -13,6 +13,7 @@ const LIVE: LiveAnswer = {
   documents: [],
   baseline: 0,
   finished: true,
+  lost: false,
   started: 0,
   text: 'Votre budget',
   tools: [],

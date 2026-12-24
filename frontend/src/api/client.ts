@@ -98,6 +98,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The API said no (gone, not allowed, not valid): asking again changes nothing, while a
+ * network or a server that failed may answer the next time. */
+export function isRefusal(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status < 500
+}
+
 interface Result<T> {
   data?: T
   error?: unknown

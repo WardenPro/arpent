@@ -30,6 +30,8 @@ interface Props {
   live: LiveAnswer | null
   /** An answer written while nobody followed its stream (the page was left). */
   pending?: PendingAnswer | null
+  /** Why the last question got no whole answer (the site stopped, the model refused). */
+  failure?: string | null
   onOpenRight: (block: ListingsBlock | null) => void
   /** `blockKey` of the card shown on the right, if any. */
   opened?: string | null
@@ -45,6 +47,7 @@ export function Messages({
   messages,
   live,
   pending,
+  failure,
   onOpenRight,
   opened = null,
   onSearch,
@@ -112,6 +115,7 @@ export function Messages({
         opened={opened}
         // Until the stream ends, not the refetch: a finished answer waits for its stored copy.
         pending={!live.error && !live.finished}
+        lost={live.lost}
         since={live.started}
         error={live.error}
         form={form}
@@ -129,7 +133,20 @@ export function Messages({
           />
         </li>
       )}
+      {!live && !pending && failure && (
+        <li>
+          <Failure>{failure}</Failure>
+        </li>
+      )}
     </ol>
+  )
+}
+
+function Failure({ children }: { children: string }) {
+  return (
+    <p role="alert" className="text-sm text-red-500">
+      {children}
+    </p>
   )
 }
 
@@ -217,6 +234,8 @@ interface AnswerProps {
   onOpenRight: (block: ListingsBlock | null) => void
   opened: string | null
   pending?: boolean
+  /** The page lost the stream of it, and is getting back to it. */
+  lost?: boolean
   since?: number
   error?: string | null
   /** When it was stored (epoch seconds); a live answer has none yet. */
@@ -245,6 +264,7 @@ function Answer({
   onOpenRight,
   opened,
   pending,
+  lost,
   since,
   error,
   at,
@@ -293,13 +313,9 @@ function Answer({
       )}
       {/* Under what is already written: the turn may go on with more tools
           after a first paragraph, and the person must see it is not over. */}
-      {pending && <Thinking since={since} />}
+      {pending && <Thinking since={since} lost={lost} />}
       {stopped && <p className="text-sm text-muted italic">Réponse interrompue.</p>}
-      {error && (
-        <p role="alert" className="text-sm text-red-500">
-          {error}
-        </p>
-      )}
+      {error && <Failure>{error}</Failure>}
       {at !== undefined && <Stamp at={at} took={took} align="start" />}
     </li>
   )

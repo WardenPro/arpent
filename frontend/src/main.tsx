@@ -3,7 +3,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { App } from './App'
-import { ApiError } from './api/client'
+import { ApiError, isRefusal } from './api/client'
 import { listenForInstall } from './lib/install'
 import { applyTheme, readTheme } from './lib/theme'
 import '@fontsource-variable/inter'
@@ -33,7 +33,7 @@ const queryClient: QueryClient = new QueryClient({
       // The cache changes when the indexer runs, not every second.
       staleTime: 60_000,
       // A 4xx will not fix itself; retrying only delays the error page.
-      retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+      retry: (count, error) => !isRefusal(error) && count < 2,
       refetchOnWindowFocus: false,
     },
   },
