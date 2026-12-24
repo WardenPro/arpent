@@ -155,6 +155,18 @@ class PriceWatchDay(Base):
     paused_until: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
+class AdPageDay(Base):
+    """What one member's questions had read on a UTC day of the pages of ads stored
+    in part (`assistant/ad_pages.py`): their allowance, and the members' ceiling."""
+
+    __tablename__ = "ad_page_days"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    usd: Mapped[float] = mapped_column(Float, default=0.0)
+
+
 class RecentView(Base):
     __tablename__ = "recent_views"
     __table_args__ = (Index("ix_recent_views_user_time", "user_id", "viewed_at"),)

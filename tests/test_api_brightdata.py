@@ -10,7 +10,7 @@ from sqlalchemy import select
 from arpent import brd_secrets
 from arpent.api.routers import brightdata
 from arpent.appdb import db
-from arpent.appdb.models import AuditLog
+from arpent.appdb.models import AdPageDay, AuditLog
 from arpent.assistant import agents, loop, mcp_bridge
 
 from .test_api_chats import ALONE, app_with, events, login, memory_tools
@@ -157,11 +157,12 @@ def test_a_member_never_gets_live_search():
 
 
 @pytest.mark.parametrize("admin, ready, pages", [
-    (True, True, mcp_bridge.READ_PAGES), (True, False, 0), (False, True, 0)])
+    (True, True, mcp_bridge.READ_PAGES), (False, True, mcp_bridge.READ_PAGES),
+    (True, False, 0), (False, False, 0)])
 @pytest.mark.parametrize("slug", ["investisseur-locatif", agents.GENERAL.slug])
-def test_the_site_reads_an_ads_page_for_an_admin_only(monkeypatch, slug, admin, ready, pages):
+def test_the_site_reads_an_ads_page_whoever_asks(monkeypatch, slug, admin, ready, pages):
     """Whichever agent answers, the general agent's specialists included, and
-    without offering any of them a paid tool."""
+    without offering any of them a paid tool. A member's have daily limits."""
     if ready:
         brd_secrets.update({"BRD_TOKEN": TOKEN})
     seen = []
@@ -187,6 +188,14 @@ def test_the_site_reads_an_ads_page_for_an_admin_only(monkeypatch, slug, admin, 
     assert not any(p.permits("get_listing") for p in seen)  # no agent of ours lists it
     # And were it on a specialist's list, it would still be refused.
     assert [p.allow_paid for p in seen[1:]] == [False] * (len(seen) - 1)
+    with db.session() as s:
+        for n, policy in enumerate(seen, 1):
+            if admin or not ready:
+                assert policy.claim is None
+            else:
+                assert policy.claim("unlocker")
+                assert s.scalars(select(AdPageDay.pages)).all() == [n]
+                s.rollback()
 
 
 def test_an_agents_list_still_caps_paid_tools():

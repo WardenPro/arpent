@@ -9,7 +9,7 @@ from sqlalchemy import select
 from arpent.api import main
 from arpent.appdb import accounts, db
 from arpent.appdb.models import Agent, Chat, Usage
-from arpent.assistant import config, loop, service
+from arpent.assistant import config, loop, mcp_bridge, service
 from arpent.assistant.providers.fake import FakeProvider
 
 from .test_api_chats import events, login, memory_tools
@@ -243,6 +243,8 @@ def test_the_specialists_may_write_as_long_as_their_model_allows(monkeypatch):
         "C", (), {"consult": None})())
     assistant = service.Assistant(config=config.parse(PROVIDERS), tools=memory_tools, exists=lambda ids: set())
     spec = config.ModelSpec(max_output=262_144)
-    service._council(assistant, None, "eco/petit", FakeProvider(SCRIPT), spec)
+    service._council(assistant, None, "eco/petit", FakeProvider(SCRIPT), spec,
+                     mcp_bridge.ToolPolicy(read_pages=2, claim=bool))
     assert made[0]["max_tokens"] == 262_144
-    assert made[0]["read_pages"] == 0  # no page is paid for unless the caller says so
+    # The pages of ads the site may read for them, and what each must be granted by.
+    assert (made[0]["read_pages"], made[0]["claim"]) == (2, bool)

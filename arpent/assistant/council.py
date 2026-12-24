@@ -6,8 +6,8 @@ and its own tool ceiling, and the same guard rails as a chat with it:
 
 - never a paid tool — a sub-agent's policy is built here with
   `allow_paid=False`, whoever asked (THREAT_MODEL T1); the general agent's own
-  allowlist holds no MCP tool at all. For an admin the site itself reads the page
-  of an ad stored in part (`mcp_bridge.ToolBox`), which no model asks for;
+  allowlist holds no MCP tool at all. The site itself reads the page of an ad
+  stored in part (`mcp_bridge.ToolBox`), which no model asks for;
 - fewer model calls per sub-agent (`SUB_MAX_CALLS`), a wall-clock ceiling
   for each consultation (`TIMEOUT_S`) and at most `MAX_ROUNDS` consultations
   per question (a second round when the first one opens a question another
@@ -97,6 +97,7 @@ class Council:
     model: Optional[str] = None
     # Ad pages the site may read for each specialist (`mcp_bridge.ToolPolicy`).
     read_pages: int = 0
+    claim: Optional[Callable[[str], bool]] = None
     # Consultations already run for this question: one Council per answer (`service._council`).
     rounds: int = 0
 
@@ -129,7 +130,7 @@ class Council:
                    question: str) -> tuple[dict[str, Any], list[loop.LoopEvent]]:
         # equivalent mutant: left out, `allow_paid` is False by default
         policy = mcp_bridge.ToolPolicy(allow_paid=False, allowlist=frozenset(seed.tools),
-                                       read_pages=self.read_pages)
+                                       read_pages=self.read_pages, claim=self.claim)
         history = [Message("system", system_prompt(seed)), Message("user", question)]
         used: list[str] = []
         shown: list[str] = []  # the ads it presented: the general agent may show them

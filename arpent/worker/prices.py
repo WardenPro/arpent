@@ -99,9 +99,6 @@ _CHUNK = 500
 # (`leboncoin._unlocker_page`).
 _AD_PAGES = 1
 _SEARCH_PAGES = {"unlocker": 6, "proxy": 5}
-# A residential page (410 KB at $8.40/GB, see leboncoin._fetch_page), doubled for
-# the refused exits before it. An estimate: this route is billed by weight.
-_PROXY_PAGE_USD = 0.0066
 
 
 # ------------------------------------------------------------- settings
@@ -125,12 +122,8 @@ def per_user() -> int:
         return 0
 
 
-def page_usd(backend: str) -> float:
-    return budget.UNLOCKER_USD_PER_REQUEST if backend == "unlocker" else _PROXY_PAGE_USD
-
-
 def search_usd(backend: str) -> float:
-    return page_usd(backend) * _SEARCH_PAGES[backend]
+    return budget.page_usd(backend) * _SEARCH_PAGES[backend]
 
 
 def utc_day(at: float) -> str:
@@ -155,7 +148,7 @@ class Reading:
     @property
     def most_usd(self) -> float:
         backend = self.args["backend"]
-        return search_usd(backend) if self.tool == "search" else page_usd(backend) * _AD_PAGES
+        return search_usd(backend) if self.tool == "search" else budget.page_usd(backend) * _AD_PAGES
 
 
 class Allowance:
