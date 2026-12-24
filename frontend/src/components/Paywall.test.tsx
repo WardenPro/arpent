@@ -114,6 +114,7 @@ describe('the suggested offer price of a free account', () => {
     open(ad(), chosen('b/2'))
     const locked = lock('Réservé aux abonnés, sur tous les biens')
     expect(locked).toHaveTextContent('Une première offre, une offre visée et un plafond')
+    expect(locked).toHaveTextContent('Le vôtre, offert, est sur le bien que vous avez choisi.')
     expect(
       within(locked).getByRole('link', { name: 'le bien que vous avez choisi' }),
     ).toHaveAttribute('href', '/annonces/b%2F2')
@@ -250,6 +251,7 @@ describe('the alerts of a free account', () => {
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.queryByRole('checkbox', { name: 'Veille IA' })).toBeNull()
     expect(dialog.getByRole('link', { name: 'Veille IA, réservé aux abonnés' })).toBeVisible()
+    expect(dialog.getAllByText(/^La recherche est relancée sur leboncoin/)).toHaveLength(1)
     expect(dialog.queryByLabelText('Fréquence')).toBeNull()
     const news = dialog.getByRole('checkbox', { name: 'Nouveautés' })
     expect(news).toBeChecked()
@@ -259,6 +261,13 @@ describe('the alerts of a free account', () => {
       expect(saved).toMatchObject({ watch: false, alert_new: true, alert_price_drop: false }),
     )
   })
+})
+
+it('a subscriber reads what the veille does before ticking it', () => {
+  stubApi()
+  open(<SaveSearchDialog query="city=Nancy" suggestedName="Nancy" onClose={() => {}} />, ME)
+  expect(screen.getByRole('checkbox', { name: 'Veille IA' })).not.toBeChecked()
+  expect(screen.getAllByText(/^La recherche est relancée sur leboncoin/)).toHaveLength(1)
 })
 
 describe('the questions of a free account', () => {
@@ -320,11 +329,12 @@ describe('the questions of a free account', () => {
   })
 
   it('of a subscriber come back on the first of the month', async () => {
-    chat(() => 0, { 'GET /api/v1/me/month': () => ({ body: { ...MONTH, questions: 30 } }) })
+    const month = { ...MONTH, questions: 30, resets_at: Date.UTC(2027, 2, 1) / 1000 }
+    chat(() => 0, { 'GET /api/v1/me/month': () => ({ body: month }) })
     open(<ChatPage />, ME, at)
     expect(
       await screen.findByText(
-        'Vos 30 questions du mois sont utilisées. L’assistant repart le 1 janvier.',
+        'Vos 30 questions du mois sont utilisées. L’assistant repart le 1 mars.',
       ),
     ).toBeVisible()
     expect(screen.queryByLabelText(FIELD)).toBeNull()

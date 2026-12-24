@@ -31,6 +31,7 @@ export function SeePlan({ className }: { className: string }) {
   return (
     <Link
       to="/tarifs"
+      // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
       className={`${className} inline-block font-medium text-accent-fg hover:underline`}
     >
       Voir l’abonnement{plan && `, ${plan.price_eur} € par mois`}

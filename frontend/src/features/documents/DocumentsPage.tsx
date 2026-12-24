@@ -277,6 +277,7 @@ export function DocumentsPage() {
           <button
             type="button"
             disabled={uploads.busy}
+            // Stryker disable next-line OptionalChaining: the ref is set while its button is on screen
             onClick={() => input.current?.click()}
             className="inline-flex items-center gap-1.5 rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           >
@@ -295,7 +296,9 @@ export function DocumentsPage() {
             hidden
             aria-label="Choisir un PDF"
             onChange={(e) => {
-              void uploads.send([...(e.target.files ?? [])])
+              // Stryker disable next-line ArrayDeclaration: a file input always has its list
+              const files = e.target.files ?? []
+              void uploads.send([...files])
               e.target.value = ''
             }}
           />

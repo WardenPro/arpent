@@ -132,6 +132,19 @@ describe('AdminPage', () => {
     expect(patched).toEqual([{ subscribed: true }, { subscribed: false }])
   })
 
+  it('leaves the other boxes of another admin alone', async () => {
+    stubAdmin({
+      'GET /api/v1/admin/users': () => ({ body: [user('u1'), user('zoe', { is_admin: true })] }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    const subscribed = await screen.findByLabelText('Abonné : zoe@exemple.fr')
+    expect(subscribed).toBeChecked()
+    expect(subscribed).toBeDisabled()
+    expect(screen.getByLabelText('Administrateur : zoe@exemple.fr')).toBeEnabled()
+    expect(screen.getByLabelText('Désactivé : zoe@exemple.fr')).toBeEnabled()
+    expect(screen.getByLabelText('Désactivé : zoe@exemple.fr')).not.toBeChecked()
+  })
+
   it('sets a number of questions; in grey, the site’s own limits where nobody set one', async () => {
     stubAdmin({
       'GET /api/v1/admin/users': () => ({
@@ -227,7 +240,10 @@ describe('AdminPage', () => {
     renderPage(<AdminPage me={ADMIN} />)
     const table = screen.getByRole('table')
     expect(table.querySelector('tbody')).toHaveAttribute('aria-busy', 'true')
-    expect(within(table).getAllByRole('row', { hidden: true })).toHaveLength(4)
+    const [header, ...rows] = within(table).getAllByRole('row', { hidden: true })
+    expect(rows).toHaveLength(3)
+    // A bar under every heading, so nothing moves when the accounts arrive.
+    for (const row of rows) expect(row.children).toHaveLength(header!.children.length)
     expect(screen.queryByText('Aucune invitation en attente.')).not.toBeInTheDocument()
 
     hold.release()

@@ -106,6 +106,7 @@ function EditFigures(props: {
 }) {
   if (useLocked())
     return (
+      // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
       <LockedAction className={`${BUTTON} inline-flex items-center gap-1.5`}>
         Modifier les chiffres
       </LockedAction>

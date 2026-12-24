@@ -2,8 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
-import { holdReplies, stubApi } from '../test/utils'
-import { accountChanged, useDeleteSearch, useToggleFavorite } from './account'
+import { holdReplies, ME, sent, stubApi } from '../test/utils'
+import { accountChanged, useDeleteSearch, useKnownMe, useMe, useToggleFavorite } from './account'
 import type { SavedListing } from './client'
 
 const FAVORITES = ['me', 'favorites']
@@ -25,6 +25,32 @@ function hook<T>(use: () => T, seed: [string[], unknown][] = []) {
   )
   return { client, ...renderHook(use, { wrapper }) }
 }
+
+describe('the signed-in person', () => {
+  it('gives the token that every change after it carries', async () => {
+    let token: string | null = null
+    stubApi({
+      'GET /api/v1/me': () => ({ body: { ...ME, csrf_token: 'of-this-session' } }),
+      'DELETE /api/v1/me/searches/s1': (_, req) => {
+        token = req.headers.get('X-CSRF-Token')
+        return { status: 204 }
+      },
+    })
+    const { result } = hook(() => ({ me: useMe(), remove: useDeleteSearch() }))
+    await waitFor(() => expect(result.current.me.isSuccess).toBe(true))
+    await act(() => result.current.remove.mutateAsync('s1'))
+    expect(token).toBe('of-this-session')
+  })
+
+  it('is read, not asked for, by what only needs to know it', async () => {
+    const spy = stubApi()
+    const unknown = hook(useKnownMe)
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(unknown.result.current).toBeUndefined()
+    expect(sent(spy)).toEqual([])
+    expect(hook(useKnownMe, [[['me'], ME]]).result.current).toEqual(ME)
+  })
+})
 
 describe('the heart', () => {
   it('draws the ad among the favourites at once, as the server will start it', async () => {
