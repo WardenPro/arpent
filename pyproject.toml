@@ -66,7 +66,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    # `faulthandler_exit_on_timeout` (scripts/mutate_diff.py) comes with 9.0.
+    "pytest>=9.0",
     "pytest-asyncio>=0.24",
     # The HTTP client behind `starlette.testclient.TestClient`. Starlette
     # 1.x prefers it to `httpx` and warns at import when only `httpx` is

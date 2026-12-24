@@ -182,6 +182,29 @@ test('returning from Documents during a stream recovers the turn without resendi
   expect(posts).toBe(1)
 })
 
+test('a page reloaded during the answer finds what it showed, then the rest', async ({ page }) => {
+  let posts = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/messages')) posts++
+  })
+  await page.goto('/chat')
+  await page.getByLabel('Votre message').fill('Prends ton temps : une vue mer à La Ciotat ?')
+  await page.getByRole('button', { name: 'Envoyer' }).click()
+  const answer = page.locator('ol[aria-live]')
+  const card = answer.getByRole('group', { name: 'Annonces à La Ciotat' })
+  await expect(card).toBeVisible()
+  await page.reload()
+  // The card and the tools, stored with the end of the answer only, before that end. The
+  // general agent holds its words until its figures are checked: none to find yet.
+  await expect(card).toBeVisible()
+  await expect(answer.getByText('1 appel d’outil')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Arrêter la réponse' })).toBeVisible()
+  await expect(answer.getByText(/pour cette fois/)).toBeHidden()
+  await expect(answer.getByText(/pour cette fois/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Arrêter la réponse' })).toBeHidden()
+  expect(posts).toBe(1)
+})
+
 test('a message being typed is kept when the page is left and found again', async ({ page }) => {
   await page.goto('/chat')
   await page.getByLabel('Votre message').fill('Maison à Metz, trois chambres, jardin')

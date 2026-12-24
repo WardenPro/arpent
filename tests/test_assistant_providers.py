@@ -190,6 +190,20 @@ async def test_fake_provider_plays_its_script(tmp_path, monkeypatch):
     assert len(fake.seen) == 3
 
 
+async def test_fake_provider_writes_at_the_pace_of_its_script(monkeypatch):
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr("arpent.assistant.providers.fake.asyncio.sleep", sleep)
+    fake = FakeProvider([{"text": "Trois biens.", "pace_s": 0.3}, {"text": "Voilà tout."}])
+    await collect(fake)
+    assert waits == [0.3, 0.3]
+    await collect(fake)
+    assert waits == [0.3, 0.3]  # no pace given: all at once
+
+
 def test_factory_and_sse_parser():
     assert isinstance(make(spec("anthropic"), "m"), anthropic.AnthropicProvider)
     assert isinstance(make(spec("openai"), "m"), openai_compat.OpenAICompatProvider)

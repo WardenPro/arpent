@@ -443,7 +443,7 @@ jobs:
   # side by side. A large PR is cut into shards, one machine each, so that it
   # takes no longer than a small one (#185: 2 702 Python mutants, stopped at 40
   # minutes with 691 untested): this job, which installs nothing, sizes both
-  # matrices from the changed lines. Up to about 300 mutants in Python and 480 in
+  # matrices from the changed lines. Up to about 180 mutants in Python and 480 in
   # the front there is one shard, since each one pays the whole preparation; none, as the summary says, when
   # no file of the language changed. The shards test every mutant between them,
   # each one once: they all cut the same list, that of the run's one commit. A

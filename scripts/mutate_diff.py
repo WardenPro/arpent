@@ -86,23 +86,26 @@ TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_bench
          "--ignore=tests/test_verify.py",
          "--deselect=tests/test_config_files.py::test_env_example_lists_every_variable_the_code_reads"]
 # mutmut's workers, per CPU. A mutant that hangs a test (a task that never ends,
-# say) holds its worker, without CPU, until mutmut's time limit: 15 times the
-# time of the tests that cover its function, nine minutes each for eight mutants
-# of one PR. With twice as many workers as CPUs, the others keep the CPUs busy
-# meanwhile. The limit is wall-clock time, so a busy CPU stretches it: at most
-# twice, where a survivor ran up to 2.5 times its estimate on its own, far from 15.
+# say) holds its worker, without CPU, until `TEST_LIMIT`. With twice as many
+# workers as CPUs, the others keep the CPUs busy meanwhile.
 WORKERS_PER_CPU = 2
+# Seconds one test may take before pytest leaves with 1, which kills the mutant.
+# mutmut's own limit is 15 times the time of all the tests that cover the function:
+# 44 minutes for the chat's answers (177 s of tests), so that a single mutant that
+# hangs there outlasted the job (#217). Wall-clock time, on CPUs shared by twice as
+# many workers: ten times the slowest test, 5.5 s with a worker per CPU.
+TEST_LIMIT = 60
 # How a diff is cut for the CI (--plan). A mutant is only known once mutmut has
 # parsed the files, which takes the whole installation: the plan counts changed
 # lines instead, at three mutants a line (2.1 to 3.4 on the PRs of ten mutants or
 # more). It only sizes the jobs: what each one tests comes from the mutants.
-# About 300 mutants a shard: a shard first spends about ten minutes on what
-# every one repeats (installation, statistics, clean tests), so that smaller ones
-# would mostly pay for that. 500 mutants usually take from five to twelve, but
-# those of a function most tests go through (`assistant.loop.run`) are done at
-# five a minute: 415 of them were stopped at 30 minutes with 69 left (#203),
-# where the first 300 had taken 14.
-LINES_PER_SHARD = 100
+# About 180 mutants a shard: a shard first spends about ten minutes on what every
+# one repeats (installation, statistics, clean tests), so that much smaller ones
+# would mostly pay for that. 500 mutants usually take from five to twelve, but those
+# of a function many tests go through are slow: 415 of `assistant.loop.run` were
+# stopped at 30 minutes with 69 left (#203), and 114 of the chat's answers, up to
+# 220 s each, take eleven minutes on eight workers (#217).
+LINES_PER_SHARD = 60
 MAX_SHARDS = 6
 # Verdicts that leave a changed line untested.
 FAILING = frozenset({"survived", "no tests"})
@@ -415,7 +418,8 @@ def configure_mutmut(files: list[str], processes: int = 1) -> None:
         "mutants_dir": MUTANTS_DIR,
         "also_copy": ALSO_COPY,
         "pytest_add_cli_args_test_selection": TESTS,
-        "pytest_add_cli_args": ["--benchmark-disable"],
+        "pytest_add_cli_args": ["--benchmark-disable", "-o", f"faulthandler_timeout={TEST_LIMIT}",
+                                "-o", "faulthandler_exit_on_timeout=true"],
         "pytest_add_cli_args_stats_run": ["-n", str(processes), "--dist", "worksteal"],
         "process_isolation": "fork",
     }

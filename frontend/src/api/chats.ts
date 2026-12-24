@@ -1,10 +1,11 @@
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { readSse } from '../lib/sse'
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { readSse, SILENCE_MS } from '../lib/sse'
 import {
   ApiError,
   api,
   done,
   getCsrfToken,
+  isRefusal,
   unwrap,
   type Chat,
   type ChatDetail,
@@ -32,18 +33,31 @@ export function useChats() {
   })
 }
 
-export function useChat(id: string | undefined) {
-  return useQuery({
+/** The stored conversation, and whether an answer is being written in it. */
+export const chatQuery = (id: string) =>
+  queryOptions({
     queryKey: ['chat', id],
     // The first GET can precede the first message. On return the server may
     // already be writing an answer, even when our cached conversation is empty.
     staleTime: 0,
-    queryFn: id
-      ? ({ signal }) =>
-          unwrap(api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } }, signal }))
-      : skipToken,
-    // Came back while the answer is still being written: look until it is there.
-    refetchInterval: (q) => (q.state.data?.pending ? 3_000 : false),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET('/api/v1/chats/{chat_id}', { params: { path: { chat_id: id } }, signal })),
+  })
+
+export function useChat(id: string | undefined) {
+  const client = useQueryClient()
+  return useQuery({
+    // Stryker disable next-line StringLiteral: nothing is asked without an id
+    ...chatQuery(id ?? ''),
+    enabled: !!id,
+    refetchInterval: ({ state }) => {
+      // Never loaded, the site out of reach: it shows as soon as it answers again.
+      if (!state.data && !isRefusal(state.error)) return 5_000
+      // An answer this page does not stream (a worker writes it): look until it is there.
+      const live = client.getQueryData<{ error: string | null } | null>(['chat-stream', id])
+      if (state.data?.pending && live?.error !== null) return 3_000
+      return undefined
+    },
   })
 }
 
@@ -127,6 +141,17 @@ export type StreamEvent =
   | { event: 'done'; data: { text: string } }
   | { event: 'error'; data: { message: string } }
   | { event: 'stopped'; data: Record<string, never> }
+  | { event: 'turn'; data: TurnSoFar }
+
+/** What an answer already said, sent first to a page that comes back to it. */
+export interface TurnSoFar {
+  question: string
+  /** Epoch seconds. */
+  started_at: number
+  /** Messages shown in the conversation before the question. */
+  baseline: number
+  events: StreamEvent[]
+}
 
 export interface ListingsBlock {
   type: 'listings'
@@ -405,33 +430,74 @@ export interface ComparisonBlock {
 export type UiBlock =
   ListingsBlock | ChartBlock | CashflowBlock | SearchFormBlock | ActionBlock | ComparisonBlock
 
+export interface MessageBody {
+  text: string
+  model?: string | null
+  document_ids?: string[]
+  council_model?: string
+  /** Sent from the search form: `text` says it for people, this for the model. */
+  search_form?: SearchCriteria
+}
+
+type OnEvent = (e: StreamEvent) => void
+
 /** POST a message and hand each SSE event to `onEvent` as it arrives. */
-export async function streamMessage(
+export function streamMessage(
   chatId: string,
-  body: {
-    text: string
-    model?: string | null
-    document_ids?: string[]
-    council_model?: string
-    /** Sent from the search form: `text` says it for people, this for the model. */
-    search_form?: SearchCriteria
-  },
-  onEvent: (e: StreamEvent) => void,
+  body: MessageBody,
+  onEvent: OnEvent,
   signal?: AbortSignal,
-): Promise<void> {
-  const origin = globalThis.location?.origin ?? ''
-  const url = `${origin}/api/v1/chats/${encodeURIComponent(chatId)}/messages`
-  const resp = await globalThis.fetch(url, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
-    body: JSON.stringify(body),
+): Promise<boolean> {
+  const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() }
+  return follow(
+    chatId,
+    'messages',
+    { method: 'POST', headers, body: JSON.stringify(body) },
+    onEvent,
     signal,
-  })
-  if (!resp.ok || !resp.body) {
-    const detail = (await resp.json().catch(() => ({}))) as { detail?: unknown }
-    const msg = typeof detail.detail === 'string' ? detail.detail : `Erreur ${resp.status}`
-    throw new ApiError(resp.status, msg)
+  )
+}
+
+/** Follows the answer being written, from its first word (a `turn` event). False when
+ * this server writes none here: over, or written by the worker. */
+export function followAnswer(
+  chatId: string,
+  onEvent: OnEvent,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return follow(chatId, 'stream', {}, onEvent, signal)
+}
+
+async function follow(
+  chatId: string,
+  path: string,
+  init: RequestInit,
+  onEvent: OnEvent,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const url = `${window.location.origin}/api/v1/chats/${encodeURIComponent(chatId)}/${path}`
+  // The server answers at once, before the first word: later than this, the request is lost.
+  const link = new AbortController()
+  const leave = () => link.abort()
+  signal?.addEventListener('abort', leave)
+  const late = setTimeout(leave, SILENCE_MS)
+  try {
+    const resp = await globalThis.fetch(url, {
+      ...init,
+      credentials: 'same-origin',
+      signal: link.signal,
+    })
+    clearTimeout(late)
+    if (resp.status === 204) return false
+    if (!resp.ok || !resp.body) {
+      const body = (await resp.json().catch(() => null)) as { detail?: unknown } | null
+      const msg = typeof body?.detail === 'string' ? body.detail : `Erreur ${resp.status}`
+      throw new ApiError(resp.status, msg)
+    }
+    for await (const ev of readSse(resp.body)) onEvent(ev as StreamEvent)
+    return true
+  } finally {
+    clearTimeout(late)
+    signal?.removeEventListener('abort', leave)
   }
-  for await (const ev of readSse(resp.body)) onEvent(ev as StreamEvent)
 }

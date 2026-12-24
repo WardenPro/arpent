@@ -61,7 +61,9 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   `ARPENT_IMAGE_HOSTS`) ;
 - **l'assistant** sur `/chat` (`/api/v1/chats`, réponses en flux SSE) :
   appels d'outils dépliables, carte « Annonces à … » et vue scindée
-  « Ouvrir à droite ». Une réponse en cours s'arrête au bouton ■ (`POST
+  « Ouvrir à droite ». La réponse s'écrit sur le serveur : recharger la page,
+  la quitter ou perdre le réseau ne l'arrête pas, et la page la retrouve où elle
+  en est, déjà écrite et en direct. Une réponse en cours s'arrête au bouton ■ (`POST
   /chats/{id}/stop`, ce qui était écrit reste), et le message en cours de
   saisie est gardé par conversation quand on change de page. Un modèle au
   choix — auto-hébergé (Ollama, vLLM, LM Studio…) ou par clé API (Anthropic,

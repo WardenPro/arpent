@@ -8,8 +8,9 @@ import {
   useModels,
   useStopAnswer,
   type ListingsBlock,
+  type UiBlock,
 } from '../../api/chats'
-import type { Agent, DocumentRef, SearchCriteria } from '../../api/client'
+import { isRefusal, type Agent, type DocumentRef, type SearchCriteria } from '../../api/client'
 import { useDocuments } from '../../api/documents'
 import { useQuestionsLeft } from '../../api/plan'
 import { Skeleton } from '../../components/Skeleton'
@@ -78,9 +79,10 @@ export function ChatPage() {
     setRightState(block)
   }
   // The assistant's picks open on the right as they arrive, where there is room for both.
-  const { live, send, busy } = useChatStream(id, (block) => {
+  const onBlock = (block: UiBlock) => {
     if (block.type === 'listings' && wideScreen()) setRight(block)
-  })
+  }
+  const { live, send, busy } = useChatStream(id, onBlock, chat.data?.pending)
   const create = useCreateChat()
   const stop = useStopAnswer(id)
   const { month, left } = useQuestionsLeft()
@@ -146,7 +148,9 @@ export function ChatPage() {
     })
   }
 
-  if (id && chat.isError) {
+  // A network that failed says nothing about the conversation: one already read stays on
+  // the page, and one never read is asked for again (`useChat`).
+  if (id && isRefusal(chat.error)) {
     return (
       <div className="px-8 py-16 text-center">
         <h1 className="text-lg font-semibold">Conversation introuvable</h1>
@@ -156,9 +160,19 @@ export function ChatPage() {
       </div>
     )
   }
+  if (id && !chat.data && !live && chat.errorUpdateCount > 0) {
+    return (
+      <div role="alert" className="px-8 py-16 text-center">
+        <p className="font-medium">Le serveur ne répond pas.</p>
+        <p className="mt-2 text-sm text-muted">
+          La conversation s’affichera dès que la connexion reviendra.
+        </p>
+      </div>
+    )
+  }
   // An existing conversation still on its way: its title and messages are placeholders.
   const messages = chat.data?.messages ?? []
-  const blank = messages.length === 0 && !live && !chat.data?.pending
+  const blank = messages.length === 0 && !live && !chat.data?.pending && !chat.data?.failure
   const loading = !!id && (chat.isPending || (blank && chat.isFetching))
   const empty = !loading && (!id || blank)
   // A search form's answer: its line and criteria, without the composer's documents.
@@ -191,6 +205,8 @@ export function ChatPage() {
             messages={messages}
             live={live}
             pending={chat.data?.pending}
+            // Stryker disable next-line OptionalChaining: the messages are drawn once the conversation is loaded
+            failure={chat.data?.failure}
             onOpenRight={setRight}
             opened={right ? blockKey(right) : null}
             onSearch={onSearch}

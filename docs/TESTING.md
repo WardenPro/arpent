@@ -175,8 +175,8 @@ fichiers non suivis.
   l'essentiel du temps pour une fonction modifiée. Il lance deux workers
   mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant qui
   fait attendre un test sans fin garde son worker, sans CPU, jusqu'à la limite
-  de temps de mutmut (15 fois le temps des tests qui couvrent sa fonction, soit
-  des minutes), et les autres occupent les CPU pendant ce temps. mutmut ne mute ni le code
+  d'un test (`TEST_LIMIT`, 60 s : le mutant est alors compté comme tué), et les
+  autres occupent les CPU pendant ce temps. mutmut ne mute ni le code
   hors fonction ni les fonctions décorées (hors `@staticmethod` et
   `@classmethod`) : ces lignes sont listées, sans échec. `--time-limit <min>`
   borne la commande (la CI passe 30 pour un job de 35) : à la limite, mutmut
@@ -194,7 +194,7 @@ modifiées (environ trois mutants par ligne en Python) :
 
 | | Lignes par lot | Lots au plus | Un seul lot jusqu'à |
 |---|---|---|---|
-| Python (`LINES_PER_SHARD`, `MAX_SHARDS` de `scripts/mutate_diff.py`) | 100 | 6 | 300 mutants environ |
+| Python (`LINES_PER_SHARD`, `MAX_SHARDS` de `scripts/mutate_diff.py`) | 60 | 6 | 180 mutants environ |
 | Front (mêmes noms dans `frontend/scripts/mutate-diff.mjs`) | 600 | 4 | 480 mutants environ |
 
 Chaque lot repaie la préparation (installation, statistiques, tests sans

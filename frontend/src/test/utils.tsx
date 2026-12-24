@@ -187,6 +187,8 @@ type Reply = {
   sse?: [string, unknown][]
   /** The connection drops after the `sse` events, as through a proxy that gives up. */
   cut?: boolean
+  /** A stream the test writes as it goes (`liveStream`). */
+  stream?: ReadableStream<Uint8Array>
 }
 type Handler = (url: URL, request: Request) => Reply | Promise<Reply>
 
@@ -331,7 +333,11 @@ export function stubApi(routes: Record<string, Handler> = {}) {
       body,
       sse,
       cut,
+      stream,
     } = handler ? await handler(url, request) : { status: 404, body: { detail: 'not found' } }
+    if (stream) {
+      return new Response(stream, { status, headers: { 'Content-Type': 'text/event-stream' } })
+    }
     if (sse) {
       // A server-sent-event stream: `[event, data]` pairs, sent as one body.
       const text = sse.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')
@@ -367,6 +373,29 @@ export function holdReplies() {
       await held
       return { body }
     },
+  }
+}
+
+/** An SSE answer written by the test as it goes: `say` events, then `end` or `drop` it. */
+export function liveStream() {
+  let out!: ReadableStreamDefaultController<Uint8Array>
+  const left = vi.fn()
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      out = c
+    },
+    cancel: left,
+  })
+  const write = (text: string) => out.enqueue(new TextEncoder().encode(text))
+  return {
+    stream,
+    /** Called once the page closes the connection. */
+    left,
+    say: (event: string, data: unknown) =>
+      write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+    ping: () => write(': ping\n\n'),
+    end: () => out.close(),
+    drop: () => out.error(new TypeError('network error')),
   }
 }
 

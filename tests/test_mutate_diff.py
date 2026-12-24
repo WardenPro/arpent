@@ -456,7 +456,7 @@ def test_a_shard_that_does_not_exist_is_refused(text, capsys):
 
 
 @pytest.mark.parametrize(("lines", "count"), [
-    (0, 0), (1, 1), (100, 1), (101, 2), (200, 2), (201, 3), (500, 5), (501, 6), (601, 6), (50_000, 6)])
+    (0, 0), (1, 1), (60, 1), (61, 2), (120, 2), (121, 3), (300, 5), (301, 6), (361, 6), (50_000, 6)])
 def test_the_plan_grows_with_the_changed_lines_up_to_six_shards(lines, count):
     assert mutate_diff.plan(lines) == [Shard(i, count) for i in range(1, count + 1)]
 
@@ -827,7 +827,8 @@ def test_the_run_settings_lie_over_the_nightly_ones(monkeypatch):
         "mutants_dir": "mutants-diff",
         "also_copy": mutate_diff.ALSO_COPY,
         "pytest_add_cli_args_test_selection": mutate_diff.TESTS,
-        "pytest_add_cli_args": ["--benchmark-disable"],
+        "pytest_add_cli_args": ["--benchmark-disable", "-o", "faulthandler_timeout=60",
+                                "-o", "faulthandler_exit_on_timeout=true"],
         "pytest_add_cli_args_stats_run": ["-n", "4", "--dist", "worksteal"],
         "process_isolation": "fork",
     }

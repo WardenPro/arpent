@@ -278,6 +278,13 @@ def _compare(*ids: str) -> dict[str, object]:
 # « retire-la des favoris », « coupe l'alerte de La Ciotat », « quelles alertes j'ai ? ».
 # Asked twice, an action answers « déjà » and shows no card: the texts hold either way.
 ASK_SCRIPTS: list[list[object]] = [
+    # Ten seconds or so to write its last words: time to reload the page meanwhile.
+    ["prends ton temps", [
+        {"tool_calls": [LA_CIOTAT_CARD]},
+        {"text": "Je regarde sans me presser : la mer se voit depuis le salon du premier, "
+                 "depuis la terrasse du deuxième et depuis la chambre du troisième. C'est tout "
+                 "pour cette fois.", "pace_s": 0.35},
+    ]],
     ["retire", [
         {"tool_calls": [{"name": "remove_favorite", "arguments": {"listing_id": "demo002"}}]},
         {"text": "Je ne retire rien sans vous : confirmez sur la carte ci-dessous."},

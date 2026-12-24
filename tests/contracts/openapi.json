@@ -1571,6 +1571,17 @@
           "chat": {
             "$ref": "#/components/schemas/ChatOut"
           },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/ChatMessageOut"
@@ -11365,6 +11376,73 @@
           }
         },
         "summary": "Stop Answer",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/stream": {
+      "get": {
+        "description": "Reprend le flux de la réponse en cours : d'abord tout ce qu'elle a déjà dit (`turn`),\npuis la suite. 204 quand ce processus n'écrit rien dans cette conversation : réponse\nterminée, ou écrite par le worker ; `GET /chats/{id}` dit alors où elle en est.",
+        "operationId": "follow_answer_api_v1_chats__chat_id__stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "Flux SSE"
+          },
+          "204": {
+            "description": "Aucune réponse à suivre ici"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow Answer",
         "tags": [
           "assistant"
         ]

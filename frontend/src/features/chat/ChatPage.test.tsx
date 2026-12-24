@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   holdReplies,
+  liveStream,
   makeAgent,
   makeCard,
   makeDocument,
@@ -13,7 +14,7 @@ import {
   sent,
   stubApi,
 } from '../../test/utils'
-import type { Chat, ChatDetail, ChatMessage } from '../../api/client'
+import type { Chat, ChatMessage } from '../../api/client'
 import { ShellContext } from '../../lib/shell'
 import { ChatPage } from './ChatPage'
 
@@ -492,44 +493,244 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('401')
   })
 
-  it('a dropped connection hands over to the answer the server goes on writing', async () => {
+  describe('on a bad connection', () => {
     const question = makeMessage(1, { content: 'Annonces à Nancy ?' })
     const piece = (id: number, content: string) =>
       makeMessage(id, { role: 'assistant', content, created_at: 1 })
-    let stored: ChatDetail = { chat: CHAT, messages: [] }
-    stubApi({
-      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
-      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: stored }),
-      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
-        // The server goes on with the answer once the connection drops.
-        stored = {
-          chat: { ...CHAT, pending: true },
-          pending: { status: 'running', created_at: 1, started_at: 1 },
-          messages: [question, piece(2, 'Je cherche.')],
-        }
-        return { sse: [['token', { text: 'Je cherche.' }]], cut: true }
-      },
+    const running = { status: 'running', created_at: 1, started_at: 1 }
+    const told = (events: [string, unknown][]) => ({
+      question: 'Annonces à Nancy ?',
+      started_at: Date.now() / 1000 - 75,
+      baseline: 0,
+      events: events.map(([event, data]) => ({ event, data })),
     })
-    page()
-    await userEvent.type(await screen.findByLabelText('Votre message'), 'Annonces à Nancy ?{Enter}')
-    // No frozen copy with « network error » above the stored one being written.
-    expect(await screen.findByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Je cherche.')).toHaveLength(1)
-  })
 
-  it('a dropped connection with nothing stored stays visible', async () => {
-    stubApi({
-      'GET /api/v1/assistant/models': () => ({ body: MODELS }),
-      [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
-      [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
-        sse: [['token', { text: 'Je ' }]],
-        cut: true,
-      }),
+    it('a dropped connection goes back to the answer the server goes on writing', async () => {
+      const line = liveStream()
+      let stored: unknown = { chat: CHAT, messages: [] }
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: stored }),
+        [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({
+          sse: [['token', { text: 'Je cherche' }]],
+        }),
+        [`GET /api/v1/chats/${CHAT.id}/stream`]: () => ({ stream: line.stream }),
+      })
+      page()
+      await userEvent.type(
+        await screen.findByLabelText('Votre message'),
+        'Annonces à Nancy ?{Enter}',
+      )
+      expect(await screen.findByText(/Connexion perdue, reconnexion en cours/)).toBeInTheDocument()
+      expect(screen.getByText('Je cherche')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Arrêter la réponse' })).toBeInTheDocument()
+      line.say('turn', told([['token', { text: 'Je cherche. Deux biens' }]]))
+      expect(await screen.findByText('Je cherche. Deux biens')).toBeInTheDocument()
+      expect(screen.getByText(/L’agent réfléchit depuis/)).toBeInTheDocument()
+      expect(screen.queryByText(/Connexion perdue/)).not.toBeInTheDocument()
+      stored = { chat: CHAT, messages: [question, piece(2, 'Je cherche. Deux biens à voir.')] }
+      line.say('done', { text: '' })
+      line.end()
+      expect(await screen.findByText('Je cherche. Deux biens à voir.')).toBeInTheDocument()
+      expect(screen.queryByText(/réfléchit/)).not.toBeInTheDocument()
+      expect(screen.getAllByText('Annonces à Nancy ?')).toHaveLength(1)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
-    page()
-    await userEvent.type(await screen.findByLabelText('Votre message'), 'x{Enter}')
-    expect(await screen.findByRole('alert')).toHaveTextContent('network error')
+
+    it('a page reloaded mid-answer finds the words and cards not stored yet', async () => {
+      const line = liveStream()
+      const spy = stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: {
+            chat: { ...CHAT, pending: true },
+            pending: running,
+            messages: [question, piece(2, 'Je cherche.')],
+          },
+        }),
+        [`GET /api/v1/chats/${CHAT.id}/stream`]: () => ({ stream: line.stream }),
+      })
+      page()
+      line.say(
+        'turn',
+        told([
+          ['token', { text: 'Je cherche.' }],
+          ['tool_start', { id: 't1', name: 'dvf', arguments: {} }],
+          ['token', { text: 'Deux biens' }],
+        ]),
+      )
+      expect(await screen.findByText('Deux biens')).toBeInTheDocument()
+      // Once each: the stored steps give way to the answer told from its first word.
+      expect(screen.getAllByText('Je cherche.')).toHaveLength(1)
+      expect(screen.getAllByText('Annonces à Nancy ?')).toHaveLength(1)
+      expect(screen.getByText('1 appel d’outil')).toBeInTheDocument()
+      expect(screen.getByText(/réfléchit depuis 1 min 1\d s/)).toBeInTheDocument()
+      line.say('token', { text: ' à Nancy.' })
+      expect(await screen.findByText('Deux biens à Nancy.')).toBeInTheDocument()
+      expect(sent(spy).filter((r) => r.endsWith('/stream'))).toHaveLength(1)
+    })
+
+    it('a question that never got there says so', async () => {
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({ body: { chat: CHAT, messages: [] } }),
+        [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
+          throw new TypeError('Failed to fetch')
+        },
+        [`GET /api/v1/chats/${CHAT.id}/stream`]: () => ({ status: 204 }),
+      })
+      page()
+      await userEvent.type(await screen.findByLabelText('Votre message'), 'Nancy ?{Enter}')
+      expect(await screen.findByRole('alert', {}, { timeout: 3_000 })).toHaveTextContent(
+        'votre message n’est pas parti',
+      )
+      expect(screen.getByText('Nancy ?')).toBeInTheDocument()
+    })
+
+    it.each([
+      ['the site stopped', [question]],
+      ['the site stopped after a first step', [question, piece(2, 'Je cherche.')]],
+      ['nothing was stored', []],
+    ])('an answer that will never come says why: %s', async (_, messages) => {
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: { chat: CHAT, messages, pending: null, failure: 'le site s’est arrêté' },
+        }),
+      })
+      page()
+      expect(await screen.findByRole('alert')).toHaveTextContent('le site s’est arrêté')
+      expect(screen.queryByText(/réfléchit/)).not.toBeInTheDocument()
+      expect(screen.queryByText('Que cherchez-vous ?')).not.toBeInTheDocument()
+    })
+
+    it('a failure is not said over the next answer being written', async () => {
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: { chat: CHAT, messages: [question], pending: null, failure: 'arrêté' },
+        }),
+        [`POST /api/v1/chats/${CHAT.id}/messages`]: () => ({ stream: liveStream().stream }),
+      })
+      page()
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+      await userEvent.type(screen.getByLabelText('Votre message'), 'Encore ?{Enter}')
+      expect(await screen.findByText(/réfléchit depuis/)).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('a conversation already read stays on the page when it cannot be read again', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      let reads = 0
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => {
+          reads += 1
+          if (reads === 2) throw new TypeError('Failed to fetch')
+          return {
+            body: { chat: CHAT, pending: running, messages: [question, piece(2, `Lu ${reads}`)] },
+          }
+        },
+        // Written by the worker: no stream here, the page reads again now and then.
+        [`GET /api/v1/chats/${CHAT.id}/stream`]: () => ({ status: 204 }),
+      })
+      page()
+      expect(await screen.findByText('Lu 1')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_100)
+      expect(reads).toBe(2)
+      expect(screen.getByText('Lu 1')).toBeInTheDocument()
+      expect(screen.queryByText('Conversation introuvable')).not.toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(3_100)
+      expect(await screen.findByText('Lu 3')).toBeInTheDocument()
+      vi.useRealTimers()
+    })
+
+    it('a conversation never read is asked for until the site answers', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      let up = false
+      const spy = stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => {
+          if (!up) throw new TypeError('Failed to fetch')
+          return { body: { chat: CHAT, messages: [question] } }
+        },
+      })
+      page()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Le serveur ne répond pas.')
+      expect(screen.queryByText('Conversation introuvable')).not.toBeInTheDocument()
+      const reads = () => sent(spy).filter((r) => r === `GET /api/v1/chats/${CHAT.id}`).length
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(reads()).toBe(1)
+      await vi.advanceTimersByTimeAsync(1_100)
+      expect(reads()).toBe(2)
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      up = true
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(await screen.findByText('Annonces à Nancy ?')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(reads()).toBe(3)
+      vi.useRealTimers()
+    })
+
+    it('a conversation that is gone is not asked for again', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const spy = stubApi({ '/api/v1/chats/*': () => ({ status: 404, body: { detail: 'non' } }) })
+      page()
+      expect(await screen.findByText('Conversation introuvable')).toBeInTheDocument()
+      const before = sent(spy).length
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(sent(spy)).toHaveLength(before)
+      vi.useRealTimers()
+    })
+
+    it('waits for the answer another tab asked for when its own question is refused', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      let asked = false
+      let done = false
+      stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: {
+            chat: CHAT,
+            pending: asked && !done ? running : null,
+            messages: !asked ? [] : done ? [question, piece(2, 'Voici.')] : [question],
+          },
+        }),
+        [`POST /api/v1/chats/${CHAT.id}/messages`]: () => {
+          asked = true
+          return { status: 409, body: { detail: 'une réponse est déjà en cours' } }
+        },
+      })
+      page()
+      await userEvent.type(await screen.findByLabelText('Votre message'), 'Et Metz ?{Enter}')
+      expect(await screen.findByRole('alert')).toHaveTextContent('déjà en cours')
+      expect(await screen.findByRole('button', { name: 'Arrêter la réponse' })).toBeInTheDocument()
+      done = true
+      await vi.advanceTimersByTimeAsync(3_100)
+      expect(await screen.findByText('Voici.')).toBeInTheDocument()
+      await userEvent.type(screen.getByLabelText('Votre message'), 'x')
+      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+      vi.useRealTimers()
+    })
+
+    it('does not read the conversation over and over while its answer streams', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const line = liveStream()
+      const spy = stubApi({
+        'GET /api/v1/assistant/models': () => ({ body: MODELS }),
+        [`GET /api/v1/chats/${CHAT.id}`]: () => ({
+          body: { chat: CHAT, pending: running, messages: [question] },
+        }),
+        [`GET /api/v1/chats/${CHAT.id}/stream`]: () => ({ stream: line.stream }),
+      })
+      page()
+      line.say('turn', told([['token', { text: 'Deux biens' }]]))
+      expect(await screen.findByText('Deux biens')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(15_000)
+      const reads = sent(spy).filter((r) => r === `GET /api/v1/chats/${CHAT.id}`)
+      expect(reads).toHaveLength(1)
+      vi.useRealTimers()
+    })
   })
 
   it('shows the new question while it is answered in a conversation that already has some', async () => {
