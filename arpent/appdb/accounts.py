@@ -85,13 +85,15 @@ def audit(db: Session, action: str, *, user_id: Optional[str] = None, ip: Option
                     detail=json.dumps(detail, ensure_ascii=False) if detail else None))
 
 
-def create_user(db: Session, email: str, name: str, password: str, *, is_admin: bool = False) -> User:
+def create_user(db: Session, email: str, name: str, password: str, *, is_admin: bool = False,
+                subscribed: bool = False) -> User:
     email = normalize_email(email)
     check_password(password)
     name = name.strip()[:80] or email.split("@")[0]
     if db.scalar(select(User).where(User.email == email)):
         raise AccountError("un compte existe déjà pour cette adresse", 409)
-    user = User(email=email, name=name, password_hash=_hasher.hash(password), is_admin=is_admin)
+    user = User(email=email, name=name, password_hash=_hasher.hash(password), is_admin=is_admin,
+                subscribed=subscribed)
     db.add(user)
     db.flush()
     return user

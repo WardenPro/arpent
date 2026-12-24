@@ -21,12 +21,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import Chat, ChatMessage, Document, User
 from ...assistant import agents, runs, service, turns, ui_tools
 from ...documents import store as doc_store
 from ..auth import current_user
+from ..paywall import LOCKED, a_question_left, subscribers_only
 from ..ratelimit import CHAT
 from ..schemas import (
     ApiError,
@@ -177,7 +177,7 @@ def stop_answer(chat_id: ChatId, request: Request, db: DB, user: CurrentUser) ->
 
 @router.post(
     "/chats/{chat_id}/messages",
-    responses={**_400, **_404, 409: {"model": ApiError}, 429: {"model": ApiError},
+    responses={**_400, **LOCKED, **_404, 409: {"model": ApiError}, 429: {"model": ApiError},
                200: {"content": {"text/event-stream": {}}, "description": "Flux SSE"}},
 )
 def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
@@ -187,6 +187,7 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
     # The detached turn reads the files in request order. Check ownership here by id only.
     requested = set(body.document_ids)
     if requested:
+        subscribers_only(user, "documents")
         owned = db.scalars(select(Document.id).where(Document.user_id == user.id,
                                                      Document.id.in_(requested)))
         if set(owned) != requested:
@@ -194,10 +195,7 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
     if CHAT.blocked(user.id):
         raise HTTPException(status_code=429, detail="trop de messages, réessayez dans quelques minutes")
     CHAT.hit(user.id)
-    # Soft block (lot 10): checked before a turn starts, never during one.
-    month = quota.month(db, user)
-    if month.exhausted:
-        raise HTTPException(status_code=429, detail=quota.refusal(month))
+    a_question_left(db, user)
     helper = assistant(request)
     try:
         helper.config.resolve(body.model)
@@ -233,13 +231,14 @@ _REFUSED: dict[int | str, dict[str, Any]] = {
     400: {"model": ApiError, "description": "Corps illisible, ou chiffre refusé par le calcul"}}
 
 
-@router.post("/cashflow", response_model=dict[str, Any], responses=_REFUSED)
+@router.post("/cashflow", response_model=dict[str, Any], responses={**_REFUSED, **LOCKED})
 def cashflow(body: CashflowFigures, user: CurrentUser) -> Any:
     """Le cash-flow locatif d'un bien, calculé comme par l'outil `rental_cashflow`
     et la carte de l'assistant : chaque chiffre absent prend sa valeur par défaut,
     dite dans `assumptions` ; `figures` donne chacun des chiffres retenus. Les
     `lots` sont ceux de la personne (source « utilisateur ») : aucune annonce
     ne les vérifie ici."""
+    subscribers_only(user, "cashflow")
     try:
         return ui_tools.calculate(body.model_dump(exclude_none=True), checked=())
     except (ValueError, TypeError) as e:
@@ -254,12 +253,13 @@ _EDIT: dict[int | str, dict[str, Any]] = {
     **_REFUSED, **_404, 409: {"model": ApiError, "description": "Carte non modifiable"}}
 
 
-@router.put(_CARD, response_model=dict[str, Any], responses=_EDIT)
+@router.put(_CARD, response_model=dict[str, Any], responses={**_EDIT, **LOCKED})
 def edit_cashflow(chat_id: ChatId, message_id: MessageId, index: BlockIndex, item: ItemIndex,
                   body: CashflowFigures, db: DB, user: CurrentUser) -> Any:
     """Les chiffres d'un bien de la carte de cash-flow, changés par la personne :
     le site recalcule la carte, la garde, et l'assistant la lit au tour suivant
     avec ces chiffres marqués comme les siens. Renvoie la carte recalculée."""
+    subscribers_only(user, "cashflow")
     return _set_figures(db, user, chat_id, message_id, index, item,
                         body.model_dump(exclude_none=True))
 

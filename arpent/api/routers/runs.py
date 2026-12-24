@@ -13,11 +13,11 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import AgentRun, User
 from ...assistant import agents, runs
 from ..auth import current_user
+from ..paywall import LOCKED, a_question_left
 from ..ratelimit import CHAT
 from ..schemas import ApiError, RunIn, RunOut
 from .chats import assistant
@@ -38,7 +38,7 @@ def out(run: AgentRun, cost: Optional[float] = None) -> RunOut:
 
 
 @router.post("/agents/{agent_id}/runs", response_model=RunOut, status_code=202,
-             responses={400: {"model": ApiError}, 404: {"model": ApiError},
+             responses={400: {"model": ApiError}, **LOCKED, 404: {"model": ApiError},
                         429: {"model": ApiError}})
 def create_run(agent_id: Id, body: RunIn, request: Request, db: DB, user: CurrentUser) -> Any:
     """Pose une question à un agent ; il répond en arrière-plan dans une nouvelle conversation."""
@@ -47,9 +47,7 @@ def create_run(agent_id: Id, body: RunIn, request: Request, db: DB, user: Curren
         raise HTTPException(status_code=404, detail="agent introuvable")
     if CHAT.blocked(user.id):
         raise HTTPException(status_code=429, detail="trop de messages, réessayez dans quelques minutes")
-    month = quota.month(db, user)
-    if month.exhausted:
-        raise HTTPException(status_code=429, detail=quota.refusal(month))
+    a_question_left(db, user)
     if body.model and body.model not in assistant(request).config.model_ids():
         raise HTTPException(status_code=400, detail="modèle inconnu")
     CHAT.hit(user.id)

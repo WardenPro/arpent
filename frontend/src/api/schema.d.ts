@@ -810,10 +810,16 @@ export interface paths {
      *
      *     Le calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de
      *     ventes comparables, `status` vaut `refused` et `reason` dit pourquoi.
+     *     Un compte gratuit ne lit que celui du bien de son essai (`POST`).
      */
     get: operations['get_offer_api_v1_listings__listing_id__offer_get']
     put?: never
-    post?: never
+    /**
+     * Try Offer
+     * @description L'essai d'un compte gratuit : le prix d'offre conseillé d'un seul bien, au
+     *     choix, qu'il peut ensuite relire. Sans prix à conseiller, l'essai n'est pas pris.
+     */
+    post: operations['try_offer_api_v1_listings__listing_id__offer_post']
     delete?: never
     options?: never
     head?: never
@@ -1090,7 +1096,7 @@ export interface paths {
     }
     /**
      * Month
-     * @description « Votre mois » : the assistant's cost so far this month against the quota.
+     * @description « Votre mois » : vos questions à l'assistant et leur coût, face au quota.
      */
     get: operations['month_api_v1_me_month_get']
     put?: never
@@ -3016,6 +3022,7 @@ export interface components {
       is_admin: boolean
       /** Name */
       name: string
+      plan: components['schemas']['Plan']
     }
     /** MedianRef */
     MedianRef: {
@@ -3093,17 +3100,25 @@ export interface components {
     }
     /**
      * MonthOut
-     * @description « Votre mois » : what the assistant cost this calendar month (UTC).
+     * @description « Votre mois » : what was asked of the assistant this calendar month (UTC), and
+     *     what it cost.
      *
-     *     A limit of 0 means none on that measure; `percent` is the fuller one.
+     *     A limit of 0 means none on that measure; `percent` is the fullest one. `once`:
+     *     the questions of a free account, offered once and counted since the beginning.
      */
     MonthOut: {
+      /** Limit Questions */
+      limit_questions: number
       /** Limit Tokens */
       limit_tokens: number
       /** Limit Usd */
       limit_usd: number
+      /** Once */
+      once: boolean
       /** Percent */
       percent: number
+      /** Questions */
+      questions: number
       /** Resets At */
       resets_at: number
       /** Spent Usd */
@@ -3356,6 +3371,22 @@ export interface components {
       lng: number
       /** Name */
       name: string
+    }
+    /**
+     * Plan
+     * @description What the account may use: the free offer, or the subscription (`appdb/plan.py`).
+     */
+    Plan: {
+      /** Free Questions */
+      free_questions: number
+      /** Month Questions */
+      month_questions: number
+      /** Offer Listing Id */
+      offer_listing_id?: string | null
+      /** Price Eur */
+      price_eur: number
+      /** Subscriber */
+      subscriber: boolean
     }
     /**
      * PriceLevel
@@ -4268,10 +4299,14 @@ export interface components {
       month?: components['schemas']['MonthOut'] | null
       /** Name */
       name: string
+      /** Quota Questions */
+      quota_questions?: number | null
       /** Quota Tokens */
       quota_tokens?: number | null
       /** Quota Usd */
       quota_usd?: number | null
+      /** Subscribed */
+      subscribed: boolean
     }
     /**
      * UserPatch
@@ -4283,10 +4318,14 @@ export interface components {
       disabled?: boolean | null
       /** Is Admin */
       is_admin?: boolean | null
+      /** Quota Questions */
+      quota_questions?: number | null
       /** Quota Tokens */
       quota_tokens?: number | null
       /** Quota Usd */
       quota_usd?: number | null
+      /** Subscribed */
+      subscribed?: boolean | null
     }
     /** ValidationError */
     ValidationError: {
@@ -5528,6 +5567,15 @@ export interface operations {
           'application/json': components['schemas']['ApiError']
         }
       }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Not Found */
       404: {
         headers: {
@@ -5971,6 +6019,15 @@ export interface operations {
           'application/json': components['schemas']['ApiError']
         }
       }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Validation Error */
       422: {
         headers: {
@@ -6272,6 +6329,15 @@ export interface operations {
           'application/json': components['schemas']['ApiError']
         }
       }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Not Found */
       404: {
         headers: {
@@ -6350,6 +6416,15 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Réservé aux abonnés */
+      402: {
         headers: {
           [name: string]: unknown
         }
@@ -6583,6 +6658,15 @@ export interface operations {
           'application/json': components['schemas']['ApiError']
         }
       }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Fichier trop gros */
       413: {
         headers: {
@@ -6734,6 +6818,15 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Réservé aux abonnés */
+      402: {
         headers: {
           [name: string]: unknown
         }
@@ -7249,6 +7342,82 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ListingOffer']
+        }
+      }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  try_offer_api_v1_listings__listing_id__offer_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        listing_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ListingOffer']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
         }
       }
       /** @description Not Found */
@@ -8347,6 +8516,15 @@ export interface operations {
           'application/json': components['schemas']['ApiError']
         }
       }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Conflict */
       409: {
         headers: {
@@ -8440,6 +8618,15 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Réservé aux abonnés */
+      402: {
         headers: {
           [name: string]: unknown
         }
@@ -8948,6 +9135,15 @@ export interface operations {
           'application/json': components['schemas']['ApiError']
         }
       }
+      /** @description Réservé aux abonnés */
+      402: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
       /** @description Not Found */
       404: {
         headers: {
@@ -9050,6 +9246,15 @@ export interface operations {
       }
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Réservé aux abonnés */
+      402: {
         headers: {
           [name: string]: unknown
         }

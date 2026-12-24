@@ -22,6 +22,7 @@ from ...assistant import profile as user_profile
 from ...tools.cache_search import prices_now
 from .. import ratelimit
 from ..auth import client_ip, current_user
+from ..paywall import LOCKED, subscribers_only
 from ..schemas import (
     LISTING_ID,
     AlertSettings,
@@ -39,6 +40,7 @@ from ..schemas import (
     SearchAlertsIn,
     SessionOut,
 )
+from .auth import me_out
 
 log = logging.getLogger(__name__)
 
@@ -56,19 +58,19 @@ SHOW_RECENT = 20
 
 @router.get("", response_model=Me)
 def me(request: Request, user: CurrentUser) -> Any:
-    return Me(id=user.id, email=user.email, name=user.name, is_admin=user.is_admin,
-              csrf_token=request.state.session.csrf_token)
+    return me_out(user, request.state.session.csrf_token)
 
 
 def month_out(db: Session, user: User) -> MonthOut:
     m = quota.month(db, user)
-    return MonthOut(spent_usd=round(m.spent_usd, 4), tokens=m.tokens, limit_usd=m.limit_usd,
+    return MonthOut(questions=m.questions, limit_questions=m.limit_questions, once=m.once,
+                    spent_usd=round(m.spent_usd, 4), tokens=m.tokens, limit_usd=m.limit_usd,
                     limit_tokens=m.limit_tokens, percent=m.percent, resets_at=m.resets_at)
 
 
 @router.get("/month", response_model=MonthOut)
 def month(user: CurrentUser, db: DB) -> Any:
-    """« Votre mois » : the assistant's cost so far this month against the quota."""
+    """« Votre mois » : vos questions à l'assistant et leur coût, face au quota."""
     return month_out(db, user)
 
 
@@ -240,8 +242,10 @@ def searches(user: CurrentUser, db: DB) -> Any:
 
 
 @router.post("/searches", response_model=SavedSearchOut, status_code=201,
-             responses={400: {"model": ApiError}, 409: {"model": ApiError}})
+             responses={400: {"model": ApiError}, **LOCKED, 409: {"model": ApiError}})
 def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
+    if body.watch:
+        subscribers_only(user, "watch")
     try:
         row = saved.save_search(db, user.id, **body.model_dump())
     except saved.SavedError as e:
@@ -252,10 +256,12 @@ def save_search(body: SavedSearchIn, user: CurrentUser, db: DB) -> Any:
 
 # 400 = a body that is not JSON at all, refused before validation.
 @router.patch("/searches/{search_id}", response_model=SavedSearchOut,
-              responses={400: {"model": ApiError}, 404: {"model": ApiError}})
+              responses={400: {"model": ApiError}, **LOCKED, 404: {"model": ApiError}})
 def set_alerts(search_id: SearchId, body: SearchAlertsIn, user: CurrentUser, db: DB) -> Any:
     """Active ou coupe les alertes d'une recherche (nouvelles annonces, baisses de prix,
     e-mail) et sa veille IA (recherche en direct toutes les `watch_every_h` heures)."""
+    if body.watch:
+        subscribers_only(user, "watch")
     try:
         row = saved.find_search(db, user.id, search_id)
     except saved.SavedError as e:
