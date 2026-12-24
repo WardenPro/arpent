@@ -18,7 +18,6 @@ import math
 import os
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -40,7 +39,7 @@ def ceiling_usd() -> float:
         value = float(raw)
     except ValueError:
         return 0.0
-    return value if math.isfinite(value) and value >= 0 else 0.0
+    return max(0.0, value) if math.isfinite(value) else 0.0
 
 
 def per_user() -> int:
@@ -48,10 +47,6 @@ def per_user() -> int:
         return max(0, int(os.getenv("ARPENT_AD_PAGES_PER_USER", "").strip() or "20"))
     except ValueError:
         return 0
-
-
-def _day(at: float) -> str:
-    return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
 def book(db: Session, user_id: str, backend: str) -> bool:
@@ -70,14 +65,15 @@ def book(db: Session, user_id: str, backend: str) -> bool:
 
 
 def _book(db: Session, user_id: str, most: float, at: float) -> bool:
-    day = _day(at)
+    day = budget.utc_day(at)
     # Written first: it makes SQLite's other writers wait. Postgres's wait on the rows.
-    db.execute(delete(AdPageDay).where(AdPageDay.day < _day(at - KEEP_DAYS * DAY_S)))
+    db.execute(delete(AdPageDay).where(AdPageDay.day < budget.utc_day(at - KEEP_DAYS * DAY_S)))
     rows = {r.user_id: r for r in db.scalars(
         select(AdPageDay).where(AdPageDay.day == day).with_for_update()
         .execution_options(populate_existing=True))}
     mine = rows.get(user_id) or AdPageDay(day=day, user_id=user_id, pages=0, usd=0.0)
     spent = sum(r.usd for r in rows.values())
+    # equivalent mutant: the 1e-9 is there so that no sum of prices ever falls on the limit
     if spent + most > ceiling_usd() + 1e-9 or mine.pages >= per_user():
         return False
     mine.pages += 1

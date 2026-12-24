@@ -59,7 +59,6 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
 from sqlalchemy import delete, func, or_, select
@@ -124,10 +123,6 @@ def per_user() -> int:
 
 def search_usd(backend: str) -> float:
     return budget.page_usd(backend) * _SEARCH_PAGES[backend]
-
-
-def utc_day(at: float) -> str:
-    return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
 # ------------------------------------------------------------- what to read
@@ -343,9 +338,9 @@ def plan(session: Callable[[], Session], at: int) -> list[Reading]:
 # ------------------------------------------------------------- the ledger
 
 def _day(db: Session, at: int) -> PriceWatchDay:
-    row = db.get(PriceWatchDay, utc_day(at))
+    row = db.get(PriceWatchDay, budget.utc_day(at))
     if row is None:
-        row = PriceWatchDay(day=utc_day(at), usd=0.0, favorites=0, areas=0, last_pass_at=at,
+        row = PriceWatchDay(day=budget.utc_day(at), usd=0.0, favorites=0, areas=0, last_pass_at=at,
                             ceiling_usd=0.0)
         db.add(row)
     return row

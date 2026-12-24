@@ -40,7 +40,7 @@ def test_a_member_has_twenty_pages_a_day(people, clock):
     claim = ad_pages.member(s, a)
     assert [claim("unlocker") for _ in range(21)] == [True] * 20 + [False]
     assert ad_pages.book(s, b, "unlocker")  # each their own
-    day = ad_pages._day(NOON)
+    day = budget.utc_day(NOON)
     assert rows(s) == {(day, a): (20, round(20 * PAGE, 6)), (day, b): (1, PAGE)}
     clock["now"] += 43200  # midnight UTC: a new day
     assert claim("unlocker")
@@ -76,9 +76,11 @@ def test_what_another_process_booked_counts(people, monkeypatch):
     s, a, _ = people
     monkeypatch.setenv("ARPENT_AD_PAGES_PER_USER", "3")
     assert ad_pages.book(s, a, "unlocker")
+    held = s.scalars(select(AdPageDay)).one()  # as the answer's session may
     with db.session() as worker:
         assert ad_pages.book(worker, a, "unlocker")
     assert [ad_pages.book(s, a, "unlocker") for _ in range(2)] == [True, False]
+    assert held.pages == 3
 
 
 @pytest.mark.parametrize("error", [IntegrityError, OperationalError])
@@ -93,7 +95,7 @@ def test_a_conflict_costs_the_page_and_nothing_else(people, monkeypatch, caplog,
 
     monkeypatch.setattr(ad_pages, "_book", lost)
     assert ad_pages.book(s, a, "unlocker") is False
-    assert f"an ad's page could not be booked: {error.__name__}" in caplog.text
+    assert caplog.messages == [f"an ad's page could not be booked: {error.__name__}"]
     s.commit()
     assert rows(s) == {}
     with db.session() as again:

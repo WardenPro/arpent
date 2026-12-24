@@ -31,7 +31,6 @@ from ...appdb.models import (
 from ...assistant import agents, config as cfg, runs
 from ...assistant.providers.base import Message, ProviderError
 from ...documents import store as doc_store
-from ...worker import prices
 from ..auth import client_ip, require_admin
 from ..schemas import (
     ApiError,
@@ -202,7 +201,7 @@ def _price_watch() -> PriceWatchStatus | None:
         row = db.scalar(select(PriceWatchDay).order_by(PriceWatchDay.day.desc()).limit(1))
         if row is None:
             return None
-        today = row.day == prices.utc_day(now())
+        today = row.day == budget.utc_day(now())
         return PriceWatchStatus.model_validate({
             "last_pass_at": row.last_pass_at,
             "favorites": row.favorites if today else 0,

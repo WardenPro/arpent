@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from datetime import datetime, timezone
 from typing import Optional
 
 from . import brd_secrets, store
@@ -59,6 +60,10 @@ class BudgetExceeded(RuntimeError):
     raises again. Callers should fall back to a free backend (local
     browser) or surface the ceiling to the user.
     """
+
+
+def utc_day(at: float) -> str:
+    return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
 def page_usd(backend: str) -> float:
