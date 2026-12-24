@@ -212,6 +212,7 @@ def test_a_run_left_running_by_a_dead_worker_is_ended_not_replayed():
         assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S + 60) == 0
         runs.beat(run["id"], at=1000 + runs.RUN_TIMEOUT_S + 60)
         assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S + 61) == 1
+        assert s.get(AgentRun, run["id"]).finished_at == 1000 + runs.RUN_TIMEOUT_S + 61
         assert runs.claim(s) is None
         assert runs.finish(s, run["id"], None) is None
     assert _await(runs.execute(app.state.assistant, run["id"])) == "error"

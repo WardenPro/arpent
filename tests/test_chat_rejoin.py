@@ -283,7 +283,8 @@ async def test_a_conversation_deleted_before_its_answer_starts_says_so():
         run = turns.begin(s, s.get(Chat, new_chat(c)), "Nancy ?", None)
     pool = turns.Turns()
     follower = pool.start(app.state.assistant, run.id, run.user_id, "0" * 32, "Nancy ?", None, [])
-    said = [e async for e in follower.events()]
+    async with asyncio.timeout(10):
+        said = [e async for e in follower.events()]
     assert [(e.type, e.data) for e in said] == [("error", {"message": "conversation introuvable"})]
     await asyncio.gather(*pool.tasks)
     await asyncio.sleep(0)
@@ -322,13 +323,14 @@ async def test_an_answer_cut_short_tells_its_followers_why(why, last):
     pool = turns.Turns(timeout=0.2 if why == "late" else 60, poll=0.01)
     follower = pool.start(app.state.assistant, run.id, run.user_id, run.chat_id, "Nancy ?", None, [])
     said = []
-    async for e in follower.events():
-        said.append((e.type, e.data))
-        if why == "stopped" and e.type == "token":
-            with db.session() as s:
-                runs.stop(s, run.id)
+    async with asyncio.timeout(10):
+        async for e in follower.events():
+            said.append((e.type, e.data))
+            if why == "stopped" and e.type == "token":
+                with db.session() as s:
+                    runs.stop(s, run.id)
+        await asyncio.gather(*pool.tasks)
     assert said[-1] == last
-    await asyncio.gather(*pool.tasks)
 
 
 # --- a process that dies ---------------------------------------------------------
@@ -347,6 +349,22 @@ def test_a_restart_closes_the_answer_being_written(monkeypatch):
         assert turns.failure(s, chat_id) == runs.INTERRUPTED  # under what was written, why it stops
         last = s.scalars(select(ChatMessage).order_by(ChatMessage.id.desc())).first()
         assert last.content == "Deux biens à Nancy" and json.loads(last.meta)["stopped"] is True
+
+
+def test_the_api_closes_its_turns_when_it_stops():
+    app = app_for(Refused())
+    closed = []
+
+    class Pool:
+        async def close(self):
+            closed.append(True)
+
+    with TestClient(app):  # stopped before any message: nothing to close
+        pass
+    app.state.turns = Pool()
+    with TestClient(app):
+        assert closed == []
+    assert closed == [True]
 
 
 async def test_closing_does_not_wait_for_ever_nor_for_nothing():
@@ -410,6 +428,11 @@ def test_a_killed_process_is_found_out_and_the_page_told():
         assert turns.failure(s, chat_id) is None
         runs.finish(s, run.id, None)
         assert turns.failure(s, chat_id) is None
+        # An answer that ended is not declared dead later on.
+        s.execute(update(AgentRun).values(alive_at=1))
+        s.commit()
+        assert runs.sweep(s) == 0
+        assert s.get(AgentRun, run.id).status == "done"
         # Queued together, the last one answered is the last word.
         s.execute(update(AgentRun).values(created_at=1, started_at=2))
         s.execute(update(AgentRun).where(AgentRun.id == run.id).values(started_at=1))
