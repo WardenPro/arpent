@@ -1,6 +1,7 @@
 import { Lock } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { usePlan } from '../api/plan'
 
 /**
  * In place of what only a subscriber has: a padlock, what the feature brings,
@@ -24,14 +25,15 @@ export function Paywall({ title, children }: { title: string; children: ReactNod
   )
 }
 
-/** « Voir l’abonnement »: to « Tarifs », which says what it opens and how to get it. */
+/** « Voir l’abonnement » and its price: to « Tarifs », which says what it opens and how to get it. */
 export function SeePlan({ className }: { className: string }) {
+  const plan = usePlan()
   return (
     <Link
       to="/tarifs"
       className={`${className} inline-block font-medium text-accent-fg hover:underline`}
     >
-      Voir l’abonnement
+      Voir l’abonnement{plan && `, ${plan.price_eur} € par mois`}
     </Link>
   )
 }

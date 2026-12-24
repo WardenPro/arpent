@@ -36,7 +36,8 @@ function open(ui: ReactElement, me: Me = FREE_ME, at: { path?: string; route?: s
 }
 
 const lock = (name: string) => screen.getByRole('region', { name })
-const plans = (el: HTMLElement) => within(el).getByRole('link', { name: 'Voir l’abonnement' })
+const plans = (el: HTMLElement) =>
+  within(el).getByRole('link', { name: 'Voir l’abonnement, 5 € par mois' })
 
 describe('the suggested offer price of a free account', () => {
   const OFFER = '/api/v1/listings/a1/offer'
@@ -327,7 +328,7 @@ describe('the questions of a free account', () => {
       ),
     ).toBeVisible()
     expect(screen.queryByLabelText(FIELD)).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Voir l’abonnement' })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^Voir l’abonnement/ })).toBeNull()
   })
 
   it('are not counted on the page of a subscriber who has some left, nor without a limit', async () => {
