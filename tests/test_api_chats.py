@@ -52,7 +52,7 @@ def app_with(script, tools=memory_tools):
 def login(app, email, admin=False, subscribed=True):
     """A subscriber by default: what a free account is refused is in test_api_paywall.py."""
     with db.session() as s:
-        accounts.create_user(s, email, "X", PASSWORD, is_admin=admin, subscribed=subscribed)
+        accounts.create_user(s, email, "X", PASSWORD, is_admin=admin).subscribed = subscribed
         s.commit()
     c = TestClient(app, base_url="https://testserver")
     r = c.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})

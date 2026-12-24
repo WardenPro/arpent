@@ -89,6 +89,16 @@ def test_three_questions_are_offered_once():
     assert c.post(f"/api/v1/agents/{agent}/runs", json={"question": "x"}).status_code == 402
 
 
+def test_the_questions_of_the_others_are_not_mine():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    login(app, "s@x.fr")
+    _asked("s@x.fr", "done", "done", "done")
+    month = c.get("/api/v1/me/month").json()
+    assert (month["questions"], month["percent"]) == (0, 0)
+    assert events(_ask(c, _chat(c)))[-1][0] == "done"
+
+
 def test_a_subscriber_asks_thirty_times_a_month(monkeypatch):
     monkeypatch.setenv("ARPENT_QUOTA_QUESTIONS", "2")
     app, _ = app_with(SCRIPT)
@@ -169,6 +179,20 @@ def test_the_last_question_of_the_month_is_answered_in_the_background(monkeypatc
         with db.session() as s:
             run_id = runs.claim(s)
         assert asyncio.run(runs.execute(app.state.assistant, run_id)) == "done"
+
+
+def test_a_question_left_waiting_is_refused_once_the_others_filled_the_month(monkeypatch):
+    app, _ = app_with(SCRIPT)
+    c = login(app, "s@x.fr")
+    agent = c.get("/api/v1/agents").json()[0]["id"]
+    for question in ("un", "deux", "trois"):
+        assert c.post(f"/api/v1/agents/{agent}/runs", json={"question": question}).status_code == 202
+    monkeypatch.setenv("ARPENT_QUOTA_QUESTIONS", "2")  # lowered while they waited
+    with db.session() as s:
+        run_id = runs.claim(s)
+    assert asyncio.run(runs.execute(app.state.assistant, run_id)) == "error"
+    with db.session() as s:
+        assert s.get(AgentRun, run_id).error.startswith("Vos 2 questions du mois sont utilisées")
 
 
 # ------------------------------------------- what only a subscriber does
