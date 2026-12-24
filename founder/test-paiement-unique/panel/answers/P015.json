@@ -1,0 +1,13 @@
+{
+  "id": "P015",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Pour savoir combien proposer, je demande à mon agent et à mon courtier, je leur fais confiance. J'essaierais peut-être le bien gratuit, mais je ne paierais pas 19 € pour une estimation faite sans visite.",
+  "objection": "Dans ma ville moyenne il y a peu d'annonces et sûrement peu de ventes comparables, donc je doute que l'estimation soit plus fiable que l'avis d'un agent qui connaît le terrain.",
+  "would_change_my_mind": "Que mon agent immobilier ou mon courtier me le recommande après l'avoir vérifié sur des ventes de ma ville.",
+  "price_too_cheap": 3,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 29
+}

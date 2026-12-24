@@ -1,0 +1,13 @@
+{
+  "id": "P013",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je vais déjà chercher les ventes DVF moi-même et je compare tout dans mon tableur. Je testerais le bien gratuit pour confronter le résultat à mes chiffres, mais payer 19 € à chaque annonce pour refaire ce que je sais faire, non.",
+  "objection": "Une IA peut se tromper, et là on parle de l'achat de ma vie : sans visite, elle ne voit ni l'état réel, ni l'étage, ni la vue, et je ne sais pas comment elle choisit ses comparables ni comment elle calcule la fourchette.",
+  "would_change_my_mind": "Que le bien gratuit me montre des comparables plus pertinents que les miens, avec une méthode d'ajustement détaillée et exportable dans mon tableur ; là je paierais sans doute pour le bien sur lequel je vais vraiment faire une offre.",
+  "price_too_cheap": 3,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

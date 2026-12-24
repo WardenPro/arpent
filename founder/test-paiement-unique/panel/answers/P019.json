@@ -1,0 +1,13 @@
+{
+  "id": "P019",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je fais déjà mes tableurs et je vais chercher les ventes DVF moi-même, donc 19 € pour une fourchette d'offre ne m'apporte pas assez. Je prendrais le bien gratuit pour comparer avec mes calculs, sans payer ensuite.",
+  "objection": "Une estimation sans visite, faite à partir de l'annonce et de données publiques que je consulte déjà : je ne sais pas comment les comparables sont choisis ni si c'est plus fiable que mon tableau, et je ne connais pas ce site.",
+  "would_change_my_mind": "Que l'essai gratuit sur un bien que je connais me montre des ventes comparables mieux filtrées que les miennes, avec la méthode de calcul détaillée et un export dans mon tableur.",
+  "price_too_cheap": 2,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

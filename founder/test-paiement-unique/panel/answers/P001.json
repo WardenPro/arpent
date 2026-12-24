@@ -1,0 +1,13 @@
+{
+  "id": "P001",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Moi je choisis sur les photos et la visite, les chiffres je les regarde après ; le premier bien gratuit, je l'essaierai peut-être, mais sortir 19 € à chaque annonce alors que je n'ai encore rien signé, non.",
+  "objection": "Les bonnes affaires partent en deux heures, et une estimation sans visite ne voit ni la lumière, ni le quartier, ni l'état réel : ça ne me dira pas si je dois foncer.",
+  "would_change_my_mind": "Que l'essai gratuit me montre, sur un bien que je connais, des ventes vraiment proches et comparables, et qu'au moment d'un vrai coup de cœur 19 € m'évitent de surpayer de plusieurs milliers d'euros.",
+  "price_too_cheap": 2,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P008",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais pour une appli : je fais le premier bien gratuit et pour les suivants je regarde moi-même les ventes DVF. J'ai déjà un logement, rien ne me presse.",
+  "objection": "Les prix de vente DVF sont publics et gratuits, et l'estimation se fait sans visite : je peux comparer tout seul sans payer 19 € à chaque annonce.",
+  "would_change_my_mind": "",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

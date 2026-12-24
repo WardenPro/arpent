@@ -1,0 +1,13 @@
+{
+  "id": "P016",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "Je cherche une location, pas un logement à acheter : savoir combien offrir sur un bien à vendre ne me sert à rien. Et mes alertes Leboncoin et SeLoger sont gratuites.",
+  "objection": "Ça ne concerne que les biens à vendre, alors que moi je loue ; les loyers ne sont pas couverts.",
+  "would_change_my_mind": "",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

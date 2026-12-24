@@ -1,0 +1,13 @@
+{
+  "id": "P006",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je fais déjà mes tableurs et je vais chercher les ventes DVF moi-même, donc je prendrais le premier bien gratuit pour comparer avec mes chiffres, mais je ne paierais pas 19 € par bien alors que j'en ai déjà visité une dizaine.",
+  "objection": "Je ne sais pas comment il choisit les comparables ni ce qu'il ajoute à DVF, qui est gratuit, sachant qu'il n'a vu ni le bien ni son état. Et je ne veux pas confier mes revenus ou mes documents à un site que je ne connais pas.",
+  "would_change_my_mind": "Que l'analyse gratuite me montre des comparables ou un signal (travaux, DPE, occupation) que mon tableur avait ratés, avec la liste détaillée des ventes et la méthode visibles, sur un bien où je m'apprête vraiment à faire une offre.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

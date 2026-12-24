@@ -1,0 +1,13 @@
+{
+  "id": "P003",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Moi je marche au coup de cœur : je regarde les photos, je visite, et les chiffres viennent après. Je testerais le bien gratuit, mais 19 € à chaque appart qui me plaît, dans une ville où il est déjà parti le lendemain, non.",
+  "objection": "Là où je cherche, tout part très vite et souvent au prix : une estimation faite sans visite qui me dit de proposer moins risque surtout de me faire rater le logement.",
+  "would_change_my_mind": "Être sur le point de faire une offre sur un appart que j'adore, avec la preuve que les prix conseillés tiennent compte de la tension du marché et sont réellement acceptés par les vendeurs.",
+  "price_too_cheap": 2,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

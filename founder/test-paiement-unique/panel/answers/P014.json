@@ -1,0 +1,13 @@
+{
+  "id": "P014",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je prendrais le premier bien gratuit par curiosité, mais moi je choisis sur les photos et la visite. Payer 19 € à chaque annonce qui me plaît, alors que j'en ai visité une dizaine sans rien signer, je ne le ferai pas.",
+  "objection": "Une estimation sans visite ne voit ni l'état réel, ni la vue, ni le quartier. Et Leboncoin et SeLoger m'envoient déjà des alertes gratuites, les ventes DVF sont publiques.",
+  "would_change_my_mind": "Si l'analyse gratuite me montre qu'un bien que j'allais prendre au coup de cœur est nettement surévalué, avec des comparables vraiment proches, je paierais pour le suivant sur lequel je suis prêt à faire une offre.",
+  "price_too_cheap": 2,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}
