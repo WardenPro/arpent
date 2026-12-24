@@ -72,6 +72,28 @@ def test_favourites_kept_before_the_tracking_start_at_the_first_stage(kind, tmp_
     eng.dispose()
 
 
+@pytest.mark.parametrize("kind", URLS)
+def test_the_accounts_made_before_the_offer_are_subscribers(kind, tmp_path):
+    url = _url(kind, tmp_path)
+    cfg = db.alembic_config(url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "0019")
+    eng = create_engine(url)
+    account = ("INSERT INTO users (id, email, name, password_hash, is_admin, disabled, created_at) "
+               "VALUES ('{0}', '{0}@b.fr', 'A', 'x', FALSE, FALSE, 1)")
+    with eng.begin() as conn:
+        conn.execute(text(account.format("before")))
+    command.upgrade(cfg, "head")
+    with eng.begin() as conn:
+        conn.execute(text(account.format("since")))
+        rows = conn.execute(text("SELECT id, subscribed, quota_questions, offer_listing_id "
+                                 "FROM users ORDER BY id")).all()
+    assert rows == [("before", True, None, None), ("since", False, None, None)]
+    command.downgrade(cfg, "base")   # the Postgres of the CI is shared
+    command.upgrade(cfg, "head")
+    eng.dispose()
+
+
 def _migrate_in_another_process(url: str) -> None:
     db.upgrade(url)
 

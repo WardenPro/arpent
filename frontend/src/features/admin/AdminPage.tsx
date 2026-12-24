@@ -19,6 +19,12 @@ import { SpendPanel } from './SpendPanel'
 const DAY = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' })
 const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' })
 const SMALL = 'rounded-md border border-line px-2 py-1.5 text-xs hover:bg-panel-hover'
+/** The boxes of a row: the field, its full name, and its short one on a phone. */
+const BOXES = [
+  ['subscribed', 'Abonné', 'Abonné'],
+  ['is_admin', 'Administrateur', 'Admin'],
+  ['disabled', 'Désactivé', 'Désactivé'],
+] as const
 
 function UserRow({
   user,
@@ -53,20 +59,21 @@ function UserRow({
           Quota
         </button>
       </td>
-      {(['is_admin', 'disabled'] as const).map((field) => (
+      {BOXES.map(([field, name, short]) => (
         <td key={field} className="py-2 pr-3 max-md:p-0">
           {/* Without the table's header on a phone, the box carries its name. */}
           <label className="inline-flex items-center gap-2 max-md:py-1">
             <input
               type="checkbox"
-              checked={user[field]}
+              // An admin has everything a subscriber has.
+              checked={user[field] || (field === 'subscribed' && user.is_admin)}
               // An admin cannot lock themselves out (the API refuses it too).
-              disabled={self || edit.isPending}
+              disabled={self || edit.isPending || (field === 'subscribed' && user.is_admin)}
               onChange={(e) => edit.mutate({ id: user.id, body: { [field]: e.target.checked } })}
-              aria-label={`${field === 'is_admin' ? 'Administrateur' : 'Désactivé'} : ${user.email}`}
+              aria-label={`${name} : ${user.email}`}
             />
             <span aria-hidden="true" className="text-sm md:hidden">
-              {field === 'is_admin' ? 'Admin' : 'Désactivé'}
+              {short}
             </span>
           </label>
         </td>
@@ -113,12 +120,11 @@ function UserRowSkeleton() {
         <Skeleton className="h-3.5 w-20" />
         <Skeleton className="mt-1.5 h-6 w-14" />
       </td>
-      <td className="py-2 pr-3">
-        <Skeleton className="size-4" />
-      </td>
-      <td className="py-2 pr-3">
-        <Skeleton className="size-4" />
-      </td>
+      {BOXES.map(([field]) => (
+        <td key={field} className="py-2 pr-3">
+          <Skeleton className="size-4" />
+        </td>
+      ))}
       <td className="py-2">
         <Skeleton className="h-4 w-14" />
       </td>
@@ -147,6 +153,7 @@ function Users({ me }: { me: Me }) {
             <tr>
               <th className="py-2 pr-3 font-medium">Personne</th>
               <th className="py-2 pr-3 font-medium">Ce mois</th>
+              <th className="py-2 pr-3 font-medium">Abonné</th>
               <th className="py-2 pr-3 font-medium">Admin</th>
               <th className="py-2 pr-3 font-medium">Désactivé</th>
               <th className="py-2 font-medium">
@@ -230,7 +237,7 @@ function Invites() {
   )
 }
 
-/** `/admin` : accounts, quotas, invitations, the site's health and BrightData. */
+/** `/admin` : accounts, subscriptions, quotas, invitations, the site's health and BrightData. */
 export function AdminPage({ me }: { me: Me }) {
   return (
     <div className="workspace-page admin-page">

@@ -115,7 +115,7 @@ function Shell({ me }: { me: Me }) {
             <Route path="/favoris" element={<FavoritesPage />} />
             <Route path="/favoris/comparer" element={<ComparePage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/tarifs" element={<PricingPage />} />
+            <Route path="/tarifs" element={<PricingPage plan={me.plan} />} />
             <Route path="/compte" element={<AccountPage me={me} />} />
             {/* A member who types /admin gets « introuvable », as the API answers 403. */}
             {me.is_admin && <Route path="/admin" element={<AdminPage me={me} />} />}

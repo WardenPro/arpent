@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ... import budget
-from ...appdb import accounts, db as appdb, spend
+from ...appdb import accounts, db as appdb, plan, spend
 from ...appdb.db import get_db
 from ...appdb.models import (
     Agent,
@@ -133,11 +133,14 @@ def edit_user(user_id: UserId, body: UserPatch, request: Request, admin: Admin, 
     changes = body.model_dump(exclude_unset=True)
     if user.id == admin.id and (changes.get("disabled") or changes.get("is_admin") is False):
         raise HTTPException(status_code=400, detail="vous ne pouvez pas retirer votre propre accès")
-    for field in ("disabled", "is_admin"):
+    had_all = plan.full(user)
+    for field in ("disabled", "is_admin", "subscribed"):
         if changes.get(field) is not None:
             setattr(user, field, changes[field])
+    if had_all and not plan.full(user):
+        plan.close(db, user)
     # null is meaningful here (back to the default), hence model_fields_set.
-    for field in ("quota_usd", "quota_tokens"):
+    for field in ("quota_questions", "quota_usd", "quota_tokens"):
         if field in changes:
             setattr(user, field, changes[field])
     if changes.get("disabled"):

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { render } from '@testing-library/react'
@@ -57,7 +58,7 @@ function draw(block: CashflowBlock) {
       <CashflowBlockView block={block} />
     </MemoryRouter>,
   )
-  return screen.getByRole('region', { name: block.title })
+  return screen.getByRole('group', { name: block.title })
 }
 
 /** A card with this one property, its details open; what they hold. */
@@ -526,6 +527,33 @@ describe('several properties', () => {
     expect(within(first).queryByRole('link')).toBeNull()
   })
 
+  it('stay open when the stored answer takes over from the one being written', async () => {
+    const client = new QueryClient()
+    const show = (b: CashflowBlock) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <CashflowBlockView block={b} chatId="c1" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const { rerender } = render(show(BLOCK))
+    await userEvent.click(within(article('F2 Langevin')).getByRole('button'))
+    const details = () => screen.getByRole('button', { name: /étails de F2 Langevin$/ })
+    await userEvent.click(details())
+    expect(screen.queryByRole('button', { name: /^Modifier/ })).toBeNull()
+
+    const inputs = { price: 44500 } as CashflowItem['inputs']
+    const items = BLOCK.items.map((i) => ({ ...i, inputs }))
+    const place = { message: 2, index: 0 }
+    // Computed again as a whole: one property without its figures, and none can change.
+    rerender(show({ ...BLOCK, items: [items[0]!, BLOCK.items[1]!], place }))
+    expect(details()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByRole('button', { name: /^Modifier/ })).toBeNull()
+    rerender(show({ ...BLOCK, items, place }))
+    expect(details()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /^Modifier/ })).toBeVisible()
+  })
+
   it('keep their places when a figure changes', () => {
     const block = { ...BLOCK, items: [item('A', 60), item('B', 12)] }
     const show = (b: CashflowBlock) => (
@@ -535,7 +563,7 @@ describe('several properties', () => {
     )
     const { rerender } = render(show(block))
     rerender(show({ ...block, items: [item('A', -90), item('B', 12)] }))
-    expect(lines(screen.getByRole('region'))).toEqual(['A−90 €›', 'B+12 €›'])
+    expect(lines(screen.getByRole('group'))).toEqual(['A−90 €›', 'B+12 €›'])
   })
 })
 
@@ -559,6 +587,6 @@ describe('in an answer', () => {
         <Messages messages={[answer]} live={null} onOpenRight={vi.fn()} />
       </MemoryRouter>,
     )
-    expect(screen.queryAllByRole('region', { name: 'Cash-flow des F2' })).toHaveLength(cards)
+    expect(screen.queryAllByRole('group', { name: 'Cash-flow des F2' })).toHaveLength(cards)
   })
 })

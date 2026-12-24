@@ -18,22 +18,29 @@ const FAVORITES = ['me', 'favorites'] as const
 const RECENT = ['me', 'recent'] as const
 const SEARCHES = ['me', 'searches'] as const
 
+const meQuery = {
+  queryKey: ME,
+  queryFn: async (): Promise<Me | null> => {
+    try {
+      const me = await unwrap(api.GET('/api/v1/me'))
+      setCsrfToken(me.csrf_token)
+      return me
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return null
+      throw e
+    }
+  },
+  staleTime: Infinity,
+}
+
 /** The signed-in user, `null` when signed out (a 401 is an answer, not an error). */
 export function useMe() {
-  return useQuery({
-    queryKey: ME,
-    queryFn: async (): Promise<Me | null> => {
-      try {
-        const me = await unwrap(api.GET('/api/v1/me'))
-        setCsrfToken(me.csrf_token)
-        return me
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 401) return null
-        throw e
-      }
-    },
-    staleTime: Infinity,
-  })
+  return useQuery(meQuery)
+}
+
+/** The same, as the session already knows it: asks nothing, undefined until then. */
+export function useKnownMe(): Me | null | undefined {
+  return useQuery({ ...meQuery, enabled: false }).data
 }
 
 /**

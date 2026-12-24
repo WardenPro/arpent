@@ -40,7 +40,9 @@ export function ListingsBlockView({
   const listId = useId()
 
   return (
-    <section
+    // A group, not a region: a conversation has several, and each would be the same landmark.
+    <div
+      role="group"
       aria-label={block.title}
       className="max-w-sm rounded-xl border border-line bg-panel p-3"
     >
@@ -118,6 +120,6 @@ export function ListingsBlockView({
           <PanelRight size={14} aria-hidden /> {opened ? 'Ouvert à droite' : 'Ouvrir à droite'}
         </button>
       </div>
-    </section>
+    </div>
   )
 }

@@ -128,7 +128,8 @@ serve_demo() {
   need_spa
   # Signed in without the login page (e2e/autologin.py): the URL handed over
   # at the end of a task opens on its screen. Dev only, like this script.
-  launch demo .venv/bin/python e2e/server.py --port "$port" --auto-login
+  # ARPENT_DEMO_ACCOUNT=free opens it as someone without a subscription.
+  launch demo .venv/bin/python e2e/server.py --port "$port" --auto-login "${ARPENT_DEMO_ACCOUNT:-admin}"
   wait_http demo "http://127.0.0.1:$port/healthz"
   echo "ouverte déjà connectée (compte de démo : demo@arpent.test / demo password 2026)"
 }

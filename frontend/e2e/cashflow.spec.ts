@@ -24,7 +24,7 @@ test('the card says one amount per flat, the rest on demand, and computes again'
   await page.getByLabel('Votre message').fill('Quel cash-flow pour ces deux F2 ?')
   await page.getByRole('button', { name: 'Envoyer' }).click()
 
-  const card = page.getByRole('region', { name: 'Cash-flow des deux F2' })
+  const card = page.getByRole('group', { name: 'Cash-flow des deux F2' })
   await expect(card.getByRole('article')).toHaveCount(2)
   // At first sight: a name and an amount each, no form, no table.
   await expect(card.getByRole('table')).toHaveCount(0)

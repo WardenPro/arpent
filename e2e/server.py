@@ -1,7 +1,8 @@
 """`arpent-api` over the demo world, for Playwright and for a quick look.
 
     .venv/bin/python e2e/server.py --port 8010
-    .venv/bin/python e2e/server.py --port 8020 --auto-login   # opens signed in
+    .venv/bin/python e2e/server.py --port 8020 --auto-login        # opens signed in
+    .venv/bin/python e2e/server.py --port 8020 --auto-login free   # as a free account
 
 Offline by construction: the DuckDB extensions are replaced by the test shim
 when they cannot be downloaded, and the photo proxy answers with generated
@@ -23,6 +24,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -47,6 +49,8 @@ from tests import h3_shim  # noqa: E402
 
 DEMO_EMAIL = "demo@arpent.test"
 DEMO_PASSWORD = "demo password 2026"
+# Whom `--auto-login` signs in: the administrator, or someone without a subscription.
+DEMO_ACCOUNTS = {"admin": DEMO_EMAIL, "free": "gratuit@arpent.test"}
 
 
 # The demo account's saved search: a known id, so that the scripted assistant
@@ -147,6 +151,7 @@ def _accounts(workdir: Path) -> None:
     os.environ["ARPENT_SECRETS_FILE"] = str(workdir / "brightdata.secret")
     with db.session() as s:
         accounts.create_user(s, DEMO_EMAIL, "Camille", DEMO_PASSWORD, is_admin=True)
+        accounts.create_user(s, DEMO_ACCOUNTS["free"], "Dominique", DEMO_PASSWORD)
         s.commit()
 
 
@@ -374,7 +379,7 @@ def _offline_surroundings(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(geo, "_overpass", no_overpass)
 
 
-def serve(port: int, auto_login: bool = False) -> None:
+def serve(port: int, auto_login: Optional[str] = None) -> None:
     patch = pytest.MonkeyPatch()
     h3_shim.install(patch)
     workdir = Path(tempfile.mkdtemp(prefix="arpent-e2e-"))
@@ -387,7 +392,7 @@ def serve(port: int, auto_login: bool = False) -> None:
     patch.setattr(opendata, "DVF_DB_PATH", str(dvf))
     patch.setattr(duck, "_con", None)
     _alerts()
-    _favorites(tracked=auto_login)
+    _favorites(tracked=auto_login is not None)
 
     async def fake_fetch(url: str, client: object = None) -> images.Image:
         images.check_url(url)
@@ -406,14 +411,14 @@ def serve(port: int, auto_login: bool = False) -> None:
     ratelimit.CHAT.limit = ratelimit.REGISTER.limit = 1_000
     app = main.create_app()
     app.state.assistant = _assistant(workdir)
-    served = AutoLogin(app, DEMO_EMAIL) if auto_login else app
+    served = AutoLogin(app, DEMO_ACCOUNTS[auto_login]) if auto_login else app
     uvicorn.run(served, host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8010)
-    parser.add_argument("--auto-login", action="store_true",
-                        help="dev only: open signed in as the demo administrator")
+    parser.add_argument("--auto-login", nargs="?", const="admin", choices=sorted(DEMO_ACCOUNTS),
+                        help="dev only: open signed in, as the demo administrator by default")
     args = parser.parse_args()
     serve(args.port, args.auto_login)

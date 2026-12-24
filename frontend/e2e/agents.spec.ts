@@ -30,7 +30,7 @@ test('the general agent consults specialists and says who said what', async ({ p
 
   // The server's own account of who was asked, and it is still there after a reload.
   await page.reload()
-  const asked = page.getByRole('region', { name: 'Spécialistes consultés' })
+  const asked = page.getByRole('group', { name: 'Spécialistes consultés' })
   await expect(asked.getByText('2 spécialistes consultés')).toBeVisible()
   await expect(asked.getByRole('listitem')).toHaveCount(2)
   await asked.getByText('Le Clerc de contexte').click()

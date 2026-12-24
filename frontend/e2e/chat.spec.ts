@@ -16,7 +16,7 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await expect(page).toHaveURL(/\/chat\/[a-f0-9]{32}$/)
   await expect(page.getByText(/6 appartements avec vue mer/)).toBeVisible()
   await expect(page.getByText('2 appels d’outil')).toBeVisible()
-  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const card = page.getByRole('group', { name: 'Annonces à La Ciotat' })
   await expect(card.getByRole('article')).toHaveCount(1)
   // The composer has its own row and never covers the bottom of the deck.
   await card.evaluate((el) => el.scrollIntoView({ block: 'end' }))
@@ -55,11 +55,11 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
     await expect(rail.locator('a[aria-current="page"]')).toHaveText(/Trouve moi des appartements/)
   }
   await page.reload()
-  await expect(page.getByRole('region', { name: 'Annonces à La Ciotat' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Annonces à La Ciotat' })).toBeVisible()
   // Stored, the question says when it was sent and the answer how long it took.
   await expect(page.getByText(/^\d{2}:\d{2} · répondu en /)).toBeVisible()
   // « Tout afficher » lays the whole deck out, every ad readable (axe runs on it below).
-  const stored = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const stored = page.getByRole('group', { name: 'Annonces à La Ciotat' })
   await stored.getByRole('button', { name: 'Tout afficher' }).click()
   await expect(stored.getByRole('listitem').getByRole('article')).toHaveCount(3)
   await expect(stored.getByRole('button', { name: 'Empiler' })).toBeVisible()
@@ -82,7 +82,7 @@ test('the deck still slides when the system asks for reduced motion', async ({ p
   await page.goto('/chat')
   await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
   await page.getByRole('button', { name: 'Envoyer' }).click()
-  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const card = page.getByRole('group', { name: 'Annonces à La Ciotat' })
   const deck = card.getByRole('group', { name: 'Annonces choisies, la meilleure en premier' })
   await expect(deck.getByRole('article')).toHaveCount(1)
 
@@ -105,7 +105,7 @@ test('the active ad keeps its place while the deck scrolls around it', async ({ 
   await page.goto('/chat')
   await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
   await page.getByRole('button', { name: 'Envoyer' }).click()
-  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const card = page.getByRole('group', { name: 'Annonces à La Ciotat' })
   const deck = card.getByRole('group', { name: /la meilleure en premier/ })
   const frame = card.getByTestId('deck-frame')
   const active = card.getByRole('article')
@@ -229,7 +229,7 @@ test('the conversation follows the answer down as it is written', async ({ page 
   await page.goto('/chat')
   await page.getByLabel('Votre message').fill('Trouve moi des appartements vus mer à la Ciotat')
   await page.getByRole('button', { name: 'Envoyer' }).click()
-  const card = page.getByRole('region', { name: 'Annonces à La Ciotat' })
+  const card = page.getByRole('group', { name: 'Annonces à La Ciotat' })
   await expect(card).toBeVisible()
   await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2)
   await expect(page.getByRole('button', { name: 'Aller en bas' })).toBeHidden()

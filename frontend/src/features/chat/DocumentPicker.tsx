@@ -2,6 +2,8 @@ import { FileText, Image as ImageIcon, Plus, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { DocumentRef } from '../../api/client'
 import { useDocuments } from '../../api/documents'
+import { useLocked } from '../../api/plan'
+import { Paywall } from '../../components/Paywall'
 import { isImage, readability } from '../documents/format'
 import { IMAGE_TYPES, toRef, useUploadForChat } from './images'
 
@@ -15,7 +17,8 @@ interface Props {
 /** The composer's « + »: join one of your documents, or send a new PDF or image. */
 export function DocumentPicker({ attached, onAttach }: Props) {
   const [open, setOpen] = useState(false)
-  const docs = useDocuments({ enabled: open })
+  const locked = useLocked()
+  const docs = useDocuments({ enabled: open && !locked })
   const upload = useUploadForChat()
   const input = useRef<HTMLInputElement>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -67,7 +70,15 @@ export function DocumentPicker({ attached, onAttach }: Props) {
       >
         <Plus size={16} />
       </button>
-      {open && (
+      {open && locked && (
+        <div className="absolute bottom-full left-0 z-20 mb-2 w-72 text-left shadow-lg">
+          <Paywall title="Joindre un document">
+            Compromis, diagnostics, offre de prêt : l’assistant les lit et en tire les chiffres et
+            les risques. Réservé aux abonnés.
+          </Paywall>
+        </div>
+      )}
+      {open && !locked && (
         <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-line bg-panel p-1.5 shadow-lg">
           <p className="px-2 py-1 text-xs font-semibold text-muted">Joindre un document</p>
           <ul aria-label="Vos documents">

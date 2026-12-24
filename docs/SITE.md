@@ -143,10 +143,22 @@ Le site a été construit par lots, décrits dans le [plan](PLAN-WEB.md).
   sauvegardées montrent leurs biens en photo, une par onglet, et les favoris
   leur description, ce que leur prix a bougé depuis l'ajout et quand il a été
   vérifié. Sur PC, tout tient dans la fenêtre, sans défilement ;
-- **Tarifs** sur `/tarifs` : rien à payer ; le quota mensuel de l'assistant
-  (coût estimé et tokens, `ARPENT_QUOTA_USD` / `ARPENT_QUOTA_TOKENS`), montré par
-  la jauge « Votre mois » ;
-- **l'administration** sur `/admin` (admins seulement) : comptes, quotas,
+- **Tarifs** sur `/tarifs` : ce qui est gratuit et ce que l'abonnement ajoute
+  (5 € par mois, `appdb/plan.py`). Gratuit : les annonces, la carte, les
+  fiches, la preuve qu'une ville est suivie, les favoris, les alertes simples,
+  3 questions à l'assistant une seule fois et le prix d'offre d'un seul bien.
+  Abonné : 30 questions par mois (`ARPENT_QUOTA_QUESTIONS`), les documents, les
+  planifications, la veille IA, le prix d'offre de tous les biens et le
+  cash-flow refait avec ses chiffres. Un admin a tout, sans limite de
+  questions. Ce qui est fermé se voit sous un cadenas, et le serveur le refuse
+  (402, `api/paywall.py`). Il n'y a pas de paiement en ligne : un admin ouvre
+  l'abonnement sur `/admin`. Le fermer met en pause les planifications et coupe
+  les veilles, sans rien effacer. Les comptes d'avant l'abonnement sont abonnés
+  d'office (migration 0020) ;
+- **le quota de l'assistant**, montré par la jauge de la barre latérale : les
+  questions, et deux plafonds qui protègent le site quel que soit le modèle, le
+  coût estimé et les tokens (`ARPENT_QUOTA_USD`, `ARPENT_QUOTA_TOKENS`) ;
+- **l'administration** sur `/admin` (admins seulement) : comptes, abonnements, quotas,
   invitations, état des fournisseurs, du MCP et des bases, et les
   identifiants BrightData (voir plus bas) ;
 - les sondes `/healthz` et `/readyz` et le schéma OpenAPI sur `/api/docs` ;
@@ -322,7 +334,7 @@ les serveurs dans une session à part, journaux dans `.cache/logs/` :
 
 | Commande | Effet |
 |---|---|
-| `arpent-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement, ouverte déjà connectée (`--auto-login`) |
+| `arpent-serve demo` | la démo sur 8010 : monde fictif, faux modèle, refait à neuf à chaque lancement, ouverte déjà connectée (`--auto-login`) ; avec `ARPENT_DEMO_ACCOUNT=free`, comme un compte gratuit |
 | `arpent-serve site` | le site réel : `arpent-mcp --http` sur 8000 et `arpent-api` sur 8003 |
 | `arpent-serve status` / `logs` / `stop` | ce qui tourne, les dernières lignes des journaux, tout arrêter |
 

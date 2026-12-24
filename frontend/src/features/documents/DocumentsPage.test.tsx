@@ -81,6 +81,34 @@ describe('DocumentsPage', () => {
     )
   })
 
+  it('takes a PDF dropped on the page, and says where to drop it', async () => {
+    const spy = stubApi({
+      'POST /api/v1/documents': () => ({ status: 201, body: makeDocument('dpe', { pages: 3 }) }),
+    })
+    renderPage(<DocumentsPage />)
+    const zone = screen.getByText('ou déposez-le ici · 10 Mo au plus').parentElement!
+    expect(zone).toHaveClass('border-line')
+    // Refusing the browser's own answer is what lets the page take the file.
+    expect(fireEvent.dragOver(zone)).toBe(false)
+    expect(zone).toHaveClass('border-accent')
+    expect(zone).not.toHaveClass('border-line')
+    fireEvent.dragLeave(zone)
+    expect(zone).toHaveClass('border-line')
+    const files = [new File(['%PDF-1.4'], 'dpe.pdf', { type: 'application/pdf' })]
+    fireEvent.drop(zone, { dataTransfer: { files } })
+    expect(await screen.findByRole('status')).toHaveTextContent('dpe.pdf : 3 pages.')
+    expect(sent(spy)).toContain('POST /api/v1/documents')
+  })
+
+  it('opens the choice of files from its button', async () => {
+    stubApi()
+    renderPage(<DocumentsPage />)
+    const opened = vi.fn()
+    screen.getByLabelText('Choisir un PDF').addEventListener('click', opened)
+    await userEvent.click(screen.getByRole('button', { name: 'Envoyer un PDF' }))
+    expect(opened).toHaveBeenCalledOnce()
+  })
+
   it('refuses a file over 10 Mo before sending it', async () => {
     const spy = stubApi()
     renderPage(<DocumentsPage />)
