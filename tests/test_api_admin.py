@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from arpent import budget
 from arpent.appdb import db, quota
 from arpent.appdb.models import (
     AuditLog,
@@ -22,7 +23,6 @@ from arpent.appdb.models import (
 )
 from arpent.assistant import config
 from arpent.documents import store
-from arpent.worker import prices
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login
@@ -173,7 +173,7 @@ def test_status_tells_the_price_readings_of_the_day():
 
     assert watch() is None  # no worker ever ran
     t = int(time.time())
-    yesterday = prices.utc_day(t - 86400)
+    yesterday = budget.utc_day(t - 86400)
     with db.session() as s:
         s.add(PriceWatchDay(day=yesterday, usd=0.09, favorites=40, areas=6, last_pass_at=t - 86400,
                             ceiling_usd=0.1, stopped="ceiling"))
@@ -182,7 +182,7 @@ def test_status_tells_the_price_readings_of_the_day():
     assert watch() == {"last_pass_at": t - 86400, "favorites": 0, "areas": 0, "spent_usd": 0,
                        "ceiling_usd": 0.1, "stopped": "ceiling", "paused_until": None}
     with db.session() as s:
-        s.add(PriceWatchDay(day=prices.utc_day(t), usd=0.012345, favorites=7, areas=1, last_pass_at=t,
+        s.add(PriceWatchDay(day=budget.utc_day(t), usd=0.012345, favorites=7, areas=1, last_pass_at=t,
                             ceiling_usd=0.1, stopped="blocked", paused_until=t + 60))
         s.commit()
     assert watch() == {"last_pass_at": t, "favorites": 7, "areas": 1, "spent_usd": 0.0123,

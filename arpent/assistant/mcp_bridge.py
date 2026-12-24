@@ -9,7 +9,8 @@ On top of that contract this module narrows what a model may call:
   call (THREAT_MODEL T1);
 - paid tools (`search`, `get_listing` scrape leboncoin through BrightData)
   only when the caller allows it: an admin's conversation or veille, and the
-  worker's re-reading of prices under its own ceiling (worker/prices.py);
+  worker's re-reading of prices under its own ceiling (worker/prices.py). The
+  site itself reads the page of an ad stored in part (`ToolBox._read_page`);
   `dossier` gets `scrape=false` forced for the same reason;
 - an optional per-agent allowlist (lot 7) narrows further.
 
@@ -29,7 +30,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import AsyncIterator, Awaitable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Optional, TypeVar
@@ -57,9 +58,9 @@ PING_TIMEOUT_S = 10.0
 OPEN_TIMEOUT_S = 15.0
 CLOSE_TIMEOUT_S = 5.0
 # An ad stored in part has its own page read before its facts are given, for an
-# admin (`ToolPolicy.read_pages`): at most this many pages an answer, each one
-# waited for this long (the Web Unlocker takes 20 to 130 s), and paid for once in
-# the life of the ad, whose whole text is then stored.
+# admin or, within daily limits, a member (`ToolPolicy.read_pages`): at most this
+# many pages an answer, each one waited for this long (the Web Unlocker takes 20
+# to 130 s), and paid for once in the life of the ad, whose whole text is stored.
 READ_PAGES = 3
 READ_PAGE_S = 120.0
 # What the SDK answers for a session id the server does not know (a 404):
@@ -81,6 +82,9 @@ class ToolPolicy:
     max_chars: Optional[int] = None
     # Pages of ads stored in part the site may read by itself, paid.
     read_pages: int = 0
+    # Asked before each of them, with its backend: whether it may be paid for
+    # (a member's daily limits, `ad_pages`). None, an admin's: always.
+    claim: Optional[Callable[[str], bool]] = None
 
     def permits(self, name: str) -> bool:
         if name in NEVER or (name in PAID and not self.allow_paid) or not cars.offers(name):
@@ -178,7 +182,7 @@ class ToolBox:
         if not isinstance(data, dict) or not data.get("incomplete"):
             return False
         backend = brd_secrets.backend_for(data["listing"]["site"])
-        if backend is None:
+        if backend is None or self.policy.claim is not None and not self.policy.claim(backend):
             return False
         self.pages_read += 1
         ask = {"url": data["listing"]["url"], "backend": backend}

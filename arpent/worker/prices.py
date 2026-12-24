@@ -59,7 +59,6 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
 from sqlalchemy import delete, func, or_, select
@@ -99,9 +98,6 @@ _CHUNK = 500
 # (`leboncoin._unlocker_page`).
 _AD_PAGES = 1
 _SEARCH_PAGES = {"unlocker": 6, "proxy": 5}
-# A residential page (410 KB at $8.40/GB, see leboncoin._fetch_page), doubled for
-# the refused exits before it. An estimate: this route is billed by weight.
-_PROXY_PAGE_USD = 0.0066
 
 
 # ------------------------------------------------------------- settings
@@ -125,16 +121,8 @@ def per_user() -> int:
         return 0
 
 
-def page_usd(backend: str) -> float:
-    return budget.UNLOCKER_USD_PER_REQUEST if backend == "unlocker" else _PROXY_PAGE_USD
-
-
 def search_usd(backend: str) -> float:
-    return page_usd(backend) * _SEARCH_PAGES[backend]
-
-
-def utc_day(at: float) -> str:
-    return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
+    return budget.page_usd(backend) * _SEARCH_PAGES[backend]
 
 
 # ------------------------------------------------------------- what to read
@@ -155,7 +143,7 @@ class Reading:
     @property
     def most_usd(self) -> float:
         backend = self.args["backend"]
-        return search_usd(backend) if self.tool == "search" else page_usd(backend) * _AD_PAGES
+        return search_usd(backend) if self.tool == "search" else budget.page_usd(backend) * _AD_PAGES
 
 
 class Allowance:
@@ -350,9 +338,9 @@ def plan(session: Callable[[], Session], at: int) -> list[Reading]:
 # ------------------------------------------------------------- the ledger
 
 def _day(db: Session, at: int) -> PriceWatchDay:
-    row = db.get(PriceWatchDay, utc_day(at))
+    row = db.get(PriceWatchDay, budget.utc_day(at))
     if row is None:
-        row = PriceWatchDay(day=utc_day(at), usd=0.0, favorites=0, areas=0, last_pass_at=at,
+        row = PriceWatchDay(day=budget.utc_day(at), usd=0.0, favorites=0, areas=0, last_pass_at=at,
                             ceiling_usd=0.0)
         db.add(row)
     return row

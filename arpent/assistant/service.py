@@ -24,6 +24,7 @@ from ..appdb.models import Agent, Chat, ChatMessage, Document, ToolCallLog, Usag
 from ..documents import store as doc_store
 from . import (
     actions,
+    ad_pages,
     agents,
     attachments,
     compact,
@@ -371,7 +372,7 @@ def routine_rule(routine: Routine, live: bool, delegate: bool, at: Optional[int]
 
 
 def paid_allowed(db: Session, chat: Chat) -> bool:
-    """May this conversation spend BrightData credit? Only an admin's, and
+    """May this conversation be offered the paid tools? Only an admin's, and
     only once a paid backend is configured. The daily ceiling is still
     enforced by the MCP server itself (`budget`), whoever asks."""
     user = db.get(User, chat.user_id)
@@ -392,14 +393,16 @@ def _specialists_model(assistant: Assistant, chat: Chat) -> Optional[str]:
 
 
 def _council(assistant: Assistant, agent: Optional[Agent], name: str, provider: Provider,
-             spec: cfg.ModelSpec, read_pages: int = 0) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
+             spec: cfg.ModelSpec,
+             policy: mcp_bridge.ToolPolicy) -> Optional[tuple[loop.ToolSpec, loop.Consult]]:
     """The general agent's sub-agents, on the model `name` (its provider and specs)."""
     if not agents.is_general(agent):
         return None
     # The model's own longest reply: a model that thinks before it writes spent a
     # 2 048-token cap on its reasoning and its specialists came back empty.
     c = council.Council(provider, assistant.tools, assistant.exists,
-                        max_tokens=spec.max_output, model=name, read_pages=read_pages)
+                        max_tokens=spec.max_output, model=name, read_pages=policy.read_pages,
+                        claim=policy.claim)
     return council.consult_agents(), c.consult
 
 
@@ -465,6 +468,10 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
     # Paid live search for admins only (lot 14), when BrightData is set up;
     # an agent narrows the rest to its own tools.
     policy = agents.policy(agent, paid_allowed(db, chat))
+    if not policy.allow_paid and brd_secrets.search_ready():
+        # No paid tool for a member, but the page of an ad they ask about.
+        policy = replace(policy, read_pages=mcp_bridge.READ_PAGES,
+                         claim=ad_pages.member(db, chat.user_id))
     live = routine is not None and policy.allow_paid
     if live and policy.allowlist is not None and "search" not in policy.allowlist:
         # A scheduled occurrence wants NEW ads: the cache only knows the old ones.
@@ -487,7 +494,7 @@ async def answer(assistant: Assistant, db: Session, chat: Chat, text: str,
                              keeper=_keeper(db, chat, docs, routine),
                              actions=_actions(db, chat, interactive),
                              consult=_council(assistant, agent, s_name, s_provider, s_spec,
-                                              policy.read_pages),
+                                              policy),
                              asked=council.asked,
                              shelf=shelf, deadline=deadline, check=True,
                              # A scheduled run has nobody to fill in a form.

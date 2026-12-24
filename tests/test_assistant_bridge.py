@@ -236,6 +236,24 @@ async def test_no_page_is_read_without_need_or_leave(unlocker, monkeypatch):
     assert len(session.calls) == 1
 
 
+async def test_a_members_page_is_claimed_before_it_is_read(unlocker):
+    claimed = []
+
+    def claim(answer):
+        return lambda backend: claimed.append(backend) or answer
+
+    refused = Pages()
+    box = reader(refused, claim=claim(False))
+    assert json.loads((await box.call("listing_facts", {"listing_id": "1"}))[0]) == PART
+    assert len(refused.calls) == 1 and box.pages_read == 0 and claimed == ["unlocker"]
+    allowed = Pages()
+    text, _ = await reader(allowed, claim=claim(True)).call("listing_facts", {"listing_id": "1"})
+    assert json.loads(text) == FULL and claimed == ["unlocker"] * 2
+    # An ad already whole takes nothing from their day.
+    await reader(Pages(facts=FULL), claim=claim(True)).call("listing_facts", {"listing_id": "1"})
+    assert len(claimed) == 2
+
+
 @pytest.mark.parametrize("page, lost", [
     (CallToolResult(content=[], isError=True), 0), (ValueError("parse"), 0), ("never", 0),
     (anyio.ClosedResourceError(), 0),

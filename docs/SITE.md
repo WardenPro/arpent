@@ -169,6 +169,13 @@ plafond à lui (`ARPENT_PRICE_WATCH_USD_PER_DAY`, 0,10 $ par
 défaut, 0 pour couper) et 20 lectures par jour et par personne. Détails dans
 [EXPLOITATION.md](EXPLOITATION.md#relire-les-prix).
 
+Avant un cash-flow, l'assistant a besoin du texte entier de l'annonce, dont la
+base n'a souvent que l'extrait : le site lit alors sa page, une fois pour tous
+(environ 0,0015 $). Pour les questions des membres, 20 pages par jour et par
+personne et 0,10 $ par jour à eux tous (`ARPENT_AD_PAGES_PER_USER`,
+`ARPENT_AD_PAGES_USD_PER_DAY`, 0 pour couper) ; au-delà, la carte dit que le
+texte complet est à vérifier.
+
 Pour l'assistant, lancez aussi le MCP en HTTP (`arpent-mcp --http`, écouté sur
 `ARPENT_MCP_URL`, par défaut `http://127.0.0.1:8000/mcp`) et copiez `deploy/providers.example.yaml` dans
 `~/.arpent/providers.yaml` (ou `ARPENT_PROVIDERS`). Un modèle peut y être
