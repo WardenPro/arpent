@@ -41,8 +41,8 @@ MIN_DELAYS = 5  # under this many, a median is one ad's luck
 RENT_DAYS = 365
 
 SITES = {"leboncoin": "Leboncoin", "seloger": "SeLoger"}
-CAVEAT = ("Le suivi est mesuré sur Leboncoin : les annonces publiées seulement ailleurs "
-          "(agences, autres sites) ne sont pas toutes ici.")
+CAVEAT = ("le suivi est mesuré sur Leboncoin : les annonces publiées seulement ailleurs "
+          "(agences, autres sites) ne sont pas toutes ici")
 
 Kind = Literal["for_sale", "for_rent"]
 

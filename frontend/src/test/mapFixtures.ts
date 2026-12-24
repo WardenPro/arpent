@@ -62,7 +62,7 @@ export const COVERAGE: Coverage = {
   delay_hours: 4.2,
   comparables: 1204,
   daily_reading: false,
-  caveats: ['Le suivi est mesuré sur Leboncoin.'],
+  caveats: ['le suivi est mesuré sur Leboncoin'],
 }
 
 /** Bordeaux: ranked, every figure published. */
