@@ -9,7 +9,9 @@ import {
   useUpdateSchedule,
 } from '../../api/schedules'
 import type { Agent, Schedule, ScheduleInput } from '../../api/client'
+import { useLocked } from '../../api/plan'
 import { Modal } from '../../components/Modal'
+import { Paywall } from '../../components/Paywall'
 import { Skeleton, SkeletonGroup, SkeletonText } from '../../components/Skeleton'
 import { ScheduleForm, type ScheduleDraft } from './ScheduleForm'
 import { RUN_STATUS, costOf, rhythmOf, whenOf } from './schedule-format'
@@ -70,6 +72,7 @@ function ScheduleCard({ schedule: s }: { schedule: Schedule }) {
   const update = useUpdateSchedule()
   const remove = useDeleteSchedule()
   const [open, setOpen] = useState(false)
+  const locked = useLocked()
   const last = s.last_run
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-line bg-panel p-4">
@@ -97,14 +100,16 @@ function ScheduleCard({ schedule: s }: { schedule: Schedule }) {
         </p>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-        <button
-          type="button"
-          onClick={() => update.mutate({ id: s.id, active: !s.active })}
-          disabled={update.isPending}
-          className={button}
-        >
-          {s.active ? 'Mettre en pause' : 'Reprendre'}
-        </button>
+        {(s.active || !locked) && (
+          <button
+            type="button"
+            onClick={() => update.mutate({ id: s.id, active: !s.active })}
+            disabled={update.isPending}
+            className={button}
+          >
+            {s.active ? 'Mettre en pause' : 'Reprendre'}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -181,6 +186,7 @@ export function ScheduleDialog({
 export function SchedulesSection({ agents }: { agents: Agent[] }) {
   const schedules = useSchedules()
   const [creating, setCreating] = useState(false)
+  const locked = useLocked()
   const list = schedules.data ?? []
   return (
     <section aria-labelledby="schedules" className="mt-8">
@@ -193,21 +199,31 @@ export function SchedulesSection({ agents }: { agents: Agent[] }) {
             Une question posée à heure fixe, qu’un agent répond dans une nouvelle conversation.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCreating(true)}
-          disabled={agents.length === 0}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover disabled:opacity-50"
-        >
-          <Plus size={15} aria-hidden="true" /> Nouvelle planification
-        </button>
+        {!locked && (
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            disabled={agents.length === 0}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:bg-panel-hover disabled:opacity-50"
+          >
+            <Plus size={15} aria-hidden="true" /> Nouvelle planification
+          </button>
+        )}
       </div>
+      {locked && (
+        <div className="mt-3">
+          <Paywall title="Planifier une question">
+            Chaque lundi à 8 h, un agent refait le point sur votre recherche et vous montre ce qui
+            est nouveau. Réservé aux abonnés.
+          </Paywall>
+        </div>
+      )}
       {schedules.isError && (
         <p role="alert" className="mt-3 text-sm">
           Les planifications ne se chargent pas.
         </p>
       )}
-      {schedules.isSuccess && list.length === 0 && (
+      {schedules.isSuccess && list.length === 0 && !locked && (
         <p className="mt-3 text-sm text-muted">Aucune planification.</p>
       )}
       <ul className="mt-3 grid gap-3 lg:grid-cols-2" aria-busy={schedules.isPending}>

@@ -18,6 +18,8 @@ import {
   useUpdateDocument,
   useUploadDocument,
 } from '../../api/documents'
+import { useLocked } from '../../api/plan'
+import { Paywall } from '../../components/Paywall'
 import { Select } from '../../components/Select'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { CATEGORIES, formatSize, isImage, memorySummary, readability } from './format'
@@ -56,6 +58,7 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
   const remove = useDeleteDocument()
   const update = useUpdateDocument()
   const [editing, setEditing] = useState(false)
+  const locked = useLocked()
   const state = readability(doc)
   const image = isImage(doc)
   const Icon = image ? ImageIcon : FileText
@@ -78,7 +81,7 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
           type="button"
           role="switch"
           aria-checked={doc.memory}
-          disabled={image || (!state.ok && !doc.memory)}
+          disabled={image || ((locked || !state.ok) && !doc.memory)}
           onClick={() => update.mutate({ id: doc.id, memory: !doc.memory })}
           title={
             image
@@ -123,7 +126,7 @@ function DocumentRow({ doc }: { doc: DocumentOut }) {
         >
           <Pencil size={15} />
         </button>
-        {state.ok && (
+        {state.ok && !locked && (
           <Link
             to={`/chat?document=${doc.id}`}
             aria-label={`Analyser ${doc.name} avec l’assistant`}
@@ -223,6 +226,7 @@ function Shelf(props: { shelf: string; label: string; hint: string; docs: Docume
  */
 export function DocumentsPage() {
   const docs = useDocuments()
+  const locked = useLocked()
   const [memory, setMemory] = useState(true)
   const uploads = useUploads(memory)
   const input = useRef<HTMLInputElement>(null)
@@ -250,43 +254,53 @@ export function DocumentsPage() {
         </p>
       )}
       <ProfileEditor />
-      <div
-        onDragOver={(e) => {
-          e.preventDefault()
-          setOver(true)
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={drop}
-        className={`mt-6 flex flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center ${
-          over ? 'border-accent bg-panel-hover' : 'border-line'
-        }`}
-      >
-        <button
-          type="button"
-          disabled={uploads.busy}
-          onClick={() => input.current?.click()}
-          className="inline-flex items-center gap-1.5 rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-        >
-          <Upload size={15} aria-hidden="true" /> Envoyer un PDF
-        </button>
-        <p className="text-xs text-muted">ou déposez-le ici · 10 Mo au plus</p>
-        <label className="mt-1 inline-flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={memory} onChange={(e) => setMemory(e.target.checked)} />
-          Garder en mémoire pour toutes les conversations
-        </label>
-        <input
-          ref={input}
-          type="file"
-          accept="application/pdf,.pdf"
-          multiple
-          hidden
-          aria-label="Choisir un PDF"
-          onChange={(e) => {
-            void uploads.send([...(e.target.files ?? [])])
-            e.target.value = ''
+      {locked ? (
+        <div className="mt-6">
+          <Paywall title="Faire lire vos documents à l’assistant">
+            Compromis, diagnostics, offre de prêt, procès-verbaux de copropriété : l’assistant les
+            lit et en tire les chiffres et les risques, dans toutes vos conversations. Réservé aux
+            abonnés.
+          </Paywall>
+        </div>
+      ) : (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault()
+            setOver(true)
           }}
-        />
-      </div>
+          onDragLeave={() => setOver(false)}
+          onDrop={drop}
+          className={`mt-6 flex flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center ${
+            over ? 'border-accent bg-panel-hover' : 'border-line'
+          }`}
+        >
+          <button
+            type="button"
+            disabled={uploads.busy}
+            onClick={() => input.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent-strong px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+          >
+            <Upload size={15} aria-hidden="true" /> Envoyer un PDF
+          </button>
+          <p className="text-xs text-muted">ou déposez-le ici · 10 Mo au plus</p>
+          <label className="mt-1 inline-flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={memory} onChange={(e) => setMemory(e.target.checked)} />
+            Garder en mémoire pour toutes les conversations
+          </label>
+          <input
+            ref={input}
+            type="file"
+            accept="application/pdf,.pdf"
+            multiple
+            hidden
+            aria-label="Choisir un PDF"
+            onChange={(e) => {
+              void uploads.send([...(e.target.files ?? [])])
+              e.target.value = ''
+            }}
+          />
+        </div>
+      )}
       <p
         role={uploads.status?.error ? 'alert' : 'status'}
         className={`mt-3 text-sm empty:hidden ${uploads.status?.error ? 'text-accent-fg' : 'text-muted'}`}
@@ -299,7 +313,7 @@ export function DocumentsPage() {
           Les documents ne se chargent pas.
         </p>
       )}
-      {docs.data?.length === 0 && (
+      {docs.data?.length === 0 && !locked && (
         <p className="mt-6 text-sm text-muted">Vous n’avez encore envoyé aucun document.</p>
       )}
       {CATEGORIES.map((c) => (

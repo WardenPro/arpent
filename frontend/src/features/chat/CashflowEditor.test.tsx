@@ -1,10 +1,11 @@
+import { QueryClient } from '@tanstack/react-query'
 import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { useChat, type CashflowBlock, type CashflowItem } from '../../api/chats'
 import type { ChatDetail } from '../../api/client'
-import { holdReplies, renderPage, sent, stubApi } from '../../test/utils'
+import { FREE_ME, holdReplies, ME, renderPage, sent, stubApi } from '../../test/utils'
 import { CashflowBlockView } from './CashflowBlockView'
 import { CashflowEditor } from './CashflowEditor'
 import { draftOf, figuresOf, problemOf } from './cashflowDraft'
@@ -127,13 +128,15 @@ function Page() {
   )
 }
 
-function open(block: CashflowBlock = ASSISTANTS, routes = {}) {
+function open(block: CashflowBlock = ASSISTANTS, routes = {}, me = ME) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['me'], me)
   const spy = stubApi({
     [`GET /api/v1/chats/${CHAT}`]: () => ({ body: chat(block) }),
     '/api/v1/listings/cards': () => ({ body: [] }),
     ...routes,
   })
-  renderPage(<Page />)
+  renderPage(<Page />, { client })
   return spy
 }
 
@@ -151,6 +154,15 @@ async function body(spy: ReturnType<typeof stubApi>, n: number): Promise<unknown
 }
 
 describe('the cash-flow card, changed by the person', () => {
+  it('is a subscriber’s: a free account sees a padlock where the button is', async () => {
+    open(ASSISTANTS, {}, FREE_ME)
+    expect(
+      await screen.findByRole('link', { name: 'Modifier les chiffres, réservé aux abonnés' }),
+    ).toHaveAttribute('href', '/tarifs')
+    expect(screen.queryByRole('button', { name: /Modifier/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /Détails/ })).toBeEnabled()
+  })
+
   it('opens the figures it was computed from, the defaults marked so', async () => {
     const user = userEvent.setup()
     open()

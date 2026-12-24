@@ -8,6 +8,8 @@ import {
   type CashflowFigures,
   type CashflowItem,
 } from '../../api/chats'
+import { useLocked } from '../../api/plan'
+import { LockedAction } from '../../components/Paywall'
 import { useListingOrigin } from '../listings/opener'
 import { CashflowDetails } from './CashflowDetails'
 import { CashflowEditor } from './CashflowEditor'
@@ -72,16 +74,12 @@ function Summary({ item, block, edit, link }: RentalProps & { link?: ReactNode }
           <span className="sr-only">de {item.label}</span>
         </button>
         {edit && (
-          <button
-            type="button"
-            aria-expanded={panel === 'form'}
-            aria-controls={`${id}-form`}
-            onClick={() => toggle('form')}
-            className={BUTTON}
-          >
-            {panel === 'form' ? 'Fermer' : 'Modifier'}{' '}
-            <span className="sr-only">les chiffres de {item.label}</span>
-          </button>
+          <EditFigures
+            label={item.label}
+            open={panel === 'form'}
+            controls={`${id}-form`}
+            onToggle={() => toggle('form')}
+          />
         )}
         {link}
       </div>
@@ -96,6 +94,33 @@ function Summary({ item, block, edit, link }: RentalProps & { link?: ReactNode }
         />
       )}
     </>
+  )
+}
+
+/** « Modifier », or its padlock: the sums redone with one's own figures are a subscriber's. */
+function EditFigures(props: {
+  label: string
+  open: boolean
+  controls: string
+  onToggle: () => void
+}) {
+  if (useLocked())
+    return (
+      <LockedAction className={`${BUTTON} inline-flex items-center gap-1.5`}>
+        Modifier les chiffres
+      </LockedAction>
+    )
+  return (
+    <button
+      type="button"
+      aria-expanded={props.open}
+      aria-controls={props.controls}
+      onClick={props.onToggle}
+      className={BUTTON}
+    >
+      {props.open ? 'Fermer' : 'Modifier'}{' '}
+      <span className="sr-only">les chiffres de {props.label}</span>
+    </button>
   )
 }
 

@@ -4,7 +4,9 @@ import { Link } from 'react-router'
 import { useAgents } from '../../api/agents'
 import type { Me } from '../../api/client'
 import { useNotifications } from '../../api/notifications'
+import { useQuestionsLeft } from '../../api/plan'
 import { Select } from '../../components/Select'
+import { NoQuestionLeft, QuestionsLeft } from '../chat/QuestionsLeft'
 import { useAskInNewChat } from '../chat/useAskInNewChat'
 import { Conversations } from './Conversations'
 import { Favorites } from './Favorites'
@@ -22,6 +24,7 @@ function Ask() {
   const [agentId, setAgentId] = useState('')
   const agents = useAgents().data ?? []
   const { ask, isPending, isError } = useAskInNewChat()
+  const { month, left } = useQuestionsLeft()
   const send = () => {
     const question = text.trim()
     if (question) ask(question, agentId === ALONE ? null : agentId || undefined)
@@ -37,81 +40,90 @@ function Ask() {
       <h2 className="mt-1.5 mb-3 text-xl font-semibold tracking-tight @lg:text-2xl">
         Que cherchez-vous aujourd’hui ?
       </h2>
-      <form
-        className="flex min-h-0 flex-1 flex-col rounded-2xl border border-fg/20 bg-panel p-3 shadow-sm focus-within:border-accent"
-        onSubmit={(e) => {
-          e.preventDefault()
-          send()
-        }}
-      >
-        <textarea
-          ref={input}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              send()
-            }
+      {month && left === 0 ? (
+        <NoQuestionLeft month={month} />
+      ) : (
+        <form
+          className="flex min-h-0 flex-1 flex-col rounded-2xl border border-fg/20 bg-panel p-3 shadow-sm focus-within:border-accent"
+          onSubmit={(e) => {
+            e.preventDefault()
+            send()
           }}
-          rows={2}
-          aria-label="Votre question"
-          placeholder="Posez une question sur votre projet immobilier…"
-          className="block min-h-6 w-full flex-1 resize-none bg-transparent outline-none placeholder:text-muted"
-        />
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <label className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel-hover px-3 py-2 text-xs">
-            <Sparkles size={16} className="shrink-0 text-accent-fg" />
-            <Select
-              className="max-w-60 min-w-0 rounded"
-              aria-label="Choisir un agent"
-              value={agentId}
-              onChange={(e) => setAgentId(e.target.value)}
+        >
+          <textarea
+            ref={input}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                send()
+              }
+            }}
+            rows={2}
+            aria-label="Votre question"
+            placeholder="Posez une question sur votre projet immobilier…"
+            className="block min-h-6 w-full flex-1 resize-none bg-transparent outline-none placeholder:text-muted"
+          />
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <label className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel-hover px-3 py-2 text-xs">
+              <Sparkles size={16} className="shrink-0 text-accent-fg" />
+              <Select
+                className="max-w-60 min-w-0 rounded"
+                aria-label="Choisir un agent"
+                value={agentId}
+                onChange={(e) => setAgentId(e.target.value)}
+              >
+                {/* The server's default: the general agent, which asks the others. */}
+                <option value="">
+                  {agents.find((a) => a.consults)?.name ?? 'Agent par défaut'}
+                </option>
+                {agents
+                  .filter((a) => !a.consults)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                <option value={ALONE}>Assistant seul, sans spécialistes</option>
+              </Select>
+            </label>
+            <button
+              type="submit"
+              disabled={!text.trim() || isPending}
+              aria-label="Demander à l’assistant"
+              className="rounded-xl bg-accent p-2.5 text-black disabled:cursor-not-allowed disabled:opacity-70"
             >
-              {/* The server's default: the general agent, which asks the others. */}
-              <option value="">{agents.find((a) => a.consults)?.name ?? 'Agent par défaut'}</option>
-              {agents
-                .filter((a) => !a.consults)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              <option value={ALONE}>Assistant seul, sans spécialistes</option>
-            </Select>
-          </label>
-          <button
-            type="submit"
-            disabled={!text.trim() || isPending}
-            aria-label="Demander à l’assistant"
-            className="rounded-xl bg-accent p-2.5 text-black disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            <ArrowUp size={20} />
-          </button>
-        </div>
-        {isError && (
-          <p role="alert" className="mt-2 text-sm">
-            Envoi impossible. Réessayez.
-          </p>
-        )}
-      </form>
+              <ArrowUp size={20} />
+            </button>
+          </div>
+          {isError && (
+            <p role="alert" className="mt-2 text-sm">
+              Envoi impossible. Réessayez.
+            </p>
+          )}
+        </form>
+      )}
+      <QuestionsLeft />
       <div className="mt-3 flex flex-wrap gap-2 text-xs [&>*]:flex [&>*]:items-center [&>*]:gap-2 [&>*]:rounded-full [&>*]:border [&>*]:border-line [&>*]:px-3 [&>*]:py-2 [&>*:hover]:bg-panel-hover">
         <Link to="/annonces">
           <Search size={15} />
           Trouver un bien
         </Link>
-        <button
-          type="button"
-          onClick={() => {
-            if (!text.trim())
-              setText('Quel est mon budget pour acheter avec un revenu mensuel net de ')
-            // Stryker disable next-line OptionalChaining: the ref is set while its button is on screen
-            input.current?.focus()
-          }}
-        >
-          <Calculator size={15} />
-          Estimer mon budget
-        </button>
+        {left !== 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!text.trim())
+                setText('Quel est mon budget pour acheter avec un revenu mensuel net de ')
+              // Stryker disable next-line OptionalChaining: the ref is set while its button is on screen
+              input.current?.focus()
+            }}
+          >
+            <Calculator size={15} />
+            Estimer mon budget
+          </button>
+        )}
         <Link to="/documents">
           <FileText size={15} />
           Mes documents

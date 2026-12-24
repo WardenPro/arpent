@@ -10,7 +10,9 @@ import {
 } from '../../api/agents'
 import { useModels } from '../../api/chats'
 import type { Agent } from '../../api/client'
+import { useLocked } from '../../api/plan'
 import { Modal } from '../../components/Modal'
+import { LockedAction } from '../../components/Paywall'
 import { Skeleton } from '../../components/Skeleton'
 import { useAskInNewChat } from '../chat/useAskInNewChat'
 import { AgentAvatar } from './AgentAvatar'
@@ -216,6 +218,7 @@ function AgentDetail({
   onSchedule: () => void
 }) {
   const remove = useDeleteAgent()
+  const locked = useLocked()
   // Stryker disable next-line ArrayDeclaration: a stand-in entry has no id, so it never matches the agent's model
   const models = useModels().data?.models ?? []
   const model = agent.model
@@ -262,9 +265,13 @@ function AgentDetail({
         >
           <MessageSquare size={14} aria-hidden="true" /> Discuter
         </Link>
-        <button type="button" onClick={onSchedule} className={quiet}>
-          <Clock size={14} aria-hidden="true" /> Planifier
-        </button>
+        {locked ? (
+          <LockedAction className={quiet}>Planifier</LockedAction>
+        ) : (
+          <button type="button" onClick={onSchedule} className={quiet}>
+            <Clock size={14} aria-hidden="true" /> Planifier
+          </button>
+        )}
         {!agent.system && (
           <>
             <button

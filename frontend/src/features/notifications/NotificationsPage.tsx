@@ -11,6 +11,8 @@ import {
 } from '../../api/account'
 import type { Notification, SavedSearch } from '../../api/client'
 import { useMarkRead, useNotifications } from '../../api/notifications'
+import { useLocked } from '../../api/plan'
+import { LockedAction } from '../../components/Paywall'
 import { Select } from '../../components/Select'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { listingsUrl } from '../../lib/nav'
@@ -60,6 +62,7 @@ const SWITCHES: [Exclude<keyof AlertSwitches, 'watch_every_h'>, string][] = [
 
 function SearchAlerts({ search }: { search: SavedSearch }) {
   const set = useSetAlerts()
+  const locked = useLocked()
   const watching = search.alert_new || search.alert_price_drop
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
@@ -70,7 +73,7 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
       >
         {search.name}
       </Link>
-      {SWITCHES.map(([field, label]) => (
+      {SWITCHES.filter(([field]) => field !== 'watch' || !locked).map(([field, label]) => (
         <label key={field} className="flex items-center gap-1.5 text-sm">
           <input
             type="checkbox"
@@ -85,6 +88,11 @@ function SearchAlerts({ search }: { search: SavedSearch }) {
           {label}
         </label>
       ))}
+      {locked && (
+        <LockedAction className="flex items-center gap-1.5 text-sm hover:underline">
+          Veille IA
+        </LockedAction>
+      )}
       {search.watch && (
         <Select
           value={search.watch_every_h}
