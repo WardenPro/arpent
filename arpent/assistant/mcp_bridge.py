@@ -171,8 +171,11 @@ class ToolBox:
         to choose, and a page that fails leaves the facts as they were."""
         if facts.isError or self.pages_read >= self.policy.read_pages:
             return False
-        data = json.loads(render(facts))
-        if not data.get("incomplete"):
+        try:
+            data = json.loads(render(facts))
+        except ValueError:
+            return False  # `_answer` says it is unreadable
+        if not isinstance(data, dict) or not data.get("incomplete"):
             return False
         backend = brd_secrets.backend_for(data["listing"]["site"])
         if backend is None:

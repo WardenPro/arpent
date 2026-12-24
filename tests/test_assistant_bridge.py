@@ -225,6 +225,9 @@ async def test_no_page_is_read_without_need_or_leave(unlocker, monkeypatch):
     for unread in (Pages(facts={"error": "annonce inconnue"}), Pages(error=True)):
         await reader(unread).call("listing_facts", {"listing_id": "1"})
         assert len(unread.calls) == 1
+    unreadable = Pages(facts=["not", "an", "object"])
+    text, err = await reader(unreadable).call("listing_facts", {"listing_id": "1"})
+    assert err and "illisible" in json.loads(text)["error"] and len(unreadable.calls) == 1
     # No paid backend for that site: never the visitor's own browser instead.
     monkeypatch.setattr(brd_secrets, "backends", lambda: {
         "unlocker": False, "residential": False, "datacenter": True})

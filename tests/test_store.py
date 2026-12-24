@@ -758,6 +758,16 @@ def test_an_extract_never_replaces_the_whole_text(db, first, then, kept):
         assert tuple(conn.execute("SELECT description, full_text FROM listings").fetchone()) == kept
 
 
+def test_an_address_two_ads_share_is_the_last_seens(db):
+    url = car().url
+    store.upsert_listings([(car(i).model_copy(update={"url": url}), FULL_EXTRA) for i in "123"], path=db)
+    with store._connect(db) as conn:
+        for i, seen in (("1", 10), ("2", 30), ("3", 20)):
+            conn.execute("UPDATE listings SET last_seen_at=? WHERE id=?", (seen, i))
+    assert store.id_at(url, path=db) == "2"
+    assert store.id_at("https://x/9", path=db) is None
+
+
 def test_an_older_file_does_not_know_whose_words_it_holds(tmp_path):
     path = tmp_path / "v9.db"
     v9_file(path)

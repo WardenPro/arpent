@@ -628,8 +628,7 @@ async def get_listing(url: str, backend: str = "auto") -> dict:
     async def _do() -> Listing:
         # Paid like a search page: stored on the way in, whoever asked.
         listing = await adapter.get_detail(url, backend=backend)
-        await search_index.index_detail(listing)
-        return listing
+        return await search_index.index_detail(listing, url)
 
     result = await _cache.get_or_set(key, _do)
     from .listing_facts import extract

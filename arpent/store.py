@@ -845,6 +845,14 @@ def upsert_listings(
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
 
 
+def id_at(url: str, *, path: Path = _DEFAULT_PATH) -> Optional[str]:
+    """The id of the ad stored with this address, the last seen of them, or None."""
+    with _connect(path) as conn:
+        row = conn.execute("SELECT id FROM listings WHERE url = ? ORDER BY last_seen_at DESC LIMIT 1",
+                           (url,)).fetchone()
+    return row["id"] if row is not None else None
+
+
 def query_cohort_cars(
     *,
     brand: str,

@@ -133,9 +133,15 @@ async def index(result: SearchResult, filters: Optional[dict[str, Any]] = None,
         await asyncio.to_thread(store.upsert_listings, items)
 
 
-async def index_detail(listing: Listing) -> None:
-    """Store one ad fetched on its own page (`get_listing`), typed from itself: its
-    text is the whole one."""
+async def index_detail(listing: Listing, url: str) -> Listing:
+    """Store one ad fetched on its own page (`get_listing(url)`), typed from itself:
+    its text is the whole one. Under the id its search gave it, as SeLoger's page
+    has another: stored beside itself, the ad would be read again, and paid again.
+    Returns the ad as stored."""
+    known = await asyncio.to_thread(store.id_at, url)
+    if known is not None:
+        listing = listing.model_copy(update={"id": known})
     whole = {"full_text": 1} if listing.description else {}
     await asyncio.to_thread(store.upsert_listings,
                             [(listing, {**typed_fields(listing, {}), **whole})])
+    return listing

@@ -157,10 +157,26 @@ def test_get_listing_stores_the_ad_it_fetched(paged):
 @pytest.mark.parametrize("text, full", [("Toiture à prévoir.", 1), (None, None)])
 async def test_an_ads_own_page_gives_its_whole_text(text, full):
     ad = _listing(f"own-{uuid.uuid4().hex}", price=130_000).model_copy(update={"description": text})
-    await search_index.index_detail(ad)
+    assert await search_index.index_detail(ad, ad.url) == ad
     with store._connect() as conn:
         row = conn.execute("SELECT description, full_text FROM listings WHERE id=?", (ad.id,)).fetchone()
     assert tuple(row) == (text, full)
+
+
+async def test_an_ads_page_is_stored_with_the_ad_its_search_found():
+    """SeLoger's page carries another id than its cards: stored apart, the ad would
+    stay in part, and its page be paid for at every question."""
+    tag = uuid.uuid4().hex
+    card = _listing(f"card-{tag}", price=130_000).model_copy(update={"description": "Immeuble…"})
+    await search_index.index(SearchResult(site="leboncoin", query={}, listings=[card]))
+    page = card.model_copy(update={"id": f"page-{tag}", "description": "Immeuble. Toiture à prévoir."})
+    assert (await search_index.index_detail(page, card.url)).id == card.id
+    assert _row(page.id) is None
+    with store._connect() as conn:
+        row = conn.execute("SELECT description, full_text FROM listings WHERE id=?",
+                           (card.id,)).fetchone()
+    assert tuple(row) == ("Immeuble. Toiture à prévoir.", 1)
+    assert store.id_at("https://www.leboncoin.fr/ad/nowhere") is None
 
 
 def test_a_dossier_scrape_stores_the_whole_page(paged, monkeypatch):
