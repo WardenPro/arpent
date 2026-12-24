@@ -216,6 +216,14 @@ def backends() -> dict[str, bool]:
             "datacenter": proxy_ready("datacenter")}
 
 
+def backend_for(site: str) -> Optional[str]:
+    """The one paid backend a site's pages are asked of; None = not readable."""
+    ready = backends()
+    if site == "leboncoin" and ready["unlocker"]:
+        return "unlocker"
+    return "proxy" if site in ("leboncoin", "seloger") and ready["residential"] else None
+
+
 def search_ready() -> bool:
     """Can a live `search` run on a paid backend? The Web Unlocker or the
     residential zone; the datacenter zone only serves `proxy_fetch`."""

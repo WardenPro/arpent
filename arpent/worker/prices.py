@@ -125,14 +125,6 @@ def per_user() -> int:
         return 0
 
 
-def backend_for(site: str) -> Optional[str]:
-    """The one paid backend a site's pages are asked of; None = not readable."""
-    ready = brd_secrets.backends()
-    if site == "leboncoin" and ready["unlocker"]:
-        return "unlocker"
-    return "proxy" if site in ("leboncoin", "seloger") and ready["residential"] else None
-
-
 def page_usd(backend: str) -> float:
     return budget.UNLOCKER_USD_PER_REQUEST if backend == "unlocker" else _PROXY_PAGE_USD
 
@@ -263,13 +255,13 @@ def favourite_readings(db: Session, allowance: Allowance, at: int) -> list[Readi
     payers: dict[str, str] = {}
     ads = []
     for ad in _ads(sorted(holders), at - EVERY_S):
-        if backend_for(ad["site"]) is None or not ad["url"] or not _due(rows.get(ad["id"]), at):
+        if brd_secrets.backend_for(ad["site"]) is None or not ad["url"] or not _due(rows.get(ad["id"]), at):
             continue
         if (who := allowance.payer(holders[ad["id"]])) is not None:
             payers[ad["id"]] = who
             ads.append(ad)
     alone = {t for t, r in rows.items() if r.alone_until is not None and r.alone_until > at}
-    shared_by = backend_for("leboncoin")
+    shared_by = brd_secrets.backend_for("leboncoin")
     # equivalent mutant: `run_once` plans nothing without a ceiling, so this 0 is for the type
     if shared_by and search_usd(shared_by) > (ceiling_usd() or 0.0):
         alone |= {a["id"] for a in ads}  # no search page will ever fit: one by one
@@ -278,13 +270,13 @@ def favourite_readings(db: Session, allowance: Allowance, at: int) -> list[Readi
         who_pays = {a["id"]: payers[a["id"]] for a in group}
         if len(group) == 1:
             ad = group[0]
-            out.append(Reading("get_listing", {"url": ad["url"], "backend": backend_for(ad["site"])},
+            out.append(Reading("get_listing", {"url": ad["url"], "backend": brd_secrets.backend_for(ad["site"])},
                                who_pays))
         else:
             # limit=1: one page is read, and every ad on it is stored whatever the limit.
             out.append(Reading("search", {
                 "site": "leboncoin", "filters": _page_filters(group), "limit": 1,
-                "backend": backend_for("leboncoin"), "max_age_days": 0}, who_pays))
+                "backend": brd_secrets.backend_for("leboncoin"), "max_age_days": 0}, who_pays))
     return out
 
 
@@ -294,7 +286,7 @@ def area_readings(db: Session, allowance: Allowance, at: int) -> list[Reading]:
     A veille that searches live is left to `watch.py`. One that cannot reads the
     index only: left out, ticking it would make the area less fresh than a plain
     alert does."""
-    backend = backend_for("leboncoin")
+    backend = brd_secrets.backend_for("leboncoin")
     if backend is None:
         return []
     searches = db.execute(

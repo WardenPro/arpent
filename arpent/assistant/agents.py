@@ -294,7 +294,7 @@ def policy(agent: Optional[Agent], paid: bool = False) -> mcp_bridge.ToolPolicy:
     without `search` never gets it.
     """
     names = tool_names(agent)
-    return mcp_bridge.ToolPolicy(allow_paid=paid,
+    return mcp_bridge.ToolPolicy(allow_paid=paid, read_pages=mcp_bridge.READ_PAGES if paid else 0,
                                  allowlist=None if names is None else frozenset(names))
 
 

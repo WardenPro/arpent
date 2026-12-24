@@ -87,7 +87,8 @@ _PLURAL_RENT = re.compile(r"loyers|revenus", re.I)
 _TAX_AFTER = re.compile(r"\W{0,3}(?:(?:par\s+an|/\s*an|annuels?)\s+)?de\s+taxes?\s+fonci", re.I)
 # « Taxe foncière : 2200 », the euros left out: read only when no amount is
 # written, and never a year (« taxe foncière 2025 »).
-_TAX_BARE = re.compile(rf"taxes?\s+fonci[eèé]re?s?\s*(?:[:=]|de|environ)?\s*(?:environ\s+)?({_NUM})"
+_TAX_BARE = re.compile(r"(?:taxes?\s+fonci[eèé]re?s?|\b(?-i:TF|T\.F\.?))\s*(?:[:=]|de|environ)?"
+                       rf"\s*(?:environ\s+)?({_NUM})"
                        r"(?!\w|[.,]\d|\s*(?:%|m²|m2|€|eur|k\b))", re.I)
 MIN_TAX, MAX_TAX = 100.0, 50_000.0
 
@@ -154,8 +155,9 @@ _TODO = re.compile(r"[àa]\s+(?:refaire|faire|pr[ée]voir|r[ée]nover|revoir|r[�
                    r"n[ée]cessit\w+|besoin\s+de|\brefaire\b", re.I)
 # These say works too, unless the same words say them done (« réfection de la
 # toiture réalisée en 2020 »).
-_MAYBE_TODO = re.compile(r"\bdevis\b|r[ée]fection|n[ée]cessaires?\b|travaux\s+(?:de|d'|sur|en)\b",
-                         re.I)
+_MAYBE_TODO = re.compile(r"\bdevis\b|r[ée]fection|n[ée]cessaires?\b|travaux\s+(?:de|d'|sur|en)\b|"
+                         r"travaux\s*\(?\s*(?:toiture|fa[çc]ade|[ée]lectricit[ée]|isolation|"
+                         r"menuiseries|plomberie|chauffage)\b", re.I)
 _DONE = re.compile(r"\brefait\w*|r[ée]nov[ée]e?s?\b|\bneu(?:f|ve)s?\b|r[ée]cente?s?\b|"
                    r"(?:bon|parfait|excellent|tr[eè]s\s+bon)\s+[ée]tat|\bsaines?\b|"
                    r"r[ée]vis[ée]e?s?\b|chang[ée]e?s?\b|effectu[ée]\w*|r[ée]alis[ée]\w*|termin[ée]e?s?\b|"
@@ -843,6 +845,21 @@ def for_card(text: str) -> dict[str, Any]:
     return {k: facts[k] for k in ("property_tax_annual", "units", "shops", "works")}
 
 
+# A page of results gives the first lines of an ad only: 300 characters at most on
+# those measured (docs/EXPLOITATION.md).
+EXTRACT_CHARS = 300
+PARTLY_READ = ("texte complet de l'annonce",
+               "Texte de l'annonce peut-être coupé dans notre base : des travaux, une taxe foncière "
+               "ou un nombre de logements ont pu nous échapper. À lire sur l'annonce.")
+
+
+def cut_short(description: Optional[str], full: Optional[int]) -> bool:
+    """Whether an ad may say more than its stored `description`. `full`: 1 once its own
+    page was read (`store.full_text`)."""
+    text = (description or "").strip()
+    return not full and (len(text) <= EXTRACT_CHARS or text.endswith(("…", "...")))
+
+
 def from_ad(ad: Optional[dict[str, Any]], given: dict[str, Any]) -> dict[str, Any]:
     """The dwellings and shops sold for one rent, as the ad says them. Those the
     patterns count are a building's only, as a flat's ad may count its
@@ -904,7 +921,7 @@ def open_points(ad: Optional[dict[str, Any]], figures: dict[str, Any], *,
     that is not its own, charges counted as income. Each in a few words, all the
     card shows at first, and as a line that says why."""
     ad = ad or {}
-    points: list[tuple[str, str]] = []
+    points: list[tuple[str, str]] = [PARTLY_READ] if ad.get("partial") else []
     # Two readings of the ad, or a count it only suggests; no longer a doubt
     # once the person has set the figure themselves.
     for doubt in ad.get("doubts") or []:

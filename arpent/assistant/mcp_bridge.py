@@ -39,7 +39,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 
-from .. import cars
+from .. import brd_secrets, cars
 from ..tools import keywords
 from .providers.base import ToolSpec
 
@@ -56,6 +56,12 @@ PING_EVERY_S = 10.0
 PING_TIMEOUT_S = 10.0
 OPEN_TIMEOUT_S = 15.0
 CLOSE_TIMEOUT_S = 5.0
+# An ad stored in part has its own page read before its facts are given, for an
+# admin (`ToolPolicy.read_pages`): at most this many pages an answer, each one
+# waited for this long (the Web Unlocker takes 20 to 130 s), and paid for once in
+# the life of the ad, whose whole text is then stored.
+READ_PAGES = 3
+READ_PAGE_S = 120.0
 # What the SDK answers for a session id the server does not know (a 404):
 # the server restarted. Positive, as the SDK writes it.
 SESSION_TERMINATED = 32600
@@ -73,6 +79,8 @@ class ToolPolicy:
     allow_paid: bool = False
     allowlist: Optional[frozenset[str]] = None  # None = every safe tool
     max_chars: Optional[int] = None
+    # Pages of ads stored in part the site may read by itself, paid.
+    read_pages: int = 0
 
     def permits(self, name: str) -> bool:
         if name in NEVER or (name in PAID and not self.allow_paid) or not cars.offers(name):
@@ -119,6 +127,7 @@ class ToolBox:
     ping_timeout: float = PING_TIMEOUT_S
     # Calls that may have run, and been billed, without their result coming back.
     lost_calls: int = 0
+    pages_read: int = 0
     _specs: Optional[list[ToolSpec]] = None
 
     async def tools(self) -> list[ToolSpec]:
@@ -139,6 +148,8 @@ class ToolBox:
         for attempt in range(2):
             try:
                 result = await self._watched(self.session.call_tool(name, args))
+                if name == "listing_facts" and await self._read_page(result):
+                    result = await self._watched(self.session.call_tool(name, args))
                 return _answer(name, args, result, self.policy.max_chars)
             except Exception as e:
                 lost = _lost(e)
@@ -153,6 +164,33 @@ class ToolBox:
                 return _error(name, "le serveur d'outils a redémarré pendant l'appel, "
                                     "résultat perdu ; relance-le si tu en as encore besoin"), True
         raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _read_page(self, facts: CallToolResult) -> bool:
+        """Whether the own page of an ad stored in part was read, so that its facts
+        can be asked again. Neither the ad's address nor the moment is the model's
+        to choose, and a page that fails leaves the facts as they were."""
+        if facts.isError or self.pages_read >= self.policy.read_pages:
+            return False
+        try:
+            data = json.loads(render(facts))
+        except ValueError:
+            return False  # `_answer` says it is unreadable
+        if not isinstance(data, dict) or not data.get("incomplete"):
+            return False
+        backend = brd_secrets.backend_for(data["listing"]["site"])
+        if backend is None:
+            return False
+        self.pages_read += 1
+        ask = {"url": data["listing"]["url"], "backend": backend}
+        try:
+            page = await asyncio.wait_for(
+                self._watched(self.session.call_tool("get_listing", ask)), READ_PAGE_S)
+        except Exception as e:  # noqa: BLE001 — the facts already read are still an answer
+            lost = _lost(e)
+            self.lost_calls += lost is not None and lost.ran
+            log.warning("the page of an ad could not be read: %s", type(e).__name__)
+            return False
+        return not page.isError
 
     async def _watched(self, call: Awaitable[T]) -> T:
         """`call`'s result, or `Lost` as soon as the server is known to be gone:

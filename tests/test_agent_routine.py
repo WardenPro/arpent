@@ -68,6 +68,7 @@ def test_an_admins_routine_searches_live_and_notifies_only_new_ads(listings, mon
     run_id = _run("a@x.fr")
     assert _execute(assistant, run_id) == "done"
     assert "search" in fake.offered[0]  # the general agent, given `search` for this run
+    assert "search_cache" not in fake.offered[0]  # and nothing more than its own list
     system = fake.seen[0][0].content
     assert "# Tâche répétée" in system and "EN DIRECT" in system
     assert "Pour cette tâche tu disposes aussi de `search`" in system
