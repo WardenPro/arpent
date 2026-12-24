@@ -328,7 +328,7 @@ async def choose(assistant: Assistant, db: Session, user: User, search: SavedSea
     """The model's picks, or the top by points when it cannot or should not answer."""
     if not short:
         return []
-    if quota.month(db, user).exhausted:
+    if quota.month(db, user).over_budget:  # a veille is no question: only its cost counts
         return fallback(short)
     try:
         model_id, provider, spec = assistant.provider(None)

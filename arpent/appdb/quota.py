@@ -1,10 +1,16 @@
 """« Votre mois » : the monthly assistant quota (lot 10).
 
-Two measures, because a self-hosted model costs nothing: the estimated cost
-(from the per-model prices of providers.yaml) and the token count. Each has a
-site default (`ARPENT_QUOTA_USD`, `ARPENT_QUOTA_TOKENS`) the admin can override per
-person; 0 means no limit on that measure. The month is the calendar month in
-UTC, so everybody's gauge goes back to zero at the same instant.
+What a person counts is their questions: a message, a background run and a
+schedule's occurrence are one each, and one that failed is not counted. A
+subscriber gets some every month, a free account a few once and for all
+(`appdb/plan.py`), an admin has no limit.
+
+Two more measures guard the site's bill, whatever a question costs: the
+estimated cost (from the per-model prices of providers.yaml) and the token
+count, for a self-hosted model costs nothing. Each has a site default
+(`ARPENT_QUOTA_QUESTIONS`, `ARPENT_QUOTA_USD`, `ARPENT_QUOTA_TOKENS`) the admin
+can override per person; 0 means no limit on that measure. The month is the
+calendar month in UTC, so everybody's gauge goes back to zero at the same instant.
 
 The block is soft: a message is refused once the gauge reaches 100 %, but a
 turn already running is never cut, so a month can end a little over.
@@ -12,14 +18,15 @@ turn already running is never cut, so a month can end a little over.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Usage, User, now
+from . import plan
+from .models import AgentRun, Usage, User, now
 
 MONTHS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
              "septembre", "octobre", "novembre", "décembre")
@@ -30,7 +37,8 @@ def default_usd() -> float:
 
 
 def default_tokens() -> int:
-    return max(0, int(os.getenv("ARPENT_QUOTA_TOKENS", "2000000")))
+    # Thirty questions to the general agent and three specialists read some 4 million.
+    return max(0, int(os.getenv("ARPENT_QUOTA_TOKENS", "5000000")))
 
 
 def month_bounds(at: int) -> tuple[int, int]:
@@ -48,17 +56,31 @@ class Month:
     limit_usd: float
     limit_tokens: int
     resets_at: int
+    questions: int = 0
+    limit_questions: int = 0
+    # A free account: its questions are counted since the account exists, and never come back.
+    once: bool = False
 
     @property
     def percent(self) -> float:
-        """The fuller of the two measures; 0 when neither is limited."""
+        """The fullest of the three measures; 0 when none is limited."""
         shares = [self.spent_usd / self.limit_usd if self.limit_usd else 0.0,
-                  self.tokens / self.limit_tokens if self.limit_tokens else 0.0]
+                  self.tokens / self.limit_tokens if self.limit_tokens else 0.0,
+                  self.questions / self.limit_questions if self.limit_questions else 0.0]
         return round(100 * max(shares), 1)
 
     @property
     def exhausted(self) -> bool:
         return self.percent >= 100
+
+    @property
+    def over_budget(self) -> bool:
+        """The cost or the tokens are used up, whatever is left of the questions."""
+        return replace(self, limit_questions=0).exhausted
+
+    @property
+    def no_question_left(self) -> bool:
+        return 0 < self.limit_questions <= self.questions
 
 
 def limits(user: User) -> tuple[float, int]:
@@ -67,19 +89,44 @@ def limits(user: User) -> tuple[float, int]:
     return usd, tokens
 
 
-def month(db: Session, user: User, at: Optional[int] = None) -> Month:
+def question_limit(user: User) -> int:
+    if user.quota_questions is not None:
+        return user.quota_questions
+    if user.is_admin:
+        return 0
+    return plan.month_questions() if user.subscribed else plan.FREE_QUESTIONS
+
+
+def month(db: Session, user: User, at: Optional[int] = None, *,
+          besides: Optional[str] = None) -> Month:
+    """`besides`: a run already recorded but not started, which its own count must
+    not stop (the last question of the month)."""
     start, end = month_bounds(now() if at is None else at)
+    once = not plan.full(user)
+    asked = select(func.count()).select_from(AgentRun).where(
+        AgentRun.user_id == user.id, AgentRun.status != "error")
+    if not once:
+        asked = asked.where(AgentRun.created_at >= start, AgentRun.created_at < end)
+    if besides is not None:
+        asked = asked.where(AgentRun.id != besides)
     cost, tokens = db.execute(
         select(func.coalesce(func.sum(Usage.cost_usd), 0.0),
                func.coalesce(func.sum(Usage.input_tokens + Usage.output_tokens), 0))
         .where(Usage.user_id == user.id, Usage.at >= start, Usage.at < end)).one()
     usd, tok = limits(user)
     return Month(spent_usd=float(cost), tokens=int(tokens), limit_usd=usd, limit_tokens=tok,
-                 resets_at=end)
+                 resets_at=end, questions=int(db.scalar(asked) or 0),
+                 limit_questions=question_limit(user), once=once)
 
 
 def refusal(m: Month) -> str:
-    """The message shown when the month is used up, with the reset date."""
+    """The message shown when nothing is left: what the subscription gives, or the reset date."""
+    if m.once and m.no_question_left:
+        given = plan.month_questions()
+        return ("Vos questions offertes sont utilisées. L'abonnement en donne "
+                + (f"{given} par mois." if given else "sans limite."))
     day = datetime.fromtimestamp(m.resets_at, timezone.utc)
-    return (f"Votre quota du mois est atteint : l'assistant repart le 1er {MONTHS_FR[day.month - 1]}."
+    spent = (f"Vos {m.limit_questions} questions du mois sont utilisées" if m.no_question_left
+             else "Votre quota du mois est atteint")
+    return (f"{spent} : l'assistant repart le 1er {MONTHS_FR[day.month - 1]}."
             " L'administrateur peut le relever.")

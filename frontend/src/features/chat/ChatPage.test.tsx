@@ -123,7 +123,7 @@ describe('ChatPage', () => {
     // A conversation under way no longer wears the empty chat's backdrop.
     expect(container.querySelector('.empty-chat')).toBeNull()
     expect(screen.getByText('1 appel d’outil')).toBeInTheDocument()
-    const card = await screen.findByRole('region', { name: 'Annonces à Nancy' })
+    const card = await screen.findByRole('group', { name: 'Annonces à Nancy' })
     expect(within(card).getByRole('link', { name: 'Voir tous les résultats' })).toHaveAttribute(
       'href',
       '/annonces?city=Nancy&property_type=apartment',

@@ -12,7 +12,7 @@ import { Link, NavLink } from 'react-router'
 import { useClearRecent, useFavorites, useMonth, useRecent, useSearches } from '../api/account'
 import { useChats } from '../api/chats'
 import { useNotifications } from '../api/notifications'
-import type { Me } from '../api/client'
+import type { Me, Month } from '../api/client'
 import { EXPLORER, FAVORITES_PAGE, listingsUrl, NOTIFICATIONS, PRICING } from '../lib/nav'
 import { AccountMenu } from './AccountMenu'
 import { DeleteChat } from './DeleteChat'
@@ -117,7 +117,7 @@ export function Sidebar({ me, collapsed, onToggle }: Props) {
           {monthQuery.isPending ? (
             <MonthGaugeSkeleton />
           ) : (
-            <MonthGauge value={monthQuery.data?.percent ?? 0} />
+            monthQuery.data && <MonthGauge month={monthQuery.data} />
           )}
           <AccountMenu me={me} />
         </div>
@@ -379,17 +379,21 @@ function MonthGaugeSkeleton() {
   )
 }
 
-function MonthGauge({ value }: { value: number }) {
-  const pct = Math.max(0, Math.min(100, Math.round(value)))
+/** The questions asked, or the month's cost for who has none counted, or whose cost runs ahead. */
+function MonthGauge({ month }: { month: Month }) {
+  const { questions, limit_questions: given, once } = month
+  const pct = Math.min(100, Math.round(month.percent))
+  const counted = given > 0 && (100 * questions) / given >= Math.floor(month.percent)
+  const label = !counted ? 'Votre mois' : once ? 'Questions offertes' : 'Questions du mois'
   return (
     <div className="mt-3 px-2">
       <div className="flex justify-between text-xs">
-        <span className="text-muted">Votre mois</span>
-        <span>{pct} %</span>
+        <span className="text-muted">{label}</span>
+        <span>{counted ? `${Math.min(questions, given)} sur ${given}` : `${pct} %`}</span>
       </div>
       <div
         role="progressbar"
-        aria-label="Quota mensuel utilisé"
+        aria-label={once ? 'Questions offertes utilisées' : 'Quota mensuel utilisé'}
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}

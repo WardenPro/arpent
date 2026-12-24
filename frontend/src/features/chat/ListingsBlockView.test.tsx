@@ -23,7 +23,7 @@ function deck(cards = ads(3)) {
   stubApi({ 'GET /api/v1/listings/cards': () => ({ body: cards }) })
   const onOpenRight = vi.fn()
   const { unmount } = renderPage(<ListingsBlockView block={BLOCK} onOpenRight={onOpenRight} />)
-  const region = screen.getByRole('region', { name: BLOCK.title })
+  const region = screen.getByRole('group', { name: BLOCK.title })
   const button = (name: string) => within(region).getByRole('button', { name })
   return {
     region,

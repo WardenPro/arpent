@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router'
 import {
   saveCashflowFigures,
@@ -8,6 +8,8 @@ import {
   type CashflowFigures,
   type CashflowItem,
 } from '../../api/chats'
+import { useLocked } from '../../api/plan'
+import { LockedAction } from '../../components/Paywall'
 import { useListingOrigin } from '../listings/opener'
 import { CashflowDetails } from './CashflowDetails'
 import { CashflowEditor } from './CashflowEditor'
@@ -30,11 +32,14 @@ function toCheck(item: CashflowItem): string[] {
   return item.to_check ?? (item.checks?.length ? ['voir les détails'] : [])
 }
 
-/** Changing a property's figures, when the card is stored and kept them. */
+/** Where a property's figures are changed, when the card is stored and kept them. */
 interface Edit {
-  terms: Partial<CashflowFigures>
-  /** `null`: back to the assistant's figures. */
-  save: (figures: CashflowFigures | null) => Promise<void>
+  chatId: string
+  place: CardPlace
+  /** Which of the card's properties. */
+  n: number
+  /** The changes sent from the card so far, whichever property they were for. */
+  sentRef: RefObject<number>
 }
 
 interface RentalProps {
@@ -72,30 +77,75 @@ function Summary({ item, block, edit, link }: RentalProps & { link?: ReactNode }
           <span className="sr-only">de {item.label}</span>
         </button>
         {edit && (
-          <button
-            type="button"
-            aria-expanded={panel === 'form'}
-            aria-controls={`${id}-form`}
-            onClick={() => toggle('form')}
-            className={BUTTON}
-          >
-            {panel === 'form' ? 'Fermer' : 'Modifier'}{' '}
-            <span className="sr-only">les chiffres de {item.label}</span>
-          </button>
+          <EditFigures
+            label={item.label}
+            open={panel === 'form'}
+            controls={`${id}-form`}
+            onToggle={() => toggle('form')}
+          />
         )}
         {link}
       </div>
       {panel === 'details' && <CashflowDetails id={`${id}-details`} item={item} block={block} />}
       {edit && panel === 'form' && (
-        <CashflowEditor
-          id={`${id}-form`}
-          item={item}
-          terms={edit.terms}
-          onSave={edit.save}
-          onReset={() => edit.save(null)}
-        />
+        <Figures id={`${id}-form`} item={item} terms={block.terms ?? {}} edit={edit} />
       )}
     </>
+  )
+}
+
+/** The form, and the card the server computes again from it. */
+function Figures({
+  edit,
+  ...form
+}: {
+  id: string
+  item: CashflowItem
+  terms: Partial<CashflowFigures>
+  edit: Edit
+}) {
+  const { chatId, place, n, sentRef } = edit
+  const store = useStoreCard(chatId)
+  /** `null`: back to the assistant's figures. */
+  const save = async (figures: CashflowFigures | null) => {
+    // The last change sent wins: an earlier answer arriving late is dropped.
+    // Stryker disable next-line UpdateOperator: only equality with the last one sent counts
+    const mine = ++sentRef.current
+    try {
+      const card = await saveCashflowFigures(chatId, place, n, figures)
+      if (mine === sentRef.current) store(place, card)
+    } catch (e) {
+      if (mine === sentRef.current) throw e
+    }
+  }
+  return <CashflowEditor {...form} onSave={save} onReset={() => save(null)} />
+}
+
+/** « Modifier », or its padlock: the sums redone with one's own figures are a subscriber's. */
+function EditFigures(props: {
+  label: string
+  open: boolean
+  controls: string
+  onToggle: () => void
+}) {
+  if (useLocked())
+    return (
+      // Stryker disable next-line StringLiteral: the look only, no behaviour hangs on it
+      <LockedAction className={`${BUTTON} inline-flex items-center gap-1.5`}>
+        Modifier les chiffres
+      </LockedAction>
+    )
+  return (
+    <button
+      type="button"
+      aria-expanded={props.open}
+      aria-controls={props.controls}
+      onClick={props.onToggle}
+      className={BUTTON}
+    >
+      {props.open ? 'Fermer' : 'Modifier'}{' '}
+      <span className="sr-only">les chiffres de {props.label}</span>
+    </button>
   )
 }
 
@@ -189,44 +239,6 @@ function Line(props: RentalProps) {
  * behind « Détails ». Several properties are one line each, the best first.
  */
 export function CashflowBlockView({ block, chatId }: { block: CashflowBlock; chatId?: string }) {
-  const place = block.place
-  // A card being streamed, or stored before its figures were kept: shown only.
-  if (chatId && place && block.items.every((i) => i.inputs)) {
-    return <EditableCard block={block} chatId={chatId} place={place} />
-  }
-  return <Card block={block} />
-}
-
-/** A stored card: each property can be changed, the server computes it again. */
-function EditableCard({
-  block,
-  chatId,
-  place,
-}: {
-  block: CashflowBlock
-  chatId: string
-  place: CardPlace
-}) {
-  const store = useStoreCard(chatId)
-  // The last change sent wins: an earlier answer arriving late is dropped.
-  const latest = useRef(0)
-  const editOf = (n: number): Edit => ({
-    terms: block.terms ?? {},
-    save: async (figures) => {
-      // Stryker disable next-line UpdateOperator: only equality with the last one sent counts
-      const sent = ++latest.current
-      try {
-        const card = await saveCashflowFigures(chatId, place, n, figures)
-        if (sent === latest.current) store(place, card)
-      } catch (e) {
-        if (sent === latest.current) throw e
-      }
-    },
-  })
-  return <Card block={block} editOf={editOf} />
-}
-
-function Card({ block, editOf }: { block: CashflowBlock; editOf?: (n: number) => Edit }) {
   const { items } = block
   // Ranked once: a property does not jump away while its figures are changed.
   const [ranks] = useState(() =>
@@ -234,9 +246,17 @@ function Card({ block, editOf }: { block: CashflowBlock; editOf?: (n: number) =>
       .map((_, n) => n)
       .sort((a, b) => items[b]!.monthly.cashflow_after_tax - items[a]!.monthly.cashflow_after_tax),
   )
-  const propsOf = (n: number): RentalProps => ({ item: items[n]!, block, edit: editOf?.(n) })
+  const sentRef = useRef(0)
+  const place = block.place
+  // A card being streamed, or stored before its figures were kept, is shown only.
+  // The same component either way: what is open stays open once the answer is stored.
+  const editOf = (n: number): Edit | undefined =>
+    chatId && place && items.every((i) => i.inputs) ? { chatId, place, n, sentRef } : undefined
+  const propsOf = (n: number): RentalProps => ({ item: items[n]!, block, edit: editOf(n) })
   return (
-    <section
+    // A group, not a region: a conversation has several, and each would be the same landmark.
+    <div
+      role="group"
       aria-label={block.title}
       className="max-w-xl rounded-xl border border-line bg-panel p-4"
     >
@@ -254,6 +274,6 @@ function Card({ block, editOf }: { block: CashflowBlock; editOf?: (n: number) =>
           </ul>
         </>
       )}
-    </section>
+    </div>
   )
 }

@@ -230,7 +230,7 @@ async def execute(assistant: service.Assistant, run_id: str,
             return finish(db, run_id, "conversation ou compte supprimé") or _status(db, run_id)
         # Checked when the run starts, like a chat turn: a queue that waited
         # past the end of the month's quota does not spend beyond it.
-        month = quota.month(db, user)
+        month = quota.month(db, user, besides=run_id)
         if month.exhausted:
             return finish(db, run_id, quota.refusal(month)) or _status(db, run_id)
         error: Optional[str] = None

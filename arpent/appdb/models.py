@@ -47,6 +47,12 @@ class User(Base):
     # (ARPENT_QUOTA_USD / ARPENT_QUOTA_TOKENS), 0 = no limit on that measure.
     quota_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     quota_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # The same for the questions asked: None = what the offer gives (appdb/plan.py).
+    quota_questions: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # « Abonné » : opened and closed by an admin. A new account starts on the free offer.
+    subscribed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The one ad whose suggested offer price a free account chose to see.
+    offer_listing_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     # « Mon profil » : what the person tells the assistant about themselves
     # (salaire, apport, crédits…), read in every conversation as data.
     profile: Mapped[str] = mapped_column(Text, default="", server_default="")

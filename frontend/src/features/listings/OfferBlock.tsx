@@ -1,6 +1,9 @@
 import { useId, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import type { ListingFull, OfferAdvice, OfferLine } from '../../api/client'
 import { useListingOffer } from '../../api/listings'
+import { usePlan, useTryOffer } from '../../api/plan'
+import { Paywall, SeePlan } from '../../components/Paywall'
 import { Skeleton, SkeletonGroup } from '../../components/Skeleton'
 import { confidenceLabel, formatCount, formatDistance, formatPrice } from '../../lib/format'
 import { useDebounced } from '../../lib/useDebounced'
@@ -16,10 +19,62 @@ const validWorks = (v: number): boolean => v >= 0 && v <= MAX_WORKS
  * target. All of it comes from the server (arpent/offer.py), words included,
  * so the page and the assistant say the same thing. When the sales cannot
  * carry a figure, the block says why instead. Nothing for a rental or a car.
+ * A free account has it for one ad, the one it chooses.
  */
 export function OfferBlock({ listing }: { listing: ListingFull }) {
+  const plan = usePlan()
   if (listing.kind !== 'for_sale') return null
+  if (plan && !plan.subscriber && plan.offer_listing_id !== listing.id)
+    return <Closed key={listing.id} id={listing.id} chosen={plan.offer_listing_id} />
   return <Offer key={listing.id} id={listing.id} />
+}
+
+const BRINGS =
+  'Une première offre, une offre visée et un plafond, calculés sur les ventes notariées autour du bien, avec chaque ajustement et sa source.'
+
+/** The free account's block: its one offer price to spend, or on which ad it went. */
+function Closed({ id, chosen }: { id: string; chosen?: string | null }) {
+  const attempt = useTryOffer(id)
+  return (
+    <section aria-labelledby="offer-title">
+      <h2 id="offer-title" className="mb-2 text-lg font-semibold">
+        Prix d’offre conseillé
+      </h2>
+      {chosen ? (
+        <Paywall title="Réservé aux abonnés, sur tous les biens">
+          {BRINGS} Le vôtre, offert, est sur{' '}
+          <Link to={`/annonces/${encodeURIComponent(chosen)}`} className="underline">
+            le bien que vous avez choisi
+          </Link>
+          .
+        </Paywall>
+      ) : (
+        <div className="flex flex-col items-start gap-3 rounded-xl border border-line bg-panel p-4 text-sm">
+          <p>{BRINGS}</p>
+          {attempt.data ? (
+            <Refused reason={`${attempt.data.reason} Votre essai n’est pas utilisé.`} />
+          ) : (
+            <button
+              type="button"
+              disabled={attempt.isPending}
+              onClick={() => attempt.mutate()}
+              className="rounded-md bg-accent-strong px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+            >
+              Voir le prix d’offre de ce bien
+            </button>
+          )}
+          {attempt.isError && (
+            <p role="alert" className="text-accent-fg">
+              {attempt.error.message}
+            </p>
+          )}
+          <p className="text-xs text-muted">
+            Offert pour un seul bien, celui de votre choix. <SeePlan className="text-xs" />
+          </p>
+        </div>
+      )}
+    </section>
+  )
 }
 
 function Offer({ id }: { id: string }) {

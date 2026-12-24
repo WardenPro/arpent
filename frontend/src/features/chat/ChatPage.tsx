@@ -12,6 +12,7 @@ import {
 } from '../../api/chats'
 import { isRefusal, type Agent, type DocumentRef, type SearchCriteria } from '../../api/client'
 import { useDocuments } from '../../api/documents'
+import { useQuestionsLeft } from '../../api/plan'
 import { Skeleton } from '../../components/Skeleton'
 import { wideScreen } from '../../lib/screen'
 import { useShell } from '../../lib/shell'
@@ -20,6 +21,7 @@ import { ListingChat } from '../listings/opener'
 import { Composer } from './Composer'
 import { toRef } from './images'
 import { Messages, MessagesSkeleton } from './Messages'
+import { NoQuestionLeft, QuestionsLeft } from './QuestionsLeft'
 import { blockKey } from './links'
 import { SplitPanel } from './SplitPanel'
 import { useChatStream } from './useChatStream'
@@ -83,6 +85,7 @@ export function ChatPage() {
   const { live, send, busy } = useChatStream(id, onBlock, chat.data?.pending)
   const create = useCreateChat()
   const stop = useStopAnswer(id)
+  const { month, left } = useQuestionsLeft()
   // Another conversation starts without the previous one's panel.
   const [shownFor, setShownFor] = useState(id)
   if (shownFor !== id) {
@@ -178,6 +181,9 @@ export function ChatPage() {
     const council = consults ? councilChosen : undefined
     void send(text, explicitModel, [], messages.length, council, criteria)
   }
+  // One answer at a time: the composer waits, also for one written
+  // while the page was closed — and offers to stop it.
+  const answering = busy || create.isPending || !!chat.data?.pending
   const conversation = (
     <Conversation
       title={chat.data?.chat.title ?? 'Nouvelle conversation'}
@@ -209,21 +215,27 @@ export function ChatPage() {
           />
         )
       )}
-      <Composer
-        onSend={onSend}
-        attached={attached}
-        onAttached={setPicked}
-        // One answer at a time: the composer waits, also for one written
-        // while the page was closed — and offers to stop it.
-        busy={(blank && chat.isRefetching) || busy || create.isPending || !!chat.data?.pending}
-        onStop={id && (busy || chat.data?.pending) ? () => stop.mutate() : undefined}
-        // A new conversation's draft is per agent: « /chat?agent=… » keeps its own.
-        draftKey={id ?? `new:${wanted ?? ''}`}
-        models={models}
-        model={chosen}
-        onModel={(value) => update({ model: value })}
-        specialists={specialists}
-      />
+      {/* The last question keeps its composer, and « Arrêter », until it is answered. */}
+      {month && left === 0 && !answering ? (
+        <NoQuestionLeft month={month} />
+      ) : (
+        <>
+          <QuestionsLeft />
+          <Composer
+            onSend={onSend}
+            attached={attached}
+            onAttached={setPicked}
+            busy={(blank && chat.isRefetching) || answering}
+            onStop={id && (busy || chat.data?.pending) ? () => stop.mutate() : undefined}
+            // A new conversation's draft is per agent: « /chat?agent=… » keeps its own.
+            draftKey={id ?? `new:${wanted ?? ''}`}
+            models={models}
+            model={chosen}
+            onModel={(value) => update({ model: value })}
+            specialists={specialists}
+          />
+        </>
+      )}
     </Conversation>
   )
   return (

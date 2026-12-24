@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AdminUser } from '../../api/client'
-import { holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../../test/utils'
+import { freeMonth, holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../../test/utils'
 import { AdminPage } from './AdminPage'
 
 const ADMIN = { ...ME, is_admin: true }
@@ -13,8 +13,10 @@ const user = (id: string, extra: Partial<AdminUser> = {}): AdminUser => ({
   is_admin: false,
   disabled: false,
   created_at: 1,
+  subscribed: false,
   quota_usd: null,
   quota_tokens: null,
+  quota_questions: null,
   month: MONTH,
   ...extra,
 })
@@ -111,7 +113,75 @@ describe('AdminPage', () => {
     expect(sent(spy)).toEqual(
       expect.arrayContaining(['PATCH /api/v1/admin/users/bob', 'DELETE /api/v1/admin/users/bob']),
     )
-    expect(patched[1]).toEqual({ quota_usd: 12.5, quota_tokens: null })
+    expect(patched[1]).toEqual({ quota_questions: null, quota_usd: 12.5, quota_tokens: null })
+  })
+
+  it('opens and closes a subscription; an admin has it all already', async () => {
+    stubAdmin()
+    patched.length = 0
+    renderPage(<AdminPage me={ADMIN} />)
+    const bob = await screen.findByLabelText('Abonné : bob@exemple.fr')
+    expect(bob).not.toBeChecked()
+    expect(screen.getByLabelText('Abonné : u1@exemple.fr')).toBeChecked()
+    expect(screen.getByLabelText('Abonné : u1@exemple.fr')).toBeDisabled()
+    await userEvent.click(bob)
+    await waitFor(() => expect(bob).toBeChecked())
+    await waitFor(() => expect(bob).toBeEnabled())
+    await userEvent.click(bob)
+    await waitFor(() => expect(bob).not.toBeChecked())
+    expect(patched).toEqual([{ subscribed: true }, { subscribed: false }])
+  })
+
+  it('leaves the other boxes of another admin alone', async () => {
+    stubAdmin({
+      'GET /api/v1/admin/users': () => ({ body: [user('u1'), user('zoe', { is_admin: true })] }),
+    })
+    renderPage(<AdminPage me={ADMIN} />)
+    const subscribed = await screen.findByLabelText('Abonné : zoe@exemple.fr')
+    expect(subscribed).toBeChecked()
+    expect(subscribed).toBeDisabled()
+    expect(screen.getByLabelText('Administrateur : zoe@exemple.fr')).toBeEnabled()
+    expect(screen.getByLabelText('Désactivé : zoe@exemple.fr')).toBeEnabled()
+    expect(screen.getByLabelText('Désactivé : zoe@exemple.fr')).not.toBeChecked()
+  })
+
+  it('sets a number of questions; in grey, the site’s own limits where nobody set one', async () => {
+    stubAdmin({
+      'GET /api/v1/admin/users': () => ({
+        body: [
+          user('u1', { is_admin: true }),
+          user('bob', { quota_usd: 9, month: { ...MONTH, limit_usd: 9 } }),
+          user('eve', { month: freeMonth(1), quota_questions: 3, quota_tokens: 7 }),
+          user('new', { month: null }),
+        ],
+      }),
+    })
+    patched.length = 0
+    renderPage(<AdminPage me={ADMIN} />)
+    const quota = async (name: string) => {
+      const row = await screen.findByRole('row', { name: new RegExp(`${name}@exemple`) })
+      await userEvent.click(within(row).getByRole('button', { name: 'Quota' }))
+      return within(await screen.findByRole('dialog', { name: `Quota de ${name}` }))
+    }
+    const grey = (d: Awaited<ReturnType<typeof quota>>) =>
+      d.getAllByRole('textbox').map((f) => f.getAttribute('placeholder') ?? '')
+    let dialog = await quota('new')
+    expect(grey(dialog)).toEqual(['', '', ''])
+    await userEvent.click(dialog.getByRole('button', { name: 'Fermer' }))
+    dialog = await quota('eve')
+    expect(grey(dialog)).toEqual(['', '5', ''])
+    expect(dialog.getByLabelText('Questions offertes, une seule fois')).toHaveValue('3')
+    await userEvent.click(dialog.getByRole('button', { name: 'Fermer' }))
+    dialog = await quota('bob')
+    expect(grey(dialog)).toEqual(['30', '', '2000000'])
+    await userEvent.type(dialog.getByLabelText('Questions par mois'), 'x')
+    expect(dialog.getByRole('alert')).toHaveTextContent('Un nombre positif')
+    await userEvent.clear(dialog.getByLabelText('Questions par mois'))
+    await userEvent.type(dialog.getByLabelText('Questions par mois'), '49,6')
+    await userEvent.type(dialog.getByLabelText('Tokens par mois'), '8000000')
+    await userEvent.click(dialog.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(patched).toEqual([{ quota_questions: 50, quota_usd: 9, quota_tokens: 8_000_000 }])
   })
 
   it('makes a reset link for someone else, never for the admin or a disabled account', async () => {
@@ -170,7 +240,10 @@ describe('AdminPage', () => {
     renderPage(<AdminPage me={ADMIN} />)
     const table = screen.getByRole('table')
     expect(table.querySelector('tbody')).toHaveAttribute('aria-busy', 'true')
-    expect(within(table).getAllByRole('row', { hidden: true })).toHaveLength(4)
+    const [header, ...rows] = within(table).getAllByRole('row', { hidden: true })
+    expect(rows).toHaveLength(3)
+    // A bar under every heading, so nothing moves when the accounts arrive.
+    for (const row of rows) expect(row.children).toHaveLength(header!.children.length)
     expect(screen.queryByText('Aucune invitation en attente.')).not.toBeInTheDocument()
 
     hold.release()

@@ -12,14 +12,16 @@ function parse(raw: string): number | null | undefined {
   return Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-/** A person's monthly quota: cost and tokens, each back to default when empty. */
+/** A person's monthly quota: questions, cost and tokens, each back to default when empty. */
 export function QuotaDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const edit = useEditUser()
+  const [questions, setQuestions] = useState(user.quota_questions?.toString() ?? '')
   const [usd, setUsd] = useState(user.quota_usd?.toString() ?? '')
   const [tokens, setTokens] = useState(user.quota_tokens?.toString() ?? '')
-  const parsed = { usd: parse(usd), tokens: parse(tokens) }
-  const valid = parsed.usd !== undefined && parsed.tokens !== undefined
+  const parsed = { questions: parse(questions), usd: parse(usd), tokens: parse(tokens) }
+  const valid = !Object.values(parsed).includes(undefined)
   const month = user.month
+  const whole = (n?: number | null) => (n == null ? null : Math.round(n))
   return (
     <Modal title={`Quota de ${user.name}`} onClose={onClose}>
       <form
@@ -28,23 +30,34 @@ export function QuotaDialog({ user, onClose }: { user: AdminUser; onClose: () =>
           e.preventDefault()
           if (!valid) return
           const body = {
+            quota_questions: whole(parsed.questions),
             quota_usd: parsed.usd ?? null,
-            quota_tokens: parsed.tokens === null ? null : Math.round(parsed.tokens ?? 0),
+            quota_tokens: whole(parsed.tokens),
           }
           edit.mutate({ id: user.id, body }, { onSuccess: onClose })
         }}
       >
         <p className="text-muted">
-          Vide = la valeur par défaut du site
-          {month ? ` (${month.limit_usd} $, ${month.limit_tokens} tokens)` : ''} ; 0 = pas de
-          limite.
+          Vide = la valeur par défaut du site, en gris ; 0 = pas de limite.
         </p>
+        <label className="block">
+          <span>{month?.once ? 'Questions offertes, une seule fois' : 'Questions par mois'}</span>
+          <input
+            inputMode="numeric"
+            value={questions}
+            onChange={(e) => setQuestions(e.target.value)}
+            // The month carries the limit that holds: the site's own only where nobody set one.
+            placeholder={user.quota_questions === null ? month?.limit_questions.toString() : ''}
+            className={INPUT}
+          />
+        </label>
         <label className="block">
           <span>Coût estimé par mois (USD)</span>
           <input
             inputMode="decimal"
             value={usd}
             onChange={(e) => setUsd(e.target.value)}
+            placeholder={user.quota_usd === null ? month?.limit_usd.toString() : ''}
             className={INPUT}
           />
         </label>
@@ -54,6 +67,7 @@ export function QuotaDialog({ user, onClose }: { user: AdminUser; onClose: () =>
             inputMode="numeric"
             value={tokens}
             onChange={(e) => setTokens(e.target.value)}
+            placeholder={user.quota_tokens === null ? month?.limit_tokens.toString() : ''}
             className={INPUT}
           />
         </label>

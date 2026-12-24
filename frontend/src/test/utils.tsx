@@ -253,7 +253,17 @@ export const ME = {
   name: 'Camille',
   is_admin: false,
   csrf_token: 'csrf-1',
+  plan: {
+    subscriber: true,
+    price_eur: 5,
+    free_questions: 3,
+    month_questions: 30,
+    offer_listing_id: null as string | null,
+  },
 }
+
+/** The same person on a free account. */
+export const FREE_ME = { ...ME, plan: { ...ME.plan, subscriber: false } }
 
 export const MONTH = {
   spent_usd: 0.5,
@@ -262,7 +272,19 @@ export const MONTH = {
   limit_tokens: 2_000_000,
   percent: 10,
   resets_at: 1_798_761_600,
+  questions: 3,
+  limit_questions: 30,
+  once: false,
 }
+
+/** A free account's: `asked` of its 3 questions. */
+export const freeMonth = (asked: number) => ({
+  ...MONTH,
+  questions: asked,
+  limit_questions: 3,
+  once: true,
+  percent: Math.round((1000 * asked) / 3) / 10,
+})
 
 /** A signed-in user with no personal data yet — overridden per test. */
 const DEFAULTS: Record<string, Handler> = {

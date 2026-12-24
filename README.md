@@ -63,7 +63,8 @@ pièces à Nancy ») et la carte s'y centre.
   jour ; dans le site, par e-mail et sur le téléphone.
 - **Documents** : vos PDF (compromis, diagnostics, offre de prêt) lus par
   l'assistant.
-- **Comptes sur invitation**, quota mensuel par personne, administration.
+- **Comptes sur invitation**, offre gratuite ou abonnement, quota de
+  questions par personne, administration.
 - **Thème clair et sombre**, et un site pensé pour le téléphone.
 
 | Accueil | Thème clair | Sur téléphone |

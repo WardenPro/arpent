@@ -910,11 +910,26 @@ class BuildingSheet(BaseModel):
 LISTING_ID = r"^[A-Za-z0-9_.:-]+$"
 
 
+class Plan(BaseModel):
+    """What the account may use: the free offer, or the subscription (`appdb/plan.py`)."""
+
+    # An admin has everything, like a subscriber.
+    subscriber: bool
+    # What « Tarifs » announces, in euros a month; no payment goes through the site.
+    price_eur: int
+    # Offered once to a free account, and given each month to a subscriber (0 = no limit).
+    free_questions: int
+    month_questions: int
+    # The one ad whose suggested offer price a free account chose to see.
+    offer_listing_id: Optional[str] = None
+
+
 class Me(BaseModel):
     id: str
     email: str
     name: str
     is_admin: bool
+    plan: Plan
     # Echoed in the X-CSRF-Token header of every write (see api/auth.py).
     csrf_token: str
 
@@ -995,9 +1010,15 @@ class InviteCreated(BaseModel):
 
 
 class MonthOut(BaseModel):
-    """« Votre mois » : what the assistant cost this calendar month (UTC).
+    """« Votre mois » : what was asked of the assistant this calendar month (UTC), and
+    what it cost.
 
-    A limit of 0 means none on that measure; `percent` is the fuller one."""
+    A limit of 0 means none on that measure; `percent` is the fullest one. `once`:
+    the questions of a free account, offered once and counted since the beginning."""
+
+    questions: int
+    limit_questions: int
+    once: bool
 
     spent_usd: float
     tokens: int
@@ -1013,8 +1034,10 @@ class UserOut(BaseModel):
     name: str
     is_admin: bool
     disabled: bool
+    subscribed: bool
     created_at: int
     # The person's own override; None = the site default (see `month`).
+    quota_questions: Optional[int] = None
     quota_usd: Optional[float] = None
     quota_tokens: Optional[int] = None
     month: Optional[MonthOut] = None
@@ -1028,6 +1051,8 @@ class UserPatch(BaseModel):
 
     disabled: Optional[bool] = None
     is_admin: Optional[bool] = None
+    subscribed: Optional[bool] = None
+    quota_questions: Optional[int] = Field(default=None, ge=0, le=100_000)
     quota_usd: Optional[float] = Field(default=None, ge=0, le=100_000)
     quota_tokens: Optional[int] = Field(default=None, ge=0, le=10_000_000_000)
 

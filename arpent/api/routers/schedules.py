@@ -18,6 +18,7 @@ from ...appdb.db import get_db
 from ...appdb.models import Agent, AgentRun, AgentSchedule, User
 from ...assistant import agents, runs, schedules
 from ..auth import current_user
+from ..paywall import LOCKED, subscribers_only
 from ..schemas import ApiError, RunOut, ScheduleIn, ScheduleOut, SchedulePatch
 from .chats import assistant
 from .runs import LIST_LIMIT, out as run_out
@@ -63,9 +64,10 @@ def list_schedules(db: DB, user: CurrentUser) -> Any:
 
 
 @router.post("/schedules", response_model=ScheduleOut, status_code=201,
-             responses={**_400, **_404})
+             responses={**_400, **LOCKED, **_404})
 def create_schedule(body: ScheduleIn, request: Request, db: DB, user: CurrentUser) -> Any:
     """Pose une question à un agent à heure fixe : chaque passage donne une réponse dans une nouvelle conversation."""
+    subscribers_only(user, "schedules")
     agent = agents.get_visible(db, user.id, body.agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent introuvable")
@@ -80,10 +82,12 @@ def create_schedule(body: ScheduleIn, request: Request, db: DB, user: CurrentUse
 
 
 @router.patch("/schedules/{schedule_id}", response_model=ScheduleOut,
-              responses={**_400, **_404})
+              responses={**_400, **LOCKED, **_404})
 def update_schedule(schedule_id: Id, body: SchedulePatch, db: DB, user: CurrentUser) -> Any:
     """Met en pause (`active: false`) ou reprend une planification. Reprendre ne rattrape pas les passages manqués."""
     sched = _own(db, user, schedule_id)
+    if body.active:
+        subscribers_only(user, "schedules")
     try:
         if body.active:
             schedules.resume(db, sched)

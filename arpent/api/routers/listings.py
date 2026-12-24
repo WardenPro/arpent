@@ -11,13 +11,17 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal, Optional
 
 import duckdb
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import StringConstraints
 
 from ... import brd_secrets, cars, coverage
+from ...appdb import db as appdb, plan
+from ...appdb.models import User
 from ...tools import borrowing, cache_search, environs, listing_budget, listing_offer, query_parse
 from ...tools.cache_search import CacheQuery
 from ...worker import prices
+from ..auth import current_user
+from ..paywall import LOCKED, subscribers_only
 from ..schemas import (
     ApiError,
     Coverage,
@@ -154,10 +158,11 @@ async def get_budget(
 @router.get(
     "/{listing_id}/offer",
     response_model=ListingOffer,
-    responses={404: {"model": ApiError}, **_UNAVAILABLE},
+    responses={**LOCKED, 404: {"model": ApiError}, **_UNAVAILABLE},
 )
 async def get_offer(
     listing_id: ListingId,
+    request: Request,
     works: Annotated[Optional[float], Query(
         ge=0, le=1e9, description="Travaux à prévoir, en euros")] = None,
 ) -> Any:
@@ -166,8 +171,41 @@ async def get_offer(
 
     Le calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de
     ventes comparables, `status` vaut `refused` et `reason` dit pourquoi.
+    Un compte gratuit ne lit que celui du bien de son essai (`POST`).
     """
-    found = await _run(listing_offer.find, listing_id, works)
+    user: Optional[User] = request.state.user  # None: only when the site runs without accounts
+    if user is not None and not plan.may_see_offer(user, listing_id):
+        subscribers_only(user, "offer")
+    return await _offer(listing_id, works)
+
+
+async def _offer(listing_id: str, works: Optional[float]) -> dict[str, Any]:
+    found: Optional[dict[str, Any]] = await _run(listing_offer.find, listing_id, works)
     if found is None:
         raise HTTPException(status_code=404, detail="annonce introuvable")
+    return found
+
+
+def _take_offer(user_id: str, listing_id: str) -> bool:
+    with appdb.session() as db:
+        taken = plan.take_offer(db, user_id, listing_id)
+        db.commit()
+        return taken
+
+
+@router.post(
+    "/{listing_id}/offer",
+    response_model=ListingOffer,
+    responses={401: {"model": ApiError}, **LOCKED, 404: {"model": ApiError}, **_UNAVAILABLE},
+)
+async def try_offer(listing_id: ListingId, user: Annotated[User, Depends(current_user)]) -> Any:
+    """L'essai d'un compte gratuit : le prix d'offre conseillé d'un seul bien, au
+    choix, qu'il peut ensuite relire. Sans prix à conseiller, l'essai n'est pas pris."""
+    may = plan.may_see_offer(user, listing_id)
+    if not may and user.offer_listing_id is not None:
+        subscribers_only(user, "offer")
+    found = await _offer(listing_id, None)
+    if found.get("advice") and not may:
+        if not await asyncio.to_thread(_take_offer, user.id, listing_id):
+            subscribers_only(user, "offer")  # another page took it meanwhile
     return found

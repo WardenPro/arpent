@@ -32,7 +32,7 @@ test('compare from the chat, after a search, then reload, open it whole and come
     page.getByRole('row').filter({ has: page.getByRole('rowheader', { name }) })
   await page.goto('/chat')
   await say('Trouve moi des appartements vus mer à la Ciotat')
-  await expect(page.getByRole('region', { name: 'Annonces à La Ciotat' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Annonces à La Ciotat' })).toBeVisible()
   await say('Lequel est le mieux entre le 1 et le 3 ?')
 
   // The figures of the table are those the answer comments on.

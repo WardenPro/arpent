@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { holdReplies, ME, MONTH, renderPage, sent, stubApi } from '../test/utils'
+import { holdReplies, ME, MONTH, freeMonth, renderPage, sent, stubApi } from '../test/utils'
 import { Sidebar } from './Sidebar'
 
 function renderSidebar(props: Partial<Parameters<typeof Sidebar>[0]> = {}, path = '/') {
@@ -86,6 +86,49 @@ describe('Sidebar', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Replier la barre latérale' }))
     expect(onToggle).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['the questions asked', { questions: 12, percent: 40 }, 'Questions du mois', '12 sur 30', '40'],
+    ['a rounded share', { questions: 1, percent: 3.3 }, 'Questions du mois', '1 sur 30', '3'],
+    [
+      'no more than was given',
+      { questions: 31, percent: 103 },
+      'Questions du mois',
+      '30 sur 30',
+      '100',
+    ],
+    ['the cost when it runs ahead', { questions: 12, percent: 72.4 }, 'Votre mois', '72 %', '72'],
+    [
+      'the cost of who has no limit',
+      { limit_questions: 0, percent: 10 },
+      'Votre mois',
+      '10 %',
+      '10',
+    ],
+  ])('gauges %s', async (_, month, label, value, now) => {
+    stubApi({ 'GET /api/v1/me/month': () => ({ body: { ...MONTH, ...month } }) })
+    renderSidebar()
+    const bar = await screen.findByRole('progressbar', { name: 'Quota mensuel utilisé' })
+    expect(bar).toHaveAttribute('aria-valuenow', now)
+    expect(bar.parentElement).toHaveTextContent(`${label}${value}`)
+  })
+
+  it('gauges the questions a free account was given', async () => {
+    stubApi({ 'GET /api/v1/me/month': () => ({ body: freeMonth(1) }) })
+    renderSidebar()
+    const bar = await screen.findByRole('progressbar', { name: 'Questions offertes utilisées' })
+    expect(bar).toHaveAttribute('aria-valuenow', '33')
+    expect(bar.parentElement).toHaveTextContent('Questions offertes1 sur 3')
+  })
+
+  it('draws no gauge when the month does not load', async () => {
+    stubApi({ 'GET /api/v1/me/month': () => ({ status: 500, body: {} }) })
+    renderSidebar()
+    await waitFor(() =>
+      expect(screen.queryByRole('status', { name: 'Chargement de votre mois…' })).toBeNull(),
+    )
+    expect(screen.queryByRole('progressbar')).toBeNull()
   })
 
   it('folds when the backdrop beside the open drawer is tapped (phone)', async () => {

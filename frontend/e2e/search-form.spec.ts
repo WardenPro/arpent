@@ -14,12 +14,14 @@ test('a vague request gets a search form; filled in, it starts the search', asyn
   await page.getByLabel('Votre message').fill('Cherche-moi un appartement')
   await page.getByRole('button', { name: 'Envoyer' }).click()
 
-  const card = page.getByRole('region', { name: "Votre recherche d'appartement" })
+  const card = page.getByRole('group', { name: "Votre recherche d'appartement" })
   await expect(card).toBeVisible()
   await expect(page.getByText(/il me manque la zone et le budget/)).toBeVisible()
   // What the request said is already chosen.
   await expect(card.getByRole('radio', { name: 'Appartement' })).toBeChecked()
-  const axe = await new AxeBuilder({ page }).include('section[aria-label]').analyze()
+  const axe = await new AxeBuilder({ page })
+    .include('[role=group][aria-label^="Votre recherche"]')
+    .analyze()
   expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
 
   await card.getByText('Achat', { exact: true }).click()
@@ -33,13 +35,13 @@ test('a vague request gets a search form; filled in, it starts the search', asyn
   await expect(
     page.getByText(/^Achat · appartement · La Ciotat \(10 km\) · 250\s000\s€ max · 2 pièces min$/),
   ).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Appartements à La Ciotat' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Appartements à La Ciotat' })).toBeVisible()
   await expect(card.getByRole('status')).toHaveText('Recherche envoyée')
   await expect(card.getByLabel('Commune ou zone')).toBeDisabled()
 
   // Reloaded, the card still shows what was sent, and cannot be sent again.
   await page.reload()
-  const stored = page.getByRole('region', { name: "Votre recherche d'appartement" })
+  const stored = page.getByRole('group', { name: "Votre recherche d'appartement" })
   await expect(stored.getByRole('radio', { name: 'Achat' })).toBeChecked()
   await expect(stored.getByRole('radio', { name: 'Appartement' })).toBeChecked()
   await expect(stored.getByLabel('Commune ou zone')).toHaveValue('La Ciotat')

@@ -11,6 +11,7 @@ from ...appdb import accounts
 from ...appdb.db import get_db
 from ...appdb.models import User
 from .. import auth, ratelimit
+from ..paywall import plan_out
 from ..schemas import ApiError, InviteInfo, LoginIn, Me, RegisterIn, ResetIn, ResetInfo
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -19,14 +20,15 @@ DB = Annotated[Session, Depends(get_db)]
 _429: dict[int | str, dict[str, Any]] = {429: {"model": ApiError, "description": "Trop de tentatives"}}
 
 
-def _me(user: User, csrf: str) -> Me:
-    return Me(id=user.id, email=user.email, name=user.name, is_admin=user.is_admin, csrf_token=csrf)
+def me_out(user: User, csrf: str) -> Me:
+    return Me(id=user.id, email=user.email, name=user.name, is_admin=user.is_admin,
+              plan=plan_out(user), csrf_token=csrf)
 
 
 def _start_session(db: Session, request: Request, response: Response, user: User) -> Me:
     new = accounts.open_session(db, user, request.headers.get("user-agent"))
     auth.set_session_cookie(response, new.token, accounts.SESSION_DAYS * 86400)
-    return _me(user, new.csrf_token)
+    return me_out(user, new.csrf_token)
 
 
 @router.post("/login", response_model=Me, responses={400: {"model": ApiError}, 401: {"model": ApiError}, **_429})

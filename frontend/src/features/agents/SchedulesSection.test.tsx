@@ -197,9 +197,11 @@ describe('SchedulesSection', () => {
     const section = screen.getByRole('region', { name: 'Planifications' })
     expect(within(section).getByRole('list')).toHaveAttribute('aria-busy', 'true')
     expect(within(section).getAllByRole('listitem', { hidden: true })).toHaveLength(2)
+    expect(within(section).queryByText('Aucune planification.')).toBeNull()
 
     hold.release()
     expect(await cardOf('L’Analyste foncier')).toBeInTheDocument()
+    expect(within(section).queryByText('Aucune planification.')).toBeNull()
     expect(within(section).getAllByRole('listitem')).toHaveLength(1)
   })
 
@@ -229,5 +231,15 @@ describe('SchedulesSection', () => {
     stub({ 'GET /api/v1/schedules': () => ({ body: [] }) })
     renderPage(<SchedulesSection agents={[AGENT]} />)
     expect(await screen.findByText('Aucune planification.')).toBeInTheDocument()
+  })
+
+  it('has nobody to schedule until there is an agent', () => {
+    stub()
+    const button = () => screen.getByRole('button', { name: 'Nouvelle planification' })
+    const { unmount } = renderPage(<SchedulesSection agents={[]} />)
+    expect(button()).toBeDisabled()
+    unmount()
+    renderPage(<SchedulesSection agents={[AGENT]} />)
+    expect(button()).toBeEnabled()
   })
 })

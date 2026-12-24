@@ -4734,6 +4734,9 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
           }
         },
         "required": [
@@ -4741,6 +4744,7 @@
           "email",
           "name",
           "is_admin",
+          "plan",
           "csrf_token"
         ],
         "title": "Me",
@@ -4971,8 +4975,12 @@
         "type": "object"
       },
       "MonthOut": {
-        "description": "« Votre mois » : what the assistant cost this calendar month (UTC).\n\nA limit of 0 means none on that measure; `percent` is the fuller one.",
+        "description": "« Votre mois » : what was asked of the assistant this calendar month (UTC), and\nwhat it cost.\n\nA limit of 0 means none on that measure; `percent` is the fullest one. `once`:\nthe questions of a free account, offered once and counted since the beginning.",
         "properties": {
+          "limit_questions": {
+            "title": "Limit Questions",
+            "type": "integer"
+          },
           "limit_tokens": {
             "title": "Limit Tokens",
             "type": "integer"
@@ -4981,9 +4989,17 @@
             "title": "Limit Usd",
             "type": "number"
           },
+          "once": {
+            "title": "Once",
+            "type": "boolean"
+          },
           "percent": {
             "title": "Percent",
             "type": "number"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
           },
           "resets_at": {
             "title": "Resets At",
@@ -4999,6 +5015,9 @@
           }
         },
         "required": [
+          "questions",
+          "limit_questions",
+          "once",
           "spent_usd",
           "tokens",
           "limit_usd",
@@ -5593,6 +5612,46 @@
           "lng"
         ],
         "title": "Place",
+        "type": "object"
+      },
+      "Plan": {
+        "description": "What the account may use: the free offer, or the subscription (`appdb/plan.py`).",
+        "properties": {
+          "free_questions": {
+            "title": "Free Questions",
+            "type": "integer"
+          },
+          "month_questions": {
+            "title": "Month Questions",
+            "type": "integer"
+          },
+          "offer_listing_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offer Listing Id"
+          },
+          "price_eur": {
+            "title": "Price Eur",
+            "type": "integer"
+          },
+          "subscriber": {
+            "title": "Subscriber",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subscriber",
+          "price_eur",
+          "free_questions",
+          "month_questions"
+        ],
+        "title": "Plan",
         "type": "object"
       },
       "PriceLevel": {
@@ -7993,6 +8052,17 @@
             "title": "Name",
             "type": "string"
           },
+          "quota_questions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Questions"
+          },
           "quota_tokens": {
             "anyOf": [
               {
@@ -8014,6 +8084,10 @@
               }
             ],
             "title": "Quota Usd"
+          },
+          "subscribed": {
+            "title": "Subscribed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8022,6 +8096,7 @@
           "name",
           "is_admin",
           "disabled",
+          "subscribed",
           "created_at"
         ],
         "title": "UserOut",
@@ -8053,6 +8128,19 @@
             ],
             "title": "Is Admin"
           },
+          "quota_questions": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Questions"
+          },
           "quota_tokens": {
             "anyOf": [
               {
@@ -8078,6 +8166,17 @@
               }
             ],
             "title": "Quota Usd"
+          },
+          "subscribed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscribed"
           }
         },
         "title": "UserPatch",
@@ -9976,6 +10075,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -10501,6 +10610,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -10881,6 +11000,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -11137,6 +11266,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -11388,6 +11527,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -11590,6 +11739,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
           },
           "404": {
             "content": {
@@ -12783,7 +12942,7 @@
     },
     "/api/v1/listings/{listing_id}/offer": {
       "get": {
-        "description": "Combien proposer pour une annonce en vente : première offre, offre visée\net plafond, chaque ajustement avec sa source.\n\nLe calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de\nventes comparables, `status` vaut `refused` et `reason` dit pourquoi.",
+        "description": "Combien proposer pour une annonce en vente : première offre, offre visée\net plafond, chaque ajustement avec sa source.\n\nLe calcul est celui de l'outil `offer_advice` de l'assistant. Sans assez de\nventes comparables, `status` vaut `refused` et `reason` dit pourquoi.\nUn compte gratuit ne lit que celui du bien de son essai (`POST`).",
         "operationId": "get_offer_api_v1_listings__listing_id__offer_get",
         "parameters": [
           {
@@ -12829,6 +12988,16 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -12861,6 +13030,89 @@
           }
         },
         "summary": "Get Offer",
+        "tags": [
+          "listings"
+        ]
+      },
+      "post": {
+        "description": "L'essai d'un compte gratuit : le prix d'offre conseillé d'un seul bien, au\nchoix, qu'il peut ensuite relire. Sans prix à conseiller, l'essai n'est pas pris.",
+        "operationId": "try_offer_api_v1_listings__listing_id__offer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Listing Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Try Offer",
         "tags": [
           "listings"
         ]
@@ -14330,7 +14582,7 @@
     },
     "/api/v1/me/month": {
       "get": {
-        "description": "« Votre mois » : the assistant's cost so far this month against the quota.",
+        "description": "« Votre mois » : vos questions à l'assistant et leur coût, face au quota.",
         "operationId": "month_api_v1_me_month_get",
         "responses": {
           "200": {
@@ -14737,6 +14989,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -14866,6 +15128,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
           },
           "404": {
             "content": {
@@ -15466,6 +15738,16 @@
             },
             "description": "Unauthorized"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -15606,6 +15888,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Réservé aux abonnés"
           },
           "404": {
             "content": {

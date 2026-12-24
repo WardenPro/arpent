@@ -23,6 +23,7 @@ from ...appdb.db import get_db
 from ...appdb.models import Document, User
 from ...documents import categories, store
 from ..auth import current_user
+from ..paywall import LOCKED, subscribers_only
 from ..schemas import ApiError, DocumentCategory, DocumentOut, DocumentPatch
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"],
@@ -36,6 +37,7 @@ _404: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
 # versions ("Request Entity Too Large" before 3.13), which broke the contract test.
 _UPLOAD: dict[int | str, dict[str, Any]] = {
     400: {"model": ApiError},
+    **LOCKED,
     413: {"model": ApiError, "description": "Fichier trop gros"},
 }
 
@@ -85,6 +87,7 @@ async def upload_document(db: DB, user: CurrentUser,
                           ) -> Any:
     """Envoie un PDF, dont le texte est extrait pour l'assistant et la catégorie
     devinée, ou une image, que voit un modèle qui lit les images."""
+    subscribers_only(user, "documents")
     data = await file.read(store.MAX_BYTES + 1)
     if len(data) > store.MAX_BYTES:
         raise HTTPException(status_code=413, detail="fichier trop gros (10 Mo au plus)")
@@ -125,12 +128,14 @@ def get_document(doc_id: DocId, db: DB, user: CurrentUser) -> Any:
 
 
 @router.patch("/{doc_id}", response_model=DocumentOut,
-               responses={**_404, 400: {"model": ApiError}})
+               responses={**_404, 400: {"model": ApiError}, **LOCKED})
 def update_document(doc_id: DocId, body: DocumentPatch, db: DB, user: CurrentUser) -> Any:
     """Met un document en mémoire (ou l'en retire), change sa catégorie ou sa note."""
     doc = _own(db, user, doc_id)
     if body.memory and store.is_image(doc.media_type):
         raise HTTPException(status_code=400, detail=_NO_IMAGE_MEMORY)
+    if body.memory:
+        subscribers_only(user, "documents")
     if body.memory is not None:
         doc.memory = body.memory
     if body.category is not None:
