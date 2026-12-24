@@ -256,6 +256,12 @@ def test_how_long_an_ad_takes_to_be_seen(world):
     assert nancy()["delay_hours"] == 5.0
 
 
+def test_the_delay_is_given_to_a_tenth_of_an_hour(world):
+    for i in range(5):
+        ad(world, f"p{i}", first=10 - 4500.5 / 86400, posted=10)  # 1.2503 h
+    assert nancy()["delay_hours"] == 1.3
+
+
 def test_a_file_without_publication_dates(world, monkeypatch):
     for i in range(5):
         ad(world, f"p{i}", first=1, posted=2)

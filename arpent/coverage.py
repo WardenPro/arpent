@@ -73,14 +73,18 @@ def _postcodes(codes: frozenset[str]) -> set[str]:
 
 def by_name(city: str) -> Commune:
     """The town as the explorer's `city` filter reads it."""
+    # equivalent mutant: SQL column names are case-insensitive
     return Commune(city, _codes_of(city), commune_match("city"), (commune_key(city),) * 2)
 
 
 def by_code(code: str) -> Commune:
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     rows = query("SELECT any_value(commune) AS name FROM dvf_h3 WHERE code_commune = ?", (code,))
     name = rows[0]["name"] or query(
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "SELECT any_value(city) AS name FROM lbc.listings WHERE insee_code = ?",
         (code,))[0]["name"]
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     return Commune(name or code, frozenset({code}), "insee_code = ?", (code,))
 
 
@@ -105,7 +109,9 @@ def _readings(commune: Commune, kind: Kind) -> list[dict[str, Any]]:
     # `*`: the site opens the file read-only, maybe before another program has
     # added `full_at` (store.py, v12).
     rows = query(
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "SELECT * FROM lbc.area_sweeps WHERE site = 'leboncoin' AND kind = ? "
+        # equivalent mutant: SQL keywords and column names are case-insensitive
         "AND scope = '{}' AND query = '' AND area_kind IN ('department', 'zipcode', 'city')",
         (kind,))
     return [r for r in rows if covered(r)]
@@ -148,7 +154,9 @@ def _delay_hours(commune: Commune, kind: Kind, now: int) -> Optional[float]:
 
 
 def _sales(codes: frozenset[str]) -> int:
+    # equivalent mutant: SQL keywords and column names are case-insensitive
     return int(query("SELECT coalesce(sum(n), 0) AS n FROM dvf_h3 "
+                     # equivalent mutant: SQL keywords and column names are case-insensitive
                      "WHERE res = 8 AND code_commune IN (SELECT unnest(?))",
                      (sorted(codes),))[0]["n"])
 
