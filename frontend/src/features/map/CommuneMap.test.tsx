@@ -675,6 +675,21 @@ describe('CommuneMap', () => {
     }
   })
 
+  it('searches a town all the same without a map to fly over', () => {
+    fake.state.broken = true
+    fake.state.calls = []
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const props = { base: 'plan' as const, selected: null, onMove: vi.fn(), onSelect: vi.fn() }
+    try {
+      const { rerender } = render(<CommuneMap {...props} focus={null} />)
+      rerender(<CommuneMap {...props} focus={[6.17, 48.68, 6.19, 48.69]} />)
+      expect(called('fitBounds')).toEqual([])
+      expect(screen.getByRole('status')).toHaveTextContent('Cette carte demande WebGL2')
+    } finally {
+      fake.state.broken = false
+    }
+  })
+
   it('says the map is unavailable offline, over the picture of France', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     renderMap()
