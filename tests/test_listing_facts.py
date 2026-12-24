@@ -874,7 +874,8 @@ def test_the_shops_sold_with_it(text, shops):
     # The bounds: from 100 to 50 000 €, and never a year from 1990 to 2040.
     ("Taxe foncière : 100", 100), ("Taxe foncière : 50000", 50000),
     ("Taxe foncière : 1989", 1989), ("Taxe foncière : 1990", None),
-    ("Taxe foncière : 2040", None), ("Taxe foncière : 2041", 2041)])
+    ("Taxe foncière : 2040", None), ("Taxe foncière : 2041", 2041),
+    ("TF 2200", 2200), ("T.F. : 2 200", 2200), ("TF 2200 €", 2200), ("Diffusé sur tf 1200", None)])
 def test_the_ways_an_ad_writes_its_tax(text, tax):
     assert (facts(text)["property_tax_annual"] or {"amount": None})["amount"] == tax
 
@@ -1051,6 +1052,9 @@ def test_a_rent_said_charges_included_is_not_all_income():
 
 @pytest.mark.parametrize("text, what", [
     ("Maison, couverture en fin de vie", ["toiture"]),
+    ("Gros travaux toiture", ["toiture"]), ("Travaux (façade)", ["façade"]),
+    ("Travaux isolation", ["isolation"]), ("Travaux toiture faits", []),
+    ("Travaux toiture effectués en 2020", []), ("Sans travaux, toiture saine", []),
     ("Immeuble de quatre logements, façade à ravaler", ["façade"]),
 ])
 def test_works_said_in_other_words(text, what):
@@ -1133,3 +1137,23 @@ def test_a_rent_followed_by_its_charges_is_the_rent(text):
 ])
 def test_more_works_said_in_other_words(text, what):
     assert [w["what"] for w in lf.for_card(text)["works"]] == what
+
+
+# --------------------------------------------- an ad stored in part
+
+@pytest.mark.parametrize("text, full, cut", [
+    (None, None, True), ("", 0, True), ("Immeuble de rapport", None, True),
+    ("Immeuble de rapport", 0, True), ("Immeuble de rapport", 1, False), (None, 1, False),
+    ("x" * 300, 0, True), ("x" * 301, 0, False), ("  " + "x" * 300 + "  ", None, True),
+    ("x" * 400 + "…", 0, True), ("x" * 400 + "... ", None, True), ("x" * 400 + "…", 1, False),
+])
+def test_an_ad_whose_own_page_was_never_read_may_say_more(text, full, cut):
+    assert lf.cut_short(text, full) is cut
+
+
+def test_an_ad_read_in_part_is_the_first_thing_to_check():
+    ad = {**lf.for_card("Immeuble de rapport"), "partial": True}
+    assert lf.open_points(ad, {"property_type": "building"})[0][0] == "texte complet de l'annonce"
+    line, homes = checks(ad, {"property_type": "building"})
+    assert line.startswith("Texte de l'annonce peut-être coupé dans notre base : des travaux")
+    assert homes.startswith("Nombre de logements inconnu")

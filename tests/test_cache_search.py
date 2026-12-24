@@ -488,6 +488,74 @@ def test_the_facts_of_an_ad_without_description(explorer):
     assert [lot["quote"] for lot in found["facts"]["lots"]] == ["Studio loué 380 € HC"]
 
 
+def test_an_ad_stored_in_part_is_said_so(explorer):
+    """Until its own page was read, a short text is taken for the extract it may be."""
+    assert cache_search.facts("seaview")["incomplete"] == cache_search.INCOMPLETE
+    assert "full_text" not in cache_search.facts("seaview")["listing"]
+    assert cache_search.cut_short(["seaview", "commerce", "nope"]) == {"seaview", "commerce"}
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute("UPDATE listings SET full_text = 1 WHERE id = 'seaview'")
+    conn.commit()
+    conn.close()
+    assert "incomplete" not in cache_search.facts("seaview")
+    assert cache_search.cut_short(["seaview", "commerce"]) == {"commerce"}
+    assert cache_search.cut_short([]) == set()
+
+
+async def test_a_roof_said_after_the_extract_reaches_the_card(explorer, monkeypatch):
+    """The whole way, as an admin's question goes: the extract of a page of results,
+    the ad's own page read once, and the works on the card."""
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from arpent import brd_secrets, server, store
+    from arpent.adapters.base import registry
+    from arpent.assistant import ui_tools
+    from arpent.assistant.mcp_bridge import ToolBox, ToolPolicy
+    from arpent.schemas import Listing, Money
+
+    whole = ("Superbe vue imprenable sur la mer, balcon. Immeuble de 2 appartements.\n"
+             "Taxe foncière : 2 200 €. Toiture à prévoir.")
+    read = []
+
+    class Site:
+        id = "leboncoin"
+
+        async def get_detail(self, url, backend):
+            read.append((url, backend))
+            return Listing(site="leboncoin", id="seaview", url=url, title="Immeuble",
+                           price=Money(amount=90_000), description=whole)
+
+    upsert = store.upsert_listings
+    monkeypatch.setattr(registry, "resolve", lambda url: Site())
+    monkeypatch.setattr(store, "upsert_listings",
+                        lambda items: upsert(items, path=explorer / "listings.db"))
+    monkeypatch.setattr(brd_secrets, "backend_for", lambda site: "unlocker")
+    rental = {"label": "Immeuble", "listing_id": "seaview", "price": 90_000, "rent_monthly": 900,
+              "property_type": "building", "reading": {}}
+
+    def to_check():
+        _, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": [rental]}, set)
+        return block["items"][0]["to_check"]
+
+    assert to_check() == ["texte complet de l'annonce", "nombre de logements"]
+    async with create_connected_server_and_client_session(server.mcp._mcp_server) as session:
+        for _ in range(2):  # the second question finds the whole text
+            box = ToolBox(session, ToolPolicy(read_pages=1))
+            facts = json.loads((await box.call("listing_facts", {"listing_id": "seaview"}))[0])
+            assert facts["description"] == whole and "incomplete" not in facts
+            assert facts["facts"]["works"][0]["what"] == "toiture"
+    assert read == [("https://www.leboncoin.fr/ad/seaview", "unlocker")]
+    assert to_check() == ["devis de toiture"]
+
+
+def test_a_file_not_migrated_yet_is_read_all_the_same(explorer, monkeypatch):
+    from arpent import duck
+
+    monkeypatch.setattr(duck, "has_listing_column", lambda name: name != "full_text")
+    assert duck.full_text_sql() == "NULL::INTEGER"
+    assert "incomplete" in cache_search.facts("seaview")
+
+
 def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
     monkeypatch.setattr(cache_search, "DESCRIPTION_CHARS", 10)
     found = cache_search.facts("seaview")

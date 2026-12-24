@@ -934,6 +934,26 @@ async def test_the_mcp_tool_takes_lots_checked_against_the_ad(monkeypatch):
     assert "introuvable dans le cache" in lost["error"]
 
 
+async def test_the_mcp_tool_says_that_an_ad_was_read_in_part(monkeypatch):
+    from arpent import server
+    from arpent.tools import cache_search
+
+    monkeypatch.setattr(cache_search, "texts", lambda ids: {"f": "Bel immeuble"})
+    monkeypatch.setattr(cache_search, "cut_short", lambda ids: set(ids))
+    for reading in (None, {}):
+        out = await server.rental_cashflow(130_000, 1000, listing_id="f", reading=reading)
+        assert out["warnings"][0].startswith("Texte de l'annonce peut-être coupé")
+    alone = await server.rental_cashflow(130_000, 1000)
+    assert not any("peut-être coupé" in w for w in alone["warnings"])
+
+    def broken(ids):
+        raise RuntimeError("no listings.db")
+
+    monkeypatch.setattr(cache_search, "cut_short", broken)
+    out = await server.rental_cashflow(130_000, 1000, listing_id="f")
+    assert out["monthly"] and not any("peut-être coupé" in w for w in out["warnings"])
+
+
 async def test_the_listing_facts_tool(monkeypatch):
     from arpent import server
     from arpent.tools import cache_search

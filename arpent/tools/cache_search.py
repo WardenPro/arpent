@@ -32,7 +32,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .. import cars, market, scoring, store
-from ..duck import as_bool, furnished_sql, has_listing_column, query
+from ..duck import as_bool, full_text_sql, furnished_sql, has_listing_column, query
 from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
 from . import keywords
@@ -573,28 +573,46 @@ def texts(ids: list[str]) -> dict[str, str]:
             for r in rows}
 
 
+def cut_short(ids: list[str]) -> set[str]:
+    """Those of the ads `ids` whose whole text may not be stored."""
+    from ..listing_facts import cut_short as short
+
+    if not ids:
+        return set()
+    marks = ", ".join("?" for _ in ids)
+    rows = query(f"SELECT id, description, {full_text_sql()} AS full_text FROM lbc.listings "  # nosec B608 — placeholders only
+                 f"WHERE id IN ({marks})", tuple(ids))
+    return {r["id"] for r in rows if short(r["description"], r["full_text"])}
+
+
+INCOMPLETE = ("Notre base n'a peut-être que le début du texte de cette annonce : ce qui n'y est pas n'est pas "
+              "absent de l'annonce. Si get_listing t'est proposé, lis sa page (listing.url) puis "
+              "rappelle listing_facts, avant tout cash-flow ; sinon dis que l'annonce n'a été lue "
+              "qu'en partie, et n'en conclus jamais qu'elle n'annonce pas de travaux.")
+
 # The fields `listing_facts` answers with, beside the facts: enough to name
 # the ad and read its quotes in their place.
-FACTS_FIELDS = ("id", "title", "url", "price", "surface", "rooms", "property_type", "dpe",
+FACTS_FIELDS = ("id", "site", "title", "url", "price", "surface", "rooms", "property_type", "dpe",
                 "city", "zipcode", "insee_code", "furnished")
 
 
 def facts(listing_id: str, part: int = 1) -> Optional[dict]:
     """Read the whole ad for rental facts, returning one part of its original text."""
-    from ..listing_facts import extract
+    from ..listing_facts import cut_short as short, extract
 
     columns = ", ".join(FACTS_FIELDS[:-1])
-    sql = f"SELECT {columns}, {furnished_sql()} AS furnished, description FROM lbc.listings WHERE id = ?{cars.sql()}"  # nosec B608 — fixed columns
+    sql = f"SELECT {columns}, {furnished_sql()} AS furnished, {full_text_sql()} AS full_text, description FROM lbc.listings WHERE id = ?{cars.sql()}"  # nosec B608 — fixed columns
     rows = query(sql, (listing_id,))
     if not rows:
         return None
     row = rows[0]
     desc = row.pop("description") or ""
+    incomplete = {"incomplete": INCOMPLETE} if short(desc, row.pop("full_text")) else {}
     row["furnished"] = as_bool(row["furnished"])
     parts = max(1, math.ceil(len(desc) / DESCRIPTION_CHARS))
     if not 1 <= part <= parts:
         return {"error": f"description : partie hors limites (1 à {parts})"}
     start = (part - 1) * DESCRIPTION_CHARS
     return {"listing": row, "description": desc[start:start + DESCRIPTION_CHARS],
-            "part": part, "parts": parts,
+            "part": part, "parts": parts, **incomplete,
             "facts": extract(row.get("title"), desc, dpe=row.get("dpe"))}

@@ -784,3 +784,38 @@ def test_a_tax_the_person_gives_is_said_against_the_one_of_the_ad():
     assert item["changes"] == ["taxe foncière 900 €/an (au lieu de 2\u202f200 €/an de l'annonce)"]
     assert any(c.startswith("Taxe foncière 900 € retenue, l'annonce donne 2\u202f200 €")
                for c in plain(item["checks"]))
+
+
+def test_a_card_says_that_its_ad_was_read_in_part():
+    asked = []
+
+    def cut(ids):
+        asked.append(ids)
+        return {"a1"}
+
+    rentals = [{**FREVENT, "property_type": "building", "reading": {}},
+               {**F2_BIS, "listing_id": "a2", "reading": {}}, F2_BIS]
+    text, block = ui_tools.handle("present_cashflow", {"title": "T", "rentals": rentals}, exists,
+                                  texts=lambda ids: dict.fromkeys(ids, "Bel immeuble"), cut=cut)
+    part, whole, no_ad = block["items"]
+    assert part["to_check"] == ["texte complet de l'annonce", "nombre de logements", "charges du loyer",
+                                "loyer estimé"]
+    assert asked == [["a1", "a2"]]
+    assert json.loads(text)["biens"][0]["alertes"][0].startswith("Texte de l'annonce peut-être coupé")
+    assert "partial" not in whole["ad"] and "ad" not in no_ad
+    # Still so once the person changes a figure: the ad is not read again.
+    mine = {k: v for k, v in part["figures"].items() if v is not None}
+    edited, *_ = ui_tools.edit_cashflow(block, 0, {**mine, "rent_monthly": 1100})["items"]
+    assert edited["to_check"][0] == "texte complet de l'annonce"
+
+
+def test_a_card_without_its_cache_still_computes(monkeypatch):
+    from arpent.tools import cache_search
+
+    def gone(ids):
+        raise OSError("listings.db")
+
+    monkeypatch.setattr(cache_search, "cut_short", gone)
+    assert ui_tools._cached_cut(["a1"]) == set()
+    monkeypatch.setattr(cache_search, "cut_short", lambda ids: set(ids))
+    assert ui_tools._cached_cut(["a1"]) == {"a1"}

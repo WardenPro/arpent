@@ -641,7 +641,7 @@ def test_a_v7_file_gains_the_v8_columns(tmp_path):
     with store._connect(path) as c:
         r = dict(c.execute("SELECT posted_at, checked_at, check_status, gone_votes, "
                            "gone_since FROM listings").fetchone())
-        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 10
+        assert c.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 11
     assert r == {"posted_at": None, "checked_at": None, "check_status": None,
                  "gone_votes": 0, "gone_since": None}
 
@@ -735,3 +735,55 @@ def test_a_migration_cut_short_leaves_the_file_as_it_was(db, monkeypatch):
     conn.close()
     with store._connect(db) as conn:
         assert "sale_read" in {c[1] for c in conn.execute("PRAGMA table_info(listings)")}
+
+
+# ---------- the whole text of an ad, and the extract of a page of results ----------
+
+WHOLE = "Immeuble de rapport, au centre.\nToiture à prévoir. Taxe foncière : 2 200 €."
+
+
+@pytest.mark.parametrize("first, then, kept", [
+    # A search page read after the ad's own page says less: the whole text stays.
+    ((WHOLE, 1), ("Immeuble de rapport, au centre. Toiture à…", None), (WHOLE, 1)),
+    ((WHOLE, 1), ("Immeuble de rapport, au centre. Toiture à...", None), (WHOLE, 1)),
+    ((WHOLE, 1), (WHOLE, None), (WHOLE, 1)), ((WHOLE, 1), (None, None), (WHOLE, 1)),
+    ((WHOLE, 1), ("", None), (WHOLE, 1)),
+    # Its seller rewrote it: the new words, and no longer the whole of them.
+    ((WHOLE, 1), ("Prix en baisse ! Immeuble…", None), ("Prix en baisse ! Immeuble…", 0)),
+    ((WHOLE, 1), ("Immeuble de rapport X", None), ("Immeuble de rapport X", 0)),
+    # The ad's own page completes an extract, or replaces a longer text.
+    (("Immeuble de rapport…", None), (WHOLE, 1), (WHOLE, 1)),
+    ((WHOLE, None), ("Immeuble de rapport", 1), ("Immeuble de rapport", 1)),
+    (("Immeuble de rapport…", None), (WHOLE, None), (WHOLE, 0)),
+    ((None, None), ("Immeuble…", None), ("Immeuble…", 0)), ((None, None), (None, None), (None, None)),
+])
+def test_an_extract_never_replaces_the_whole_text(db, first, then, kept):
+    for text, full in (first, then):
+        ad = car().model_copy(update={"description": text})
+        store.upsert_listings([(ad, {**FULL_EXTRA, **({"full_text": full} if full else {})})], path=db)
+    with store._connect(db) as conn:
+        assert tuple(conn.execute("SELECT description, full_text FROM listings").fetchone()) == kept
+
+
+def test_an_address_two_ads_share_is_the_last_seens(db):
+    url = car().url
+    store.upsert_listings([(car(i).model_copy(update={"url": url}), FULL_EXTRA) for i in "123"], path=db)
+    with store._connect(db) as conn:
+        for i, seen in (("1", 10), ("2", 30), ("3", 20)):
+            conn.execute("UPDATE listings SET last_seen_at=? WHERE id=?", (seen, i))
+    assert store.id_at(url, path=db) == "2"
+    assert store.id_at("https://x/9", path=db) is None
+
+
+def test_an_older_file_does_not_know_whose_words_it_holds(tmp_path):
+    path = tmp_path / "v9.db"
+    v9_file(path)
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO listings (id, site, first_seen_at, last_seen_at, description) "
+                 "VALUES ('a', 'leboncoin', 1, 1, 'Immeuble…')")
+    conn.commit()
+    conn.close()
+    store._initialized.discard(str(path))
+    with store._connect(path) as c:
+        assert tuple(c.execute("SELECT description, full_text FROM listings").fetchone()) == (
+            "Immeuble…", None)

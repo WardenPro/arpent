@@ -301,6 +301,14 @@ def _cached_texts(ids: list[str]) -> dict[str, str]:
         return {}
 
 
+def _cached_cut(ids: list[str]) -> set[str]:
+    from ..tools.cache_search import cut_short
+    try:
+        return cut_short(ids)
+    except Exception:  # noqa: BLE001 — no cache: no text either, which is said already
+        return set()
+
+
 def present_listings(args: dict[str, Any], exists: Exists) -> tuple[str, Optional[dict[str, Any]]]:
     """(answer for the model, block for the front or None when refused)."""
     ids = [str(i) for i in args.get("listing_ids") or []][:MAX_IDS]
@@ -406,8 +414,8 @@ def _number(v: Any) -> Optional[float]:
     return float(v) if v == v and abs(v) < 1e12 else None  # NaN and absurd values out
 
 
-def present_cashflow(args: dict[str, Any], exists: Exists,
-                     texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
+def present_cashflow(args: dict[str, Any], exists: Exists, texts: Texts = _cached_texts,
+                     cut: Exists = _cached_cut) -> tuple[str, Optional[dict[str, Any]]]:
     """The site does the sums (`tools.cashflow`): the card never shows a figure
     the model computed, and its ads are checked like `present_listings`'."""
     title = str(args.get("title") or "").strip()[:80]
@@ -424,17 +432,20 @@ def present_cashflow(args: dict[str, Any], exists: Exists,
     # Kept in the card as the model gave them: the card is computed again from
     # them when the person changes a figure (`edit_cashflow`).
     terms = {k: v for k in TERMS if (v := args.get(k)) is not None}
-    entries = [{"label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
+    entries: list[dict[str, Any]] = [{"label": str(r.get("label") or "").strip()[:60] or f"Bien {n}",
                 "listing_id": str(r["listing_id"]) if r.get("listing_id") else None,
                 "rent_note": str(r.get("rent_note") or "").strip()[:80],
                 "inputs": _inputs(r)}
                for n, r in enumerate(rentals, 1)]
     ads = texts(ids) if ids else {}
+    partial = cut(ids) if ids else set()
     try:
         # equivalent mutant: one entry per rental, made from that same list
         for n, (e, r) in enumerate(zip(entries, rentals, strict=True), 1):
             if ad := ads.get(str(e["listing_id"])):
                 e["ad"] = _ad(ad, r.get("reading"), n)
+                if e["listing_id"] in partial:
+                    e["ad"]["partial"] = True
         block, summaries = cashflow_block(title, str(args.get("subtitle") or "")[:120],
                                           terms, entries, lambda ids: ads)
     except _Refused as e:
@@ -946,7 +957,8 @@ def readable(message: str) -> str:
 
 def handle(name: str, args: dict[str, Any], exists: Exists,
            history: History = _price_history,
-           texts: Texts = _cached_texts) -> tuple[str, Optional[dict[str, Any]]]:
+           texts: Texts = _cached_texts,
+           cut: Exists = _cached_cut) -> tuple[str, Optional[dict[str, Any]]]:
     if name == "present_search_form":
         return present_search_form(args)
     if name == "present_listings":
@@ -956,7 +968,7 @@ def handle(name: str, args: dict[str, Any], exists: Exists,
     if name == "present_chart":
         return present_chart(args)
     if name == "present_cashflow":
-        return present_cashflow(args, exists, texts)
+        return present_cashflow(args, exists, texts, cut)
     return _error(f"outil d'interface inconnu : {name}"), None
 
 

@@ -345,7 +345,7 @@ def _listing(rng: random.Random, n: int, town: tuple, kind: str, now: int) -> di
         "zipcode": zipcode, "city": city, "department": dep, "insee_code": insee,
         # Fixed offsets from now: « Nouvelle annonce » and the recent sort are stable.
         "first_seen_at": now - (n % 9) * 86400, "last_seen_at": now - n * 60,
-        "description": desc,
+        "description": desc, "full_text": 1,
         "images": json.dumps([f"https://img.leboncoin.fr/demo/{n}-{k}.jpg" for k in range(n % 6)]) or None,
     }
 
