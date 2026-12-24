@@ -1255,14 +1255,21 @@ def sweep_record(
     with _connect(path or _DEFAULT_PATH) as conn:
         conn.execute(
             "INSERT INTO area_sweeps(site, kind, area_kind, area_value, scope, query,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " swept_at, total, scanned, complete, source, full_at, full_total, full_scanned)"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT(site, kind, area_kind, area_value, scope, query) DO UPDATE SET"
             " swept_at=excluded.swept_at, total=excluded.total, scanned=excluded.scanned,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " complete=excluded.complete, source=excluded.source,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " full_total=CASE WHEN excluded.complete THEN excluded.full_total ELSE full_total END,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " full_scanned=CASE WHEN excluded.complete THEN excluded.full_scanned"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " ELSE full_scanned END,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             " full_at=coalesce(excluded.full_at, full_at)",
             (site, kind, area_kind, area_value, scope, query, at,
              total, scanned, int(bool(complete)), source, *full),

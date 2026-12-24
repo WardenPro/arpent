@@ -100,7 +100,7 @@ def test_followed_takes_a_whole_reading_and_a_fresh_one(world):
 
 @pytest.mark.parametrize("full,last,status,missing", [
     (30.01, 0, "partial", ["full_read"]),
-    (10, 2.01, "partial", ["fresh"]),
+    (10, 2.0002, "partial", ["fresh"]),  # seventeen seconds too old
     (31, 3, "partial", ["full_read", "fresh"]),
 ])
 def test_what_a_partial_lacks(world, full, last, status, missing):
@@ -116,6 +116,12 @@ def test_ads_gone_and_old_readings_follow_nothing(world):
     assert nancy()["status"] == "none" and nancy()["read_at"] == NOW - 31 * DAY
     ad(world, "gone-lately", first=90, last=30, removed=True)
     assert nancy()["status"] == "partial" and nancy()["ads"] == 0
+
+
+def test_one_ad_still_listed_is_enough_to_know_the_town(world):
+    ad(world, "alone", first=90, last=31)
+    out = nancy()
+    assert (out["status"], out["ads"]) == ("partial", 1)
 
 
 def test_an_empty_reading_counts(world):
