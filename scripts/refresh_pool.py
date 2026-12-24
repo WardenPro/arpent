@@ -1,8 +1,9 @@
 """Re-scrape canonical searches to keep the listings cache warm.
 
 Cron-friendly: runs through a fixed list of (kind, brand/model, department)
-combos, persists each result via `store.upsert_listings`, then marks
-listings that disappeared from the sweep as removed.
+combos and persists each result via `store.upsert_listings`. Marks no listing
+as removed unless `--mark-missing` is given: the worker does that, from the
+photos (`arpent/liveness.py`).
 
 Typical schedule: every 6h via cron. Cost ≈ N×pages × $0.0015 (Web
 Unlocker) or ≈ $0.015 (residential proxy).
