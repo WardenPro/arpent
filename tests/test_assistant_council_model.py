@@ -245,3 +245,4 @@ def test_the_specialists_may_write_as_long_as_their_model_allows(monkeypatch):
     spec = config.ModelSpec(max_output=262_144)
     service._council(assistant, None, "eco/petit", FakeProvider(SCRIPT), spec)
     assert made[0]["max_tokens"] == 262_144
+    assert made[0]["read_pages"] == 0  # no page is paid for unless the caller says so
