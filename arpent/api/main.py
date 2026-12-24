@@ -8,6 +8,8 @@ reused as they are, at the absolute paths its JS already fetches.
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
@@ -39,6 +41,14 @@ from .routers import (
 from .upload_limit import UploadLimit
 
 
+@asynccontextmanager
+async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
+    yield
+    pool = getattr(application.state, "turns", None)  # none before the first message
+    if pool is not None:
+        await pool.close()
+
+
 def create_app(*, require_auth: bool = True) -> FastAPI:
     """`require_auth=False` is for tests of features other than access
     control; every deployed entry point uses the default."""
@@ -48,6 +58,7 @@ def create_app(*, require_auth: bool = True) -> FastAPI:
         docs_url="/api/docs",
         redoc_url=None,
         openapi_url="/api/openapi.json",
+        lifespan=_lifespan,
     )
     application.include_router(health.router)
     application.include_router(meta.router)

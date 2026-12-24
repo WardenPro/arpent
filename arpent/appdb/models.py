@@ -438,6 +438,9 @@ class AgentRun(Base):
     error: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     created_at: Mapped[int] = mapped_column(Integer, default=now)
     started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # The last sign of life of the process answering it (`runs.watch`): a run that
+    # stops giving any was left by a process that died, and is ended (`runs.sweep`).
+    alive_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     finished_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # Set when a schedule made this run: the occurrence (epoch seconds) it answers.
     schedule_id: Mapped[Optional[str]] = mapped_column(

@@ -29,6 +29,12 @@ def single_worker_problem() -> str | None:
             "débit en mémoire du processus) ; retirez la variable ou mettez 1")
 
 
+# `docker stop` kills after 10 s. Uvicorn waits for the open streams, and an answer
+# lasts minutes: cut them first, which leaves time to close the answers being
+# written (`turns.Turns.close`).
+SHUTDOWN_GRACE_S = 5
+
+
 def _serve(args: argparse.Namespace) -> None:
     if not 1 <= args.port <= 65535:
         sys.exit("port must be 1..65535")
@@ -48,7 +54,8 @@ def _serve(args: argparse.Namespace) -> None:
     # peers ARPENT_TRUSTED_PROXIES names (main.trusted_proxies).
     # workers=1: uvicorn would otherwise read WEB_CONCURRENCY itself.
     uvicorn.run("arpent.api.main:app", host=args.host, port=args.port, log_config=None,
-                proxy_headers=False, workers=1)
+                proxy_headers=False, workers=1,
+                timeout_graceful_shutdown=SHUTDOWN_GRACE_S)
 
 
 def _create_admin(args: argparse.Namespace) -> None:

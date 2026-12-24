@@ -8,14 +8,19 @@ shows what was already said.
 
 The turn runs on its own (`assistant/turns.py`): the stream follows it, and
 a browser that leaves does not stop it. `GET /chats/{id}` then says it is
-still `pending`, since when, until the answer is stored.
+still `pending`, since when, until the answer is stored; `GET
+/chats/{id}/stream` follows it again: a `turn` event with everything said so
+far, then the same events as they come. A comment line every `PING_S` of
+silence tells both ends that the connection still holds.
 """
 from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from functools import partial
 from typing import Annotated, Any, Optional
 
+from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
@@ -47,6 +52,10 @@ DB = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(current_user)]
 ChatId = Annotated[str, Path(max_length=32, pattern=r"^[a-f0-9]{32}$")]
 MAX_CHATS_LISTED = 100
+# Silence is long while specialists work: proxies and phone networks drop a quiet
+# connection, and the page takes a longer one for lost (`SILENCE_MS`, sse.ts).
+PING_S = 15.0
+PING = ": ping\n\n"
 _404: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
 # A body that is not JSON at all is refused before validation, with a 400.
 _400: dict[int | str, dict[str, Any]] = {400: {"model": ApiError}}
@@ -111,30 +120,30 @@ def create_chat(body: ChatCreate, db: DB, user: CurrentUser) -> Any:
     return chat
 
 
-def _display(row: ChatMessage) -> ChatMessageOut | None:
-    """What the page redraws: the user's words and the assistant's answers;
-    tool plumbing stays in the database."""
-    if row.role == "user" or (row.role == "assistant" and (row.content or row.meta)):
-        meta = json.loads(row.meta or "{}")
-        return ChatMessageOut(id=row.id, role=row.role, content=row.content,
-                              tools=meta.get("tools", []), blocks=meta.get("blocks", []),
-                              documents=meta.get("documents", []),
-                              search_form=meta.get("search_form"),
-                              stopped=bool(meta.get("stopped")), created_at=row.created_at)
-    return None
+def _display(row: ChatMessage) -> ChatMessageOut:
+    """What the page redraws of a message it shows (`turns.SHOWN`)."""
+    meta = json.loads(row.meta or "{}")
+    return ChatMessageOut(id=row.id, role=row.role, content=row.content,  # type: ignore[arg-type]
+                          tools=meta.get("tools", []), blocks=meta.get("blocks", []),
+                          documents=meta.get("documents", []),
+                          search_form=meta.get("search_form"),
+                          stopped=bool(meta.get("stopped")), created_at=row.created_at)
 
 
 @router.get("/chats/{chat_id}", response_model=ChatDetail, responses=_404)
 def get_chat(chat_id: ChatId, db: DB, user: CurrentUser) -> Any:
     chat = _own_chat(db, user, chat_id)
-    rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id)
-                      .order_by(ChatMessage.id)).all()
     runs.sweep(db)
     run = turns.pending(db, chat.id)
+    # After the run: an answer that ends in between is then read whole, and only said
+    # to be pending once too often. The other way round, it would be missing.
+    rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat.id, turns.SHOWN)
+                      .order_by(ChatMessage.id)).all()
     return ChatDetail(
-        chat=_out(chat, run is not None), messages=[m for m in map(_display, rows) if m],
+        chat=_out(chat, run is not None), messages=[_display(r) for r in rows],
         pending=PendingOut(status=run.status, created_at=run.created_at,
-                           started_at=run.started_at) if run else None)
+                           started_at=run.started_at) if run else None,
+        failure=None if run else turns.failure(db, chat.id))
 
 
 @router.patch("/chats/{chat_id}", response_model=ChatOut, responses={**_400, **_404})
@@ -210,21 +219,48 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         run = turns.begin(db, chat, body.text, body.model, body.council_model)
     except turns.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
-    return StreamingResponse(_stream(running(request), helper, run.id, user.id, chat_id, body,
-                                     form),
-                             media_type="text/event-stream",
+    # Started here, on the event loop, and not by the response: a browser gone before
+    # the first byte never reads it, and the conversation stayed « en cours » with
+    # nobody answering.
+    follower = from_thread.run_sync(partial(
+        running(request).start, helper, run.id, user.id, chat_id, body.text, body.model,
+        list(dict.fromkeys(body.document_ids)), form))
+    return _streamed(_events(follower))
+
+
+@router.get("/chats/{chat_id}/stream",
+            responses={**_404, 200: {"content": {"text/event-stream": {}}, "description": "Flux SSE"},
+                       204: {"description": "Aucune réponse à suivre ici"}})
+def follow_answer(chat_id: ChatId, request: Request, db: DB, user: CurrentUser) -> Response:
+    """Reprend le flux de la réponse en cours : d'abord tout ce qu'elle a déjà dit (`turn`),
+    puis la suite. 204 quand ce processus n'écrit rien dans cette conversation : réponse
+    terminée, ou écrite par le worker ; `GET /chats/{id}` dit alors où elle en est."""
+    chat = _own_chat(db, user, chat_id)
+    run = turns.pending(db, chat.id)
+    live = running(request).live.get(run.id) if run else None
+    if run is None or live is None:
+        return Response(status_code=204)
+    head = {"question": run.question, "started_at": run.started_at, "baseline": live.baseline}
+    db.rollback()  # the stream lasts as long as the answer: no database connection held for it
+    return _streamed(_rejoin(live, head))
+
+
+def _streamed(chunks: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(chunks, media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no"})
 
 
-async def _stream(pool: turns.Turns, helper: service.Assistant, run_id: str, user_id: str,
-                  chat_id: str, body: MessageIn,
-                  form: Optional[dict[str, Any]] = None) -> AsyncIterator[str]:
-    # The turn is its own task: when the browser leaves, this generator is
-    # closed and the turn goes on, writing to the database.
-    follower = pool.start(helper, run_id, user_id, chat_id, body.text, body.model,
-                          list(dict.fromkeys(body.document_ids)), form)
-    async for ev in follower.events():
-        yield _sse(ev.type, ev.data)
+async def _events(follower: turns.Follower) -> AsyncIterator[str]:
+    # When the browser leaves, this generator is closed and the turn goes on.
+    async for ev in follower.events(PING_S):
+        yield PING if ev.type == "ping" else _sse(ev.type, ev.data)
+
+
+async def _rejoin(live: turns.Live, head: dict[str, Any]) -> AsyncIterator[str]:
+    follower, said = live.follow(), live.said()  # no await between them: nothing falls in the gap
+    yield _sse("turn", {**head, "events": [{"event": e.type, "data": e.data} for e in said]})
+    async for chunk in _events(follower):
+        yield chunk
 
 
 # A figure the calculator refuses (charges above the rent, 60 % of upkeep…): a 400

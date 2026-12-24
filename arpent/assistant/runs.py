@@ -10,9 +10,12 @@ The worker claims queued questions, including scheduled ones.
 - **The answer is a conversation.** `enqueue` creates the chat; the worker
   answers in it with `service.answer`, the very code of a chat turn — same
   tool ceiling, same paid-search rule, same usage and quota accounting.
-- **Tried once.** A run cut short (worker stopped, `RUN_TIMEOUT_S` passed)
+- **Tried once.** A run cut short (process stopped, `RUN_TIMEOUT_S` passed)
   ends `error`: it may already have spent paid searches, so it is never
   replayed behind anyone's back. The person can send it again.
+- **Alive or ended.** Whoever answers a run says so every `BEAT_S` (`alive_at`).
+  A process killed mid-answer says nothing any more: within `DEAD_S`, `sweep` ends
+  its runs, and the page tells the person instead of « réfléchit » for ever.
 - **Stopped on demand.** `stop` marks a run `stopped` in the database; whoever
   answers it — this API process or a worker — sees it within `STOP_POLL_S`
   (`watch`) and cancels the turn, which keeps what was already written.
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -41,9 +45,11 @@ RUN_TIMEOUT_S = 900
 # turn is cut, answer or not.
 ANSWER_MARGIN_S = 120
 STOP_POLL_S = 1.0
+BEAT_S = 10.0
+DEAD_S = 60  # several beats missed, not one: a database busy for a moment is not a death
 PENDING = ("queued", "running")
 MAX_PENDING_PER_USER = 5
-INTERRUPTED = "interrompu : le worker s'est arrêté pendant la réponse, renvoyez la question"
+INTERRUPTED = "le site s'est arrêté pendant que cette réponse s'écrivait : renvoyez la question"
 
 
 class TooManyRuns(Exception):
@@ -128,7 +134,7 @@ def claim(db: Session, at: Optional[int] = None) -> Optional[str]:
                              .order_by(AgentRun.created_at, AgentRun.id).limit(5)).all():
         taken = db.execute(update(AgentRun).where(AgentRun.id == run_id,
                                                   AgentRun.status == "queued")
-                           .values(status="running", started_at=at))
+                           .values(status="running", started_at=at, alive_at=at))
         db.commit()
         if taken.rowcount == 1:  # type: ignore[attr-defined]
             return run_id
@@ -136,10 +142,12 @@ def claim(db: Session, at: Optional[int] = None) -> Optional[str]:
 
 
 def sweep(db: Session, at: Optional[int] = None) -> int:
-    """Runs left `running` past their timeout by a worker that died: ended."""
+    """Runs left `running` by a process that died (no sign of life for `DEAD_S`),
+    or past their timeout: ended."""
     at = now() if at is None else at
     done = db.execute(update(AgentRun).where(
-        AgentRun.status == "running", AgentRun.started_at < at - RUN_TIMEOUT_S - 60)
+        AgentRun.status == "running",
+        or_(AgentRun.alive_at < at - DEAD_S, AgentRun.started_at < at - RUN_TIMEOUT_S - 60))
         .values(status="error", error=INTERRUPTED, finished_at=at))
     db.commit()
     return int(done.rowcount or 0)  # type: ignore[attr-defined]
@@ -166,10 +174,31 @@ def stopped(run_id: str) -> bool:
         return _status(db, run_id) == "stopped"
 
 
+def beat(run_id: str, at: Optional[int] = None) -> None:
+    """Say that this run is still being answered."""
+    with appdb.session() as db:
+        db.execute(update(AgentRun).where(AgentRun.id == run_id, AgentRun.status == "running")
+                   .values(alive_at=now() if at is None else at))
+        db.commit()
+
+
 async def watch(run_id: str, task: asyncio.Task[Any], every: Optional[float] = None) -> None:
     """Cancel `task` once its run is stopped: the stop may be asked of another
-    process than the one answering (the worker answers background runs)."""
-    while not stopped(run_id):
+    process than the one answering (the worker answers background runs). Until
+    then, say every `BEAT_S` that the run is alive. A database busy or away for a
+    moment is tried again: the stop button and the beats both hang on this loop."""
+    beaten = time.monotonic()
+    while True:
+        try:
+            if stopped(run_id):
+                break
+            # equivalent mutant: `>`, two readings of the clock are never exactly BEAT_S apart
+            if time.monotonic() - beaten >= BEAT_S:
+                # In a thread: the write may wait for another one's lock.
+                await asyncio.to_thread(beat, run_id)
+                beaten = time.monotonic()
+        except Exception as e:  # noqa: BLE001 — any database error: the next look retries
+            log.warning("run %s: not watched for a moment: %s", run_id, type(e).__name__)
         await asyncio.sleep(STOP_POLL_S if every is None else every)
     task.cancel()
 

@@ -558,6 +558,28 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/chats/{chat_id}/stream': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Follow Answer
+     * @description Reprend le flux de la réponse en cours : d'abord tout ce qu'elle a déjà dit (`turn`),
+     *     puis la suite. 204 quand ce processus n'écrit rien dans cette conversation : réponse
+     *     terminée, ou écrite par le worker ; `GET /chats/{id}` dit alors où elle en est.
+     */
+    get: operations['follow_answer_api_v1_chats__chat_id__stream_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/documents': {
     parameters: {
       query?: never
@@ -1982,6 +2004,8 @@ export interface components {
     /** ChatDetail */
     ChatDetail: {
       chat: components['schemas']['ChatOut']
+      /** Failure */
+      failure?: string | null
       /** Messages */
       messages: components['schemas']['ChatMessageOut'][]
       pending?: components['schemas']['PendingOut'] | null
@@ -6496,6 +6520,63 @@ export interface operations {
       }
       /** @description Conflict */
       409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  follow_answer_api_v1_chats__chat_id__stream_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        chat_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Flux SSE */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': unknown
+          'text/event-stream': unknown
+        }
+      }
+      /** @description Aucune réponse à suivre ici */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+      /** @description Not Found */
+      404: {
         headers: {
           [name: string]: unknown
         }

@@ -3,8 +3,9 @@ no network, fully deterministic.
 
 A script is a list of turns; each `stream()` call plays the next one. A turn is
 `{"text": "..."}`, `{"tool_calls": [{"name": ..., "arguments": {...}}]}`, or
-both; `{"error": "..."}` makes the provider fail. The last turn repeats once
-the script runs out, so a short script can drive a long conversation.
+both; `{"error": "..."}` makes the provider fail; `"pace_s": 0.3` waits that long
+after each word, as a real model does. The last turn repeats once the script runs
+out, so a short script can drive a long conversation.
 
 A script may also be `{"default": [...], "roles": {"<agent name>": [...]}}`:
 a call whose system prompt says « # Ton rôle : <agent name> » plays that
@@ -29,6 +30,7 @@ script too: it does not use up a turn.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -112,6 +114,8 @@ class FakeProvider:
         words = text.split(" ") if text else []
         for i, word in enumerate(words):
             yield TextDelta(word if i == len(words) - 1 else word + " ")
+            if "pace_s" in step:
+                await asyncio.sleep(step["pace_s"])
         calls: list[dict[str, Any]] = list(step.get("tool_calls") or [])
         for i, c in enumerate(calls):
             yield ToolCall(c.get("id", f"fake_{self.turn}_{i}"), c["name"], c.get("arguments", {}))

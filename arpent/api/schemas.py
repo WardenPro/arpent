@@ -1476,6 +1476,8 @@ class ChatDetail(BaseModel):
     chat: ChatOut
     messages: list[ChatMessageOut]
     pending: Optional[PendingOut] = None
+    # Why the last question got no answer (the site stopped, the model refused it).
+    failure: Optional[str] = None
 
 
 DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]

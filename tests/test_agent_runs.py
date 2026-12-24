@@ -205,14 +205,19 @@ def test_a_run_left_running_by_a_dead_worker_is_ended_not_replayed():
     run = _queue(c)
     with db.session() as s:
         runs.claim(s, at=1000)
-        assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S) == 0
+        assert s.get(AgentRun, run["id"]).alive_at == 1000
+        assert runs.sweep(s, at=1000 + runs.DEAD_S) == 0
+        # Alive, but past its time: ended all the same.
+        runs.beat(run["id"], at=1000 + runs.RUN_TIMEOUT_S)
+        assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S + 60) == 0
+        runs.beat(run["id"], at=1000 + runs.RUN_TIMEOUT_S + 60)
         assert runs.sweep(s, at=1000 + runs.RUN_TIMEOUT_S + 61) == 1
         assert runs.claim(s) is None
         assert runs.finish(s, run["id"], None) is None
     assert _await(runs.execute(app.state.assistant, run["id"])) == "error"
     assert not fake.seen
     got = c.get(f"/api/v1/runs/{run['id']}").json()
-    assert got["status"] == "error" and "interrompu" in got["error"]
+    assert got["status"] == "error" and got["error"] == runs.INTERRUPTED
 
 
 def test_the_worker_drains_the_queue(monkeypatch):
