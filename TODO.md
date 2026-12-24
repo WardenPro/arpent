@@ -377,8 +377,10 @@ que le reste de l'outil ne peut pas voir aujourd'hui.
 - [ ] **Copie hors machine.** `~/arpent-backups/` est sur le même disque
       (`/dev/sda1`) que la base : ça protège d'une migration ratée, d'un bug ou
       d'une suppression, pas d'une panne de disque.
-- [ ] **Activer le timer de refresh** (`ops/arpent-refresh.timer`) — c'est
-      désormais le maillon qui bloque tout le reste. `price_history` porte
+- [ ] **Activer le timer de refresh** (`ops/arpent-refresh.timer`) — le
+      worker relit déjà les favoris et les zones des recherches suivies
+      (`arpent/worker/prices.py`) ; le timer y ajoute le 74 et le 01. Mesuré
+      avant cette relecture : `price_history` porte
       14 359 lignes pour 14 336 annonces, soit **une observation chacune** :
       la vue `price_cuts` ne trouve que 23 mouvements de prix sur toute la
       base, et `days_at_old_price` vaut 0 partout faute de ré-observation.
