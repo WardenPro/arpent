@@ -1,0 +1,13 @@
+{
+  "id": "P003",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Ici tout part en quelques heures, alors des alertes sur des annonces relues une fois par jour, je ne les paierais pas. La partie gratuite me suffit pour vérifier un prix quand j'ai un coup de cœur.",
+  "objection": "Le temps que je reçoive l'alerte, l'appart sera déjà visité par dix personnes ou vendu, et je ne sais même pas si ma ville est bien couverte.",
+  "would_change_my_mind": "Des alertes en quasi temps réel dans ma ville, avec des annonces d'autres sites que Leboncoin, pour que je les voie avant les autres.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 8,
+  "price_too_expensive": 12
+}

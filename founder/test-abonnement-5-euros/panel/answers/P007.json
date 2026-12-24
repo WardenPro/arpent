@@ -1,0 +1,13 @@
+{
+  "id": "P007",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et mon application qui les regroupe, que je regarde plusieurs fois par jour. Je jetterais un œil à la partie gratuite, mais payer 5 € pour des alertes relues une fois par jour, non.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas, et des annonces mises à jour une fois par jour arrivent après mes alertes actuelles.",
+  "would_change_my_mind": "Que la partie gratuite me prouve sur quelques semaines qu'elle repère de vraies bonnes affaires dans ma ville avec des comparables justes, et que les alertes de baisse de prix arrivent vite, sans me demander ni revenus ni documents.",
+  "price_too_cheap": 1,
+  "price_cheap": 2,
+  "price_expensive": 5,
+  "price_too_expensive": 8
+}

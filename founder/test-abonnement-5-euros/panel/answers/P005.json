@@ -1,0 +1,13 @@
+{
+  "id": "P005",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Là où je cherche, tout part en quelques heures : une alerte sur des annonces relues une fois par jour arrive trop tard pour que je paie. J'irai regarder le gratuit pour les comparables et l'écart au secteur.",
+  "objection": "Un bien très en dessous du marché cache souvent un problème, et les vraies bonnes affaires seront déjà parties quand le site me les montrera, surtout s'il s'appuie principalement sur Leboncoin.",
+  "would_change_my_mind": "Des alertes en moins d'une heure sur les nouvelles annonces et les baisses de prix dans ma ville, toutes les grandes sources comprises.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P006",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je prendrais la partie gratuite pour les comparables, mais mes mensualités, mon rendement et les ventes DVF, je les fais déjà dans mon tableur. Payer 5 € pour un prix d'offre que je ne peux pas encore vérifier, pas tout de suite.",
+  "objection": "Je ne sais pas comment le prix d'offre conseillé est calculé ni s'il est fiable dans mes villes, avec des annonces surtout Leboncoin relues seulement une fois par jour.",
+  "would_change_my_mind": "Vérifier sur un ou deux biens que j'ai visités que le prix conseillé est justifié, avec le détail du calcul et des comparables que je peux exporter dans mon tableur, et une bonne couverture de ma ville.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 8,
+  "price_too_expensive": 15
+}

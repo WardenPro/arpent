@@ -1,0 +1,108 @@
+{
+ "n": 20,
+ "seed": 2026,
+ "customer": {
+  "business": "Arpent (hypothèse testée : version gratuite, puis 5 € par mois avec quota)",
+  "target": "Particuliers en France qui cherchent un logement à acheter, à louer ou à mettre en location. Vous comptez en euros (tous les montants de cette fiche, votre revenu compris, sont en euros) et vous répondez en français. Dans cette étude, « acheter » (buys = true) veut dire payer au moins un mois à 5 € ; se servir seulement de la partie gratuite compte comme false. Les quatre prix demandés sont des prix par mois",
+  "where": "France",
+  "age": [
+   25,
+   60
+  ],
+  "segments": [
+   {
+    "name": "Primo-accédant",
+    "share": 0.35,
+    "income": [
+     28000,
+     62000
+    ]
+   },
+   {
+    "name": "Acheteur déjà propriétaire",
+    "share": 0.25,
+    "income": [
+     45000,
+     110000
+    ]
+   },
+   {
+    "name": "Investisseur locatif particulier",
+    "share": 0.25,
+    "income": [
+     40000,
+     130000
+    ]
+   },
+   {
+    "name": "Locataire qui cherche une location",
+    "share": 0.15,
+    "income": [
+     19000,
+     45000
+    ]
+   }
+  ],
+  "behaviours": [
+   {
+    "name": "Alertes gratuites partout",
+    "share": 0.2,
+    "how": "A des alertes sur Leboncoin, SeLoger et une application qui les regroupe, et les regarde plusieurs fois par jour."
+   },
+   {
+    "name": "Ne paie jamais une appli",
+    "share": 0.18,
+    "how": "Prend la version gratuite de tout, résilie avant la fin de l'essai."
+   },
+   {
+    "name": "Fait ses tableurs",
+    "share": 0.14,
+    "how": "Compare les biens dans un tableau, calcule mensualités et rendement, va chercher les ventes DVF."
+   },
+   {
+    "name": "Coup de cœur",
+    "share": 0.13,
+    "how": "Choisit sur les photos et la visite, les chiffres viennent après."
+   },
+   {
+    "name": "S'en remet aux pros",
+    "share": 0.11,
+    "how": "Passe par un agent immobilier et un courtier, et leur fait confiance."
+   },
+   {
+    "name": "Méfiant",
+    "share": 0.1,
+    "how": "Lit les avis et les mentions légales, vérifie qui est derrière un site avant de s'inscrire."
+   },
+   {
+    "name": "Paie pour gagner du temps",
+    "share": 0.08,
+    "how": "A déjà plusieurs abonnements, les garde s'ils servent chaque semaine."
+   },
+   {
+    "name": "Regarde sans être pressé",
+    "share": 0.06,
+    "how": "Ouvre les annonces par curiosité, le projet est pour dans un an ou deux."
+   }
+  ],
+  "objections": [
+   "Leboncoin et SeLoger m'envoient déjà des alertes gratuites",
+   "Les prix de vente DVF sont publics et gratuits",
+   "Un bien très en dessous du marché, c'est qu'il cache un problème",
+   "Une IA peut se tromper, et là on parle de l'achat de ma vie",
+   "Est-ce que toutes les annonces de ma ville y sont ?",
+   "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard",
+   "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas",
+   "Encore un abonnement que je vais oublier de résilier"
+  ],
+  "habits": [
+   "vous regardez les annonces le soir sur votre téléphone",
+   "vous avez déjà visité une dizaine de biens sans rien signer",
+   "vous cherchez à deux et vous vous envoyez les liens par messagerie",
+   "vous cherchez dans une ville moyenne où les annonces sont rares",
+   "vous cherchez dans une grande ville où tout part très vite",
+   "votre banque vient de vous donner une idée de votre budget"
+  ]
+ },
+ "pitch": "Arpent, un site (ordinateur et téléphone) pour trouver un logement à acheter ou à louer en France et savoir ce qu'il vaut.\nGratuit, sans carte bancaire : les annonces (surtout de Leboncoin) classées par écart avec les prix du secteur, la carte des prix, et un premier prix d'offre conseillé. Chaque fiche montre les ventes ou les loyers comparables, et signale ce qui peut expliquer un prix bas : travaux, bien occupé, viager, DPE.\n5 € par mois : les prix d'offre conseillés pour les autres biens, les alertes sur les nouvelles annonces et les baisses de prix, 10 favoris dont le prix est suivi, et 30 questions par mois à un assistant IA (« un T3 avec balcon à Nancy pour 200 000 € ? », « quel budget avec 3 800 € net ? »).\nLes annonces sont relues environ une fois par jour, pas en temps réel, et toutes les villes ne sont pas couvertes au même niveau.\nSans renouvellement automatique : vous payez un mois, il s'arrête tout seul."
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P019",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "La partie gratuite me donne déjà le classement, la carte et les ventes comparables ; les mensualités, le rendement et mon prix d'offre, je les calcule dans mon tableur avec DVF. Je n'ai pas besoin d'un assistant IA pour ça.",
+  "objection": "Je ne connais pas ce site : je ne sais pas comment ses prix conseillés sont calculés, et je ne vais pas lui confier mes revenus ni mes documents. Avec des annonces relues une fois par jour et des villes inégalement couvertes, je risque aussi de payer pour des alertes en retard.",
+  "would_change_my_mind": "Qu'après avoir testé la partie gratuite sur notre secteur, je voie que ses prix d'offre recoupent mes calculs DVF et qu'il repère des biens ou des baisses de prix avant nous, sans me demander mes revenus.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 8,
+  "price_too_expensive": 15
+}

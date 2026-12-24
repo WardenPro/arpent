@@ -1,0 +1,13 @@
+{
+  "id": "P016",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et une appli qui les regroupe, que je regarde plusieurs fois par jour. Pour une location, je ne vois pas pourquoi je paierais 5 € pour des alertes de plus.",
+  "objection": "Les annonces ne sont relues qu'une fois par jour et viennent surtout de Leboncoin : une bonne location part en quelques heures, donc mes alertes gratuites seront toujours plus rapides.",
+  "would_change_my_mind": "Des alertes quasi en temps réel, regroupant Leboncoin, SeLoger et les autres, et couvrant bien ma ville, pour me faire arriver avant les autres candidats.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

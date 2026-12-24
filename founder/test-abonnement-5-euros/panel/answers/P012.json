@@ -1,0 +1,13 @@
+{
+  "id": "P012",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je m'en tiens d'abord au gratuit : je ne sais pas encore qui est derrière le site, et dans ma ville où les annonces sont rares, je ne vois pas ce que 5 € m'apportent tant que je n'ai pas vérifié que mon secteur est bien couvert.",
+  "objection": "Une IA peut se tromper, et avec des annonces relues une fois par jour et une couverture inégale, je risque de me fier à un prix d'offre calculé sur trop peu de comparables pour ma ville.",
+  "would_change_my_mind": "Des mentions légales claires avec un éditeur identifiable, des avis vérifiables, et la preuve sur le gratuit que ma ville a assez de ventes et de loyers comparables et des prix conseillés cohérents ; là je paierais un mois quand je serais prêt à faire une offre.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

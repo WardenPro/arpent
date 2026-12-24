@@ -1,0 +1,222 @@
+[
+ {
+  "id": "P001",
+  "name": "Mason",
+  "age": 59,
+  "segment": "Primo-accédant",
+  "income": 61000,
+  "behaviour": "Coup de cœur",
+  "behaviour_how": "Choisit sur les photos et la visite, les chiffres viennent après.",
+  "objection": "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard",
+  "habit": "vous avez déjà visité une dizaine de biens sans rien signer"
+ },
+ {
+  "id": "P002",
+  "name": "Elle",
+  "age": 25,
+  "segment": "Primo-accédant",
+  "income": 39000,
+  "behaviour": "Alertes gratuites partout",
+  "behaviour_how": "A des alertes sur Leboncoin, SeLoger et une application qui les regroupe, et les regarde plusieurs fois par jour.",
+  "objection": "Encore un abonnement que je vais oublier de résilier",
+  "habit": "votre banque vient de vous donner une idée de votre budget"
+ },
+ {
+  "id": "P003",
+  "name": "Dana",
+  "age": 33,
+  "segment": "Primo-accédant",
+  "income": 47000,
+  "behaviour": "Coup de cœur",
+  "behaviour_how": "Choisit sur les photos et la visite, les chiffres viennent après.",
+  "objection": "Encore un abonnement que je vais oublier de résilier",
+  "habit": "vous cherchez dans une grande ville où tout part très vite"
+ },
+ {
+  "id": "P004",
+  "name": "Noah",
+  "age": 33,
+  "segment": "Primo-accédant",
+  "income": 61000,
+  "behaviour": "Méfiant",
+  "behaviour_how": "Lit les avis et les mentions légales, vérifie qui est derrière un site avant de s'inscrire.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ?",
+  "habit": "vous regardez les annonces le soir sur votre téléphone"
+ },
+ {
+  "id": "P005",
+  "name": "Ana",
+  "age": 51,
+  "segment": "Investisseur locatif particulier",
+  "income": 100000,
+  "behaviour": "Paie pour gagner du temps",
+  "behaviour_how": "A déjà plusieurs abonnements, les garde s'ils servent chaque semaine.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème",
+  "habit": "vous cherchez dans une grande ville où tout part très vite"
+ },
+ {
+  "id": "P006",
+  "name": "Nadia",
+  "age": 44,
+  "segment": "Primo-accédant",
+  "income": 45000,
+  "behaviour": "Fait ses tableurs",
+  "behaviour_how": "Compare les biens dans un tableau, calcule mensualités et rendement, va chercher les ventes DVF.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas",
+  "habit": "vous avez déjà visité une dizaine de biens sans rien signer"
+ },
+ {
+  "id": "P007",
+  "name": "Isla",
+  "age": 58,
+  "segment": "Acheteur déjà propriétaire",
+  "income": 97000,
+  "behaviour": "Alertes gratuites partout",
+  "behaviour_how": "A des alertes sur Leboncoin, SeLoger et une application qui les regroupe, et les regarde plusieurs fois par jour.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas",
+  "habit": "vous regardez les annonces le soir sur votre téléphone"
+ },
+ {
+  "id": "P008",
+  "name": "Tariq",
+  "age": 31,
+  "segment": "Acheteur déjà propriétaire",
+  "income": 70000,
+  "behaviour": "Ne paie jamais une appli",
+  "behaviour_how": "Prend la version gratuite de tout, résilie avant la fin de l'essai.",
+  "objection": "Les prix de vente DVF sont publics et gratuits",
+  "habit": "vous regardez les annonces le soir sur votre téléphone"
+ },
+ {
+  "id": "P009",
+  "name": "Caleb",
+  "age": 47,
+  "segment": "Locataire qui cherche une location",
+  "income": 36000,
+  "behaviour": "Ne paie jamais une appli",
+  "behaviour_how": "Prend la version gratuite de tout, résilie avant la fin de l'essai.",
+  "objection": "Leboncoin et SeLoger m'envoient déjà des alertes gratuites",
+  "habit": "vous regardez les annonces le soir sur votre téléphone"
+ },
+ {
+  "id": "P010",
+  "name": "Freya",
+  "age": 57,
+  "segment": "Primo-accédant",
+  "income": 44000,
+  "behaviour": "Paie pour gagner du temps",
+  "behaviour_how": "A déjà plusieurs abonnements, les garde s'ils servent chaque semaine.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ?",
+  "habit": "vous cherchez dans une ville moyenne où les annonces sont rares"
+ },
+ {
+  "id": "P011",
+  "name": "Sara",
+  "age": 45,
+  "segment": "Acheteur déjà propriétaire",
+  "income": 104000,
+  "behaviour": "Ne paie jamais une appli",
+  "behaviour_how": "Prend la version gratuite de tout, résilie avant la fin de l'essai.",
+  "objection": "Encore un abonnement que je vais oublier de résilier",
+  "habit": "vous cherchez dans une ville moyenne où les annonces sont rares"
+ },
+ {
+  "id": "P012",
+  "name": "Aria",
+  "age": 35,
+  "segment": "Investisseur locatif particulier",
+  "income": 54000,
+  "behaviour": "Méfiant",
+  "behaviour_how": "Lit les avis et les mentions légales, vérifie qui est derrière un site avant de s'inscrire.",
+  "objection": "Une IA peut se tromper, et là on parle de l'achat de ma vie",
+  "habit": "vous cherchez dans une ville moyenne où les annonces sont rares"
+ },
+ {
+  "id": "P013",
+  "name": "Jordan",
+  "age": 46,
+  "segment": "Acheteur déjà propriétaire",
+  "income": 75000,
+  "behaviour": "Fait ses tableurs",
+  "behaviour_how": "Compare les biens dans un tableau, calcule mensualités et rendement, va chercher les ventes DVF.",
+  "objection": "Une IA peut se tromper, et là on parle de l'achat de ma vie",
+  "habit": "votre banque vient de vous donner une idée de votre budget"
+ },
+ {
+  "id": "P014",
+  "name": "Rafael",
+  "age": 29,
+  "segment": "Investisseur locatif particulier",
+  "income": 89000,
+  "behaviour": "Coup de cœur",
+  "behaviour_how": "Choisit sur les photos et la visite, les chiffres viennent après.",
+  "objection": "Leboncoin et SeLoger m'envoient déjà des alertes gratuites",
+  "habit": "vous avez déjà visité une dizaine de biens sans rien signer"
+ },
+ {
+  "id": "P015",
+  "name": "Liam",
+  "age": 36,
+  "segment": "Investisseur locatif particulier",
+  "income": 44000,
+  "behaviour": "S'en remet aux pros",
+  "behaviour_how": "Passe par un agent immobilier et un courtier, et leur fait confiance.",
+  "objection": "Leboncoin et SeLoger m'envoient déjà des alertes gratuites",
+  "habit": "vous cherchez dans une ville moyenne où les annonces sont rares"
+ },
+ {
+  "id": "P016",
+  "name": "Sofia",
+  "age": 37,
+  "segment": "Locataire qui cherche une location",
+  "income": 32000,
+  "behaviour": "Alertes gratuites partout",
+  "behaviour_how": "A des alertes sur Leboncoin, SeLoger et une application qui les regroupe, et les regarde plusieurs fois par jour.",
+  "objection": "Leboncoin et SeLoger m'envoient déjà des alertes gratuites",
+  "habit": "vous avez déjà visité une dizaine de biens sans rien signer"
+ },
+ {
+  "id": "P017",
+  "name": "Poppy",
+  "age": 58,
+  "segment": "Locataire qui cherche une location",
+  "income": 25000,
+  "behaviour": "S'en remet aux pros",
+  "behaviour_how": "Passe par un agent immobilier et un courtier, et leur fait confiance.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème",
+  "habit": "vous avez déjà visité une dizaine de biens sans rien signer"
+ },
+ {
+  "id": "P018",
+  "name": "Yara",
+  "age": 36,
+  "segment": "Investisseur locatif particulier",
+  "income": 75000,
+  "behaviour": "Regarde sans être pressé",
+  "behaviour_how": "Ouvre les annonces par curiosité, le projet est pour dans un an ou deux.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas",
+  "habit": "vous cherchez dans une grande ville où tout part très vite"
+ },
+ {
+  "id": "P019",
+  "name": "Lena",
+  "age": 51,
+  "segment": "Acheteur déjà propriétaire",
+  "income": 101000,
+  "behaviour": "Fait ses tableurs",
+  "behaviour_how": "Compare les biens dans un tableau, calcule mensualités et rendement, va chercher les ventes DVF.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas",
+  "habit": "vous cherchez à deux et vous vous envoyez les liens par messagerie"
+ },
+ {
+  "id": "P020",
+  "name": "Pablo",
+  "age": 36,
+  "segment": "Primo-accédant",
+  "income": 40000,
+  "behaviour": "Alertes gratuites partout",
+  "behaviour_how": "A des alertes sur Leboncoin, SeLoger et une application qui les regroupe, et les regarde plusieurs fois par jour.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ?",
+  "habit": "vous cherchez dans une ville moyenne où les annonces sont rares"
+ }
+]

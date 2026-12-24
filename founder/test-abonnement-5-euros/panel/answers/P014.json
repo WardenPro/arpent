@@ -1,0 +1,13 @@
+{
+  "id": "P014",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà les alertes gratuites de Leboncoin et SeLoger, et moi je choisis sur les photos et la visite. La carte et le premier prix d'offre gratuits me suffisent pour voir ce que ça vaut.",
+  "objection": "Des annonces relues une fois par jour et qui viennent surtout de Leboncoin : les bons biens seront partis avant que l'alerte payante m'arrive.",
+  "would_change_my_mind": "Que j'aie un coup de cœur sur un bien précis et que je découvre que le prix d'offre conseillé gratuit ne peut pas s'appliquer à lui, ou des alertes en quasi temps réel sur plusieurs sites.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 8,
+  "price_too_expensive": 15
+}
