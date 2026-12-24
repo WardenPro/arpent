@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from datetime import datetime, timezone
 from typing import Optional
 
 from . import brd_secrets, store
@@ -36,6 +37,9 @@ log = logging.getLogger(__name__)
 # plan (pay-as-you-go residential is $8.40/GB, committed tiers are lower).
 UNLOCKER_USD_PER_REQUEST = float(os.getenv("BRD_UNLOCKER_USD_PER_REQ", "0.0015"))
 PROXY_USD_PER_GB = float(os.getenv("BRD_PROXY_USD_PER_GB", "8.40"))
+# A residential page (410 KB at $8.40/GB, see leboncoin._fetch_page), doubled for
+# the refused exits before it. An estimate: this route is billed by weight.
+_PROXY_PAGE_USD = 0.0066
 
 _BYTES_PER_GB = 1_073_741_824
 
@@ -56,6 +60,15 @@ class BudgetExceeded(RuntimeError):
     raises again. Callers should fall back to a free backend (local
     browser) or surface the ceiling to the user.
     """
+
+
+def utc_day(at: float) -> str:
+    return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def page_usd(backend: str) -> float:
+    """The most one page asked of this paid backend should cost."""
+    return UNLOCKER_USD_PER_REQUEST if backend == "unlocker" else _PROXY_PAGE_USD
 
 
 def max_usd() -> Optional[float]:

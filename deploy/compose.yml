@@ -65,6 +65,10 @@ services:
       # believed from the compose network only (the API port is not published).
       ARPENT_TRUSTED_PROXIES: ${ARPENT_SUBNET:-172.30.89.0/24}
       ARPENT_MCP_TOKEN: ${ARPENT_MCP_TOKEN:?set ARPENT_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
+      # Pages of ads read whole for members' questions (assistant/ad_pages.py),
+      # once BrightData is set up: their ceiling together in USD, 0 turns it off.
+      ARPENT_AD_PAGES_USD_PER_DAY: ${ARPENT_AD_PAGES_USD_PER_DAY:-0.10}
+      ARPENT_AD_PAGES_PER_USER: ${ARPENT_AD_PAGES_PER_USER:-20}
     volumes:
       - ${ARPENT_DATA_DIR:-./data}:/data
       - ${ARPENT_CONFIG_DIR:-./config}:/config:ro
@@ -113,6 +117,8 @@ services:
       ARPENT_PROVIDERS: /config/providers.yaml
       ARPENT_MCP_TOKEN: ${ARPENT_MCP_TOKEN:?set ARPENT_MCP_TOKEN in deploy/.env (openssl rand -hex 32)}
       ARPENT_RUNS_CONCURRENCY: ${ARPENT_RUNS_CONCURRENCY:-2}
+      ARPENT_AD_PAGES_USD_PER_DAY: ${ARPENT_AD_PAGES_USD_PER_DAY:-0.10}
+      ARPENT_AD_PAGES_PER_USER: ${ARPENT_AD_PAGES_PER_USER:-20}
       # Reference data in dvf.duckdb, built and refreshed by `arpent-init` at
       # start and every day (arpent/bootstrap.py): 0 turns it off, REFRESH=1
       # rebuilds everything at the next start.

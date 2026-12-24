@@ -765,7 +765,7 @@ def test_an_ad_is_still_read_when_a_search_no_longer_fits(base, monkeypatch):
         _fav(uid, lid)
     server = Server({"a": 1, "d": 1})
     with db.session() as s:
-        s.add(PriceWatchDay(day=prices.utc_day(time.time()), usd=0.003, favorites=2, areas=0,
+        s.add(PriceWatchDay(day=budget.utc_day(time.time()), usd=0.003, favorites=2, areas=0,
                             last_pass_at=0, ceiling_usd=0.0105))
         s.commit()
     result = run(server)
