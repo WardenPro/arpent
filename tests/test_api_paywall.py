@@ -104,6 +104,15 @@ def test_a_subscriber_asks_thirty_times_a_month(monkeypatch):
     assert r.json()["detail"].startswith("Vos 2 questions du mois sont utilisées : l'assistant repart")
 
 
+def test_the_cost_of_the_month_is_said_to_a_hundredth_of_a_cent():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "s@x.fr")
+    with db.session() as s:
+        s.add(Usage(user_id=_user("s@x.fr").id, model="m", cost_usd=0.123456, at=now()))
+        s.commit()
+    assert c.get("/api/v1/me/month").json()["spent_usd"] == 0.1235
+
+
 def test_the_month_counts_from_its_first_second_to_its_last():
     app, _ = app_with(SCRIPT)
     login(app, "s@x.fr")
@@ -129,7 +138,8 @@ def test_no_limit_leaves_the_gauge_to_the_cost():
     assert m.percent == 25 and not m.exhausted and not m.no_question_left
     # The cost of a month used up is not a question of offer: it comes back.
     spent = quota.Month(4, 0, 4, 0, DEC, questions=1, limit_questions=3, once=True)
-    assert spent.over_budget and "quota du mois" in quota.refusal(spent)
+    assert spent.over_budget
+    assert quota.refusal(spent).startswith("Votre quota du mois est atteint : l'assistant repart")
     asked = quota.Month(0, 0, 4, 0, DEC, questions=3, limit_questions=3)
     assert asked.exhausted and not asked.over_budget
 
@@ -249,6 +259,15 @@ def test_a_free_account_sees_the_offer_price_of_one_ad(offers):
     seen = len(offers)
     assert (c.get(_offer("a2")).status_code, c.post(_offer("a2")).status_code) == (402, 402)
     assert len(offers) == seen
+
+
+def test_the_trial_of_one_account_leaves_the_others_theirs(offers):
+    app, _ = app_with(SCRIPT)
+    one, two = (login(app, f"{who}@x.fr", subscribed=False) for who in ("one", "two"))
+    assert one.post(_offer("a1")).status_code == 200
+    assert _user("two@x.fr").offer_listing_id is None
+    assert two.post(_offer("a2")).status_code == 200
+    assert [_user(f"{who}@x.fr").offer_listing_id for who in ("one", "two")] == ["a1", "a2"]
 
 
 def test_a_subscriber_sees_them_all_and_spends_no_trial(offers):
