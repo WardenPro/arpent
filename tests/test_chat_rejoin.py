@@ -420,10 +420,11 @@ def test_a_killed_process_is_found_out_and_the_page_told():
                           tool_calls='[{"id": "t1", "name": "dvf"}]'))
         s.commit()
     assert c.get(f"/api/v1/chats/{chat_id}").json()["failure"] == runs.INTERRUPTED
-    # The next question frees the conversation of it.
+    # The next question frees the conversation of it, whichever was claimed last.
     with db.session() as s:
         run = turns.begin(s, s.get(Chat, chat_id), "Encore ?", None)
-        s.execute(update(AgentRun).where(AgentRun.id == run.id).values(created_at=AgentRun.created_at + 5))
+        s.execute(update(AgentRun).where(AgentRun.id == run.id)
+                  .values(created_at=AgentRun.created_at + 5, started_at=AgentRun.started_at - 5))
         s.commit()
         assert turns.failure(s, chat_id) is None
         runs.finish(s, run.id, None)
