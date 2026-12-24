@@ -8,17 +8,19 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import StringConstraints
 
-from ... import cars
+from ... import brd_secrets, cars, coverage
 from ...tools import borrowing, cache_search, environs, listing_budget, listing_offer, query_parse
 from ...tools.cache_search import CacheQuery
+from ...worker import prices
 from ..schemas import (
     ApiError,
+    Coverage,
     Environs,
     ListingBudget,
     ListingCard,
@@ -68,6 +70,22 @@ async def listing_cards(
 ) -> Any:
     """Les cartes de quelques annonces, dans l'ordre demandé (sélections de l'assistant)."""
     return await _run(cache_search.cards, ids)
+
+
+def coverage_of(commune: coverage.Commune, kind: coverage.Kind) -> dict[str, Any]:
+    """The proof, and whether an alert on the town would have it read every day
+    (`worker/prices.py`): only with a paid backend and a ceiling to spend."""
+    daily = bool(prices.ceiling_usd()) and prices.per_user() > 0 and brd_secrets.search_ready()
+    return {**coverage.of(commune, kind), "daily_reading": daily}
+
+
+@router.get("/coverage", response_model=Coverage, responses=_UNAVAILABLE)
+async def city_coverage(
+    city: Annotated[str, Query(min_length=1, max_length=100)],
+    kind: Literal["for_sale", "for_rent"] = "for_sale",
+) -> Any:
+    """Suivi d'une ville, telle que le filtre `city` la lit."""
+    return await _run(lambda: coverage_of(coverage.by_name(city), kind))
 
 
 ListingId = Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")]

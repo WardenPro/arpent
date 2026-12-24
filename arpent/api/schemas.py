@@ -730,6 +730,45 @@ class Living(BaseModel):
     caveats: list[str]
 
 
+class CoverageSource(BaseModel):
+    site: str
+    label: str
+    ads: int
+
+
+class FullRead(BaseModel):
+    """The last time every ad of the area was read: how many, out of those the
+    site announced."""
+    at: int
+    area: Literal["department", "zipcode", "city"]
+    area_value: str
+    read: Optional[int] = None
+    announced: Optional[int] = None
+
+
+class Coverage(BaseModel):
+    """How well a commune is followed. `followed`: read whole in the last 30
+    days, and something of it in the last 48 hours; `missing` says which of the
+    two a `partial` lacks. It under-claims: a reading that may have left a part
+    of the commune out does not count."""
+    name: str
+    kind: Literal["for_sale", "for_rent"]
+    status: Literal["followed", "partial", "none"]
+    missing: list[Literal["full_read", "fresh"]]
+    ads: int
+    new_ads: int = Field(description="annonces apparues depuis 7 jours")
+    sources: list[CoverageSource]
+    read_at: Optional[int] = None
+    full_read: Optional[FullRead] = None
+    delay_hours: Optional[float] = Field(
+        None, description="délai médian entre la mise en ligne et la première lecture, "
+                          "sur les annonces des 30 derniers jours ; null sous 5 annonces")
+    comparables: int = Field(description="ventes DVF, ou loyers relevés depuis un an")
+    daily_reading: bool = Field(
+        description="une recherche avec alerte sur cette ville y fait relire les annonces chaque jour")
+    caveats: list[str]
+
+
 class ZoneDoctors(BaseModel):
     radius_m: int
     n: int

@@ -6,13 +6,14 @@ from typing import Annotated, Any, Literal, Optional
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import Field
 
-from ... import living
+from ... import coverage, living
 from ...tools import map_building, map_communes, map_pois, map_sections, map_zones
 from ...tools.cache_search import CacheFilters
 from ..schemas import (
     ApiError,
     BuildingSheet,
     CommunesMap,
+    Coverage,
     Living,
     MapListings,
     MapPois,
@@ -20,7 +21,7 @@ from ..schemas import (
     SectionsMap,
     ZoneCompare,
 )
-from .listings import _UNAVAILABLE, _run
+from .listings import _UNAVAILABLE, _run, coverage_of
 
 router = APIRouter(prefix="/api/v1/map", tags=["map"])
 
@@ -105,6 +106,15 @@ async def living_conditions(insee: Annotated[str, Path(pattern=r"^\d[\dAB]\d{3}$
     if found is None:
         raise HTTPException(status_code=404, detail="commune inconnue")
     return found
+
+
+@router.get("/coverage/{insee}", response_model=Coverage, responses=_UNAVAILABLE)
+async def commune_coverage(
+    insee: Annotated[str, Path(pattern=r"^\d[\dAB]\d{3}$")],
+    kind: Literal["for_sale", "for_rent"] = "for_sale",
+) -> Any:
+    """Suivi d'une commune : annonces lues, dernière lecture, lecture complète, délai."""
+    return await _run(lambda: coverage_of(coverage.by_code(insee), kind))
 
 
 @router.get("/building", response_model=BuildingSheet)

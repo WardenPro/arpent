@@ -26,6 +26,8 @@ that the yields and the furnished premium are measured on.
 Every town has its living conditions (safety, hospitals, rank) beside the
 median of the communes of its size: the « Cadre de vie » of the map.
 
+Each town says how well its ads are followed (`READINGS`).
+
 Nothing here touches the network: photos are generated PNGs served by a
 patched image proxy (see server.py).
 """
@@ -473,12 +475,30 @@ def build_listings(path: Path, now: int) -> int:
     return len(rows)
 
 
+# What the site last read (arpent/coverage.py): two towns whole, days ago and with a
+# page since; Paris and Nancy only by their newest ads, so the « Suivi des annonces »
+# shows both verdicts; Bordeaux, which has no ad, the third.
+READINGS = [("La Ciotat", 3, True), ("Boulogne-Billancourt", 6, True),
+            ("Nancy", 0, False), ("Paris", 0, False)]
+
+
+def build_readings(path: Path, now: int) -> None:
+    for city, days, whole in READINGS:
+        for kind, ads in (("for_sale", 12), ("for_rent", 12 if city == "La Ciotat" else 4)):
+            store.sweep_record(
+                site="leboncoin", kind=kind, area_kind="city", area_value=city.lower(), scope="{}",
+                total=ads if whole else 180, scanned=ads if whole else 35, complete=whole,
+                swept_at=now - days * 86400 - 3600, path=path)
+
+
 def build(directory: Path, now: int | None = None) -> tuple[Path, Path]:
     """Writes `dvf.duckdb` and `listings.db` under `directory`."""
     directory.mkdir(parents=True, exist_ok=True)
     dvf, listings = directory / "dvf.duckdb", directory / "listings.db"
     build_dvf(dvf)
-    build_listings(listings, now or int(time.time()))
+    now = now or int(time.time())
+    build_listings(listings, now)
+    build_readings(listings, now)
     # The distances, as `python -m arpent.proximity` fills them in production.
     from arpent import proximity
 

@@ -2062,6 +2062,146 @@
         "title": "Consulted",
         "type": "object"
       },
+      "Coverage": {
+        "description": "How well a commune is followed. `followed`: read whole in the last 30\ndays, and something of it in the last 48 hours; `missing` says which of the\ntwo a `partial` lacks. It under-claims: a reading that may have left a part\nof the commune out does not count.",
+        "properties": {
+          "ads": {
+            "title": "Ads",
+            "type": "integer"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
+          "comparables": {
+            "description": "ventes DVF, ou loyers relevés depuis un an",
+            "title": "Comparables",
+            "type": "integer"
+          },
+          "daily_reading": {
+            "description": "une recherche avec alerte sur cette ville y fait relire les annonces chaque jour",
+            "title": "Daily Reading",
+            "type": "boolean"
+          },
+          "delay_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "délai médian entre la mise en ligne et la première lecture, sur les annonces des 30 derniers jours ; null sous 5 annonces",
+            "title": "Delay Hours"
+          },
+          "full_read": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "for_sale",
+              "for_rent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "full_read",
+                "fresh"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "new_ads": {
+            "description": "annonces apparues depuis 7 jours",
+            "title": "New Ads",
+            "type": "integer"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "followed",
+              "partial",
+              "none"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "status",
+          "missing",
+          "ads",
+          "new_ads",
+          "sources",
+          "comparables",
+          "daily_reading",
+          "caveats"
+        ],
+        "title": "Coverage",
+        "type": "object"
+      },
+      "CoverageSource": {
+        "properties": {
+          "ads": {
+            "title": "Ads",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "label",
+          "ads"
+        ],
+        "title": "CoverageSource",
+        "type": "object"
+      },
       "DepartmentOut": {
         "description": "A département of the overview: its €/m² and its active ads, all of\nthem, not only those in the box; `lat`/`lng` place its label inside its\noutline, `bbox` (west, south, east, north) is the outline's extent.",
         "properties": {
@@ -2649,6 +2789,57 @@
           }
         },
         "title": "FavoritePatch",
+        "type": "object"
+      },
+      "FullRead": {
+        "description": "The last time every ad of the area was read: how many, out of those the\nsite announced.",
+        "properties": {
+          "announced": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Announced"
+          },
+          "area": {
+            "enum": [
+              "department",
+              "zipcode",
+              "city"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "area_value": {
+            "title": "Area Value",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "integer"
+          },
+          "read": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read"
+          }
+        },
+        "required": [
+          "at",
+          "area",
+          "area_value"
+        ],
+        "title": "FullRead",
         "type": "object"
       },
       "FurnishingSide": {
@@ -12135,6 +12326,75 @@
         ]
       }
     },
+    "/api/v1/listings/coverage": {
+      "get": {
+        "description": "Suivi d'une ville, telle que le filtre `city` la lit.",
+        "operationId": "city_coverage_api_v1_listings_coverage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "city",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "City",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "for_sale",
+              "enum": [
+                "for_sale",
+                "for_rent"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Coverage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "City Coverage",
+        "tags": [
+          "listings"
+        ]
+      }
+    },
     "/api/v1/listings/parse": {
       "get": {
         "description": "Texte libre de la barre de recherche → filtres + puces retirables.",
@@ -12668,6 +12928,74 @@
           }
         },
         "summary": "Communes",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/api/v1/map/coverage/{insee}": {
+      "get": {
+        "description": "Suivi d'une commune : annonces lues, dernière lecture, lecture complète, délai.",
+        "operationId": "commune_coverage_api_v1_map_coverage__insee__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "insee",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d[\\dAB]\\d{3}$",
+              "title": "Insee",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "for_sale",
+              "enum": [
+                "for_sale",
+                "for_rent"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Coverage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Base DVF ou annonces indisponible"
+          }
+        },
+        "summary": "Commune Coverage",
         "tags": [
           "map"
         ]
