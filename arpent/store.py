@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS listings (
     -- saw: present | missing | unknown. `gone_votes` counts checks in a row that
     -- found every photo gone, `gone_since` is the first of them. A sighting by
     -- a search resets all three: the ad is online, whatever the photos said.
+    -- `no_photo` is an ad taken off the site because it has no photo to check.
     checked_at INTEGER,
     check_status TEXT,
     gone_votes INTEGER NOT NULL DEFAULT 0,
@@ -609,13 +610,20 @@ def posted_at_seconds(value: Optional[str]) -> Optional[int]:
     return int(when.timestamp())
 
 
+# `check_status` of an ad taken off the site for want of a photo to check
+# (liveness.retire_without_photos): nobody knows when it really left.
+NO_PHOTO = "no_photo"
+
+
 def days_online(row: dict[str, Any], now: Optional[float] = None) -> Optional[float]:
     """How long the ad has been (or was) on the market, in days.
 
     From the site's publication date when known, else from our first sighting
     (later than the real start: a floor, not the figure). To `removed_at` for a
-    removed ad, to now for an active one.
+    removed ad, to now for an active one. None for a `NO_PHOTO` ad.
     """
+    if row.get("check_status") == NO_PHOTO:
+        return None
     start = row.get("posted_at")
     if start is None:
         start = row.get("first_seen_at")

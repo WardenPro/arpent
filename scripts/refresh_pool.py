@@ -1,16 +1,17 @@
 """Re-scrape canonical searches to keep the listings cache warm.
 
 Cron-friendly: runs through a fixed list of (kind, brand/model, department)
-combos, persists each result via `store.upsert_listings`, then marks
-listings that disappeared from the sweep as removed.
+combos and persists each result via `store.upsert_listings`. Marks no listing
+as removed unless `--mark-missing` is given: the worker does that, from the
+photos (`arpent/liveness.py`).
 
-Typical schedule: every 6h via cron. Cost ≈ N×pages × $0.0015 (Web
-Unlocker) or ≈ $0.015 (residential proxy).
+Typical schedule: twice a day (ops/arpent-refresh.timer). Cost ≈ N×pages ×
+$0.0015 (Web Unlocker) or ≈ $0.015 (residential proxy).
 
 Usage:
     python scripts/refresh_pool.py                # default search set
-    python scripts/refresh_pool.py --pages 2      # broader sweep
-    python scripts/refresh_pool.py --config path  # YAML/JSON override
+    python scripts/refresh_pool.py --pages 5      # broader sweep (default 2)
+    python scripts/refresh_pool.py --config path  # JSON override
 """
 from __future__ import annotations
 
@@ -253,8 +254,8 @@ def main() -> int:
     # evidence at all, and with the old default of True the first scheduled run
     # would have marked ~11 340 of them removed. `store.mark_missing` now
     # refuses a mass-marking on its own, but a scheduled job should not be
-    # asking for one in the first place. Turn it on for a sweep that really did
-    # enumerate its scope (see `python -m arpent.indexer`).
+    # asking for one in the first place. Turn it on only with enough --pages to
+    # enumerate each search's scope.
     ap.add_argument("--mark-missing", action="store_true", default=False,
                     help="flag listings absent from the sweep as removed — only "
                          "sound if this sweep enumerated its whole scope")

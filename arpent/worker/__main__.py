@@ -18,7 +18,7 @@ before the queue is claimed.
 
 On the same tick, ARPENT_LIVENESS_BATCH cached ads (500 by default, 0 turns it
 off) are checked through their photos, for free (`arpent/liveness.py`), the
-favourites first; then whoever kept a removed ad in their favourites is told
+favourites first, and the ads stored without a photo leave the site; then whoever kept a removed ad in their favourites is told
 (`favorites.py`), as they are, with the alerts, of a favourite that got cheaper.
 
 On the same tick too, a few prices are read again through BrightData, up to
@@ -98,7 +98,8 @@ async def watch_tick(assistant: service.Assistant) -> watch.WatchPass:
 
 
 async def liveness_tick() -> liveness.Pass:
-    """The photo check, favourites first, then the removed favourites notified."""
+    """The ads without a photo off the site, the photo check, favourites first,
+    then the removed favourites notified."""
     if liveness.batch_size() == 0:
         return liveness.Pass()
 
@@ -110,7 +111,11 @@ async def liveness_tick() -> liveness.Pass:
         with appdb.session() as db:
             return favorites.notify_gone(db)
 
-    result = await liveness.run_once(priority=await asyncio.to_thread(favourite_ids))
+    kept = await asyncio.to_thread(favourite_ids)
+    bare = await asyncio.to_thread(liveness.retire_without_photos, kept)
+    if bare:
+        log.info("liveness: %d ad(s) without a photo taken off the site, kept as data", bare)
+    result = await liveness.run_once(priority=kept)
     told = await asyncio.to_thread(notify)
     if told:
         log.info("favorites: %d removed ad(s) notified", told)
