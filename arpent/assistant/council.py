@@ -127,6 +127,7 @@ class Council:
 
     async def _one(self, seed: agents.Seed,
                    question: str) -> tuple[dict[str, Any], list[loop.LoopEvent]]:
+        # equivalent mutant: left out, `allow_paid` is False by default
         policy = mcp_bridge.ToolPolicy(allow_paid=False, allowlist=frozenset(seed.tools),
                                        read_pages=self.read_pages)
         history = [Message("system", system_prompt(seed)), Message("user", question)]

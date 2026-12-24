@@ -744,6 +744,7 @@ WHOLE = "Immeuble de rapport, au centre.\nToiture à prévoir. Taxe foncière : 
     ((WHOLE, 1), ("", None), (WHOLE, 1)),
     # Its seller rewrote it: the new words, and no longer the whole of them.
     ((WHOLE, 1), ("Prix en baisse ! Immeuble…", None), ("Prix en baisse ! Immeuble…", 0)),
+    ((WHOLE, 1), ("Immeuble de rapport X", None), ("Immeuble de rapport X", 0)),
     # The ad's own page completes an extract, or replaces a longer text.
     (("Immeuble de rapport…", None), (WHOLE, 1), (WHOLE, 1)),
     ((WHOLE, None), ("Immeuble de rapport", 1), ("Immeuble de rapport", 1)),

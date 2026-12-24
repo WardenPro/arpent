@@ -1592,7 +1592,8 @@ async def rental_cashflow(
     # The ad, read once: what it says, and what the lots quote from it.
     found = await asyncio.to_thread(_cached_texts, [listing_id]) if listing_id else {}
     ad = for_card(found[listing_id]) if listing_id and found.get(listing_id) else None
-    partial = ad is not None and bool(await asyncio.to_thread(_cached_cut, [listing_id]))
+    partial = bool(listing_id and ad is not None
+                   and await asyncio.to_thread(_cached_cut, [listing_id]))
     try:
         if reading is not None:
             if ad is None or not listing_id:

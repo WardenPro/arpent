@@ -732,7 +732,9 @@ def _begins(stored: Optional[str], fresh: Optional[str]) -> bool:
     """Whether `fresh` says no more than the beginning of the `stored` words: the
     extract of a page of results, beside the text its own page gave. Other words
     are an ad its seller rewrote, and replace the old ones."""
+    # equivalent mutant: with nothing fresh, the merge keeps the stored words either way
     extract = " ".join((fresh or "").split()).rstrip(".… ")
+    # equivalent mutant: no ad begins with the made-up words put for a missing text
     return " ".join((stored or "").split()).startswith(extract)
 
 

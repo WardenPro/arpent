@@ -185,6 +185,8 @@ def test_the_site_reads_an_ads_page_for_an_admin_only(monkeypatch, slug, admin, 
     assert len(seen) == (2 if slug == agents.GENERAL.slug else 1)
     assert [p.read_pages for p in seen] == [pages] * len(seen)
     assert not any(p.permits("get_listing") for p in seen)  # no agent of ours lists it
+    # And were it on a specialist's list, it would still be refused.
+    assert [p.allow_paid for p in seen[1:]] == [False] * (len(seen) - 1)
 
 
 def test_an_agents_list_still_caps_paid_tools():
