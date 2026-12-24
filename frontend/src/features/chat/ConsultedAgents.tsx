@@ -25,7 +25,9 @@ export function ConsultedAgents({ tools, pending }: { tools: Tool[]; pending?: b
   const count = new Set(rows.map((r) => r.agent.agent)).size
   const s = count > 1 ? 's' : ''
   return (
-    <section
+    // A group, not a region: a conversation has several, and each would be the same landmark.
+    <div
+      role="group"
       aria-label="Spécialistes consultés"
       className="max-w-xl rounded-xl border border-line bg-panel px-3 py-2"
     >
@@ -41,7 +43,7 @@ export function ConsultedAgents({ tools, pending }: { tools: Tool[]; pending?: b
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   )
 }
 

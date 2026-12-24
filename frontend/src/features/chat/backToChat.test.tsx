@@ -84,7 +84,7 @@ async function open() {
     </Routes>,
     { path: `/chat/${CHAT.id}` },
   )
-  const picks = within(await screen.findByRole('region', { name: LISTINGS.title }))
+  const picks = within(await screen.findByRole('group', { name: LISTINGS.title }))
   await picks.findByRole('article')
   return { location, picks }
 }

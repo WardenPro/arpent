@@ -30,7 +30,7 @@ const row = (name: string) => {
 describe('ConsultedAgents', () => {
   it('names each specialist, the tools it ran and the question it was put', async () => {
     render(<ConsultedAgents tools={[{ ok: true, consulted: [BUDGET, ZONE] }]} />)
-    const block = screen.getByRole('region', { name: 'Spécialistes consultés' })
+    const block = screen.getByRole('group', { name: 'Spécialistes consultés' })
     expect(within(block).getByText('2 spécialistes consultés')).toBeInTheDocument()
     const budget = row('Le Conseiller budget')
     expect(budget.getByText('Capacité d’emprunt · Loyer estimé')).toBeInTheDocument()

@@ -249,7 +249,9 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
   }
 
   return (
-    <section
+    // A group, not a region: a conversation has several, and each would be the same landmark.
+    <div
+      role="group"
       aria-label={block.title}
       className="max-w-xl rounded-xl border border-line bg-panel p-3"
     >
@@ -288,7 +290,7 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
           </p>
         </div>
       </form>
-    </section>
+    </div>
   )
 }
 

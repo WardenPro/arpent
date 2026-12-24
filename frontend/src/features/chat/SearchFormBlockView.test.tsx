@@ -24,7 +24,7 @@ function draw(
 ) {
   const onSubmit = vi.fn()
   render(<SearchFormBlockView block={block} onSubmit={onSubmit} {...props} />)
-  return { card: screen.getByRole('region', { name: block.title }), onSubmit }
+  return { card: screen.getByRole('group', { name: block.title }), onSubmit }
 }
 
 const launch = () => screen.getByRole('button', { name: 'Lancer la recherche' })
@@ -590,7 +590,7 @@ describe('Messages and the search form', () => {
       shown,
       message(3, 'user', { content: 'Appartement · Mulhouse', search_form: sent }),
     ])
-    const card = screen.getByRole('region', { name: 'Votre appartement' })
+    const card = screen.getByRole('group', { name: 'Votre appartement' })
     expect(within(card).getByLabelText('Commune ou zone')).toHaveValue('Mulhouse')
     expect(within(card).getByRole('status')).toHaveTextContent('Recherche envoyée')
     expect(screen.getByText('Appartement · Mulhouse')).toBeInTheDocument()
@@ -629,7 +629,7 @@ describe('Messages and the search form', () => {
         error: null,
       },
     })
-    const card = screen.getByRole('region', { name: 'Votre appartement' })
+    const card = screen.getByRole('group', { name: 'Votre appartement' })
     expect(within(card).getByLabelText('Commune ou zone')).toHaveValue('Lyon')
     expect(within(card).getByRole('status')).toHaveTextContent('Recherche envoyée')
   })
@@ -684,7 +684,7 @@ describe('ChatPage and the search form', () => {
       }),
     })
     renderPage(<ChatPage />, { path: `/chat/${CHAT.id}`, route: '/chat/:id' })
-    const card = await screen.findByRole('region', { name: 'Votre appartement' })
+    const card = await screen.findByRole('group', { name: 'Votre appartement' })
     expect(within(card).getByRole('button', { name: 'Lancer la recherche' })).toBeDisabled()
   })
 
@@ -737,7 +737,7 @@ describe('ChatPage and the search form', () => {
       },
     })
     renderPage(<ChatPage />, { path: `/chat/${CHAT.id}`, route: '/chat/:id' })
-    const card = await screen.findByRole('region', { name: 'Votre appartement' })
+    const card = await screen.findByRole('group', { name: 'Votre appartement' })
     await userEvent.type(within(card).getByLabelText('Commune ou zone'), 'Mulhouse')
     await userEvent.type(within(card).getByLabelText('Budget max (€)'), '150000')
     await userEvent.click(within(card).getByRole('button', { name: 'Lancer la recherche' }))
