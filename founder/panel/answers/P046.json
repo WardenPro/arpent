@@ -1,0 +1,13 @@
+{
+  "id": "P046",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Les alertes Leboncoin et SeLoger sont gratuites, les ventes DVF aussi, et mon tableur calcule déjà mensualités et rendement. Je ne vais pas payer 9,90 € par mois avant d'avoir vu si le classement est fiable sur nos secteurs.",
+  "objection": "Une comparaison au prix des ventes ignore l'état, l'étage ou les travaux, et avec une relecture par jour et des villes inégalement couvertes, je risque de rater les bonnes annonces ou de me fier à un écart faux.",
+  "would_change_my_mind": "Un essai gratuit sur notre ville montrant plusieurs biens réellement sous le marché, avec les comparables détaillés et exportables dans mon tableur.",
+  "price_too_cheap": 2,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

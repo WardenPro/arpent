@@ -1,0 +1,13 @@
+{
+  "id": "P001",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je passe par mon agent et mon courtier, ce sont eux qui me disent si un prix est juste et combien je peux emprunter. Je ne vais pas payer un abonnement en plus pour refaire leur travail à partir de ventes DVF qui sont publiques et gratuites.",
+  "objection": "Les prix de vente DVF sont publics et gratuits, et une moyenne du secteur ne dit rien de l'état du bien, de l'étage ou de la rue ; avec des annonces surtout Leboncoin relues une fois par jour, je risque aussi de rater ou de mal juger des biens que mon agent connaît.",
+  "would_change_my_mind": "Que mon agent immobilier me dise qu'il s'en sert lui-même et qu'il trouve le prix d'offre conseillé fiable.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 20
+}

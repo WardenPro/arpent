@@ -1,0 +1,13 @@
+{
+  "id": "P067",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Je regarde par curiosité, mon projet est pour dans un an ou deux ; avec mes revenus je ne vais pas payer 9,90 € par mois pour feuilleter des annonces que je vois gratuitement sur Leboncoin.",
+  "objection": "Encore un abonnement que je vais oublier de résilier, et pour une location je ne vois pas ce qu'il m'apporte : l'écart avec les ventes et le prix d'offre, c'est surtout pour acheter, et les annonces ne sont relues qu'une fois par jour.",
+  "would_change_my_mind": "Une version gratuite pour regarder, avec un paiement d'un seul mois quand je cherche vraiment, sans renouvellement automatique, et des alertes rapides sur les locations de ma ville.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 6,
+  "price_too_expensive": 10
+}

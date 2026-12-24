@@ -1,0 +1,13 @@
+{
+  "id": "P023",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "Je ne paie jamais une appli, et avec 20 000 € par an je ne mets pas 9,90 € par mois alors que je peux voir les annonces gratuitement sur Leboncoin. En plus, les prix de vente et le prix d'offre ne me servent à rien, je cherche une location.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Si c'est relu une fois par jour et que les villes ne sont pas toutes couvertes pareil, je risque de rater le logement ou d'arriver après tout le monde.",
+  "would_change_my_mind": "Une version gratuite, avec toutes les locations de ma ville, des alertes rapides et des liens qu'on peut s'envoyer par message pour chercher à deux.",
+  "price_too_cheap": 1,
+  "price_cheap": 2,
+  "price_expensive": 4,
+  "price_too_expensive": 6
+}

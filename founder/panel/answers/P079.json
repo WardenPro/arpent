@@ -1,0 +1,13 @@
+{
+  "id": "P079",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Mon projet c'est pour dans un an ou deux, je regarde les annonces par curiosité et ça, je le fais déjà gratuitement sur Leboncoin. Je ne vais pas payer 9,90 € par mois pour flâner.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas, surtout pour des annonces reprises ailleurs et relues seulement une fois par jour.",
+  "would_change_my_mind": "Pouvoir voir gratuitement, sans donner mes revenus ni mes documents, l'écart au prix des ventes réelles dans mon secteur, et ne payer qu'au moment où je cherche vraiment.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

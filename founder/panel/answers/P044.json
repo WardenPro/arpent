@@ -1,0 +1,13 @@
+{
+  "id": "P044",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "J'ai déjà les alertes gratuites de Leboncoin et SeLoger, et je vais chercher les ventes DVF moi-même pour mon tableur. Payer 9,90 € par mois pour un classement relu une fois par jour, sans savoir si ma ville est bien couverte, je ne le fais pas sans avoir vu ce que ça donne.",
+  "objection": "Leboncoin et SeLoger m'envoient déjà des alertes gratuites, et je ne sais pas si l'écart au marché est fiable : DVF ne voit ni l'état du bien, ni l'étage, ni les travaux.",
+  "would_change_my_mind": "Un essai gratuit ou quelques fiches gratuites sur ma ville, avec les ventes comparables détaillées et exportables, qui montrent que ça me fait gagner du temps sur mon tableur et repérer un bien que j'aurais raté.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 16
+}

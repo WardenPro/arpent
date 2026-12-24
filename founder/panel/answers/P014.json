@@ -1,0 +1,13 @@
+{
+  "id": "P014",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "Je ne paie jamais pour une appli, et à 34 000 € par an, 9,90 € par mois pour regarder des annonces le soir sur mon téléphone, c'est non. Les ventes DVF sont gratuites et les annonces sont déjà sur Leboncoin.",
+  "objection": "Les prix de vente DVF sont publics et gratuits : pourquoi je paierais pour les voir à côté d'annonces Leboncoin relues seulement une fois par jour, sans savoir si ma ville est bien couverte ?",
+  "would_change_my_mind": "Une version gratuite qui montre l'écart au marché sur les annonces de ma ville, avec des alertes.",
+  "price_too_cheap": 0.5,
+  "price_cheap": 2,
+  "price_expensive": 4,
+  "price_too_expensive": 6
+}

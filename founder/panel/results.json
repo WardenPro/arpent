@@ -1,0 +1,280 @@
+{
+ "business": "Arpent (hypothèse testée : ouvert au public à 9,90 € par mois)",
+ "seed": 2026,
+ "dealt": 100,
+ "answered": 100,
+ "skipped": [],
+ "buys": 1,
+ "passes": 99,
+ "buy_rate": 0.01,
+ "by_segment": [
+  [
+   "Primo-accédant",
+   35,
+   0.02857142857142857
+  ],
+  [
+   "Acheteur déjà propriétaire",
+   25,
+   0.0
+  ],
+  [
+   "Investisseur locatif particulier",
+   25,
+   0.0
+  ],
+  [
+   "Locataire qui cherche une location",
+   15,
+   0.0
+  ]
+ ],
+ "by_behaviour": [
+  [
+   "Paie pour gagner du temps",
+   8,
+   0.125
+  ],
+  [
+   "S'en remet aux pros",
+   11,
+   0.0
+  ],
+  [
+   "Alertes gratuites partout",
+   20,
+   0.0
+  ],
+  [
+   "Ne paie jamais une appli",
+   18,
+   0.0
+  ],
+  [
+   "Coup de cœur",
+   13,
+   0.0
+  ],
+  [
+   "Fait ses tableurs",
+   14,
+   0.0
+  ],
+  [
+   "Regarde sans être pressé",
+   6,
+   0.0
+  ],
+  [
+   "Méfiant",
+   10,
+   0.0
+  ]
+ ],
+ "by_income": [
+  [
+   "$46,000 to $70,000",
+   34,
+   0.029411764705882353
+  ],
+  [
+   "$70,000 and up",
+   34,
+   0.0
+  ],
+  [
+   "under $46,000",
+   32,
+   0.0
+  ]
+ ],
+ "why_not": [
+  [
+   "habit",
+   40,
+   [
+    "Je passe par mon agent et mon courtier, ce sont eux qui me disent si un prix est juste et combien je peux emprunter. Je ne vais pas payer un abonnement en plus pour refaire leur travail à partir de ventes DVF qui sont publiques et gratuites.",
+    "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et mon appli, que je regarde plusieurs fois par jour. Payer 9,90 € par mois pour des annonces relues une fois par jour, je ne le fais pas avec mon salaire."
+   ],
+   [
+    "P001",
+    "P002"
+   ]
+  ],
+  [
+   "timing",
+   27,
+   [
+    "Les ventes DVF, je vais déjà les chercher gratuitement et mes tableurs sont faits. Payer 9,90 € par mois pour des annonces relues une fois par jour, non : la bonne affaire sera partie avant que je la voie.",
+    "Mon projet, c'est dans un an ou deux : le soir, j'ouvre Leboncoin par curiosité et c'est gratuit. Je ne vais pas payer 9,90 € par mois, soit plus de 100 € par an, pour regarder des biens que je ne vais pas acheter maintenant."
+   ],
+   [
+    "P005",
+    "P009"
+   ]
+  ],
+  [
+   "trust",
+   14,
+   [
+    "Je passe par mon agent et mon courtier, je leur fais confiance, et pour l'achat de ma vie je ne vais pas payer une IA qui peut se tromper pour me dire quel prix offrir.",
+    "Je ne sais pas qui est derrière ce site, et avant de donner mon adresse et ma carte je veux lire des avis et les mentions légales. Payer 9,90 € par mois pour des annonces qui viennent surtout de Leboncoin, sans être sûre que ma ville soit bien couverte, non."
+   ],
+   [
+    "P017",
+    "P021"
+   ]
+  ],
+  [
+   "price",
+   12,
+   [
+    "J'ai déjà mes alertes gratuites sur Leboncoin, SeLoger et mon appli, qu'on regarde plusieurs fois par jour et qu'on s'envoie à deux. Avec 27 000 € par an, je ne mets pas 9,90 € par mois pour des annonces relues une fois par jour et surtout un comparatif avec des prix de vente, alors que je loue.",
+    "Je ne paie jamais une appli, et Leboncoin et SeLoger m'envoient déjà des alertes gratuites. Avec 35 000 € par an et un achat à financer, je ne vais pas sortir 9,90 € par mois."
+   ],
+   [
+    "P011",
+    "P013"
+   ]
+  ],
+  [
+   "need",
+   4,
+   [
+    "J'ai déjà les alertes gratuites de Leboncoin et SeLoger, et dans ma ville moyenne il sort peu d'annonces : je les vois toutes sans payer. Un abonnement de plus ne me servirait pas chaque semaine.",
+    "Les ventes DVF, je vais déjà les chercher et je calcule mensualités et rendement dans mon tableur ; dans ma ville moyenne où il y a peu d'annonces, je les vois toutes passer avec des alertes gratuites, donc 9,90 € par mois ne me fait pas gagner grand-chose."
+   ],
+   [
+    "P006",
+    "P025"
+   ]
+  ],
+  [
+   "quality",
+   2,
+   [
+    "Surtout du Leboncoin, relu une fois par jour, et des villes inégalement couvertes : je devrais quand même refaire le tour des autres sites. Les ventes DVF et le rendement, je les calcule déjà dans mon tableur, et je ne m'abonne pas avant d'avoir vu ce que ça donne sur ma ville.",
+    "Dans ma ville, les annonces sont rares : si le site reprend surtout Leboncoin, une fois par jour et avec une couverture inégale, je risque de rater le seul bien intéressant du mois et de devoir tout vérifier moi-même ailleurs. L'écart au marché m'intéresse, mais avec si peu de biens je ne m'en servirais pas chaque semaine."
+   ],
+   [
+    "P010",
+    "P086"
+   ]
+  ]
+ ],
+ "why_yes": [
+  [
+   "convenience",
+   1,
+   [
+    "On cherche à deux pour notre premier achat, et voir tout de suite l'écart avec les ventes réelles et un prix d'offre conseillé nous ferait gagner des soirées. Je prends un mois pour essayer et je résilie si on ne l'ouvre pas chaque semaine."
+   ],
+   [
+    "P073"
+   ]
+  ]
+ ],
+ "flip": [
+  "Que mon agent immobilier me dise qu'il s'en sert lui-même et qu'il trouve le prix d'offre conseillé fiable.",
+  "Pouvoir vérifier gratuitement que ma ville est bien couverte, avec toutes les annonces que je vois déjà ailleurs et l'écart avec les ventes réelles sur quelques biens que je suis.",
+  "Une version gratuite qui montre pour ma ville toutes les annonces avec l'écart aux ventes réelles, pour vérifier la couverture moi-même avant de sortir un euro.",
+  "Pouvoir vérifier gratuitement sur un bien qui me plaît, avec les ventes comparables visibles, qu'il est vraiment bien estimé, puis payer seulement le mois où je suis prêt à faire une offre.",
+  "Des alertes en moins d'une heure après la mise en ligne, sur notre secteur, avec une couverture vérifiable avant de payer.",
+  "La preuve, avant de payer, que ma ville est bien couverte, avec assez de ventes comparables pour un prix d'offre fiable, et un essai gratuit ; je prendrais alors un mois au moment de faire une offre.",
+  "Une version gratuite avec les alertes, ou la preuve que vous me montrez dans ma ville des locations que je ne trouve pas sur Leboncoin.",
+  "La preuve, gratuite et avant de payer, que ma ville est bien couverte, avec des annonces que mes alertes actuelles n'ont pas, signalées dans l'heure.",
+  "Le jour où je cherche pour de bon, des alertes dans l'heure, avec la preuve que mon secteur est bien couvert ; là je pourrais prendre un mois pour essayer.",
+  "Voir gratuitement, avant de m'inscrire, combien d'annonces de ma ville sont dedans, de quels sites elles viennent et la qualité des comparables sur deux ou trois biens que je suis déjà. Si c'est à peu près complet, je prends un mois pendant que je cherche.",
+  "Des alertes de location quasi en temps réel, qui arrivent avant celles de mes applis gratuites, sur toute ma ville.",
+  "Des alertes en quasi temps réel (dans l'heure) sur ma ville, avec l'écart au marché et le loyer estimé dès l'alerte, et la preuve que ma ville est bien couverte.",
+  "Une version gratuite, ou un essai gratuit que je peux résilier, qui me montre sur des biens de ma ville et dans mon budget l'écart avec les ventes réelles et le prix d'offre conseillé.",
+  "Une version gratuite qui montre l'écart au marché sur les annonces de ma ville, avec des alertes.",
+  "Des alertes en quasi temps réel, en quelques minutes, sur les nouvelles locations de ma ville, avec une couverture complète.",
+  "Une semaine gratuite sur ma ville, avec des comparables DVF vérifiables et exportables dans mon tableur, et l'explication de la décote de chaque bien.",
+  "Que mon agent immobilier ou mon courtier l'utilise et me le recommande, avec la preuve que ma ville est bien couverte et que les prix conseillés collent aux ventes réelles.",
+  "Des alertes de location en quasi temps réel dans ma ville, avec repérage des annonces suspectes, une société clairement identifiée (mentions légales, avis vérifiables) et un essai gratuit sans carte bancaire.",
+  "Des alertes de location en moins d'une heure dans notre ville, avec un essai gratuit d'une semaine sans avoir à donner mes revenus ni aucun document.",
+  "Pouvoir coller gratuitement le lien d'une annonce que j'ai repérée et voir son écart avec les ventes réelles autour et un prix d'offre conseillé, puis ne payer qu'au moment où on est prêts à faire une offre.",
+  "Pouvoir vérifier gratuitement, sans carte bancaire, la couverture de ma ville, avec une société clairement identifiée (mentions légales, adresse) et des avis d'utilisateurs indépendants.",
+  "Pouvoir vérifier gratuitement sur un bien que j'ai déjà visité que les comparables retenus sont plus justes que les miens, avec la méthode affichée et un export vers mon tableur.",
+  "Une version gratuite, avec toutes les locations de ma ville, des alertes rapides et des liens qu'on peut s'envoyer par message pour chercher à deux.",
+  "Des alertes dans les minutes qui suivent la publication de l'annonce, dans ma ville, avec la décote déjà calculée.",
+  "Voir gratuitement, sur ma ville, quelques fiches avec les ventes comparables détaillées et le nombre qui sert au calcul, que je peux vérifier et exporter dans mon tableur.",
+  "Essayer gratuitement sur mon secteur et voir que les biens les plus sous le marché sont expliqués (travaux, vente occupée, viager, DPE) avec des comparables vérifiables et exportables dans mon tableur.",
+  "Des alertes quasi en temps réel sur Leboncoin et SeLoger, avec la preuve que ma ville est bien couverte et un essai gratuit pour vérifier l'écart de prix sur des biens que j'ai déjà visités.",
+  "Des alertes en quasi temps réel (moins d'un quart d'heure) sur les locations, dans ma ville, avec un classement par rapport aux loyers du secteur.",
+  "Des alertes en quelques minutes sur les nouvelles annonces de ma ville, toutes sources confondues, avec un paiement unique d'un mois qui s'arrête tout seul.",
+  "Pouvoir vérifier gratuitement, avant de payer, que ma ville est bien couverte avec les annonces des agences et des autres sites, puis m'abonner le jour où je cherche vraiment.",
+  "Une version gratuite ou un essai qui me montre, sur ma ville, des biens sous le prix avec assez de ventes comparables et une explication du pourquoi de la décote. Je m'en servirais, mais je résilierais avant de payer.",
+  "Pouvoir tester gratuitement, sans donner mes revenus, sur ma ville : voir la méthode et les ventes comparables, exporter les données dans mon tableur, et constater qu'il repère de vraies sous-cotes que je n'avais pas vues.",
+  "Des alertes en quelques minutes sur les nouvelles annonces de ma ville, prouvées avec un essai gratuit avant de payer.",
+  "Pouvoir essayer gratuitement sur mon secteur, en collant le lien d'une annonce que j'ai repérée, pour voir l'écart au marché et un prix d'offre fiable avant de faire une offre.",
+  "Que mon agent me le conseille et qu'on me prouve que toutes les annonces de ma ville, agences comprises, y arrivent avec une alerte dans l'heure.",
+  "Une version gratuite avec alertes quasi en temps réel dans ma ville, sans me demander mes revenus ni mes documents.",
+  "Une version gratuite avec des alertes de location en temps réel, qui me fasse arriver avant les autres.",
+  "Une vraie version gratuite, sans carte bancaire ni documents à donner, avec des alertes rapides sur les locations et l'écart du loyer par rapport au marché.",
+  "Tomber sur un vrai coup de cœur et pouvoir voir gratuitement, sur ce bien précis, s'il est trop cher et quel prix offrir, avant de m'abonner.",
+  "Pouvoir vérifier gratuitement, avant de payer, que ma ville est bien couverte (nombre d'annonces et sources) avec des alertes rapides, à partager à deux.",
+  "Une version gratuite, ou un essai gratuit sans carte bancaire, qui me montre que ma ville est bien couverte et pourquoi un bien est moins cher (travaux, DPE, risques). Même là, je résilierais avant de payer.",
+  "Un essai gratuit sans carte bancaire, avec une entreprise clairement identifiée, qui me montre sur ma ville des biens réellement sous-cotés signalés dans l'heure.",
+  "Des alertes en moins d'une heure après la mise en ligne, avec une couverture complète de ma ville, au moins sur Leboncoin et SeLoger.",
+  "Un essai gratuit ou quelques fiches gratuites sur ma ville, avec les ventes comparables détaillées et exportables, qui montrent que ça me fait gagner du temps sur mon tableur et repérer un bien que j'aurais raté.",
+  "Pouvoir essayer gratuitement sur mon secteur et voir qu'il me signale, pour chaque bien sous le marché, pourquoi il l'est (travaux, DPE, copropriété, risques), avec des alertes assez rapides.",
+  "Un essai gratuit sur notre ville montrant plusieurs biens réellement sous le marché, avec les comparables détaillés et exportables dans mon tableur.",
+  "Des alertes en quelques minutes sur les nouvelles annonces de ma ville (Leboncoin et SeLoger), avec un essai gratuit pour vérifier que les écarts de prix tiennent sur des biens que je connais.",
+  "Un essai gratuit où je vérifie sur les biens que j'ai déjà visités que les décotes et les loyers sont justes, avec dans ma ville des alertes quasi en temps réel.",
+  "Pouvoir tester gratuitement sans carte bancaire sur mon secteur, avec une entreprise clairement identifiée, des avis vérifiables et une résiliation en un clic.",
+  "La preuve, avant de payer, que les locations de ma ville sont quasi toutes là (plusieurs sources) avec des alertes rapides, par exemple grâce à quelques jours d'essai gratuit.",
+  "Une version gratuite pour essayer, avec des mentions légales claires et des avis vérifiables, des alertes location rapides sur ma ville, et un paiement unique d'un mois sans reconduction automatique.",
+  "Des alertes dans l'heure qui suit la mise en ligne d'une annonce, dans la ville où je cherche.",
+  "Un essai gratuit sans carte bancaire, avec l'éditeur clairement identifié et des avis vérifiables, des alertes dans l'heure qui suit la publication, et la preuve que ma ville est bien couverte.",
+  "Pouvoir tester gratuitement sur ma ville, avec un éditeur clairement identifié (mentions légales, méthode expliquée), et voir que les comparables et les annonces y sont réellement fournis.",
+  "Que mon agent immobilier ou mon courtier l'utilise et me confirme, sur des biens que j'ai déjà visités, que les écarts de prix et les loyers affichés sont justes.",
+  "Des alertes en quelques minutes après la mise en ligne, sur mon secteur, avec l'écart au prix des ventes réelles déjà affiché.",
+  "Qu'on me montre gratuitement, sur ma ville, quelques biens signalés sous le marché avec la raison probable de la décote, et qu'ils tiennent la route quand je les vérifie.",
+  "Une version gratuite, ou au moins un essai sans carte, avec des alertes dans l'heure qui suit la mise en ligne sur mes villes.",
+  "Un essai gratuit sans carte bancaire ni revenus à donner, qui me montre sur des biens que je suis en ce moment dans ma ville un écart avec les ventes réelles et un prix d'offre crédibles.",
+  "Une version gratuite ou un essai sans carte bancaire qui me montre, dans ma ville, des biens sous le marché avec la raison de l'écart (travaux, DPE, risques, occupation) et qui bat mes alertes Leboncoin.",
+  "Que notre agent ou notre courtier nous le recommande, et qu'on puisse l'essayer gratuitement sur un bien qu'on vise pour voir si le prix d'offre conseillé tient face à son avis.",
+  "Au moment de faire une offre sur un bien qui nous a plu, pouvoir payer une seule fois pour sa fiche (ventes comparables et prix d'offre conseillé), sans abonnement, après avoir vu que notre secteur est bien couvert.",
+  "La preuve, avant de payer, que toutes les annonces de ma ville y sont, agences comprises, ou que mon agent me le recommande.",
+  "Que notre agent ou notre courtier nous le recommande en disant que le prix d'offre conseillé tient la route dans notre secteur.",
+  "Un essai gratuit sur ma ville, sans saisir mes revenus, qui montre des annonces d'au-delà de Leboncoin et les ventes comparables détaillées et exportables dans mon tableur.",
+  "Pouvoir tester gratuitement sur ma ville, avec l'éditeur clairement identifié, et constater que les alertes arrivent dans l'heure qui suit la mise en ligne.",
+  "Une version gratuite pour regarder, avec un paiement d'un seul mois quand je cherche vraiment, sans renouvellement automatique, et des alertes rapides sur les locations de ma ville.",
+  "Pouvoir voir gratuitement, sans donner mes revenus ni aucun document, l'écart au prix des ventes réelles sur un bien de mon secteur, et constater que c'est juste et utile avant de payer au moment de faire une offre.",
+  "Pouvoir l'essayer gratuitement sans inscription ni revenus à donner, et voir sur un bien qui me plaît, avant de faire une offre, qu'il est vraiment surévalué par rapport aux ventes du quartier.",
+  "Pouvoir vérifier gratuitement que toutes les annonces de ma ville y sont (agences et autres sites compris), avec les photos et des alertes dans l'heure ; là je prendrais un mois au moment où je suis prête à faire une offre.",
+  "Une version gratuite qui montre l'écart au prix du marché et les alertes pour ma ville, sans me demander mes revenus ni de carte bancaire.",
+  "Au moment où j'ai un vrai coup de cœur, pouvoir essayer gratuitement la fiche de ce bien et voir un prix d'offre conseillé fiable, avec les ventes comparables autour de chez lui.",
+  "Des alertes quasi en temps réel (quelques minutes après la mise en ligne), sur plusieurs sites, dans ma ville, avec une résiliation en un clic ou un pass d'un mois sans renouvellement automatique.",
+  "Des alertes quasi immédiates (dans les minutes qui suivent la publication) pour les locations dans ma ville.",
+  "Pouvoir essayer gratuitement sur ma ville et voir le prix comparé aux vraies ventes et le prix d'offre conseillé sur un bien que je vise, puis payer seulement au moment de faire une offre.",
+  "Un essai gratuit sur ma ville montrant assez d'annonces et de comparables réels, plusieurs sources, et des alertes rapides dès qu'un bien sort.",
+  "Un essai gratuit sur mon secteur montrant que les comparables sont fiables et que chaque décote est expliquée (travaux, DPE, copro, occupé, viager), avec un export de la comparaison vers mon tableur.",
+  "Pouvoir voir gratuitement, sans donner mes revenus ni mes documents, l'écart au prix des ventes réelles dans mon secteur, et ne payer qu'au moment où je cherche vraiment.",
+  "Quand je chercherai pour de bon, essayer gratuitement et voir, sur des biens de ma ville, que le site explique clairement pourquoi un logement est moins cher (travaux, DPE, risques) avant que je me déplace.",
+  "Que mon courtier ou mon agent me le recommande et me dise qu'il s'en sert lui-même.",
+  "Voir gratuitement, avant de m'inscrire, que ma ville est bien couverte, avec des annonces que je n'avais pas vues ailleurs et des alertes qui arrivent dans l'heure.",
+  "Des alertes en quelques minutes après la mise en ligne, avec ma ville bien couverte, prouvé pendant une semaine d'essai gratuit.",
+  "Que mon agent ou mon courtier me le recommande, avec des alertes en quelques minutes sur les nouvelles annonces de ma ville.",
+  "Si j'avais un vrai projet d'achat en cours et que je pouvais essayer gratuitement, en voyant sur un bien que j'aime que le prix d'offre conseillé me fait économiser plusieurs milliers d'euros.",
+  "La preuve, avant de payer, que ma ville est bien couverte : le nombre d'annonces actives et leurs sources (pas seulement Leboncoin), avec des alertes dans l'heure.",
+  "Une version gratuite, sans donner mes revenus ni mes documents, qui montre l'écart au marché sur les annonces de mon secteur.",
+  "Pouvoir l'essayer gratuitement, sans carte ni revenus à saisir, et vérifier sur une ville que je vise que les écarts au marché et les loyers tiennent la route ; je m'abonnerais alors un mois ou deux quand le projet deviendra concret.",
+  "Pouvoir vérifier gratuitement, avant de payer, que ma ville est bien couverte, avec les annonces des agences et des autres sites et pas seulement de Leboncoin.",
+  "Des alertes en quelques minutes sur les nouvelles annonces, avec la preuve avant de payer que ma ville est bien couverte, toutes sources comprises.",
+  "Des alertes quasi immédiates (moins d'une heure) sur ma zone, ou que mon agent me dise qu'il s'en sert et que les écarts de prix sont fiables.",
+  "Pouvoir coller le lien d'une annonce qui me plaît et voir gratuitement une première fois pourquoi elle est sous le marché et si le prix d'offre conseillé tient la route.",
+  "Une société clairement identifiée avec des mentions légales et une politique de confidentialité sérieuses, des avis indépendants vérifiables, et la possibilité d'essayer gratuitement sans inscription ni carte bancaire sur ma ville.",
+  "Pouvoir tester gratuitement sur ma ville, sans carte bancaire, avec l'éditeur clairement identifié (mentions légales, avis vérifiables) et la méthode de calcul expliquée avec ses limites, pour vérifier moi-même les ventes comparables.",
+  "Pouvoir vérifier gratuitement, sans inscription ni mes revenus, sur un bien que je vise dans ma ville, que l'écart au marché et le prix d'offre conseillé tiennent la route.",
+  "Pouvoir essayer gratuitement sur mes secteurs et vérifier que les écarts et les loyers sont justes sur des biens que je connais, avec des alertes rapides sur les baisses de prix.",
+  "Des alertes quasi en temps réel (moins d'une heure) sur mes secteurs, avec un essai gratuit pour vérifier la couverture de mes villes et que les écarts de prix tiennent la route.",
+  "Une version gratuite qui montre l'écart au marché et les ventes comparables dans mes secteurs, avec des résultats que je peux vérifier moi-même sur des biens que j'ai déjà visités.",
+  "Une version gratuite, sans carte bancaire, avec les ventes comparables et les alertes.",
+  "Une version gratuite qui affiche l'écart au marché sur les annonces de ma ville, avec au moins quelques prix d'offre conseillés sans payer."
+ ],
+ "purchases_first_month_per_buyer": 1.0,
+ "price_answers": 100
+}

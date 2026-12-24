@@ -1,0 +1,13 @@
+{
+  "id": "P047",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "J'ai déjà des alertes gratuites que je regarde plusieurs fois par jour. Des annonces relues une fois par jour, dans ma ville où tout part en quelques heures, ça veut dire arriver après tout le monde.",
+  "objection": "La fraîcheur d'une fois par jour me bloque, et je ne suis pas sûre qu'une IA ne se trompe pas sur un prix d'offre pour l'achat de ma vie.",
+  "would_change_my_mind": "Des alertes en quelques minutes sur les nouvelles annonces de ma ville (Leboncoin et SeLoger), avec un essai gratuit pour vérifier que les écarts de prix tiennent sur des biens que je connais.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 18
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P075",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Les annonces sont relues une fois par jour, alors que les bonnes locations partent en deux heures. Payer 9,90 € pour être prévenu après les autres, non, je regarde Leboncoin gratuitement le soir et je juge sur les photos et la visite.",
+  "objection": "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard.",
+  "would_change_my_mind": "Des alertes quasi immédiates (dans les minutes qui suivent la publication) pour les locations dans ma ville.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

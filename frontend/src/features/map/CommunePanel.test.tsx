@@ -75,7 +75,7 @@ it('says what living there is like: rank, criteria, burglaries, emergencies', as
   const spy = stubApi({ [ROUTE]: () => ({ body: { ...LIVING, safety } }) })
   show(NANCY)
   expect(await screen.findByText('49/100')).toBeVisible()
-  expect(sent(spy)).toEqual([ROUTE])
+  expect(sent(spy)).toEqual(['GET /api/v1/map/coverage/54395?kind=for_rent', ROUTE])
   expect(living()).toHaveTextContent(
     '49/100 · 23e sur 39parmi les communes de plus de 100 000 habitants, selon Arpent',
   )
@@ -142,7 +142,10 @@ it('keeps the figures of each commune under its own key', async () => {
       .getQueryCache()
       .getAll()
       .map((q) => q.queryKey),
-  ).toEqual([['map', 'living', '54395']])
+  ).toEqual([
+    ['coverage', 'insee', '54395', 'for_sale'],
+    ['map', 'living', '54395'],
+  ])
 })
 
 it('holds the place of the figures, then says when there are none', async () => {

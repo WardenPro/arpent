@@ -1,0 +1,13 @@
+{
+  "id": "P058",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais pour une appli : je surveille Leboncoin avec ses alertes gratuites et on s'envoie les liens à deux. La comparaison avec les ventes réelles m'intéresse, mais pas au point de sortir 9,90 € tous les mois.",
+  "objection": "Les bonnes affaires partent en deux heures : avec des annonces relues une fois par jour, l'alerte arrivera quand le bien sera déjà pris.",
+  "would_change_my_mind": "Une version gratuite, ou au moins un essai sans carte, avec des alertes dans l'heure qui suit la mise en ligne sur mes villes.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 6,
+  "price_too_expensive": 10
+}

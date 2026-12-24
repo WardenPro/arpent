@@ -1,0 +1,13 @@
+{
+  "id": "P072",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà les alertes gratuites de Leboncoin et SeLoger, et moi je choisis sur les photos et la visite. Payer 9,90 € par mois pour des chiffres que je regarde après coup, non merci.",
+  "objection": "Ce sont surtout des annonces Leboncoin relues une fois par jour, que je reçois déjà gratuitement, peut-être plus vite, et je ne sais même pas si mon secteur est bien couvert.",
+  "would_change_my_mind": "Au moment où j'ai un vrai coup de cœur, pouvoir essayer gratuitement la fiche de ce bien et voir un prix d'offre conseillé fiable, avec les ventes comparables autour de chez lui.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 8,
+  "price_too_expensive": 13
+}

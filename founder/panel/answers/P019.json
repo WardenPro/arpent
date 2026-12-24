@@ -1,0 +1,13 @@
+{
+  "id": "P019",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "En location, une bonne annonce part en quelques heures, donc des annonces relues une fois par jour, c'est trop tard pour 9,90 € par mois. Et le classement par rapport aux ventes et le prix d'offre servent surtout à ceux qui achètent, pas à nous.",
+  "objection": "Je vais payer pour voir des annonces Leboncoin déjà parties, sans être sûr que notre ville soit bien couverte, et je ne donne pas mes revenus ni mes documents à un site que je ne connais pas.",
+  "would_change_my_mind": "Des alertes de location en moins d'une heure dans notre ville, avec un essai gratuit d'une semaine sans avoir à donner mes revenus ni aucun document.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

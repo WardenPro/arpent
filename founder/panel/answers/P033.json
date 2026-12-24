@@ -1,0 +1,13 @@
+{
+  "id": "P033",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Dans ma ville, les bonnes affaires partent en deux heures : avec des annonces relues une fois par jour, je paierais 9,90 € pour arriver après tout le monde. Et je ne paie jamais une appli, je garde les alertes gratuites de Leboncoin.",
+  "objection": "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard.",
+  "would_change_my_mind": "Des alertes en quelques minutes sur les nouvelles annonces de ma ville, prouvées avec un essai gratuit avant de payer.",
+  "price_too_cheap": 2,
+  "price_cheap": 4,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P098",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais une appli : j'ai déjà les annonces sur Leboncoin et les prix des ventes en accès public, et après une dizaine de visites sans rien signer je ne vais pas ajouter un abonnement. S'il y avait une version gratuite ou un essai, je le prendrais et je résilierais avant la fin.",
+  "objection": "Une IA peut se tromper, et là on parle de l'achat de ma vie : un prix d'offre conseillé à partir d'annonces relues une fois par jour et de ventes pas forcément comparables, je ne signe pas dessus, et ma ville n'est peut-être pas bien couverte.",
+  "would_change_my_mind": "Une version gratuite qui montre l'écart au marché et les ventes comparables dans mes secteurs, avec des résultats que je peux vérifier moi-même sur des biens que j'ai déjà visités.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

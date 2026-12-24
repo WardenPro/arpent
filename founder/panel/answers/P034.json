@@ -1,0 +1,13 @@
+{
+  "id": "P034",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà mes alertes gratuites sur Leboncoin, SeLoger et mon agrégateur, que je regarde plusieurs fois par jour, et les ventes DVF sont publiques et gratuites. Avec mes revenus, je ne vais pas payer 9,90 € par mois en plus pour des annonces relues une fois par jour.",
+  "objection": "Si les annonces ne sont relues qu'une fois par jour, les bonnes affaires seront déjà parties quand je les verrai, et je ne sais pas si ma ville est bien couverte ni si l'écart au marché tient compte de l'état réel du bien.",
+  "would_change_my_mind": "Pouvoir essayer gratuitement sur mon secteur, en collant le lien d'une annonce que j'ai repérée, pour voir l'écart au marché et un prix d'offre fiable avant de faire une offre.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

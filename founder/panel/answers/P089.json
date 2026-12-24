@@ -1,0 +1,13 @@
+{
+  "id": "P089",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je vais déjà chercher les ventes DVF et je fais mes calculs dans mon tableur. Dans ma ville les annonces sont rares : si le site reprend surtout Leboncoin, relu une fois par jour et sans couverture garantie, j'ai peur de payer pour voir ce que je vois déjà.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Surtout Leboncoin, ça ne me suffit pas, et avec une relecture par jour un bon bien peut partir avant que je sois prévenue.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement, avant de payer, que ma ville est bien couverte, avec les annonces des agences et des autres sites et pas seulement de Leboncoin.",
+  "price_too_cheap": 2,
+  "price_cheap": 6,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

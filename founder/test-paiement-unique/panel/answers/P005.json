@@ -1,0 +1,13 @@
+{
+  "id": "P005",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "quality",
+  "reason": "J'essaierais le bien gratuit, mais je regarde beaucoup d'annonces et je connais déjà les prix de mes secteurs. 19 € à chaque fois, pour une estimation faite sans visite, ça ne me fait pas gagner assez de temps.",
+  "objection": "Un bien très en dessous du marché cache un problème, et je ne crois pas qu'une analyse de l'annonce et des ventes publiques le verra : charges, copropriété, locataire, défauts, c'est là que se joue mon rendement.",
+  "would_change_my_mind": "Que le bien gratuit repère sur une vraie annonce un problème ou un écart de prix que je n'avais pas vu, en quelques secondes, avec des ventes comparables vraiment proches et récentes.",
+  "price_too_cheap": 2,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

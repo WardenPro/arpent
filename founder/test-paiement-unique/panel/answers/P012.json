@@ -1,0 +1,13 @@
+{
+  "id": "P012",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "J'essaierais le bien gratuit et je lirais les mentions légales, mais je ne paierais pas 19 € à un site que je découvre et dont je ne sais pas qui est derrière. Les ventes publiques, je peux aller les vérifier moi-même, et là où je cherche il risque d'y en avoir trop peu.",
+  "objection": "Une IA peut se tromper, surtout sans visite et avec peu de ventes proches dans une ville moyenne, et là il s'agit de mon argent sur un achat énorme.",
+  "would_change_my_mind": "Après le bien gratuit, voir des comparables vraiment proches et vérifiables qui collent à ce que je connais du marché local, avec un éditeur clairement identifié et des avis indépendants.",
+  "price_too_cheap": 3,
+  "price_cheap": 9,
+  "price_expensive": 19,
+  "price_too_expensive": 35
+}

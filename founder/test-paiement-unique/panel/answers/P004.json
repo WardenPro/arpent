@@ -1,0 +1,13 @@
+{
+  "id": "P004",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je testerais l'analyse gratuite, mais je ne sais pas qui est derrière le site ni ce que vaut son prix conseillé, et sans avis ni recul je ne sors pas ma carte pour 19 €.",
+  "objection": "Une estimation sans visite, faite par un site que je ne connais pas : si elle se trompe, je sous-offre et je perds le bien, ou je paie trop cher.",
+  "would_change_my_mind": "Savoir clairement qui édite le site (société, mentions légales), lire des avis indépendants et voir sur mon bien gratuit que les ventes comparables sont vraiment proches et vérifiables.",
+  "price_too_cheap": 2,
+  "price_cheap": 7,
+  "price_expensive": 15,
+  "price_too_expensive": 25
+}

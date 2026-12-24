@@ -1,0 +1,13 @@
+{
+  "id": "P010",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je regarderais la partie gratuite, mais là où je cherche les annonces sont rares : des annonces surtout de Leboncoin, relues une fois par jour, je ne vois pas ce que les alertes à 5 € m'apporteraient de plus que les alertes gratuites que je peux déjà avoir ailleurs.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? On me dit surtout Leboncoin et que toutes les villes ne sont pas couvertes pareil, donc j'ai peur de rater celles des agences.",
+  "would_change_my_mind": "Voir, avant de payer, que les annonces de ma ville, agences comprises, sont bien toutes là et que l'alerte arrive assez vite pour ne pas me faire passer le bien sous le nez.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 8,
+  "price_too_expensive": 12
+}

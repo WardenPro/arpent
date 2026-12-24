@@ -1,0 +1,13 @@
+{
+  "id": "P095",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites partout que je regarde plusieurs fois par jour. Payer 9,90 € pour des annonces relues une fois par jour, là où tout part en quelques heures, ça ne me sert à rien : le bien sera déjà parti.",
+  "objection": "Je ne vais pas confier mes revenus et mes documents à un site que je ne connais pas, et je ne sais même pas si ma ville est bien couverte.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement, sans inscription ni mes revenus, sur un bien que je vise dans ma ville, que l'écart au marché et le prix d'offre conseillé tiennent la route.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

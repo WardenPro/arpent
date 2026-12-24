@@ -1,0 +1,13 @@
+{
+  "id": "P020",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà mes alertes gratuites et je regarde plusieurs fois par jour : le premier bien gratuit, je le teste, mais 19 € pour chaque annonce ensuite, non. Dans ma ville il y a peu d'annonces et je finis par connaître les prix.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Et surtout, là où il se vend peu, y aura-t-il assez de ventes proches pour donner un prix, ou je paie pour une estimation fragile sans visite ?",
+  "would_change_my_mind": "Que le test gratuit montre plusieurs ventes comparables récentes et vraiment proches chez moi, et que je sois sur le point de faire une offre sur un bien précis.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 19
+}

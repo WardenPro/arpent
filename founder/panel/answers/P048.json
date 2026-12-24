@@ -1,0 +1,13 @@
+{
+  "id": "P048",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et un agrégateur que je regarde plusieurs fois par jour, et une relecture une fois par jour, c'est trop lent : les bonnes affaires seraient déjà parties.",
+  "objection": "Une IA peut se tromper, et un écart au prix des ventes ou un prix d'offre conseillé ne voit ni l'état du bien, ni les travaux, ni la copro ; là on parle de l'achat de ma vie.",
+  "would_change_my_mind": "Un essai gratuit où je vérifie sur les biens que j'ai déjà visités que les décotes et les loyers sont justes, avec dans ma ville des alertes quasi en temps réel.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 12,
+  "price_too_expensive": 20
+}

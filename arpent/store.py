@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS area_sweeps (
     scanned    INTEGER,                -- distinct ads actually read
     complete   INTEGER NOT NULL DEFAULT 0,
     source     TEXT NOT NULL,          -- search | indexer
+    -- The last complete reading, kept when a partial one replaces the row (v12,
+    -- see coverage.py): its time, what the site announced, the ads read.
+    full_at      REAL,
+    full_total   INTEGER,
+    full_scanned INTEGER,
     PRIMARY KEY (site, kind, area_kind, area_value, scope, query)
 );
 CREATE INDEX IF NOT EXISTS idx_area_sweeps_recent ON area_sweeps(site, kind, swept_at);
@@ -269,7 +274,8 @@ END;
 # v9: furnished, read once from the text of the ads already stored.
 # v10: sale_read, whether the text of a sale says its price compares with no other.
 # v11: full_text, whether the description is the whole one of the ad's own page.
-SCHEMA_VERSION = 11
+# v12: the last complete reading of an area, which a partial one used to erase.
+SCHEMA_VERSION = 12
 
 
 def _ensure_dir(path: Path) -> None:
@@ -396,6 +402,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # v11: NULL on the ads already stored, whose words nobody can place.
     if "full_text" not in cols:
         conn.execute("ALTER TABLE listings ADD COLUMN full_text INTEGER")
+
+    # v12: what the rows already there still say of a complete reading.
+    if "full_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(area_sweeps)")}:
+        for column in ("full_at REAL", "full_total INTEGER", "full_scanned INTEGER"):
+            conn.execute(f"ALTER TABLE area_sweeps ADD COLUMN {column}")
+        conn.execute("UPDATE area_sweeps SET full_at = swept_at, full_total = total, "
+                     "full_scanned = scanned WHERE complete")
 
     # v3 replaced the write-only `raw_json` blob with `description`. Recover
     # the descriptions already captured inside those blobs before dropping
@@ -1234,17 +1247,32 @@ def sweep_record(
     swept_at: Optional[float] = None,
     path: Optional[Path] = None,
 ) -> None:
-    """Record that `site` was read for this area and scope, now."""
+    """Record that `site` was read for this area and scope, now. A partial
+    reading replaces the last one but keeps its `full_*`: the area was still
+    read whole that day."""
+    at = float(swept_at if swept_at is not None else time.time())
+    full = (at, total, scanned) if complete else (None, None, None)
     with _connect(path or _DEFAULT_PATH) as conn:
         conn.execute(
             "INSERT INTO area_sweeps(site, kind, area_kind, area_value, scope, query,"
-            " swept_at, total, scanned, complete, source) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " swept_at, total, scanned, complete, source, full_at, full_total, full_scanned)"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT(site, kind, area_kind, area_value, scope, query) DO UPDATE SET"
             " swept_at=excluded.swept_at, total=excluded.total, scanned=excluded.scanned,"
-            " complete=excluded.complete, source=excluded.source",
-            (site, kind, area_kind, area_value, scope, query,
-             float(swept_at if swept_at is not None else time.time()),
-             total, scanned, int(bool(complete)), source),
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " complete=excluded.complete, source=excluded.source,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " full_total=CASE WHEN excluded.complete THEN excluded.full_total ELSE full_total END,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " full_scanned=CASE WHEN excluded.complete THEN excluded.full_scanned"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " ELSE full_scanned END,"
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            " full_at=coalesce(excluded.full_at, full_at)",
+            (site, kind, area_kind, area_value, scope, query, at,
+             total, scanned, int(bool(complete)), source, *full),
         )
 
 

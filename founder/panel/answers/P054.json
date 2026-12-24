@@ -1,0 +1,13 @@
+{
+  "id": "P054",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Les ventes DVF sont publiques et gratuites, et là je paierais 9,90 € sans savoir qui est derrière ni d'où viennent les annonces reprises de Leboncoin. Dans ma ville où il y a peu de biens, des annonces relues une fois par jour ne m'apportent pas grand-chose de plus que mes alertes gratuites.",
+  "objection": "Je ne sais pas qui édite ce site ni s'il a le droit de reprendre ces annonces, et rien ne me dit que ma ville est bien couverte, avec assez de ventes comparables pour que l'écart de prix veuille dire quelque chose.",
+  "would_change_my_mind": "Pouvoir tester gratuitement sur ma ville, avec un éditeur clairement identifié (mentions légales, méthode expliquée), et voir que les comparables et les annonces y sont réellement fournis.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 16
+}

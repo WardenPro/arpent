@@ -1,0 +1,13 @@
+{
+  "id": "P070",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "need",
+  "reason": "Moi je marche au coup de cœur : je regarde les photos sur les sites gratuits et je vais visiter. Payer 9,90 € par mois pour des annonces surtout reprises de Leboncoin, relues une fois par jour et pas au même niveau partout, non.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Apparemment non, donc je devrais continuer à regarder ailleurs, et un coup de cœur peut partir avant que je sois prévenue.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement que toutes les annonces de ma ville y sont (agences et autres sites compris), avec les photos et des alertes dans l'heure ; là je prendrais un mois au moment où je suis prête à faire une offre.",
+  "price_too_cheap": 2,
+  "price_cheap": 4,
+  "price_expensive": 8,
+  "price_too_expensive": 13
+}

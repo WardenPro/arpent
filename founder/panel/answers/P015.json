@@ -1,0 +1,13 @@
+{
+  "id": "P015",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Là où je cherche, ça part en quelques heures, alors des annonces relues une fois par jour arrivent trop tard. Et avec mes revenus, je ne vais pas payer 9,90 € par mois alors que je passe par un agent et que les alertes de Leboncoin sont gratuites.",
+  "objection": "Les bonnes affaires partent en deux heures, l'alerte arrivera trop tard.",
+  "would_change_my_mind": "Des alertes en quasi temps réel, en quelques minutes, sur les nouvelles locations de ma ville, avec une couverture complète.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 10
+}

@@ -1,0 +1,13 @@
+{
+  "id": "P020",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "J'ai déjà des alertes gratuites sur Leboncoin, SeLoger et mon appli qui les regroupe, et je les regarde plusieurs fois par jour. Payer 5 € pour des alertes relues une fois par jour, ça ne m'apporte rien pour arriver premier ; je prendrais juste la partie gratuite pour vérifier les prix.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? C'est surtout du Leboncoin, les villes ne sont pas toutes couvertes pareil, et dans une ville où les annonces sont rares, en rater une ou la voir un jour trop tard, c'est la perdre.",
+  "would_change_my_mind": "La preuve que toutes les annonces de ma ville (Leboncoin, SeLoger, agences) y sont, avec une alerte dans l'heure qui suit leur publication.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 7,
+  "price_too_expensive": 12
+}

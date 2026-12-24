@@ -1,0 +1,13 @@
+{
+  "id": "P018",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "timing",
+  "reason": "Mon projet, c'est dans un an ou deux : je regarde par curiosité, et le gratuit avec les écarts de prix et la carte me suffit largement. Les alertes ne me servent à rien tant que je ne suis pas prête à visiter et à me positionner.",
+  "objection": "Dans une grande ville où tout part en quelques heures, des annonces relues une fois par jour, ça arrive trop tard ; et je ne confierai pas mes revenus à un assistant sur un site que je ne connais pas.",
+  "would_change_my_mind": "Au moment de chercher activement, des alertes quasi en temps réel sur ma ville, avec une couverture dont j'ai pu vérifier la fiabilité sur la partie gratuite.",
+  "price_too_cheap": 1,
+  "price_cheap": 3,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

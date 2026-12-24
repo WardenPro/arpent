@@ -1,0 +1,13 @@
+{
+  "id": "P011",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je prendrais le premier bien gratuit et je m'arrêterais là : je ne paie jamais pour une appli, et comme les annonces sont rares chez moi, je n'aurais de toute façon pas souvent l'occasion de m'en servir.",
+  "objection": "Dans une ville moyenne il y a peut-être très peu de ventes comparables, et je paierais 19 € pour une estimation faite sans visite que je peux approcher moi-même avec les données publiques gratuites.",
+  "would_change_my_mind": "Voir sur le bien gratuit que l'analyse s'appuie sur beaucoup de ventes proches et vraiment comparables, et qu'elle me ferait économiser plusieurs milliers d'euros sur un bien que je veux vraiment acheter.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

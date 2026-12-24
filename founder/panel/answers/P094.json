@@ -1,0 +1,13 @@
+{
+  "id": "P094",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Je ne vais pas sortir ma carte pour un site que je découvre, sans savoir qui est derrière, avec des annonces surtout reprises de Leboncoin que je peux déjà regarder gratuitement le soir. Et les ventes réelles sont des données publiques.",
+  "objection": "Une IA peut se tromper, et là on parle de l'achat de ma vie : un prix d'offre conseillé par une machine, sur des annonces relues une fois par jour, je ne sais pas qui en répond s'il est faux.",
+  "would_change_my_mind": "Pouvoir tester gratuitement sur ma ville, sans carte bancaire, avec l'éditeur clairement identifié (mentions légales, avis vérifiables) et la méthode de calcul expliquée avec ses limites, pour vérifier moi-même les ventes comparables.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

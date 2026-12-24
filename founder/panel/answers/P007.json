@@ -1,0 +1,13 @@
+{
+  "id": "P007",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je ne paie jamais une appli, et encore un abonnement, je vais oublier de le résilier. Pour louer, je regarde Leboncoin moi-même avec les alertes gratuites.",
+  "objection": "Dans ma ville il y a très peu d'annonces, et vous reprenez surtout Leboncoin, une fois par jour, sans garantir que ma ville soit bien couverte : je paierais 9,90 € pour voir en retard ce que je trouve gratuitement.",
+  "would_change_my_mind": "Une version gratuite avec les alertes, ou la preuve que vous me montrez dans ma ville des locations que je ne trouve pas sur Leboncoin.",
+  "price_too_cheap": 1,
+  "price_cheap": 2,
+  "price_expensive": 4,
+  "price_too_expensive": 6
+}

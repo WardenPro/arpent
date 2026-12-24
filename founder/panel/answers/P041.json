@@ -1,0 +1,13 @@
+{
+  "id": "P041",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "price",
+  "reason": "Je ne paie jamais une appli, et 9,90 € par mois c'est trop avec mon revenu. Dans ma ville il y a si peu d'annonces que je les regarde moi-même sur Leboncoin, gratuitement.",
+  "objection": "Un bien très en dessous du marché, c'est qu'il cache un problème. Et avec si peu de ventes et d'annonces ici, relues une fois par jour, je ne suis même pas sûre que ma ville soit bien couverte.",
+  "would_change_my_mind": "Une version gratuite, ou un essai gratuit sans carte bancaire, qui me montre que ma ville est bien couverte et pourquoi un bien est moins cher (travaux, DPE, risques). Même là, je résilierais avant de payer.",
+  "price_too_cheap": 1,
+  "price_cheap": 2,
+  "price_expensive": 4,
+  "price_too_expensive": 6
+}

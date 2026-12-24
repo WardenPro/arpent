@@ -1,0 +1,13 @@
+{
+  "id": "P013",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "habit",
+  "reason": "Je prendrais la partie gratuite pour repérer des biens et recouper les comparables, mais mes tableurs et les ventes DVF me servent déjà à calculer mensualités, rendement et prix d'offre. Pour l'instant, les 5 € n'ajoutent que peu de chose, surtout avec des annonces relues une fois par jour et surtout issues de Leboncoin.",
+  "objection": "Une IA peut se tromper et là on parle de l'achat de ma vie : je ne ferai pas une offre sur un chiffre que je ne peux pas recalculer moi-même, et je ne sais pas si ma ville est bien couverte.",
+  "would_change_my_mind": "Voir sur des biens de mon secteur que le prix d'offre conseillé est détaillé (ventes DVF retenues, ajustements, marge d'erreur), exportable dans mon tableur, et que la couverture y est suffisante pour que les alertes me fassent repérer des biens que j'aurais ratés.",
+  "price_too_cheap": 1,
+  "price_cheap": 4,
+  "price_expensive": 9,
+  "price_too_expensive": 15
+}

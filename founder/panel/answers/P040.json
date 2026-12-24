@@ -1,0 +1,13 @@
+{
+  "id": "P040",
+  "buys": false,
+  "purchases_first_month": 0,
+  "reason_code": "trust",
+  "reason": "Payer pour gagner du temps, je le fais, mais si les annonces viennent surtout de Leboncoin, sont relues une fois par jour et que ma ville n'est peut-être pas bien couverte, je devrai quand même continuer à chercher ailleurs. J'ai déjà assez d'abonnements pour en ajouter un que je ne suis pas sûre d'ouvrir chaque semaine.",
+  "objection": "Est-ce que toutes les annonces de ma ville y sont ? Si je dois quand même vérifier les autres sites à côté, ça ne me fait gagner aucun temps.",
+  "would_change_my_mind": "Pouvoir vérifier gratuitement, avant de payer, que ma ville est bien couverte (nombre d'annonces et sources) avec des alertes rapides, à partager à deux.",
+  "price_too_cheap": 2,
+  "price_cheap": 5,
+  "price_expensive": 10,
+  "price_too_expensive": 15
+}

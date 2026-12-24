@@ -687,6 +687,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/listings/coverage': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * City Coverage
+     * @description Suivi d'une ville, telle que le filtre `city` la lit.
+     */
+    get: operations['city_coverage_api_v1_listings_coverage_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/listings/parse': {
     parameters: {
       query?: never
@@ -832,6 +852,26 @@ export interface paths {
      * @description Prix de vente ou loyers mensuels demandés au m² et annonces actives par commune.
      */
     get: operations['communes_api_v1_map_communes_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/map/coverage/{insee}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Commune Coverage
+     * @description Suivi d'une commune : annonces lues, dernière lecture, lecture complète, délai.
+     */
+    get: operations['commune_coverage_api_v1_map_coverage__insee__get']
     put?: never
     post?: never
     delete?: never
@@ -2132,6 +2172,67 @@ export interface components {
       tools: string[]
     }
     /**
+     * Coverage
+     * @description How well a commune is followed. `followed`: read whole in the last 30
+     *     days, and something of it in the last 48 hours; `missing` says which of the
+     *     two a `partial` lacks. It under-claims: a reading that may have left a part
+     *     of the commune out does not count.
+     */
+    Coverage: {
+      /** Ads */
+      ads: number
+      /** Caveats */
+      caveats: string[]
+      /**
+       * Comparables
+       * @description ventes DVF, ou loyers relevés depuis un an
+       */
+      comparables: number
+      /**
+       * Daily Reading
+       * @description une recherche avec alerte sur cette ville y fait relire les annonces chaque jour
+       */
+      daily_reading: boolean
+      /**
+       * Delay Hours
+       * @description délai médian entre la mise en ligne et la première lecture, sur les annonces des 30 derniers jours ; null sous 5 annonces
+       */
+      delay_hours?: number | null
+      full_read?: components['schemas']['FullRead'] | null
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'for_sale' | 'for_rent'
+      /** Missing */
+      missing: ('full_read' | 'fresh')[]
+      /** Name */
+      name: string
+      /**
+       * New Ads
+       * @description annonces apparues depuis 7 jours
+       */
+      new_ads: number
+      /** Read At */
+      read_at?: number | null
+      /** Sources */
+      sources: components['schemas']['CoverageSource'][]
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'followed' | 'partial' | 'none'
+    }
+    /** CoverageSource */
+    CoverageSource: {
+      /** Ads */
+      ads: number
+      /** Label */
+      label: string
+      /** Site */
+      site: string
+    }
+    /**
      * DepartmentOut
      * @description A département of the overview: its €/m² and its active ads, all of
      *     them, not only those in the box; `lat`/`lng` place its label inside its
@@ -2349,6 +2450,26 @@ export interface components {
       stage?: ('to_review' | 'to_contact' | 'visit' | 'offer' | 'agreement' | 'discarded') | null
       /** Visit At */
       visit_at?: number | null
+    }
+    /**
+     * FullRead
+     * @description The last time every ad of the area was read: how many, out of those the
+     *     site announced.
+     */
+    FullRead: {
+      /** Announced */
+      announced?: number | null
+      /**
+       * Area
+       * @enum {string}
+       */
+      area: 'department' | 'zipcode' | 'city'
+      /** Area Value */
+      area_value: string
+      /** At */
+      at: number
+      /** Read */
+      read?: number | null
     }
     /**
      * FurnishingSide
@@ -6874,6 +6995,47 @@ export interface operations {
       }
     }
   }
+  city_coverage_api_v1_listings_coverage_get: {
+    parameters: {
+      query: {
+        city: string
+        kind?: 'for_sale' | 'for_rent'
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Coverage']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
   parse_query_api_v1_listings_parse_get: {
     parameters: {
       query?: {
@@ -7172,6 +7334,48 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['CommunesMap']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Base DVF ou annonces indisponible */
+      503: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ApiError']
+        }
+      }
+    }
+  }
+  commune_coverage_api_v1_map_coverage__insee__get: {
+    parameters: {
+      query?: {
+        kind?: 'for_sale' | 'for_rent'
+      }
+      header?: never
+      path: {
+        insee: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Coverage']
         }
       }
       /** @description Validation Error */
