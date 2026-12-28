@@ -167,6 +167,10 @@ conversation le dit. À l’arrêt de l’API, les réponses en cours sont close
 qu’elles ont déjà écrit. `CHAT_BUDGET_S` accorde 10 minutes aux outils, puis
 `ANSWER_MARGIN_S` réserve 2 minutes à la réponse. Une demande d’arrêt marque
 le tour `stopped` en base et conserve ce qui a déjà été écrit.
+Une conversation n’a qu’une réponse en cours à la fois, et c’est la base qui le
+garantit : un index unique partiel (`uq_agent_runs_chat_pending`) y refuse une
+seconde exécution en file ou en cours. Deux envois simultanés, même reçus par deux
+processus de l’API, n’en démarrent donc qu’une ; l’autre reçoit le 409 habituel.
 
 1. **Questions en arrière-plan** — `POST /api/v1/agents/{agent_id}/runs` met
    la question en file dans `agent_runs`. Le worker y répond dans une nouvelle

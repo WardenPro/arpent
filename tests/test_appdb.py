@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, inspect, select, text, update
+from sqlalchemy import create_engine, event, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from arpent.appdb import accounts, db
 from arpent.appdb.models import AgentRun, AuditLog, Base, Chat, Favorite, Invite, User, UserSession
-from arpent.assistant import runs
+from arpent.assistant import runs, turns
 
 TABLES = {"users", "sessions", "invites", "favorites", "recent_views", "saved_searches", "audit_log"}
 
@@ -234,6 +235,88 @@ def test_answers_doubled_before_the_rule_are_ended_when_it_comes(kind, tmp_path)
     command.downgrade(cfg, "base")   # the Postgres of the CI is shared
     command.upgrade(cfg, "head")
     eng.dispose()
+
+
+@pytest.fixture
+def app_url(request, tmp_path, monkeypatch):
+    """The app database of the test, emptied, on SQLite or on the Postgres of the
+    CI: what `db.session()` opens. Parametrized indirectly with `URLS`."""
+    url = _url(request.param, tmp_path)
+    cfg = db.alembic_config(url)
+    command.downgrade(cfg, "base")
+    monkeypatch.setenv("ARPENT_APP_DB_URL", url)
+    yield url
+    db.dispose_all()
+    command.downgrade(cfg, "base")   # the Postgres of the CI is shared
+    command.upgrade(cfg, "head")
+
+
+def _a_conversation() -> str:
+    with db.session() as s:
+        user = accounts.create_user(s, "a@b.fr", "A", "correct horse battery")
+        chat = Chat(user_id=user.id, title="Nancy")
+        s.add(chat)
+        s.commit()
+        return chat.id
+
+
+def _hold_until_all_write(eng, writers: int) -> None:
+    """Hold each INSERT of a run until `writers` sessions are about to make theirs:
+    every one of them has then read the conversation as free, which is the moment
+    two requests arriving together used to slip through."""
+    gate = threading.Barrier(writers, timeout=5)
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def hold(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO agent_runs"):
+            try:
+                gate.wait()
+            except threading.BrokenBarrierError:  # the others never got that far
+                pass
+
+
+def _begin_together(chat_id: str, questions: list[str]) -> list[object]:
+    """Each question begun in its own thread and its own database session, as two
+    requests are, each choosing a specialists' model named after its question; what
+    each got back: its run id, or the exception raised."""
+    got: list[object] = [None] * len(questions)
+
+    def ask(i: int) -> None:
+        try:
+            with db.session() as s:
+                got[i] = turns.begin(s, s.get(Chat, chat_id), questions[i], None,
+                                     council=f"local/{questions[i]}").id
+        except Exception as e:  # noqa: BLE001 — the test reads what each request got
+            got[i] = e
+
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(questions))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    return got
+
+
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_two_questions_sent_at_once_start_one_answer(app_url):
+    """A double click, two tabs, two API processes: both requests read the
+    conversation as free before either had written its run, and both answered."""
+    chat_id = _a_conversation()
+    _hold_until_all_write(db.engine(), writers=2)
+    got = _begin_together(chat_id, ["Nancy ?", "Metz ?"])
+    refused = [g for g in got if isinstance(g, Exception)]
+    begun = [g for g in got if not isinstance(g, Exception)]
+    assert len(begun) == 1 and len(refused) == 1, got
+    assert type(refused[0]) is turns.Busy
+    assert str(refused[0]) == "une réponse est déjà en cours dans cette conversation"
+    with db.session() as s:
+        rows = [tuple(r) for r in s.execute(select(AgentRun.id, AgentRun.status, AgentRun.question)
+                                            .where(AgentRun.chat_id == chat_id))]
+        chosen = s.get(Chat, chat_id).council_model
+    asked = ["Nancy ?", "Metz ?"][got.index(begun[0])]
+    assert rows == [(begun[0], "running", asked)]
+    # What the refused request chose is not kept: its turn never was.
+    assert chosen == f"local/{asked}"
 
 
 def _migrate_in_another_process(url: str) -> None:

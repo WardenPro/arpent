@@ -34,6 +34,7 @@ from itertools import groupby
 from typing import Any, Optional
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..appdb import db as appdb
@@ -100,21 +101,34 @@ class Busy(Exception):
     """This conversation is already being answered."""
 
 
+BUSY = "une réponse est déjà en cours dans cette conversation"
+
+
 def begin(db: Session, chat: Chat, text: str, model: Optional[str],
           council: Optional[str] = None) -> AgentRun:
     """Mark the conversation as being answered, or refuse a second turn. `council` is the
     specialists' model the person chose: None keeps the conversation's, "" goes back to the
     default (`service._specialists_model`). Stored only once the turn is accepted."""
     runs.sweep(db)
-    if pending(db, chat.id) is not None:
-        raise Busy("une réponse est déjà en cours dans cette conversation")
+    chat_id = chat.id
+    if pending(db, chat_id) is not None:
+        raise Busy(BUSY)
     if council is not None:
         chat.council_model = council or None
-    run = AgentRun(user_id=chat.user_id, agent_id=chat.agent_id, chat_id=chat.id,
+    run = AgentRun(user_id=chat.user_id, agent_id=chat.agent_id, chat_id=chat_id,
                    question=text, model=model, status="running", started_at=now(),
                    alive_at=now())
     db.add(run)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request, maybe in another process, began its turn between the look
+        # above and this write: the database lets one run be pending per conversation
+        # (`uq_agent_runs_chat_pending`). Anything else it refused is not ours to rename.
+        db.rollback()
+        if pending(db, chat_id) is None:
+            raise
+        raise Busy(BUSY) from None
     return run
 
 
