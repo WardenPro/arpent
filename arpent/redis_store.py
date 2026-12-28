@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any, Optional, TypeVar
 
 ENV = "ARPENT_REDIS_URL"
@@ -110,8 +111,7 @@ def dispose_all() -> None:
     """Close every client. For tests, and for a process about to fork."""
     with _lock:
         for found in _clients.values():
-            try:
+            # Closing a connection that is already dead may fail, and does not matter.
+            with suppress(Exception):
                 found.close()
-            except Exception:  # noqa: BLE001 — closing a dead connection may fail, and does not matter
-                pass
         _clients.clear()
