@@ -67,12 +67,23 @@ def _read_cache(url: str) -> Image | None:
         return None
 
 
+def _put(path: Path, data: bytes) -> None:
+    """Whole or not there: another API process may read this file while it is
+    written, and half a photo must not be served as the photo."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _write_cache(url: str, img: Image) -> None:
     d = cache_dir()
     d.mkdir(parents=True, exist_ok=True)
     base = d / _key(url)
-    base.with_suffix(".bin").write_bytes(img.body)
-    base.with_suffix(".type").write_text(img.content_type)
+    _put(base.with_suffix(".bin"), img.body)
+    _put(base.with_suffix(".type"), img.content_type.encode())
     _prune(d)
 
 
