@@ -6,7 +6,7 @@ stderr: for arpent-mcp in stdio mode, stdout is the protocol itself.
 
 Both formats pass every line through `scrub`: a URL keeps its host and its
 path, and loses what must not reach a log (credentials, parameters, the token
-of a one-time link).
+of a one-time link). A line out of all proportion is cut (`bounded`).
 """
 from __future__ import annotations
 
@@ -52,6 +52,14 @@ TOKEN_PATHS = ("/invitation/", "/reinitialiser/", "/api/v1/auth/invite/", "/api/
 
 HIDDEN = "..."
 
+# A line, or in JSON its message or its traceback, is whole up to 2 × EDGE
+# characters; beyond, it keeps its start and its end (the status of a request,
+# the error under a traceback). A request line of 60 000 characters, or an
+# error that quotes a megabyte, then costs what 16 000 characters cost, and
+# does not push the rest out of the capped log files. Docker cuts a line of
+# more than 16 KiB into pieces anyway.
+EDGE = 8_000
+
 
 def _path(path: str) -> str:
     for prefix in TOKEN_PATHS:
@@ -86,12 +94,30 @@ def scrub(text: str) -> str:
     return _TARGET.sub(_target, _URL.sub(_address, text))
 
 
+def bounded(text: str) -> str:
+    """`scrub(text)`, at a cost its length does not set: of a line beyond
+    2 × EDGE characters only the two ends are read, and written.
+
+    Each end is scrubbed before the words at the cut are dropped. The cut word:
+    a URL without the `@` that follows its password, or without the `?` that
+    opens its query, is not seen as one. And the word before it: a request
+    target is known by the ` HTTP/1.1` after it, which the cut may hold.
+    """
+    if len(text) <= 2 * EDGE:
+        return scrub(text)
+    head = scrub(text[:EDGE]).rsplit(None, 2)
+    tail = scrub(text[-EDGE:]).split(None, 1)
+    start = head[0] if len(head) == 3 else ""
+    end = tail[1] if len(tail) == 2 else ""
+    return f"{start} [... {len(text)} characters, cut ...] {end}"
+
+
 class TextFormatter(logging.Formatter):
     def __init__(self) -> None:
         super().__init__(TEXT)
 
     def format(self, record: logging.LogRecord) -> str:
-        return scrub(super().format(record))
+        return bounded(super().format(record))
 
 
 class JsonFormatter(logging.Formatter):
@@ -100,10 +126,10 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname.lower(),
             "logger": record.name,
-            "msg": scrub(record.getMessage()),
+            "msg": bounded(record.getMessage()),
         }
         if record.exc_info:
-            entry["exc"] = scrub(self.formatException(record.exc_info))
+            entry["exc"] = bounded(self.formatException(record.exc_info))
         return json.dumps(entry, ensure_ascii=False)
 
 

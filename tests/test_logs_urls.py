@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
 from urllib.parse import urlsplit
@@ -279,3 +280,88 @@ def test_scrub_takes_a_time_in_proportion_to_the_line(shape):
     # 8 times the line: 8 times the time when linear, 64 when quadratic. The
     # limit sits between the two, far enough from 8 for a machine under load.
     assert cost(shape(32_000)) < 24 * cost(shape(4_000))
+
+
+# ---------- a line out of all proportion is cut ----------
+
+def test_a_line_is_whole_up_to_twice_the_edge_and_cut_beyond(monkeypatch):
+    monkeypatch.setattr(logs, "EDGE", 16)
+    whole = "aaa bbb ccc ddd eee fff ggg hhh "
+    assert len(whole) == 32 and logs.bounded(whole) == whole
+    # Its start and its end, without the words at the cut: one cut word and
+    # its neighbour at the start (`ccc ddd`), one cut word at the end (`hhh`).
+    assert (logs.bounded("aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk")
+            == "aaa bbb [... 43 characters, cut ...] iii jjj kkk")
+    assert logs.bounded(whole + "i") == "aaa bbb [... 33 characters, cut ...] fff ggg hhh i"
+
+
+def test_a_line_within_the_limit_is_still_scrubbed():
+    assert logs.bounded(f"GET {SECRET_URL}?k={KEY}") == "GET https://api.example.test/v1/thing?..."
+
+
+def test_a_cut_line_with_no_whole_word_at_an_end_keeps_none_of_it(monkeypatch):
+    monkeypatch.setattr(logs, "EDGE", 16)
+    assert logs.bounded("x" * 40) == " [... 40 characters, cut ...] "
+    assert logs.bounded("aaa " + "x" * 40 + " bbb") == " [... 48 characters, cut ...] bbb"
+
+
+SECRETS = ("PASSWORD", "KEY", "TOKEN", "QUERY")
+
+
+@pytest.mark.parametrize("secret", [
+    "https://robot:PASSWORD@api.example.test/v1/thing?api_key=KEY",
+    "redis://:PASSWORD@redis:6379/0",
+    '"GET /reinitialiser/TOKEN?q=QUERY HTTP/1.1"',
+    'see "GET /api/v1/listings?q=QUERY HTTP/1.1" 200',
+])
+@pytest.mark.parametrize("filler", ["w ", "x", "line\n", "a.", '"', " "])
+def test_no_cut_shows_a_part_of_a_secret(monkeypatch, secret, filler):
+    """The secret at every place of a line three times too long: whole in one
+    end, across either cut, or in the part that is not read."""
+    monkeypatch.setattr(logs, "EDGE", 64)
+    room = filler * (200 // len(filler))
+    for at in range(len(room) + 1):
+        out = logs.bounded(f"{room[:at]} {secret} {room[at:]}")
+        assert not [s for s in SECRETS if s in out], (at, out)
+        out = logs.bounded(f"{room[:at]}{secret}{room[at:]}")  # no space around it
+        assert not [s for s in SECRETS if s in out], (at, out)
+
+
+def access_record(target: str) -> logging.LogRecord:
+    """uvicorn's access record, as its HTTP protocol classes build it."""
+    return logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                             ("203.0.113.7:5", "GET", target, "1.1", 404), None)
+
+
+@pytest.mark.parametrize("formatter", [logs.TextFormatter(), logs.JsonFormatter()],
+                         ids=["text", "json"])
+def test_an_access_line_of_60_000_characters_is_cut_and_costs_little(formatter):
+    record = access_record("/" + "a." * 30_000)
+    out = formatter.format(record)
+    line = json.loads(out)["msg"] if isinstance(formatter, logs.JsonFormatter) else out
+    assert len(out) < 300
+    # Who asked and what was answered; the method goes with the path it named.
+    assert "203.0.113.7:5 - [... 6" in line and line.endswith(' characters, cut ...] HTTP/1.1" 404')
+    # 2 s per line before `scrub` was linear, well under a millisecond now.
+    assert cost(record, of=formatter.format) < 0.05
+
+
+def test_a_cut_traceback_keeps_its_error(monkeypatch):
+    monkeypatch.setattr(logs, "EDGE", 200)
+    try:
+        raise ValueError("boom " + "x " * 400 + "the end")
+    except ValueError:
+        record = logging.LogRecord("arpent.test", logging.ERROR, "", 0, "échec", (), sys.exc_info())
+    entry = json.loads(logs.JsonFormatter().format(record))
+    assert entry["msg"] == "échec"
+    assert entry["exc"].startswith("Traceback (most recent call last):")
+    assert " characters, cut ...] " in entry["exc"] and entry["exc"].endswith("x the end")
+    text = logs.TextFormatter().format(record)
+    assert " ERROR arpent.test: échec\nTraceback" in text and text.endswith("x the end")
+
+
+@pytest.mark.parametrize("shape", HOSTILE.values(), ids=HOSTILE.keys())
+def test_a_line_of_a_million_characters_costs_no_more_than_one_at_the_limit(shape):
+    at_limit = shape(2 * logs.EDGE)[:2 * logs.EDGE]
+    assert logs.bounded(at_limit) == logs.scrub(at_limit)  # not cut: read from end to end
+    assert cost(shape(1_000_000), of=logs.bounded) < 8 * cost(at_limit, of=logs.bounded)
