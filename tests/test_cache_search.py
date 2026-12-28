@@ -591,3 +591,46 @@ def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
     # The facts are read on the whole text, not on the cut one.
     assert found["facts"]["lots"] == []
 
+
+def test_reading_the_prices_takes_no_write_lock_and_migrates_nothing(tmp_path, monkeypatch):
+    """The sidebar asks them on every page: a writer in the middle of a
+    transaction does not make it wait, and a file an older build left stays as
+    it is until a writer opens it."""
+    from arpent import store
+
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    assert cache_search.prices_now(["a"]) == {}
+    assert not path.exists()
+
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.executescript(store._SCHEMA + store._VIEWS)
+    writer.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                   _ad("a", 100_000, title="Vue mer"))
+    writer.execute("PRAGMA user_version = 12")
+
+    def shape():
+        with store.reading(path) as conn:
+            return (conn.execute("PRAGMA user_version").fetchone()[0],
+                    sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master")))
+
+    before = shape()
+    assert before[0] == 12 and "word_stale" not in before[1]
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("UPDATE listings SET price = 1")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect",
+                      lambda *a, **k: pytest.fail("this opening waits for the writer, and migrates"))
+        try:
+            assert cache_search.prices_now(["a", "gone"]) == {
+                "a": {"id": "a", "price": 100_000.0, "last_seen_at": NOW}}
+        finally:
+            writer.execute("ROLLBACK")
+    assert shape() == before and str(path) not in store._initialized
+    with store.reading(path) as conn, pytest.raises(sqlite3.OperationalError, match="readonly"):
+        conn.execute("UPDATE listings SET price = 2")
+    writer.close()
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        with store.reading(tmp_path / "absent.db"):
+            pass

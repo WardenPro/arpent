@@ -560,6 +560,29 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+# How long a reader waits for a file being created or checkpointed. In WAL, a
+# writer in the middle of a transaction does not make it wait at all.
+_READ_WAIT_S = 5.0
+
+
+@contextmanager
+def reading(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
+    """The file as it is, for a query that only reads columns every version has.
+
+    Unlike `_connect`, this neither creates nor migrates the file and can take
+    no write lock on it: what a page of the site asks on every display must
+    not wait for the worker's transaction, nor be the one that migrates.
+    Raises sqlite3.OperationalError when the file is not there.
+    """
+    conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True,
+                           timeout=_READ_WAIT_S)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 def _listing_to_row(l: Listing, extra: dict[str, Any]) -> dict:
     now = int(time.time())
     loc = l.location
