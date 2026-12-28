@@ -32,7 +32,13 @@ log = logging.getLogger(__name__)
 _con: Any = None
 # The connection this module opened, and the identity of the file it reads.
 _opened: tuple[Any, Any] | None = None
-_lock = threading.Lock()
+# Guards the connection's life (open, swap, close) and the two counts below.
+# Never held while a query runs: that is what lets reads run side by side.
+_lock = threading.Condition()
+# Queries holding a cursor: between `query` taking it and closing it.
+_running = 0
+# `close` calls waiting for those queries to end. No query starts meanwhile.
+_closing = 0
 
 
 def _identity() -> Any:
@@ -48,10 +54,28 @@ def connect() -> Any:
     `arpent-init` swapped a new file in (arpent/bootstrap.py): the old one
     would go on reading the replaced data, kept on disk for it alone.
 
-    ponytail: one connection serialised by `_lock`. Queries measured at
-    7-30 ms and this serves a single local user; switch to `con.cursor()` per
-    request if it ever fronts more than one browser.
+    Nothing executes on it: every `query` takes a cursor of its own, a
+    connection to the same database instance (same loaded extensions, same
+    attached `lbc`), so reads from several threads run at once. Opening and
+    closing stay one at a time, under `_lock`.
+
+    A swap is seen here, by the first query after it. The connection can only
+    be replaced once the queries still reading the old file have ended:
+    DuckDB refuses to close a connection whose cursor is busy, and keeps one
+    instance per path for as long as anything holds it, so a connection
+    opened before the last of them is gone would be handed the old file
+    again. That wait is `close`.
     """
+    with _lock:
+        # Wait out a close in progress: a query started now would run on the
+        # connection being dropped, and keep that close waiting.
+        while _closing:
+            _lock.wait()
+        return _connected()
+
+
+def _connected() -> Any:
+    """`connect`, once `_lock` is held and no close is in progress."""
     global _con, _opened
     if _opened is not None and _opened[0] is _con and _identity() != _opened[1]:
         close()
@@ -97,19 +121,46 @@ def commune_match(column: Literal["commune", "city"]) -> str:
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
+    """One read, on a cursor of its own. `_lock` covers taking the cursor, not
+    the query: DuckDB runs the queries of separate cursors in parallel, and
+    refuses a second call on a connection that is busy with one."""
+    global _running
     with _lock:
-        cur = connect().execute(sql, list(params))
+        cur = connect().cursor()
+        _running += 1
+    try:
+        cur.execute(sql, list(params))
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+    finally:
+        try:
+            cur.close()
+        finally:
+            with _lock:
+                _running -= 1
+                _lock.notify_all()
 
 
 def close() -> None:
-    """Drop the connection — for a test fixture, or after a DVF rebuild."""
-    global _con, _opened
-    if _con is not None:
-        _con.close()
-        _con = None
-    _opened = None
+    """Drop the connection — for a test fixture, or after a DVF rebuild.
+
+    Waits for the queries in flight to end, and holds back the ones that
+    arrive meanwhile (see `connect`): closing under a busy cursor raises.
+    """
+    global _con, _opened, _closing
+    with _lock:
+        _closing += 1
+        try:
+            while _running:
+                _lock.wait()
+            # Forgotten before it is closed: a close that raises must not leave
+            # a dead connection behind for every later query.
+            con, _con, _opened = _con, None, None
+            if con is not None:
+                con.close()
+        finally:
+            _closing -= 1
+            _lock.notify_all()
 
 
 # A column a newer build added to listings.db. The site opens the file
