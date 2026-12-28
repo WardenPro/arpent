@@ -1310,7 +1310,7 @@ Police Inter.
 | Load tests | k6 en montée de charge | nightly |
 | Shadowing | « teeing » LLM : même conversation rejouée sur un 2ᵉ modèle, écarts journalisés (éval) | nightly, si secrets présents |
 | Config tests | validation de `providers.yaml`, complétude de `.env.example`, `docker compose config`, Alembic `check` | PR |
-| Soak tests | k6 30 min à faible débit ; surveillance mémoire et verrou DuckDB | nightly |
+| Soak tests | k6 30 min à faible débit ; surveillance mémoire et connexion DuckDB | nightly |
 | Canarying / feature flags | flags `FEATURE_*`, staging avant prod, retour arrière par tag | release |
 | Monitoring / exception tracking | `/metrics`, healthchecks, Sentry/GlitchTip optionnel, alerte ntfy/e-mail | prod |
 | Logs / tracing / profiling | logs JSON, OpenTelemetry, py-spy à la demande | prod |

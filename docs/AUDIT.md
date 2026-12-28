@@ -38,12 +38,50 @@ demandent des accès réels et peuvent être facturés.
    peuvent donc dépasser le plafond de leur coût cumulé en vol. Un plafond
    strict demanderait une réservation atomique en base et une estimation de
    coût par transport.
-3. **Débit de la carte.** `duck.py` sérialise toutes les requêtes derrière une
-   connexion DuckDB et un verrou. C'est adapté à un utilisateur local. Pour
-   plusieurs clients, mesurer le temps des requêtes puis ouvrir des connexions
-   de lecture par travailleur. Le classement automobile reconstruit également
-   les modèles de cohortes pour chaque vue ; un cache invalidé après indexation
-   serait le prochain gain mesurable.
+3. **Débit de la carte.** Traité pour le verrou (décembre 2026) : `duck.py`
+   garde une connexion DuckDB partagée, et chaque lecture s'exécute sur son
+   propre curseur, en même temps que les autres. Le verrou ne couvre plus que
+   l'ouverture, la fermeture et le remplacement du fichier DVF, qui attend la
+   fin des lectures en cours. `perf/bench_duck.py` mesure le débit selon le
+   nombre de threads, sur un monde construit sur place :
+
+   ```bash
+   .venv/bin/python perf/bench_duck.py --query view   # ou summary, cells, grid, listings
+   ```
+
+   Sous un quota de 2 CPU, celui du conteneur de l'API, sur une machine
+   partagée et sans l'extension `h3` (fonctions de grille en Python) :
+
+   | Lecture | Threads | Avant | Après | p95 avant | p95 après |
+   | --- | --- | --- | --- | --- | --- |
+   | Résumé de la vue (`summary`) | 4 | 109 /s | 188 /s | 49 ms | 35 ms |
+   | Résumé de la vue (`summary`) | 16 | 84 /s | 156 /s | 226 ms | 186 ms |
+   | Annonces de la vue (`listings`) | 4 | 17,6 /s | 21,0 /s | 260 ms | 243 ms |
+   | Annonces de la vue (`listings`) | 16 | 15,7 /s | 22,6 /s | 1 259 ms | 925 ms |
+   | Déplacement complet (`view`) | 4 | 11,8 /s | 15,0 /s | 372 ms | 323 ms |
+   | Déplacement complet (`view`) | 16 | 11,8 /s | 12,9 /s | 1 431 ms | 1 572 ms |
+
+   Un seul thread va aussi vite qu'avant, au bruit de la mesure près. Ce qui
+   plafonne maintenant n'est plus le verrou mais Python, qui ne fait tourner
+   qu'un thread à la fois : la conversion des lignes en dictionnaires, et
+   `scoring.sale_warning` appliqué à chaque annonce de chaque réponse (plus du
+   tiers du temps de `listings`). Passé 4 à 8 lectures simultanées le débit
+   ne monte plus, et à 16 et au-delà le p95 d'un déplacement complet n'est pas
+   meilleur qu'avant. Les gains suivants, dans l'ordre : calculer
+   `sale_warning` une fois à l'indexation, puis servir l'API par plusieurs
+   processus, ce qui demande de sortir du processus les limiteurs de débit
+   (`api/ratelimit.py`). `threads` de DuckDB reste à sa valeur par défaut, qui
+   suit déjà le quota de CPU du conteneur.
+
+   Le maillage (`cells`) ne gagne rien dans cette mesure, parce que son
+   contour y est calculé en Python ; la même requête sans contour (`grid`)
+   passe de 97 à 191 lectures par seconde à 4 threads. Avec l'extension `h3`
+   le contour est du code natif : le banc est à relancer sur une machine qui
+   l'a.
+
+   Reste aussi : le classement automobile reconstruit les modèles de cohortes
+   pour chaque vue ; un cache invalidé après indexation serait un gain
+   mesurable.
 4. **Déploiement reproductible.** Les dépendances Python ont des bornes basses
    mais pas de fichier de verrouillage. Le constructeur DVF utilise sa propre
    version de DuckDB, et les extensions H3/SQLite peuvent demander un accès
