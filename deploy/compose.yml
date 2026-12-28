@@ -7,7 +7,8 @@
 # stations and schools, rents) when it is missing, then keeps it up to date:
 # the first time, several GB and about an hour, during which the site runs
 # without prices. `docker compose exec worker arpent-init --status` dates it.
-# Optional: --profile postgres (app database), --profile ollama (local LLM).
+# Optional: --profile postgres (app database), --profile ollama (local LLM),
+# --profile redis (several API processes: see the `redis` service below).
 #
 # Data lives in ARPENT_DATA_DIR (default deploy/data): listings.db and dvf.duckdb
 # go there, app.db and the documents are created there. The containers run as
@@ -182,6 +183,59 @@ services:
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "arpent"]
       interval: 10s
+
+  # --- Redis (optional): what several API processes must agree on ----------------
+  # The rate limits, the shared tier of the response cache, the answers being
+  # written and the request counters (arpent/redis_store.py). With it the API may
+  # run several workers; without it, it refuses to. In deploy/.env:
+  #   REDIS_PASSWORD=<openssl rand -hex 32>
+  #   ARPENT_REDIS_URL=redis://:<the same password>@redis:6379/0
+  #   WEB_CONCURRENCY=4
+  # then `docker compose -f deploy/compose.yml --profile redis up -d`.
+  #
+  # - No port published: reached on the compose network only, and behind a
+  #   password all the same (the other containers of that network are not all
+  #   meant to read conversations being written).
+  # - No persistence (`--save ""`, no AOF), hence no volume and a read-only
+  #   container: everything in it is rebuilt or expires within the hour. A
+  #   restart empties the limit windows, as a restart of the API always did.
+  # - `noeviction`: under memory pressure Redis refuses writes instead of
+  #   dropping keys. An evicted key could be a window of failed logins, and the
+  #   limit would loosen with nothing said; a refused write is seen (the cache
+  #   does without, a limit answers 503). 256 MB is far above what the site
+  #   stores (cache entries live an hour at most).
+  # - The container's own ceiling sits above `maxmemory`: Redis is never killed
+  #   for the memory it was allowed.
+  redis:
+    <<: *hardened
+    profiles: ["redis"]
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    # Not root: the image's entrypoint then starts the server as it is, without
+    # the chown and setuid that `cap_drop: ALL` would refuse.
+    user: "10001:10001"
+    deploy:
+      resources:
+        limits:
+          memory: ${ARPENT_REDIS_MEMORY:-384m}
+          cpus: "${ARPENT_REDIS_CPUS:-1}"
+          pids: 64
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # `$$`: read by the container's shell, not by compose. Refuses to start
+    # without a password, as the postgres image does.
+    command:
+      - sh
+      - -c
+      - |
+        [ -n "$$REDIS_PASSWORD" ] || { echo "set REDIS_PASSWORD in deploy/.env (openssl rand -hex 32)" >&2; exit 1; }
+        exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no \
+          --maxmemory "${ARPENT_REDIS_MAXMEMORY:-256mb}" --maxmemory-policy noeviction
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
 
   ollama:
     profiles: ["ollama"]
