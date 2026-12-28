@@ -191,8 +191,29 @@ def test_every_route_and_link_that_carries_a_token_is_hidden():
     ("postgresql+psycopg://u:p%40ss@db/arpent", "postgresql+psycopg://db/arpent"),
     ("http://token@host", "http://host"),
     ("http://u:p@ss@[::1]:8080/x", "http://[::1]:8080/x"),
-    # An @ after the host is not a password.
+    # A password with a `/`, a `?` or a `#` left as it is, as base64 gives them:
+    # no client reads that URL, and its error quotes it.
+    ("redis://:pa/ss@redis:6379/0", "redis://redis:6379/0"),
+    ("Error connecting to redis://default:pa/ss+w==@redis:6379/0.", "Error connecting to redis://redis:6379/0."),
+    ("redis://:pa?ss@redis/0", "redis://redis/0"),
+    ("redis://:pa#ss@redis/0", "redis://redis/0"),
+    ("redis://u:p@ss/w@redis/0", "redis://redis/0"),
+    ("postgresql://u:12/34@db/arpent", "postgresql://db/arpent"),
+    ("xhttps://tok/en@host/p", "xhttps://host/p"),
+    ("https://user:pa/ss@proxy.test:8080/x", "https://proxy.test:8080/x"),
+    ("https://:pa/ss@proxy.test", "https://proxy.test"),
+    ("http://user:pa?ss@proxy.test/x", "http://proxy.test/x"),
+    # In an http(s) URL that starts with a host, an @ further on is not a password.
     ("https://cdn.test/photo@2x.jpg", "https://cdn.test/photo@2x.jpg"),
+    ("https://cdn.test/chemin/@nom", "https://cdn.test/chemin/@nom"),
+    ("http://cdn.test:8443/chemin/@nom", "http://cdn.test:8443/chemin/@nom"),
+    ("http://[::1]:8080/a@b", "http://[::1]:8080/a@b"),
+    ("HTTPS://cdn.test:/photo@2x.jpg?x=1", "HTTPS://cdn.test:/photo@2x.jpg?..."),
+    ("https://a.test?mail=bob@example.com", "https://a.test?..."),
+    ("https://a.test#bob@example.com", "https://a.test#..."),
+    ("see (http://127.0.0.1:8003) or bob@example.com", "see (http://127.0.0.1:8003) or bob@example.com"),
+    # Known limit: a password of digits before its `/` reads as a port.
+    ("https://user:12/34@proxy.test", "https://user:12/34@proxy.test"),
     # Parameters and fragment, to the end of the URL.
     ("GET https://a.test/p?k=v&l=w next", "GET https://a.test/p?... next"),
     ("https://a.test/p#access_token=abc next", "https://a.test/p#... next"),
@@ -261,6 +282,11 @@ HOSTILE = {
     "URLs apart by a quote": lambda n: 'x://y"' * (n // 6),
     "URLs apart by a quote, an @ at the far end": lambda n: 'x://y"' * (n // 6) + "@",
     "one URL of slashes": lambda n: "x://" + "/" * n,
+    "one URL of slashes and @": lambda n: "https://u:p/" + "a@" * (n // 2),
+    "one URL of colons": lambda n: "https://" + ":" * n,
+    "one URL of brackets": lambda n: "https://" + "[" * n,
+    "one URL with an endless port": lambda n: "https://h:" + "1" * n + "x@",
+    "URLs with a password cut by a slash": lambda n: "redis://:pa/ss@h/0 " * (n // 19),
     "one URL of question marks": lambda n: "x://h/" + "?" * n,
     "one URL of hash signs": lambda n: "x://h/" + "#" * n,
     "one URL of both": lambda n: "x://h/" + "?#" * (n // 2),

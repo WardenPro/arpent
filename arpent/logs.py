@@ -25,9 +25,10 @@ TEXT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 #   -  `://` after a scheme character. The scheme itself is never read: it is
 #      written as it is, wherever it starts, and a pattern that walked it
 #      (`[a-z][a-z0-9+.-]*://`) took a time in N² on `a.a.a.a…`;
-#   -  the credentials, to the last `@` before the first `/`, `?` or `#`
-#      (a password holding one of those three is percent-encoded in a URL);
-#   1. the rest of the URL: host, path, query and fragment.
+#   1. empty when that scheme is http or https, absent for any other;
+#   -  the credentials, to the last `@` before the first `/`, `?` or `#`;
+#   2. the rest of the URL: host, path, query and fragment (`_address` looks
+#      there for the credentials a `/` cut short).
 # A URL ends at a space, `"`, `<` or `>`, which no URL holds unencoded. Not at
 # `'`: httpx leaves the apostrophe of « rue de l'Église » as it is in a query.
 #
@@ -35,7 +36,17 @@ TEXT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 # request is logged): the search is for the literal `://`; each of the two
 # loops stops at the first `/` or space, and the next URL starts after a `/`,
 # so no character is read by two of them.
-_URL = re.compile(r"://(?<=[A-Za-z0-9+.-]://)(?:[^\s/?#]*@)?([^\s\"<>]*)")
+_URL = re.compile(r"""
+    ://(?<=[A-Za-z0-9+.-]://)
+    ((?<=(?<![A-Za-z0-9+.-])https://)|(?<=(?<![A-Za-z0-9+.-])http://))?
+    (?:[^\s/?#]*@)?
+    ([^\s"<>]*)
+""", re.VERBOSE | re.IGNORECASE)
+
+# `host[:port]`, then the path, the query, the fragment or the end: what a URL
+# without credentials starts with. `user:pa`, the start of `user:pa/ss@host`,
+# is not one: nothing but digits follows the `:` of a host.
+_HOST = re.compile(r"(?:\[[^\]]*\]|[^:/?#]*)(?::\d*)?(?:[/?#]|\Z)")
 
 # The target of a request line, `"GET /path?query HTTP/1.1"`: uvicorn's access
 # line for each request received, urllib3's DEBUG line for each one sent (web
@@ -69,8 +80,18 @@ def _path(path: str) -> str:
 
 
 def _address(url: re.Match[str]) -> str:
+    rest = url[2]
+    # A password with a `/`, a `?` or a `#` left as it is (one in base64 often
+    # has a `/`) makes a URL no client reads, which is the very line an error
+    # of configuration quotes: `redis://:pa/ss@host` reads as the host `:pa`.
+    # The credentials then reach the last `@` of the URL. For http(s), where a
+    # path may hold an `@` (`/photo@2x.jpg`), only when the URL does not start
+    # with a host: `https://user:12/34@host`, a password of digits before its
+    # `/`, is still read as a host and a port, and written whole.
+    if url[1] is None or not _HOST.match(rest):
+        rest = rest.rpartition("@")[2]
     # The first of `?` and `#`, with all that follows it.
-    before, query, _ = url[1].partition("?")
+    before, query, _ = rest.partition("?")
     kept, fragment, _ = before.partition("#")
     host, slash, path = kept.partition("/")
     mark = fragment or query
