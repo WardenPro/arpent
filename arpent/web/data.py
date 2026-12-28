@@ -16,7 +16,8 @@ import statistics
 import time
 from typing import Any, Optional
 
-from .. import cars, market, rent_market, scoring, yields
+from .. import cars, clickhouse, market, rent_market, scoring, yields
+from ..clickhouse import cells as clickhouse_cells
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
@@ -165,14 +166,26 @@ def cells(
 ) -> dict:
     """H3 cells of DVF sales inside `bbox`, as a GeoJSON FeatureCollection."""
     col = CELL_METRICS.get(metric, "median_ppsqm")
-    w, s, e, n = bbox
-    rows = query(
-        f"""SELECT {_CELL_COLUMNS} FROM dvf_h3
-            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-            ORDER BY n DESC LIMIT {CELL_LIMIT}""",
-        (res, s, n, w, e),
+    rows = clickhouse.read(
+        "sales_cells",
+        lambda client: clickhouse_cells.sales_cells(client, bbox, res, CELL_LIMIT),
+        lambda: _sales_cells(bbox, res),
     )
     return _collection(rows, res, metric, col, source="dvf")
+
+
+def _sales_cells(bbox: tuple[float, float, float, float], res: int) -> list[dict]:
+    """The cells of `cells`, from DuckDB: the reference `clickhouse.cells`
+    is held to. Cells with as many sales come in the order of their ids:
+    without that, which of them a truncated view keeps was left to the engine,
+    and two engines could not be asked for the same rows."""
+    w, s, e, n = bbox
+    return query(
+        f"""SELECT {_CELL_COLUMNS} FROM dvf_h3
+            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+            ORDER BY n DESC, dvf_h3.cell LIMIT {CELL_LIMIT}""",
+        (res, s, n, w, e),
+    )
 
 
 def _collection(
