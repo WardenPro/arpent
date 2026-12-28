@@ -12,7 +12,7 @@ import sqlite3
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from arpent import store, wordindex
+from arpent import duck, store, wordindex
 from arpent.appdb.models import SavedSearch
 from arpent.tools import cache_search, keywords, map_communes
 from arpent.tools.cache_search import CacheFilters, CacheQuery
@@ -244,6 +244,25 @@ def test_the_map_and_the_alerts_search_through_the_index_too(indexed, spy):
     with_index, without, answers = spy.both(lambda: alerts.events_for(saved, 0, NOW + 1))
     assert with_index == without and len(answers) == 2 and None not in answers
     assert {e.listing_id for e in with_index[0]} == {"seaview", "pro-flat"}
+
+
+def test_the_demo_is_searched_through_the_index(tmp_path, monkeypatch, spy):
+    """e2e/demo_world.py indexes its ads: the demo and the E2E suite take the
+    path the site takes, and show what they showed without it."""
+    from e2e import demo_world
+
+    dvf, listings = demo_world.build(tmp_path)
+    duck.close()
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(dvf))
+    monkeypatch.setattr(duck, "LISTINGS_DB", listings)
+    try:
+        with_index, without, answers = spy.both(
+            lambda: cache_search.search(CacheQuery(q="vue mer", limit=50)))
+        assert with_index == without and with_index["total"] > 0
+        # Every ad is indexed: none is left for the pattern to read whole.
+        assert len(answers[0][0]) >= with_index["total"] and answers[0][1] == []
+    finally:
+        duck.close()
 
 
 # ---------------------------------------------------------------- property
