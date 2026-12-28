@@ -18,8 +18,8 @@ run it again on the same `--dir`.
 What each `--query` runs, and what bounds it:
 
     cells     the mesh (`data.cells`): up to 4 000 rows and their outlines.
-              The rows become Python dicts under the GIL, so this one scales
-              less than the others whatever DuckDB does.
+    grid      the same rows without `h3_cell_to_boundary_wkt`: what `cells`
+              costs DuckDB once the outline is not a Python function.
     summary   the cockpit (`data.summary`): two aggregates, a handful of rows.
               Almost all of its time is inside DuckDB.
     listings  the ads in view (`data.listings`, unscored): the SQLite file
@@ -27,9 +27,10 @@ What each `--query` runs, and what bounds it:
     view      one pan of the map: summary, then cells, then listings.
 
 Without the real `h3` extension (no network) the grid functions are the Python
-substitutes of tests/h3_shim.py: `cells` then calls Python once per row, which
-holds the GIL and understates what the extension would give. The header of the
-output says which one ran.
+substitutes of tests/h3_shim.py: `cells` then calls Python once per row, under
+the GIL, and stops scaling with the threads. `grid` is there to tell that
+apart from DuckDB's own limit; the figure that counts for `cells` is the one
+of a machine that has the extension. The header of the output says which ran.
 """
 from __future__ import annotations
 
@@ -148,6 +149,19 @@ def _cells(rng: random.Random) -> None:
     data.cells(_view(rng), VIEW_RES)
 
 
+_GRID_COLUMNS = data._CELL_COLUMNS.replace("h3_cell_to_boundary_wkt(cell) AS wkt,", "")
+assert _GRID_COLUMNS != data._CELL_COLUMNS, "the mesh no longer selects its outline this way"
+
+
+def _grid(rng: random.Random) -> None:
+    w, s, e, n = _view(rng)
+    duck.query(
+        f"""SELECT {_GRID_COLUMNS} FROM dvf_h3
+            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+            ORDER BY n DESC LIMIT {data.CELL_LIMIT}""",
+        (VIEW_RES, s, n, w, e))
+
+
 def _summary(rng: random.Random) -> None:
     data.summary(_view(rng), VIEW_RES)
 
@@ -164,7 +178,7 @@ def _pan(rng: random.Random) -> None:
 
 
 QUERIES: dict[str, Callable[[random.Random], None]] = {
-    "cells": _cells, "summary": _summary, "listings": _listings, "view": _pan,
+    "cells": _cells, "grid": _grid, "summary": _summary, "listings": _listings, "view": _pan,
 }
 
 
@@ -226,7 +240,8 @@ def main() -> int:
     args = parser.parse_args()
 
     shim = h3_shim.install(pytest.MonkeyPatch())
-    workdir = args.dir or Path(tempfile.gettempdir()) / "arpent-bench-duck"
+    workdir = args.dir or (Path(tempfile.gettempdir())
+                           / f"arpent-bench-duck-{args.sales}-{args.ads}")
     workdir.mkdir(parents=True, exist_ok=True)
     world(workdir, args.sales, args.ads)
 
