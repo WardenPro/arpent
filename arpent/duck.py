@@ -131,6 +131,8 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
     try:
         cur.execute(sql, list(params))
         cols = [d[0] for d in cur.description]
+        # equivalent mutant: a row has one value per described column, so
+        # `strict` never has anything to refuse
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
     finally:
         try:

@@ -23,18 +23,30 @@ COUNT = "SELECT count(*) AS n FROM dvf"
 
 
 class _Watched(threading.Condition):
-    """`duck._lock`, saying each time a thread starts waiting on it."""
+    """`duck._lock`, saying each time a thread starts waiting on it, and able
+    to keep a woken thread from going on before the test says so."""
 
     def __init__(self) -> None:
         super().__init__()
         self.parked = threading.Semaphore(0)
+        self._kept: dict[int | None, threading.Event] = {}
 
     def wait(self, timeout: float | None = None) -> bool:
         self.parked.release()
-        return super().wait(timeout)
+        woken = super().wait(timeout)
+        go = self._kept.get(threading.get_ident())
+        # Woken but kept back: the lock goes to the other threads, in turns.
+        while go is not None and not go.is_set():
+            super().wait(0.01)
+        return woken
 
     def one_more_waits(self) -> bool:
         return self.parked.acquire(timeout=WAIT_S)
+
+    def keep_back(self, thread: threading.Thread) -> threading.Event:
+        """The next time `thread` is woken, it goes on only once this is set."""
+        go = self._kept[thread.ident] = threading.Event()
+        return go
 
 
 class _Gate:
@@ -56,10 +68,14 @@ class _Gate:
         self._open.set()
 
 
-def _start(fn: Any, *args: Any) -> Future:
+class _Started(Future):
+    thread: threading.Thread
+
+
+def _start(fn: Any, *args: Any) -> _Started:
     """`fn(*args)` in a thread of its own; `.result(WAIT_S)` gives what it
     returned, or raises what it raised."""
-    done: Future = Future()
+    done = _Started()
 
     def run() -> None:
         try:
@@ -67,7 +83,8 @@ def _start(fn: Any, *args: Any) -> Future:
         except BaseException as e:  # noqa: BLE001 — handed to the test, never swallowed
             done.set_exception(e)
 
-    threading.Thread(target=run, daemon=True).start()
+    done.thread = threading.Thread(target=run, daemon=True)
+    done.thread.start()
     return done
 
 
@@ -297,6 +314,29 @@ def test_close_waits_for_the_reads_in_flight_and_holds_back_new_ones(world):
     assert late.result(WAIT_S) == [{"n": before}]
     assert duck._con is not old
     assert (duck._running, duck._closing) == (0, 0)
+
+
+def test_a_read_that_waits_again_behind_a_close_is_woken_when_it_ends(world):
+    # The read that ends wakes the close and the late read together. When the
+    # late read gets the lock first, it finds the close still pending and
+    # waits again: from then on only the close can wake it.
+    watched = world[1]
+    before = duck.query(COUNT)[0]["n"]
+    gate = _Gate()
+    slow = _start(duck.query, "SELECT hold() AS held")
+    assert gate.one_more_is_in_flight()
+    closing = _start(duck.close)
+    assert watched.one_more_waits()
+    go_on = watched.keep_back(closing.thread)
+    late = _start(duck.query, COUNT)
+    assert watched.one_more_waits()
+
+    gate.open()
+    assert slow.result(WAIT_S) == [{"held": True}]
+    assert watched.one_more_waits()  # the late read, a second time
+    go_on.set()
+    assert closing.result(WAIT_S) is None
+    assert late.result(WAIT_S) == [{"n": before}]
 
 
 def test_close_waits_for_the_last_read_in_flight(world):
