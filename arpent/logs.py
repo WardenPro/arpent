@@ -22,19 +22,26 @@ TEXT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 # A URL as a log line shows it: `scheme://[user[:password]@]host[:port][/path]`,
 # then `?query` or `#fragment`. Any scheme: http(s), and the redis://,
 # clickhouse:// or postgresql:// of a client's connection string.
-#   1. the scheme;
+#   -  `://` after a scheme character. The scheme itself is never read: it is
+#      written as it is, wherever it starts, and a pattern that walked it
+#      (`[a-z][a-z0-9+.-]*://`) took a time in N² on `a.a.a.a…`;
 #   -  the credentials, to the last `@` before the first `/`, `?` or `#`
 #      (a password holding one of those three is percent-encoded in a URL);
-#   2. the host and the path;
-#   3. `?` or `#`, with what follows it to the end of the URL.
+#   1. the rest of the URL: host, path, query and fragment.
 # A URL ends at a space, `"`, `<` or `>`, which no URL holds unencoded. Not at
 # `'`: httpx leaves the apostrophe of « rue de l'Église » as it is in a query.
-_URL = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]*://)(?:[^\s/?#]*@)?([^\s?#\"<>]*)(?:([?#])[^\s\"<>]*)?")
+#
+# Linear in the length of the line, which a visitor chooses (the path of a
+# request is logged): the search is for the literal `://`; each of the two
+# loops stops at the first `/` or space, and the next URL starts after a `/`,
+# so no character is read by two of them.
+_URL = re.compile(r"://(?<=[A-Za-z0-9+.-]://)(?:[^\s/?#]*@)?([^\s\"<>]*)")
 
 # The target of a request line, `"GET /path?query HTTP/1.1"`: uvicorn's access
 # line for each request received, urllib3's DEBUG line for each one sent (web
-# push). 1. the path; 2. the query.
-_TARGET = re.compile(r"(?<=[A-Z] )(/[^\s?#]*)(\?\S*)?(?= HTTP/\d)")
+# push). 1. the path, without its first `/`; 2. the query. Linear too: the
+# search is for the literal ` /`, and a target ends at the next space.
+_TARGET = re.compile(r" /(?<=[A-Z] /)([^\s?#]*)(\?\S*)?(?= HTTP/\d)")
 
 # Paths that end with the token of a one-time link (an invitation, a password
 # reset): the page the link opens and the API route that page reads, in a
@@ -54,12 +61,16 @@ def _path(path: str) -> str:
 
 
 def _address(url: re.Match[str]) -> str:
-    host, slash, path = url[2].partition("/")
-    return url[1] + host + _path(slash + path) + (url[3] + HIDDEN if url[3] else "")
+    # The first of `?` and `#`, with all that follows it.
+    before, query, _ = url[1].partition("?")
+    kept, fragment, _ = before.partition("#")
+    host, slash, path = kept.partition("/")
+    mark = fragment or query
+    return "://" + host + _path(slash + path) + (mark + HIDDEN if mark else "")
 
 
 def _target(target: re.Match[str]) -> str:
-    return _path(target[1]) + ("?" + HIDDEN if target[2] else "")
+    return " " + _path("/" + target[1]) + ("?" + HIDDEN if target[2] else "")
 
 
 def scrub(text: str) -> str:

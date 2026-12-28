@@ -196,6 +196,7 @@ def test_every_route_and_link_that_carries_a_token_is_hidden():
     ("GET https://a.test/p?k=v&l=w next", "GET https://a.test/p?... next"),
     ("https://a.test/p#access_token=abc next", "https://a.test/p#... next"),
     ("https://a.test/p?k=v#frag", "https://a.test/p?..."),
+    ("https://a.test/p#frag?k=v", "https://a.test/p#..."),
     ("https://a.test?k=v", "https://a.test?..."),
     ("for url 'https://a.test/p?q=l'eglise'", "for url 'https://a.test/p?..."),
     # A URL inside JSON ends at its quote: the line stays JSON.
@@ -226,3 +227,55 @@ def test_every_route_and_link_that_carries_a_token_is_hidden():
 ])
 def test_scrub(text, expected):
     assert logs.scrub(text) == expected
+
+
+# ---------- the cost of a line a visitor chose ----------
+#
+# The path of a request is logged, and uvicorn accepts one of 60 000 characters
+# from anyone: a pattern that reads the line again from each of its characters
+# (N² steps) holds the event loop for seconds, under the handler's lock.
+
+def cost(text: str, of=logs.scrub) -> float:
+    """Seconds for one call, the best of a few: a busy machine only adds time."""
+    runs = []
+    for _ in range(7):
+        start = time.perf_counter()
+        of(text)
+        runs.append(time.perf_counter() - start)
+    return min(runs)
+
+
+# One shape per loop of the two patterns and of what rewrites their matches.
+HOSTILE = {
+    "scheme characters, a word boundary at each": lambda n: "a." * (n // 2),
+    "scheme characters and hyphens": lambda n: "a-" * (n // 2),
+    "scheme characters and plus signs": lambda n: "a+" * (n // 2),
+    "schemes with no URL after them": lambda n: "a.b://" * (n // 6),
+    "separators with no scheme before them": lambda n: "://" * (n // 3),
+    "one URL with no @": lambda n: "x://" + "y" * n,
+    "one URL of @ only": lambda n: "x://" + "@" * n,
+    "one URL with an @ at each step": lambda n: "x://" + "a@" * (n // 2),
+    "one URL of quotes, which credentials may hold": lambda n: 'x://' + '"' * n,
+    "URLs apart by a space": lambda n: "x://y " * (n // 6),
+    "URLs apart by a quote": lambda n: 'x://y"' * (n // 6),
+    "URLs apart by a quote, an @ at the far end": lambda n: 'x://y"' * (n // 6) + "@",
+    "one URL of slashes": lambda n: "x://" + "/" * n,
+    "one URL of question marks": lambda n: "x://h/" + "?" * n,
+    "one URL of hash signs": lambda n: "x://h/" + "#" * n,
+    "one URL of both": lambda n: "x://h/" + "?#" * (n // 2),
+    "request lines with no end": lambda n: "A /" * (n // 3),
+    "one long target": lambda n: 'GET /' + "a." * (n // 2) + ' HTTP/1.1',
+    "one long target with no end": lambda n: 'GET /' + "a." * (n // 2),
+    "a target of question marks": lambda n: "GET /a" + "?" * n,
+    "a target of hash signs": lambda n: "GET /a" + "#" * n + " HTTP/1.1",
+    "spaces": lambda n: " " * n,
+    "new lines": lambda n: "\n" * n,
+    "a bit of each": lambda n: 'a.b-c+://u@h/p?#"<> A /x?y HTTP/1 ' * (n // 34),
+}
+
+
+@pytest.mark.parametrize("shape", HOSTILE.values(), ids=HOSTILE.keys())
+def test_scrub_takes_a_time_in_proportion_to_the_line(shape):
+    # 8 times the line: 8 times the time when linear, 64 when quadratic. The
+    # limit sits between the two, far enough from 8 for a machine under load.
+    assert cost(shape(32_000)) < 24 * cost(shape(4_000))
