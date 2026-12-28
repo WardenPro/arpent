@@ -222,9 +222,11 @@ demandé, les autres sessions sont fermées) et voit ou ferme ses sessions ; une
 session inutilisée 7 jours se ferme d'elle-même. Pour un mot de passe oublié,
 l'admin crée depuis `/admin` un lien à usage unique, valable 24 h, à transmettre
 à la main (pas de SMTP nécessaire) ; l'admin qui a perdu le sien utilise
-`arpent-api reset-link` sur le serveur. Le site tourne avec un seul worker
-uvicorn : `WEB_CONCURRENCY` > 1 est refusé au démarrage (les limites de débit
-vivent dans la mémoire du processus).
+`arpent-api reset-link` sur le serveur. Le site tourne par défaut avec un seul
+worker uvicorn, dont les limites de débit vivent dans la mémoire du processus.
+Plusieurs workers (`--workers`, `WEB_CONCURRENCY`) demandent un Redis partagé
+(`ARPENT_REDIS_URL`) et sont refusés au démarrage sans lui : voir
+[« Plusieurs processus »](EXPLOITATION.md#plusieurs-processus--arpent_redis_url).
 
 ### BrightData depuis le site
 
