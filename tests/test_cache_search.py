@@ -190,7 +190,8 @@ def test_any_query_yields_metacharacter_free_patterns(q):
         assert all(w.isalnum() or "_" in w for w in words)
         assert len(words) <= keywords.MAX_WORDS
     sql, params = keywords.keyword_sql(q)
-    assert sql.count("?") == len(params) <= keywords.MAX_TERMS
+    # With an index: the ads it found, the ads it cannot answer for, and the patterns twice.
+    assert sql.count("?") == len(params) <= 2 * keywords.MAX_TERMS + 2
 
 
 # ------------------------------------------------------------ validation
