@@ -7,6 +7,8 @@ names one (tests/clickhouse_world.py).
 """
 from __future__ import annotations
 
+import threading
+
 import duckdb
 import pytest
 
@@ -364,6 +366,51 @@ def test_new_content_replaces_the_old_whole(clickhouse_server, tmp_path):  # noq
         finally:
             con.close()
     assert _tables(clickhouse_server) == ["arpent_loads", "dvf_h3"]
+
+
+@world.needs_server
+def test_a_reader_sees_the_old_table_or_the_new_one_never_a_mix(clickhouse_server, tmp_path):  # noqa: F811
+    paths = (world.make_dvf(tmp_path / "old.duckdb"),
+             world.make_dvf(tmp_path / "new.duckdb", world.sales()[:40]))
+    whole = []
+    for path in paths:
+        con = load.open_duck(str(path), [DVF_H3])
+        whole.append(tuple(con.execute("SELECT count(*), sum(n) FROM dvf_h3").fetchone()))
+        con.close()
+    assert whole[0] != whole[1]
+
+    def swap(path):
+        con = load.open_duck(str(path), [DVF_H3])
+        try:
+            assert load.load(clickhouse_server, con, DVF_H3, workdir=tmp_path) == "loaded"
+        finally:
+            con.close()
+
+    swap(paths[0])
+    seen, failures, done = set(), [], threading.Event()
+
+    def read():
+        reader = ch.Client(ch.target())
+        while not done.is_set():
+            try:
+                row = reader.query("SELECT count() AS cells, sum(n) AS sales FROM dvf_h3")[0]
+                seen.add((row["cells"], row["sales"]))
+            except Exception as error:  # noqa: BLE001 — any failure of a read is the finding
+                failures.append(error)
+        reader.close()
+
+    readers = [threading.Thread(target=read) for _ in range(4)]
+    for thread in readers:
+        thread.start()
+    try:
+        for path in (paths[1], paths[0], paths[1], paths[0]):
+            swap(path)
+    finally:
+        done.set()
+        for thread in readers:
+            thread.join()
+    assert failures == []
+    assert seen == set(whole)
 
 
 @world.needs_server
