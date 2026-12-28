@@ -133,17 +133,17 @@ def _no_shared_store():
     redis_store.dispose_all()
 
 
-@pytest.fixture(params=["fakeredis", pytest.param("realredis", marks=pytest.mark.skipif(
-    not REDIS, reason="no ARPENT_TEST_REDIS_URL"))])
-def shared_store(request, monkeypatch):
-    """`ARPENT_REDIS_URL` set, on an empty Redis: once in this process
-    (fakeredis), once more on a real server where the environment names one."""
+_REAL_REDIS = pytest.param("realredis", marks=pytest.mark.skipif(
+    not REDIS, reason="no ARPENT_TEST_REDIS_URL"))
+
+
+def _shared_store(kind: str, monkeypatch):
     import redis
 
     from arpent import redis_store
 
     real = redis_store._connect
-    if request.param == "realredis":
+    if kind == "realredis":
         url, direct = REDIS, real(REDIS)
     else:
         import fakeredis
@@ -166,6 +166,24 @@ def shared_store(request, monkeypatch):
     yield SharedStore(monkeypatch, url, direct)
     wipe()
     direct.close()
+
+
+@pytest.fixture(params=["fakeredis", _REAL_REDIS])
+def shared_store(request, monkeypatch):
+    """`ARPENT_REDIS_URL` set, on an empty Redis: once in this process
+    (fakeredis), once more on a real server where the environment names one."""
+    yield from _shared_store(request.param, monkeypatch)
+
+
+@pytest.fixture(params=["memory", "fakeredis", _REAL_REDIS])
+def counted_in(request, monkeypatch):
+    """Every place the rate limits are counted in: the memory of the process
+    (no ARPENT_REDIS_URL), then Redis as `shared_store` gives it. Yields the
+    store, None in memory."""
+    if request.param == "memory":
+        yield None
+    else:
+        yield from _shared_store(request.param, monkeypatch)
 
 
 @pytest.fixture

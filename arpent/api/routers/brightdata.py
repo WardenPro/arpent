@@ -83,9 +83,8 @@ async def test(body: BrightDataTestIn, admin: Admin) -> Any:
     """One real request through the chosen backend (billed: a fraction of a cent)."""
     # In a thread: with ARPENT_REDIS_URL the count is a network call, and this
     # handler runs on the event loop.
-    if await run_in_threadpool(ratelimit.BRD_TEST.blocked, admin.id):
+    if not await run_in_threadpool(ratelimit.BRD_TEST.take, admin.id):
         raise HTTPException(status_code=429, detail="trop de tests, réessayez dans quelques minutes")
-    await run_in_threadpool(ratelimit.BRD_TEST.hit, admin.id)
     started = time.monotonic()
     try:
         async with asyncio.timeout(TEST_TIMEOUT_S):

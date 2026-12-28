@@ -201,9 +201,8 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
                                                      Document.id.in_(requested)))
         if set(owned) != requested:
             raise HTTPException(status_code=404, detail="document introuvable")
-    if CHAT.blocked(user.id):
+    if not CHAT.take(user.id):
         raise HTTPException(status_code=429, detail="trop de messages, réessayez dans quelques minutes")
-    CHAT.hit(user.id)
     a_question_left(db, user)
     helper = assistant(request)
     try:

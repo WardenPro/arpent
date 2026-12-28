@@ -12,7 +12,9 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import httpx
@@ -96,6 +98,25 @@ def test_two_workers_refuse_at_the_total_of_one(tmp_path, empty_redis):
         answers = [fail_login(url) for _ in range(limit * 3)]
     # Counted per worker, some of the ten after the fifth would have passed.
     assert answers == [401] * limit + [429] * (limit * 2)
+
+
+def test_guesses_sent_at_once_to_two_processes_are_verified_five_at_most(tmp_path, empty_redis):
+    """Forty wrong passwords at the same instant, half on each process: the
+    attempt is counted before the password is verified, so five verifications
+    in all, not as many as arrived before the first one failed."""
+    limit, guesses = ratelimit.LOGIN.limit, 40
+    with api(tmp_path) as one, api(tmp_path) as other:
+        start = threading.Barrier(guesses)
+
+        def guess(url: str) -> int:
+            start.wait(60)
+            return fail_login(url)
+
+        with ThreadPoolExecutor(guesses) as pool:
+            answers = list(pool.map(guess, [one, other] * (guesses // 2)))
+    assert (answers.count(401), answers.count(429)) == (limit, guesses - limit)
+    (key,) = ratelimit.LOGIN._shared(("email:ghost@b.fr",))
+    assert empty_redis.direct.zcard(key) == limit
 
 
 def test_several_workers_do_not_start_without_redis(tmp_path):

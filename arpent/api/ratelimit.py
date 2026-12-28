@@ -9,9 +9,12 @@ Where the hits are counted decides how many processes may serve:
   happen silently.
 - **In Redis**, once `ARPENT_REDIS_URL` is set (`redis_store.py`): every
   process, on every machine, counts in the same place, and five failed logins
-  are five whoever answered them. Each operation is one script, so two
-  processes never read a half-written window; the clock is Redis's own, so
-  theirs need not agree.
+  are five whoever answered them. The clock is Redis's own, so theirs need
+  not agree.
+
+Either way an attempt is counted and judged in one step (`take`), before the
+work the limit protects: requests that arrive together cannot all pass a limit
+that none of them has reached yet.
 
 A Redis that does not answer **refuses** (`Unavailable`, a 503 for the visitor):
 a limit that guards the passwords and the bill must not be lifted by an outage,
@@ -28,40 +31,43 @@ import logging
 import secrets
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
+from collections.abc import Callable
+from typing import Any, Optional
 
 from .. import redis_store
 
 log = logging.getLogger(__name__)
 
-# Both scripts read Redis's clock (TIME, in ms) and keep a window as a sorted
-# set of hits scored by their time. ARGV[1] is the window in ms.
+# A window is a sorted set of hits scored by their time on Redis's own clock
+# (TIME, in ms). ARGV: the window in ms, the limit, a name for this hit.
 #
-# A hit drops what left the window, adds itself under a name of its own
-# (ARGV[2]: two hits in the same millisecond are two hits) and lets the key
-# expire with its last hit: nothing is left behind by an address seen once.
-_HIT = """
+# Counting and deciding are one script, so one step for every process: of the
+# requests that arrive at the same instant, `limit` pass and no more. Asking
+# first and counting later (as this module once did, with the password check
+# in between) lets through everything that arrives before the first count.
+#
+# All the keys are read before any is written: a hit is counted on each of them
+# or on none. A refusal counts nothing, so hammering a closed door does not
+# keep it closed. The hit takes a name of its own (two in the same millisecond
+# are two) and the key expires with its last hit: nothing is left behind by an
+# address seen once.
+_TAKE = """
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
 local window = tonumber(ARGV[1])
-for i, key in ipairs(KEYS) do
-  redis.call('ZREMRANGEBYSCORE', key, '-inf', string.format('(%.0f', now - window))
-  redis.call('ZADD', key, now, ARGV[2] .. ':' .. i)
-  redis.call('PEXPIRE', key, window)
-end
-return #KEYS
-"""
-# ARGV[2] is the limit. Read-only: asking never changes a window.
-_BLOCKED = """
-local t = redis.call('TIME')
-local now = t[1] * 1000 + math.floor(t[2] / 1000)
-local since = string.format('%.0f', now - tonumber(ARGV[1]))
+local since = string.format('%.0f', now - window)
 for _, key in ipairs(KEYS) do
   if redis.call('ZCOUNT', key, since, '+inf') >= tonumber(ARGV[2]) then
-    return 1
+    return 0
   end
 end
-return 0
+for _, key in ipairs(KEYS) do
+  redis.call('ZREMRANGEBYSCORE', key, '-inf', '(' .. since)
+  redis.call('ZADD', key, now, ARGV[3])
+  redis.call('PEXPIRE', key, window)
+end
+return 1
 """
 
 
@@ -70,68 +76,110 @@ class Unavailable(RuntimeError):
     `main.limits_unavailable`), never let through uncounted."""
 
 
+# In memory, a key whose window has emptied is dropped when the table has
+# doubled since the last look (and holds this many at least): addresses and
+# e-mails seen once must not pile up for the life of the process.
+SWEEP_AT = 1024
+
+
 class RateLimiter:
-    """`limit` hits per key within `window_s`. `name` tells the limiters apart
-    in Redis; the keys themselves are stored hashed (they are addresses and
-    e-mails)."""
+    """`limit` attempts per key within `window_s`. `name` tells the limiters
+    apart in Redis; the keys themselves are stored hashed (they are addresses
+    and e-mails)."""
 
     def __init__(self, name: str, limit: int, window_s: float) -> None:
         self.name = name
         self.limit = limit
         self.window_s = window_s
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._hits: dict[str, deque[tuple[float, str]]] = {}
+        self._sweep_at = SWEEP_AT
         self._lock = threading.Lock()
 
-    def _prune(self, key: str, t: float) -> deque[float]:
-        hits = self._hits[key]
-        while hits and t - hits[0] > self.window_s:
+    def _window(self, key: str, t: float) -> deque[tuple[float, str]]:
+        hits = self._hits.setdefault(key, deque())
+        while hits and t - hits[0][0] > self.window_s:
             hits.popleft()
         return hits
+
+    def _sweep(self, t: float) -> None:
+        if len(self._hits) < self._sweep_at:
+            return
+        for key in [k for k, hits in self._hits.items()
+                    if not hits or t - hits[-1][0] > self.window_s]:
+            del self._hits[key]
+        self._sweep_at = max(SWEEP_AT, 2 * len(self._hits))
 
     def _shared(self, keys: tuple[str, ...]) -> list[str]:
         return [f"{redis_store.PREFIX}limit:{self.name}:"
                 + hashlib.sha256(k.encode()).hexdigest()[:32] for k in keys]
 
-    def _ask(self, script: str, keys: tuple[str, ...], *args: object) -> int:
-        names = self._shared(keys)
-        window_ms = int(self.window_s * 1000)
-        try:
-            return int(redis_store.run(
-                lambda r: r.eval(script, len(names), *names, window_ms, *args)))
-        except redis_store.Unavailable as e:
-            log.error("rate limit %s: Redis did not answer (%s), request refused", self.name, e)
-            raise Unavailable(self.name) from None
+    def take(self, *keys: str) -> Optional[str]:
+        """Count one attempt on every key, unless one of them is at its limit:
+        then nothing is counted and None comes back (the caller answers 429).
+        One atomic step, to call *before* the work the limit protects.
 
-    def blocked(self, *keys: str) -> bool:
+        What comes back otherwise names the attempt (and is truthy):
+        `give_back` takes it to uncount this attempt, where it turns out not
+        to be one the limit is about."""
+        attempt = secrets.token_hex(8)
         if redis_store.enabled():
-            return self._ask(_BLOCKED, keys, self.limit) == 1
+            names = self._shared(keys)
+            window_ms = int(self.window_s * 1000)
+            try:
+                taken = redis_store.run(lambda r: r.eval(
+                    _TAKE, len(names), *names, window_ms, self.limit, attempt))
+            except redis_store.Unavailable as e:
+                log.error("rate limit %s: Redis did not answer (%s), request refused", self.name, e)
+                raise Unavailable(self.name) from None
+            return attempt if int(taken) == 1 else None
         t = time.monotonic()
         with self._lock:
-            return any(len(self._prune(k, t)) >= self.limit for k in keys)
+            self._sweep(t)
+            windows = [self._window(k, t) for k in keys]
+            if any(len(hits) >= self.limit for hits in windows):
+                return None
+            for hits in windows:
+                hits.append((t, attempt))
+        return attempt
 
-    def hit(self, *keys: str) -> None:
+    def give_back(self, attempt: str, *keys: str) -> None:
+        """Uncount the attempt `take` named, and that one only: what others
+        failed meanwhile stays counted."""
         if redis_store.enabled():
-            self._ask(_HIT, keys, secrets.token_hex(8))
+            names = self._shared(keys)
+
+            def uncount(r: Any) -> None:
+                # Not a transaction: a Redis at its memory ceiling refuses whatever
+                # is queued in a MULTI, and each removal stands on its own.
+                pipe = r.pipeline(transaction=False)
+                for name in names:
+                    pipe.zrem(name, attempt)
+                pipe.execute()
+
+            self._forget(uncount, "attempt not given back")
             return
-        t = time.monotonic()
         with self._lock:
             for k in keys:
-                self._prune(k, t).append(t)
+                if k in self._hits:
+                    self._hits[k] = deque(hit for hit in self._hits[k] if hit[1] != attempt)
 
     def reset(self, *keys: str) -> None:
         if redis_store.enabled():
             names = self._shared(keys)
-            try:
-                redis_store.run(lambda r: r.delete(*names))
-            except redis_store.Unavailable as e:
-                # Called once the person is let in: refusing now would undo a
-                # sign-in that succeeded. The window simply ends by itself.
-                log.warning("rate limit %s: Redis did not answer (%s), window not cleared",
-                            self.name, e)
+            self._forget(lambda r: r.delete(*names), "window not cleared")
             return
         with self._lock:
             for k in keys:
                 self._hits.pop(k, None)
+
+    def _forget(self, command: Callable[[Any], Any], otherwise: str) -> None:
+        try:
+            redis_store.run(command)
+        except redis_store.Unavailable as e:
+            # Called once the person is let in: refusing now would undo what
+            # succeeded. Too much stays counted, never too little, and the
+            # window ends by itself.
+            log.warning("rate limit %s: Redis did not answer (%s), %s", self.name, e, otherwise)
 
 
 # Failed logins per client IP and per targeted e-mail.

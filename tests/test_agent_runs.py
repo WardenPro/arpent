@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from sqlalchemy import select
 
+from arpent.api import ratelimit
 from arpent.appdb import db
 from arpent.appdb.models import AgentRun, ChatMessage, Usage, User
 from arpent.assistant import loop, runs
@@ -62,6 +63,22 @@ def test_runs_are_private_and_bounded():
         _queue(alice)
     r = alice.post(f"/api/v1/agents/{_agent_id(alice)}/runs", json={"question": "encore"})
     assert r.status_code == 429 and "attente" in r.json()["detail"]
+
+
+def test_a_question_refused_before_it_is_queued_takes_no_place_in_the_message_limit(monkeypatch):
+    monkeypatch.setattr(ratelimit.CHAT, "limit", 2)
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    url = f"/api/v1/agents/{_agent_id(c)}/runs"
+    for _ in range(3):
+        assert c.post(url, json={"question": "x", "model": "nope/nope"}).status_code == 400
+    monkeypatch.setattr(runs, "MAX_PENDING_PER_USER", 1)
+    assert c.post(url, json={"question": "une"}).status_code == 202
+    queue_full = c.post(url, json={"question": "deux"})
+    assert queue_full.status_code == 429 and "attente" in queue_full.json()["detail"]
+    # That one was a message all the same: the limit is reached.
+    over = c.post(url, json={"question": "trois"})
+    assert over.status_code == 429 and over.json()["detail"].startswith("trop de messages")
 
 
 def test_a_failing_model_ends_the_run_in_error():
