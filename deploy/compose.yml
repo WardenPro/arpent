@@ -76,6 +76,11 @@ services:
     depends_on:
       mcp:
         condition: service_healthy
+      # Only with --profile redis: the API refuses to start on a Redis that
+      # does not answer yet.
+      redis:
+        condition: service_healthy
+        required: false
 
   mcp:
     <<: *app
@@ -223,14 +228,17 @@ services:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     # `$$`: read by the container's shell, not by compose. Refuses to start
-    # without a password, as the postgres image does.
+    # without a password, as the postgres image does. The password reaches
+    # Redis on its standard input (`-`), never on a command line that `ps` shows.
     command:
       - sh
       - -c
       - |
         [ -n "$$REDIS_PASSWORD" ] || { echo "set REDIS_PASSWORD in deploy/.env (openssl rand -hex 32)" >&2; exit 1; }
-        exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no \
-          --maxmemory "${ARPENT_REDIS_MAXMEMORY:-256mb}" --maxmemory-policy noeviction
+        exec redis-server - --save "" --appendonly no \
+          --maxmemory "${ARPENT_REDIS_MAXMEMORY:-256mb}" --maxmemory-policy noeviction <<EOF
+        requirepass "$$REDIS_PASSWORD"
+        EOF
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s

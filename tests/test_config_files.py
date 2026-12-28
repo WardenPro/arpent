@@ -84,3 +84,47 @@ def test_the_pin_check_sees_loose_images():
     assert _image_refs('docker run --rm -v "$PWD:/w" grafana/k6:1.8.3 run') == [("grafana/k6:1.8.3", False)]
     assert _image_refs(f"image: caddy:2@sha256:{'a' * 64}") == [("caddy:2", True)]
     assert _image_refs("-t http://127.0.0.1:8010 -v ./Caddyfile:/etc/caddy/Caddyfile:ro") == []
+
+
+# --- The optional Redis of deploy/compose.yml ------------------------------------------------
+
+def _compose() -> dict:
+    import yaml
+
+    return yaml.safe_load((ROOT / "deploy" / "compose.yml").read_text(encoding="utf-8"))["services"]
+
+
+def test_redis_is_optional_and_reached_from_the_compose_network_only():
+    services = _compose()
+    redis = services["redis"]
+    assert redis["profiles"] == ["redis"]
+    assert "ports" not in redis
+    # Only Caddy listens on the host.
+    assert [name for name, s in services.items() if "ports" in s] == ["caddy"]
+    # The API waits for it when the profile is on, and starts without it otherwise.
+    assert services["api"]["depends_on"]["redis"] == {"condition": "service_healthy", "required": False}
+
+
+def test_redis_never_drops_a_limit_and_keeps_nothing_on_disk():
+    redis = _compose()["redis"]
+    script = redis["command"][-1]
+    # An evicted key could be a window of failed logins: the limit would loosen unseen.
+    assert "--maxmemory-policy noeviction" in script
+    assert re.search(r'--maxmemory "\$\{ARPENT_REDIS_MAXMEMORY:-256mb\}"', script)
+    assert '--save ""' in script and "--appendonly no" in script
+    assert "volumes" not in redis and redis["read_only"] is True
+    assert redis["cap_drop"] == ["ALL"] and redis["user"] == "10001:10001"
+    # The container's ceiling is above what Redis may store.
+    assert redis["deploy"]["resources"]["limits"]["memory"] == "${ARPENT_REDIS_MEMORY:-384m}"
+    assert redis["deploy"]["resources"]["limits"]["pids"] == 64
+
+
+def test_redis_asks_for_a_password_that_no_command_line_shows():
+    redis = _compose()["redis"]
+    script = redis["command"][-1]
+    assert script.startswith('[ -n "$$REDIS_PASSWORD" ] || {')
+    assert "exit 1" in script.splitlines()[0]
+    assert "requirepass" not in script.split("<<EOF")[0]  # on standard input, not in the arguments
+    assert 'requirepass "$$REDIS_PASSWORD"' in script.split("<<EOF")[1]
+    assert redis["healthcheck"]["test"] == [
+        "CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
