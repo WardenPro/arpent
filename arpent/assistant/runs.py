@@ -174,6 +174,12 @@ def stopped(run_id: str) -> bool:
         return _status(db, run_id) == "stopped"
 
 
+def answering(run_id: str) -> bool:
+    """Is this run still queued or being answered? Read afresh, from any process."""
+    with appdb.session() as db:
+        return _status(db, run_id) in PENDING
+
+
 def beat(run_id: str, at: Optional[int] = None) -> None:
     """Say that this run is still being answered."""
     with appdb.session() as db:
