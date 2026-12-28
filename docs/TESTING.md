@@ -28,13 +28,14 @@ Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <s
 | `test-py` | Tests (Python 3.11 / 3.12 / 3.13) | pytest + couverture, planchers 60 % global et 90 % sur les paquets web, couverture dans le résumé du run | idem ; en local, la seule version de Python de l'interpréteur |
 | `test-front` | Front (lint, types, tests, build) | `gen:api` puis `git diff --exit-code` sur `src/api/schema.d.ts`, Prettier, ESLint, tsc, Vitest + couverture, build | Node 22, `npm ci` dans `frontend/`, git |
 | `build` | Wheel + smoke | le wheel embarque les deux interfaces ; installé dans un venv neuf, `arpent-api` démarre sur un port libre, avec un dossier personnel neuf, et répond aux sondes HTTP | le front construit par `test-front`, le réseau (pip) |
-| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable |
+| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` ; puis, sur un vrai ClickHouse, le chargeur et les requêtes portées, comparées à DuckDB (`tests/test_clickhouse_load.py`, `tests/test_clickhouse_cells.py`) | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable ; `ARPENT_TEST_CLICKHOUSE_URL` vers un ClickHouse 25.8 jetable |
 | `e2e` | E2E (Playwright, axe, visuel) | Playwright contre `e2e/server.py`, lancé par ce même interpréteur sur un port libre (`E2E_PORT`, pour ne jamais réutiliser le serveur de démo d'une autre copie), `--update-snapshots=none`, 2 navigateurs à la fois comme sur un runner GitHub (laissé libre, Playwright en ouvre 28 dans l'espace Coder et la base du serveur de démo sature) | le front construit, `npm ci`, Chromium (`npx playwright install --with-deps chromium` ou `PW_CHROMIUM_PATH`) |
 | `security` | Security audits | pip-audit sur les deux verrous, `npm audit --audit-level=high`, gitleaks sur l'historique | Docker, le réseau, un clone complet (pas un worktree git : gitleaks ne verrait pas l'historique) |
 | `lint-workflows` | Lint workflows | actionlint, hadolint | Docker |
 
 - **Un outil absent fait échouer l'étape**, avec la raison (Docker, la variable
-  `ARPENT_TEST_POSTGRES_URL`, Chromium, `node_modules`, le front pas construit…) :
+  `ARPENT_TEST_POSTGRES_URL` ou `ARPENT_TEST_CLICKHOUSE_URL`, Chromium, `node_modules`,
+  le front pas construit…) :
   aucune étape n'est sautée en silence.
 - **`--skip <étape>`** (répétable) l'écarte explicitement : le résumé l'affiche
   `NOT RUN` et la dernière ligne dit `passed, but NOT RUN: …` au lieu de
@@ -53,12 +54,19 @@ Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <s
 - La CI exporte `CI=true`, que Playwright et Vitest lisent (`test.only` refusé,
   une reprise par test en échec, serveur de démo jamais réutilisé) : `CI=1` devant
   la commande reproduit ce comportement.
-- Postgres jetable pour `integration`, avec l'image de la CI :
+- Postgres et ClickHouse jetables pour `integration`, avec les images de la CI :
 
   ```bash
   docker run --rm -d --name arpent-pg -p 5432:5432 -e POSTGRES_USER=arpent -e POSTGRES_PASSWORD=arpent -e POSTGRES_DB=arpent_test postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test .venv/bin/python scripts/verify.py integration
+  docker run --rm -d --name arpent-ch -p 127.0.0.1:8123:8123 -e CLICKHOUSE_USER=arpent -e CLICKHOUSE_PASSWORD=arpent -e CLICKHOUSE_DB=arpent_test clickhouse/clickhouse-server:25.8@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
+  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test ARPENT_TEST_CLICKHOUSE_URL=http://arpent:arpent@127.0.0.1:8123/arpent_test .venv/bin/python scripts/verify.py integration
   ```
+
+  Les tests ClickHouse créent chacun leur base (`arpent_test_<hasard>`) et la
+  suppriment : le serveur peut resservir. Sans `ARPENT_TEST_CLICKHOUSE_URL`,
+  `pytest` saute ceux qui demandent le serveur (les autres tests de
+  `tests/test_clickhouse_*.py` tournent partout, `test-py` et mutation
+  compris) ; `verify.py integration`, lui, échoue plutôt que de les sauter.
 
 Les étapes sont tenues alignées sur la CI par `tests/test_verify.py` : chaque étape
 est lancée par le job requis du même id, sous le nom de contrôle attendu, et aucun
@@ -266,7 +274,7 @@ même, avec son diff et sa raison.
 | Usability / UI-UX | axe-core (`@axe-core/playwright`) sans aucune violation sur l'explorateur et la fiche, en desktop et en Pixel 7 ; contrastes AA (orange foncé `accent-strong` pour le texte blanc) | ✅ |
 | Threat modeling | [THREAT_MODEL.md](THREAT_MODEL.md), un test par mesure | ✅ v1, revu à chaque lot |
 | Config tests | Alembic `check` (aucun changement de modèle sans migration) sur Postgres en CI, et modèles comparés aux migrations sur SQLite (`tests/test_appdb.py`) ; `providers.yaml` validé au chargement (`tests/test_assistant_config.py`) ; toute variable lue par le code figure dans `.env.example`, toute action GitHub est épinglée par SHA et toute image (Dockerfiles de `deploy/`, `.devcontainer/` et `.devcontainer/coder/`, compose, workflows) par digest (`tests/test_config_files.py`) ; `docker compose config` (job `docker`) | ✅ |
-| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
+| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; ClickHouse 25.8 en service GitHub, chargeur et équivalence DuckDB / ClickHouse des requêtes portées (`ARPENT_TEST_CLICKHOUSE_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
 | Tap compare | `/api/v1/map/communes` contre `web.data.cells` de `/legacy` sur le même jeu de données : mêmes mailles, mêmes ventes, mêmes médianes (`tests/test_map_communes.py`) | ✅ |
 | Formal verification | hors périmètre : remplacée par des invariants hypothesis documentés | — |
 

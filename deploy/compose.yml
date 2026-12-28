@@ -248,10 +248,11 @@ services:
 
   # Copies the tables of the read model from dvf.duckdb into ClickHouse, then
   # exits: `docker compose --profile clickhouse run --rm clickhouse-load`.
-  # Idempotent; to run again after each rebuild of dvf.duckdb.
+  # Idempotent; to run again after each rebuild of dvf.duckdb. A profile of
+  # its own: `up` with COMPOSE_PROFILES=clickhouse starts the server, not this.
   clickhouse-load:
     <<: *app
-    profiles: ["clickhouse"]
+    profiles: ["clickhouse-load"]
     restart: "no"
     # The account that may write, whatever deploy/.env names for the site; its
     # password comes from deploy/.env.clickhouse.
