@@ -77,17 +77,16 @@ _LISTING_COLUMNS = """
 """
 
 
-def sale_read_sql() -> str:
-    """What the store read in the words of a sale (`scoring.sale_mark`), or NULL for a
-    file not migrated to v10 yet: the site opens it read-only and cannot add the column."""
-    return "sale_read" if has_listing_column("sale_read") else "NULL"
-
-
 def listing_columns() -> str:
-    """The columns of a listing row, `furnished` included as 1, 0 or NULL, and with them
-    `sale_read`: it spares `scoring.sale_warning` the words of the ad, and is the store's
-    own note, to take out of the row before it leaves in an answer."""
-    return f"{_LISTING_COLUMNS}, {furnished_sql()} AS furnished, {sale_read_sql()} AS sale_read"
+    """The columns of a listing row, `furnished` included as 1, 0 or NULL.
+
+    With them `sale_read`, what the store read in the words of a sale: it spares
+    `scoring.sale_warning` reading them again for every ad of every answer. It is the
+    store's own note, to take out of the row before it leaves in an answer, and it is
+    missing from a file not migrated to v10 yet, which the site cannot migrate: the
+    words of such a file are read as before."""
+    read = ", sale_read" if has_listing_column("sale_read") else ""
+    return f"{_LISTING_COLUMNS}, {furnished_sql()} AS furnished{read}"
 
 
 def res_for_zoom(zoom: float) -> int:
@@ -569,7 +568,7 @@ def listings(
         r["furnished"] = as_bool(r["furnished"])
         if warning := scoring.sale_warning(r):
             r["price_warning"] = warning
-        del r["sale_read"]
+        r.pop("sale_read", None)
         # The body is the bulk of the payload and the map points do not use it;
         # the atlas export does, hence the switch.
         if not keep_description:
@@ -657,7 +656,7 @@ def listing(listing_id: str) -> Optional[dict]:
         if scored:
             detail["scoring"] = scored
     # Read by the two lines above that ask whether the price is one of a sale.
-    del row["sale_read"]
+    row.pop("sale_read", None)
     if row.get("kind") == "car":
         scored = score_cars_batch([row]).get(listing_id)
         if scored:
