@@ -10,6 +10,10 @@ Words are reduced to `\\w+` runs of the folded text before they reach the
 pattern, so no user character is ever a regex metacharacter: there is
 nothing to escape and nothing to inject.
 
+The query and the searched text are folded alike: lower case, accents
+stripped, « œ » and « æ » written out (`text.fold_spelled` and its SQL twin),
+so that « coeur » finds « cœur » and « cœur » finds « coeur ».
+
 The pattern is the definition. Where the word index (`arpent.wordindex`) can
 answer, `keyword_sql` asks it which ads to keep, and the pattern reads only
 the ads the index cannot settle. The ads kept are the same either way.
@@ -22,7 +26,7 @@ from pathlib import Path
 from typing import Optional
 
 from .. import duck, wordindex
-from ..text import fold
+from ..text import fold_spelled as fold, sql_fold_spelled
 
 MAX_TERMS = 8
 MAX_WORDS = 6
@@ -48,9 +52,9 @@ def pattern(words: list[str]) -> str:
     return r"\b" + gap.join(words) + r"\b"
 
 
-# The searched text, folded the same way `text.fold` folds the query: lower
-# case, accents stripped. Title first so a one-line ad still matches.
-HAYSTACK = "lower(strip_accents(coalesce(title, '') || ' ' || coalesce(description, '')))"
+# The searched text, folded the way the query is. Title first so a one-line
+# ad still matches.
+HAYSTACK = sql_fold_spelled("coalesce(title, '') || ' ' || coalesce(description, '')")
 
 
 # The words the index holds: the runs of what RE2 calls `\w` in the folded text.
@@ -69,8 +73,8 @@ def index_query(wanted: list[list[str]]) -> tuple[Optional[str], list[bool]]:
     * A term of one such word: the index says exactly that.
     * Several: `NEAR` keeps every such text, and those with the words in
       another order, so the pattern has to confirm.
-    * A word with another character (« cœur ») reads as several to the
-      pattern, side by side (« c », « ur »): a phrase keeps every text it
+    * A word with another character (« straße ») reads as several to the
+      pattern, side by side (« stra », « e »): a phrase keeps every text it
       matches, and the pattern confirms. One with no such run at all (« дом »)
       asks the index nothing.
 

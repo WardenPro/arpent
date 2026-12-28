@@ -81,11 +81,14 @@ def spy(monkeypatch):
     ("a b c d e f", 'NEAR("a" "b" "c" "d" "e" "f", 19)', [False]),
     ("Vue Mer, T3_bis, piscine", 'NEAR("vue" "mer", 3) AND "t3_bis" AND "piscine"',
      [False, True, True]),
-    # « œ » is no word character to RE2: « c » and « ur » side by side, for the pattern to confirm.
-    ("cœur", '"c ur"', [False]),
-    ("œuvre", '"uvre"', [False]),
-    ("coup de cœur, Été", 'NEAR("coup" "de" "c ur", 7) AND "ete"', [False, True]),
-    ("vue cœur de mer", 'NEAR("vue" "c ur" "de" "mer", 12)', [False]),
+    # « œ » and « æ » are the letters they stand for.
+    ("cœur", '"coeur"', [True]),
+    ("Œuvre, lætitia", '"oeuvre" AND "laetitia"', [True, True]),
+    ("coup de cœur, Été", 'NEAR("coup" "de" "coeur", 7) AND "ete"', [False, True]),
+    # « ß » is no word character to RE2: « stra » and « e » side by side, for the pattern to confirm.
+    ("straße", '"stra e"', [False]),
+    ("ßen", '"en"', [False]),
+    ("vue straße de mer", 'NEAR("vue" "stra e" "de" "mer", 12)', [False]),
     # No word character at all: nothing to ask the index, but its place among the others counts.
     ("дом", None, [False]),
     ("vue дом mer", 'NEAR("vue" "mer", 6)', [False]),
@@ -105,8 +108,8 @@ def test_without_an_index_every_ad_is_read_as_before(explorer, monkeypatch):  # 
     # The explorer's file was never opened by the store: it has no index.
     sql, params = keywords.keyword_sql("vue mer, piscine")
     assert sql == _REGEX * 2 == (
-        " AND regexp_matches(lower(strip_accents(coalesce(title, '') || ' ' || "
-        "coalesce(description, ''))), ?)") * 2
+        " AND regexp_matches(replace(replace(lower(strip_accents(coalesce(title, '') || ' ' || "
+        "coalesce(description, ''))), 'œ', 'oe'), 'æ', 'ae'), ?)") * 2
     assert params == [r"\bvue(?:\W+\w+){0,3}?\W+mer\b", r"\bpiscine\b"]
     assert set(ids(cache_search.search(CacheQuery(q="vue mer")))) == {"seaview", "pro-flat"}
 
@@ -188,21 +191,46 @@ def test_an_ad_taken_out_of_the_file_is_not_found(indexed):
     assert ids(cache_search.search(CacheQuery(q="vue mer"))) == ["pro-flat"]
 
 
-def test_what_only_the_pattern_can_tell_is_left_to_it(indexed, spy):
+def test_a_ligature_is_found_by_its_letters_and_the_letters_by_the_ligature(indexed, spy):
+    """« coeur » used to miss « Coup de cœur », which « c » and « ur » found."""
     _insert(indexed, [
         _ad("heart", 80_000, title="Coup de cœur"),
+        _ad("typed", 81_000, title="Coup de coeur", desc="Chez Lætitia."),
+        _ad("work", 82_000, title="CHEF-D'ŒUVRE", desc="Villa ÆGIR, ex ǽquo."),
+    ])
+    for q, found in (("coeur", {"heart", "typed"}), ("cœur", {"heart", "typed"}),
+                     ("CŒUR", {"heart", "typed"}), ("coup de cœur", {"heart", "typed"}),
+                     ("oeuvre", {"work"}), ("œuvre", {"work"}), ("chef d oeuvre", {"work"}),
+                     ("laetitia", {"typed"}), ("Lætitia", {"typed"}), ("aegir", {"work"}),
+                     ("æquo", {"work"}), ("c", set()), ("ur", set()), ("uvre", set())):
+        with_index, without, answers = spy.both(
+            lambda q=q: ids(cache_search.search(CacheQuery(q=q))))
+        # Not indexed yet: the pattern alone answers for the three ads.
+        assert with_index == without and set(with_index) == found, q
+        assert answers[0][0] == [] and sorted(answers[0][1]) == ["heart", "typed", "work"]
+    store.index_words(path=indexed)
+    with_index, without, answers = spy.both(
+        lambda: cache_search.search(CacheQuery(q="cœur", sort="relevance"), for_assistant=True))
+    assert with_index == without and set(ids(with_index)) == {"heart", "typed"}
+    assert (sorted(answers[0][0]), answers[0][1]) == (["heart", "typed"], [])
+
+
+def test_what_only_the_pattern_can_tell_is_left_to_it(indexed, spy):
+    _insert(indexed, [
+        _ad("street", 80_000, title="Hauptstraße 12"),
         _ad("struck", 81_000, title="p\u0336i\u0336s\u0336c\u0336i\u0336n\u0336e\u0336"),
         _ad("cut", 82_000, title="Vue\x00mer é", desc="piscine"),
-        _ad("apart", 83_000, title="Bâtiment C, ur gent"),
+        _ad("apart", 83_000, title="Hauptstra E 12"),
     ])
     store.index_words(path=indexed)
-    for q, found in (("cœur", {"heart"}), ("coeur", set()), ("c", {"heart", "apart"}),
-                     ("ur", {"heart", "apart"}), ("piscine", {"struck"}),
-                     ("vue", {"pro-flat", "cut", "seaview"}), ("coup de cœur, c", {"heart"})):
+    for q, found in (("hauptstraße", {"street"}), ("hauptstrasse", set()),
+                     ("hauptstra", {"street", "apart"}), ("e", {"street", "apart"}),
+                     ("piscine", {"struck"}), ("vue", {"pro-flat", "cut", "seaview"}),
+                     ("hauptstraße 12, e", {"street"})):
         with_index, without, _ = spy.both(lambda q=q: ids(cache_search.search(CacheQuery(q=q))))
         assert with_index == without and set(with_index) == found, q
-    # « c » then « ur » is all the index knows of « cœur »: the pattern tells the two ads apart.
-    assert sorted(wordindex.lookup(indexed, '"c ur"')[0]) == ["apart", "heart"]
+    # « hauptstra » then « e » is all the index knows of the word: the pattern tells the ads apart.
+    assert sorted(wordindex.lookup(indexed, '"hauptstra e"')[0]) == ["apart", "street"]
 
 
 def test_the_map_and_the_alerts_search_through_the_index_too(indexed, spy):
@@ -221,8 +249,10 @@ def test_the_map_and_the_alerts_search_through_the_index_too(indexed, spy):
 # ---------------------------------------------------------------- property
 
 _WORDS = ["vue", "mer", "piscine", "jardin", "cœur", "coeur", "c", "ur", "ab", "t3", "3eme",
+          "CŒUR", "æ", "ae", "oe", "o", "e", "straße", "stra",
           "vue_mer", "l", "été", "ete", "a", "de", "la", "Mer", "VUE", "commerce", "ﬁn", "дом"]
 _SEPARATORS = [" ", " ", " ", "-", "'", "’", ", ", "\n", ".", "", "\u0336", "\u0301", "œ", "_",
+               "ß", "Æ",
                " de la ", " sur ", "\u00a0", "✅", "\ufe0f", "²"]
 _text = st.lists(st.tuples(st.sampled_from(_WORDS), st.sampled_from(_SEPARATORS)),
                  max_size=12).map(lambda parts: "".join(w + s for w, s in parts))

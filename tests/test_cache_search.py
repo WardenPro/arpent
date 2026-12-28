@@ -91,8 +91,22 @@ def test_keyword_pattern_reads_like_a_person(text, hit):
 
 def test_terms_fold_and_cap():
     assert keywords.terms("Vue Mer, Piscine") == [["vue", "mer"], ["piscine"]]
+    assert keywords.terms("Cœur, ŒUVRE Lætitia Ǽ") == [["coeur"], ["oeuvre", "laetitia", "ae"]]
     assert keywords.terms("   ,  ") == []
     assert len(keywords.terms(",".join(["a"] * 50))) == keywords.MAX_TERMS
+
+
+def test_the_query_and_the_text_spell_ligatures_alike():
+    from arpent import text
+
+    assert text.fold_spelled("  CŒUR  d'Ægir ") == "coeur d'aegir"
+    assert text.fold_spelled(None) == ""
+    # `fold` itself keeps them: the labels and names compared with it are stored that way.
+    assert text.fold("Cœur") == "cœur"
+    assert text.sql_fold_spelled("x") == (
+        "replace(replace(lower(strip_accents(x)), 'œ', 'oe'), 'æ', 'ae')")
+    assert keywords.HAYSTACK == text.sql_fold_spelled(
+        "coalesce(title, '') || ' ' || coalesce(description, '')")
 
 
 def test_long_excerpts_preserve_separate_matches_in_source_order():
@@ -111,7 +125,8 @@ def test_excerpt_limits_preserve_short_text_and_compact_whitespace_only_if_neede
     assert keywords.excerpt("1234567890", None, 8) == "1234567…"
 
 
-@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150])
+@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150,
+                                    "œ" * 800, "Æ " * 450])
 def test_excerpt_points_into_the_original_text_after_folding(prefix):
     detail = "Sans piscine. "
     text = prefix + " " + detail + "Jardin. " * 200
@@ -119,6 +134,18 @@ def test_excerpt_points_into_the_original_text_after_folding(prefix):
     assert detail in result and len(result) <= 500
     text = prefix + " piscine"
     assert keywords._matches(text, "piscine") == [(len(text), len(prefix) + 1)]
+
+
+def test_a_ligature_reads_as_its_letters_in_titles_and_excerpts():
+    assert keywords.title_hits("Coup de cœur", "coeur, coup de cœur, c, ur") == 2
+    assert keywords.title_hits("Coup de coeur à Ægir", "cœur, aegir, æ") == 2
+    passage = "Un vrai coup de cœur : chef-d'œuvre signé."
+    text = "Début. " * 300 + passage + " Jardin." * 300
+    for q in ("coeur", "cœur", "chef d oeuvre", "Œuvre"):
+        assert passage in keywords.excerpt(text, q, 300), q
+    assert passage not in keywords.excerpt(text, "ur", 300)
+    (end, start), = keywords._matches(text, "coeur")
+    assert text[start:end].strip() == "cœur"
 
 
 def test_excerpt_spends_space_on_distinct_passages_only():
@@ -563,3 +590,4 @@ def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
     assert found["description"] == "Superbe vu"
     # The facts are read on the whole text, not on the cut one.
     assert found["facts"]["lots"] == []
+

@@ -23,7 +23,8 @@ from .hypothesis_profiles import examples
 _RUNS = re.compile(r"[0-9a-z_]+")
 # What a search matches on (`keywords.HAYSTACK`), written out: these tests are
 # about DuckDB, not about the constant.
-_FOLDED = "lower(strip_accents(coalesce(?, '') || ' ' || coalesce(?, '')))"
+_FOLDED = ("replace(replace(lower(strip_accents(coalesce(?, '') || ' ' || coalesce(?, ''))), "
+           "'œ', 'oe'), 'æ', 'ae')")
 
 
 @pytest.fixture(scope="module")
@@ -41,9 +42,11 @@ def duck_fold():
 
 @pytest.mark.parametrize("title,description,expected", [
     ("Vue Mer", "PISCINE chauffée", "vue mer piscine chauffee"),
-    # RE2's \w is ASCII: the ligature cuts the word in two.
-    ("Coup de cœur", None, "coup de c ur"),
-    ("Sœur, Æ, ß, ﬁn", None, "s ur n"),
+    # « œ » and « æ » are written out, capitals and accented ones too.
+    ("Coup de cœur", None, "coup de coeur"),
+    ("Œuvre de Lætitia", "ÆGIR, ǽ", "oeuvre de laetitia aegir ae"),
+    # RE2's \w is ASCII: any other letter cuts the word in two.
+    ("Sœur, Straße, ﬁn", None, "soeur stra e n"),
     # A combining stroke vanishes and joins its neighbours.
     ("a\u0336b\u0336c", None, "abc"),
     ("e\u0301te\u0301", "É\u0301", "ete e"),
@@ -63,6 +66,7 @@ def test_words_are_cut_where_the_pattern_cuts(title, description, expected, duck
 
 _TRICKY = st.sampled_from([
     "vue", "mer", "cœur", "É", "é", "ç", "Æ", "ß", "ﬁ", "'", "’", "-", "_", " ", "\n", "²", "3",
+    "œ", "Œ", "æ", "ǽ", "oe", "o", "e",
     "\u0301", "\u0336", "\ufe0f", "\u200d", "\u00a0", "✅", "🏡", "가", "\u1100\u1161", "İ", "ǅ",
     "\u212a", "\u212b", "Ω", "я", "A", "z", "0", "«", "»", "…", "€",
 ])
@@ -87,15 +91,17 @@ def test_every_character_folds_alone_as_it_does_between_letters():
     con = duckdb.connect()
     alone = dict(con.execute(r"""
         SELECT i, p FROM (
-            SELECT i, regexp_replace(lower(strip_accents(chr(i::INTEGER))),
-                                     '[^0-9a-z_]+', ' ', 'g') AS p
+            SELECT i, regexp_replace(
+                replace(replace(lower(strip_accents(chr(i::INTEGER))), 'œ', 'oe'), 'æ', 'ae'),
+                '[^0-9a-z_]+', ' ', 'g') AS p
             FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
         WHERE p <> ' '""").fetchall())
     con.close()
     named = {char: folded for char, folded in table.items() if folded != " "}
     assert named == alone
     assert len(named) > 3000 and table[ord("É")] == "e" and table[0x0301] == ""
-    assert table[ord("œ")] == " " and table[ord("-")] == " " and table[0x1F3E1] == " "
+    assert table[ord("ß")] == " " and table[ord("-")] == " " and table[0x1F3E1] == " "
+    assert [table[ord(c)] for c in "œŒæÆǽ"] == ["oe", "oe", "ae", "ae", "ae"]
 
 
 def test_a_text_duckdb_cuts_short_is_not_given_words(duck_fold):
@@ -359,7 +365,7 @@ def test_opening_a_file_again_leaves_the_stale_list_alone(db):
 def test_storing_an_ad_indexes_its_words(db):
     store.upsert_listings([_listing("a", "T3 Vue-Mer", "Coup de cœur !"),
                            _listing("b", "Maison", None)], path=db)
-    assert _docs(db) == {"a": "t3 vue mer coup de c ur", "b": "maison"}
+    assert _docs(db) == {"a": "t3 vue mer coup de coeur", "b": "maison"}
     assert _stale(db) == {}
     assert _found(db, '"mer"') == (["a"], [])
     assert _found(db, 'NEAR("vue" "mer", 3)') == (["a"], [])
@@ -444,18 +450,21 @@ def test_a_write_cut_short_starts_the_index_over(db):
 
 
 def test_an_index_written_under_another_fold_is_written_again(db, monkeypatch):
-    store.upsert_listings([_listing("a", "Vue mer")], path=db)
-    before = _marks(db)
+    """The index a build before layout 2 wrote had « c » and « ur » for
+    « cœur »: under this build it is not read, and its ads are read again."""
+    assert wordindex.LAYOUT == 2
     with monkeypatch.context() as patch:
-        patch.setattr(wordindex, "LAYOUT", wordindex.LAYOUT + 1)
+        patch.setattr(wordindex, "LAYOUT", 1)
         wordindex.fold_table.cache_clear()
         try:
-            assert wordindex.lookup(db, '"vue"') is None
-            assert store.index_words(path=db) == 1
-            assert _found(db, '"vue"') == (["a"], [])
-            assert _marks(db)[1][0][1] == wordindex.fold_table()[1] != before[1][0][1]
+            store.upsert_listings([_listing("a", "Coup de cœur")], path=db)
+            before = _marks(db)
         finally:
             wordindex.fold_table.cache_clear()
+    assert wordindex.lookup(db, '"coeur"') is None
+    assert store.index_words(path=db) == 1
+    assert _found(db, '"coeur"') == (["a"], [])
+    assert _marks(db)[1][0][1] == wordindex.fold_table()[1] != before[1][0][1]
 
 
 @pytest.mark.parametrize("lost", ["file", "mark", "sync"])

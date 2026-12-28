@@ -95,7 +95,7 @@ SEARCHES = [
     ("two words, by relevance", "vue mer", "relevance"),
     ("two terms", "piscine, ascenseur", "recent"),
     ("frequent phrase", "cuisine équipée", "recent"),
-    ("word cut by a ligature", "cœur", "recent"),
+    ("word with a ligature", "cœur", "recent"),
 ]
 
 _COLUMNS = ("id, site, kind, property_type, surface, rooms, dpe, price, seller_kind, title, url, "

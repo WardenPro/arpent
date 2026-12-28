@@ -7,12 +7,13 @@ reads the text of the ads the index cannot answer for, and of no other.
 
 The answers are those of the pattern, and three things make it so.
 
-**The same words.** The pattern is RE2's, on DuckDB's `lower(strip_accents())`:
-its `\\w` is `[0-9A-Za-z_]`, so « cœur » holds the words « c » and « ur », and
-« a̶b » (struck through) the word « ab ». No tokenizer of SQLite cuts a text
-that way. So the index is given the words themselves (`words`), cut by what
-DuckDB does to each character, and that is asked of the DuckDB this process
-runs (`fold_table`) rather than copied from it. Its `signature` goes with the
+**The same words.** The pattern is RE2's, on the text as DuckDB folds it
+(`text.sql_fold_spelled`): its `\\w` is `[0-9A-Za-z_]`, so « straße » holds the
+words « stra » and « e », « cœur » the word « coeur », and « a̶b » (struck
+through) the word « ab ». No tokenizer of SQLite cuts a text that way. So the
+index is given the words themselves (`words`), cut by what DuckDB does to each
+character, and that is asked of the DuckDB this process runs (`fold_table`)
+rather than copied from it. Its `signature` goes with the
 index: one written under another fold is not read, and is written again.
 
 **A file of its own.** `<listings.db>.words` holds the FTS5 table. DuckDB's
@@ -41,10 +42,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from .text import sql_fold_spelled
+
 log = logging.getLogger(__name__)
 
 # Bumped when `words` cuts a text differently: what was indexed is then indexed again.
-LAYOUT = 1
+# 2: « œ » and « æ » are letters (« oe », « ae »), they used to cut a word in two.
+LAYOUT = 2
 # Stale ads indexed by one write of the store. A write holds the lock of
 # listings.db for about 70 µs an ad: a third of a second at most.
 BATCH = 5_000
@@ -56,12 +60,12 @@ _WRITE_WAIT_S = 30.0
 _READ_WAIT_S = 1.0
 _SIGNATURE_LENGTH = 16
 
-# What `lower(strip_accents())` leaves of each character between two letters,
-# its runs of anything but `[0-9a-z_]` as one space. Kept: the characters that
-# are neither a separator (« a b ») nor themselves.
-_FOLD_SQL = r"""
+# What the fold of a search leaves of each character between two letters, its
+# runs of anything but `[0-9a-z_]` as one space. Kept: the characters that are
+# neither a separator (« a b ») nor themselves.
+_FOLD_SQL = f"""
 SELECT i, p FROM (
-    SELECT i, regexp_replace(lower(strip_accents('a' || chr(i::INTEGER) || 'b')),
+    SELECT i, regexp_replace({sql_fold_spelled("'a' || chr(i::INTEGER) || 'b'")},
                              '[^0-9a-z_]+', ' ', 'g') AS p
     FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
 WHERE p <> 'a b' AND p <> 'a' || chr(i::INTEGER) || 'b'
@@ -81,8 +85,9 @@ def fold_table() -> tuple[_Fold, str]:
     """What this process's DuckDB makes of each character, and its signature.
 
     About 3 000 characters are not separators: the letters that lose an accent
-    (« é », « Å ») or their capital, and the marks that vanish (combining
-    accents, emoji variation selectors). 0.3 s, once per process.
+    (« é », « Å ») or their capital, the ligatures written out (« œ », « Æ »),
+    and the marks that vanish (combining accents, emoji variation selectors).
+    0.3 s, once per process.
     """
     import duckdb
 
