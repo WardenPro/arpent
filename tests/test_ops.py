@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 import logging
 
+import pytest
 from fastapi.testclient import TestClient
 
 from arpent import logs
-from arpent.api import main
+from arpent.api import main, metrics
+
+from .test_chat_rejoin import wait_for
 
 
 def test_metrics_are_off_by_default(monkeypatch):
@@ -52,3 +55,123 @@ def test_text_logs_by_default(monkeypatch, capsys):
     logs.setup()
     logging.getLogger("arpent.test").warning("lisible")
     assert capsys.readouterr().err.strip().endswith("WARNING arpent.test: lisible")
+
+
+# --- /metrics with several API processes (ARPENT_REDIS_URL) ----------------------------------
+
+def _site(monkeypatch) -> TestClient:
+    """One more API process: its own application, its own counters."""
+    monkeypatch.setenv("ARPENT_METRICS", "1")
+    return TestClient(main.create_app(), base_url="https://testserver")
+
+
+def _registry(client: TestClient) -> metrics.Registry:
+    layer = client.app.middleware_stack
+    while not isinstance(layer, metrics.Metrics):
+        layer = layer.app
+    return layer.registry
+
+
+def test_without_redis_each_process_counts_alone(monkeypatch):
+    one, other = _site(monkeypatch), _site(monkeypatch)
+    one.get("/healthz")
+    assert 'route="/healthz",status="200"} 1' in one.get("/metrics").text
+    assert "/healthz" not in other.get("/metrics").text
+
+
+def test_with_redis_every_process_serves_the_sites_counters(shared_store, monkeypatch):
+    one, other = _site(monkeypatch), _site(monkeypatch)
+    one.get("/healthz")
+    one.get("/healthz")
+    other.get("/healthz")
+    other.get("/api/v1/chats/" + "a" * 32)
+    # A process adds its counts when it is scraped, or FLUSH_S after a request at
+    # the latest: until then the others do not have them.
+    assert 'route="/healthz",status="200"} 1' in other.get("/metrics").text
+    for scraped in (one, other, one):  # whoever answers, and without counting twice
+        text = scraped.get("/metrics").text
+        assert 'arpent_http_requests_total{method="GET",route="/healthz",status="200"} 3' in text
+        assert 'arpent_http_requests_total{method="GET",route="other",status="401"} 1' in text
+        assert 'arpent_http_request_seconds_bucket{method="GET",route="/healthz",le="+Inf"} 3' in text
+        assert 'arpent_http_request_seconds_bucket{method="GET",route="/healthz",le="30.0"} 3' in text
+        assert 'arpent_http_request_seconds_count{method="GET",route="/healthz"} 3' in text
+        assert 'arpent_http_request_seconds_count{method="GET",route="other"} 1' in text
+    seconds = float(text.split('arpent_http_request_seconds_sum{method="GET",route="/healthz"} ')[1]
+                    .split("\n")[0])
+    assert 0 < seconds < 3
+    # Sent, so no longer held: a process never adds the same request twice.
+    assert _registry(one).requests == {} and _registry(one).counts == {}
+    assert _registry(one).sums == {} and _registry(one).buckets == {}
+    # Its own start, not another process's.
+    assert f"arpent_process_start_time_seconds {_registry(one).started:.0f}" in one.get("/metrics").text
+    assert shared_store.direct.hget(
+        "arpent:metrics", '["requests", "GET", "/healthz", 200]') == "3"
+
+
+def test_a_slow_route_keeps_its_histogram_in_the_shared_counters(shared_store, monkeypatch):
+    client = _site(monkeypatch)
+    client.get("/metrics")  # the application builds its layers at its first request
+    _registry(client).observe("GET", "/slow", 200, 45.0)  # beyond the last bucket
+    text = client.get("/metrics").text
+    assert 'arpent_http_request_seconds_bucket{method="GET",route="/slow",le="30.0"} 0' in text
+    assert 'arpent_http_request_seconds_bucket{method="GET",route="/slow",le="+Inf"} 1' in text
+    assert 'arpent_http_request_seconds_sum{method="GET",route="/slow"} 45.000000' in text
+
+
+def test_counts_reach_redis_by_themselves_within_the_flush_period(shared_store, monkeypatch):
+    assert metrics.FLUSH_S == 5.0
+    monkeypatch.setattr(metrics, "FLUSH_S", 0.05)
+    with _site(monkeypatch) as client:  # one event loop, as a serving process has
+        client.get("/healthz")
+        client.get("/healthz")
+        field = '["requests", "GET", "/healthz", 200]'
+        assert shared_store.direct.hget("arpent:metrics", field) is None  # not at each request
+        wait_for(lambda: shared_store.direct.hget("arpent:metrics", field) == "2")
+        client.get("/healthz")  # and again: the timer is set anew
+        wait_for(lambda: shared_store.direct.hget("arpent:metrics", field) == "3")
+
+
+def test_redis_down_refuses_the_scrape_and_loses_no_count(shared_store, monkeypatch, caplog):
+    client = _site(monkeypatch)
+    client.get("/healthz")
+    shared_store.down()
+    monkeypatch.setenv("ARPENT_REDIS_URL", "redis://:s3cret-pass@127.0.0.1:1/0")
+    with caplog.at_level(logging.WARNING):
+        r = client.get("/metrics")
+    assert r.status_code == 503 and r.headers["content-type"].startswith("text/plain")
+    assert r.text == "# the shared counters (Redis) did not answer\n"
+    assert [rec.getMessage() for rec in caplog.records] == [
+        "metrics: Redis did not answer (ConnectionError), counts kept in the process"]
+    assert "s3cret-pass" not in caplog.text
+    assert _registry(client).requests == {("GET", "/healthz", 200): 1}
+    shared_store.up()
+    client.get("/healthz")
+    assert 'route="/healthz",status="200"} 2' in client.get("/metrics").text
+
+
+def test_redis_lost_between_the_flush_and_the_read_refuses_the_scrape(shared_store, monkeypatch, caplog):
+    client = _site(monkeypatch)  # nothing counted yet: nothing to send, only to read
+    shared_store.down()
+    with caplog.at_level(logging.WARNING):
+        assert client.get("/metrics").status_code == 503
+    assert [rec.getMessage() for rec in caplog.records] == [
+        "metrics: Redis did not answer (ConnectionError), scrape refused"]
+
+
+def test_a_registry_gives_its_counts_once_and_takes_them_back(monkeypatch):
+    registry = metrics.Registry()
+    registry.observe("GET", "/a", 200, 0.2)
+    registry.observe("GET", "/a", 500, 0.02)
+    before = registry.render()
+    taken = registry.take()
+    assert taken['["requests", "GET", "/a", 200]'] == 1 and taken['["count", "GET", "/a"]'] == 2
+    assert taken['["sum", "GET", "/a"]'] == pytest.approx(0.22)
+    assert [taken[f'["bucket", "GET", "/a", {i}]'] for i in range(len(metrics.BUCKETS))] == [
+        0, 1, 1, 2, 2, 2, 2, 2, 2, 2]
+    assert registry.take() == {}
+    registry.absorb(taken)
+    registry.absorb({})
+    assert registry.render() == before
+    registry.absorb({k: str(v) for k, v in taken.items()})  # as Redis returns them
+    assert 'route="/a",status="200"} 2' in registry.render()
+    assert 'arpent_http_request_seconds_sum{method="GET",route="/a"} 0.440000' in registry.render()
