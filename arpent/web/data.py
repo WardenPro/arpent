@@ -77,9 +77,17 @@ _LISTING_COLUMNS = """
 """
 
 
+def sale_read_sql() -> str:
+    """What the store read in the words of a sale (`scoring.sale_mark`), or NULL for a
+    file not migrated to v10 yet: the site opens it read-only and cannot add the column."""
+    return "sale_read" if has_listing_column("sale_read") else "NULL"
+
+
 def listing_columns() -> str:
-    """The columns of a listing row, `furnished` included as 1, 0 or NULL."""
-    return f"{_LISTING_COLUMNS}, {furnished_sql()} AS furnished"
+    """The columns of a listing row, `furnished` included as 1, 0 or NULL, and with them
+    `sale_read`: it spares `scoring.sale_warning` the words of the ad, and is the store's
+    own note, to take out of the row before it leaves in an answer."""
+    return f"{_LISTING_COLUMNS}, {furnished_sql()} AS furnished, {sale_read_sql()} AS sale_read"
 
 
 def res_for_zoom(zoom: float) -> int:
@@ -561,6 +569,7 @@ def listings(
         r["furnished"] = as_bool(r["furnished"])
         if warning := scoring.sale_warning(r):
             r["price_warning"] = warning
+        del r["sale_read"]
         # The body is the bulk of the payload and the map points do not use it;
         # the atlas export does, hence the switch.
         if not keep_description:
@@ -641,6 +650,14 @@ def listing(listing_id: str) -> Optional[dict]:
     row = rows[0]
     row["furnished"] = as_bool(row["furnished"])
     detail: dict[str, Any] = {"listing": row}
+    if row.get("kind") == "for_sale":
+        if warning := scoring.sale_warning(row):
+            row["price_warning"] = warning
+        scored = score_batch([row]).get(listing_id)
+        if scored:
+            detail["scoring"] = scored
+    # Read by the two lines above that ask whether the price is one of a sale.
+    del row["sale_read"]
     if row.get("kind") == "car":
         scored = score_cars_batch([row]).get(listing_id)
         if scored:
@@ -651,12 +668,6 @@ def listing(listing_id: str) -> Optional[dict]:
     # rents, and keeps the DVF sales below one click away.
     if row.get("kind") == "for_rent":
         detail["rents"] = rent_market.around(row)
-    if row.get("kind") == "for_sale":
-        if warning := scoring.sale_warning(row):
-            row["price_warning"] = warning
-        scored = score_batch([row]).get(listing_id)
-        if scored:
-            detail["scoring"] = scored
     if row.get("lat") and row.get("lng"):
         detail["sales"] = nearby_sales(
             row["lat"], row["lng"],
