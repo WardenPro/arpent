@@ -38,6 +38,11 @@ rater, et les conclusions que la donnée ne permet pas.
   dans le titre et la description complète. Le champ `excerpt` contient
   jusqu'à 6 000 caractères et conserve des passages autour des mots demandés.
   Une mention comme « sans piscine » peut donc expliquer une correspondance.
+  Les mots de chaque annonce sont indexés à côté du cache
+  (`listings.db.words`, voir
+  [EXPLOITATION.md](EXPLOITATION.md#index-des-mots-des-annonces--listingsdbwords)) :
+  la recherche ne relit que le texte des annonces que l'index ne suffit pas à
+  trancher, et répond exactement comme sans index.
   Pour vérifier le texte original, appeler `listing_facts(listing_id)`, puis
   demander les parties suivantes avec `part=2` et ainsi de suite jusqu'à
   `parts`. Les loyers et les charges sont extraits du texte entier dès le
