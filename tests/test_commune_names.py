@@ -23,6 +23,7 @@ import pytest
 from arpent import duck, insee, opendata, property_tax, rents, store, yields
 from arpent.duck import commune_key, commune_sql
 from arpent.tools import price_history
+from arpent.web import data
 
 from . import test_property_tax as rei
 from .conftest import require_h3
@@ -409,3 +410,49 @@ def test_dvf_named_reads_a_city_with_its_arrondissements_only_when_asked(world):
     assert codes("oeuilly") == ["02565", "51410"]
     assert [t["code_commune"] for t in price_history.resolve("Lyon")] == ["69381", "69382"]
 
+
+# -------------------------------------------- the legacy map's search box
+
+@pytest.mark.parametrize("typed", ["vandoeuvre", "Vandœuvre", "VANDOEUVRE LES", "vandœuvre-lès",
+                                   "oeuvre les nancy", "  vandoeuvre  "])
+def test_the_map_search_finds_a_commune_whatever_the_keyboard(world, typed):
+    town, = data.communes(typed)
+    assert (town["commune"], town["code_commune"], town["sales"]) == (
+        "Vandœuvre-lès-Nancy", "54547", 8)
+    assert town["south"] <= town["lat"] <= town["north"]
+    assert town["west"] <= town["lng"] <= town["east"]
+
+
+def test_the_map_search_lists_every_commune_of_a_name_and_needs_two_letters(world):
+    assert sorted(t["code_commune"] for t in data.communes("oeuil")) == ["02565", "51410"]
+    assert [t["commune"] for t in data.communes("l'hay")] == ["L'Haÿ-les-Roses"]
+    assert [t["commune"] for t in data.communes("l’haÿ les")] == ["L'Haÿ-les-Roses"]
+    # One letter, with or without what the key drops around it.
+    for short in ("", "n", " n ", "l'", "-", "--", None):
+        assert data.communes(short) == []
+    # A % or a _ is a character, not a wildcard.
+    assert data.communes("%%") == [] and data.communes("nanc_") == []
+
+
+def test_the_map_search_puts_volume_first_with_a_bonus_for_the_start_of_the_name(world):
+    # « nancy » : in Nancy (6 sales, starts with it: × 5) and in Vandœuvre-lès-Nancy (8).
+    assert [t["code_commune"] for t in data.communes("nancy")] == ["54395", "54547"]
+    # « an » starts neither name: volume alone.
+    assert [t["code_commune"] for t in data.communes("an")][:2] == ["54547", "54395"]
+    assert [t["code_commune"] for t in data.communes("nancy", limit=1)] == ["54395"]
+
+
+def test_the_map_search_adds_the_cells_of_a_commune_up(world):
+    """A commune spreads over several cells: its sales are summed, its box is
+    theirs, its point is their mean weighted by sales."""
+    cells = duck.query("SELECT n, lat, lng FROM dvf_h3 WHERE res = 8 AND code_commune = '54547'")
+    assert len(cells) > 1
+    town, = data.communes("vandoeuvre")
+    total = sum(c["n"] for c in cells)
+    assert town["sales"] == total == 8
+    assert town["lat"] == pytest.approx(sum(c["n"] * c["lat"] for c in cells) / total)
+    assert town["lng"] == pytest.approx(sum(c["n"] * c["lng"] for c in cells) / total)
+    assert (town["south"], town["north"]) == (min(c["lat"] for c in cells),
+                                              max(c["lat"] for c in cells))
+    assert (town["west"], town["east"]) == (min(c["lng"] for c in cells),
+                                            max(c["lng"] for c in cells))

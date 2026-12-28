@@ -17,7 +17,15 @@ import time
 from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
+from ..duck import (
+    as_bool,
+    commune_key,
+    commune_match,
+    commune_sql,
+    furnished_sql,
+    has_listing_column,
+    query,
+)
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -129,32 +137,44 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
     the centroid drifts out of town; finer and this groups half a million rows
     to answer a keystroke.
     """
-    q = (q or "").strip()
+    # Under the key of every commune lookup (duck.commune_key): nobody types
+    # "Megève" with the grave, "Vandœuvre" with the ligature or "Saint-Étienne"
+    # with the hyphen, and without it that search returns nothing at all while
+    # the town sits right there in the data.
+    key = commune_key(q)
     # One letter matches thousands of communes and none of them usefully.
-    if len(q) < 2:
+    if len(key) < 2:
         return []
+    name = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
+    # B608: `name` is a fixed fragment, every value is bound.
     return query(
-        """SELECT any_value(commune) AS commune, code_commune,
-                  sum(n)::BIGINT AS sales,
-                  sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng,
-                  min(lat) AS south, max(lat) AS north,
-                  min(lng) AS west, max(lng) AS east
-           FROM dvf_h3
-           -- Accent-insensitive both ways: nobody types "Megève" with the
-           -- grave, and without this that search returns nothing at all while
-           -- the town sits right there in the data.
-           WHERE res = 8 AND strip_accents(commune) ILIKE strip_accents(?)
+        f"""WITH named AS MATERIALIZED (
+               -- One row per name of a commune: the key is computed on those,
+               -- not on every cell of the grid.
+               SELECT code_commune, commune, sum(n) AS n_sales,
+                      sum(n * lat) AS lat_n, sum(n * lng) AS lng_n,
+                      min(lat) AS south, max(lat) AS north,
+                      min(lng) AS west, max(lng) AS east
+               FROM dvf_h3 WHERE res = 8 GROUP BY code_commune, commune
+           ), keyed AS (SELECT *, {name} AS name FROM named)
+           SELECT any_value(commune) AS commune, code_commune,
+                  sum(n_sales)::BIGINT AS sales,
+                  sum(lat_n) / sum(n_sales) AS lat, sum(lng_n) / sum(n_sales) AS lng,
+                  min(south) AS south, max(north) AS north,
+                  min(west) AS west, max(east) AS east
+           FROM keyed
+           -- contains, not LIKE: a % or a _ typed in the box is a character.
+           WHERE contains(name, ?)
            GROUP BY code_commune
            -- Volume decides, with a bonus for a name that *starts* with what
            -- was typed. Sorting on the prefix first instead lets a hamlet win
            -- outright: "genev" then opens with Genevrières and its 3 sales,
            -- ahead of Saint-Julien-en-Genevois and its 418. A multiplier keeps
            -- the prefix meaningful without making it decisive.
-           ORDER BY sales * CASE WHEN strip_accents(any_value(commune))
-                                      ILIKE strip_accents(?) THEN 5
+           ORDER BY sales * CASE WHEN starts_with(any_value(name), ?) THEN 5
                                  ELSE 1 END DESC
-           LIMIT ?""",
-        (f"%{q}%", f"{q}%", limit),
+           LIMIT ?""",  # nosec B608
+        (key, key, limit),
     )
 
 
