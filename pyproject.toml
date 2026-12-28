@@ -160,7 +160,8 @@ ignore_missing_imports = true
 follow_imports = "silent"
 
 [[tool.mypy.overrides]]
-module = ["arpent.api.*", "arpent.tools.*", "arpent.appdb.*", "arpent.assistant.*"]
+module = ["arpent.api.*", "arpent.tools.*", "arpent.appdb.*", "arpent.assistant.*",
+          "arpent.clickhouse.*"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 warn_return_any = true
