@@ -8,6 +8,7 @@ model rather than a dict.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import date
 
@@ -432,6 +433,28 @@ async def test_redis_lost_during_the_fetch_keeps_the_value(db, shared_store, cap
         "cache: Redis write failed (ConnectionError) — memory-only for 30 s"]
     assert c._shared_down_until > time.monotonic() + 29
     assert await c.get_or_set("k", factory) == {"v": 1}
+
+
+async def test_a_full_redis_still_serves_what_it_holds_and_the_rest_stays_in_memory(
+        db, shared_store, fill_redis, caplog):
+    calls = 0
+
+    async def fetch():
+        nonlocal calls
+        calls += 1
+        return {"n": calls}
+
+    assert await TTLCache(disk_ttl_seconds=60).get_or_set("held", fetch) == {"n": 1}
+    fill_redis()
+    other = TTLCache(disk_ttl_seconds=60)  # another process
+    with caplog.at_level(logging.WARNING, logger=cache_module.__name__):
+        assert await other.get_or_set("held", fetch) == {"n": 1}  # read from Redis, full or not
+        assert caplog.records == []
+        assert await other.get_or_set("new", fetch) == {"n": 2}  # computed, and not stored there
+    assert [r.getMessage() for r in caplog.records] == [
+        "cache: Redis write failed (OutOfMemoryError) — memory-only for 30 s"]
+    assert await other.get_or_set("new", fetch) == {"n": 2}  # from its memory
+    assert shared_store.direct.exists(cache_module._shared_key("new")) == 0
 
 
 async def test_stats_name_where_the_durable_tier_lives(db, shared_store):

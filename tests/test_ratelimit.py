@@ -148,6 +148,28 @@ def test_a_redis_that_is_down_refuses_and_says_so_without_its_url(shared_store, 
     assert limiter.blocked("k")
 
 
+def test_a_full_redis_never_loosens_a_limit(shared_store, fill_redis):
+    """`noeviction`: at its memory ceiling Redis refuses to store, it drops no
+    window. A hit is then counted all the same (the script first removes what
+    left the window, and Redis lets a script that has written finish) or
+    refused, whatever the version: never let through uncounted."""
+    limiter = RateLimiter("login", limit=3, window_s=60)
+    limiter.hit("k")
+    limiter.hit("k")
+    (key,) = limiter._shared(("k",))
+    fill_redis()
+    assert not limiter.blocked("k")  # reading still works, and the two hits are still there
+    try:
+        limiter.hit("k")
+        limiter.hit("new")
+    except ratelimit.Unavailable:
+        pytest.skip("this Redis refuses a hit at its ceiling: refused, not loosened")
+    assert shared_store.direct.zcard(key) == 3
+    assert limiter.blocked("k")
+    limiter.limit = 1
+    assert limiter.blocked("new")  # a key first seen at the ceiling is counted too
+
+
 def test_the_sites_limiters_have_names_of_their_own():
     limiters = (ratelimit.LOGIN, ratelimit.REGISTER, ratelimit.CHAT, ratelimit.BRD_TEST)
     assert sorted(x.name for x in limiters) == ["brd_test", "chat", "login", "register"]

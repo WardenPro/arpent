@@ -138,7 +138,9 @@ class TTLCache:
         name = _shared_key(key)
 
         def get(r: Any) -> tuple[Optional[str], int]:
-            blob, ttl_ms = r.pipeline().get(name).pttl(name).execute()
+            # One round trip, not one transaction: a Redis at its memory ceiling
+            # refuses whatever is queued in a MULTI, reads included.
+            blob, ttl_ms = r.pipeline(transaction=False).get(name).pttl(name).execute()
             return blob, ttl_ms
 
         try:

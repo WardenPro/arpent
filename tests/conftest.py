@@ -169,6 +169,36 @@ def shared_store(request, monkeypatch):
 
 
 @pytest.fixture
+def fill_redis(shared_store):
+    """Call it and the real Redis is above its memory ceiling, refusing to store
+    more instead of evicting (`noeviction`, as deploy/compose.yml sets it).
+    fakeredis has no ceiling: that variant is skipped."""
+    import redis
+
+    if shared_store.url != REDIS:
+        pytest.skip("a memory ceiling needs a real Redis (ARPENT_TEST_REDIS_URL)")
+    direct = shared_store.direct
+    try:
+        before = direct.config_get("maxmemory", "maxmemory-policy")
+    except redis.ResponseError:
+        pytest.skip("this Redis does not let its configuration be read")
+
+    def fill() -> None:
+        direct.config_set("maxmemory-policy", "noeviction")
+        # One byte: whatever it holds, it is over. (Filling it for real stops at
+        # a ceiling that its own buffers cross back and forth.)
+        direct.config_set("maxmemory", 1)
+        with pytest.raises(redis.OutOfMemoryError):
+            direct.set("arpent:filler", "x")
+
+    try:
+        yield fill
+    finally:
+        direct.config_set("maxmemory", before["maxmemory"])
+        direct.config_set("maxmemory-policy", before["maxmemory-policy"])
+
+
+@pytest.fixture
 def cars_on(monkeypatch):
     """Used cars switched on (arpent/cars.py), as `ARPENT_CARS=1` does. Off by default,
     here as on a real server: a test about cars asks for this one."""
