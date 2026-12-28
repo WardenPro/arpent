@@ -2,7 +2,7 @@
 
     .venv/bin/python perf/bench_duck.py                       # 1, 4, 16, 32 threads
     .venv/bin/python perf/bench_duck.py --query summary --threads 1,2,4,8
-    taskset -c 0,1 .venv/bin/python perf/bench_duck.py        # the API container's 2 CPUs
+    .venv/bin/python perf/bench_duck.py --query cells --sales 2000000 --sorted
 
 The web layer runs every read through `asyncio.to_thread`, so N browsers
 panning the map are N threads inside `duck.query` at the same time. This
@@ -14,6 +14,11 @@ throughput and the latency of each level.
 It only goes through the public read path (`arpent.web.data`), so the same
 file measures any revision of `duck.py`: check out the one to compare with,
 run it again on the same `--dir`.
+
+`--sales` sets the size of the world, at a constant density: more sales are a
+wider region, of which a read still asks for one town. `--sorted` rewrites the
+grid table ordered by `(res, cell)` in the bench's own file, to measure a read
+that no longer has to scan the whole table to find its window.
 
 What each `--query` runs, and what bounds it:
 
@@ -57,11 +62,22 @@ from arpent import duck, opendata, store  # noqa: E402
 from arpent.web import data  # noqa: E402
 from tests import h3_shim  # noqa: E402
 
-# A metropolitan area: the sales and the ads are drawn inside this box, and
-# every read asks for a city-sized window of it.
-WEST, SOUTH, EAST, NORTH = -0.95, 44.60, -0.25, 45.05
+# A metropolitan area for `DENSITY` sales, wider in proportion for more: the
+# sales and the ads are drawn inside the box, and every read asks for a
+# city-sized window of it.
+CENTER_LNG, CENTER_LAT = -0.60, 44.825
+SPAN_LNG, SPAN_LAT = 0.70, 0.45
+DENSITY = 300_000
 VIEW_W, VIEW_H = 0.20, 0.12          # a town on screen, around zoom 12
 VIEW_RES = 8
+# West, south, east, north of the world in use; read from its sales.
+BOX = (0.0, 0.0, 0.0, 0.0)
+
+
+def box(sales: int) -> tuple[float, float, float, float]:
+    side = max(1.0, sales / DENSITY) ** 0.5
+    return (CENTER_LNG - SPAN_LNG * side / 2, CENTER_LAT - SPAN_LAT * side / 2,
+            CENTER_LNG + SPAN_LNG * side / 2, CENTER_LAT + SPAN_LAT * side / 2)
 
 
 def _load(name: str):
@@ -73,8 +89,9 @@ def _load(name: str):
     return module
 
 
-def build_dvf(path: Path, sales: int) -> None:
+def build_dvf(path: Path, sales: int, sort: bool) -> None:
     """`sales` flats and houses on the real schema, then the real grid build."""
+    west, south, east, north = box(sales)
     con = duckdb.connect(str(path))
     _load("build_dvf")._init_schema(con)
     con.execute("SELECT setseed(0.42)")
@@ -90,17 +107,24 @@ def build_dvf(path: Path, sales: int) -> None:
                    'Commune ' || (i % 60) AS nom_commune, '33' AS code_departement,
                    CASE WHEN i % 3 = 0 THEN 'Maison' ELSE 'Appartement' END AS type_local,
                    surface AS surface_reelle_bati,
-                   {WEST} + random() * {EAST - WEST} AS longitude,
-                   {SOUTH} + random() * {NORTH - SOUTH} AS latitude,
+                   {west} + random() * {east - west} AS longitude,
+                   {south} + random() * {north - south} AS latitude,
                    ppsqm AS price_per_sqm
             FROM (SELECT range AS i, 25 + random() * 120 AS surface,
                          1500 + random() * 5000 AS ppsqm FROM range({int(sales)}))""")
     con.close()
     if _load("build_h3").build(path) != 0:
         raise SystemExit("the grid build failed")
+    if sort:
+        con = duckdb.connect(str(path))
+        con.execute("DROP INDEX IF EXISTS dvf_h3_res_bbox")
+        con.execute("CREATE OR REPLACE TABLE dvf_h3 AS SELECT * FROM dvf_h3 ORDER BY res, cell")
+        con.execute("CREATE INDEX dvf_h3_res_bbox ON dvf_h3 (res, lat, lng)")
+        con.close()
 
 
-def build_listings(path: Path, ads: int) -> None:
+def build_listings(path: Path, ads: int, sales: int) -> None:
+    west, south, east, north = box(sales)
     rng = random.Random(7)
     now = int(time.time())
     rows = [(
@@ -108,7 +132,7 @@ def build_listings(path: Path, ads: int) -> None:
         rng.uniform(20, 150), rng.randint(1, 6), rng.choice("ABCDEFG"),
         rng.uniform(40_000, 400_000), rng.choice(["private", "pro"]),
         f"Bien {i}", f"https://example.test/b{i}",
-        rng.uniform(SOUTH, NORTH), rng.uniform(WEST, EAST),
+        rng.uniform(south, north), rng.uniform(west, east),
         "33000", "Bordeaux", "33", "33063", now - rng.randint(0, 90) * 86400, now,
         "balcon parking lumineux calme " * 10,
     ) for i in range(ads)]
@@ -124,24 +148,29 @@ def build_listings(path: Path, ads: int) -> None:
     conn.close()
 
 
-def world(workdir: Path, sales: int, ads: int) -> None:
+def world(workdir: Path, sales: int, ads: int, sort: bool = False) -> None:
     """Build the two files once per `workdir`, then point `duck` at them."""
+    global BOX
     dvf, listings = workdir / "dvf.duckdb", workdir / "listings.db"
     if not (dvf.exists() and listings.exists()):
         for stale in (dvf, listings):
             stale.unlink(missing_ok=True)
         t0 = time.perf_counter()
-        build_dvf(dvf, sales)
-        build_listings(listings, ads)
+        build_dvf(dvf, sales, sort)
+        build_listings(listings, ads, sales)
         print(f"world built in {time.perf_counter() - t0:.0f} s in {workdir}", flush=True)
     duck.DVF_DB_PATH = opendata.DVF_DB_PATH = str(dvf)
     duck.LISTINGS_DB = listings
     duck.close()
+    found = duck.query("SELECT min(longitude) AS w, min(latitude) AS s, "
+                       "max(longitude) AS e, max(latitude) AS n FROM dvf")[0]
+    BOX = (found["w"], found["s"], found["e"], found["n"])
 
 
 def _view(rng: random.Random) -> tuple[float, float, float, float]:
-    w = rng.uniform(WEST, EAST - VIEW_W)
-    s = rng.uniform(SOUTH, NORTH - VIEW_H)
+    west, south, east, north = BOX
+    w = rng.uniform(west, east - VIEW_W)
+    s = rng.uniform(south, north - VIEW_H)
     return w, s, w + VIEW_W, s + VIEW_H
 
 
@@ -233,6 +262,8 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=5.0, help="per level")
     parser.add_argument("--sales", type=int, default=300_000, help="DVF rows of the world")
     parser.add_argument("--ads", type=int, default=20_000, help="listings of the world")
+    parser.add_argument("--sorted", action="store_true",
+                        help="rewrite the grid table ordered by (res, cell)")
     parser.add_argument("--dir", type=Path, default=None,
                         help="where the world lives; built once, then reused")
     parser.add_argument("--duckdb-threads", type=int, default=None,
@@ -240,10 +271,10 @@ def main() -> int:
     args = parser.parse_args()
 
     shim = h3_shim.install(pytest.MonkeyPatch())
-    workdir = args.dir or (Path(tempfile.gettempdir())
-                           / f"arpent-bench-duck-{args.sales}-{args.ads}")
+    name = f"arpent-bench-duck-{args.sales}-{args.ads}" + ("-sorted" if args.sorted else "")
+    workdir = args.dir or Path(tempfile.gettempdir()) / name
     workdir.mkdir(parents=True, exist_ok=True)
-    world(workdir, args.sales, args.ads)
+    world(workdir, args.sales, args.ads, args.sorted)
 
     read = QUERIES[args.query]
     if args.duckdb_threads:

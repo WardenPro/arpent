@@ -46,42 +46,57 @@ demandent des accès réels et peuvent être facturés.
    nombre de threads, sur un monde construit sur place :
 
    ```bash
-   .venv/bin/python perf/bench_duck.py --query view   # ou summary, cells, grid, listings
+   .venv/bin/python perf/bench_duck.py --query grid --sales 2000000            # table telle que construite
+   .venv/bin/python perf/bench_duck.py --query grid --sales 2000000 --sorted   # rangée par (res, cell)
    ```
 
-   Sous un quota de 2 CPU, celui du conteneur de l'API, sur une machine
-   partagée et sans l'extension `h3` (fonctions de grille en Python) :
+   Lectures par seconde sur 2 millions de ventes et 1,2 million de mailles,
+   sous un quota de 2 CPU (celui du conteneur de l'API), sur une machine
+   partagée, donc bruitée. `grid` est la requête du maillage sans son contour,
+   `summary` le résumé de la vue :
 
-   | Lecture | Threads | Avant | Après | p95 avant | p95 après |
-   | --- | --- | --- | --- | --- | --- |
-   | Résumé de la vue (`summary`) | 4 | 109 /s | 188 /s | 49 ms | 35 ms |
-   | Résumé de la vue (`summary`) | 16 | 84 /s | 156 /s | 226 ms | 186 ms |
-   | Annonces de la vue (`listings`) | 4 | 17,6 /s | 21,0 /s | 260 ms | 243 ms |
-   | Annonces de la vue (`listings`) | 16 | 15,7 /s | 22,6 /s | 1 259 ms | 925 ms |
-   | Déplacement complet (`view`) | 4 | 11,8 /s | 15,0 /s | 372 ms | 323 ms |
-   | Déplacement complet (`view`) | 16 | 11,8 /s | 12,9 /s | 1 431 ms | 1 572 ms |
+   | Lecture | `dvf_h3` | Threads | Avant | Après | p95 avant | p95 après |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | `grid` | telle que construite | 4 | 43 | 52 | 121 ms | 108 ms |
+   | `grid` | telle que construite | 16 | 41 | 58 | 456 ms | 521 ms |
+   | `grid` | rangée | 4 | 239 | 325 | 26 ms | 26 ms |
+   | `grid` | rangée | 16 | 195 | 237 | 140 ms | 153 ms |
+   | `summary` | telle que construite | 4 | 49 | 83 | 147 ms | 78 ms |
+   | `summary` | telle que construite | 16 | 43 | 92 | 497 ms | 323 ms |
+   | `summary` | rangée | 4 | 184 | 329 | 31 ms | 24 ms |
+   | `summary` | rangée | 16 | 167 | 247 | 118 ms | 121 ms |
 
-   Un seul thread va aussi vite qu'avant, au bruit de la mesure près. Ce qui
-   plafonne maintenant n'est plus le verrou mais Python, qui ne fait tourner
-   qu'un thread à la fois : la conversion des lignes en dictionnaires, et
-   `scoring.sale_warning` appliqué à chaque annonce de chaque réponse (plus du
-   tiers du temps de `listings`). Passé 4 à 8 lectures simultanées le débit
-   ne monte plus, et à 16 et au-delà le p95 d'un déplacement complet n'est pas
-   meilleur qu'avant. Les gains suivants, dans l'ordre : calculer
-   `sale_warning` une fois à l'indexation, puis servir l'API par plusieurs
-   processus, ce qui demande de sortir du processus les limiteurs de débit
-   (`api/ratelimit.py`). `threads` de DuckDB reste à sa valeur par défaut, qui
-   suit déjà le quota de CPU du conteneur.
+   Ce que ces chiffres disent :
 
-   Le maillage (`cells`) ne gagne rien dans cette mesure, parce que son
-   contour y est calculé en Python ; la même requête sans contour (`grid`)
-   passe de 97 à 191 lectures par seconde à 4 threads. Avec l'extension `h3`
-   le contour est du code natif : le banc est à relancer sur une machine qui
-   l'a.
+   - **Les curseurs seuls rapportent peu sur le maillage tel qu'il est
+     construit.** La requête y balaie toute la table et occupe déjà les deux
+     CPU à elle seule : d'une campagne à l'autre le gain à 4 threads va de
+     −13 % à +21 %, dans le bruit, et le p95 ne s'améliore pas.
+   - **Ranger `dvf_h3` par `(res, cell)` est le gain principal** (4 à 6 fois
+     plus de lectures, avec ou sans verrou), et les curseurs s'y ajoutent :
+     +36 % sur `grid`, +79 % sur `summary` à 4 threads. Le banc range sa
+     propre copie (`--sorted`) ; les constructeurs de `docker/dvf/` ne le font
+     pas encore.
+   - **Un seul thread va aussi vite qu'avant**, au bruit près.
+   - **Python plafonne le reste.** Il ne fait tourner qu'un thread à la fois :
+     la conversion des lignes en dictionnaires, et `scoring.sale_warning`
+     appliqué à chaque annonce de chaque réponse (plus du tiers du temps de
+     `listings`). Sur le monde par défaut du banc (300 000 ventes), un
+     déplacement complet de la carte (`view` : résumé, maillage,
+     1 500 annonces) passe de 11,8 à 15,0 par seconde à 4 threads et de 11,8
+     à 12,9 à 16, où son p95 n'est pas meilleur qu'avant.
+   - **Le contour des mailles n'a pas pu être mesuré.** Sans l'extension `h3`
+     il est calculé en Python (`tests/h3_shim.py`), et `cells` ne monte alors
+     pas avec les threads. Le banc est à relancer sur une machine qui a
+     l'extension.
 
-   Reste aussi : le classement automobile reconstruit les modèles de cohortes
-   pour chaque vue ; un cache invalidé après indexation serait un gain
-   mesurable.
+   Les gains suivants, dans l'ordre : ranger les tables à la construction,
+   calculer `sale_warning` une fois à l'indexation, puis servir l'API par
+   plusieurs processus, ce qui demande de sortir du processus les limiteurs de
+   débit (`api/ratelimit.py`). `threads` de DuckDB reste à sa valeur par
+   défaut, qui suit déjà le quota de CPU du conteneur. Reste aussi : le
+   classement automobile reconstruit les modèles de cohortes pour chaque vue ;
+   un cache invalidé après indexation serait un gain mesurable.
 4. **Déploiement reproductible.** Les dépendances Python ont des bornes basses
    mais pas de fichier de verrouillage. Le constructeur DVF utilise sa propre
    version de DuckDB, et les extensions H3/SQLite peuvent demander un accès
