@@ -91,7 +91,12 @@ def _start(fn: Any, *args: Any) -> _Started:
 def _settle() -> None:
     """Forget the reads a test that failed halfway left counted: the next
     `duck.close()` would wait for them for ever."""
-    duck._running = duck._closing = 0
+    duck._running.clear()
+    duck._closing = 0
+
+
+def _in_flight() -> int:
+    return sum(duck._running.values())
 
 
 @pytest.fixture(autouse=True)
@@ -158,10 +163,10 @@ def test_each_read_in_flight_is_counted_until_it_ends(world):
     gate = _Gate()
     reads = [_start(duck.query, "SELECT hold() AS held") for _ in range(2)]
     assert gate.one_more_is_in_flight() and gate.one_more_is_in_flight()
-    assert duck._running == 2
+    assert _in_flight() == 2
     gate.open()
     assert [r.result(WAIT_S) for r in reads] == [[{"held": True}]] * 2
-    assert duck._running == 0
+    assert duck._running == {}
 
 
 class _Spy:
@@ -209,7 +214,7 @@ def test_a_read_that_fails_gives_its_cursor_back(spy):
     with pytest.raises(duckdb.CatalogException):
         duck.query("SELECT * FROM no_such_table")
     assert _is_closed(spy.cursors[0])
-    assert duck._running == 0
+    assert duck._running == {}
     assert duck.query("SELECT 1 AS one") == [{"one": 1}]
 
 
@@ -233,7 +238,7 @@ def test_a_cursor_that_fails_to_close_is_still_counted_out(monkeypatch):
     monkeypatch.setattr(duck, "_con", Connection())
     with pytest.raises(RuntimeError, match="cursor refused to close"):
         duck.query("SELECT 1")
-    assert duck._running == 0
+    assert duck._running == {}
 
 
 # ------------------------------------------------------------------- swap
@@ -303,7 +308,7 @@ def test_close_waits_for_the_reads_in_flight_and_holds_back_new_ones(world):
     assert duck._closing == 1
     late = _start(duck.query, COUNT)
     assert watched.one_more_waits()
-    assert duck._running == 1  # the late read has not started
+    assert _in_flight() == 1  # the late read has not started
     assert duck._con is old and not closing.done() and not late.done()
 
     gate.open()
@@ -313,7 +318,7 @@ def test_close_waits_for_the_reads_in_flight_and_holds_back_new_ones(world):
     # The late read opened the file again.
     assert late.result(WAIT_S) == [{"n": before}]
     assert duck._con is not old
-    assert (duck._running, duck._closing) == (0, 0)
+    assert (duck._running, duck._closing) == ({}, 0)
 
 
 def test_a_read_that_waits_again_behind_a_close_is_woken_when_it_ends(world):
@@ -395,3 +400,26 @@ def test_a_close_that_raises_forgets_the_connection(monkeypatch):
     with pytest.raises(RuntimeError, match="busy"):
         duck.close()
     assert (duck._con, duck._opened, duck._closing) == (None, None, 0)
+
+
+# ------------------------------------------- the other readers of the file
+
+def test_a_swap_under_a_reference_read_left_open_then_reads_the_new_file(world):
+    # `arpent-init` swaps the file while a reference read (opendata) holds it
+    # open. DuckDB keeps one instance per path: opened again before that read
+    # is over, the file is the old one still, with `lbc` already attached.
+    from arpent import opendata
+
+    path, watched = world[0] / "dvf.duckdb", world[1]
+    assert duck.query(COUNT) == [{"n": 36}]
+    reference = opendata._open_duckdb()
+    try:
+        assert reference.execute(COUNT).fetchall() == [(36,)]
+        _one_sale_less(path)
+        swapped = _start(duck.query, COUNT)
+        # The read that saw the new file waits for the reference read...
+        assert watched.one_more_waits(), swapped.exception(0)
+        assert reference.execute(COUNT).fetchall() == [(36,)]
+    finally:
+        reference.close()
+    assert swapped.result(WAIT_S) == [{"n": 35}]  # ...then reads the new file
