@@ -617,7 +617,8 @@ def test_an_ambiguous_name_resolves_to_no_code(reference, monkeypatch):
     monkeypatch.setattr(yields, "query", _fake_market(0, seen=seen))
     y = yields.commune_yield(city="Sainte-Colombe", with_cells=False)
     assert y["insee"] is None and y["reference"] is None
-    assert seen == [("Sainte-Colombe", "Appartement")]
+    # No code: the sales are asked by the name's key (duck.commune_key).
+    assert seen == [("sainte colombe", "Appartement")]
 
 
 def test_without_the_reference_the_sales_are_found_by_the_cached_city(tmp_path, monkeypatch):
@@ -629,4 +630,4 @@ def test_without_the_reference_the_sales_are_found_by_the_cached_city(tmp_path, 
     monkeypatch.setattr(yields, "query", _fake_market(3, city="Mulhouse", seen=seen))
     y = yields.commune_yield(city="mulhouse", with_cells=False)
     assert y["insee"] is None
-    assert seen == [("Mulhouse", "Appartement")]
+    assert seen == [("mulhouse", "Appartement")]

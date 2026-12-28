@@ -77,18 +77,55 @@ def connect() -> Any:
     return _con
 
 
-def commune_key(name: str) -> str:
+def commune_key(name: Optional[str]) -> str:
+    """The one form a commune's name is compared in, on both sides.
+
+    INSEE writes « Œuilly », « Saint-Étienne », « L'Haÿ-les-Roses »; a keyboard
+    writes « oeuilly », « saint etienne », « l’hay les roses »; the REI writes
+    capitals without accents. All of them give one key: case and accents
+    dropped (`text.fold`), the ligature « œ » unfolded, and every run of
+    hyphens, apostrophes (straight or typographic) and spaces read as one
+    space.
+
+    Every lookup of a commune by its name goes through this key, and through
+    `commune_sql` for the stored side. No table stores the key: the names stay
+    as their source writes them, so a file built earlier reads the same.
+
+    What it leaves alone: « St » is not spelled out (`insee.normalize_name`
+    does it for the ads), and « æ », which no commune of France is written
+    with, is not unfolded.
+    """
     return re.sub(r"[-'’\s]+", " ", fold(name).replace("œ", "oe")).strip()
 
 
 def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> str:
-    """The SQL equivalent of commune_key, with optional PLM arrondissement folding."""
+    """The SQL equivalent of commune_key, with optional PLM arrondissement folding.
+
+    It runs a regular expression on every row: fine on a reference table or the
+    listings, far too slow on the sales themselves (see `dvf_named`)."""
     name = (f"trim(regexp_replace(replace(lower(strip_accents({column})), 'œ', 'oe'), "
             "'[-''’[:space:]]+', ' ', 'g'))")
     if parent:
         return (f"regexp_replace({name}, "
                 r"'^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$', '\1')")
     return name
+
+
+def dvf_named(*, parent: bool = False) -> str:
+    """WHERE fragment over `dvf`: the sales of the communes named by the one
+    bound `commune_key`; with `parent`, a city also names its arrondissements.
+
+    The key is computed once per (commune, name) and the sales are then read by
+    their code: folding `nom_commune` on each of the twenty million rows takes
+    seconds, where their plain names are read from the column's dictionary.
+    """
+    name = commune_sql("commune", parent=parent)  # equivalent mutant: DuckDB ignores identifier case
+    # Constants only: the key is bound by the caller. MATERIALIZED keeps the
+    # fold above the grouping, off the rows.
+    # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+    names = "SELECT code_commune, nom_commune AS commune, count(*) AS n FROM dvf GROUP BY ALL"
+    return (f"code_commune IN (WITH named AS MATERIALIZED ({names}) "
+            f"SELECT code_commune FROM named WHERE {name} = ?)")
 
 
 def commune_match(column: Literal["commune", "city"]) -> str:

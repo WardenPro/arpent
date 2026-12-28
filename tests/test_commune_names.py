@@ -1,0 +1,322 @@
+"""Un nom de commune se compare partout sous une seule clé : `duck.commune_key`.
+
+L'INSEE écrit « Œuilly », « Schœneck », « Vandœuvre-lès-Nancy » ; un clavier
+écrit « Oeuilly », « Schoeneck », « Vandoeuvre les Nancy ». Chaque module qui
+cherchait une commune par son nom avait son propre repli (accents, casse,
+tirets), et la plupart oubliaient la ligature : la commune restait introuvable
+dans un sens ou dans l'autre.
+
+Le monde ci-dessous est un vrai fichier DuckDB + SQLite, construit par les
+vrais constructeurs (`build_rents`, `build_property_tax`, `build_h3`) : les
+références y gardent le nom tel que la source l'écrit, jamais une clé repliée.
+Chaque test passe par la fonction que l'outil appelle. Rien ne sort sur le
+réseau.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+
+import duckdb
+import pytest
+
+from arpent import duck, opendata, property_tax, rents, store, yields
+from arpent.duck import commune_key, commune_sql
+
+from . import test_property_tax as rei
+from .conftest import require_h3
+from .test_rents import HEADER as RENTS_HEADER, build_rents
+from .test_web import DVF_COLUMNS, DVF_DDL, RENT_COLUMNS, build_h3
+
+LAT, LNG = 48.66, 6.17
+
+RENTS_CSV = "\r\n".join([
+    RENTS_HEADER,
+    # Two communes are called Œuilly: the Aisne's and the Marne's.
+    "1;02565;Œuilly;1;02;32;8,0;6,0;10,0;commune;40;40;0,6",
+    "2;51410;Œuilly;1;51;44;9,0;7,0;11,0;commune;40;40;0,6",
+    "3;57638;Schœneck;1;57;44;8,5;6,5;10,5;commune;40;40;0,6",
+    "4;54547;Vandœuvre-lès-Nancy;1;54;44;11,0;9,0;13,0;commune;400;400;0,7",
+    "5;94038;L'Haÿ-les-Roses;1;94;11;18,0;15,0;21,0;commune;400;400;0,7",
+    "6;54395;Nancy;1;54;44;12,0;10,0;14,0;commune;900;900;0,7",
+]) + "\r\n"
+
+
+def _rei_row(dep: str, com: str, name: str) -> str:
+    """A commune of the REI with a rate and a VLC, written in capitals as the
+    DGFiP does. Its file is Latin-1, which has no « Œ » : the ligature is
+    always unfolded there."""
+    return rei._row(dep, com, name, "CC", "1", "20.00000", "1", "0", "0", "0", "0", "0",
+                    "0", "0", "0", "100000", "", "40", "", "", "")
+
+
+REI_CSV = ("\r\n".join([
+    rei.HEADER,
+    _rei_row("02", "565", "OEUILLY"),
+    _rei_row("51", "410", "OEUILLY"),
+    _rei_row("57", "638", "SCHOENECK"),
+    _rei_row("54", "547", "VANDOEUVRE LES NANCY"),
+    _rei_row("94", "038", "L'HAY-LES-ROSES"),
+    _rei_row("54", "395", "NANCY"),
+]) + "\r\n").encode("latin-1")
+
+# (code, name as DVF writes it, flats sold, €/m²)
+TOWNS = [
+    ("54547", "Vandœuvre-lès-Nancy", 8, 2000.0),
+    ("54395", "Nancy", 6, 3000.0),
+    ("02565", "Œuilly", 5, 1000.0),
+    ("51410", "Œuilly", 5, 1500.0),
+    ("94038", "L'Haÿ-les-Roses", 5, 5000.0),
+]
+
+
+def _sales() -> list[tuple]:
+    rows: list[tuple] = []
+    for t, (code, name, sold, ppsqm) in enumerate(TOWNS):
+        for i in range(sold):
+            rows.append(("2024-06-01", 2024, "Vente", ppsqm * 50.0, code, name, "RUE TEST",
+                         str(len(rows) + 1), "Appartement", 50.0, None,
+                         LNG + t * 0.05 + i * 0.0012, LAT + t * 0.05, ppsqm))
+    return rows
+
+
+def _rental(lid: str, city: str, *, insee: str | None = None, department: str = "54",
+            price: float = 600.0) -> tuple:
+    now = int(time.time())
+    return (lid, "leboncoin", "for_rent", "apartment", 50.0, 2, price, "particulier",
+            f"Location {lid}", f"https://example.test/{lid}", LAT, LNG, "54500", city,
+            department, insee, now - 86400 * 3, now)
+
+
+RENTALS = [
+    # Indexed before the INSEE code was deduced: only the town and the department.
+    *[_rental(f"oe-{i}", "Vandœuvre-lès-Nancy") for i in range(4)],
+    # The same town, typed on a keyboard by another site.
+    *[_rental(f"kb-{i}", "Vandoeuvre les Nancy", price=660.0) for i in range(3)],
+    _rental("nancy-0", "Nancy", insee="54395", price=900.0),
+    _rental("nancy-1", "Nancy", insee="54395", price=900.0),
+    # A homonym's neighbour: one more word is another commune.
+    _rental("other", "Vandœuvre-lès-Nancy-le-Haut"),
+    # The same name in another department is another commune.
+    _rental("far", "Vandœuvre-lès-Nancy", department="10"),
+]
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """One DVF file with the two references and the sales, and a listings cache."""
+    require_h3()
+    db = tmp_path / "dvf.duckdb"
+    # The REI first: with no sales in the file yet, it reads no surface.
+    rei_zip = tmp_path / "REI_2025.zip"
+    rei_zip.write_bytes(rei._zip(REI_CSV))
+    assert rei.build.build(db, file=rei_zip, min_rows=1) == 0
+    files = {}
+    for segment in ("apartment", "apartment_12", "apartment_3", "house"):
+        files[segment] = tmp_path / f"{segment}.csv"
+        files[segment].write_bytes(RENTS_CSV.encode("cp1252"))
+    assert build_rents.build(db, files=files, year=2025, min_rows=1) == 0
+    con = duckdb.connect(str(db))
+    con.execute(DVF_DDL)
+    con.execute("ALTER TABLE dvf ADD COLUMN code_postal VARCHAR")
+    con.execute("ALTER TABLE dvf ADD COLUMN nombre_pieces_principales INTEGER")
+    con.executemany(f"INSERT INTO dvf ({DVF_COLUMNS}) VALUES ({','.join('?' * 14)})", _sales())
+    con.close()
+    assert build_h3.build(db) == 0
+
+    listings = tmp_path / "listings.db"
+    conn = sqlite3.connect(listings)
+    conn.executescript(store._SCHEMA)
+    conn.executemany(
+        f"INSERT INTO listings ({RENT_COLUMNS}) VALUES ({','.join('?' * 18)})", RENTALS)
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(db))
+    monkeypatch.setattr(duck, "LISTINGS_DB", listings)
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", str(db))
+    monkeypatch.setattr(duck, "_con", None)
+    yield db
+    duck.close()
+
+
+# ------------------------------------------------------------------ the key
+
+# (a spelling, the key every spelling of that name must give)
+SPELLINGS = [
+    ("Œuilly", "oeuilly"), ("ŒUILLY", "oeuilly"), ("Oeuilly", "oeuilly"), ("OEUILLY", "oeuilly"),
+    ("Schœneck", "schoeneck"), ("schoeneck", "schoeneck"),
+    ("Vandœuvre-lès-Nancy", "vandoeuvre les nancy"),
+    ("VANDOEUVRE LES NANCY", "vandoeuvre les nancy"),
+    ("  Vandoeuvre - lès \t Nancy ", "vandoeuvre les nancy"),
+    ("L'Haÿ-les-Roses", "l hay les roses"), ("L’Haÿ-les-Roses", "l hay les roses"),
+    ("L HAY LES ROSES", "l hay les roses"),
+    ("Saint-Étienne", "saint etienne"), ("SAINT ETIENNE", "saint etienne"),
+    # What the key does not do, on purpose: « St » is not spelled out (only
+    # insee.normalize_name does, for the ads), and no commune of France is
+    # written with « æ », which stays as it is.
+    ("St-Étienne", "st etienne"), ("Ærø", "ærø"),
+    ("", ""), ("-", ""),
+]
+
+
+@pytest.mark.parametrize("name,key", SPELLINGS)
+def test_python_and_sql_fold_a_name_to_the_same_key(name, key):
+    assert commune_key(name) == key
+    con = duckdb.connect()
+    for column in ("commune", "city"):
+        # B608: `commune_sql` is a fixed fragment, the name is bound.
+        (folded,), = con.execute(
+            f"SELECT {commune_sql(column)} FROM (SELECT ? AS {column})",  # nosec B608
+            [name]).fetchall()
+        assert folded == key
+    con.close()
+
+
+def test_the_key_of_no_name_is_empty():
+    assert commune_key(None) == ""
+
+
+def test_the_references_keep_the_name_as_their_source_writes_it(world):
+    """No folded key is stored: a file built before this rule reads the same."""
+    con = duckdb.connect(str(world), read_only=True)
+    assert con.execute("SELECT DISTINCT commune FROM ref_rents WHERE code_commune = '57638'"
+                       ).fetchall() == [("Schœneck",)]
+    assert con.execute("SELECT commune FROM ref_property_tax WHERE code_commune = '57638'"
+                       ).fetchall() == [("SCHOENECK",)]
+    con.close()
+
+
+# ------------------------------------------------------------ rent_estimate
+
+@pytest.mark.parametrize("typed", ["Schœneck", "Schoeneck", "SCHŒNECK", "schoeneck"])
+def test_the_rent_of_a_commune_with_a_ligature_whatever_the_keyboard(world, typed):
+    out = rents.estimate(city=typed, property_type="apartment", surface=50)
+    assert (out["insee"], out["commune"]) == ("57638", "Schœneck")
+    assert out["estimate"]["rent_monthly"] == round(8.5 * 50)
+
+
+def test_the_rent_tells_two_communes_of_one_ligature_name_apart(world):
+    both = [{"insee": "02565", "commune": "Œuilly", "department": "02"},
+            {"insee": "51410", "commune": "Œuilly", "department": "51"}]
+    assert rents.resolve("Oeuilly") == rents.resolve("Œuilly") == both
+    assert rents.estimate(city="Oeuilly") == {
+        "error": "2 communes s'appellent Oeuilly : précise insee ou department",
+        "candidates": both}
+    assert rents.estimate(city="oeuilly", department="51")["insee"] == "51410"
+
+
+def test_the_rent_reads_hyphens_and_both_apostrophes_as_spaces(world):
+    for typed in ("L'Haÿ-les-Roses", "L’Haÿ-les-Roses", "l hay les roses", "L' Hay  les Roses"):
+        assert [c["insee"] for c in rents.resolve(typed)] == ["94038"]
+    assert rents.resolve("Vandoeuvre") == []     # a name, not the start of one
+
+
+def test_a_city_published_by_arrondissement_is_named_with_any_spelling(world):
+    for typed in ("Paris", " PARIS ", "paris"):
+        assert rents.resolve(typed) == [{"insee": "75056", "commune": "Paris",
+                                         "department": "75"}]
+
+
+def test_several_dwellings_are_priced_in_a_commune_typed_without_its_ligature(world):
+    out = rents.estimate_many([{"id": "a", "surface": 40}, {"id": "b", "surface": 60}],
+                              city="Vandoeuvre les Nancy", property_type="apartment")
+    assert (out["insee"], out["commune"]) == ("54547", "Vandœuvre-lès-Nancy")
+    assert [e["estimate"]["rent_monthly"] for e in out["estimates"]] == [440, 660]
+
+
+async def test_the_rent_tool_finds_the_commune_typed_on_a_keyboard(world):
+    from arpent import server
+
+    out = await server.rent_estimate(city="Oeuilly", department="02", surface=50)
+    assert (out["insee"], out["estimate"]["rent_monthly"]) == ("02565", 400)
+
+
+# ---------------------------------------------------- property_tax_estimate
+
+@pytest.mark.parametrize("typed", ["Vandœuvre-lès-Nancy", "Vandoeuvre-lès-Nancy",
+                                   "VANDŒUVRE LES NANCY", "vandoeuvre les nancy"])
+def test_the_property_tax_of_a_commune_with_a_ligature_whatever_the_keyboard(world, typed):
+    out = property_tax.estimate(city=typed, surface=60)
+    assert out["insee"] == "54547"
+    # The usual name comes from the Carte des loyers, the REI is in capitals.
+    assert out["commune"] == "Vandœuvre-lès-Nancy"
+
+
+def test_the_property_tax_tells_two_communes_of_one_ligature_name_apart(world):
+    ambiguous = property_tax.estimate(city="Œuilly")
+    assert ambiguous["error"] == "2 communes s'appellent Œuilly : précise insee ou department"
+    assert ambiguous["candidates"] == property_tax.resolve("OEUILLY") == [
+        {"insee": "02565", "commune": "Oeuilly", "department": "02"},
+        {"insee": "51410", "commune": "Oeuilly", "department": "51"}]
+    assert property_tax.estimate(city="Œuilly", department="51")["insee"] == "51410"
+
+
+def test_the_property_tax_reads_hyphens_and_both_apostrophes_as_spaces(world):
+    for typed in ("L'Haÿ-les-Roses", "L’Haÿ-les-Roses", "l hay les roses"):
+        assert [c["insee"] for c in property_tax.resolve(typed)] == ["94038"]
+    assert property_tax.resolve("Vandoeuvre") == []
+
+
+def test_the_three_cities_of_the_rei_are_named_with_any_spelling(world):
+    for typed, code in (("Paris", "75056"), (" LYON ", "69123"), ("marseille", "13055")):
+        assert [c["insee"] for c in property_tax.resolve(typed)] == [code]
+
+
+async def test_the_property_tax_tool_finds_the_commune_typed_with_its_ligature(world):
+    from arpent import server
+
+    out = await server.property_tax_estimate(city="Schœneck", surface=60)
+    assert out["insee"] == "57638"
+
+
+# ------------------------------------------------------------- rental_yield
+
+def test_the_yield_by_code_counts_the_rentals_of_every_spelling(world):
+    """DVF says « Vandœuvre-lès-Nancy » ; the ads without a code say it with or
+    without the ligature and the hyphens."""
+    y = yields.commune_yield(insee="54547", with_cells=False)
+    assert y["rents"]["n"] == 7
+    assert y["rents"]["median_ppsqm"] == 12.0
+    assert y["sales"]["n_sales"] == 8
+    assert y["gross_yield_pct"] == 7.2           # 12 × 12 / 2 000
+
+
+@pytest.mark.parametrize("typed", ["Vandœuvre-lès-Nancy", "Vandoeuvre-lès-Nancy",
+                                   "vandoeuvre les nancy", "VANDŒUVRE LÈS NANCY"])
+def test_the_yield_by_name_finds_rentals_sales_and_code_whatever_the_keyboard(world, typed):
+    y = yields.commune_yield(city=typed, with_cells=False)
+    assert y["insee"] == "54547"
+    # A name alone cannot tell the homonym of another department apart: 7 + 1.
+    assert y["rents"]["n"] == 8
+    assert (y["sales"]["n_sales"], y["sales"]["sale_ppsqm"]) == (8, 2000.0)
+    assert y["gross_yield_pct"] == 7.2
+
+
+def test_the_yield_by_name_leaves_the_other_communes_out(world):
+    nancy = yields.commune_yield(city="nancy", with_cells=False)
+    assert (nancy["insee"], nancy["rents"]["n"], nancy["sales"]["n_sales"]) == ("54395", 2, 6)
+    assert yields.commune_yield(city="Vandoeuvre", with_cells=False)["rents"]["n"] == 0
+
+
+@pytest.mark.parametrize("typed", ["Œuilly", "Oeuilly", "OEUILLY"])
+def test_an_ambiguous_name_is_priced_on_the_sales_of_that_name(world, typed):
+    """Two Œuilly: no code, so the sales are found by the name, in DVF itself."""
+    y = yields.commune_yield(city=typed, with_cells=False)
+    assert y["insee"] is None
+    assert (y["sales"]["n_sales"], y["sales"]["sale_ppsqm"]) == (10, 1250.0)
+
+
+def test_without_the_reference_the_sales_are_found_by_the_typed_name(world, monkeypatch):
+    monkeypatch.setattr(yields, "_insee_of", lambda city: None)
+    for typed in ("Vandoeuvre les Nancy", "L’Haÿ les Roses"):
+        y = yields.commune_yield(city=typed, with_cells=False)
+        assert y["insee"] is None and y["sales"]["n_sales"] in (8, 5)
+    assert yields.commune_yield(city="Vandoeuvre", with_cells=False)["sales"]["n_sales"] == 0
+
+
+async def test_the_yield_tool_finds_the_commune_typed_on_a_keyboard(world):
+    from arpent import server
+
+    out = await server.rental_yield(city="Vandoeuvre les Nancy")
+    assert (out["insee"], out["rents"]["n"], out["gross_yield_pct"]) == ("54547", 8, 7.2)

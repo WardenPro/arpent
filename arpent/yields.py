@@ -39,7 +39,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
-from .duck import furnished_sql, query
+from .duck import commune_key, commune_sql, dvf_named, furnished_sql, query
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -244,6 +244,8 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
     where = [f"kind IN {RENTAL_KINDS}", market_window_sql(), "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
+    # An ad's town against a name, both under the one key (duck.commune_key).
+    town = commune_sql("city")  # equivalent mutant: DuckDB ignores identifier case
     name = _commune_name(insee) if insee else None
     if insee and name:
         # L'indexeur n'écrit pas `insee_code` : une location indexée ne porte
@@ -251,14 +253,14 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
         # commune demandé par son code (le dossier) ne voyait aucune location.
         where.append(
             "(insee_code = ? OR (insee_code IS NULL AND department = ?"
-            f" AND {_FOLDED_CITY} = replace(lower(strip_accents(?)), '-', ' ')))")
-        params += [insee, _department_of(insee), name]
+            f" AND {town} = ?))")
+        params += [insee, _department_of(insee), commune_key(name)]
     elif insee:
         where.append("insee_code = ?")
         params.append(insee)
     else:
-        where.append("strip_accents(city) ILIKE strip_accents(?)")
-        params.append(city)
+        where.append(f"{town} = ?")
+        params.append(commune_key(city))
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
@@ -379,9 +381,6 @@ def commune_yield(
     }
 
 
-_FOLDED_CITY = "replace(lower(strip_accents(city)), '-', ' ')"
-
-
 def state_of(reference: dict) -> str:
     """What the reference rent stands for: it is measured on unfurnished lets."""
     if not reference.get("furnished"):
@@ -445,8 +444,8 @@ def _commune_sales(
         where.append("code_commune = ?")
         params.append(insee)
     else:
-        where.append("strip_accents(nom_commune) ILIKE strip_accents(?)")
-        params.append(city)
+        where.append(dvf_named())
+        params.append(commune_key(city))
     if type_local:
         where.append("type_local = ?")
         params.append(type_local)
