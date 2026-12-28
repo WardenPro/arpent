@@ -69,6 +69,13 @@ def _serve(args: argparse.Namespace) -> None:
     # database at head: compose starts the worker, and the smoke test runs
     # `create-admin`, only then (deploy/compose.yml).
     db.engine()
+    # And with its provided agents: each worker brings them in line at its first
+    # request (`agents.sync_system`), and several of them meeting an empty table
+    # at once would each insert the same rows.
+    from ..assistant import agents
+
+    with db.session() as s:
+        agents.sync_system(s)
     # log_config=None: uvicorn's own loggers then go through the handler
     # above, so its access lines are JSON too in a container.
     # proxy_headers=False: the app reads X-Forwarded-For itself, from the
