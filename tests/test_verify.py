@@ -646,7 +646,10 @@ def test_integration_needs_its_redis(monkeypatch, commands):
 def test_integration_runs_the_shared_store_tests_on_the_real_redis(monkeypatch, commands):
     monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
     monkeypatch.setenv("ARPENT_TEST_REDIS_URL", "redis://test")
+    needed: list[str] = []
+    monkeypatch.setattr(verify, "need_modules", lambda *names: needed.extend(names))
     verify.STEPS["integration"].run()
+    assert needed == ["pytest", "psycopg", "alembic", "redis"]  # told before anything runs
     pytests = [argv[1:] for argv, kw in commands if argv[1:3] == ["-m", "pytest"]]
     assert pytests == [["-m", "pytest", "-q", "tests/test_appdb.py", "-k", "postgres", "-rs"],
                        ["-m", "pytest", "-q", "tests", "-k", "realredis", "-rs"]]
