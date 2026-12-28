@@ -110,7 +110,6 @@ def resolve(city: str, department: Optional[str] = None) -> list[dict]:
         named = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
         # B608: `named` is a fixed fragment, every value is bound.
         rows = con.execute(
-            # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
             f"""SELECT code_commune, commune, departement FROM ref_property_tax
                 WHERE {named} = ?
                   AND (? IS NULL OR departement = ?)

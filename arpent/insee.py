@@ -43,8 +43,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from .duck import commune_key
 from .store import department_from_zipcode
-from .text import fold
 
 log = logging.getLogger(__name__)
 
@@ -66,9 +66,12 @@ Resolve = Callable[[Optional[str], Optional[str], Optional[float], Optional[floa
 
 def normalize_name(name: Optional[str]) -> str:
     """The form both sides are compared in: « Saint-Étienne » = « st etienne »,
-    « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon »."""
-    s = fold(name).replace("-", " ").replace("'", " ")
-    s = " ".join(s.split())
+    « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon ».
+
+    The key of every commune lookup (`duck.commune_key`: « Vandœuvre » =
+    « vandoeuvre »), then what only an ad's town carries: a postcode, a
+    neighbourhood, « CEDEX », « St » for « Saint »."""
+    s = commune_key(name)
     s = _POSTCODE_TAIL.sub("", s)
     s = _ARRONDISSEMENT.sub("", s)
     s = _CEDEX.sub("", s)

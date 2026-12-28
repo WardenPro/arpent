@@ -20,7 +20,7 @@ import time
 import duckdb
 import pytest
 
-from arpent import duck, opendata, property_tax, rents, store, yields
+from arpent import duck, insee, opendata, property_tax, rents, store, yields
 from arpent.duck import commune_key, commune_sql
 
 from . import test_property_tax as rei
@@ -320,3 +320,31 @@ async def test_the_yield_tool_finds_the_commune_typed_on_a_keyboard(world):
 
     out = await server.rental_yield(city="Vandoeuvre les Nancy")
     assert (out["insee"], out["rents"]["n"], out["gross_yield_pct"]) == ("54547", 8, 7.2)
+
+
+# ------------------------------------------------- the INSEE code of an ad
+
+@pytest.mark.parametrize("city", ["Vandœuvre-lès-Nancy", "Vandoeuvre-lès-Nancy",
+                                  "VANDOEUVRE LES NANCY", "Vandœuvre lès Nancy 54500 Brabois"])
+def test_an_ad_gets_its_code_whatever_the_spelling_of_its_town(city):
+    index = insee.CommuneIndex()
+    index.add("54500", "54547", "Vandœuvre-lès-Nancy", None)
+    index.add("54500", "54578", "Villers-lès-Nancy", None)
+    assert index.resolve("54500", city) == "54547"
+    # The name alone in the department, under another of its postcodes.
+    assert index.resolve("54510", city) == "54547"
+
+
+def test_an_ads_town_is_keyed_like_every_commune_then_stripped_of_its_tail():
+    for written, read in [
+        ("Schœneck", "schoeneck"), ("L’Haÿ-les-Roses", "l hay les roses"),
+        ("L'Haÿ-les-Roses 94240 Centre", "l hay les roses"),
+        ("St-Étienne", "saint etienne"), ("Ste Colombe", "sainte colombe"),
+        ("Paris 15e Arrondissement", "paris"), ("Nancy CEDEX 2", "nancy"), (None, ""),
+    ]:
+        assert insee.normalize_name(written) == read
+    # A town with nothing to strip reads as its key.
+    for name, key in SPELLINGS:
+        if not name.startswith("St"):
+            assert insee.normalize_name(name) == key
+
