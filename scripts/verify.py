@@ -93,6 +93,9 @@ from arpent.appdb import db
 command.check(db.alembic_config(db.database_url()))
 """
 
+# What needs a real ClickHouse server (ARPENT_TEST_CLICKHOUSE_URL).
+CLICKHOUSE_TESTS = ("tests/test_clickhouse_load.py", "tests/test_clickhouse_cells.py")
+
 # Pinned by digest, as every image CI runs; one line each, so that
 # tests/test_config_files.py sees the digest after the tag.
 GITLEAKS = "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
@@ -423,6 +426,9 @@ def step_integration() -> None:
     if not url:
         raise StepFailed("ARPENT_TEST_POSTGRES_URL is not set: point it at an empty, throwaway "
                          "Postgres 16 database (docs/TESTING.md starts one in Docker)")
+    if not os.environ.get("ARPENT_TEST_CLICKHOUSE_URL"):
+        raise StepFailed("ARPENT_TEST_CLICKHOUSE_URL is not set: point it at a throwaway "
+                         "ClickHouse 25.8 server (docs/TESTING.md starts one in Docker)")
     need_modules("pytest", "psycopg", "alembic")
     run([PYTHON, "-m", "pytest", "-q", "tests/test_appdb.py", "-k", "postgres", "-rs"])
     # Migrated to head, then compared with the models: on the test database,
@@ -430,6 +436,10 @@ def step_integration() -> None:
     env = {**os.environ, "ARPENT_APP_DB_URL": url}
     run([PYTHON, "-c", "from arpent.appdb import db; db.upgrade(db.database_url())"], env=env)
     run([PYTHON, "-c", ALEMBIC_CHECK], env=env, label="python -c <alembic check>")
+    # The queries ported to ClickHouse, against a real server: what they load
+    # and the rows they return, compared with DuckDB's. Without the variable
+    # these tests are skipped; here it is set, and -rs would name any that is.
+    run([PYTHON, "-m", "pytest", "-q", *CLICKHOUSE_TESTS, "-rs"])
 
 
 def step_e2e() -> None:
@@ -484,7 +494,8 @@ STEPS: dict[str, Step] = {
     "build": Step("Wheel + smoke",
                   "the front built by test-front, network for pip", step_build),
     "integration": Step("Integration (Postgres)",
-                        "ARPENT_TEST_POSTGRES_URL: an empty Postgres 16 database", step_integration),
+                        "ARPENT_TEST_POSTGRES_URL: an empty Postgres 16 database; "
+                        "ARPENT_TEST_CLICKHOUSE_URL: a throwaway ClickHouse 25.8 server", step_integration),
     "e2e": Step("E2E (Playwright, axe, visuel)",
                 "the front built by test-front, `npm ci`, Chromium", step_e2e),
     "security": Step("Security audits",

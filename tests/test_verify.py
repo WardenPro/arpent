@@ -626,13 +626,47 @@ def test_free_port_is_free():
 
 def test_integration_needs_its_database(monkeypatch, commands):
     monkeypatch.delenv("ARPENT_TEST_POSTGRES_URL", raising=False)
+    monkeypatch.setenv("ARPENT_TEST_CLICKHOUSE_URL", "http://test@127.0.0.1:8123/test")
     with pytest.raises(verify.StepFailed, match="ARPENT_TEST_POSTGRES_URL is not set: .*docs/TESTING.md"):
         verify.STEPS["integration"].run()
     assert commands == []
 
 
+@pytest.mark.parametrize("unset", [None, ""])
+def test_integration_needs_its_clickhouse_before_it_runs_anything(monkeypatch, commands, unset):
+    # Without it the ClickHouse tests are skipped, and a skip reads as a pass.
+    monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    if unset is None:
+        monkeypatch.delenv("ARPENT_TEST_CLICKHOUSE_URL", raising=False)
+    else:
+        monkeypatch.setenv("ARPENT_TEST_CLICKHOUSE_URL", unset)
+    with pytest.raises(verify.StepFailed) as failed:
+        verify.STEPS["integration"].run()
+    assert str(failed.value) == ("ARPENT_TEST_CLICKHOUSE_URL is not set: point it at a throwaway "
+                                 "ClickHouse 25.8 server (docs/TESTING.md starts one in Docker)")
+    assert commands == []
+
+
+def test_integration_runs_the_clickhouse_tests_whole(monkeypatch, commands):
+    monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.setenv("ARPENT_TEST_CLICKHOUSE_URL", "http://test@127.0.0.1:8123/test")
+    verify.STEPS["integration"].run()
+    ran = [argv for argv, _ in commands]
+    assert len(ran) == 4
+    assert ran[0] == [verify.PYTHON, "-m", "pytest", "-q", "tests/test_appdb.py", "-k", "postgres", "-rs"]
+    assert ran[3] == [verify.PYTHON, "-m", "pytest", "-q", "tests/test_clickhouse_load.py",
+                      "tests/test_clickhouse_cells.py", "-rs"]
+    # Every test file that asks for the server (tests/clickhouse_world.py), and
+    # no other: one left out would be skipped everywhere.
+    mark = "@world." + "needs_server"
+    asking = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").glob("test_*.py")
+              if mark in path.read_text(encoding="utf-8")}
+    assert asking == set(verify.CLICKHOUSE_TESTS) and len(asking) == 2
+
+
 def test_the_migration_check_never_reaches_the_developers_database(monkeypatch, commands):
     monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.setenv("ARPENT_TEST_CLICKHOUSE_URL", "http://test@127.0.0.1:8123/test")
     monkeypatch.setenv("ARPENT_APP_DB_URL", "postgresql+psycopg://real")
     verify.STEPS["integration"].run()
     migrations = [kw.get("env") for argv, kw in commands if "-c" in argv]
@@ -678,6 +712,7 @@ def every_step_can_run(monkeypatch):
     monkeypatch.setattr(verify, "front_coverage", lambda path: "")
     monkeypatch.setattr(verify, "smoke", lambda wheel, work: None)
     monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.setenv("ARPENT_TEST_CLICKHOUSE_URL", "http://test@127.0.0.1:8123/test")
     return ran
 
 

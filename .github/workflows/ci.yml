@@ -166,6 +166,18 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U arpent" --health-interval 5s
           --health-timeout 5s --health-retries 10
+      # The second engine of the read model (docs/PLAN-CLICKHOUSE.md): the
+      # version deploy/compose.yml runs.
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
+        env:
+          CLICKHOUSE_USER: arpent
+          CLICKHOUSE_PASSWORD: arpent
+          CLICKHOUSE_DB: arpent_test
+        ports: ["8123:8123"]
+        options: >-
+          --health-cmd "wget --spider -q http://127.0.0.1:8123/ping" --health-interval 5s
+          --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -178,10 +190,12 @@ jobs:
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
       # Pytest on Postgres, then the migrations to head and the alembic check
-      # (no model change without a migration), all on this database.
-      - name: Pytest (Postgres), alembic check
+      # (no model change without a migration), all on this database; then the
+      # queries ported to ClickHouse, compared with DuckDB's on a real server.
+      - name: Pytest (Postgres), alembic check, pytest (ClickHouse)
         env:
           ARPENT_TEST_POSTGRES_URL: postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test
+          ARPENT_TEST_CLICKHOUSE_URL: http://arpent:arpent@127.0.0.1:8123/arpent_test
         run: python scripts/verify.py integration
 
   e2e:
