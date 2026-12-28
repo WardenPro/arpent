@@ -112,10 +112,11 @@ def close() -> None:
     _opened = None
 
 
-# A column a newer build added to listings.db. The site opens the file
-# read-only and never migrates it, so a query naming the column must first ask
-# whether it is there. A miss is asked again after `_RECHECK_S` (the MCP server
-# or the worker migrates the file while the site runs); a hit stays.
+# A column a newer build added to listings.db. This connection attaches the
+# file read-only and cannot migrate it, so a query naming the column must first
+# ask whether it is there. A miss is asked again after `_RECHECK_S` (a writer
+# migrates the file while the site runs: the MCP server, the worker, or the
+# site's own spend ledger through `store`); a hit stays.
 _columns_seen: dict[tuple[str, str], tuple[float, bool]] = {}
 _RECHECK_S = 60.0
 
