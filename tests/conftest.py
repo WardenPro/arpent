@@ -23,7 +23,8 @@ from . import h3_shim, hypothesis_profiles  # noqa: F401 — registers the `nigh
 # BRD_MAX_USD_PER_DAY exported in the shell turned ten of them red with no
 # code change. Tests that need a value set it with monkeypatch.
 # The names from before the rename (LBC_*) are read as ARPENT_*: same rule.
-_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL"}
+_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL",
+         "ARPENT_TEST_CLICKHOUSE_URL"}
 _KEEP |= {"LBC_" + n.removeprefix("ARPENT_") for n in _KEEP}
 for _name in [n for n in os.environ if n.startswith(("BRD_", "ARPENT_", "LBC_")) and n not in _KEEP]:
     del os.environ[_name]
