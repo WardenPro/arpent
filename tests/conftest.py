@@ -114,6 +114,16 @@ class SharedStore:
 
 
 @pytest.fixture(autouse=True)
+def _own_extraction_slots(tmp_path, monkeypatch):
+    """The machine-wide limit on PDF extractions (documents/store.py) is held by
+    lock files in the temporary directory: each test gets its own, so two copies
+    of the suite running side by side never wait for each other."""
+    from arpent.documents import store
+
+    monkeypatch.setattr(store, "_slot_dir", lambda: tmp_path)
+
+
+@pytest.fixture(autouse=True)
 def _no_shared_store():
     """No test leaves a Redis client, real or fake, to the next one. (The
     developer's ARPENT_REDIS_URL never reaches the suite: see `_KEEP`.)"""
