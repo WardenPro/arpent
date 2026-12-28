@@ -219,7 +219,7 @@ def cell_yields(
                          AND sale_ppsqm > 0
                     THEN rent_ppsqm * 12 * 100.0 / sale_ppsqm END AS yield_pct
         FROM joined
-        ORDER BY n_rent DESC, n_sales DESC
+        ORDER BY n_rent DESC, n_sales DESC, cell
         LIMIT {int(limit)}
     """
     params = [s, n, w, e, *(filters_params or []), int(res), s, n, w, e]

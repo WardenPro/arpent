@@ -51,12 +51,14 @@ WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 GROUP BY code_commune
 """
 
+# Cells with as many sales in the order of their ids, as `data._sales_cells`:
+# which of them a truncated view keeps does not depend on how the rows are stored.
 _CELLS_SQL = """
 SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt, code_commune,
        median_ppsqm, n
 FROM dvf_h3
 WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-ORDER BY n DESC LIMIT ?
+ORDER BY n DESC, dvf_h3.cell LIMIT ?
 """
 
 # The overview: each département's €/m² over all its sales, not only those in

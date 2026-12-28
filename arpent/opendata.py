@@ -154,6 +154,15 @@ def _open_duckdb():
     return duckdb.connect(DVF_DB_PATH, read_only=True)
 
 
+# Latest first, then every column returned: the sales of one day come out in
+# one order, and the same ones under the limit, however the rows are stored.
+_SALE_ORDER = (
+    "date_mutation DESC, code_postal, nom_commune, adresse_nom_voie, adresse_numero, "
+    "valeur_fonciere, type_local, surface_reelle_bati, nombre_pieces_principales, "
+    "surface_terrain, nature_mutation, latitude, longitude"
+)
+
+
 def _dvf_query(
     code_postal: Optional[str],
     code_commune: Optional[str],
@@ -206,7 +215,7 @@ def _dvf_query(
         FROM dvf
         WHERE {' AND '.join(where)}
           AND nature_mutation IN ('Vente', 'Vente en l''état futur d''achèvement')
-        ORDER BY date_mutation DESC
+        ORDER BY {_SALE_ORDER}
         LIMIT ?
     """
     params.append(int(limit))

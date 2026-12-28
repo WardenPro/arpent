@@ -56,7 +56,7 @@ SELECT code_commune, any_value(nom_commune) AS commune, count(*) AS n,
 FROM dvf
 WHERE {where}
 GROUP BY code_commune
-ORDER BY n DESC
+ORDER BY n DESC, code_commune
 """
 
 

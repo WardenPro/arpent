@@ -150,9 +150,11 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
            -- outright: "genev" then opens with Genevrières and its 3 sales,
            -- ahead of Saint-Julien-en-Genevois and its 418. A multiplier keeps
            -- the prefix meaningful without making it decisive.
+           -- Then the INSEE code: communes with as many sales keep one order,
+           -- and one cut at the limit, however the rows are stored.
            ORDER BY sales * CASE WHEN strip_accents(any_value(commune))
                                       ILIKE strip_accents(?) THEN 5
-                                 ELSE 1 END DESC
+                                 ELSE 1 END DESC, code_commune
            LIMIT ?""",
         (f"%{q}%", f"{q}%", limit),
     )
@@ -165,14 +167,21 @@ def cells(
 ) -> dict:
     """H3 cells of DVF sales inside `bbox`, as a GeoJSON FeatureCollection."""
     col = CELL_METRICS.get(metric, "median_ppsqm")
+    return _collection(_sales_cells(bbox, res), res, metric, col, source="dvf")
+
+
+def _sales_cells(bbox: tuple[float, float, float, float], res: int) -> list[dict]:
+    """The cells of `cells`, busiest first. Cells with as many sales come in
+    the order of their ids: without that, which of them a truncated view keeps
+    was left to the order of the rows in the file, and writing the table in
+    another order (docker/dvf/build_h3.py) changed the map."""
     w, s, e, n = bbox
-    rows = query(
+    return query(
         f"""SELECT {_CELL_COLUMNS} FROM dvf_h3
             WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-            ORDER BY n DESC LIMIT {CELL_LIMIT}""",
+            ORDER BY n DESC, dvf_h3.cell LIMIT {CELL_LIMIT}""",
         (res, s, n, w, e),
     )
-    return _collection(rows, res, metric, col, source="dvf")
 
 
 def _collection(
@@ -748,7 +757,10 @@ def cell(res: int, cell_id: str, *, furnished: Optional[bool] = None) -> Optiona
                surface_reelle_bati AS surface, price_per_sqm AS ppsqm,
                type_local, nom_commune AS commune
         FROM inside WHERE lots = 1
-        ORDER BY date_mutation DESC LIMIT 500""",
+        -- Every column shown is in the order: sales of the same day come out
+        -- the same, and the same 500, however the rows are stored.
+        ORDER BY date_mutation DESC, valeur_fonciere, surface_reelle_bati,
+                 type_local, nom_commune LIMIT 500""",
         params,
     )
     # The per-year medians of this cell — what makes "Évolution" in the compare
@@ -950,7 +962,7 @@ def _dvf_summary(bbox: tuple[float, float, float, float], res: int) -> dict:
                   sum(n) AS sales, median(median_ppsqm) AS median_ppsqm
            FROM dvf_h3
            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-           GROUP BY code_commune ORDER BY sales DESC LIMIT 40""",
+           GROUP BY code_commune ORDER BY sales DESC, code_commune LIMIT 40""",
         (res, bbox[1], bbox[3], bbox[0], bbox[2]),
     )
     return {"dvf": agg, "communes": communes}

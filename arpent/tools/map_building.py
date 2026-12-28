@@ -45,7 +45,7 @@ FROM dvf
 WHERE code_commune = ? AND id_parcelle = ? AND type_local IS NOT NULL
   AND nature_mutation IN ('Vente', 'Vente en l''état futur d''achèvement')
 GROUP BY {market._MUTATION_KEY}, year
-ORDER BY date DESC
+ORDER BY date DESC, price, adresse_nom_voie, adresse_numero
 LIMIT 200
 """  # nosec B608
 
