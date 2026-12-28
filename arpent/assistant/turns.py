@@ -37,7 +37,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..appdb import db as appdb
+from ..appdb import db as appdb, models, quota
 from ..appdb.models import AgentRun, Chat, ChatMessage, Document, now
 from . import loop, runs, service
 from .runs import PENDING
@@ -106,37 +106,38 @@ BUSY = "une réponse est déjà en cours dans cette conversation"
 
 def begin(db: Session, chat: Chat, text: str, model: Optional[str],
           council: Optional[str] = None) -> AgentRun:
-    """Mark the conversation as being answered, or refuse a second turn. `council` is the
+    """Mark the conversation as being answered, or refuse a second turn (`Busy`) or
+    one the person has no question left for (`quota.Exhausted`). `council` is the
     specialists' model the person chose: None keeps the conversation's, "" goes back to the
     default (`service._specialists_model`). Stored only once the turn is accepted."""
     runs.sweep(db)
     chat_id, user_id, agent_id = chat.id, chat.user_id, chat.agent_id
 
     def write() -> AgentRun:
-        if pending(db, chat_id) is not None:
-            raise Busy(BUSY)
-        if council is not None:
-            chat.council_model = council or None
-        run = AgentRun(user_id=user_id, agent_id=agent_id, chat_id=chat_id,
-                       question=text, model=model, status="running", started_at=now(),
-                       alive_at=now())
-        db.add(run)
-        try:
+        # Held: the person's other requests, in any process, look and count after us.
+        with quota.held(db, user_id):
+            if pending(db, chat_id) is not None:
+                raise Busy(BUSY)
+            quota.require(db, db.scalars(
+                select(models.User).where(models.User.id == user_id)).one())
+            if council is not None:
+                chat.council_model = council or None
+            run = AgentRun(user_id=user_id, agent_id=agent_id, chat_id=chat_id,
+                           question=text, model=model, status="running", started_at=now(),
+                           alive_at=now())
+            db.add(run)
             db.commit()
-        except IntegrityError:
-            db.rollback()
-            raise
-        return run
+            return run
 
     try:
         return write()
     except IntegrityError:
-        # Another request, maybe in another process, began its turn between the look
-        # and the write: the database lets one run be pending per conversation
-        # (`uq_agent_runs_chat_pending`). Looked at again, the conversation is busy, or
-        # free once more if that answer has already ended. What the database refuses
-        # twice is something else (a conversation deleted meanwhile), and not ours to
-        # rename.
+        # A run was written in this conversation by a request that held nothing (an API
+        # of the version before, during a deployment), and the database lets one be
+        # pending per conversation (`uq_agent_runs_chat_pending`). Looked at again, the
+        # conversation is busy, or free once more if that answer has already ended.
+        # What the database refuses twice is something else (a conversation deleted
+        # meanwhile), and not ours to rename.
         return write()
 
 

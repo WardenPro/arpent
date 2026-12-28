@@ -10,13 +10,14 @@ import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, event, inspect, select, text, update
+from sqlalchemy import create_engine, event, func, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from arpent.appdb import accounts, db
+from arpent.appdb import accounts, db, plan, quota
 from arpent.appdb.models import (
     AgentRun,
+    AgentSchedule,
     AuditLog,
     Base,
     Chat,
@@ -25,7 +26,7 @@ from arpent.appdb.models import (
     User,
     UserSession,
 )
-from arpent.assistant import agents, runs, turns
+from arpent.assistant import agents, runs, schedules, turns
 
 TABLES = {"users", "sessions", "invites", "favorites", "recent_views", "saved_searches", "audit_log"}
 
@@ -279,19 +280,56 @@ def _a_conversation(user_id: str) -> str:
         return chat.id
 
 
-def _hold_until_all_write(eng, writers: int) -> None:
-    """Hold each INSERT of a run until `writers` sessions are about to make theirs:
-    every one of them has then read the conversation as free, which is the moment
-    two requests arriving together used to slip through."""
-    gate = threading.Barrier(writers, timeout=5)
+def _hold_until_all_write(eng, writers: int) -> list[tuple]:
+    """Hold each session where it is about to write its run, or the conversation
+    that goes with it, until `writers` sessions are there: every one of them has then
+    read and counted what it wanted, which is the moment requests arriving together
+    used to slip through.
+
+    Once a session holds the person's row (`quota.held`), the others cannot get
+    there before it is done. So a session whose write is under way while another
+    holds the row counts as being there: it is waiting for that one, and waiting
+    for it here would be waiting for the timeout.
+
+    Returns the list that fills with whose row was held, each time one was."""
+    met = threading.Condition()
+    parked: set[int] = set()   # the threads that got to the write held here
+    writing: set[int] = set()  # those with a write under way in the database
+    holding: set[int] = set()  # those whose open transaction has the person's row
+    rows: list[tuple] = []
+
+    def all_there() -> bool:
+        return len(parked | (writing - holding if holding else set())) >= writers
 
     @event.listens_for(eng, "before_cursor_execute")
-    def hold(conn, cursor, statement, parameters, context, executemany):
-        if statement.startswith("INSERT INTO agent_runs"):
-            try:
-                gate.wait()
-            except threading.BrokenBarrierError:  # the others never got that far
-                pass
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith(("INSERT", "UPDATE", "DELETE")):
+            me = threading.get_ident()
+            with met:
+                if statement.startswith(("INSERT INTO chats", "INSERT INTO agent_runs")):
+                    parked.add(me)
+                    met.notify_all()
+                    met.wait_for(all_there, timeout=5)
+                writing.add(me)
+                met.notify_all()
+
+    @event.listens_for(eng, "after_cursor_execute")
+    def after(conn, cursor, statement, parameters, context, executemany):
+        with met:
+            writing.discard(threading.get_ident())
+            if statement.startswith("UPDATE users SET"):
+                holding.add(threading.get_ident())
+                rows.append(tuple(parameters.values() if isinstance(parameters, dict)
+                                  else parameters))
+
+    @event.listens_for(eng, "commit")
+    @event.listens_for(eng, "rollback")
+    def done(conn):
+        with met:
+            writing.discard(threading.get_ident())
+            holding.discard(threading.get_ident())
+
+    return rows
 
 
 def _together(*asks: Callable[[Session], object]) -> list[object]:
@@ -320,6 +358,11 @@ def _begun(chat_id: str, question: str) -> Callable[[Session], str]:
                                  council=f"local/{question}").id
 
 
+def _queued(user_id: str, question: str) -> Callable[[Session], str]:
+    """A question put to an agent in the background."""
+    return lambda s: runs.enqueue(s, s.get(User, user_id), None, question).id
+
+
 def _runs(*where) -> list[tuple[str, str, str]]:
     with db.session() as s:
         return [tuple(r) for r in s.execute(select(AgentRun.id, AgentRun.status, AgentRun.question)
@@ -332,7 +375,7 @@ def test_two_questions_sent_at_once_start_one_answer(app_url):
     conversation as free before either had written its run, and both answered."""
     user_id = _a_person()
     chat_id = _a_conversation(user_id)
-    _hold_until_all_write(db.engine(), writers=2)
+    held = _hold_until_all_write(db.engine(), writers=2)
     got = _together(_begun(chat_id, "Nancy ?"), _begun(chat_id, "Metz ?"))
     refused = [g for g in got if isinstance(g, Exception)]
     begun = [g for g in got if not isinstance(g, Exception)]
@@ -344,11 +387,93 @@ def test_two_questions_sent_at_once_start_one_answer(app_url):
     # What the refused request chose is not kept: its turn never was.
     with db.session() as s:
         assert s.get(Chat, chat_id).council_model == f"local/{asked}"
+    # Each of them held this person's row, and no other, while it counted.
+    assert held == [(user_id,)] * 2
+
+
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_questions_queued_at_once_do_not_pass_the_ceiling(app_url):
+    """Each request counted four questions waiting, and all three added theirs."""
+    user_id = _a_person(subscribed=True)
+    with db.session() as s:
+        for i in range(runs.MAX_PENDING_PER_USER - 1):
+            runs.enqueue(s, s.get(User, user_id), None, f"avant {i}")
+    held = _hold_until_all_write(db.engine(), writers=3)
+    got = _together(*(_queued(user_id, f"ensemble {i}") for i in range(3)))
+    with db.session() as s:
+        assert runs.pending(s, user_id) == runs.MAX_PENDING_PER_USER, got
+    refused = [g for g in got if isinstance(g, Exception)]
+    assert [type(g) for g in refused] == [runs.TooManyRuns] * 2, got
+    assert {str(g) for g in refused} == {
+        "5 questions déjà en attente : attendez qu'une réponse arrive"}
+    queued = [g for g in got if not isinstance(g, Exception)]
+    assert [(r[0], r[1]) for r in _runs(AgentRun.question.like("ensemble %"))] == [
+        (queued[0], "queued")]
+    # Each of them held this person's row, and no other, while it counted.
+    assert held == [(user_id,)] * 3
+
+
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_an_occurrence_and_a_question_at_once_do_not_pass_the_ceiling(app_url):
+    """The worker firing a schedule while the API queues a question: two processes."""
+    user_id = _a_person(subscribed=True)
+    with db.session() as s:
+        user = s.get(User, user_id)
+        agent = agents.visible(s, user_id)[0]
+        for i in range(runs.MAX_PENDING_PER_USER - 1):
+            runs.enqueue(s, user, agent, f"avant {i}")
+        at = schedules.create(s, user, agent, "Le point", None, (1,), "08:00", "UTC").next_run_at
+    held = _hold_until_all_write(db.engine(), writers=2)
+    got = _together(lambda s: schedules.fire_due(s, at, offered_models=list),
+                    _queued(user_id, "ensemble"))
+    with db.session() as s:
+        assert runs.pending(s, user_id) == runs.MAX_PENDING_PER_USER, got
+        skipped = s.scalar(select(AgentSchedule.skipped))
+    # One of the two got the last place, and the other was told the usual way.
+    fired, queued = got
+    if fired:
+        assert type(queued) is runs.TooManyRuns and skipped is None
+        assert _runs(AgentRun.id == fired[0]) == [(fired[0], "queued", "Le point")]
+    else:
+        assert fired == [] and skipped == schedules.SKIP_QUEUE
+        assert _runs(AgentRun.id == queued) == [(queued, "queued", "ensemble")]
+    # Each of them held this person's row, and no other, while it counted.
+    assert held == [(user_id,)] * 2
+
+
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_questions_asked_at_once_do_not_pass_the_quota(app_url):
+    """An account with one question left asks three at once, in two conversations
+    and in the background: each counted two questions asked, and all three passed."""
+    user_id = _a_person()
+    _a_person("b@b.fr")  # whose own questions, all left, are not the ones counted
+    with db.session() as s:
+        s.add_all(AgentRun(user_id=user_id, question="avant", status="done")
+                  for _ in range(plan.FREE_QUESTIONS - 1))
+        s.commit()
+    here, there = _a_conversation(user_id), _a_conversation(user_id)
+    held = _hold_until_all_write(db.engine(), writers=3)
+    got = _together(_begun(here, "Nancy ?"), _begun(there, "Metz ?"), _queued(user_id, "Toul ?"))
+    asked = _runs(AgentRun.question != "avant")
+    assert len(asked) == 1, got
+    refused = [g for g in got if isinstance(g, Exception)]
+    assert [type(g) for g in refused] == [quota.Exhausted] * 2, got
+    assert {str(g) for g in refused} == {
+        "Vos questions offertes sont utilisées. L'abonnement en donne 30 par mois."}
+    assert all(g.month.once and g.month.no_question_left for g in refused)
+    assert [g for g in got if not isinstance(g, Exception)] == [asked[0][0]]
+    with db.session() as s:  # nor is anything kept of the conversations refused
+        assert s.scalar(select(func.count()).select_from(Chat)) == 2 + (asked[0][2] == "Toul ?")
+        assert {c.council_model for c in s.scalars(select(Chat))} - {None} <= {
+            f"local/{asked[0][2]}"}
+    # Each of them held this person's row, and no other, while it counted.
+    assert held == [(user_id,)] * 3
 
 
 def _a_rival(eng, user_id: str, chat_id: str, *, stays: bool) -> list[str]:
-    """Another answer begun in the conversation by another request, at the worst
-    moment: its run is written just before ours, which the database then refuses. `stays`: it is still being written when
+    """Another answer begun in the conversation by a request that held nothing (an
+    API of the version before), at the worst moment: its run is written just before
+    ours, which the database then refuses. `stays`: it is still being written when
     we look again; otherwise it has ended by then, and no trace of it is pending.
     Returns the list that fills with each write of a run tried from then on."""
     rival = text("INSERT INTO agent_runs (id, user_id, chat_id, question, status, created_at) "

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 from sqlalchemy import select
@@ -14,6 +15,7 @@ from arpent.tools import listing_offer
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login
+from .test_appdb import _hold_until_all_write
 
 SCRIPT = [{"text": "ok"}]
 DEC = 1_796_083_200  # 2026-12-01T00:00:00Z
@@ -193,6 +195,92 @@ def test_a_question_left_waiting_is_refused_once_the_others_filled_the_month(mon
     assert asyncio.run(runs.execute(app.state.assistant, run_id)) == "error"
     with db.session() as s:
         assert s.get(AgentRun, run_id).error.startswith("Vos 2 questions du mois sont utilisées")
+
+
+def _at_once(*asks) -> list[tuple[int, str]]:
+    """Requests sent at the same instant, each having counted the questions asked
+    before any wrote its own; the status and the body each got, lowest status first."""
+    _hold_until_all_write(db.engine(), writers=len(asks))
+    got: list[tuple[int, str]] = []
+
+    def send(ask) -> None:
+        r = ask()
+        got.append((r.status_code, r.text))
+
+    threads = [threading.Thread(target=send, args=(ask,)) for ask in asks]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    return sorted(got)
+
+
+OFFERED_ARE_USED = {
+    "detail": "Vos questions offertes sont utilisées. L'abonnement en donne 30 par mois."}
+
+
+def test_the_last_question_asked_in_two_conversations_at_once_is_answered_once():
+    """Two tabs: each request counted the last question as left, and both were
+    answered. The second is now told what a later one is told."""
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    _asked("f@x.fr", *["done"] * (plan.FREE_QUESTIONS - 1))
+    here, there = _chat(c), _chat(c)
+    (ok, answer), refused = _at_once(lambda: _ask(c, here), lambda: _ask(c, there))
+    later = _ask(c, here)
+    assert ok == 200 and answer.endswith('event: done\ndata: {"text": "ok"}\n\n')
+    assert refused == (402, later.text) and later.json() == OFFERED_ARE_USED
+    with db.session() as s:
+        assert s.scalars(select(AgentRun.status).where(AgentRun.chat_id.is_not(None))).all() == [
+            "done"]
+
+
+def test_the_last_question_queued_twice_at_once_makes_one_run():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    _asked("f@x.fr", *["done"] * (plan.FREE_QUESTIONS - 1))
+    url = f"/api/v1/agents/{c.get('/api/v1/agents').json()[0]['id']}/runs"
+    (ok, _), refused = _at_once(*[lambda: c.post(url, json={"question": "Nancy ?"})] * 2)
+    later = c.post(url, json={"question": "Metz ?"})
+    assert ok == 202
+    assert refused == (402, later.text) and later.json() == OFFERED_ARE_USED
+    assert [r["question"] for r in c.get("/api/v1/runs").json() if r["chat_id"]] == ["Nancy ?"]
+
+
+def test_no_question_left_is_said_before_what_is_wrong_with_the_question():
+    """As before the questions were counted again when the run is written: an
+    account with none left is not told about its model first, to be refused next."""
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    _asked("f@x.fr", *["done"] * plan.FREE_QUESTIONS)
+    url = f"/api/v1/agents/{c.get('/api/v1/agents').json()[0]['id']}/runs"
+    for refused in (_ask(c, _chat(c), model="nope/nope"),
+                    c.post(url, json={"question": "x", "model": "nope/nope"})):
+        assert refused.status_code == 402 and refused.json() == OFFERED_ARE_USED
+
+
+def test_a_question_refused_leaves_nothing_open():
+    """The quota and the queue are counted while the person's row is held: a
+    refusal lets go of it at once, not when the request ends. Until then another
+    request of theirs, or the worker, would wait."""
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    url = f"/api/v1/agents/{c.get('/api/v1/agents').json()[0]['id']}/runs"
+    waiting = [c.post(url, json={"question": "?"}).json()["id"]
+               for _ in range(plan.FREE_QUESTIONS)]
+    with db.session() as s, db.session() as other:
+        user = s.scalars(select(User)).one()
+        with pytest.raises(quota.Exhausted, match="^Vos questions offertes sont utilisées"):
+            runs.enqueue(s, user, None, "encore")
+        assert runs.stop(other, waiting[0]) is True
+        user.subscribed = True
+        s.commit()
+        for _ in range(runs.MAX_PENDING_PER_USER - len(waiting) + 1):
+            runs.enqueue(s, user, None, "encore")
+        with pytest.raises(runs.TooManyRuns):
+            runs.enqueue(s, user, None, "encore")
+        assert runs.stop(other, waiting[1]) is True
+        assert runs.pending(s, user.id) == runs.MAX_PENDING_PER_USER - 1
 
 
 # ------------------------------------------- what only a subscriber does

@@ -13,16 +13,21 @@ can override per person; 0 means no limit on that measure. The month is the
 calendar month in UTC, so everybody's gauge goes back to zero at the same instant.
 
 The block is soft: a message is refused once the gauge reaches 100 %, but a
-turn already running is never cut, so a month can end a little over.
+turn already running is never cut, so a month can end a little over its cost
+or its tokens. The questions are counted to the last one: whoever adds one
+holds the person's row while it counts and writes (`held`), so questions asked
+at the same instant, from any process, are counted one after the other.
 """
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from . import plan
@@ -117,6 +122,42 @@ def month(db: Session, user: User, at: Optional[int] = None, *,
     return Month(spent_usd=float(cost), tokens=int(tokens), limit_usd=usd, limit_tokens=tok,
                  resets_at=end, questions=int(db.scalar(asked) or 0),
                  limit_questions=question_limit(user), once=once)
+
+
+class Exhausted(Exception):
+    """Nothing is left of this person's questions, or of their month."""
+
+    def __init__(self, month: Month) -> None:
+        super().__init__(refusal(month))
+        self.month = month
+
+
+def require(db: Session, user: User) -> None:
+    """Raise `Exhausted` unless this person may ask one more question."""
+    state = month(db, user)
+    if state.exhausted:
+        raise Exhausted(state)
+
+
+@contextmanager
+def held(db: Session, user_id: str) -> Iterator[None]:
+    """One at a time per person, in whichever process: inside, this session counts
+    the person's questions and adds its own, and another one doing the same waits
+    for this transaction to end, then counts ours in. Without it two requests
+    arriving together each counted before the other wrote, and both passed.
+
+    Taken with an UPDATE that changes nothing: the one statement that takes the row
+    on PostgreSQL and the write lock on SQLite alike (`SELECT … FOR UPDATE` takes
+    nothing on SQLite). Of a column no key is made of, so that on PostgreSQL the
+    rows pointing at the person are written meanwhile as usual. The commit inside
+    lets go of it; so does a refusal raised inside, which is rolled back here
+    rather than when the request ends."""
+    db.execute(update(User).where(User.id == user_id).values(disabled=User.disabled))
+    try:
+        yield
+    except BaseException:
+        db.rollback()
+        raise
 
 
 def refusal(m: Month) -> str:

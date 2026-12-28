@@ -171,6 +171,12 @@ Une conversation n’a qu’une réponse en cours à la fois, et c’est la base
 garantit : un index unique partiel (`uq_agent_runs_chat_pending`) y refuse une
 seconde exécution en file ou en cours. Deux envois simultanés, même reçus par deux
 processus de l’API, n’en démarrent donc qu’une ; l’autre reçoit le 409 habituel.
+Les questions d’une personne se comptent une à la fois : qui en ajoute une (un
+message, une question en arrière-plan, l’occurrence d’une planification) tient
+d’abord la ligne de la personne en base (`quota.held`), compte, puis écrit. Des
+demandes arrivées au même instant, dans l’API ou le worker, ne passent donc ni le
+quota de questions ni le plafond de 5 questions en attente ; le coût et les tokens
+du mois, connus seulement après la réponse, peuvent toujours finir un peu au-dessus.
 
 1. **Questions en arrière-plan** — `POST /api/v1/agents/{agent_id}/runs` met
    la question en file dans `agent_runs`. Le worker y répond dans une nouvelle
