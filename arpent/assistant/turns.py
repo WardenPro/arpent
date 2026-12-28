@@ -110,26 +110,34 @@ def begin(db: Session, chat: Chat, text: str, model: Optional[str],
     specialists' model the person chose: None keeps the conversation's, "" goes back to the
     default (`service._specialists_model`). Stored only once the turn is accepted."""
     runs.sweep(db)
-    chat_id = chat.id
-    if pending(db, chat_id) is not None:
-        raise Busy(BUSY)
-    if council is not None:
-        chat.council_model = council or None
-    run = AgentRun(user_id=chat.user_id, agent_id=chat.agent_id, chat_id=chat_id,
-                   question=text, model=model, status="running", started_at=now(),
-                   alive_at=now())
-    db.add(run)
+    chat_id, user_id, agent_id = chat.id, chat.user_id, chat.agent_id
+
+    def write() -> AgentRun:
+        if pending(db, chat_id) is not None:
+            raise Busy(BUSY)
+        if council is not None:
+            chat.council_model = council or None
+        run = AgentRun(user_id=user_id, agent_id=agent_id, chat_id=chat_id,
+                       question=text, model=model, status="running", started_at=now(),
+                       alive_at=now())
+        db.add(run)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise
+        return run
+
     try:
-        db.commit()
+        return write()
     except IntegrityError:
         # Another request, maybe in another process, began its turn between the look
-        # above and this write: the database lets one run be pending per conversation
-        # (`uq_agent_runs_chat_pending`). Anything else it refused is not ours to rename.
-        db.rollback()
-        if pending(db, chat_id) is None:
-            raise
-        raise Busy(BUSY) from None
-    return run
+        # and the write: the database lets one run be pending per conversation
+        # (`uq_agent_runs_chat_pending`). Looked at again, the conversation is busy, or
+        # free once more if that answer has already ended. What the database refuses
+        # twice is something else (a conversation deleted meanwhile), and not ours to
+        # rename.
+        return write()
 
 
 @dataclass

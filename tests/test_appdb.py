@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Callable
 
 import pytest
 from alembic import command
@@ -14,8 +15,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from arpent.appdb import accounts, db
-from arpent.appdb.models import AgentRun, AuditLog, Base, Chat, Favorite, Invite, User, UserSession
-from arpent.assistant import runs, turns
+from arpent.appdb.models import (
+    AgentRun,
+    AuditLog,
+    Base,
+    Chat,
+    Favorite,
+    Invite,
+    User,
+    UserSession,
+)
+from arpent.assistant import agents, runs, turns
 
 TABLES = {"users", "sessions", "invites", "favorites", "recent_views", "saved_searches", "audit_log"}
 
@@ -251,10 +261,19 @@ def app_url(request, tmp_path, monkeypatch):
     command.upgrade(cfg, "head")
 
 
-def _a_conversation() -> str:
+def _a_person(email: str = "a@b.fr", **given) -> str:
+    """An account of the free offer, unless `given` says otherwise; its id."""
     with db.session() as s:
-        user = accounts.create_user(s, "a@b.fr", "A", "correct horse battery")
-        chat = Chat(user_id=user.id, title="Nancy")
+        user = accounts.create_user(s, email, "A", "correct horse battery")
+        for name, value in given.items():
+            setattr(user, name, value)
+        s.commit()
+        return user.id
+
+
+def _a_conversation(user_id: str) -> str:
+    with db.session() as s:
+        chat = Chat(user_id=user_id, title="Nancy")
         s.add(chat)
         s.commit()
         return chat.id
@@ -275,21 +294,19 @@ def _hold_until_all_write(eng, writers: int) -> None:
                 pass
 
 
-def _begin_together(chat_id: str, questions: list[str]) -> list[object]:
-    """Each question begun in its own thread and its own database session, as two
-    requests are, each choosing a specialists' model named after its question; what
-    each got back: its run id, or the exception raised."""
-    got: list[object] = [None] * len(questions)
+def _together(*asks: Callable[[Session], object]) -> list[object]:
+    """Each in its own thread and its own database session, as requests are; what
+    each returned, or the exception it raised."""
+    got: list[object] = [None] * len(asks)
 
     def ask(i: int) -> None:
         try:
             with db.session() as s:
-                got[i] = turns.begin(s, s.get(Chat, chat_id), questions[i], None,
-                                     council=f"local/{questions[i]}").id
+                got[i] = asks[i](s)
         except Exception as e:  # noqa: BLE001 — the test reads what each request got
             got[i] = e
 
-    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(questions))]
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(asks))]
     for t in threads:
         t.start()
     for t in threads:
@@ -297,26 +314,102 @@ def _begin_together(chat_id: str, questions: list[str]) -> list[object]:
     return got
 
 
+def _begun(chat_id: str, question: str) -> Callable[[Session], str]:
+    """A message sent in this conversation, choosing a specialists' model named after it."""
+    return lambda s: turns.begin(s, s.get(Chat, chat_id), question, None,
+                                 council=f"local/{question}").id
+
+
+def _runs(*where) -> list[tuple[str, str, str]]:
+    with db.session() as s:
+        return [tuple(r) for r in s.execute(select(AgentRun.id, AgentRun.status, AgentRun.question)
+                                            .where(*where).order_by(AgentRun.question))]
+
+
 @pytest.mark.parametrize("app_url", URLS, indirect=True)
 def test_two_questions_sent_at_once_start_one_answer(app_url):
     """A double click, two tabs, two API processes: both requests read the
     conversation as free before either had written its run, and both answered."""
-    chat_id = _a_conversation()
+    user_id = _a_person()
+    chat_id = _a_conversation(user_id)
     _hold_until_all_write(db.engine(), writers=2)
-    got = _begin_together(chat_id, ["Nancy ?", "Metz ?"])
+    got = _together(_begun(chat_id, "Nancy ?"), _begun(chat_id, "Metz ?"))
     refused = [g for g in got if isinstance(g, Exception)]
     begun = [g for g in got if not isinstance(g, Exception)]
     assert len(begun) == 1 and len(refused) == 1, got
     assert type(refused[0]) is turns.Busy
     assert str(refused[0]) == "une réponse est déjà en cours dans cette conversation"
-    with db.session() as s:
-        rows = [tuple(r) for r in s.execute(select(AgentRun.id, AgentRun.status, AgentRun.question)
-                                            .where(AgentRun.chat_id == chat_id))]
-        chosen = s.get(Chat, chat_id).council_model
     asked = ["Nancy ?", "Metz ?"][got.index(begun[0])]
-    assert rows == [(begun[0], "running", asked)]
+    assert _runs(AgentRun.chat_id == chat_id) == [(begun[0], "running", asked)]
     # What the refused request chose is not kept: its turn never was.
-    assert chosen == f"local/{asked}"
+    with db.session() as s:
+        assert s.get(Chat, chat_id).council_model == f"local/{asked}"
+
+
+def _a_rival(eng, user_id: str, chat_id: str, *, stays: bool) -> list[str]:
+    """Another answer begun in the conversation by another request, at the worst
+    moment: its run is written just before ours, which the database then refuses. `stays`: it is still being written when
+    we look again; otherwise it has ended by then, and no trace of it is pending.
+    Returns the list that fills with each write of a run tried from then on."""
+    rival = text("INSERT INTO agent_runs (id, user_id, chat_id, question, status, created_at) "
+                 "VALUES ('rival', :user, :chat, 'Metz ?', 'running', 1)"
+                 ).bindparams(user=user_id, chat=chat_id)
+    tried: list[str] = []
+    todo = ["first", "for good"] if stays else ["first"]
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def come_first(conn, cursor, statement, parameters, context, executemany):
+        if "'rival'" in statement:
+            return
+        ours = statement.startswith("INSERT INTO agent_runs")
+        if ours:
+            tried.append(statement)
+        if ours and todo[:1] == ["first"]:
+            todo.pop(0)
+            conn.execute(rival)  # in our transaction: gone with it once ours is refused
+        elif not ours and todo == ["for good"]:  # ours was refused: we look again
+            todo.pop(0)
+            with eng.begin() as other:
+                other.execute(rival)
+
+    return tried
+
+
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_a_turn_refused_by_the_database_begins_when_the_conversation_is_free_again(app_url):
+    """The other answer ended between our write, refused, and our second look: the
+    conversation is free, and the request used to end in an error for all that."""
+    user_id = _a_person()
+    chat_id = _a_conversation(user_id)
+    with db.session() as s:
+        agent_id = agents.visible(s, user_id)[0].id
+        s.get(Chat, chat_id).agent_id = agent_id
+        s.commit()
+    tried = _a_rival(db.engine(), user_id, chat_id, stays=False)
+    with db.session() as s:
+        run = turns.begin(s, s.get(Chat, chat_id), "Nancy ?", None, council="local/rapide")
+    assert len(tried) == 2
+    assert (run.user_id, run.agent_id, run.chat_id) == (user_id, agent_id, chat_id)
+    assert _runs() == [(run.id, "running", "Nancy ?")]
+    with db.session() as s:
+        assert s.get(Chat, chat_id).council_model == "local/rapide"
+
+
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_a_turn_refused_by_the_database_is_busy_when_the_other_answer_goes_on(app_url):
+    user_id = _a_person()
+    chat_id = _a_conversation(user_id)
+    tried = _a_rival(db.engine(), user_id, chat_id, stays=True)
+    with db.session() as s:
+        with pytest.raises(turns.Busy, match="^une réponse est déjà en cours dans cette conversation$"):
+            turns.begin(s, s.get(Chat, chat_id), "Nancy ?", None, council="local/rapide")
+        # Refused, it leaves nothing open: another session writes at once.
+        with db.session() as other:
+            assert runs.stop(other, "rival") is True
+    assert len(tried) == 1
+    assert _runs() == [("rival", "stopped", "Metz ?")]
+    with db.session() as s:
+        assert s.get(Chat, chat_id).council_model is None
 
 
 def _migrate_in_another_process(url: str) -> None:

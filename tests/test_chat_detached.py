@@ -8,7 +8,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event as db_event, select, update
 from sqlalchemy.exc import IntegrityError
 
 from arpent.api import main
@@ -136,6 +136,13 @@ def test_a_write_refused_for_another_reason_is_not_called_a_second_answer():
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
     chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
+    tried: list[str] = []
+
+    @db_event.listens_for(db.engine(), "before_cursor_execute")
+    def count(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO agent_runs"):
+            tried.append(statement)
+
     with db.session() as s, db.session() as other:
         chat = s.get(Chat, chat_id)
         other.execute(delete(Chat).where(Chat.id == chat_id))
@@ -143,6 +150,7 @@ def test_a_write_refused_for_another_reason_is_not_called_a_second_answer():
         with pytest.raises(IntegrityError):
             turns.begin(s, chat, "Dossier ?", None)
         assert s.scalar(select(AgentRun)) is None  # and the session is left usable
+    assert len(tried) == 2  # looked at again once, in case it was a second answer: no more
 
 
 def test_a_turn_past_its_timeout_ends_in_error_and_frees_the_chat():
