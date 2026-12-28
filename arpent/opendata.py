@@ -172,8 +172,12 @@ def _dvf_query(
         where.append("code_commune = ?")
         params.append(str(code_commune))
     if nom_commune:
-        where.append("LOWER(nom_commune) = LOWER(?)")
-        params.append(nom_commune)
+        # Lazy: duck imports this module. The name under the key of every
+        # commune lookup: « Vandoeuvre les Nancy » finds « Vandœuvre-lès-Nancy ».
+        from .duck import commune_key, dvf_named
+
+        where.append(dvf_named())
+        params.append(commune_key(nom_commune))
     if type_local:
         where.append("LOWER(type_local) = LOWER(?)")
         params.append(type_local)

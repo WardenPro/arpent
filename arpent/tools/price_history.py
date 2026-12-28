@@ -18,7 +18,7 @@ import re
 from typing import Any, Optional
 
 from .. import market
-from ..duck import query
+from ..duck import commune_key, dvf_named, query
 
 MIN_SALES = 5
 YEARS_BACK = 4          # default window: the four years before this one, then this one
@@ -66,15 +66,13 @@ def _types(property_type: str) -> tuple[str, str]:
 
 
 def resolve(commune: str) -> list[dict[str, Any]]:
-    """The DVF communes a name stands for: one town, or every arrondissement
-    of Paris, Lyon, Marseille. An INSEE code is taken as is."""
+    """The DVF communes a name stands for, whatever its spelling
+    (`duck.commune_key`): one town, or every arrondissement of Paris, Lyon,
+    Marseille. An INSEE code is taken as is."""
     name = commune.strip()
     if re.fullmatch(r"\d[0-9AB]\d{3}", name):
         return query(_RESOLVE_SQL.format(where="code_commune = ?"), (name,))
-    where = ("(lower(strip_accents(nom_commune)) = lower(strip_accents(?)) "
-             "OR lower(strip_accents(nom_commune)) LIKE lower(strip_accents(?)) "
-             "|| ' %arrondissement')")
-    return query(_RESOLVE_SQL.format(where=where), (name, name))
+    return query(_RESOLVE_SQL.format(where=dvf_named(parent=True)), (commune_key(name),))
 
 
 def _department(code: str) -> str:

@@ -22,6 +22,7 @@ import pytest
 
 from arpent import duck, insee, opendata, property_tax, rents, store, yields
 from arpent.duck import commune_key, commune_sql
+from arpent.tools import price_history
 
 from . import test_property_tax as rei
 from .conftest import require_h3
@@ -347,4 +348,64 @@ def test_an_ads_town_is_keyed_like_every_commune_then_stripped_of_its_tail():
     for name, key in SPELLINGS:
         if not name.startswith("St"):
             assert insee.normalize_name(name) == key
+
+
+# ---------------------------------------------- DVF sales asked by the name
+
+@pytest.mark.parametrize("typed", ["Vandœuvre-lès-Nancy", "Vandoeuvre les Nancy",
+                                   "vandoeuvre-les-nancy", "VANDŒUVRE LÈS NANCY"])
+async def test_the_sales_of_a_commune_are_found_whatever_the_keyboard(world, typed):
+    sales = await opendata.dvf_search(nom_commune=typed)
+    assert len(sales) == 8 and {s.commune for s in sales} == {"Vandœuvre-lès-Nancy"}
+
+
+async def test_the_sales_by_name_are_those_of_the_whole_name_and_of_every_homonym(world):
+    assert await opendata.dvf_search(nom_commune="Vandoeuvre") == []
+    assert await opendata.dvf_search(nom_commune="Nancy-sur-Mer") == []
+    assert len(await opendata.dvf_search(nom_commune="nancy")) == 6
+    assert len(await opendata.dvf_search(nom_commune="Oeuilly")) == 10
+    # The other filters still narrow it.
+    assert len(await opendata.dvf_search(nom_commune="Oeuilly", code_insee="51410")) == 5
+    assert len(await opendata.dvf_search(nom_commune="l’hay les roses", limit=3)) == 3
+
+
+@pytest.mark.parametrize("typed", ["Vandœuvre-lès-Nancy", "Vandoeuvre les Nancy",
+                                   " vandoeuvre-les-nancy ", "VANDŒUVRE LÈS NANCY"])
+def test_the_price_chart_resolves_a_commune_whatever_the_keyboard(world, typed):
+    town, = price_history.resolve(typed)
+    assert (town["code_commune"], town["commune"], town["n"]) == (
+        "54547", "Vandœuvre-lès-Nancy", 8)
+
+
+def test_the_price_chart_resolves_a_whole_name_a_code_and_every_homonym(world):
+    assert price_history.resolve("Vandoeuvre") == []
+    assert [t["code_commune"] for t in price_history.resolve("54547")] == ["54547"]
+    assert sorted(t["code_commune"] for t in price_history.resolve("oeuilly")) == [
+        "02565", "51410"]
+    # A % is a character of the name, not a wildcard.
+    assert price_history.resolve("%") == [] and price_history.resolve("Nanc_") == []
+
+
+def test_dvf_named_reads_a_city_with_its_arrondissements_only_when_asked(world):
+    con = duckdb.connect(str(world))
+    con.execute(f"INSERT INTO dvf ({DVF_COLUMNS}) VALUES ('2024-06-01', 2024, 'Vente', 250000, "
+                "'69381', 'Lyon 1er Arrondissement', 'RUE L', '1', 'Appartement', 50, NULL, "
+                "4.83, 45.77, 5000), ('2024-06-01', 2024, 'Vente', 250000, '69382', "
+                "'Lyon 2e Arrondissement', 'RUE L', '2', 'Appartement', 50, NULL, 4.83, "
+                "45.75, 5000)")
+    con.close()
+    duck.close()
+
+    def codes(key: str, **kw) -> list[str]:
+        # B608: `dvf_named` is a fixed fragment, the key is bound.
+        rows = duck.query("SELECT DISTINCT code_commune FROM dvf "
+                          f"WHERE {duck.dvf_named(**kw)} ORDER BY 1", (key,))  # nosec B608
+        return [r["code_commune"] for r in rows]
+
+    assert codes("lyon", parent=True) == ["69381", "69382"]
+    assert codes("lyon") == codes("lyon", parent=False) == []
+    assert codes("lyon 2e arrondissement") == ["69382"]
+    assert codes("lyon 2e arrondissement", parent=True) == []   # folded to « lyon »
+    assert codes("oeuilly") == ["02565", "51410"]
+    assert [t["code_commune"] for t in price_history.resolve("Lyon")] == ["69381", "69382"]
 
