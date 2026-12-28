@@ -503,3 +503,11 @@ def test_reset_forgets_the_failures(monkeypatch):
     assert clickhouse.read("cells", down, lambda: "duck") == "duck"
     clickhouse.reset()
     assert clickhouse.read("cells", lambda client: "clickhouse", _never) == "clickhouse"
+
+
+def test_both_variables_are_in_the_file_people_copy():
+    """tests/test_config_files.py only sees a name written next to `getenv`."""
+    from pathlib import Path
+
+    example = (Path(__file__).resolve().parent.parent / ".env.example").read_text(encoding="utf-8")
+    assert f"\n# {ch.URL_ENV}=" in example and f"\n# {ch.PASSWORD_ENV}=\n" in example

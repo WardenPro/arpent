@@ -7,7 +7,8 @@
 # stations and schools, rents) when it is missing, then keeps it up to date:
 # the first time, several GB and about an hour, during which the site runs
 # without prices. `docker compose exec worker arpent-init --status` dates it.
-# Optional: --profile postgres (app database), --profile ollama (local LLM).
+# Optional: --profile postgres (app database), --profile ollama (local LLM),
+# --profile clickhouse (second engine of the read model).
 #
 # Data lives in ARPENT_DATA_DIR (default deploy/data): listings.db and dvf.duckdb
 # go there, app.db and the documents are created there. The containers run as
@@ -191,6 +192,93 @@ services:
     volumes:
       - ollama:/root/.ollama
 
+  # --- ClickHouse, optional (docs/EXPLOITATION.md, « ClickHouse ») ---------------
+  # A second engine for the read model: the queries ported to it are read here
+  # once ARPENT_CLICKHOUSE_URL is set in deploy/.env; DuckDB answers the others,
+  # and takes over whenever this one does not answer. Its two passwords live in
+  # deploy/.env.clickhouse, which the site's containers never read:
+  #   CLICKHOUSE_READER_PASSWORD=…   CLICKHOUSE_LOADER_PASSWORD=…
+  # No published port: reachable from the compose network only.
+  clickhouse:
+    profiles: ["clickhouse"]
+    logging: *logging
+    image: clickhouse/clickhouse-server:25.8@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
+    restart: unless-stopped
+    # The image's own unprivileged user from the first process on: no root, no
+    # capability. Not `read_only`: compose can only write the two `configs`
+    # below into a root that takes writes.
+    user: "101:101"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    deploy:
+      resources:
+        limits:
+          # ClickHouse sizes itself from this limit (clickhouse_server below).
+          memory: ${ARPENT_CLICKHOUSE_MEMORY:-2g}
+          cpus: "${ARPENT_CLICKHOUSE_CPUS:-2}"
+    env_file:
+      - path: .env.clickhouse
+        required: false
+    environment:
+      CLICKHOUSE_DB: arpent
+    # An account without a password would be open to the whole compose
+    # network: refuse to start instead. The image's entrypoint then closes the
+    # `default` account to everything but the container itself.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$CLICKHOUSE_READER_PASSWORD" ] || [ -z "$$CLICKHOUSE_LOADER_PASSWORD" ]; then
+          echo "set CLICKHOUSE_READER_PASSWORD and CLICKHOUSE_LOADER_PASSWORD in deploy/.env.clickhouse (openssl rand -hex 32)" >&2
+          exit 1
+        fi
+        exec /entrypoint.sh
+    configs:
+      - source: clickhouse_server
+        target: /etc/clickhouse-server/config.d/arpent.xml
+      - source: clickhouse_users
+        target: /etc/clickhouse-server/users.d/arpent.xml
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+
+  # Copies the tables of the read model from dvf.duckdb into ClickHouse, then
+  # exits: `docker compose --profile clickhouse run --rm clickhouse-load`.
+  # Idempotent; to run again after each rebuild of dvf.duckdb.
+  clickhouse-load:
+    <<: *app
+    profiles: ["clickhouse"]
+    restart: "no"
+    # The account that may write, whatever deploy/.env names for the site; its
+    # password comes from deploy/.env.clickhouse.
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        ARPENT_CLICKHOUSE_URL=http://arpent_loader@clickhouse:8123/arpent
+        ARPENT_CLICKHOUSE_PASSWORD="$$CLICKHOUSE_LOADER_PASSWORD"
+        exec python -m arpent.clickhouse.load
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          pids: 256
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.clickhouse
+        required: false
+    healthcheck:
+      disable: true
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+  # --- end of ClickHouse (its two `configs` are at the end of the file) ------------
+
 # A fixed subnet, so the API can name the proxies it trusts. Change
 # ARPENT_SUBNET if it collides with a network of the host.
 networks:
@@ -204,3 +292,99 @@ volumes:
   caddy_config:
   postgres:
   ollama:
+  clickhouse:
+
+# ClickHouse's settings, written into its container by compose (--profile
+# clickhouse): the stack still runs from this one file. No `$` in them, compose
+# would read it as a variable.
+configs:
+  # Sized for a read model of a few GB next to the site.
+  clickhouse_server:
+    content: |
+      <clickhouse>
+          <!-- To the console, where Docker keeps and rotates the lines (x-logging);
+               the two files of the image stay, at 30 MB each instead of 10 GB. -->
+          <logger>
+              <level>information</level>
+              <console>1</console>
+              <size>10M</size>
+              <count>3</count>
+          </logger>
+
+          <!-- HTTP for Arpent, the native port for clickhouse-client inside the
+               container; nothing else listens. -->
+          <mysql_port remove="remove"/>
+          <postgresql_port remove="remove"/>
+          <interserver_http_port remove="remove"/>
+
+          <!-- Inside the container's memory limit, with room for the page cache. -->
+          <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
+          <mark_cache_size>134217728</mark_cache_size>
+          <uncompressed_cache_size>134217728</uncompressed_cache_size>
+
+          <!-- The tables ClickHouse writes about itself cost more disk and CPU than
+               the data here. The query log stays, a week of it. -->
+          <query_log>
+              <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+          </query_log>
+          <trace_log remove="remove"/>
+          <metric_log remove="remove"/>
+          <asynchronous_metric_log remove="remove"/>
+          <text_log remove="remove"/>
+          <processors_profile_log remove="remove"/>
+          <query_thread_log remove="remove"/>
+          <query_views_log remove="remove"/>
+          <query_metric_log remove="remove"/>
+          <part_log remove="remove"/>
+          <latency_log remove="remove"/>
+          <error_log remove="remove"/>
+          <session_log remove="remove"/>
+          <opentelemetry_span_log remove="remove"/>
+          <asynchronous_insert_log remove="remove"/>
+          <backup_log remove="remove"/>
+          <blob_storage_log remove="remove"/>
+      </clickhouse>
+  # The two accounts. Their passwords come from the container's environment
+  # (deploy/.env.clickhouse): nothing secret is here.
+  clickhouse_users:
+    content: |
+      <clickhouse>
+          <profiles>
+              <!-- The site and the MCP server: reads only, each one bounded. readonly=2
+                   lets the client choose its output format and nothing that matters:
+                   the limits below cannot be raised from a query. -->
+              <arpent_reader>
+                  <readonly>2</readonly>
+                  <max_execution_time>15</max_execution_time>
+                  <max_memory_usage>536870912</max_memory_usage>
+                  <constraints>
+                      <max_execution_time><max>15</max></max_execution_time>
+                      <max_memory_usage><max>536870912</max></max_memory_usage>
+                  </constraints>
+              </arpent_reader>
+              <!-- The loader (python -m arpent.clickhouse.load). -->
+              <arpent_loader>
+                  <max_memory_usage>1073741824</max_memory_usage>
+              </arpent_loader>
+          </profiles>
+          <users>
+              <arpent_reader>
+                  <password from_env="CLICKHOUSE_READER_PASSWORD"/>
+                  <profile>arpent_reader</profile>
+                  <quota>default</quota>
+                  <networks><ip>::/0</ip></networks>
+                  <grants>
+                      <query>GRANT SELECT ON arpent.*</query>
+                  </grants>
+              </arpent_reader>
+              <arpent_loader>
+                  <password from_env="CLICKHOUSE_LOADER_PASSWORD"/>
+                  <profile>arpent_loader</profile>
+                  <quota>default</quota>
+                  <networks><ip>::/0</ip></networks>
+                  <grants>
+                      <query>GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE, OPTIMIZE ON arpent.*</query>
+                  </grants>
+              </arpent_loader>
+          </users>
+      </clickhouse>
