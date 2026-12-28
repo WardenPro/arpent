@@ -23,7 +23,8 @@ from . import h3_shim, hypothesis_profiles  # noqa: F401 — registers the `nigh
 # BRD_MAX_USD_PER_DAY exported in the shell turned ten of them red with no
 # code change. Tests that need a value set it with monkeypatch.
 # The names from before the rename (LBC_*) are read as ARPENT_*: same rule.
-_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL"}
+_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL",
+         "ARPENT_TEST_REDIS_URL"}
 _KEEP |= {"LBC_" + n.removeprefix("ARPENT_") for n in _KEEP}
 for _name in [n for n in os.environ if n.startswith(("BRD_", "ARPENT_", "LBC_")) and n not in _KEEP]:
     del os.environ[_name]
@@ -80,6 +81,81 @@ def _app_db(tmp_path, monkeypatch):
         limiter._hits.clear()
     agents._synced.clear()  # each test's database must get its provided agents
     agents._available = None  # the tools on offer depend on ARPENT_CARS
+
+
+# The `integration` CI job points this at a Redis service (a throwaway one: the
+# tests delete every `arpent:*` key). Everywhere else the shared store is
+# fakeredis, which runs the same Lua scripts in this process.
+REDIS = os.getenv("ARPENT_TEST_REDIS_URL")
+# Nothing listens there: what a Redis that is down looks like, to both.
+REDIS_DOWN = "redis://127.0.0.1:1/0"
+
+
+class SharedStore:
+    """The Redis of one test, switched on for the code under test."""
+
+    def __init__(self, monkeypatch, url, direct):
+        self._monkeypatch, self.url = monkeypatch, url
+        self.direct = direct  # a client of the test's own, to look inside
+        self.up()
+
+    def up(self) -> None:
+        from arpent import redis_store
+
+        redis_store.dispose_all()
+        self._monkeypatch.setenv(redis_store.ENV, self.url)
+
+    def down(self) -> None:
+        """Redis stops answering: connections are refused."""
+        from arpent import redis_store
+
+        redis_store.dispose_all()
+        self._monkeypatch.setenv(redis_store.ENV, REDIS_DOWN)
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_store():
+    """No test leaves a Redis client, real or fake, to the next one. (The
+    developer's ARPENT_REDIS_URL never reaches the suite: see `_KEEP`.)"""
+    yield
+    from arpent import redis_store
+
+    redis_store.dispose_all()
+
+
+@pytest.fixture(params=["fakeredis", pytest.param("realredis", marks=pytest.mark.skipif(
+    not REDIS, reason="no ARPENT_TEST_REDIS_URL"))])
+def shared_store(request, monkeypatch):
+    """`ARPENT_REDIS_URL` set, on an empty Redis: once in this process
+    (fakeredis), once more on a real server where the environment names one."""
+    import redis
+
+    from arpent import redis_store
+
+    real = redis_store._connect
+    if request.param == "realredis":
+        url, direct = REDIS, real(REDIS)
+    else:
+        import fakeredis
+
+        url, server = "redis://fake.invalid/0", fakeredis.FakeServer()
+
+        def connect(address: str) -> redis.Redis:
+            if address != url:
+                return real(address)
+            return fakeredis.FakeRedis(server=server, decode_responses=True)
+
+        monkeypatch.setattr(redis_store, "_connect", connect)
+        direct = connect(url)
+
+    def wipe() -> None:
+        for key in direct.scan_iter(match=redis_store.PREFIX + "*"):
+            direct.delete(key)
+
+    wipe()
+    yield SharedStore(monkeypatch, url, direct)
+    wipe()
+    direct.close()
 
 
 @pytest.fixture

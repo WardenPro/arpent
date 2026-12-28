@@ -101,6 +101,12 @@ dev = [
     "pytest-benchmark>=4.0",
     # The `integration` CI job runs the app-db tests against a real Postgres.
     "psycopg[binary]>=3.1",
+    # The shared store (arpent/redis_store.py): the client, and a Redis inside the
+    # test process that runs the limiter's Lua scripts for real (`lua`), so the
+    # Redis paths are covered and mutated without a server. The `integration`
+    # CI job runs the same tests once more against a real Redis.
+    "redis>=5.0",
+    "fakeredis[lua]>=2.26",
     # Mutation testing: the changed lines of a PR (scripts/mutate_diff.py, CI
     # job `mutation-diff`) and the loan maths every night. The script wraps
     # mutmut's config reader and reads its source spans, both from 3.10.
@@ -110,6 +116,9 @@ dev = [
     "pytest-xdist>=3.8",
 ]
 postgres = ["psycopg[binary]>=3.1"]
+# The shared store of several API processes (ARPENT_REDIS_URL, arpent/redis_store.py).
+# Optional, as Postgres is: without the variable the package is never imported.
+redis = ["redis>=5.0"]
 
 [project.scripts]
 arpent-mcp = "arpent.server:main"

@@ -13,6 +13,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ... import brd_secrets, budget
 from ...appdb import accounts
@@ -80,9 +81,11 @@ def save(body: BrightDataIn, request: Request, admin: Admin, db: DB) -> Any:
              responses={400: {"model": ApiError}, 429: {"model": ApiError}})
 async def test(body: BrightDataTestIn, admin: Admin) -> Any:
     """One real request through the chosen backend (billed: a fraction of a cent)."""
-    if ratelimit.BRD_TEST.blocked(admin.id):
+    # In a thread: with ARPENT_REDIS_URL the count is a network call, and this
+    # handler runs on the event loop.
+    if await run_in_threadpool(ratelimit.BRD_TEST.blocked, admin.id):
         raise HTTPException(status_code=429, detail="trop de tests, réessayez dans quelques minutes")
-    ratelimit.BRD_TEST.hit(admin.id)
+    await run_in_threadpool(ratelimit.BRD_TEST.hit, admin.id)
     started = time.monotonic()
     try:
         async with asyncio.timeout(TEST_TIMEOUT_S):

@@ -11,14 +11,14 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from ..documents import store as documents_store
 from ..web import app as legacy
-from . import metrics, spa
+from . import metrics, ratelimit, spa
 from .auth import session_middleware
 from .routers import (
     admin,
@@ -49,6 +49,18 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         await pool.close()
 
 
+# How long a refused visitor is told to wait: a Redis that restarts is back within
+# seconds (deploy/compose.yml restarts it, and it has nothing to load).
+LIMITS_RETRY_S = 5
+
+
+def limits_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """The shared rate limits cannot be read (`ratelimit.Unavailable`): what they
+    guard is refused, with a 503 that says to come back, never served uncounted."""
+    return JSONResponse({"detail": "service momentanément indisponible, réessayez dans un instant"},
+                        status_code=503, headers={"Retry-After": str(LIMITS_RETRY_S)})
+
+
 def create_app(*, require_auth: bool = True) -> FastAPI:
     """`require_auth=False` is for tests of features other than access
     control; every deployed entry point uses the default."""
@@ -77,6 +89,7 @@ def create_app(*, require_auth: bool = True) -> FastAPI:
     application.include_router(documents.router)
     application.include_router(notifications.router)
     application.state.require_auth = require_auth
+    application.add_exception_handler(ratelimit.Unavailable, limits_unavailable)
 
     @application.get("/legacy", include_in_schema=False)
     def legacy_map() -> HTMLResponse:
