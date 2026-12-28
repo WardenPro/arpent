@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, select, text, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from arpent.appdb import accounts, db
-from arpent.appdb.models import AuditLog, Base, Favorite, Invite, User, UserSession
+from arpent.appdb.models import AgentRun, AuditLog, Base, Chat, Favorite, Invite, User, UserSession
+from arpent.assistant import runs
 
 TABLES = {"users", "sessions", "invites", "favorites", "recent_views", "saved_searches", "audit_log"}
 
@@ -89,6 +93,144 @@ def test_the_accounts_made_before_the_offer_are_subscribers(kind, tmp_path):
         rows = conn.execute(text("SELECT id, subscribed, quota_questions, offer_listing_id "
                                  "FROM users ORDER BY id")).all()
     assert rows == [("before", True, None, None), ("since", False, None, None)]
+    command.downgrade(cfg, "base")   # the Postgres of the CI is shared
+    command.upgrade(cfg, "head")
+    eng.dispose()
+
+
+RUN_STATUSES = ("queued", "running", "done", "error", "stopped")
+
+
+# The tables as the migrations make them, or straight from the models: what a test
+# building its own engine gets. `alembic check` does not compare the WHERE of a
+# partial index, so both are tried.
+NO_POSTGRES = pytest.mark.skipif(not POSTGRES, reason="no ARPENT_TEST_POSTGRES_URL")
+MADE = [*URLS, "models-sqlite", pytest.param("models-postgres", marks=NO_POSTGRES)]
+
+
+@pytest.fixture
+def tables(request, tmp_path):
+    """An empty database with its tables, as `MADE` says."""
+    from_models = request.param.startswith("models-")
+    url = _url(request.param.removeprefix("models-"), tmp_path)
+    cfg = db.alembic_config(url)
+    command.downgrade(cfg, "base")
+    eng = create_engine(url)
+    if from_models:
+        Base.metadata.create_all(eng)
+    else:
+        command.upgrade(cfg, "head")
+    yield eng
+    if from_models:
+        Base.metadata.drop_all(eng)
+    eng.dispose()
+    command.downgrade(cfg, "base")   # the Postgres of the CI is shared
+    command.upgrade(cfg, "head")
+
+
+@pytest.mark.parametrize("tables", MADE, indirect=True)
+def test_a_conversation_has_one_pending_run_at_a_time(tables):
+    with Session(tables) as s:
+        user = User(email="a@b.fr", name="A", password_hash="x")
+        s.add(user)
+        s.flush()
+        here, there = Chat(user_id=user.id), Chat(user_id=user.id)
+        s.add_all([here, there])
+        s.commit()
+
+        def add(status: str, chat: Chat | None) -> None:
+            s.add(AgentRun(user_id=user.id, chat_id=chat.id if chat else None, question="?",
+                           status=status))
+            s.commit()
+
+        for first in runs.PENDING:
+            for second in runs.PENDING:
+                add(first, here)
+                with pytest.raises(IntegrityError):
+                    add(second, here)
+                s.rollback()
+                add(second, there)  # each conversation has its own
+                # Ended, however it ended, a run leaves the place to the next.
+                s.execute(update(AgentRun).values(status="done"))
+                s.commit()
+        for ended in set(RUN_STATUSES) - set(runs.PENDING):
+            add(ended, here)
+            add(ended, here)
+        add("running", here)
+        # A run without a conversation holds no place.
+        for status in runs.PENDING:
+            add(status, None)
+            add(status, None)
+        counts = dict(s.execute(text("SELECT status, count(*) FROM agent_runs GROUP BY status")).all())
+    assert counts == {"queued": 2, "running": 3, "done": 10, "error": 2, "stopped": 2}
+
+
+@pytest.mark.parametrize("kind", URLS)
+def test_answers_doubled_before_the_rule_are_ended_when_it_comes(kind, tmp_path):
+    """Two requests arriving together both began an answer: a database migrated with
+    such a pair still pending keeps the latest, and ends the others."""
+    url = _url(kind, tmp_path)
+    cfg = db.alembic_config(url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "0021")
+    eng = create_engine(url)
+    run = text("INSERT INTO agent_runs (id, user_id, chat_id, question, status, error, created_at, "
+               "finished_at) VALUES (:id, 'u', :chat, '?', :status, :error, :created, :finished)")
+    doubled = "une autre réponse était déjà en cours dans cette conversation"
+    rows = [  # id, conversation, status, error, created_at, finished_at
+        ("c1-done", "c1", "done", None, 1, 2),
+        ("c1-first", "c1", "running", None, 10, None),
+        ("c1-queued", "c1", "queued", None, 20, None),
+        ("c1-last", "c1", "running", None, 30, None),
+        # Begun in the same second: one stays all the same.
+        ("c2-a", "c2", "running", None, 10, None),
+        ("c2-b", "c2", "running", None, 10, None),
+        # An ended run, even a later one, takes nobody's place.
+        ("c3-pending", "c3", "running", None, 10, None),
+        ("c3-ended", "c3", "error", "délai dépassé", 20, 21),
+        ("c4-alone", "c4", "queued", None, 10, None),
+        ("none-a", None, "queued", None, 10, None),
+        ("none-b", None, "running", None, 20, None),
+    ]
+    with eng.begin() as conn:
+        conn.execute(text("INSERT INTO users (id, email, name, password_hash, is_admin, disabled, "
+                          "subscribed, created_at) VALUES ('u', 'a@b.fr', 'A', 'x', FALSE, FALSE, "
+                          "TRUE, 1)"))
+        for chat in ("c1", "c2", "c3", "c4"):
+            conn.execute(text("INSERT INTO chats (id, user_id, title, created_at, updated_at) "
+                              "VALUES (:id, 'u', 'Nancy', 1, 1)"), {"id": chat})
+        for id_, chat, status, error, created, finished in rows:
+            conn.execute(run, {"id": id_, "chat": chat, "status": status, "error": error,
+                               "created": created, "finished": finished})
+
+    def stored() -> list[tuple]:
+        with eng.connect() as conn:
+            return [tuple(r) for r in conn.execute(text(
+                "SELECT id, chat_id, status, error, created_at, finished_at FROM agent_runs "
+                "ORDER BY id"))]
+
+    before = int(time.time())
+    command.upgrade(cfg, "head")
+    after = int(time.time())
+    ended = {"c1-first", "c1-queued", "c2-a"}
+    got = stored()
+    assert [r for r in got if r[0] not in ended] == sorted(r for r in rows if r[0] not in ended)
+    assert [r[:5] for r in got if r[0] in ended] == [
+        ("c1-first", "c1", "error", doubled, 10), ("c1-queued", "c1", "error", doubled, 20),
+        ("c2-a", "c2", "error", doubled, 10)]
+    assert all(before <= r[5] <= after for r in got if r[0] in ended)
+    again = {"id": "c1-again", "chat": "c1", "status": "queued", "error": None, "created": 40,
+             "finished": None}
+    with pytest.raises(IntegrityError), eng.begin() as conn:
+        conn.execute(run, again)
+    # Without the rule nothing is refused any more, and what was ended stays ended.
+    command.downgrade(cfg, "0021")
+    assert stored() == got
+    with eng.begin() as conn:
+        conn.execute(run, again)
+    # The same pair again, queued and running: the rule comes back all the same.
+    command.upgrade(cfg, "head")
+    assert [r[2] for r in stored() if r[1] == "c1"] == ["queued", "done", "error", "error", "error"]
     command.downgrade(cfg, "base")   # the Postgres of the CI is shared
     command.upgrade(cfg, "head")
     eng.dispose()
