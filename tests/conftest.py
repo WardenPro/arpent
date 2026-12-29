@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -102,6 +103,23 @@ def _h3(monkeypatch):
     grid, so it needs a backstop that notices.
     """
     h3_shim.install(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _dvf_connection(monkeypatch):
+    """No DVF connection outlives its test.
+
+    The process keeps one connection on the DVF file (`duck.connect`), and
+    every reference read now leaves it open behind it. Left to the next test,
+    it would come back as that test's `monkeypatch` undid a `duck._con = None`,
+    no longer known as ours, and be read in place of the next test's file.
+
+    `monkeypatch` is asked for so that this closes before it undoes anything.
+    """
+    yield
+    duck = sys.modules.get("arpent.duck")
+    if duck is not None:
+        duck.close()
 
 
 def pytest_sessionfinish(session, exitstatus):

@@ -45,9 +45,12 @@ _running: dict[int, int] = {}
 _closing = 0
 
 
-def _identity(path: Any) -> Any:
+def _identity(path: Any = None) -> Any:
+    """What tells one build of the DVF file from the next (the one at
+    `DVF_DB_PATH` unless `path` says otherwise); None when it is not there.
+    Reads no state of this module: callable with or without `_lock`."""
     try:
-        st = os.stat(path)
+        st = os.stat(DVF_DB_PATH if path is None else path)
     except OSError:
         return None
     return st.st_ino, st.st_mtime_ns
@@ -174,9 +177,10 @@ def reader(path: Any) -> Any:
     statements (`execute`, `fetchall`…) then closes it.
 
     It is taken on the map's connection, with the same guarantees as `query`:
-    a file swapped in is seen, and a swap waits for the read to end. It comes
-    without the grid functions and the ads, unless the map already brought
-    them in.
+    a file swapped in is seen, and a swap waits for the read to end. So it is
+    held for the time of its statements, not kept: while it is open, every
+    read that saw a new file waits. It comes without the grid functions and
+    the ads, unless the map already brought them in.
     """
     return _Read(path, grid=False)
 

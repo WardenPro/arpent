@@ -7,14 +7,16 @@ wait for another is seen waiting through the module's own condition
 """
 from __future__ import annotations
 
+import gc
 import threading
 from concurrent.futures import Future
+from contextlib import closing
 from typing import Any
 
 import duckdb
 import pytest
 
-from arpent import bootstrap, duck
+from arpent import bootstrap, duck, opendata
 
 from .sections_world import bordeaux  # noqa: F401
 
@@ -114,14 +116,18 @@ def world(bordeaux, monkeypatch):  # noqa: F811
     _settle()  # before the `duck.close()` of `bordeaux`
 
 
-def _one_sale_less(path) -> None:
+def _rebuilt(path, statement: str) -> None:
     """Swap a rebuilt file in, as `arpent-init` does."""
     work = path.with_name(path.name + ".next")
     bootstrap._copy(path, work)
     con = duckdb.connect(str(work))
-    con.execute("DELETE FROM dvf WHERE rowid IN (SELECT rowid FROM dvf LIMIT 1)")
+    con.execute(statement)
     con.close()
     bootstrap._swap(work, path)
+
+
+def _one_sale_less(path) -> None:
+    _rebuilt(path, "DELETE FROM dvf WHERE rowid IN (SELECT rowid FROM dvf LIMIT 1)")
 
 
 # ------------------------------------------------------------------ contract
@@ -234,6 +240,9 @@ def test_a_cursor_that_fails_to_close_is_still_counted_out(monkeypatch):
     class Connection:
         def cursor(self) -> Cursor:
             return Cursor()
+
+        def close(self) -> None:
+            pass
 
     monkeypatch.setattr(duck, "_con", Connection())
     with pytest.raises(RuntimeError, match="cursor refused to close"):
@@ -404,12 +413,151 @@ def test_a_close_that_raises_forgets_the_connection(monkeypatch):
 
 # ------------------------------------------- the other readers of the file
 
+ADS = ("SELECT count(*) AS ads, count(DISTINCT h3_latlng_to_cell(lat, lng, 8)) AS cells "
+       "FROM lbc.listings")
+
+
+def _reference(sql: str = COUNT) -> list[tuple]:
+    """One reference read, the way the callers of `opendata` do it."""
+    with closing(opendata._open_duckdb()) as con:
+        return con.execute(sql).fetchall()
+
+
+def _opens(monkeypatch) -> list[str]:
+    """The files DuckDB is asked to open from now on."""
+    opened: list[str] = []
+    connect = duckdb.connect
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        opened.append(str(args[0]))
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(duckdb, "connect", counted)
+    return opened
+
+
+def test_reference_reads_and_the_map_share_one_connection(world, monkeypatch):
+    path = world[0] / "dvf.duckdb"
+    opened = _opens(monkeypatch)
+    assert _reference() == [(36,)] and _reference() == [(36,)]
+    assert duck.query(COUNT) == [{"n": 36}]
+    assert _reference() == [(36,)]
+    assert opened == [str(path)]
+    assert duck._running == {}
+
+
+def test_a_reference_read_needs_neither_the_grid_functions_nor_the_ads(world, monkeypatch):
+    def unavailable(con: Any, name: str, **_: Any) -> None:
+        raise RuntimeError(f"no {name} extension here")
+
+    monkeypatch.setattr(duck, "load_extension", unavailable)
+    assert _reference() == [(36,)]
+    # The map says what it lacks, and leaves the connection to the others.
+    with pytest.raises(RuntimeError, match="no h3 extension here"):
+        duck.query(COUNT)
+    assert _reference() == [(36,)]
+    assert duck._running == {}
+
+
+def test_the_map_equips_once_a_connection_a_reference_read_opened(world, monkeypatch):
+    loaded: list[str] = []
+    load = duck.load_extension
+
+    def counted(con: Any, name: str, **kwargs: Any) -> None:
+        loaded.append(f"{name} {kwargs}")
+        load(con, name, **kwargs)
+
+    monkeypatch.setattr(duck, "load_extension", counted)
+    assert _reference() == [(36,)]
+    opened = duck._con
+    assert loaded == []
+    assert duck.query(ADS) == [{"ads": 5, "cells": 1}]
+    assert duck.query(ADS) == [{"ads": 5, "cells": 1}]
+    assert duck.connect() is opened
+    assert loaded == ["h3 {'community': True}", "sqlite {}"]
+
+
+def test_without_a_listings_cache_nothing_is_attached_until_there_is_one(world):
+    ads = world[0] / "listings.db"
+    away = ads.with_name("away.db")
+    ads.rename(away)
+    assert duck.query(COUNT) == [{"n": 36}]  # the sales read without the ads
+    # Attached all the same, the missing file would fail this listing of the
+    # catalog, which is how the reference reads look for their tables.
+    assert _reference("SELECT count(*) FROM duckdb_tables() WHERE table_name = 'dvf'") == [(1,)]
+    with pytest.raises(duckdb.Error, match="lbc"):
+        duck.query(ADS)
+    away.rename(ads)
+    assert duck.query(ADS) == [{"ads": 5, "cells": 1}]
+
+
+@pytest.mark.parametrize("ours_first", [False, True])
+def test_a_connection_put_in_by_hand_is_not_equipped(world, monkeypatch, ours_first):
+    if ours_first:
+        duck.query(COUNT)  # `_opened` then names another connection
+    else:
+        assert duck._opened is None
+    monkeypatch.setattr(duck, "load_extension", lambda *a, **k: pytest.fail("equipped"))
+    mine = duckdb.connect(":memory:")
+    monkeypatch.setattr(duck, "_con", mine)
+    assert duck.query("SELECT 7 AS n") == [{"n": 7}]
+    assert duck._con is mine
+
+
+def test_a_read_of_another_file_replaces_the_connection(world, tmp_path):
+    other = tmp_path / "other.duckdb"
+    with closing(duckdb.connect(str(other))) as con:
+        con.execute("CREATE TABLE dvf AS SELECT 1 AS x UNION ALL SELECT 2")
+    assert duck.query(COUNT) == [{"n": 36}]
+    with closing(duck.reader(other)) as cur:
+        assert cur.execute(COUNT).fetchall() == [(2,)]
+    assert duck.query(COUNT) == [{"n": 36}]
+
+
+def test_the_identity_of_the_file_is_asked_with_or_without_its_path(world):
+    path = world[0] / "dvf.duckdb"
+    st = path.stat()
+    assert duck._identity() == duck._identity(path) == (st.st_ino, st.st_mtime_ns)
+    assert duck._identity(world[0] / "none.duckdb") is None
+    _one_sale_less(path)
+    assert duck._identity() != (st.st_ino, st.st_mtime_ns)
+
+
+def test_reads_are_counted_for_the_thread_that_took_them(world):
+    path = world[0] / "dvf.duckdb"
+    me = threading.get_ident()
+    first, second = duck.reader(path), duck.reader(path)
+    assert duck._running == {me: 2}
+    _start(first.close).result(WAIT_S)  # whoever closes it
+    assert duck._running == {me: 1} and _is_closed(first._cur)
+    second.close()
+    second.close()  # closed twice, counted out once
+    assert duck._running == {}
+
+
+def test_a_read_dropped_unclosed_is_closed_when_collected(world):
+    read = duck.reader(world[0] / "dvf.duckdb")
+    cur = read._cur
+    assert not _is_closed(cur)
+    del read
+    gc.collect()
+    assert duck._running == {} and _is_closed(cur)
+
+
+def test_a_read_that_cannot_open_its_file_is_not_counted(world, tmp_path):
+    broken = tmp_path / "broken.duckdb"
+    broken.write_text("not a database")
+    with pytest.raises(duckdb.Error):
+        duck.reader(broken)
+    gc.collect()
+    assert duck._running == {} and duck._con is None
+    assert duck.query(COUNT) == [{"n": 36}]
+
+
 def test_a_swap_under_a_reference_read_left_open_then_reads_the_new_file(world):
     # `arpent-init` swaps the file while a reference read (opendata) holds it
     # open. DuckDB keeps one instance per path: opened again before that read
     # is over, the file is the old one still, with `lbc` already attached.
-    from arpent import opendata
-
     path, watched = world[0] / "dvf.duckdb", world[1]
     assert duck.query(COUNT) == [{"n": 36}]
     reference = opendata._open_duckdb()
@@ -423,3 +571,64 @@ def test_a_swap_under_a_reference_read_left_open_then_reads_the_new_file(world):
     finally:
         reference.close()
     assert swapped.result(WAIT_S) == [{"n": 35}]  # ...then reads the new file
+
+
+def test_a_swap_under_a_map_read_and_a_reference_read_waits_for_both(world):
+    path, watched = world[0] / "dvf.duckdb", world[1]
+    gate = _Gate()
+    reference = opendata._open_duckdb()
+    assert reference.execute(COUNT).fetchall() == [(36,)]
+    slow = _start(duck.query, f"SELECT hold() AS held, ({COUNT}) AS n")
+    assert gate.one_more_is_in_flight()
+
+    _one_sale_less(path)
+    on_the_map = _start(duck.query, COUNT)
+    assert watched.one_more_waits()  # it saw the new file, and waits to close
+    in_reference = _start(_reference)
+    assert watched.one_more_waits()  # behind that close
+
+    gate.open()
+    assert slow.result(WAIT_S) == [{"held": True, "n": 36}]
+    # One of the two reads is over: both wait again, for the other one.
+    assert watched.one_more_waits() and watched.one_more_waits()
+    assert not on_the_map.done() and not in_reference.done()
+    assert reference.execute(COUNT).fetchall() == [(36,)]
+
+    reference.close()
+    assert on_the_map.result(WAIT_S) == [{"n": 35}]
+    assert in_reference.result(WAIT_S) == [(35,)]
+    assert duck._running == {}
+
+
+def test_a_thread_holding_a_read_takes_another_on_the_same_file_despite_a_swap(world):
+    # It cannot wait for the swap: the swap waits for the read it holds.
+    path = world[0] / "dvf.duckdb"
+    assert duck.query(COUNT) == [{"n": 36}]
+
+    def priced_with_the_ads() -> list[dict]:
+        with closing(opendata._open_duckdb()):
+            _one_sale_less(path)
+            return duck.query(COUNT)
+
+    assert _start(priced_with_the_ads).result(WAIT_S) == [{"n": 36}]
+    assert duck.query(COUNT) == [{"n": 35}]
+
+
+def test_a_thread_holding_a_read_takes_another_while_a_close_waits_for_it(world):
+    watched = world[1]
+    held, go = threading.Event(), threading.Event()
+
+    def priced_with_the_ads() -> list[dict]:
+        with closing(opendata._open_duckdb()):
+            held.set()
+            assert go.wait(WAIT_S)
+            return duck.query(COUNT)
+
+    reads = _start(priced_with_the_ads)
+    assert held.wait(WAIT_S)
+    closed = _start(duck.close)
+    assert watched.one_more_waits()
+    go.set()
+    assert reads.result(WAIT_S) == [{"n": 36}]
+    closed.result(WAIT_S)
+    assert duck._con is None and duck._running == {}
