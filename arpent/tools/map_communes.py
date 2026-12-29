@@ -321,7 +321,9 @@ def _sale_communes(bbox: tuple[float, float, float, float], kind: str) -> tuple[
     ads_only = [{"code_commune": code, "commune": a["city"], "sales": 0, "median_ppsqm": None,
                  "lat": a["lat"], "lng": a["lng"], "ads": int(a["ads"])}
                 for code, a in ads.items() if code not in by_code]
-    found = sorted(by_code.values(), key=lambda c: -c["sales"]) + sorted(
+    # Then the INSEE code: a GROUP BY hands its rows over in no order, and
+    # communes with as many sales would keep whichever it was.
+    found = sorted(by_code.values(), key=lambda c: (-c["sales"], c["code_commune"])) + sorted(
         ads_only, key=lambda c: (-c["ads"], c["code_commune"]))
     return by_code, found
 
