@@ -24,6 +24,26 @@ des conflits avec `main`, confiés aux agents (fusion de `main`, jamais de rebas
 | `claude/mots-cles-meme-repli` (`e59cdb4`, locale) | aucun | prête |
 | `claude/vente-comparable-espaces` (`6ea8355`, GitHub) | `tests/test_sale_read.py` | attend le choix A ou B |
 
+**Mise à jour de 22 h UTC.** Les quatre raccords avec `main` (`9787bcd`) sont faits et
+relus par la session : communes `ae4507e` (GitHub ; le raccord a révélé et corrigé une
+lecture des noms de commune sur une seconde connexion au fichier DVF, qui gardait les
+anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voitures
+`2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
+branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
+
+**Copie de sécurité des trois branches locales**, puisqu'elles ne sont pas sur GitHub
+et que le propriétaire n'a pas encore dit oui : `sauvegarde/*.bundle` sur cette branche
+de note (un fichier par branche, commits depuis `main` `9787bcd`). Pour en reprendre
+une dans un clone à jour :
+
+```bash
+git fetch sauvegarde/voitures-cle-modele.bundle claude/voitures-cle-modele:claude/voitures-cle-modele
+```
+
+(même commande avec `mots-cles-meme-repli` ou `chat-test-double-envoi-stable`). Ce ne
+sont ni des branches poussées ni des PR : le dossier se supprime quand les branches
+ont leur PR.
+
 À savoir sur `main` : `tests/test_chat_detached.py::test_two_messages_sent_at_once_get_one_answer_and_one_refusal`
 peut échouer à tort sur une machine lente (vu sur #220 et #222) tant que
 `claude/chat-test-double-envoi-stable` n'est pas fusionnée.
