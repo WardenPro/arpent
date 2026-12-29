@@ -4,7 +4,48 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 29 décembre 2026, 15 h 10 UTC (prime sur le reste de la note)
+## Mise à jour du 29 décembre 2026, 19 h UTC (prime sur tout le reste de la note)
+
+`main` est à `3112220`. Cinq des sept PR sont fusionnées ; deux restent ouvertes.
+
+| PR | Branche | État |
+|---|---|---|
+| WardenPro/arpent#223, #224, #226, #221, #220 | journaux, avertissement, image DVF, chat, recherche | **fusionnées** |
+| WardenPro/arpent#222 | `claude/api-multi-processus-redis` (`f53f802` sur GitHub) | relue et rejouée par la session ; fusionnable avec `main` ; contrôles requis en cours ; les six lots de mutation tournent enfin et sortent des survivants (`metrics.Metrics._later`, `relay.Writer._drain`, `relay.Remote.events`…) que l'agent traite en un seul push |
+| WardenPro/arpent#225 | `claude/duckdb-curseurs` (`0763bfe` sur GitHub) | contrôles requis verts ; lot 3/3 : 3 survivants (`_equip__mutmut_31`, `_Read.__init____mutmut_1`, `reader__mutmut_2`) ; lot 2/3 : arrêté aux 30 minutes, deux mutants font pendre un test ; l'agent a un commit local `7d1d61e`, pas poussé |
+
+Branches sans PR. Chacune a été relue par la session ; la question « ouvrir la PR ? »
+est posée au propriétaire et **aucune réponse n'est arrivée**. Les branches marquées
+« locale » ne sont pas sur GitHub : elles disparaissent avec le conteneur.
+
+| Branche | HEAD | Où | État |
+|---|---|---|---|
+| `claude/dvf-tables-rangees` | `805e076` | GitHub | prête : tri + un seul nom par commune ; `main` fusionné ; 130 tests verts, 7 rouges et 3 en erreur sur l'ancien code ; contrôle indépendant sur 14 ordres de lignes |
+| `claude/communes-ligatures` | `780ea23` | GitHub | prête : six points traités ; 390 tests verts, 35 rouges sur le code de `12e6c20` ; 0 écart sur 200 000 libellés tirés au hasard ; `main` pas encore fusionné (sans conflit) |
+| `claude/mots-cles-meme-repli` | `e59cdb4` | **locale** (`.claude/worktrees/agent-a78292c1b6255b195`) | prête : un seul repli pour l'index, le motif, le surlignage et l'extrait ; 238 tests verts, 11 cas rouges sur `main` ; surcoût du motif SQL +8 à +19 % mesuré par la session ; « 45m » ne trouve plus « 45m² » |
+| `claude/chat-test-double-envoi-stable` | `8c9c12e` | **locale** (`agent-a4b03ff6d49772eba`) | test instable de `main` corrigé et vérifié ; dernier complément en cours (suppression d'une conversation, `pool.close`) |
+| `claude/voitures-cle-modele` | `be00de7` | **locale** (`.claude/worktrees/voitures-cle-modele`) | renvoyée à l'agent : test des tirets manquant, graphies à garder en mémoire (coût proportionnel au nombre de voitures), `filters.py` et `freshness.py`, caractères invisibles, boîte de vitesses |
+| `claude/vente-comparable-espaces` | `6ea8355` | GitHub | relue ; en attente du choix du propriétaire : A (traduction exacte en SQL, ~750 lignes) ou B (recommandé : une vente non relue n'est pas comparable tant que le magasin ne l'a pas relue) ; conflit avec `main` sur `tests/test_sale_read.py` |
+| `claude/clickhouse-lot-1` | `3b307fd` | GitHub | en réserve, pas de PR |
+
+Conflits à prévoir entre branches (régler sur celle qui entre en second, en fusionnant
+`main`) : tri DVF × communes sur 7 fichiers (`coverage.py`, `insee.py`,
+`property_tax.py`, `tools/map_communes.py`, `tools/price_history.py`, `web/data.py`,
+`yields.py` ; dans `web/data.communes`, garder un choix déterministe du nom et le
+`, code_commune` en fin de tri) ; curseurs × communes et curseurs × voitures sur
+`arpent/duck.py` ; communes × voitures sur `duck.py`, `store.py`, `web/data.py` ;
+tri DVF × curseurs sur `tests/test_insee.py`.
+
+Vu, pas encore confié : la requête des annonces notées (> 3 s pour ~1 500 annonces), à
+mesurer une fois le tri DVF dans `main` ; un test de `main` qui dépend du tirage
+(`test_sale_read.py::test_any_ads_get_the_answers_of_before`, « vıager » avec un i sans
+point), que les voies A et B de la vente comparable corrigent toutes deux.
+
+Le disque est partagé entre agents (22 Go libres à 19 h) :
+`/tmp/claude-0/s/216667160537/scratchpad/rangees` (12 Go, bases de mesure du tri DVF)
+peut être supprimé si la place manque.
+
+## Mise à jour du 29 décembre 2026, 15 h 10 UTC (dépassée par celle de 19 h pour l'état des PR)
 
 Le propriétaire a dit « go pr » : sept PR ont été ouvertes vers `main`, la session y
 est abonnée (`subscribe_pr_activity`) et les fusionne en *squash* dès que tous les
