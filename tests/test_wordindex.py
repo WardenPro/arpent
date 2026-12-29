@@ -557,6 +557,29 @@ def test_a_failing_index_file_is_closed(db, monkeypatch):
     assert Side.closed
 
 
+def test_a_write_does_not_wait_long_for_a_locked_index(db, monkeypatch, caplog):
+    """Another writer holds the index: the ads are written, after the index's
+    own wait and not sqlite3's five seconds, and are left to index."""
+    store.upsert_listings([_listing("a")], path=db)
+    monkeypatch.setattr(wordindex, "_WRITE_WAIT_S", 0.2)
+    writer = _raw(wordindex.side_path(db))
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        with store._connect(db) as conn:
+            conn.execute("UPDATE listings SET title = 'Piscine' WHERE id = 'a'")
+            started = time.monotonic()
+            with caplog.at_level(logging.WARNING, logger="arpent.wordindex"):
+                assert wordindex.drain(conn, db) == 0
+            waited = time.monotonic() - started
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    assert 0.15 < waited < 4
+    assert _stale(db) == {"a": 0}
+    assert [r.getMessage() for r in caplog.records] == [
+        "word index: write undone (OperationalError: database is locked)"]
+
+
 # ----------------------------------------------------------------- reading
 
 def test_stale_ads_are_never_answered_for_by_the_index(db):

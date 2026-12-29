@@ -203,6 +203,7 @@ def _open_side(path: Path) -> sqlite3.Connection:
 
 
 def _text(stored: Optional[bytes]) -> str:
+    # equivalent mutant: codec names are case-insensitive
     return (stored or b"").decode("utf-8")
 
 
@@ -256,6 +257,7 @@ def _drain(conn: sqlite3.Connection, side: sqlite3.Connection, signature: str, l
     agree = here is not None and there is not None and (here[0], signature) == tuple(there)
     if not agree:
         # The two files do not tell the same story, or tell it in another fold.
+        # equivalent mutant: SQL keywords, names and FTS5 commands are case-insensitive
         side.execute("INSERT INTO words (words) VALUES ('delete-all')")
         # equivalent mutant: SQL keywords and names are case-insensitive
         side.execute("DELETE FROM docs")
@@ -351,7 +353,9 @@ def lookup(path: Path, match: str) -> Optional[tuple[list[str], list[str]]]:
             # One more than what is read, to tell that there are more.
             stale = [r[0] for r in main.execute(
                 # equivalent mutant: SQL keywords and names are case-insensitive
-                "SELECT id FROM word_stale LIMIT ?", (MAX_STALE + 1,))]
+                "SELECT id FROM word_stale LIMIT ?",
+                # equivalent mutant: any limit above MAX_STALE tells that there are more
+                (MAX_STALE + 1,))]
         finally:
             main.close()
         if triggers != len(_TRIGGERS) or mark is None or len(stale) > MAX_STALE:
