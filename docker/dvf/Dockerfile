@@ -1,12 +1,17 @@
-FROM python:3.12-slim
+# Same Python base as deploy/Dockerfile (same digest).
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # duckdb pulls a single wheel; no system libs needed.
-RUN pip install --no-cache-dir duckdb==1.1.3
+# Same version as deploy/requirements.lock: both open dvf.duckdb. Dependabot does
+# not follow this line; tests/test_config_files.py fails when the lock moves.
+RUN pip install --no-cache-dir duckdb==2.0.0
 
 WORKDIR /app
 COPY build_dvf.py /app/build_dvf.py
-# The name of each commune, for the grid and the sections.
+# The name of each commune, for the sales, the grid and the sections.
 COPY build_names.py /app/build_names.py
+# H3 grid of the map (table dvf_h3), aggregated from the sales just ingested.
+COPY build_h3.py /app/build_h3.py
 # Cadastral sections: medians per section + Etalab outlines (~10 MB per department).
 COPY build_sections.py /app/build_sections.py
 # Stations (SNCF) and schools (Annuaire de l'éducation), ~4 MB of downloads.

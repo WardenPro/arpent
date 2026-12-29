@@ -18,6 +18,18 @@ collecte. La carte du site et les alertes réutilisent les filtres SQL de
 `tools/cache_search.py`. Le cache de réponses à durée limitée (`cache.py`)
 est distinct du stockage des annonces et de leur historique (`store.py`).
 
+Une recherche par mots-clés ne relit pas le texte de toutes les annonces :
+`wordindex.py` tient, dans `listings.db.words` à côté de `listings.db`, un
+index plein texte (FTS5) des mots de chacune. Trois déclencheurs SQL de
+`listings.db` notent dans `word_stale` toute annonce écrite, modifiée ou
+supprimée, quel que soit le programme ; `store.upsert_listings` puis le worker
+indexent ces annonces. La recherche lit l'index avec `sqlite3` en lecture
+seule, passe les identifiants trouvés à DuckDB, et laisse le motif de
+`tools/keywords.py` décider pour ce que l'index ne tranche pas : un groupe de
+mots (l'index dit qu'ils sont proches, le motif vérifie l'ordre) et les
+annonces pas encore indexées. Sans index, ou avec un index en retard, le motif
+lit tous les textes, comme avant.
+
 ## Où travailler
 
 | Besoin | Emplacement | Responsabilité |
@@ -31,6 +43,7 @@ est distinct du stockage des annonces et de leur historique (`store.py`).
 | Changer les lectures de la carte | `web/data.py` et `duck.py` | SQL de lecture et connexion DuckDB. |
 | Changer la carte historique | `web/app.py`, `web/static/` | Routes Starlette et interface servie sur `/legacy`. |
 | Changer la recherche dans le cache | `tools/cache_search.py`, `tools/keywords.py` | Une seule fonction derrière l'outil MCP `search_cache` et `GET /api/v1/listings`. |
+| Changer la recherche par mots-clés | `tools/keywords.py`, `wordindex.py` | Le motif de `keywords.pattern` définit ce qu'un mot-clé trouve ; l'index des mots (`listings.db.words`) choisit les annonces dont le texte est relu. `tests/test_keyword_index.py` compare les deux chemins. |
 | Changer le site web (API) | `api/main.py`, `api/routers/`, `api/spa.py` | Routes `/api/v1/*`, sondes, service de la SPA. |
 | Changer le site web (front) | `frontend/src/` | React + Vite + TS ; `npm run build` écrit dans `api/static/`. |
 | Changer les écritures | `search_index.py`, `store.py`, `indexer/` | Champs communs au MCP et à l’indexeur, historique des prix et retraits. |
@@ -167,6 +180,16 @@ conversation le dit. À l’arrêt de l’API, les réponses en cours sont close
 qu’elles ont déjà écrit. `CHAT_BUDGET_S` accorde 10 minutes aux outils, puis
 `ANSWER_MARGIN_S` réserve 2 minutes à la réponse. Une demande d’arrêt marque
 le tour `stopped` en base et conserve ce qui a déjà été écrit.
+Une conversation n’a qu’une réponse en cours à la fois, et c’est la base qui le
+garantit : un index unique partiel (`uq_agent_runs_chat_pending`) y refuse une
+seconde exécution en file ou en cours. Deux envois simultanés, même reçus par deux
+processus de l’API, n’en démarrent donc qu’une ; l’autre reçoit le 409 habituel.
+Les questions d’une personne se comptent une à la fois : qui en ajoute une (un
+message, une question en arrière-plan, l’occurrence d’une planification) tient
+d’abord la ligne de la personne en base (`quota.held`), compte, puis écrit. Des
+demandes arrivées au même instant, dans l’API ou le worker, ne passent donc ni le
+quota de questions ni le plafond de 5 questions en attente ; le coût et les tokens
+du mois, connus seulement après la réponse, peuvent toujours finir un peu au-dessus.
 
 1. **Questions en arrière-plan** — `POST /api/v1/agents/{agent_id}/runs` met
    la question en file dans `agent_runs`. Le worker y répond dans une nouvelle

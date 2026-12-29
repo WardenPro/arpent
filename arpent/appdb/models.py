@@ -15,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text as sql_text,
     true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -416,6 +417,10 @@ class PushSubscription(Base):
     created_at: Mapped[int] = mapped_column(Integer, default=now)
 
 
+# The statuses of `runs.PENDING`, as the predicate of a partial index.
+_RUN_PENDING = "status IN ('queued', 'running')"
+
+
 class AgentRun(Base):
     """A question put to an agent to be answered in the background, by the
     worker rather than during an HTTP request (long dossiers, many listings).
@@ -430,7 +435,13 @@ class AgentRun(Base):
     __table_args__ = (Index("ix_agent_runs_status_created", "status", "created_at"),
                       Index("ix_agent_runs_user_created", "user_id", "created_at"),
                       # A schedule answers each of its occurrences once, whoever runs the worker.
-                      Index("uq_agent_runs_occurrence", "schedule_id", "scheduled_for", unique=True))
+                      Index("uq_agent_runs_occurrence", "schedule_id", "scheduled_for", unique=True),
+                      # One answer at a time in a conversation, whichever request or process
+                      # asks (`turns.begin`). Runs without a conversation are not concerned:
+                      # NULLs are distinct in a unique index.
+                      Index("uq_agent_runs_chat_pending", "chat_id", unique=True,
+                            sqlite_where=sql_text(_RUN_PENDING),
+                            postgresql_where=sql_text(_RUN_PENDING)))
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))

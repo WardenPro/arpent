@@ -6,7 +6,11 @@ knows exists — or, worse, one a deployment copies without its warning.
 """
 from __future__ import annotations
 
+import importlib.util
+import json
+import os
 import re
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,6 +73,7 @@ def test_every_image_is_pinned_by_digest():
     # scripts/verify.py: the images the required CI jobs run (gitleaks, actionlint, hadolint).
     files = [ROOT / "deploy" / "Dockerfile", ROOT / "deploy" / "compose.yml",
              ROOT / ".devcontainer" / "Dockerfile", ROOT / ".devcontainer" / "coder" / "Dockerfile",
+             ROOT / "docker" / "dvf" / "Dockerfile",
              ROOT / "scripts" / "verify.py", *_workflows()]
     loose = [f"{f.name}: {ref}" for f in files for ref, pinned in _image_refs(f.read_text()) if not pinned]
     assert not loose, f"images non épinglées par digest : {loose}"
@@ -84,3 +89,73 @@ def test_the_pin_check_sees_loose_images():
     assert _image_refs('docker run --rm -v "$PWD:/w" grafana/k6:1.8.3 run') == [("grafana/k6:1.8.3", False)]
     assert _image_refs(f"image: caddy:2@sha256:{'a' * 64}") == [("caddy:2", True)]
     assert _image_refs("-t http://127.0.0.1:8010 -v ./Caddyfile:/etc/caddy/Caddyfile:ro") == []
+
+
+# --- The standalone DVF builder image (docker/dvf): its build context is not a
+# package, so a script it does not COPY is only reported as « missing — skipping »
+# at run time, and the sales are built without that reference.
+def _copied_into(dockerfile: Path, image_dir: Path) -> None:
+    """Lay out in `image_dir` what the Dockerfile copies, and nothing else."""
+    for line in dockerfile.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("COPY "):
+            continue
+        *sources, target = line.split()[1:]
+        for pattern in sources:
+            found = sorted(dockerfile.parent.glob(pattern))
+            assert found, f"COPY sans fichier : {pattern}"
+            for source in found:
+                name = source.name if target.endswith("/") else Path(target).name
+                shutil.copy(source, image_dir / name)
+
+
+def test_the_dvf_image_holds_every_script_its_entrypoint_runs(tmp_path, monkeypatch, capsys):
+    dockerfile = ROOT / "docker" / "dvf" / "Dockerfile"
+    _copied_into(dockerfile, tmp_path)
+    command = re.search(r"^ENTRYPOINT (\[.*\])$", dockerfile.read_text(encoding="utf-8"), re.M)
+    script = tmp_path / Path(json.loads(command.group(1))[-1]).name
+    assert script.exists(), f"ENTRYPOINT non copié : {script.name}"
+
+    loaded: list[str] = []
+    spec_from_file = importlib.util.spec_from_file_location
+
+    def spec_without_network(name, path, *args, **kwargs):
+        spec = spec_from_file(name, path, *args, **kwargs)
+        execute = spec.loader.exec_module
+
+        def exec_module(module):
+            execute(module)
+            module.build = lambda *a, **kw: loaded.append(name)
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+    entry_spec = spec_from_file("dvf_image_entrypoint", script)
+    entry = importlib.util.module_from_spec(entry_spec)
+    entry_spec.loader.exec_module(entry)
+    monkeypatch.setattr(importlib.util, "spec_from_file_location", spec_without_network)
+    monkeypatch.setattr(entry, "fetch_published_files", lambda: {2025: "unused"})
+    monkeypatch.setattr(entry, "_download", lambda *args: False)
+    for name in [n for n in os.environ if n.startswith("DVF_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
+    monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path))
+
+    entry.main()
+
+    out = capsys.readouterr().out
+    # The entrypoint only reports a script it cannot find, or cannot import.
+    skipped = [line for line in out.splitlines()
+               if "missing — skipping" in line or " failed (" in line]
+    assert not skipped, f"étapes que l'image ne sait pas faire : {skipped}"
+    # Guards the stub itself: a run that loads nothing would pass the check above.
+    assert loaded, out
+
+
+def test_the_dvf_image_writes_the_database_with_the_deployed_duckdb():
+    # The image and the deployment share dvf.duckdb, and an older DuckDB cannot
+    # open a file a newer one created (1.1.3 rejects what 2.0.0 writes).
+    pin = re.compile(r"\bduckdb==([\w.]+)")
+    image = pin.findall((ROOT / "docker" / "dvf" / "Dockerfile").read_text(encoding="utf-8"))
+    deployed = pin.findall((ROOT / "deploy" / "requirements.lock").read_text(encoding="utf-8"))
+    assert len(deployed) == 1
+    assert image == deployed
