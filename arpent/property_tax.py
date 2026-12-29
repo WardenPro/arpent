@@ -37,7 +37,7 @@ import logging
 import math
 from typing import Any, Optional
 
-from .duck import commune_key, commune_sql
+from .duck import commune_key, commune_sql, town_name
 from .rents import ARRONDISSEMENTS
 from .tools.borrowing import _eur
 
@@ -98,8 +98,9 @@ def city_code(insee: str) -> str:
 
 def resolve(city: str, department: Optional[str] = None) -> list[dict]:
     """The communes of the REI named `city`, whatever its spelling
-    (`duck.commune_key`), at most ten. Several means the name is ambiguous."""
-    key = commune_key(city)
+    (`duck.commune_key`), at most ten. Several means the name is ambiguous.
+    A name typed as an ad's label (« Nancy 54000 ») is read as its town."""
+    key = commune_key(town_name(city))
     if key in _CITY_NAMES:
         code = _CITY_NAMES[key]
         return [{"insee": code, "commune": _DISPLAY[code], "department": code[:2]}]

@@ -31,7 +31,7 @@ import logging
 from contextlib import closing
 from typing import Any, Optional
 
-from .duck import commune_key, commune_sql
+from .duck import commune_key, commune_sql, town_name
 
 log = logging.getLogger(__name__)
 
@@ -113,8 +113,9 @@ def _connect() -> Any:
 
 def resolve(city: str, department: Optional[str] = None) -> list[dict]:
     """The communes of the reference named `city`, whatever its spelling
-    (`duck.commune_key`), at most ten. Several means the name is ambiguous."""
-    key = commune_key(city)
+    (`duck.commune_key`), at most ten. Several means the name is ambiguous.
+    A name typed as an ad's label (« Nancy 54000 ») is read as its town."""
+    key = commune_key(town_name(city))
     for code, name in _CITY_NAMES.items():
         if key == commune_key(name):
             return [{"insee": code, "commune": name, "department": code[:2]}]

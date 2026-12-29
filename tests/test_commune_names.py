@@ -937,6 +937,27 @@ def test_the_name_shown_for_a_label_is_of_the_same_town(label):
     assert duck.town_name(shown) == shown
 
 
+# A name typed with what a site writes after it, as an ad's page shows it.
+@pytest.mark.parametrize("typed", ["Nancy 54000", "Nancy-54000", "nancy 54000 Centre", "Nancy Cedex"])
+def test_the_rent_and_the_property_tax_of_a_town_typed_as_a_label(world, typed):
+    assert [c["insee"] for c in rents.resolve(typed)] == ["54395"]
+    assert [c["insee"] for c in property_tax.resolve(typed)] == ["54395"]
+    assert rents.estimate(city=typed, property_type="apartment", surface=50)["insee"] == "54395"
+    assert property_tax.estimate(city=typed, surface=60)["insee"] == "54395"
+
+
+async def test_the_tools_find_the_commune_typed_with_its_postcode(world):
+    from arpent import server
+
+    assert (await server.rent_estimate(city="Nancy 54000", surface=50))["insee"] == "54395"
+    assert (await server.property_tax_estimate(city="Nancy 54000", surface=60))["insee"] == "54395"
+
+
+def test_a_label_of_a_city_of_arrondissements_names_the_city(world):
+    assert [c["insee"] for c in rents.resolve("Paris 75011")] == ["75056"]
+    assert [c["insee"] for c in property_tax.resolve("Lyon 69003 Part-Dieu")] == ["69123"]
+
+
 def test_a_typed_label_gets_the_code_of_its_town_without_any_ad(world):
     y = yields.commune_yield(city="L'Haÿ-les-Roses 94240 Centre", with_cells=False)
     assert (y["insee"], y["rents"]["n"], y["sales"]["n_sales"]) == ("94038", 0, 5)
