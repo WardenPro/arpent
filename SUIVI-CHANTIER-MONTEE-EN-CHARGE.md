@@ -4,7 +4,7 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 29 décembre 2026, 19 h UTC (prime sur tout le reste de la note)
+## Mise à jour du 29 décembre 2026, 18 h 20 UTC (prime sur tout le reste de la note)
 
 `main` est à `3112220`. Cinq des sept PR sont fusionnées ; deux restent ouvertes.
 
@@ -41,11 +41,11 @@ mesurer une fois le tri DVF dans `main` ; un test de `main` qui dépend du tirag
 (`test_sale_read.py::test_any_ads_get_the_answers_of_before`, « vıager » avec un i sans
 point), que les voies A et B de la vente comparable corrigent toutes deux.
 
-Le disque est partagé entre agents (22 Go libres à 19 h) :
+Le disque est partagé entre agents (22 Go libres à 18 h 20) :
 `/tmp/claude-0/s/216667160537/scratchpad/rangees` (12 Go, bases de mesure du tri DVF)
 peut être supprimé si la place manque.
 
-## Mise à jour du 29 décembre 2026, 15 h 10 UTC (dépassée par celle de 19 h pour l'état des PR)
+## Mise à jour du 29 décembre 2026, 15 h 10 UTC (dépassée par celle de 18 h 20 pour l'état des PR)
 
 Le propriétaire a dit « go pr » : sept PR ont été ouvertes vers `main`, la session y
 est abonnée (`subscribe_pr_activity`) et les fusionne en *squash* dès que tous les
