@@ -915,9 +915,26 @@ def test_the_commune_of_a_code_dvf_does_not_name_is_the_town_of_its_ads(world):
     ("Nantes 44000 Centre-ville", "Nantes"), ("Lyon Cedex 03", "Lyon"),
     ("St-Étienne", "St-Étienne"), ("L'Haÿ-les-Roses\u00a094240", "L'Haÿ-les-Roses"),
     (None, ""),
+    # Whatever stands between the name and what town_key drops after it.
+    ("Nantes-44000", "Nantes"), ("Nantes - 44000 - Centre", "Nantes"),
+    ("Nantes\u201144000", "Nantes"), ("Nantes\u201044000", "Nantes"),
+    ("Nantes'44000", "Nantes"), ("Nantes’44000", "Nantes"), ("Nantes\t44000", "Nantes"),
+    ("Lyon-Cedex-03", "Lyon"), ("Lyon Cédex", "Lyon"), ("St-Louis-68300", "St-Louis"),
+    # Nothing to drop: only what surrounds the name goes.
+    ("Nantes -", "Nantes"), ("- Nantes", "Nantes"), ("-", ""), ("44000", "44000"),
+    ("Saint Cedex", "Saint"), ("Villeneuve-d'Ascq", "Villeneuve-d'Ascq"),
 ])
 def test_the_town_of_a_label_is_shown_as_the_site_spells_it(label, name):
     assert duck.town_name(label) == name
+
+
+@settings(max_examples=examples(400))
+@given(label=_LABELS | st.text(max_size=30))
+def test_the_name_shown_for_a_label_is_of_the_same_town(label):
+    """What is shown is looked up again: in a filter, a reference, a search."""
+    shown = duck.town_name(label)
+    assert duck.town_key(shown) == duck.town_key(label)
+    assert duck.town_name(shown) == shown
 
 
 def test_a_typed_label_gets_the_code_of_its_town_without_any_ad(world):
