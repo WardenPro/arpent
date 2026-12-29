@@ -40,7 +40,6 @@ def ads(tmp_path, monkeypatch) -> Iterator:
     monkeypatch.setenv("ARPENT_CARS", "1")
     monkeypatch.setattr(duck, "DVF_DB_PATH", str(dvf))
     monkeypatch.setattr(duck, "LISTINGS_DB", listings)
-    monkeypatch.setattr(duck, "_con", None)
     conn = sqlite3.connect(listings)
     conn.executescript(store._SCHEMA)
     conn.execute("PRAGMA synchronous=OFF")  # a throwaway file, written at every example
@@ -65,8 +64,7 @@ def ads(tmp_path, monkeypatch) -> Iterator:
     try:
         yield write
     finally:
-        conn.close()
-        duck.close()
+        conn.close()  # the site's connection is closed by conftest
 
 
 # What makes Python and SQL disagree about two strings: every kind of space,

@@ -152,13 +152,83 @@ def test_cli_reset_link_for_the_locked_out_admin(monkeypatch, capsys):
         cli.main(["reset-link", "--email", "ghost@b.fr"])
 
 
-@pytest.mark.parametrize(("value", "refused"), [(None, False), ("1", False), ("4", True), ("auto", True)])
-def test_the_api_refuses_several_workers(monkeypatch, value, refused):
-    if value is None:
+@pytest.mark.parametrize(("flag", "env", "workers"), [
+    (None, None, 1), (None, "", 1), (None, " 1 ", 1), (None, "4", 4), (2, None, 2), (3, "8", 3),
+    (1, "8", 1)])
+def test_the_number_of_workers_comes_from_the_flag_then_the_environment(monkeypatch, flag, env, workers):
+    if env is None:
         monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
     else:
-        monkeypatch.setenv("WEB_CONCURRENCY", value)
-    assert (cli.single_worker_problem() is not None) is refused
-    if refused:
-        with pytest.raises(SystemExit, match="un seul worker"):
-            cli.main(["--port", "8099"])
+        monkeypatch.setenv("WEB_CONCURRENCY", env)
+    assert cli.workers_wanted(flag) == workers
+
+
+@pytest.mark.parametrize(("flag", "env", "shown"), [
+    (None, "auto", "'auto'"), (None, "0", "'0'"), (None, "-2", "'-2'"), (None, "1.5", "'1.5'"),
+    (0, None, "'0'"), (-1, "4", "'-1'")])
+def test_a_number_of_workers_that_is_not_one_stops_the_start(monkeypatch, flag, env, shown):
+    if env is None:
+        monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+    else:
+        monkeypatch.setenv("WEB_CONCURRENCY", env)
+    with pytest.raises(SystemExit, match=f"nombre de workers invalide : {shown} "):
+        cli.workers_wanted(flag)
+
+
+def test_one_worker_needs_no_redis():
+    assert cli.workers_problem(1) is None
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_several_workers_are_refused_without_redis(monkeypatch, workers):
+    problem = cli.workers_problem(workers)
+    assert problem is not None
+    assert problem.startswith(f"{workers} workers demandés sans ARPENT_REDIS_URL")
+    assert f"multipliées par {workers}" in problem and "docs/EXPLOITATION.md" in problem
+    served = []
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: served.append(kw))
+    with pytest.raises(SystemExit, match="workers demandés sans ARPENT_REDIS_URL"):
+        cli.main(["--port", "8099", "--workers", str(workers)])
+    monkeypatch.setenv("WEB_CONCURRENCY", str(workers))
+    with pytest.raises(SystemExit, match="workers demandés sans ARPENT_REDIS_URL"):
+        cli.main(["--port", "8099"])
+    assert served == []  # refused before the port opens
+
+
+def test_several_workers_are_allowed_with_redis(shared_store, monkeypatch):
+    assert cli.workers_problem(4) is None
+    served = {}
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: served.update(kw, app=app))
+    cli.main(["--port", "8099", "--workers", "4"])
+    assert served["workers"] == 4
+    # Each worker builds the application itself, with its own logging.
+    assert (served["app"], served["factory"]) == ("arpent.api.__main__:worker_app", True)
+
+
+def test_one_worker_is_asked_of_uvicorn_whatever_its_own_default(monkeypatch):
+    served = {}
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: served.update(kw))
+    cli.main(["--port", "8099"])
+    assert served["workers"] == 1
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_a_redis_that_is_down_stops_the_start_whatever_the_workers(shared_store, monkeypatch, workers):
+    shared_store.down()
+    problem = cli.workers_problem(workers)
+    assert problem is not None and "Redis ne répond pas (ConnectionError)" in problem
+    served = []
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: served.append(kw))
+    with pytest.raises(SystemExit, match="Redis ne répond pas"):
+        cli.main(["--port", "8099", "--workers", str(workers)])
+    assert served == []
+
+
+def test_a_worker_sets_up_its_own_logging(monkeypatch):
+    from arpent import logs
+    from arpent.api import main as site
+
+    calls = []
+    monkeypatch.setattr(logs, "setup", lambda: calls.append("setup"))
+    assert cli.worker_app() is site.app
+    assert calls == ["setup"]
