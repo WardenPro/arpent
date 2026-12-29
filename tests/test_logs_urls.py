@@ -258,12 +258,15 @@ def test_scrub(text, expected):
 # (N² steps) holds the event loop for seconds, under the handler's lock.
 
 def cost(text: str, of=logs.scrub) -> float:
-    """Seconds for one call, the best of a few: a busy machine only adds time."""
+    """Seconds of processor for one call, the best of a few. Not seconds on the
+    clock: with the whole suite on every CPU, a call of some milliseconds is
+    set aside for longer than it runs, a call of some microseconds is not, and
+    the ratio of the two then says nothing of the code."""
     runs = []
     for _ in range(7):
-        start = time.perf_counter()
+        start = time.thread_time()
         of(text)
-        runs.append(time.perf_counter() - start)
+        runs.append(time.thread_time() - start)
     return min(runs)
 
 
