@@ -988,7 +988,10 @@ def query_cohort_immo(
     if zipcode:
         where.append("zipcode = ?"); params.append(zipcode)
     elif city:
-        where.append("LOWER(city) = LOWER(?)"); params.append(city)
+        # The site's label (« Épinal 88000 Centre ») against the town as asked.
+        # NULLIF: a name with no key (« - ») is not the ads that carry no town.
+        # equivalent mutant: SQLite ignores the case of a function and of a column
+        where.append("nullif(town_key(city), '') = ?"); params.append(town_key(city))
     elif department:
         where.append("department = ?"); params.append(department)
     if surface_min is not None:

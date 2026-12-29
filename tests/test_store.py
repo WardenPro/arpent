@@ -704,6 +704,48 @@ def test_a_removed_flat_stays_in_the_immo_cohort(db):
     assert got == {"sold"}
 
 
+def _flats_of(db, towns: dict[str, str | None]) -> None:
+    """One flat for sale per id, in the town as its site writes it."""
+    store.upsert_listings([
+        (Listing(site="leboncoin", id=lid, url=f"https://www.leboncoin.fr/ad/{lid}",
+                 title="Appartement", price=Money(amount=150_000.0),
+                 location=Location(city=label, zipcode=None)),
+         {"kind": "for_sale", "property_type": "apartment", "surface": 60.0,
+          "department": "88"})
+        for lid, label in towns.items()], path=db)
+
+
+@pytest.mark.parametrize("typed", [
+    "Épinal", "épinal", "Epinal", "EPINAL", "Épinal 88000", "\u00a0epinal ",
+])
+def test_the_immo_cohort_of_a_town_whatever_the_keyboard_and_the_label(db, typed):
+    _flats_of(db, {"plain": "Épinal", "postcode": "Épinal 88000", "district": "ÉPINAL 88000 Centre",
+                   "longer": "Épinal-sur-Moselle 88190", "elsewhere": "Remiremont 88200",
+                   "nowhere": None})
+    got = {r["id"] for r in store.query_cohort_immo(city=typed, path=db)}
+    assert got == {"plain", "postcode", "district"}
+
+
+def test_the_immo_cohort_reads_ligature_hyphens_and_saint_of_a_town(db):
+    _flats_of(db, {"oe": "Vandœuvre-lès-Nancy 54500", "st": "Saint-Dié-des-Vosges 88100",
+                   "apostrophe": "L'Haÿ-les-Roses"})
+    for typed, lid in (("Vandoeuvre les Nancy", "oe"), ("St Dié des Vosges", "st"),
+                       ("l’hay les roses", "apostrophe")):
+        assert [r["id"] for r in store.query_cohort_immo(city=typed, path=db)] == [lid]
+
+
+def test_a_town_that_names_nothing_has_no_immo_cohort(db):
+    """« - » has no key, and neither has an ad without a town: they are not each other's."""
+    _flats_of(db, {"named": "Épinal 88000", "nowhere": None, "blank": " "})
+    assert store.query_cohort_immo(city="-", path=db) == []
+    assert store.query_cohort_immo(city="-", department="88", path=db) == []
+    # The town comes before the department, as it did.
+    assert [r["id"] for r in store.query_cohort_immo(
+        city="epinal", department="54", path=db)] == ["named"]
+    assert {r["id"] for r in store.query_cohort_immo(department="88", path=db)} == {
+        "named", "nowhere", "blank"}
+
+
 # ---------- several programs on one file ----------
 
 def v9_file(path):
