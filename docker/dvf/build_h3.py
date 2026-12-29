@@ -73,8 +73,10 @@ def _sibling(name: str):
 
 
 # The name of each commune, the same as the site's (arpent/commune_names.py).
+# Counted in a statement of its own, before the grid: in one query with it, the
+# two passes over the sales ran at once and the memory of one added to the other's.
 _names = _sibling("build_names")
-NAMES_SQL = _names.reference_names_sql()
+NAMES_SQL = f"CREATE OR REPLACE TEMP TABLE commune_names AS {_names.reference_names_sql()}"
 _CELL_CODE = _names.most_sales_code("cells.codes")
 
 CLEAN_SQL = f"""
@@ -94,7 +96,6 @@ SELECT * FROM (
 BUILD_SQL = f"""
 CREATE OR REPLACE TABLE dvf_h3 AS
 WITH clean AS ({CLEAN_SQL}),
-names AS ({NAMES_SQL}),
 cells AS (
 SELECT
     r.res::UTINYINT                              AS res,
@@ -119,7 +120,7 @@ GROUP BY 1, 2, 3, 4
 )
 SELECT cells.* EXCLUDE (codes), names.nom_commune AS commune,
        {_CELL_CODE} AS code_commune
-FROM cells LEFT JOIN names ON names.code_commune = {_CELL_CODE}
+FROM cells LEFT JOIN commune_names AS names ON names.code_commune = {_CELL_CODE}
 ORDER BY {ORDER}
 """
 
@@ -189,6 +190,7 @@ def build(path: Path) -> int:
     # No index on (res, lat, lng) any more: DuckDB never read it (a rectangle
     # is a sequential scan with or without it, an ART index on several columns
     # serves no range), and it weighed nearly as much as the table.
+    con.execute(NAMES_SQL)
     con.execute(BUILD_SQL)
     _mark(con)
     print(f"built in {time.time() - t0:.1f}s")
