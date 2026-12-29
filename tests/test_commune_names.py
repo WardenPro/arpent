@@ -37,7 +37,7 @@ from arpent import (
 from arpent.adapters.leboncoin import listing_from_ad
 from arpent.duck import commune_key, commune_sql
 from arpent.indexer.area import _extra
-from arpent.tools import map_communes, price_history
+from arpent.tools import map_communes, price_history, query_parse
 from arpent.web import data
 
 from . import test_property_tax as rei
@@ -920,3 +920,26 @@ def test_the_map_centres_on_a_city_whose_ads_name_an_arrondissement(labelled):
     _publish("75", _lbc_rental(400, "Paris 15e Arrondissement 75015", lat=48.84, lng=2.29))
     assert map_communes.place("Paris")["bbox"] == [2.29, 48.84, 2.29, 48.84]
     assert map_communes.place("Atlantide") is None
+
+
+def test_the_parser_names_a_town_that_only_its_ads_know(labelled):
+    for text in ("appartement à louer à nantes", "studio Nantes"):
+        assert query_parse.parse(text)["filters"]["city"] == "Nantes"
+    assert query_parse.dvf_commune_lookup("NANTES") == "Nantes"
+    # DVF's spelling still wins where DVF knows the commune.
+    assert query_parse.dvf_commune_lookup("nancy") == "Nancy"
+    assert query_parse.dvf_commune_lookup("vandoeuvre les nancy") == "Vandœuvre-lès-Nancy"
+
+
+@pytest.mark.parametrize("label,typed,spelled", [
+    ("Saint-Louis 68300 Bourgfelden", "saint louis", "Saint-Louis"),
+    ("Saint-Louis Cedex 2", "saint louis", "Saint-Louis"),
+    ("St-Louis", "st louis", "St-Louis"),
+    ("Mulhouse\u00a068100", "mulhouse", "Mulhouse"),
+    ("Paris 15e Arrondissement 75015", "paris", "Paris"),
+])
+def test_the_parser_spells_a_town_as_its_ads_do_without_their_tail(
+        labelled, label, typed, spelled):
+    _publish("68", _lbc_rental(400, label))
+    assert query_parse.dvf_commune_lookup(typed) == spelled
+    assert query_parse.parse(f"maison {typed}")["filters"]["city"] == spelled

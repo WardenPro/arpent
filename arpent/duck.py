@@ -156,6 +156,15 @@ def town_key(name: Optional[str]) -> str:
     return re.sub(_SAINT, r"saint\1", key, flags=re.ASCII)
 
 
+def town_name(label: str) -> str:
+    """The town of an ad's label as its site spells it, to be shown: what
+    `town_key` drops from the end is dropped, nothing is folded."""
+    name = " ".join(label.split())
+    for tail in (_POSTCODE_TAIL, _CEDEX_TAIL):
+        name = re.sub(tail, "", name, flags=re.IGNORECASE)
+    return name
+
+
 def town_sql(column: Literal["city"], *, parent: bool = False) -> str:
     """The SQL equivalent of town_key; with `parent`, an arrondissement of
     Paris, Lyon or Marseille is read as its city.

@@ -404,32 +404,43 @@ def parse(text: str, lookup: Optional[CommuneLookup] = None) -> dict[str, Any]:
 def _communes(phrases: list[str]) -> dict[str, str]:
     """Look up all phrases together. Normalize each distinct town once, rather
     than every cell of the grid once per phrase. Outside DVF (e.g. Mulhouse),
-    active listings supply the spelling. The longest match still wins in _city."""
+    active listings supply the spelling: the town of their site's label
+    (`duck.town_key`). The longest match still wins in _city."""
     if not phrases:
         return {}
-    from ..duck import commune_sql, query
+    from ..duck import commune_sql, query, town_key, town_name, town_sql
 
-    # Only the fixed SQL for the column is interpolated. The phrases are bound below.
+    # Only the fixed SQL for the columns is interpolated. The phrases are bound below.
     name = commune_sql("commune", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    town = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    towns = {phrase: town_key(phrase) for phrase in phrases}
+    # Grouped first: each name is keyed once, not once per sale cell or ad.
     rows = query(
-        f"""WITH names AS MATERIALIZED (
-                SELECT commune, sum(n) AS weight, 0 AS source
-                FROM dvf_h3 WHERE res = 8 GROUP BY commune
-                UNION ALL
-                SELECT city, count(*), 1 FROM lbc.listings
+        f"""WITH communes AS MATERIALIZED (
+                SELECT commune, sum(n) AS weight FROM dvf_h3 WHERE res = 8 GROUP BY commune
+            ), labels AS MATERIALIZED (
+                SELECT city, count(*) AS weight FROM lbc.listings
                 WHERE kind IN ('for_sale', 'for_rent') AND removed_at IS NULL GROUP BY city
+            ), names AS MATERIALIZED (
+                SELECT commune, {name} AS name, weight, 0 AS source FROM communes
+                UNION ALL
+                SELECT city, {town}, weight, 1 FROM labels
             )
-            SELECT commune, {name} AS name FROM names
-            WHERE name IN (SELECT unnest(?))
+            SELECT commune, name, source FROM names
+            WHERE (source = 0 AND name IN (SELECT unnest(?)))
+               OR (source = 1 AND name IN (SELECT unnest(?)))
             ORDER BY source, weight DESC, commune""",  # nosec B608
-        (phrases,),
+        (phrases, list(towns.values())),
     )
-    names: dict[str, str] = {}
+    dvf: dict[str, str] = {}
+    ads: dict[str, str] = {}
     for r in rows:
+        names, spelled = (ads, town_name(r["commune"])) if r["source"] else (dvf, r["commune"])
         # equivalent mutant: re.I ignores the case of the arrondissement suffix in the pattern.
         names.setdefault(r["name"], re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "",
-                                           r["commune"], flags=re.I))
-    return names
+                                           spelled, flags=re.I))
+    return {phrase: dvf.get(phrase) or ads[key] for phrase, key in towns.items()
+            if phrase in dvf or key in ads}
 
 
 def dvf_commune_lookup(phrase: str) -> Optional[str]:
