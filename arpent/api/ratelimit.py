@@ -121,6 +121,7 @@ class RateLimiter:
         What comes back otherwise names the attempt (and is truthy):
         `give_back` takes it to uncount this attempt, where it turns out not
         to be one the limit is about."""
+        # equivalent mutant: any length (None: 32 bytes) does, the name only has to be unique
         attempt = secrets.token_hex(8)
         if redis_store.enabled():
             names = self._shared(keys)
@@ -151,6 +152,7 @@ class RateLimiter:
             def uncount(r: Any) -> None:
                 # Not a transaction: a Redis at its memory ceiling refuses whatever
                 # is queued in a MULTI, and each removal stands on its own.
+                # equivalent mutant: None is as falsy as False
                 pipe = r.pipeline(transaction=False)
                 for name in names:
                     pipe.zrem(name, attempt)

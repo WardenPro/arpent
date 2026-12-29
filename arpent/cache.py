@@ -140,6 +140,7 @@ class TTLCache:
         def get(r: Any) -> tuple[Optional[str], int]:
             # One round trip, not one transaction: a Redis at its memory ceiling
             # refuses whatever is queued in a MULTI, reads included.
+            # equivalent mutant: None is as falsy as False
             blob, ttl_ms = r.pipeline(transaction=False).get(name).pttl(name).execute()
             return blob, ttl_ms
 

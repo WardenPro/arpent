@@ -187,6 +187,29 @@ def counted_in(request, monkeypatch):
 
 
 @pytest.fixture
+def refuse_transactions(shared_store, monkeypatch):
+    """Call it and the Redis of the test refuses what is queued in a MULTI, as a
+    real one does at its memory ceiling (`fill_redis`, which fakeredis has not):
+    for the reads and removals that must go on there."""
+    import redis
+
+    from arpent import redis_store
+
+    def refuse() -> None:
+        client = redis_store.client()
+        real = client.pipeline
+
+        def pipeline(transaction: bool = True, shard_hint: str | None = None):
+            if transaction:
+                raise redis.OutOfMemoryError("command not allowed when used memory > 'maxmemory'")
+            return real(transaction=False)
+
+        monkeypatch.setattr(client, "pipeline", pipeline)
+
+    return refuse
+
+
+@pytest.fixture
 def fill_redis(shared_store):
     """Call it and the real Redis is above its memory ceiling, refusing to store
     more instead of evicting (`noeviction`, as deploy/compose.yml sets it).

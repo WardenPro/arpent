@@ -212,6 +212,14 @@ def test_a_key_expires_with_its_last_attempt(shared_store):
     assert shared_store.direct.exists(*short._shared(("gone",))) == 0
 
 
+def test_a_place_is_given_back_where_transactions_are_refused(shared_store, refuse_transactions):
+    limiter = RateLimiter("t", limit=2, window_s=60)
+    mine = limiter.take("k", "other")
+    refuse_transactions()
+    limiter.give_back(mine, "k", "other")
+    assert (counted(limiter, shared_store, "k"), counted(limiter, shared_store, "other")) == (0, 0)
+
+
 def test_redis_holds_no_address_and_no_email(shared_store):
     limiter = RateLimiter("login", limit=5, window_s=60)
     limiter.take("ip:203.0.113.7", "email:someone@example.org")
@@ -234,6 +242,7 @@ def test_a_redis_that_is_down_refuses_and_says_so_without_its_url(shared_store, 
         # The person is already in: said, not refused.
         limiter.reset("k")
         limiter.give_back(mine, "k")
+    assert str(refused.value) == "login"  # which limit, never why: the URL stays out
     assert refused.value.__suppress_context__
     said = caplog.text + str(refused.value)
     assert "s3cret-pass" not in said and "127.0.0.1" not in said

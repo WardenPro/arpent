@@ -101,6 +101,7 @@ class Writer:
         # The head goes first and at once: a reader never finds a stream without
         # it, and finds one as soon as the turn has started.
         entries = [{"head": json.dumps({"baseline": self.baseline})}]
+        # equivalent mutant: None is as falsy as False, and only the truth of it is read
         ended = False
         while True:
             try:
@@ -117,6 +118,7 @@ class Writer:
             while not self.queue.empty():
                 batch.append(self.queue.get_nowait())
             ended = None in batch
+            # equivalent mutant: ensure_ascii=None is as falsy as False
             entries = [{"event": json.dumps({"type": e.type, "data": e.data}, ensure_ascii=False)}
                        for e in merged(e for e in batch if e is not None)]
             if ended:
@@ -170,6 +172,7 @@ class Remote:
                 self.last = entry_id
                 if "end" in fields:
                     self.ended = True
+                    # equivalent mutant: `return` too, nothing is left to do after the end
                     break
                 if (ev := _event(fields)) is not None:
                     yield ev

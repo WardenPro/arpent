@@ -11,6 +11,7 @@ import asyncio
 import logging
 import time
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -360,6 +361,37 @@ async def test_the_memory_copy_never_outlives_the_redis_entry(db, shared_store):
     await restarted.get_or_set("k", factory)
     expires_at, _value = restarted._data["k"]
     assert before + 1 < expires_at <= time.time() + 2
+
+
+async def test_the_memory_copy_lasts_as_long_as_the_redis_entry(db, shared_store):
+    """What is left of the entry, to the millisecond Redis says: not less either.
+    A long life, so that a slow machine is far from the margin."""
+    factory, _ = _counted({"v": 1})
+    life = 1_000_000
+    before = time.time()
+    await TTLCache(ttl_seconds=60, disk_ttl_seconds=life).get_or_set("k", factory)
+    restarted = TTLCache(ttl_seconds=2 * life, disk_ttl_seconds=life)
+    await restarted.get_or_set("k", factory)
+    expires_at, _value = restarted._data["k"]
+    assert before + life - 60 < expires_at <= time.time() + life
+
+
+async def test_a_new_cache_asks_redis_whatever_the_clock_reads(db, shared_store, monkeypatch):
+    """No pause is running before a first failure, even where the monotonic
+    clock, whose origin is not defined, has barely started."""
+    factory, calls = _counted({"v": 1})
+    await TTLCache(ttl_seconds=60, disk_ttl_seconds=3600).get_or_set("k", factory)
+    monkeypatch.setattr(cache_module, "time", SimpleNamespace(monotonic=lambda: 0.0, time=time.time))
+    await TTLCache(ttl_seconds=60, disk_ttl_seconds=3600).get_or_set("k", factory)
+    assert len(calls) == 1
+
+
+async def test_a_redis_that_refuses_transactions_is_still_read(db, shared_store, refuse_transactions):
+    factory, calls = _counted({"v": 1})
+    await TTLCache(ttl_seconds=60, disk_ttl_seconds=3600).get_or_set("k", factory)
+    refuse_transactions()
+    assert await TTLCache(ttl_seconds=60, disk_ttl_seconds=3600).get_or_set("k", factory) == {"v": 1}
+    assert len(calls) == 1
 
 
 async def test_redis_expires_an_entry_by_itself(db, shared_store):

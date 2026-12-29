@@ -135,6 +135,7 @@ class Metrics:
         # The flush to come, and the loop it waits on: a timer left on a loop
         # that closed (a test client opens one per request) will never fire.
         self._timer: asyncio.TimerHandle | None = None
+        # equivalent mutant: not read before a timer exists, and set with it
         self._loop: asyncio.AbstractEventLoop | None = None
         self._flushing: set[asyncio.Task[bool]] = set()  # kept: a task nobody references can be collected
 

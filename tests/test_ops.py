@@ -65,11 +65,15 @@ def _site(monkeypatch) -> TestClient:
     return TestClient(main.create_app(), base_url="https://testserver")
 
 
-def _registry(client: TestClient) -> metrics.Registry:
+def _layer(client: TestClient) -> metrics.Metrics:
     layer = client.app.middleware_stack
     while not isinstance(layer, metrics.Metrics):
         layer = layer.app
-    return layer.registry
+    return layer
+
+
+def _registry(client: TestClient) -> metrics.Registry:
+    return _layer(client).registry
 
 
 def test_without_redis_each_process_counts_alone(monkeypatch):
@@ -134,6 +138,44 @@ def test_counts_reach_redis_by_themselves_within_the_flush_period(shared_store, 
         wait_for(lambda: shared_store.direct.hget("arpent:metrics", field) == "2")
         client.get("/healthz")  # and again: the timer is set anew
         wait_for(lambda: shared_store.direct.hget("arpent:metrics", field) == "3")
+
+
+async def test_a_flush_that_is_done_leaves_the_set_that_kept_its_task(shared_store):
+    layer = metrics.Metrics(app=None)
+    layer.registry.observe("GET", "/a", 200, 0.1)
+    layer._later()  # what the timer calls
+    (task,) = layer._flushing  # kept while it runs
+    assert await task is True
+    assert layer._flushing == set()  # or one task per period, for the life of the process
+
+
+def test_counts_given_back_are_added_to_those_counted_meanwhile():
+    """What `_flush` does when Redis did not take them: requests went on being
+    counted while it was asked."""
+    registry = metrics.Registry()
+    registry.observe("GET", "/a", 200, 0.2)
+    taken = registry.take()
+    registry.observe("GET", "/a", 200, 0.2)
+    registry.absorb(taken)
+    assert registry.requests == {("GET", "/a", 200): 2} and registry.counts == {("GET", "/a"): 2}
+    assert registry.sums[("GET", "/a")] == pytest.approx(0.4)
+    assert registry.buckets[("GET", "/a")] == [0, 0, 0, 2, 2, 2, 2, 2, 2, 2]
+
+
+def test_without_redis_no_flush_is_planned(monkeypatch):
+    with _site(monkeypatch) as client:
+        client.get("/healthz")
+        assert _layer(client)._timer is None
+
+
+def test_one_flush_is_planned_for_the_requests_of_a_period(shared_store, monkeypatch):
+    monkeypatch.setattr(metrics, "FLUSH_S", 3600.0)
+    with _site(monkeypatch) as client:
+        client.get("/healthz")
+        planned = _layer(client)._timer
+        assert planned is not None
+        client.get("/healthz")
+        assert _layer(client)._timer is planned  # not one more timer per request
 
 
 def test_redis_down_refuses_the_scrape_and_loses_no_count(shared_store, monkeypatch, caplog):

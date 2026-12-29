@@ -58,7 +58,9 @@ def limits_unavailable(request: Request, exc: Exception) -> JSONResponse:
     """The shared rate limits cannot be read (`ratelimit.Unavailable`): what they
     guard is refused, with a 503 that says to come back, never served uncounted."""
     return JSONResponse({"detail": "service momentanément indisponible, réessayez dans un instant"},
-                        status_code=503, headers={"Retry-After": str(LIMITS_RETRY_S)})
+                        status_code=503,
+                        # equivalent mutant: header names are not case-sensitive
+                        headers={"Retry-After": str(LIMITS_RETRY_S)})
 
 
 def create_app(*, require_auth: bool = True) -> FastAPI:

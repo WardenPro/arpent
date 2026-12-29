@@ -163,6 +163,23 @@ async def test_a_reader_looks_again_every_quarter_of_a_second(shared_store, monk
     await following.aclose()
 
 
+async def test_a_reader_waits_between_two_looks_until_the_end(shared_store, monkeypatch):
+    stream = relay.key(RUN)
+    shared_store.direct.xadd(stream, {"head": '{"baseline": 0}'})
+    remote = relay.open(RUN, no_alive)
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 2:
+            shared_store.direct.xadd(stream, {"end": "1"})
+
+    monkeypatch.setattr(relay, "asyncio", SimpleNamespace(to_thread=asyncio.to_thread, sleep=sleep))
+    async with asyncio.timeout(5):  # a reader that never waits would never get there
+        assert [e async for e in remote.events()] == []
+    assert slept == [relay.POLL_S] * 2  # after each look that found no end, and no other
+
+
 async def test_nothing_to_read_where_nothing_was_copied(shared_store, caplog):
     assert relay.open(RUN, no_alive) is None
     # A stream whose first entry is not a head is not a turn's copy.
@@ -249,8 +266,25 @@ async def test_a_reader_that_loses_redis_ends_its_stream(shared_store, monkeypat
     with caplog.at_level(logging.WARNING):
         async with asyncio.timeout(5):
             assert [e async for e in remote.events(15)] == []
-    assert f"turn {RUN}: Redis did not answer (ConnectionError), stream ended" in caplog.text
+    assert [r.getMessage() for r in caplog.records] == [
+        f"turn {RUN}: Redis did not answer (ConnectionError), stream ended"]
     assert not remote.ended
+
+
+async def test_a_followed_turn_that_is_silent_sends_the_stream_its_ping():
+    asked = []
+
+    async def events(every):
+        asked.append(every)
+        yield LoopEvent("ping")
+        yield token("a")
+
+    remote = SimpleNamespace(said=list, events=events)
+    head = {"question": "q", "started_at": "t", "baseline": 0}
+    assert [chunk async for chunk in chats._relayed(remote, head)] == [
+        chats._turn(head, []), chats.PING, chats._sse("token", {"text": "a"})]
+    assert asked == [chats.PING_S]
+    assert chats.PING.startswith(":")  # a comment of the stream, no event for the page
 
 
 # --- Two API processes -----------------------------------------------------------------------
