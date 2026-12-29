@@ -321,8 +321,12 @@ def _index(conn: sqlite3.Connection, side: sqlite3.Connection, listing_id: str) 
 
 def _read_only(path: Path) -> sqlite3.Connection:
     # mode=ro: a search never takes a write lock on either file.
-    con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=_READ_WAIT_S,
-                          isolation_level=None)
+    con = sqlite3.connect(
+        f"{path.resolve().as_uri()}?mode=ro",
+        # equivalent mutant: it only says whether sqlite3 adds a BEGIN before a
+        # write; this connection writes nothing and begins its own transaction
+        isolation_level=None,
+        uri=True, timeout=_READ_WAIT_S)
     con.execute("BEGIN")  # equivalent mutant: SQL keywords are case-insensitive
     return con
 
@@ -339,6 +343,7 @@ def lookup(path: Path, match: str) -> Optional[tuple[list[str], list[str]]]:
         try:
             # B608: `_NAMES` is this module's own table and trigger names.
             triggers = main.execute(
+                # equivalent mutant: SQL keywords and names are case-insensitive
                 "SELECT count(*) FROM sqlite_master "  # nosec B608
                 f"WHERE type = 'trigger' AND name IN ({_NAMES})").fetchone()[0]
             # equivalent mutant: SQL keywords and names are case-insensitive

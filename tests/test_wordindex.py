@@ -8,8 +8,10 @@ with words it no longer has.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
+import time
 
 import duckdb
 import pytest
@@ -613,6 +615,46 @@ def test_the_index_is_found_under_any_path(tmp_path):
     path = tmp_path / "dossier d'été #1?" / "listings.db"
     store.upsert_listings([_listing("a", "Vue mer")], path=path)
     assert _found(path, '"vue"') == (["a"], [])
+
+
+def test_the_index_is_read_by_an_sqlite_that_takes_uris_only_when_asked(db, monkeypatch, tmp_path):
+    """Some builds of SQLite read any « file:… » name as a URI (the system's on
+    Ubuntu), others only when asked to (the one of uv's Pythons): a name they
+    are not asked about is a file of that very name. Stand in for the second."""
+    store.upsert_listings([_listing("a", "Vue mer")], path=db)
+    real = sqlite3.connect
+
+    def connect(database, *args, uri=False, **kwargs):
+        if not uri:
+            database = os.path.join(".", database)  # an absolute path stays what it is
+        return real(database, *args, uri=bool(uri), **kwargs)
+
+    empty = tmp_path / "cwd"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    assert _found(db, '"vue"') == (["a"], [])
+    assert not list(empty.iterdir())
+
+
+def test_a_search_does_not_wait_long_for_a_locked_file(db, monkeypatch):
+    """A file held whole (out of WAL, an exclusive transaction stops readers):
+    the search gives up after its own wait, not sqlite3's five seconds, and
+    leaves the pattern to answer."""
+    store.upsert_listings([_listing("a", "Vue mer")], path=db)
+    monkeypatch.setattr(wordindex, "_READ_WAIT_S", 0.2)
+    writer = _raw(db)
+    assert writer.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    writer.execute("BEGIN EXCLUSIVE")
+    try:
+        started = time.monotonic()
+        assert wordindex.lookup(db, '"vue"') is None
+        waited = time.monotonic() - started
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    assert 0.15 < waited < 4
+    assert _found(db, '"vue"') == (["a"], [])
 
 
 def test_a_query_the_index_cannot_run_is_not_an_error(db, caplog):
