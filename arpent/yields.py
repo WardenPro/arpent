@@ -39,7 +39,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
-from .duck import commune_key, commune_sql, dvf_named, furnished_sql, query
+from .duck import dvf_named, furnished_sql, query, town_key, town_match
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -244,8 +244,8 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
     where = [f"kind IN {RENTAL_KINDS}", market_window_sql(), "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
-    # An ad's town against a name, both under the one key (duck.commune_key).
-    town = commune_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+    # An ad's town is the label of its site (« Nantes 44000 Centre ») against a
+    # name: both under duck.town_key.
     name = _commune_name(insee) if insee else None
     if insee and name:
         # L'indexeur n'écrit pas `insee_code` : une location indexée ne porte
@@ -253,14 +253,14 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
         # commune demandé par son code (le dossier) ne voyait aucune location.
         where.append(
             "(insee_code = ? OR (insee_code IS NULL AND department = ?"
-            f" AND {town} = ?))")
-        params += [insee, _department_of(insee), commune_key(name)]
+            f" AND {town_match()}))")
+        params += [insee, _department_of(insee), *[town_key(name)] * 2]
     elif insee:
         where.append("insee_code = ?")
         params.append(insee)
     else:
-        where.append(f"{town} = ?")
-        params.append(commune_key(city))
+        where.append(town_match())
+        params += [town_key(city)] * 2
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
@@ -308,8 +308,10 @@ def commune_yield(
     # city is set whenever insee is not: the first line of the function says so.
     # equivalent mutant: `if city` only narrows the type for mypy, since `city`
     # is always set when the code gets this far
-    code = insee or rent.get("insee") or (_insee_of(city) if city else None)
-    commune = rent.get("city") or city
+    # The typed name may carry what a site writes after a town (« Nancy 54000 »).
+    code = insee or rent.get("insee") or (_insee_of(town_key(city)) if city else None)
+    # Not an ad's `city` first: it is the label of its site, not a commune's name.
+    commune = (_commune_name(code) if code else None) or city or rent.get("city")
     n_rent = int(rent["n_rent"] or 0)
     # Too few rentals of ours: the « Carte des loyers » gives the commune's
     # rent instead, for flats unless told otherwise — and the sale side is
@@ -444,7 +446,7 @@ def _commune_sales(
         where.append("code_commune = ?")
         params.append(insee)
     else:
-        named, codes = dvf_named(city)
+        named, codes = dvf_named(town_key(city))
         where.append(named)
         params.extend(codes)
     if type_local:

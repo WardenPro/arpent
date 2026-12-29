@@ -23,7 +23,16 @@ import duckdb
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from arpent import coverage, duck, insee, opendata, property_tax, rents, store, yields
+from arpent import (
+    coverage,
+    duck,
+    insee,
+    opendata,
+    property_tax,
+    rents,
+    store,
+    yields,
+)
 from arpent.adapters.leboncoin import listing_from_ad
 from arpent.duck import commune_key, commune_sql
 from arpent.indexer.area import _extra
@@ -837,3 +846,44 @@ def test_the_coverage_of_a_town_counts_the_ads_the_explorer_lists(labelled):
     # B608: `town.where` is a fixed fragment, its values are bound.
     found = duck.query(f"SELECT id FROM lbc.listings WHERE {town.where}", town.params)  # nosec B608
     assert {r["id"] for r in found} == NANTES
+
+
+# The commune of an ad read by the tools: yields, rents around, map, parser.
+
+def _publish(department: str, *ads) -> None:
+    store.upsert_listings(((ad, _extra(ad, "for_rent", department)) for ad in ads),
+                          path=duck.LISTINGS_DB)
+
+
+@pytest.mark.parametrize("typed", ["Nantes", "NANTES", "Nantes 44000"])
+def test_the_yield_of_a_town_counts_the_ads_under_the_label_of_their_site(labelled, typed):
+    y = yields.commune_yield(city=typed, with_cells=False)
+    assert (y["rents"]["n"], y["rents"]["median_rent"], y["commune"]) == (6, 650, typed)
+
+
+def test_the_yield_of_a_city_counts_the_ads_filed_by_arrondissement(labelled):
+    _publish("75", _lbc_rental(400, "Paris 15e Arrondissement 75015"),
+             _lbc_rental(401, "Paris 75011"))
+    assert yields.commune_yield(city="Paris", with_cells=False)["rents"]["n"] == 2
+    assert yields.commune_yield(city="Paris 15e Arrondissement",
+                                with_cells=False)["rents"]["n"] == 1
+
+
+def test_the_yield_by_code_counts_the_labelled_ads_that_carry_no_code(labelled):
+    y = yields.commune_yield(insee="54395", with_cells=False)
+    # nancy-0 and nancy-1 carry the code, 300 to 302 only « Nancy 54000 Centre ».
+    assert (y["rents"]["n"], y["commune"]) == (5, "Nancy")
+
+
+@pytest.mark.parametrize("typed", ["Nancy", "Nancy 54000", "nancy 54000 Centre"])
+def test_the_sales_of_a_town_are_found_when_its_name_is_a_label(labelled, typed, monkeypatch):
+    found = yields.commune_yield(city=typed, with_cells=False)
+    assert (found["insee"], found["commune"], found["sales"]["n_sales"]) == ("54395", "Nancy", 6)
+    # Without the reference nor an ad with a code, DVF itself is asked for the town.
+    monkeypatch.setattr(yields, "_insee_of", lambda city: None)
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET insee_code = NULL")
+    duck.close()
+    found = yields.commune_yield(city=typed, with_cells=False)
+    assert (found["insee"], found["commune"]) == (None, typed)
+    assert (found["sales"]["n_sales"], found["sales"]["sale_ppsqm"]) == (6, 3000.0)
