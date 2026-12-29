@@ -80,7 +80,9 @@ def _sibling(name: str) -> Any:
 
 
 # The name of each commune, the same as the site's (arpent/commune_names.py).
-NAMES_SQL = _sibling("build_names").reference_names_sql()
+_names = _sibling("build_names")
+NAMES_SQL = _names.reference_names_sql()
+_SECTION_CODE = _names.most_sales_code("histogram(code_commune)")
 
 CLEAN_SQL = f"""
 SELECT * FROM (
@@ -110,7 +112,7 @@ WITH typed AS ({_TYPED}),
 names AS ({NAMES_SQL}),
 -- One commune for a section, whatever the type: that of most of its sales.
 owners AS (
-    SELECT code, mode(code_commune ORDER BY code_commune) AS code_commune
+    SELECT code, {_SECTION_CODE} AS code_commune
     FROM typed WHERE kind = 'all' GROUP BY code
 ),
 stats AS (

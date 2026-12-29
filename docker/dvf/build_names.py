@@ -22,3 +22,12 @@ def reference_names_sql(where: str = "TRUE", *, source: str = "dvf",
 )
 QUALIFY row_number() OVER (PARTITION BY code_commune
                            ORDER BY n DESC, latest DESC NULLS LAST, nom_commune) = 1"""  # nosec B608
+
+
+def most_sales_code(codes: str) -> str:
+    """The commune with the most sales in `codes`, a `histogram(code_commune)`:
+    its keys come sorted, so the lowest code when two have as many.
+    `mode(... ORDER BY ...)` says the same by sorting every sale: on a fifth of
+    France the grid then spilled to disk until none was left."""
+    return (f"map_keys({codes})[list_position(map_values({codes}), "
+            f"list_max(map_values({codes})))]")

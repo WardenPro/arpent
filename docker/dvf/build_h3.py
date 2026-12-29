@@ -73,7 +73,9 @@ def _sibling(name: str):
 
 
 # The name of each commune, the same as the site's (arpent/commune_names.py).
-NAMES_SQL = _sibling("build_names").reference_names_sql()
+_names = _sibling("build_names")
+NAMES_SQL = _names.reference_names_sql()
+_CELL_CODE = _names.most_sales_code("cells.codes")
 
 CLEAN_SQL = f"""
 SELECT * FROM (
@@ -110,14 +112,14 @@ SELECT
     median(price_per_sqm) FILTER (type_local = 'Maison')      AS median_ppsqm_maison,
     median(price_per_sqm) FILTER (type_local = 'Appartement') AS median_ppsqm_appart,
     max(year)                                    AS last_year,
-    -- A cell on a border is the commune of most of its sales, the lowest
-    -- code when two have as many.
-    mode(code_commune ORDER BY code_commune)     AS code_commune
+    -- A cell on a border is the commune of most of its sales (build_names.py).
+    histogram(code_commune)                      AS codes
 FROM clean, (VALUES (5), (6), (7), (8), (9), (10)) AS r(res)
 GROUP BY 1, 2, 3, 4
 )
-SELECT cells.* EXCLUDE (code_commune), names.nom_commune AS commune, cells.code_commune
-FROM cells LEFT JOIN names ON names.code_commune = cells.code_commune
+SELECT cells.* EXCLUDE (codes), names.nom_commune AS commune,
+       {_CELL_CODE} AS code_commune
+FROM cells LEFT JOIN names ON names.code_commune = {_CELL_CODE}
 ORDER BY {ORDER}
 """
 
