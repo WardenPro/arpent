@@ -510,18 +510,15 @@ def _migrate_price_history(conn: sqlite3.Connection) -> None:
 
 @lru_cache(maxsize=4096)
 def town_key(name: Optional[str]) -> str:
-    """The town of an ad or of a search, whoever wrote it: leboncoin's
-    « Saint-Étienne 42000 Centre », a keyboard's « st etienne ».
-
-    `insee.normalize_name` with the arrondissements kept: a search of « Lyon 3e
-    Arrondissement » read that one only. Also the SQL function `town_key`, on
-    every connection: `listings.city` keeps the site's label, and no column
-    stores the key. Kept per label: an area read asks it for every ad of a site.
+    """`duck.town_key`, the town of an ad or of a search (« Saint-Étienne 42000
+    Centre » and « st etienne » alike), kept per label: an area read asks it
+    for every ad of a site. Also the SQL function `town_key` of every
+    connection, so that no column and no schema version stores the key.
     """
-    # Lazy: insee imports this module.
-    from .insee import normalize_name
+    # Lazy: duck imports this module.
+    from .duck import town_key as key
 
-    return normalize_name(name, arrondissements=False)
+    return key(name)
 
 
 @contextmanager

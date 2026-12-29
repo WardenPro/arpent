@@ -108,6 +108,15 @@ def commune_key(name: Optional[str]) -> str:
 _SEPARATORS_SQL = r"[-''’\x{2010}\x{2011}[:space:]\p{Z}\x{1c}-\x{1f}\x{85}]+"
 
 
+# Paris, Lyon and Marseille have communes of their own under them.
+_ARRONDISSEMENT_OF = r"^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$"
+
+
+def _city_sql(name: str) -> str:
+    """`name`, a key in SQL, with an arrondissement read as its city."""
+    return f"regexp_replace({name}, '{_ARRONDISSEMENT_OF}', '\\1')"
+
+
 def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> str:
     """The SQL equivalent of commune_key, with optional PLM arrondissement folding.
 
@@ -115,10 +124,48 @@ def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> 
     listings, far too slow on the sales themselves (see `dvf_named`)."""
     name = (f"trim(regexp_replace(replace(lower(strip_accents({column})), 'œ', 'oe'), "
             f"'{_SEPARATORS_SQL}', ' ', 'g'))")
-    if parent:
-        return (f"regexp_replace({name}, "
-                r"'^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$', '\1')")
-    return name
+    return _city_sql(name) if parent else name
+
+
+# What a site writes around the town of an ad, as patterns over a commune key
+# (lower case, single plain spaces). Python's `re` and DuckDB's RE2 read each
+# of them alike: ASCII classes only, and `\b` taken as ASCII on both sides.
+# A postcode is five figures after the name, with whatever follows it.
+_POSTCODE_TAIL = r" [0-9]{5}( .*)?$"
+_CEDEX_TAIL = r" cedex( [0-9]+)?$"
+_SAINT = r"\bst(e?)\b"
+
+
+def town_key(name: Optional[str]) -> str:
+    """The town of an ad, whoever wrote it, as a commune key.
+
+    leboncoin files an ad under « Thonon-les-Bains 74200 Ouest » (the postcode,
+    often the neighbourhood), a business under « Lyon CEDEX 03 », a keyboard
+    under « st etienne ». `commune_key`, then the postcode and what follows it
+    dropped, « CEDEX » dropped, « St » spelled out: « thonon les bains »,
+    « lyon », « saint etienne ».
+
+    `listings.city` keeps the site's label and no column stores this key: it is
+    `town_sql` for DuckDB and the function `town_key` of every SQLite connection
+    (`store.town_key`). An arrondissement stays apart from its city, which
+    `town_sql(parent=True)` and `insee.normalize_name` fold in.
+    """
+    key = commune_key(name)
+    for tail in (_POSTCODE_TAIL, _CEDEX_TAIL):
+        key = re.sub(tail, "", key)
+    return re.sub(_SAINT, r"saint\1", key, flags=re.ASCII)
+
+
+def town_sql(column: Literal["city"], *, parent: bool = False) -> str:
+    """The SQL equivalent of town_key; with `parent`, an arrondissement of
+    Paris, Lyon or Marseille is read as its city.
+
+    Four regular expressions on every row: for the listings, not for the sales."""
+    name = commune_sql(column)
+    for tail in (_POSTCODE_TAIL, _CEDEX_TAIL):
+        name = f"regexp_replace({name}, '{tail}', '')"
+    name = f"regexp_replace({name}, '{_SAINT}', 'saint\\1', 'g')"
+    return _city_sql(name) if parent else name
 
 
 # The communes of one DVF file by the key of their name, kept for the process:
@@ -206,6 +253,11 @@ def dvf_named(name: Optional[str], *, parent: bool = False,
 def commune_match(column: Literal["commune", "city"]) -> str:
     """Bind the same name twice so Paris also finds its arrondissements."""
     return f"({commune_sql(column)} = ? OR {commune_sql(column, parent=True)} = ?)"
+
+
+def town_match(column: Literal["city"]) -> str:
+    """`commune_match` for the town of an ad: bind `town_key` of the name twice."""
+    return f"({town_sql(column)} = ? OR {town_sql(column, parent=True)} = ?)"
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:

@@ -232,6 +232,83 @@ def test_the_alphabet_of_the_property_holds_what_a_web_page_writes():
         assert char not in _NAME_ALPHABET
 
 
+# ------------------------------------------------------ the town of an ad
+
+# (the town as a site or a keyboard writes it, its key)
+LABELS = [
+    # leboncoin: the postcode, often the neighbourhood after it.
+    ("Nantes 44000", "nantes"), ("NANTES", "nantes"),
+    ("Thonon-les-Bains 74200 Ouest", "thonon les bains"),
+    ("Roanne 42300 Centre-ville - Varenne", "roanne"),
+    ("Vandœuvre-lès-Nancy\u00a054500", "vandoeuvre les nancy"),
+    ("Nantes  44000", "nantes"), ("Bourg 12345 54321", "bourg"),
+    # A business address, and « St » for « Saint ».
+    ("Saint-Denis Cedex", "saint denis"), ("Lyon CEDEX 03", "lyon"),
+    ("St-Étienne", "saint etienne"), ("Ste Colombe 69560", "sainte colombe"),
+    ("Estrées-St-Denis 60190", "estrees saint denis"), ("St", "saint"),
+    # An arrondissement is kept: only `parent` reads it as its city.
+    ("Paris 15e Arrondissement", "paris 15e arrondissement"),
+    ("Lyon 3e Arrondissement 69003", "lyon 3e arrondissement"),
+    # Not a postcode: nothing before it, four or six figures, a figure in the name.
+    ("44000", "44000"), ("44000 Nantes", "44000 nantes"), ("Arc 1800", "arc 1800"),
+    ("Nantes 440001", "nantes 440001"), ("Nantes 4400", "nantes 4400"),
+    ("Paris 15", "paris 15"), ("Villeneuve 2 59650", "villeneuve 2"),
+    # Not « St »: the letters inside a word, and a postcode glued to the name.
+    ("Le Bost", "le bost"), ("Est", "est"), ("Stains 93240", "stains"), ("Nantes44000", "nantes44000"),
+    # What RE2 calls a word is ASCII: both sides read « st » after any other letter.
+    ("Øst", "øsaint"),
+    ("", ""), ("-", ""), ("Cedex", "cedex"),
+]
+
+
+def _town_sql(label, *, parent: bool = False):
+    # B608: `town_sql` is a fixed fragment, the label is bound.
+    (key,), = _PARITY.execute(
+        f"SELECT {duck.town_sql('city', parent=parent)} FROM (SELECT ? AS city)",  # nosec B608
+        [label]).fetchall()
+    return key
+
+
+@pytest.mark.parametrize("label,key", LABELS)
+def test_python_duckdb_and_sqlite_read_the_town_of_an_ad_alike(label, key, tmp_path):
+    assert duck.town_key(label) == store.town_key(label) == key
+    assert _town_sql(label) == key
+    with store._connect(tmp_path / "listings.db") as conn:
+        assert conn.execute("SELECT town_key(?)", (label,)).fetchone()[0] == key
+
+
+def test_the_town_of_no_ad_is_empty():
+    assert duck.town_key(None) == "" and _town_sql(None) is None
+
+
+@pytest.mark.parametrize("label,city", [
+    ("Paris 15e Arrondissement", "paris"), ("Paris 15e Arrondissement 75015", "paris"),
+    ("Lyon 3e Arrondissement 69003 Part-Dieu", "lyon"), ("Marseille 1er Arrondissement", "marseille"),
+    ("Paris 75015", "paris"), ("Nancy 54000", "nancy"),
+    # Only the three cities that have communes of their own under them.
+    ("Toulouse 3e Arrondissement", "toulouse 3e arrondissement"),
+])
+def test_the_town_of_an_ad_names_its_city_when_asked(label, city):
+    assert _town_sql(label, parent=True) == city
+    # What the resolution of an ad's commune compares (insee.py), every city alike.
+    assert insee.normalize_name(label) == city.removesuffix(" 3e arrondissement")
+
+
+# What a label is made of, beside any text: the pieces the patterns look for.
+_PIECES = ["St", "Ste", "ST", "Cedex", "CEDEX", "44000", "75015", "1234", "123456", "03", "15e",
+           "1er", "Arrondissement", "Paris", "Lyon", "Saint"]
+_LABELS = st.lists(
+    st.text(st.sampled_from(_NAME_ALPHABET), max_size=6) | st.sampled_from(_SEPARATORS)
+    | st.sampled_from(_PIECES), max_size=10).map("".join)
+
+
+@settings(max_examples=examples(400), deadline=None)
+@given(label=_LABELS)
+def test_python_and_sql_give_any_label_the_same_town(label):
+    """An ad is filed by one side and looked for by the other."""
+    assert _town_sql(label) == duck.town_key(label)
+
+
 def test_the_references_keep_the_name_as_their_source_writes_it(world):
     """No folded key is stored: a file built before this rule reads the same."""
     con = duckdb.connect(str(world), read_only=True)
