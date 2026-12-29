@@ -471,16 +471,20 @@ def test_tidying_a_file_built_before_the_order_keeps_every_sale(tmp_path):
     db = tmp_path / "old.duckdb"
     with closing(duckdb.connect(str(db))) as con:
         con.execute("CREATE TABLE dvf (date_mutation DATE, year INTEGER, code_commune VARCHAR, "
-                    "code_postal VARCHAR, type_local VARCHAR, valeur_fonciere DOUBLE)")
-        con.execute("INSERT INTO dvf VALUES ('2024-03-01', 2024, '69123', '69001', 'Maison', 3.0), "
-                    "('2024-05-02', 2024, '54395', '54000', 'Appartement', 1.0), "
-                    "('2023-05-02', 2023, '54395', '54000', 'Appartement', 2.0)")
+                    "code_postal VARCHAR, type_local VARCHAR, valeur_fonciere DOUBLE, "
+                    "nom_commune VARCHAR)")
+        con.execute("INSERT INTO dvf VALUES "
+                    "('2024-03-01', 2024, '69123', '69001', 'Maison', 3.0, 'Lyon'), "
+                    "('2024-05-02', 2024, '54395', '54000', 'Appartement', 1.0, 'Nancy'), "
+                    "('2023-05-02', 2023, '54395', '54000', 'Appartement', 2.0, 'Nancy')")
     build_dvf.tidy(db)
     with closing(duckdb.connect(str(db), read_only=True)) as con:
         assert con.execute("SELECT code_commune, year, valeur_fonciere, id_parcelle FROM dvf "
                            "ORDER BY rowid").fetchall() == [
             ("54395", 2023, 2.0, None), ("54395", 2024, 1.0, None), ("69123", 2024, 3.0, None)]
         assert build_dvf.is_tidy(con) and _indexes(con) == SALES_INDEXES
+        assert con.execute("SELECT * FROM dvf_communes").fetchall() == [
+            ("54395", "Nancy"), ("69123", "Lyon")]
     assert _beside(db) == ["old.duckdb"]
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import duckdb
@@ -241,11 +242,18 @@ def _mark(path: Path) -> object:
         con.close()
 
 
+def _has_names(path: Path) -> bool:
+    with closing(duckdb.connect(str(path), read_only=True)) as con:
+        return bool(con.execute(
+            "SELECT 1 FROM duckdb_tables() WHERE table_name = 'dvf_communes'").fetchall())
+
+
 def _marked(path: Path, years: dict[int, int]) -> Path:
     """Sales that build_dvf.py left in order, and marked so."""
     _dvf(path, years)
     con = duckdb.connect(str(path))
     con.execute("COMMENT ON TABLE dvf IS 'rows ordered by code_commune'")
+    con.execute("CREATE TABLE dvf_communes (code_commune VARCHAR, nom_commune VARCHAR)")
     con.close()
     return path
 
@@ -257,6 +265,7 @@ def test_merged_years_take_the_mark_of_ordered_sales_away(tmp_path):
     target = _marked(tmp_path / "new.duckdb", {2022: 4})
     assert merge_data.merge_dvf(source, target)["years_taken"] == {2021: "added"}
     assert _mark(target) is None
+    assert not _has_names(target)
 
 
 def test_a_merge_that_takes_no_year_leaves_ordered_sales_marked(tmp_path):
@@ -264,6 +273,7 @@ def test_a_merge_that_takes_no_year_leaves_ordered_sales_marked(tmp_path):
     target = _marked(tmp_path / "new.duckdb", {2022: 4})
     assert merge_data.merge_dvf(source, target)["years_taken"] == {}
     assert _mark(target) == "rows ordered by code_commune"
+    assert _has_names(target)
 
 
 def test_the_cli_refuses_merging_a_file_into_itself(tmp_path, monkeypatch, capsys):

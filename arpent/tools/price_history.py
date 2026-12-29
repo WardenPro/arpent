@@ -18,7 +18,7 @@ import re
 from typing import Any, Optional
 
 from .. import market
-from ..commune_names import reference_names_sql
+from ..commune_names import reference_names
 from ..duck import query
 
 MIN_SALES = 5
@@ -51,20 +51,20 @@ WITH sales AS (
 )
 """  # nosec B608
 
-# The sales `where` keeps are counted and placed; the name of each town is that
-# of all its sales (commune_names.py), not of those kept.
-_NAMES_SQL = reference_names_sql("code_commune IN (SELECT code_commune FROM found)")
-_RESOLVE_SQL = f"""
-WITH found AS (
-    SELECT code_commune, count(*) AS n, avg(latitude) AS lat, avg(longitude) AS lng
-    FROM dvf
-    WHERE {{where}}
-    GROUP BY code_commune
-)
-SELECT found.code_commune, names.nom_commune AS commune, n, lat, lng
-FROM found LEFT JOIN ({_NAMES_SQL}) AS names ON names.code_commune = found.code_commune
-ORDER BY n DESC, found.code_commune
-"""  # nosec B608 — constants; `where` is one of this module's fragments
+_RESOLVE_SQL = """
+SELECT code_commune, count(*) AS n, avg(latitude) AS lat, avg(longitude) AS lng
+FROM dvf
+WHERE {where}
+GROUP BY code_commune
+ORDER BY n DESC, code_commune
+"""
+
+
+def _named(towns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each town under its name: that of all its sales (commune_names.py), read
+    apart from the sales a query keeps, by the codes it found."""
+    names = reference_names(t["code_commune"] for t in towns)
+    return [{**t, "commune": names.get(t["code_commune"])} for t in towns]
 
 
 def _types(property_type: str) -> tuple[str, str]:
@@ -77,11 +77,11 @@ def resolve(commune: str) -> list[dict[str, Any]]:
     of Paris, Lyon, Marseille. An INSEE code is taken as is."""
     name = commune.strip()
     if re.fullmatch(r"\d[0-9AB]\d{3}", name):
-        return query(_RESOLVE_SQL.format(where="code_commune = ?"), (name,))
+        return _named(query(_RESOLVE_SQL.format(where="code_commune = ?"), (name,)))
     where = ("(lower(strip_accents(nom_commune)) = lower(strip_accents(?)) "
              "OR lower(strip_accents(nom_commune)) LIKE lower(strip_accents(?)) "
              "|| ' %arrondissement')")
-    return query(_RESOLVE_SQL.format(where=where), (name, name))
+    return _named(query(_RESOLVE_SQL.format(where=where), (name, name)))
 
 
 def _department(code: str) -> str:
@@ -122,7 +122,8 @@ def _neighbours(lat: float, lng: float, exclude: set[str]) -> list[dict[str, Any
         _RESOLVE_SQL.format(where="latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?"),
         (lat - NEIGHBOUR_DEG, lat + NEIGHBOUR_DEG, lng - NEIGHBOUR_DEG, lng + NEIGHBOUR_DEG),
     )
-    return [r for r in rows if r["code_commune"] not in exclude][:MAX_SECTORS]
+    # Only the towns shown are named: a box holds many more.
+    return _named([r for r in rows if r["code_commune"] not in exclude][:MAX_SECTORS])
 
 
 def _sector_name(row: dict[str, Any]) -> str:

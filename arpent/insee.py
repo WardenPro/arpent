@@ -144,18 +144,22 @@ class CommuneIndex:
         return None
 
 
-# The name of a code is counted over all its postcodes (commune_names.py).
+# One pass over the sales. The name of a code is then counted over all its
+# postcodes and spellings (commune_names.py).
+_NAMES_SQL = reference_names_sql(source="seen", sales="sum(n)", day="latest")
 _INDEX_SQL = f"""
-WITH names AS ({reference_names_sql()}),
-places AS (
-    SELECT {{postcode}} AS code_postal, code_commune,
-           min(latitude) AS s, max(latitude) AS n, min(longitude) AS w, max(longitude) AS e
+WITH seen AS MATERIALIZED (
+    SELECT {{postcode}} AS code_postal, code_commune, nom_commune,
+           count(*) AS n, max(date_mutation) AS latest,
+           min(latitude) AS s, max(latitude) AS n_, min(longitude) AS w, max(longitude) AS e
     FROM dvf
-    WHERE nom_commune IS NOT NULL
-    GROUP BY 1, 2
+    WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL
+    GROUP BY 1, 2, 3
 )
-SELECT code_postal, code_commune, nom_commune AS nom, s, n, w, e
-FROM places JOIN names USING (code_commune)
+SELECT code_postal, code_commune, names.nom_commune AS nom,
+       min(s) AS s, max(n_) AS n, min(w) AS w, max(e) AS e
+FROM seen JOIN ({_NAMES_SQL}) AS names USING (code_commune)
+GROUP BY 1, 2, 3
 """  # nosec B608 — constants
 
 

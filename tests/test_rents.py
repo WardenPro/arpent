@@ -539,7 +539,7 @@ def _fake_market(n_rent: int, n_sales: int = 40, sale_ppsqm: float | None = 1700
                      "rent_median": 600 if n_rent else None, "rent_surface": 50,
                      "rent_type": rent_type if n_rent else None, "city": city,
                      "insee": None, **unsaid}]
-        if "SELECT code_commune, nom_commune FROM" in sql:
+        if "FROM dvf_communes" in sql:
             return [{"code_commune": "68224", "nom_commune": "Mulhouse"}]
         assert "FROM dvf" in sql
         if seen is not None:

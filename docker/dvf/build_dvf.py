@@ -88,6 +88,20 @@ MARK = f"rows ordered by {ORDER}"
 INDEXED = ("code_postal", "code_commune", "year", "type_local")
 
 
+def _sibling(name: str):
+    """A script of this directory, loaded by path: it is not a package, and
+    these scripts are themselves loaded by path (arpent-init)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# One name per commune, written beside the sales when they are ordered, for the
+# site to read without counting the spellings again (arpent/commune_names.py).
+NAMES_SQL = _sibling("build_names").reference_names_sql()
+
+
 def published_files(resources: list[dict]) -> dict[int, str]:
     """Year → download URL of its yearly file, from the dataset's resources.
 
@@ -142,6 +156,8 @@ def _ingest(con: duckdb.DuckDBPyConnection, year: int, csv_gz: Path) -> int:
     # table is no longer in `ORDER` until `sort` has run. `sort` makes the
     # indexes again, so they are not kept up to date row by row meanwhile.
     con.execute("COMMENT ON TABLE dvf IS NULL")
+    # The names counted on the sales there until now: `sort` counts them again.
+    con.execute("DROP TABLE IF EXISTS dvf_communes")
     _unindex(con)
     # Drop existing rows for this year (idempotent refresh)
     con.execute("DELETE FROM dvf WHERE year = ?", [year])
@@ -326,6 +342,7 @@ def sort(con: duckdb.DuckDBPyConnection) -> None:
     _drop_scratch(scratch)
     # Made on rows a commune holds together, the indexes are four times smaller.
     _index(con)
+    con.execute(f"CREATE OR REPLACE TABLE dvf_communes AS {NAMES_SQL} ORDER BY code_commune")
     con.execute(f"COMMENT ON TABLE dvf IS '{MARK}'")
     con.execute("CHECKPOINT")
 

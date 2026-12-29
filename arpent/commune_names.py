@@ -15,18 +15,24 @@ ads, a car's brand) are picked with `usual`.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from typing import Optional
+
+import duckdb
 
 from .duck import query
 
 
-def reference_names_sql(where: str = "TRUE") -> str:
+def reference_names_sql(where: str = "TRUE", *, source: str = "dvf",
+                        sales: str = "count(*)", day: str = "date_mutation") -> str:
     """The query `(code_commune, nom_commune)` of the communes of `dvf` among
     the rows `where` keeps. `where` chooses codes, never sales: the name is
-    counted on every sale of a code."""
+    counted on every sale of a code. A caller that has already grouped the
+    sales names that relation in `source`, with its count of them in `sales`
+    and its latest day in `day`."""
     return f"""SELECT code_commune, nom_commune FROM (
-    SELECT code_commune, nom_commune, count(*) AS n, max(date_mutation) AS latest
-    FROM dvf
+    SELECT code_commune, nom_commune, {sales} AS n, max({day}) AS latest
+    FROM {source}
     WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL AND ({where})
     GROUP BY code_commune, nom_commune
 )
@@ -34,14 +40,24 @@ QUALIFY row_number() OVER (PARTITION BY code_commune
                            ORDER BY n DESC, latest DESC NULLS LAST, nom_commune) = 1"""  # nosec B608
 
 
-def reference_names(codes: Iterable[str]) -> dict[str, str]:
-    """The name of each of `codes` that DVF names."""
+def reference_names(codes: Iterable[str], *,
+                    read: Optional[Callable[..., list[dict]]] = None) -> dict[str, str]:
+    """The name of each of `codes` that DVF names, read with `read` (`duck.query`).
+
+    build_dvf.py writes them in `dvf_communes` when it orders the sales: counting
+    the spellings of twenty arrondissements at each read took longer than the
+    read itself. A file not rewritten since counts them here, to the same names."""
     wanted = tuple(codes)
     if not wanted:
         return {}
-    marks = ", ".join("?" * len(wanted))
-    return {r["code_commune"]: r["nom_commune"]
-            for r in query(reference_names_sql(f"code_commune IN ({marks})"), wanted)}
+    run = read or query
+    among = f"code_commune IN ({', '.join('?' * len(wanted))})"
+    try:
+        rows = run(f"SELECT code_commune, nom_commune FROM dvf_communes WHERE {among}",  # nosec B608
+                   wanted)
+    except duckdb.CatalogException:
+        rows = run(reference_names_sql(among), wanted)
+    return {r["code_commune"]: r["nom_commune"] for r in rows}
 
 
 def usual(column: str) -> str:

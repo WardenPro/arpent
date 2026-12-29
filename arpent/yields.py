@@ -39,7 +39,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
-from .commune_names import reference_names_sql, usual
+from .commune_names import reference_names, usual
 from .duck import furnished_sql, query
 from .store import market_window_sql
 
@@ -420,8 +420,7 @@ def _department_of(insee: str) -> str:
 
 def _commune_name(insee: str) -> Optional[str]:
     """Le nom DVF de la commune `insee`, ou None si DVF ne la connaît pas."""
-    rows = query(reference_names_sql("code_commune = ?"), (insee,))
-    return rows[0]["nom_commune"] if rows else None
+    return reference_names([insee], read=query).get(insee)
 
 
 def _commune_sales(

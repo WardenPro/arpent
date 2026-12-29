@@ -315,14 +315,21 @@ def _spelled_world(folder: Path, *, backwards: bool) -> tuple[Path, Path]:
 
 @pytest.fixture
 def spelled(tmp_path, monkeypatch):
-    """What every reader of a name answers, on the two orders of one world."""
+    """What every reader of a name answers: on the two orders of one world, and
+    on the first once `arpent-init` has rewritten it (names then in a table)."""
     require_h3()
     monkeypatch.setenv("ARPENT_CARS", "1")
     monkeypatch.setattr(duck, "_con", None)
     answers = []
-    for folder, backwards in (("forwards", False), ("backwards", True)):
+    for folder, backwards, tidied in (("forwards", False, False), ("backwards", True, False),
+                                      ("tidied", False, True)):
         dvf, listings = _spelled_world(tmp_path / folder, backwards=backwards)
         duck.close()
+        if tidied:
+            build_dvf.tidy(dvf)
+            with closing(duckdb.connect(str(dvf), read_only=True)) as con:
+                assert con.execute("SELECT * FROM dvf_communes").fetchall() == sorted(
+                    {**NAMED, "54999": "Zville"}.items())
         monkeypatch.setattr(duck, "LISTINGS_DB", listings)
         monkeypatch.setattr(duck, "DVF_DB_PATH", str(dvf))
         monkeypatch.setattr(opendata, "DVF_DB_PATH", str(dvf))
@@ -369,9 +376,10 @@ def _names_read(dvf: str) -> dict[str, Any]:
 
 
 def test_a_commune_has_one_name_whatever_order_the_rows_are_in(spelled):
-    forwards, backwards = spelled
-    different = [name for name in forwards if not _same(forwards[name], backwards[name])]
-    assert different == []
+    forwards, backwards, tidied = spelled
+    for other in (backwards, tidied):
+        different = [name for name in forwards if not _same(forwards[name], other[name])]
+        assert different == []
 
 
 def test_the_name_is_the_most_frequent_then_the_latest_then_the_first(spelled):
@@ -412,6 +420,13 @@ def test_the_builders_and_the_readers_ask_the_same_query():
     assert build_names.reference_names_sql() == commune_names.reference_names_sql("TRUE")
 
 
+def _no_ads(folder: Path) -> Path:
+    path = folder / "listings.db"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(store._SCHEMA)
+    return path
+
+
 def test_the_name_is_counted_on_the_sales_of_the_codes_asked(tmp_path, monkeypatch):
     path = tmp_path / "dvf.duckdb"
     con = duckdb.connect(str(path))
@@ -423,12 +438,49 @@ def test_the_name_is_counted_on_the_sales_of_the_codes_asked(tmp_path, monkeypat
         ("3", None, "2024-01-01")])
     con.close()
     monkeypatch.setattr(duck, "_con", None)
-    monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "none.db")
+    monkeypatch.setattr(duck, "LISTINGS_DB", _no_ads(tmp_path))
     monkeypatch.setattr(duck, "DVF_DB_PATH", str(path))
     try:
         assert commune_names.reference_names(["1", "3"]) == {"1": "Bbb"}
         assert commune_names.reference_names(iter(["2", "1"])) == {"1": "Bbb", "2": "Ccc"}
         assert commune_names.reference_names([]) == {}
+    finally:
+        duck.close()
+
+
+def test_the_names_written_beside_the_sales_are_the_ones_read(tmp_path, monkeypatch):
+    path = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(path))) as con:
+        build_dvf._init_schema(con)
+        con.executemany(f"INSERT INTO dvf ({_COLUMNS}) VALUES ({','.join('?' * 17)})",
+                        _spelled_sales())
+    build_dvf.tidy(path)
+    monkeypatch.setattr(duck, "_con", None)
+    monkeypatch.setattr(duck, "LISTINGS_DB", _no_ads(tmp_path))
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(path))
+    try:
+        # A name no sale holds: only the table can give it.
+        duck.close()
+        with closing(duckdb.connect(str(path))) as con:
+            con.execute("UPDATE dvf_communes SET nom_commune = 'Ecrit' WHERE code_commune = '54395'")
+        assert commune_names.reference_names(["54395", "54547"]) == {
+            "54395": "Ecrit", "54547": "Ville-Basse"}
+        # A year ingested again: the names are those of the sales as they are.
+        duck.close()
+        with closing(duckdb.connect(str(path))) as con:
+            csv = tmp_path / "year.csv.gz"
+            con.execute(
+                f"COPY (SELECT '2025-06-01' AS date_mutation, 'Vente' AS nature_mutation, "
+                "1.0 AS valeur_fonciere, '1' AS adresse_numero, '' AS adresse_suffixe, "
+                "'RUE' AS adresse_nom_voie, '1' AS adresse_code_voie, '54000' AS code_postal, "
+                "'54395' AS code_commune, 'Neuf' AS nom_commune, '54' AS code_departement, "
+                "'Maison' AS type_local, 50 AS surface_reelle_bati, "
+                "2 AS nombre_pieces_principales, 0 AS surface_terrain, 6.1 AS longitude, "
+                f"48.6 AS latitude, 'p' AS id_parcelle) TO '{csv}' (HEADER, COMPRESSION gzip)")
+            build_dvf._ingest(con, 1999, csv)
+            assert con.execute("SELECT count(*) FROM duckdb_tables() "
+                               "WHERE table_name = 'dvf_communes'").fetchone() == (0,)
+        assert commune_names.reference_names(["54395"]) == {"54395": "Ville-Haute"}
     finally:
         duck.close()
 
@@ -450,7 +502,7 @@ def test_a_grid_built_before_the_rule_reads_the_same_in_any_order(tmp_path, monk
     build of the sales: the reads pick one, the most cells then the first."""
     require_h3()
     monkeypatch.setattr(duck, "_con", None)
-    monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "none.db")
+    monkeypatch.setattr(duck, "LISTINGS_DB", _no_ads(tmp_path))
     # (code, name of each cell)
     cells = [("54395", n) for n in ("Ville-Haute", "Ville-Haute", "Aville-Haute")]
     cells += [("54547", n) for n in ("Ville-Basse", "Aville-Basse")]
