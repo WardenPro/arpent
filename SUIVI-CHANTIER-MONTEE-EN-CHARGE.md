@@ -4,7 +4,31 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 29 décembre 2026, 18 h 20 UTC (prime sur tout le reste de la note)
+## Mise à jour du 29 décembre 2026, 20 h 50 UTC (prime sur tout le reste de la note)
+
+**Les sept PR du « go pr » sont fusionnées.** `main` est à `9787bcd` : la PR Redis
+(WardenPro/arpent#222, `1abd18a`) puis celle des curseurs DuckDB (WardenPro/arpent#225,
+`9787bcd`) sont entrées, tous contrôles verts, mutation comprise. Plus aucune PR n'est
+ouverte ; plus aucun rappel programmé.
+
+Il reste les branches sans PR du tableau ci-dessous (section de 18 h 20), toutes relues,
+toutes en attente du oui du propriétaire. Depuis les deux dernières fusions, elles ont
+des conflits avec `main`, confiés aux agents (fusion de `main`, jamais de rebase) :
+
+| Branche | Conflit avec `main` | État |
+|---|---|---|
+| `claude/communes-ligatures` (`780ea23`, GitHub) | `arpent/duck.py` | agent relancé |
+| `claude/dvf-tables-rangees` (`805e076`, GitHub) | `tests/test_insee.py` | agent relancé |
+| `claude/voitures-cle-modele` (`8821927`, locale) | `arpent/duck.py` | agent relancé |
+| `claude/chat-test-double-envoi-stable` (`8c9c12e`, locale) | `tests/test_api_paywall.py` | agent bloqué sur une demande de permission dans l'app |
+| `claude/mots-cles-meme-repli` (`e59cdb4`, locale) | aucun | prête |
+| `claude/vente-comparable-espaces` (`6ea8355`, GitHub) | `tests/test_sale_read.py` | attend le choix A ou B |
+
+À savoir sur `main` : `tests/test_chat_detached.py::test_two_messages_sent_at_once_get_one_answer_and_one_refusal`
+peut échouer à tort sur une machine lente (vu sur #220 et #222) tant que
+`claude/chat-test-double-envoi-stable` n'est pas fusionnée.
+
+## Mise à jour du 29 décembre 2026, 18 h 20 UTC (état des branches ; dépassée par celle de 20 h 50 pour les PR)
 
 `main` est à `1abd18a` (19 h 17 UTC). Six des sept PR sont fusionnées : la PR Redis
 (WardenPro/arpent#222) l'a été à 19 h 17, ses 23 contrôles verts, six lots de mutation
