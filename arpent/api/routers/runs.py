@@ -46,17 +46,22 @@ def create_run(agent_id: Id, body: RunIn, request: Request, db: DB, user: Curren
     agent = agents.get_visible(db, user.id, agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="agent introuvable")
-    if CHAT.blocked(user.id):
+    attempt = CHAT.take(user.id)
+    if attempt is None:
         raise HTTPException(status_code=429, detail="trop de messages, réessayez dans quelques minutes")
-    a_question_left(db, user)
-    if body.model and body.model not in assistant(request).config.model_ids():
-        raise HTTPException(status_code=400, detail="modèle inconnu")
-    CHAT.hit(user.id)
+    try:
+        a_question_left(db, user)
+        if body.model and body.model not in assistant(request).config.model_ids():
+            raise HTTPException(status_code=400, detail="modèle inconnu")
+    except HTTPException:
+        CHAT.give_back(attempt, user.id)  # refused before it cost anything: not a message
+        raise
     try:
         return out(runs.enqueue(db, user, agent, body.question, body.model))
     except runs.TooManyRuns as e:
         raise HTTPException(status_code=429, detail=str(e)) from None
     except quota.Exhausted as e:  # its last question went to a request arriving with this one
+        CHAT.give_back(attempt, user.id)  # not a message either, as when found out above
         raise out_of_questions(e) from None
 
 

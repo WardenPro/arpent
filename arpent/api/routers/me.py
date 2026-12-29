@@ -284,19 +284,22 @@ def delete_search(search_id: SearchId, user: CurrentUser, db: DB) -> None:
 def change_password(body: PasswordIn, request: Request, user: CurrentUser, db: DB) -> None:
     # The current password is a second factor for this one route: a session
     # left open must not be enough to lock its owner out. Guessed at the
-    # same pace as a login.
+    # same pace as a login, and counted before it is verified as a login is.
     keys = (f"ip:{client_ip(request)}", f"email:{user.email}")
-    if ratelimit.LOGIN.blocked(*keys):
+    attempt = ratelimit.LOGIN.take(*keys)
+    if attempt is None:
         raise HTTPException(status_code=429, detail="trop de tentatives, réessayez dans quelques minutes")
     try:
         accounts.change_password(db, user, body.current_password, body.new_password, request.state.session)
     except accounts.AccountError as e:
         db.rollback()
-        if e.status == 403:
-            ratelimit.LOGIN.hit(*keys)
+        if e.status == 403:  # a wrong guess: its attempt stays counted
             accounts.audit(db, "password_change_failed", user_id=user.id, ip=client_ip(request))
             db.commit()
+        else:  # the current password was right, the new one is refused: not a guess
+            ratelimit.LOGIN.give_back(attempt, *keys)
         raise HTTPException(status_code=e.status, detail=str(e)) from e
+    ratelimit.LOGIN.give_back(attempt, *keys)
     accounts.audit(db, "password_changed", user_id=user.id, ip=client_ip(request))
     db.commit()
 

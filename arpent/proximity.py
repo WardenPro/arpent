@@ -144,9 +144,10 @@ class Reference:
 
 def load(dvf_path: str) -> Optional[Reference]:
     """The reference in this DVF file, or None when build_pois.py never ran on it."""
-    import duckdb
+    from . import duck
 
-    con = duckdb.connect(dvf_path, read_only=True)
+    # On the process's one connection to the file, like `insee.build_index`.
+    con = duck.reader(dvf_path)
     try:
         tables = {r[0] for r in con.execute(
             "SELECT table_name FROM information_schema.tables "

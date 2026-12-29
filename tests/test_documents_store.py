@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
@@ -208,3 +209,103 @@ def test_the_child_in_process(monkeypatch, capsys):
             assert key in out
             # Only an uncapped child says so; a capped one answers as before.
             assert out.get("memory_capped", "absent") == ("absent" if capped else False)
+
+
+# --- Two extractions at a time on the machine, whichever process runs them -------------------
+
+def _quick_child(monkeypatch):
+    import json
+
+    answer = {"pages": 1, "text": "x", "truncated": False}
+    done = subprocess.CompletedProcess([], 0, stdout=json.dumps(answer).encode(), stderr=b"")
+    monkeypatch.setattr(store.subprocess, "run", lambda *a, **k: done)
+
+
+def _held_elsewhere(path):
+    """The slot as another process holds it: a lock on an open file of its own."""
+    import fcntl
+
+    other = open(path, "a")
+    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return other
+
+
+def _free(path) -> bool:
+    import fcntl
+
+    with open(path, "a") as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+
+def test_the_slots_are_two_files_of_this_user_in_the_temporary_directory(monkeypatch, tmp_path):
+    import os
+    import tempfile
+
+    assert [p.name for p in store._slot_files()] == [
+        f"arpent-extract-{os.getuid()}-0.lock", f"arpent-extract-{os.getuid()}-1.lock"]
+    assert {p.parent for p in store._slot_files()} == {tmp_path}  # this test's own (conftest)
+    monkeypatch.undo()
+    assert store._slot_dir() == Path(tempfile.gettempdir())
+    assert store.SLOTS == 2
+
+
+def test_an_extraction_waits_while_two_run_in_other_processes(monkeypatch):
+    import threading
+
+    _quick_child(monkeypatch)
+    monkeypatch.setattr(store, "SLOT_POLL_S", 0.01)
+    first, second = (_held_elsewhere(p) for p in store._slot_files())
+    got = []
+    waiting = threading.Thread(target=lambda: got.append(store.extract(b"%PDF-")))
+    waiting.start()
+    waiting.join(0.3)
+    assert waiting.is_alive() and got == []  # eight children with four workers, otherwise
+    second.close()  # one of them ends
+    waiting.join(5)
+    assert got == [store.Extracted(pages=1, text="x")]
+    first.close()
+
+
+def test_one_free_slot_is_enough_and_is_given_back(monkeypatch):
+    _quick_child(monkeypatch)
+    first, second = store._slot_files()
+    elsewhere = _held_elsewhere(first)
+    seen = []
+    real = store.subprocess.run
+
+    def running(*a, **k):
+        seen.append((_free(first), _free(second)))
+        return real(*a, **k)
+
+    monkeypatch.setattr(store.subprocess, "run", running)
+    assert store.extract(b"%PDF-").pages == 1
+    assert seen == [(False, False)]  # while it runs, both are taken
+    assert not _free(first) and _free(second)  # then only the other process's
+    elsewhere.close()
+    assert store.extract(b"%PDF-").pages == 1
+    assert seen[-1] == (False, True)  # the first free one is taken
+
+
+def test_a_child_that_times_out_gives_its_slot_back(monkeypatch):
+    def too_slow(*a, **k):
+        raise subprocess.TimeoutExpired("extract", 30)
+
+    monkeypatch.setattr(store.subprocess, "run", too_slow)
+    assert store.extract(b"%PDF-").error == "PDF trop long à lire"
+    assert all(_free(p) for p in store._slot_files())
+
+
+def test_a_temporary_directory_that_cannot_be_written_does_not_refuse_the_upload(
+        monkeypatch, tmp_path, caplog):
+    import logging
+
+    _quick_child(monkeypatch)
+    monkeypatch.setattr(store, "_slot_dir", lambda: tmp_path / "missing")
+    with caplog.at_level(logging.WARNING, logger=store.__name__):
+        assert store.extract(b"%PDF-").pages == 1
+    assert [r.getMessage() for r in caplog.records] == [
+        "documents: no extraction slot file (FileNotFoundError), limit held per process only"]

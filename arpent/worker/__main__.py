@@ -28,6 +28,10 @@ search live itself (`prices.py`).
 It goes on beside the loop, since a paid page can take minutes; what it finds is
 told at the next tick.
 
+Each tick starts by indexing the words of the ads no write indexed
+(`arpent/wordindex.py`): every ad after a migration, then those another
+program or an earlier build wrote.
+
 At start, then every ARPENT_INIT_HOURS (24 by default), it runs `arpent-init`
 in a child process (arpent/bootstrap.py): the reference data in dvf.duckdb
 (sales, cadastre, stations and schools, rents) built when missing, rebuilt
@@ -56,7 +60,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import backup, liveness, logs
+from .. import backup, liveness, logs, store
 from ..appdb import db as appdb
 from ..assistant import config as cfg, runs, schedules, service
 from . import alerts, favorites, mail, prices, push, watch
@@ -78,6 +82,15 @@ def tick() -> alerts.Pass:
     log.info("alerts: %d searches, %d notifications, %d failed, %d favourite(s) cheaper, %d mails",
              result.searches, result.created, len(result.failed), cheaper, mailed)
     return result
+
+
+def index_tick() -> int:
+    """The keyword searches of this pass, and of the site until the next one,
+    then read the index and not every text."""
+    indexed = store.index_words()
+    if indexed:
+        log.info("words: %d ad(s) indexed", indexed)
+    return indexed
 
 
 def push_tick() -> int:
@@ -267,6 +280,10 @@ async def serve(args: argparse.Namespace) -> int:
                 await price_watch.run()
             else:
                 price_watch.start()
+            try:
+                await asyncio.to_thread(index_tick)
+            except Exception as e:  # noqa: BLE001 — listings.db locked: the searches read every text
+                log.warning("words: pass failed: %s", type(e).__name__)
             try:
                 await asyncio.to_thread(tick)
             except Exception as e:  # noqa: BLE001 — the loop outlives any one pass

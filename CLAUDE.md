@@ -73,7 +73,7 @@ avoir montré le résultat au propriétaire et obtenu son accord :
 4. **Tout vérifier, après ce oui** : `python scripts/verify.py`, la commande que
    lance la CI (mêmes contrôles, mêmes options), dans Coder :
    `projet run ".venv/bin/python scripts/verify.py --skip security --skip lint-workflows"`
-   (plus `--skip integration` sans Postgres). L'espace n'a pas Docker : les deux
+   (plus `--skip integration` sans Postgres ou sans Redis). L'espace n'a pas Docker : les deux
    étapes qui en ont besoin passent sur le PC si Docker Desktop tourne, sinon le
    dire. Tout doit être vert ; chaque étape `NOT RUN` du résumé est signalée.
    Puis la mutation des lignes changées, dans Coder (`python scripts/mutate_diff.py`
