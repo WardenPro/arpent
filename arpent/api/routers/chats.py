@@ -26,12 +26,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import Chat, ChatMessage, Document, User
 from ...assistant import agents, loop, relay, runs, service, turns, ui_tools
 from ...documents import store as doc_store
 from ..auth import current_user
-from ..paywall import LOCKED, a_question_left, subscribers_only
+from ..paywall import LOCKED, a_question_left, out_of_questions, subscribers_only
 from ..ratelimit import CHAT
 from ..schemas import (
     ApiError,
@@ -216,6 +217,8 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         run = turns.begin(db, chat, body.text, body.model, body.council_model)
     except turns.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
+    except quota.Exhausted as e:  # its last question went to a request arriving with this one
+        raise out_of_questions(e) from None
     # Started here, on the event loop, and not by the response: a browser gone before
     # the first byte never reads it, and the conversation stayed « en cours » with
     # nobody answering.

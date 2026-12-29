@@ -13,11 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import AgentRun, User
 from ...assistant import agents, runs
 from ..auth import current_user
-from ..paywall import LOCKED, a_question_left
+from ..paywall import LOCKED, a_question_left, out_of_questions
 from ..ratelimit import CHAT
 from ..schemas import ApiError, RunIn, RunOut
 from .chats import assistant
@@ -59,6 +60,8 @@ def create_run(agent_id: Id, body: RunIn, request: Request, db: DB, user: Curren
         return out(runs.enqueue(db, user, agent, body.question, body.model))
     except runs.TooManyRuns as e:
         raise HTTPException(status_code=429, detail=str(e)) from None
+    except quota.Exhausted as e:  # its last question went to a request arriving with this one
+        raise out_of_questions(e) from None
 
 
 @router.get("/runs", response_model=list[RunOut])

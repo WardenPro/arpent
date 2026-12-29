@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from arpent.api import ratelimit
 from arpent.appdb import db
-from arpent.appdb.models import AgentRun, ChatMessage, Usage, User
+from arpent.appdb.models import AgentRun, Chat, ChatMessage, Usage, User
 from arpent.assistant import loop, runs
 from arpent.worker import __main__ as worker_main
 
@@ -47,6 +47,19 @@ def test_a_run_is_queued_then_answered_in_its_own_conversation():
     assert [m["role"] for m in msgs] == ["user", "assistant"]
     assert msgs[-1]["content"] == "Voici le dossier."
     assert [r["id"] for r in c.get("/api/v1/runs").json()] == [run["id"]]
+
+
+def test_a_queued_question_keeps_the_model_it_was_asked_of():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    chosen = app.state.assistant.config.model_ids()[-1]
+    r = c.post(f"/api/v1/agents/{_agent_id(c)}/runs",
+               json={"question": "Et à Nancy ?", "model": chosen})
+    assert r.status_code == 202, r.text
+    with db.session() as s:
+        run = s.get(AgentRun, r.json()["id"])
+        # What the worker answers with, and what the conversation goes on with.
+        assert (run.model, s.get(Chat, run.chat_id).model) == (chosen, chosen)
 
 
 def test_runs_are_private_and_bounded():
