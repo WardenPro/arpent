@@ -24,6 +24,7 @@ from arpent.assistant.loop import LoopEvent
 from arpent.assistant.providers.base import Done, ProviderError, TextDelta, ToolCall, Usage
 
 from .test_api_chats import ALONE, PASSWORD, PROVIDERS, login
+from .test_appdb import GUARD_S
 
 CARD = ToolCall("t1", "present_listings", {"title": "À Nancy", "listing_ids": ["a1"]})
 
@@ -83,7 +84,7 @@ def parse(text: str) -> list[tuple[str, dict]]:
     return out
 
 
-def wait_for(check, seconds: float = 5.0):
+def wait_for(check, seconds: float = GUARD_S):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if found := check():
@@ -100,18 +101,19 @@ def served(app, monkeypatch, **options):
         accounts.create_user(s, "a@x.fr", "X", PASSWORD)
         s.commit()
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_config=None, **options))
-    thread = threading.Thread(target=server.run)
+    thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
         wait_for(lambda: server.started)
         port = server.servers[0].sockets[0].getsockname()[1]
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10) as c:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=GUARD_S) as c:
             r = c.post("/api/v1/auth/login", json={"email": "a@x.fr", "password": PASSWORD})
             c.headers["X-CSRF-Token"] = r.json()["csrf_token"]
             yield c, server
     finally:
         server.should_exit = True
-        thread.join(15)
+        thread.join(GUARD_S)
+        assert not thread.is_alive(), "le serveur ne s'est pas arrêté"
 
 
 def ask_and_drop(c, chat_id: str, seen: str) -> None:
@@ -259,7 +261,7 @@ async def test_a_silent_answer_says_the_connection_holds(monkeypatch):
     monkeypatch.setattr(chats, "PING_S", 0.02)
     live = turns.Live(baseline=0)
     stream = chats._events(live.follow())
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(GUARD_S):
         assert [await anext(stream), await anext(stream)] == [": ping\n\n", ": ping\n\n"]
     live.say(LoopEvent("token", {"text": "é"}))
     assert await anext(stream) == 'event: token\ndata: {"text": "é"}\n\n'
@@ -283,7 +285,7 @@ async def test_a_conversation_deleted_before_its_answer_starts_says_so():
         run = turns.begin(s, s.get(Chat, new_chat(c)), "Nancy ?", None)
     pool = turns.Turns()
     follower = pool.start(app.state.assistant, run.id, run.user_id, "0" * 32, "Nancy ?", None, [])
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(GUARD_S):
         said = [e async for e in follower.events()]
     assert [(e.type, e.data) for e in said] == [("error", {"message": "conversation introuvable"})]
     await asyncio.gather(*pool.tasks)
@@ -323,7 +325,7 @@ async def test_an_answer_cut_short_tells_its_followers_why(why, last):
     pool = turns.Turns(timeout=0.2 if why == "late" else 60, poll=0.01)
     follower = pool.start(app.state.assistant, run.id, run.user_id, run.chat_id, "Nancy ?", None, [])
     said = []
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(GUARD_S):
         async for e in follower.events():
             said.append((e.type, e.data))
             if why == "stopped" and e.type == "token":
@@ -507,10 +509,9 @@ async def test_a_run_being_answered_says_so_and_only_while_it_is(monkeypatch, ca
 
     monkeypatch.setattr(runs, "stopped", flaky)
     watcher = asyncio.create_task(runs.watch(run_id, task, every=0.01))
-    for _ in range(200):
+    end = time.monotonic() + GUARD_S
+    while alive_at() <= 5001 and time.monotonic() < end:
         await asyncio.sleep(0.01)
-        if alive_at() > 5001:
-            break
     assert alive_at() > 5001  # beating, and again, after a look that failed
     assert alive_at(other) == 1  # and for itself alone
     assert [r.getMessage() for r in caplog.records if r.name == runs.log.name] == [
@@ -520,6 +521,6 @@ async def test_a_run_being_answered_says_so_and_only_while_it_is(monkeypatch, ca
         kept = s.get(AgentRun, run_id).alive_at
     runs.beat(run_id, at=9999)
     assert alive_at() == kept  # a run that ended does not come back to life
-    await asyncio.wait_for(watcher, 2)
+    await asyncio.wait_for(watcher, GUARD_S)
     with pytest.raises(asyncio.CancelledError):
         await task

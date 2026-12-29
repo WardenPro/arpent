@@ -281,9 +281,10 @@ def _a_conversation(user_id: str) -> str:
         return chat.id
 
 
-# Only so that a test never hangs: reached, it is a failure, however slow the machine.
-HOLD_S = 30.0
-JOIN_S = 3 * HOLD_S
+# A guard, never part of what a test says: only so that it never hangs. Waiting for
+# what must happen in the end, reached it is a failure, however slow the machine.
+GUARD_S = 30.0
+JOIN_S = 3 * GUARD_S
 
 
 def _start_and_join(threads: list[threading.Thread]) -> None:
@@ -308,7 +309,7 @@ def _hold_until_all_write(eng, writers: int) -> Iterator[list[tuple]]:
     holds the row counts as being there: it is waiting for that one, and waiting
     for it here would be waiting for the timeout.
 
-    Fails on leaving if the others did not come within `HOLD_S`: the one held then
+    Fails on leaving if the others did not come within `GUARD_S`: the one held then
     went on alone, and whatever the block saw was not requests arriving together.
 
     Gives the list that fills with whose row was held, each time one was."""
@@ -330,7 +331,7 @@ def _hold_until_all_write(eng, writers: int) -> Iterator[list[tuple]]:
                 if statement.startswith(("INSERT INTO chats", "INSERT INTO agent_runs")):
                     parked.add(me)
                     met.notify_all()
-                    if not met.wait_for(all_there, timeout=HOLD_S):
+                    if not met.wait_for(all_there, timeout=GUARD_S):
                         alone.append(statement.split(" (")[0])
                 writing.add(me)
                 met.notify_all()
@@ -355,7 +356,7 @@ def _hold_until_all_write(eng, writers: int) -> Iterator[list[tuple]]:
         yield rows
     finally:  # said even when the block failed: it is why it did
         assert not alone, (f"le chevauchement n'a pas eu lieu : {writers} requêtes attendues "
-                           f"ensemble, pas toutes là après {HOLD_S:.0f} s ({alone})")
+                           f"ensemble, pas toutes là après {GUARD_S:.0f} s ({alone})")
 
 
 def _together(*asks: Callable[[Session], object]) -> list[object]:
@@ -587,17 +588,18 @@ def test_a_turn_waits_for_a_run_that_a_request_holding_nothing_is_writing(app_ur
         got: list[object] = []
         ours = threading.Thread(target=lambda: got.extend(_together(_begun(chat_id, "Nancy ?"))))
         ours.start()
-        assert ours_writes.wait(10)
+        assert ours_writes.wait(GUARD_S)
         if postgres:  # it has the person's row, and waits for the run of the other
             with eng.connect() as watch:
                 waits = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
-                end = time.monotonic() + 10
+                end = time.monotonic() + GUARD_S
                 while not watch.execute(waits).scalar() and time.monotonic() < end:
                     time.sleep(0.01)
                 assert watch.execute(waits).scalar() == 1
         assert got == []
         getattr(other, ends)()
-    ours.join(30)
+    ours.join(JOIN_S)
+    assert not ours.is_alive()
     if ends == "commit":
         assert [type(g) for g in got] == [turns.Busy]
         assert _runs() == [("rival", "running", "Metz ?")]
