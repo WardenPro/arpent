@@ -232,6 +232,40 @@ def test_dvf_adds_missing_years_and_keeps_the_fuller_copy_of_a_shared_one(tmp_pa
     con.close()
 
 
+def _mark(path: Path) -> object:
+    con = duckdb.connect(str(path), read_only=True)
+    try:
+        return con.execute(
+            "SELECT comment FROM duckdb_tables() WHERE table_name = 'dvf'").fetchone()[0]
+    finally:
+        con.close()
+
+
+def _marked(path: Path, years: dict[int, int]) -> Path:
+    """Sales that build_dvf.py left in order, and marked so."""
+    _dvf(path, years)
+    con = duckdb.connect(str(path))
+    con.execute("COMMENT ON TABLE dvf IS 'rows ordered by code_commune'")
+    con.close()
+    return path
+
+
+def test_merged_years_take_the_mark_of_ordered_sales_away(tmp_path):
+    # The years taken land after the other rows: `arpent-init` reads the mark
+    # to know the sales have to be put back in order.
+    source = _dvf(tmp_path / "old.duckdb", {2021: 3})
+    target = _marked(tmp_path / "new.duckdb", {2022: 4})
+    assert merge_data.merge_dvf(source, target)["years_taken"] == {2021: "added"}
+    assert _mark(target) is None
+
+
+def test_a_merge_that_takes_no_year_leaves_ordered_sales_marked(tmp_path):
+    source = _dvf(tmp_path / "old.duckdb", {2022: 4})
+    target = _marked(tmp_path / "new.duckdb", {2022: 4})
+    assert merge_data.merge_dvf(source, target)["years_taken"] == {}
+    assert _mark(target) == "rows ordered by code_commune"
+
+
 def test_the_cli_refuses_merging_a_file_into_itself(tmp_path, monkeypatch, capsys):
     db = _make(tmp_path / "x.db", lambda conn: None)
     monkeypatch.setattr("sys.argv", ["merge_data.py", "listings", str(db), str(db)])

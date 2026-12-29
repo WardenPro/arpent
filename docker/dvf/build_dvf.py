@@ -317,6 +317,7 @@ def tidy(path: Path) -> None:
     were merged by hand; nothing is downloaded."""
     con = duckdb.connect(str(path))
     try:
+        _init_schema(con)  # a file older than `id_parcelle` gets the column first
         sort(con)
     finally:
         con.close()
