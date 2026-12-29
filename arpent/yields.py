@@ -39,7 +39,15 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
-from .duck import dvf_named, furnished_sql, query, town_key, town_match
+from .duck import (
+    commune_key,
+    dvf_named,
+    furnished_sql,
+    query,
+    town_key,
+    town_match,
+    town_name,
+)
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -309,9 +317,12 @@ def commune_yield(
     # equivalent mutant: `if city` only narrows the type for mypy, since `city`
     # is always set when the code gets this far
     # The typed name may carry what a site writes after a town (« Nancy 54000 »).
-    code = insee or rent.get("insee") or (_insee_of(town_key(city)) if city else None)
-    # Not an ad's `city` first: it is the label of its site, not a commune's name.
-    commune = (_commune_name(code) if code else None) or city or rent.get("city")
+    code = insee or rent.get("insee") or (_insee_of(town_name(city)) if city else None)
+    # An ad's `city` is the label of its site: its town alone names the commune.
+    # « St-Louis » is a shorthand DVF does not write: the asked name serves then.
+    commune = town_name(rent.get("city"))
+    if not commune or (city and commune_key(commune) != town_key(commune)):
+        commune = city
     n_rent = int(rent["n_rent"] or 0)
     # Too few rentals of ours: the « Carte des loyers » gives the commune's
     # rent instead, for flats unless told otherwise — and the sale side is
@@ -446,7 +457,7 @@ def _commune_sales(
         where.append("code_commune = ?")
         params.append(insee)
     else:
-        named, codes = dvf_named(town_key(city))
+        named, codes = dvf_named(town_name(city))
         where.append(named)
         params.extend(codes)
     if type_local:

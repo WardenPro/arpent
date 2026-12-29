@@ -23,7 +23,7 @@ import statistics
 from typing import Any, Optional
 
 from . import market, rents, yields
-from .duck import as_bool, furnished_sql, query, town_key, town_match
+from .duck import as_bool, furnished_sql, query, town_key, town_match, town_name
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def _reference(row: dict, department: Optional[str]) -> Optional[dict]:
         return None
     furnished = row.get("furnished") is True
     try:
-        found = rents.estimate(insee=row.get("insee_code"), city=town_key(row.get("city")),
+        found = rents.estimate(insee=row.get("insee_code"), city=town_name(row.get("city")),
                                department=department, property_type=ptype,
                                rooms=row.get("rooms"), surface=surface, furnished=furnished)
     except Exception as e:  # noqa: BLE001 — an optional reference, never a crash

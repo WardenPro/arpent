@@ -435,7 +435,7 @@ def _communes(phrases: list[str]) -> dict[str, str]:
     dvf: dict[str, str] = {}
     ads: dict[str, str] = {}
     for r in rows:
-        names, spelled = (ads, town_name(r["commune"])) if r["source"] else (dvf, r["commune"])
+        names, spelled = (ads, town_name(r["commune"])) if r.get("source") else (dvf, r["commune"])
         # equivalent mutant: re.I ignores the case of the arrondissement suffix in the pattern.
         names.setdefault(r["name"], re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "",
                                            spelled, flags=re.I))

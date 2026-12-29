@@ -859,7 +859,7 @@ def _publish(department: str, *ads) -> None:
 @pytest.mark.parametrize("typed", ["Nantes", "NANTES", "Nantes 44000"])
 def test_the_yield_of_a_town_counts_the_ads_under_the_label_of_their_site(labelled, typed):
     y = yields.commune_yield(city=typed, with_cells=False)
-    assert (y["rents"]["n"], y["rents"]["median_rent"], y["commune"]) == (6, 650, typed)
+    assert (y["rents"]["n"], y["rents"]["median_rent"], y["commune"]) == (6, 650, "Nantes")
 
 
 def test_the_yield_of_a_city_counts_the_ads_filed_by_arrondissement(labelled):
@@ -886,8 +886,35 @@ def test_the_sales_of_a_town_are_found_when_its_name_is_a_label(labelled, typed,
         conn.execute("UPDATE listings SET insee_code = NULL")
     duck.close()
     found = yields.commune_yield(city=typed, with_cells=False)
-    assert (found["insee"], found["commune"]) == (None, typed)
+    # No ad is of that town without a tail: its name is what the ads or the caller write.
+    assert (found["insee"], found["commune"]) == (None, "Nancy")
     assert (found["sales"]["n_sales"], found["sales"]["sale_ppsqm"]) == (6, 3000.0)
+
+
+def test_the_sales_are_asked_by_the_typed_name_when_the_ads_shorten_it(world, monkeypatch):
+    """DVF writes « Saint », an ad « St » : the ads count, the sales are still found."""
+    _add_sales(world, ("68297", "Saint-Louis"))
+    _publish("68", _lbc_rental(400, "St-Louis 68300"))
+    monkeypatch.setattr(yields, "_insee_of", lambda city: None)
+    y = yields.commune_yield(city="Saint-Louis", with_cells=False)
+    assert (y["rents"]["n"], y["commune"], y["sales"]["n_sales"]) == (1, "Saint-Louis", 1)
+
+
+def test_the_commune_of_a_code_dvf_does_not_name_is_the_town_of_its_ads(world):
+    _publish("75", _lbc_rental(400, "Paris 75011"))
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET insee_code = '75056' WHERE id = '400'")
+    assert yields.commune_yield(insee="75056", with_cells=False)["commune"] == "Paris"
+    assert yields.commune_yield(insee="99999", with_cells=False)["commune"] is None
+
+
+@pytest.mark.parametrize("label,name", [
+    ("Nantes 44000 Centre-ville", "Nantes"), ("Lyon Cedex 03", "Lyon"),
+    ("St-Étienne", "St-Étienne"), ("L'Haÿ-les-Roses\u00a094240", "L'Haÿ-les-Roses"),
+    (None, ""),
+])
+def test_the_town_of_a_label_is_shown_as_the_site_spells_it(label, name):
+    assert duck.town_name(label) == name
 
 
 def _ad(lid: str) -> dict:

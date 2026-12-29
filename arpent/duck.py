@@ -156,10 +156,10 @@ def town_key(name: Optional[str]) -> str:
     return re.sub(_SAINT, r"saint\1", key, flags=re.ASCII)
 
 
-def town_name(label: str) -> str:
+def town_name(label: Optional[str]) -> str:
     """The town of an ad's label as its site spells it, to be shown: what
     `town_key` drops from the end is dropped, nothing is folded."""
-    name = " ".join(label.split())
+    name = " ".join((label or "").split())
     for tail in (_POSTCODE_TAIL, _CEDEX_TAIL):
         name = re.sub(tail, "", name, flags=re.IGNORECASE)
     return name
