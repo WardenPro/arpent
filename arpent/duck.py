@@ -82,9 +82,10 @@ def commune_key(name: Optional[str]) -> str:
 
     INSEE writes « Œuilly », « Saint-Étienne », « L'Haÿ-les-Roses »; a keyboard
     writes « oeuilly », « saint etienne », « l’hay les roses »; the REI writes
-    capitals without accents. All of them give one key: case and accents
-    dropped (`text.fold`), the ligature « œ » unfolded, and every run of
-    hyphens, apostrophes (straight or typographic) and spaces read as one
+    capitals without accents; a web page writes spaces and a hyphen that do not
+    break the line. All of them give one key: case and accents dropped
+    (`text.fold`), the ligature « œ » unfolded, and every run of hyphens,
+    apostrophes (straight or typographic) and spaces of any kind read as one
     space.
 
     Every lookup of a commune by its name goes through this key, and through
@@ -93,9 +94,18 @@ def commune_key(name: Optional[str]) -> str:
 
     What it leaves alone: « St » is not spelled out (`insee.normalize_name`
     does it for the ads), and « æ », which no commune of France is written
-    with, is not unfolded.
+    with, is not unfolded. The characters Unicode keeps for compatibility
+    (« ﬁ », « ² ») are spelled out here and not by `commune_sql`: no name of a
+    commune holds one.
     """
-    return re.sub(r"[-'’\s]+", " ", fold(name).replace("œ", "oe")).strip()
+    # `fold` already made a plain hyphen of the one that does not break (U+2011).
+    return re.sub(r"[-'’\u2010\s]+", " ", fold(name).replace("œ", "oe")).strip()
+
+
+# What `\s` is to Python, for RE2: its `[:space:]` is ASCII only, `\p{Z}` adds
+# the spaces of Unicode (no-break, thin…), and the last five are the controls
+# Python also splits on. With the two typographic hyphens, U+2010 and U+2011.
+_SEPARATORS_SQL = r"[-''’\x{2010}\x{2011}[:space:]\p{Z}\x{1c}-\x{1f}\x{85}]+"
 
 
 def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> str:
@@ -104,7 +114,7 @@ def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> 
     It runs a regular expression on every row: fine on a reference table or the
     listings, far too slow on the sales themselves (see `dvf_named`)."""
     name = (f"trim(regexp_replace(replace(lower(strip_accents({column})), 'œ', 'oe'), "
-            "'[-''’[:space:]]+', ' ', 'g'))")
+            f"'{_SEPARATORS_SQL}', ' ', 'g'))")
     if parent:
         return (f"regexp_replace({name}, "
                 r"'^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$', '\1')")

@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import sqlite3
 import time
+import unicodedata
 
 import duckdb
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from arpent import duck, insee, opendata, property_tax, rents, store, yields
 from arpent.duck import commune_key, commune_sql
@@ -27,6 +29,7 @@ from arpent.web import data
 
 from . import test_property_tax as rei
 from .conftest import require_h3
+from .hypothesis_profiles import examples
 from .test_rents import HEADER as RENTS_HEADER, build_rents
 from .test_web import DVF_COLUMNS, DVF_DDL, RENT_COLUMNS, build_h3
 
@@ -159,6 +162,11 @@ SPELLINGS = [
     # written with « æ », which stays as it is.
     ("St-Étienne", "st etienne"), ("Ærø", "ærø"),
     ("", ""), ("-", ""),
+    # Copied from a web page: the spaces and the hyphen that do not break a line.
+    ("Vandœuvre\u00a0lès\u202fNancy", "vandoeuvre les nancy"),
+    ("\u00a0Saint\u2011Étienne\u2009", "saint etienne"), ("Saint\u2010Étienne", "saint etienne"),
+    ("L'Haÿ\u2003les\u3000Roses", "l hay les roses"),
+    ("Nancy\x1c\x1d\x1e\x1f\x85", "nancy"),
 ]
 
 
@@ -177,6 +185,51 @@ def test_python_and_sql_fold_a_name_to_the_same_key(name, key):
 
 def test_the_key_of_no_name_is_empty():
     assert commune_key(None) == ""
+
+
+def _written_alike(char: str) -> bool:
+    """Python drops the accents with NFKD, which also spells out the characters
+    Unicode keeps for compatibility (« ﬁ », « ² », « Ĳ », « ª »); DuckDB's
+    `strip_accents` leaves them. No name of a commune holds one: the two sides
+    are held to agree on everything else, the spaces and the hyphen that do not
+    break a line included."""
+    return (char.isspace() or char == "\u2011"
+            or unicodedata.normalize("NFKD", char) == unicodedata.normalize("NFD", char))
+
+
+# Latin letters with their accents, composed or not, digits and punctuation
+# (U+0020 to U+024F, the combining accents), every space Unicode knows and the
+# typographic punctuation (U+2000 to U+206F), and the separators Python alone
+# reads as spaces.
+_NAME_ALPHABET = sorted(
+    {chr(c) for block in (range(0x20, 0x250), range(0x300, 0x34f), range(0x2000, 0x2070))
+     for c in block if _written_alike(chr(c))}
+    | set("\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f\x85\u1680\u3000"))
+_SEPARATORS = " \u00a0\u202f\u2009\t-\u2010\u2011'’"
+_NAMES = st.lists(
+    st.text(st.sampled_from(_NAME_ALPHABET), max_size=12) | st.sampled_from(_SEPARATORS),
+    max_size=8).map("".join)
+_PARITY = duckdb.connect()
+
+
+@settings(max_examples=examples(400), deadline=None)
+@given(name=_NAMES)
+def test_python_and_sql_give_any_name_the_same_key(name):
+    """A stored name and a typed one are compared across the two: a gap between
+    them is a commune that cannot be found."""
+    # B608: `commune_sql` is a fixed fragment, the name is bound.
+    (folded,), = _PARITY.execute(
+        f"SELECT {commune_sql('commune')} FROM (SELECT ? AS commune)",  # nosec B608
+        [name]).fetchall()
+    assert folded == commune_key(name)
+
+
+def test_the_alphabet_of_the_property_holds_what_a_web_page_writes():
+    """The property above proves nothing on a character it never draws."""
+    for char in "\u00a0\u202f\u2009\u2011\u2010œŒÿÉ’'-\u0301":
+        assert char in _NAME_ALPHABET
+    for char in "ﬁ²Ĳª":
+        assert char not in _NAME_ALPHABET
 
 
 def test_the_references_keep_the_name_as_their_source_writes_it(world):
