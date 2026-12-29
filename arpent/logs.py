@@ -33,9 +33,10 @@ TEXT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 # `'`: httpx leaves the apostrophe of « rue de l'Église » as it is in a query.
 #
 # Linear in the length of the line, which a visitor chooses (the path of a
-# request is logged): the search is for the literal `://`; each of the two
-# loops stops at the first `/` or space, and the next URL starts after a `/`,
-# so no character is read by two of them.
+# request is logged). The search is for the literal `://`. The loop of the
+# credentials stops at the first `/` or space, and the next URL starts after
+# a `/`: no character is read for two URLs. The loop of the rest ends where
+# the match does, and `_address` reads that rest a fixed number of times.
 _URL = re.compile(r"""
     ://(?<=[A-Za-z0-9+.-]://)
     ((?<=(?<![A-Za-z0-9+.-])https://)|(?<=(?<![A-Za-z0-9+.-])http://))?
