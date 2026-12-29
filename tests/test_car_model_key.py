@@ -216,3 +216,44 @@ def test_a_cache_that_holds_nothing_yet_fails_as_it_did(ads, tmp_path, monkeypat
         with pytest.raises(duckdb.Error):
             read()
     assert missing.exists() == (found != "no file")
+
+
+# The properties above hold both sides to one function: these say what it answers.
+_DASHED = ["Mercedes-Benz", "Mercedes\u2011Benz", "Mercedes\u2013Benz", "Mercedes\u2212Benz"]
+
+
+@pytest.mark.parametrize("dash", "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d")
+def test_every_dash_is_a_hyphen(dash):
+    row = {"brand": f"Mercedes{dash}Benz", "model": f"e{dash}tron"}
+    assert hedonic.model_key(row) == ("mercedes-benz", "e-tron")
+
+
+def test_a_brand_typed_with_any_dash_is_one_brand_everywhere(ads):
+    rows = ads([(brand, "Classe A") for brand in _DASHED]
+               + [("Mercedes-Benz", "e\u2011tron")])
+    every = {r["id"] for r in rows}
+
+    summary = data.car_summary((5.0, 48.0, 7.0, 49.0))
+    assert summary["cars"]["brands"] == 1
+    assert sorted(m["n"] for m in summary["models"]) == [1, 4]
+    for brand in ("mercedes-benz", "Mercedes\u2013Benz"):
+        cohort = store.query_cohort_cars(brand=brand, path=duck.LISTINGS_DB)
+        assert {c["id"] for c in cohort} == every
+        sql, params = data.filter_sql({"brand": brand}, kind="car")
+        found = duck.query(f"SELECT id FROM lbc.listings WHERE kind = 'car'{sql}", tuple(params))
+        assert {c["id"] for c in found} == every
+    assert {c["id"] for c in data.car_pool(["mercedes-benz"])} == every
+    assert {c["id"] for c in data.comparable_cars(rows[0])} == {"c1", "c2", "c3"}
+    cohort = store.query_cohort_cars(brand="Mercedes-Benz", model="e-tron", path=duck.LISTINGS_DB)
+    assert [c["id"] for c in cohort] == ["c4"]
+
+
+def test_a_file_that_cannot_answer_for_another_reason_is_an_error(ads, tmp_path, monkeypatch):
+    """Only « nothing there yet » is silent: a table without the columns is not."""
+    broken = tmp_path / "broken.db"
+    with sqlite3.connect(broken) as conn:
+        conn.execute("CREATE TABLE listings (id TEXT)")
+    monkeypatch.setattr(duck, "LISTINGS_DB", broken)
+
+    with pytest.raises(sqlite3.OperationalError):
+        data.filter_sql({"brand": "peugeot"}, kind="car")
