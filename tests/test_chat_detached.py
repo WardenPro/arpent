@@ -18,27 +18,31 @@ from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
 from .test_api_chats import ALONE, PROVIDERS, login, memory_tools
-from .test_appdb import _hold_until_all_write, _start_and_join
+from .test_appdb import HOLD_S, _hold_until_all_write, _start_and_join
 
 
 class Slow:
-    """Says a word, waits `delay`, then finishes its answer."""
+    """Says a word, waits `delay` (and for `until`, if given), then finishes its answer."""
 
-    def __init__(self, delay: float) -> None:
+    def __init__(self, delay: float, until: threading.Event | None = None) -> None:
         self.delay = delay
+        self.until = until
 
     async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
         yield TextDelta("Je regarde")
         await asyncio.sleep(self.delay)
+        if self.until is not None and not await asyncio.to_thread(self.until.wait, HOLD_S):
+            raise AssertionError("nobody let the answer finish")  # an `error` in the stream
         yield TextDelta(" : voici le dossier.")
         yield Usage(10, 5)
         yield Done("end")
 
 
-def app_with(delay: float, timeout: float | None = None):
+def app_with(delay: float, timeout: float | None = None,
+             until: threading.Event | None = None):
     app = main.create_app()
     app.state.assistant = service.Assistant(
-        config=config.parse(PROVIDERS), provider_for=lambda spec, model: Slow(delay),
+        config=config.parse(PROVIDERS), provider_for=lambda spec, model: Slow(delay, until),
         tools=memory_tools, exists=lambda ids: set())
     if timeout is not None:
         app.state.turns = turns.Turns(timeout=timeout)
@@ -105,7 +109,10 @@ def test_coming_back_shows_the_answer_being_written():
 
 def test_two_messages_sent_at_once_get_one_answer_and_one_refusal():
     """A double click: the second request is told what a later one is told."""
-    app = app_with(delay=0)
+    # The answer does not end before one request has had its response, which can only
+    # be the refusal: the other one, however late, finds the conversation busy.
+    refused = threading.Event()
+    app = app_with(delay=0, until=refused)
     c = login(app, "a@x.fr")
     chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
     got: dict[str, tuple[int, str]] = {}
@@ -113,6 +120,7 @@ def test_two_messages_sent_at_once_get_one_answer_and_one_refusal():
     def send(text: str) -> None:
         r = c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": text})
         got[text] = (r.status_code, r.text)
+        refused.set()
 
     threads = [threading.Thread(target=send, args=(text,)) for text in ("Nancy ?", "Metz ?")]
     with _hold_until_all_write(db.engine(), writers=2):
