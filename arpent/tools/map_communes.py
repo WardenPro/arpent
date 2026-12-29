@@ -33,7 +33,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import departements, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
+from ..duck import as_bool, commune_key, commune_match, furnished_sql, query, town_key, town_match
 from ..web import data
 from . import cache_search, map_reference
 
@@ -409,16 +409,15 @@ WHERE res = 8 AND {commune_match("commune")}
 def place(name: str) -> Optional[dict[str, Any]]:
     """Where to centre the map for a commune the search bar recognised: the
     extent of its sales cells (all arrondissements for Paris, Lyon, Marseille)."""
-    params = (commune_key(name),) * 2
-    rows = query(_PLACE_SQL, params)
+    rows = query(_PLACE_SQL, (commune_key(name),) * 2)
     if not rows or rows[0]["lat"] is None:
-        city = commune_match("city")  # equivalent mutant: DuckDB ignores identifier case
+        # The ads file their town under the label of their site.
         rows = query(
             f"""SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
                        avg(lat) AS lat, avg(lng) AS lng
                 FROM lbc.listings WHERE removed_at IS NULL AND kind IN ('for_sale', 'for_rent')
-                  AND lat IS NOT NULL AND lng IS NOT NULL AND {city}""",  # nosec B608
-            params,
+                  AND lat IS NOT NULL AND lng IS NOT NULL AND {town_match()}""",  # nosec B608
+            (town_key(name),) * 2,
         )
     row = rows[0] if rows else None
     if not row or row["lat"] is None:

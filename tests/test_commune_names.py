@@ -37,7 +37,7 @@ from arpent import (
 from arpent.adapters.leboncoin import listing_from_ad
 from arpent.duck import commune_key, commune_sql
 from arpent.indexer.area import _extra
-from arpent.tools import price_history
+from arpent.tools import map_communes, price_history
 from arpent.web import data
 
 from . import test_property_tax as rei
@@ -904,3 +904,19 @@ def test_the_rents_around_an_ad_count_its_whole_town(labelled, ad):
 def test_the_reference_rent_of_an_ad_is_found_under_the_label_of_its_site(labelled):
     found = rent_market.around(_ad("300"))["reference"]
     assert (found["commune"], found["rent"]) == ("Nancy", 600)
+
+
+@pytest.mark.parametrize("typed", ["Nantes", "nantes 44300"])
+def test_the_map_centres_on_a_town_known_by_its_ads_alone(labelled, typed):
+    spot = map_communes.place(typed)
+    # B608: test constants only.
+    want = duck.query("SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n "
+                      "FROM lbc.listings WHERE department = '44'")[0]
+    assert spot["name"] == typed
+    assert spot["bbox"] == [want["w"], want["s"], want["e"], want["n"]]
+
+
+def test_the_map_centres_on_a_city_whose_ads_name_an_arrondissement(labelled):
+    _publish("75", _lbc_rental(400, "Paris 15e Arrondissement 75015", lat=48.84, lng=2.29))
+    assert map_communes.place("Paris")["bbox"] == [2.29, 48.84, 2.29, 48.84]
+    assert map_communes.place("Atlantide") is None
