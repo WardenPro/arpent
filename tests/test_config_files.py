@@ -196,6 +196,93 @@ def test_the_scan_keeps_a_built_name_as_a_pattern_and_lists_what_it_cannot_name(
     assert got.dynamic == {("pkg/mod.py", "zone", "key"), ("pkg/mod.py", "Spec.key", "self.env_var")}
 
 
+# A module as mutmut 3 leaves it (scripts/mutate_diff.py tests a copy of the
+# package): each function it mutates, then its original under another name and
+# every variant of it.
+AS_WRITTEN = '''import os
+
+def get(name):
+    return os.getenv(name)
+
+class Cache:
+    def __init__(self):
+        self.ttl = os.getenv("ARPENT_TTL")
+
+def zone(kind):
+    return get("ARPENT_URL"), os.getenv(f"BRD_{kind}_ZONE")
+'''
+AS_MUTATED = '''import os
+
+@_mutmut_mutated(mutants_x_get__mutmut)
+def get(name):
+    return os.getenv(name)
+
+def x_get__mutmut_orig(name):
+    return os.getenv(name)
+
+def x_get__mutmut_1(name):
+    return os.getenv(None)
+
+class Cache:
+    @_mutmut_mutated(mutants_xǁCacheǁ__init____mutmut)
+    def __init__(self):
+        self.ttl = os.getenv("ARPENT_TTL")
+
+    def xǁCacheǁ__init____mutmut_orig(self):
+        self.ttl = os.getenv("ARPENT_TTL")
+
+    def xǁCacheǁ__init____mutmut_1(self):
+        self.ttl = os.getenv(None)
+
+    def xǁCacheǁ__init____mutmut_2(self):
+        self.ttl = os.getenv("XXARPENT_TTLXX")
+
+@_mutmut_mutated(mutants_x_zone__mutmut)
+def zone(kind):
+    return get("ARPENT_URL"), os.getenv(f"BRD_{kind}_ZONE")
+
+def x_zone__mutmut_orig(kind):
+    return get("ARPENT_URL"), os.getenv(f"BRD_{kind}_ZONE")
+
+def x_zone__mutmut_1(kind):
+    return get(None), os.getenv(f"XXBRD_{kind}_ZONE")
+
+def x_zone__mutmut_2(kind):
+    return get("arpent_url"), os.getenv(kind)
+'''
+
+
+def test_the_scan_says_the_same_of_a_module_as_mutmut_rewrites_it():
+    written = env_scan.scan({"mod.py": AS_WRITTEN})
+    assert written.names == {"ARPENT_TTL", "ARPENT_URL"}
+    assert written.patterns == {"BRD_[A-Z0-9_]+_ZONE"}
+    assert written.dynamic == set()
+    assert env_scan.scan({"mod.py": AS_MUTATED}) == written
+
+
+def test_the_scan_reads_the_original_mutmut_keeps_aside_under_its_own_name():
+    """Where the function itself no longer holds its body, only the copy does."""
+    got = env_scan.scan({"mod.py": (
+        "import os\n"
+        "def x_get__mutmut_orig(name):\n"
+        "    return os.getenv(name)\n"
+        "value = get('ARPENT_X')\n"
+        "class Spec:\n"
+        "    def xǁSpecǁkey__mutmut_orig(self):\n"
+        "        return os.environ[self.env_var]\n")})
+    assert got.names == {"ARPENT_X"}
+    assert got.dynamic == {("mod.py", "Spec.key", "self.env_var")}
+
+
+def test_the_scan_says_the_same_of_what_the_installed_mutmut_writes():
+    """AS_MUTATED above is written by hand: this one follows mutmut's own format."""
+    from mutmut.mutation.file_mutation import mutate_file_contents
+
+    mutated = mutate_file_contents("mod.py", AS_WRITTEN).code
+    assert "__mutmut_1" in mutated
+    assert env_scan.scan({"mod.py": mutated}) == env_scan.scan({"mod.py": AS_WRITTEN})
+
+
 # --- Supply chain: what CI and the deployment run is pinned, not followed.
 # A tag (an action's `@v4`, an image's `:2`) can be moved under us; a SHA or a
 # digest cannot. Dependabot moves the pins, by PR.

@@ -17,6 +17,10 @@ followed to where it is written:
 
 What is left, a name that comes from data (a file, a mapping), is not guessed:
 it is listed in `dynamic`, and the test names each of them with its reason.
+
+The copy of the package mutmut tests (scripts/mutate_diff.py) holds every
+variant of a mutated function next to it. They are not the project's code and
+are not read; the original mutmut keeps aside goes back under its own name.
 """
 from __future__ import annotations
 
@@ -28,6 +32,8 @@ from typing import Optional
 
 NAME = re.compile(r"[A-Z][A-Z0-9_]{2,}")
 ANY = "[A-Z0-9_]+"  # what an f-string's hole may hold
+# mutmut 3's names: `x_name__mutmut_3`, `xǁClassǁname__mutmut_orig`.
+MUTMUT = re.compile(r"x(?:_|ǁ\w+?ǁ)(?P<name>\w+)__mutmut_(?P<which>orig|\d+)")
 
 
 @dataclass
@@ -60,11 +66,28 @@ def _is_environ(node: ast.AST) -> bool:
         isinstance(node, ast.Name) and node.id == "environ")
 
 
+def _as_written(tree: ast.Module) -> ast.Module:
+    """`tree` without what mutmut added to it: see the module docstring."""
+    for holder in ast.walk(tree):
+        if not isinstance(holder, (ast.Module, ast.ClassDef)):
+            continue
+        kept = []
+        for node in holder.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if added := MUTMUT.fullmatch(node.name):
+                    if added["which"] != "orig":
+                        continue
+                    node.name = added["name"]
+            kept.append(node)
+        holder.body = kept
+    return tree
+
+
 class _Module:
     def __init__(self, rel: str, source: str) -> None:
         self.rel = rel
         self.stem = Path(rel).stem
-        self.tree = ast.parse(source)
+        self.tree = _as_written(ast.parse(source))
         self.constants: dict[str, list[str]] = {}
         #: local name -> module stem (`from . import brd_secrets as vault`)
         self.modules: dict[str, str] = {}
