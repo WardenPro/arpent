@@ -90,6 +90,47 @@ demandent des accès réels et peuvent être facturés.
      pas avec les threads. Le banc est à relancer sur une machine qui a
      l'extension.
 
+   **Une seule connexion sur le fichier DVF par processus.** Les lectures de
+   référence (ventes autour d'un bien, loyers, taxe foncière, index des
+   communes et des gares) prennent elles aussi un curseur de cette connexion
+   (`duck.reader`, derrière `opendata._open_duckdb()`), au lieu d'ouvrir
+   chacune la leur. DuckDB garde une instance par chemin tant qu'une connexion
+   la tient : une connexion ouverte pendant un remplacement du fichier faisait
+   recevoir l'ancien fichier à la suivante, et la première lecture de la carte
+   échouait alors sur « database with name "lbc" already exists ». Un
+   remplacement attend maintenant la fin de toutes les lectures, celles de
+   référence comprises. Ce qu'il en coûte de se faire remettre le fichier et de
+   le rendre (`--query handout`, 300 000 ventes, quota de 2 CPU, machine
+   chargée) :
+
+   | Processus | Avant | Après |
+   | --- | --- | --- |
+   | la carte tient déjà le fichier ouvert (l'API) | 2,3 ms | 0,4 ms |
+   | aucune autre lecture (`--reference-only`, le serveur MCP) | 61 ms | 0,5 ms |
+
+   Sur la référence locale d'une page de 40 annonces (`--query markets`,
+   autour de 200 ms sur cette machine), le gain n'est visible que dans le
+   second cas (225 ms → 148 ms) ; dans le premier il reste dans le bruit.
+
+   À savoir pour la suite :
+
+   - **Un processus garde le fichier ouvert dès sa première lecture.** Une
+     reconstruction arrive donc par remplacement du fichier, comme le fait
+     `arpent-init`, jamais par écriture dans le fichier en place pendant
+     qu'un serveur tourne.
+   - **Aucune autre connexion ne doit rester ouverte sur ce fichier dans le
+     processus** : elle garderait l'ancien fichier en vie après un
+     remplacement. Dans le paquet, seuls `duck.py` et `bootstrap.py` (qui
+     tourne dans un processus à lui) ouvrent un fichier DuckDB ; un test le
+     vérifie.
+   - **Les extensions et les annonces n'arrivent qu'avec la carte.** Une
+     lecture de référence répond sans `h3`, sans `sqlite` et sans
+     `listings.db`. Les annonces ne sont attachées que si leur fichier
+     existe : attaché sans exister, il ferait échouer tout parcours du
+     catalogue (`duckdb_tables()`), y compris celui des lectures de
+     référence. Si le fichier disparaît après coup, ces parcours échouent
+     jusqu'à son retour.
+
    Les gains suivants, dans l'ordre : ranger les tables à la construction,
    calculer `sale_warning` une fois à l'indexation, puis servir l'API par
    plusieurs processus, ce qui demande de sortir du processus les limiteurs de
