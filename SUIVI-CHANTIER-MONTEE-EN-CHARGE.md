@@ -6,13 +6,16 @@ suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 
 ## Mise à jour du 29 décembre 2026, 18 h 20 UTC (prime sur tout le reste de la note)
 
-`main` est à `3112220`. Cinq des sept PR sont fusionnées ; deux restent ouvertes.
+`main` est à `1abd18a` (19 h 17 UTC). Six des sept PR sont fusionnées : la PR Redis
+(WardenPro/arpent#222) l'a été à 19 h 17, ses 23 contrôles verts, six lots de mutation
+compris. Il reste la PR des curseurs. Les lignes du tableau ci-dessous sur #222 sont
+dépassées.
 
 | PR | Branche | État |
 |---|---|---|
 | WardenPro/arpent#223, #224, #226, #221, #220 | journaux, avertissement, image DVF, chat, recherche | **fusionnées** |
 | WardenPro/arpent#222 | `claude/api-multi-processus-redis` (`f53f802` sur GitHub) | relue et rejouée par la session ; fusionnable avec `main` ; contrôles requis en cours ; les six lots de mutation tournent enfin et sortent des survivants (`metrics.Metrics._later`, `relay.Writer._drain`, `relay.Remote.events`…) que l'agent traite en un seul push |
-| WardenPro/arpent#225 | `claude/duckdb-curseurs` (`0763bfe` sur GitHub) | contrôles requis verts ; lot 3/3 : 3 survivants (`_equip__mutmut_31`, `_Read.__init____mutmut_1`, `reader__mutmut_2`) ; lot 2/3 : arrêté aux 30 minutes, deux mutants font pendre un test ; l'agent a un commit local `7d1d61e`, pas poussé |
+| WardenPro/arpent#225 | `claude/duckdb-curseurs` (`7d1d61e` sur GitHub) | survivants et mutants bloquants traités, relus par la session ; rouge en CI parce que `tests/test_duck.py::test_only_the_owner_and_the_builder_open_a_duckdb_file` compte le `duckdb.connect()` en mémoire de `arpent/wordindex.py` arrivé par `main` : l'agent fusionne `main` et resserre le test sur l'ouverture d'un fichier |
 
 Branches sans PR. Chacune a été relue par la session ; la question « ouvrir la PR ? »
 est posée au propriétaire et **aucune réponse n'est arrivée**. Les branches marquées
@@ -23,8 +26,8 @@ est posée au propriétaire et **aucune réponse n'est arrivée**. Les branches 
 | `claude/dvf-tables-rangees` | `805e076` | GitHub | prête : tri + un seul nom par commune ; `main` fusionné ; 130 tests verts, 7 rouges et 3 en erreur sur l'ancien code ; contrôle indépendant sur 14 ordres de lignes |
 | `claude/communes-ligatures` | `780ea23` | GitHub | prête : six points traités ; 390 tests verts, 35 rouges sur le code de `12e6c20` ; 0 écart sur 200 000 libellés tirés au hasard ; `main` pas encore fusionné (sans conflit) |
 | `claude/mots-cles-meme-repli` | `e59cdb4` | **locale** (`.claude/worktrees/agent-a78292c1b6255b195`) | prête : un seul repli pour l'index, le motif, le surlignage et l'extrait ; 238 tests verts, 11 cas rouges sur `main` ; surcoût du motif SQL +8 à +19 % mesuré par la session ; « 45m » ne trouve plus « 45m² » |
-| `claude/chat-test-double-envoi-stable` | `8c9c12e` | **locale** (`agent-a4b03ff6d49772eba`) | test instable de `main` corrigé et vérifié ; dernier complément en cours (suppression d'une conversation, `pool.close`) |
-| `claude/voitures-cle-modele` | `be00de7` | **locale** (`.claude/worktrees/voitures-cle-modele`) | renvoyée à l'agent : test des tirets manquant, graphies à garder en mémoire (coût proportionnel au nombre de voitures), `filters.py` et `freshness.py`, caractères invisibles, boîte de vitesses |
+| `claude/chat-test-double-envoi-stable` | `8c9c12e` | **locale** (`agent-a4b03ff6d49772eba`) | test instable de `main` corrigé et vérifié ; dernier complément en cours (suppression d'une conversation, `pool.close`) ; depuis la fusion de #222, conflit avec `main` dans `tests/test_api_paywall.py` (garder les tests des deux côtés) ; ce test instable a fait échouer à tort #220 puis #222 |
+| `claude/voitures-cle-modele` | `8821927` | **locale** (`.claude/worktrees/voitures-cle-modele`) | prête : une seule règle par champ (marque, modèle, carburant, boîte, carrosserie) pour le site, la recherche et le cache ; 173 tests verts, 8 rouges avec l'ancien `freshness.py` ; graphies gardées 30 s en mémoire |
 | `claude/vente-comparable-espaces` | `6ea8355` | GitHub | relue ; en attente du choix du propriétaire : A (traduction exacte en SQL, ~750 lignes) ou B (recommandé : une vente non relue n'est pas comparable tant que le magasin ne l'a pas relue) ; conflit avec `main` sur `tests/test_sale_read.py` |
 | `claude/clickhouse-lot-1` | `3b307fd` | GitHub | en réserve, pas de PR |
 
