@@ -148,3 +148,13 @@ def test_the_dvf_image_holds_every_script_its_entrypoint_runs(tmp_path, monkeypa
     assert not skipped, f"étapes que l'image ne sait pas faire : {skipped}"
     # Guards the stub itself: a run that loads nothing would pass the check above.
     assert loaded, out
+
+
+def test_the_dvf_image_writes_the_database_with_the_deployed_duckdb():
+    # The image and the deployment share dvf.duckdb, and an older DuckDB cannot
+    # open a file a newer one created (1.1.3 rejects what 2.0.0 writes).
+    pin = re.compile(r"\bduckdb==([\w.]+)")
+    image = pin.findall((ROOT / "docker" / "dvf" / "Dockerfile").read_text(encoding="utf-8"))
+    deployed = pin.findall((ROOT / "deploy" / "requirements.lock").read_text(encoding="utf-8"))
+    assert len(deployed) == 1
+    assert image == deployed

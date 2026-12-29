@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
 # duckdb pulls a single wheel; no system libs needed.
-RUN pip install --no-cache-dir duckdb==1.1.3
+RUN pip install --no-cache-dir duckdb==2.0.0
 
 WORKDIR /app
 COPY build_dvf.py /app/build_dvf.py
