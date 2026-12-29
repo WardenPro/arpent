@@ -238,7 +238,7 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
         # equivalent mutant: DuckDB resolves COMPARABLE and comparable to the same column.
         totals = _TOTALS.format(comparable="comparable")
         sql = f"""WITH matches AS MATERIALIZED (
-                SELECT id, last_seen_at, price, surface, {data.comparable_sql()} AS comparable
+                SELECT id, last_seen_at, price, surface, {data.site_comparable_sql()} AS comparable
                 FROM lbc.listings WHERE {where}
             ), totals AS (SELECT {totals} FROM matches),
             recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(RANK_POOL)})

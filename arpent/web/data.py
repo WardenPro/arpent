@@ -426,6 +426,16 @@ def comparable_sql() -> str:
     return _COMPARABLE.format(text=text)
 
 
+def site_comparable_sql() -> str:
+    """`comparable_sql()` for a query over `lbc.listings`, without the reading of words
+    when the store has read every ad, the usual case: DuckDB takes longer to plan that
+    reading than to run the rest of a search. An ad written unread between the two
+    queries compares with no other, until the next search."""
+    if has_listing_column("sale_read") and not query(f"SELECT 1 FROM lbc.listings WHERE {UNREAD_SALE} LIMIT 1"):  # nosec B608
+        return STORED_COMPARABLE
+    return comparable_sql()
+
+
 # {comparable}: filled by `sort_sql`.
 _PPSQM = "CASE WHEN surface > 0 AND {comparable} THEN price / surface END"
 
@@ -448,7 +458,7 @@ SORTS = {
 def sort_sql(sort: Optional[str]) -> str:
     """The ORDER BY of `sort`, the most recent first when there is none or it is unknown."""
     order = SORTS[sort] if sort in SORTS else SORTS["recent"]
-    return order.format(comparable=comparable_sql()) if "{comparable}" in order else order
+    return order.format(comparable=site_comparable_sql()) if "{comparable}" in order else order
 
 
 def furnished_filter(raw: Any) -> Optional[bool]:

@@ -8,6 +8,7 @@ import sqlite3
 import pytest
 
 from arpent import duck, scoring, store
+from arpent.sale_sql import ordinary_sql
 from arpent.schemas import Listing, Money
 from arpent.tools import cache_search
 from arpent.tools.cache_search import CacheQuery
@@ -190,3 +191,37 @@ def test_a_file_without_the_column_is_searched_all_the_same(sales, monkeypatch):
 @pytest.mark.parametrize("sort", [None, "recent", "unknown"])
 def test_no_sort_or_an_unknown_one_is_the_most_recent_first(sort):
     assert data.sort_sql(sort) == "last_seen_at DESC"
+
+
+def read_all(sales, explorer):  # noqa: F811
+    """Mark every sale of the file, as the store leaves it, then the two of the test."""
+    conn = sqlite3.connect(explorer / "listings.db")
+    conn.execute("UPDATE listings SET sale_read = ? WHERE kind = 'for_sale'", (ORDINARY,))
+    conn.commit()
+    conn.close()
+    sales(lue_plain=ORDINARY, lue_viager=WARNED)
+
+
+def test_the_site_reads_the_words_only_while_an_ad_is_unread(sales, explorer, monkeypatch):  # noqa: F811
+    """Planning the reading of words costs more than the rest of a search."""
+    read_all(sales, explorer)
+    assert data.site_comparable_sql() == data.STORED_COMPARABLE
+    for unread in (None, "00000000:0"):
+        sales(lue_viager=unread)
+        assert data.site_comparable_sql() == data.comparable_sql() != data.STORED_COMPARABLE
+    # A file not migrated has no mark to ask about.
+    monkeypatch.setattr(data, "has_listing_column", lambda name: name != "sale_read")
+    monkeypatch.setattr(data, "query", lambda *a: pytest.fail("no column to look into"))
+    assert data.site_comparable_sql() == data.comparable_sql()
+
+
+def test_a_search_that_needs_no_words_does_not_ask_for_them(sales, explorer, monkeypatch):  # noqa: F811
+    read_all(sales, explorer)
+    asked = []
+    for module in (cache_search, data):
+        query = module.query
+        monkeypatch.setattr(module, "query",
+                            lambda sql, params=(), query=query: asked.append(sql) or query(sql, params))
+    assert medians(q="annonce", sort="relevance") == (100_000, 2_000)
+    assert medians(sort="ppsqm_asc") == (100_000, 2_000)
+    assert asked and not [sql for sql in asked if ordinary_sql() in sql]
