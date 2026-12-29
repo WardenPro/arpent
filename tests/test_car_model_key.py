@@ -6,6 +6,7 @@ the same group."""
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from collections import Counter
 from collections.abc import Iterator
@@ -53,6 +54,7 @@ def ads(tmp_path, monkeypatch) -> Iterator:
                 for i, car in enumerate(cars)]
         with conn:
             conn.execute("DELETE FROM listings")
+            duck._spellings_kept.clear()
             conn.executemany(
                 f"INSERT INTO listings (id, site, kind, {', '.join(_LABELS)}, price, year,"
                 " mileage_km, lat, lng, url, first_seen_at, last_seen_at) VALUES"
@@ -328,3 +330,90 @@ def test_the_site_the_search_and_the_store_read_a_gearbox_alike(ads, monkeypatch
 
     assert _found(rows, {"gearbox": asked}, monkeypatch) == dict.fromkeys(
         ("site", "search", "stored"), {found})
+
+
+def _insert(lid: str, brand: str, path=None) -> None:
+    """A car written behind the site's back, as the indexer does."""
+    now = int(time.time())
+    with sqlite3.connect(path or duck.LISTINGS_DB) as conn:
+        conn.execute(
+            "INSERT INTO listings (id, site, kind, brand, url, first_seen_at, last_seen_at)"
+            " VALUES (?, 'leboncoin', 'car', ?, ?, ?, ?)", (lid, brand, lid, now, now))
+
+
+def _peugeots() -> set:
+    sql, params = data.filter_sql({"brand": "peugeot"}, kind="car")
+    return {c["id"] for c in duck.query(
+        f"SELECT id FROM lbc.listings WHERE kind = 'car'{sql}", tuple(params))}
+
+
+def test_a_new_spelling_is_seen_once_the_kept_ones_are_old(ads, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(duck, "_clock", lambda: clock[0])
+    ads([("Peugeot", "208")])
+    assert _peugeots() == {"c0"}
+
+    _insert("known", "Peugeot")  # a spelling already read: seen at once
+    _insert("new", "PEUGEOT ")
+    clock[0] += duck.SPELLINGS_TTL_S - 1
+    assert _peugeots() == {"c0", "known"}
+    clock[0] += 1
+    assert _peugeots() == {"c0", "known", "new"}
+
+
+def test_an_empty_cache_is_read_again_at_once(ads):
+    """The first search of a machine fills it: the page that follows shows the cars."""
+    ads([])
+    assert _peugeots() == set()
+
+    _insert("first", "Peugeot")
+
+    assert _peugeots() == {"first"}
+
+
+def test_each_file_has_its_own_spellings(ads, tmp_path, monkeypatch):
+    ads([("Peugeot", "208")])
+    assert _peugeots() == {"c0"}
+    other = tmp_path / "other.db"
+    with sqlite3.connect(other) as conn:
+        conn.executescript(store._SCHEMA)
+    _insert("there", "PEUGEOT", other)
+    duck.close()
+    monkeypatch.setattr(duck, "LISTINGS_DB", other)
+
+    assert _peugeots() == {"there"}
+
+
+def test_requests_that_arrive_together_read_the_spellings_once(ads, monkeypatch):
+    ads([("Peugeot", "208")])
+    reads, inside, release = [], threading.Event(), threading.Event()
+    real = duck.reading
+
+    def slow(path):
+        reads.append(path)
+        inside.set()
+        assert release.wait(10)
+        return real(path)
+
+    monkeypatch.setattr(duck, "reading", slow)
+    first, second = (threading.Thread(target=duck.spellings, args=("brand",)) for _ in range(2))
+    first.start()
+    assert inside.wait(10)
+    second.start()
+    second.join(0.5)  # it waits for the first one's read
+    release.set()
+    first.join(10)
+    second.join(10)
+
+    assert len(reads) == 1
+
+
+def test_a_column_no_car_fills_is_kept_too(ads, monkeypatch):
+    """Else each request would read every car again to find nothing."""
+    ads([("Peugeot", "208")])
+    reads = []
+    real = duck.reading
+    monkeypatch.setattr(duck, "reading", lambda path: reads.append(path) or real(path))
+
+    assert duck.spellings("vehicle_type") == duck.spellings("vehicle_type") == [{}]
+    assert len(reads) == 1

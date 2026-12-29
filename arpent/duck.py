@@ -107,29 +107,36 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
 
-# The columns of a car's ad compared as folded text. Only a car has them.
-CarColumn = Literal["brand", "model", "fuel", "gearbox", "vehicle_type"]
-
-
-def car_key(column: CarColumn) -> Callable[[Optional[str]], str]:
+# The columns of a car's ad compared as folded text: brand, model, fuel, gearbox and
+# vehicle_type. Only a car has them.
+def car_key(column: str) -> Callable[[Optional[str]], str]:
     """How `column` is compared: brand and model as the price model keys them."""
     return car_fold if column in ("brand", "model") else fold
 
 
-def spellings(*columns: CarColumn) -> list[dict[str, str]]:
-    """For each of `columns`, each value the car ads carry in it, with its `car_key`.
+# Reading the spellings takes as long as the cars are many (75 ms for 20 000 on the
+# columns without an index), so each column's are kept. An ad written with a spelling
+# never read before is found `SPELLINGS_TTL_S` later at most; one written as others
+# already are, at once. The age alone, not the file's date: the indexer writes all
+# day, and each of its writes would have every request read again.
+SPELLINGS_TTL_S = 30.0
+_clock = time.monotonic
+_spellings_kept: dict[tuple[str, str], tuple[float, dict[str, str]]] = {}
+_spellings_lock = threading.Lock()
 
-    SQL cannot fold as Python does (DuckDB has no NFKD, its spaces are not
-    Python's): a second rule written in SQL files « Land  Rover » apart from
-    « Land Rover ». So Python folds the spellings, and a query compares the
-    stored values themselves.
 
-    Read by SQLite itself, not through DuckDB. For brand and model idx_car holds
-    the answer (2 ms for 5 000 cars); the other columns are read from the car
-    rows (20 ms for 5 000, 80 ms for 20 000).
+def _kept(path: str, column: str) -> Optional[dict[str, str]]:
+    at, keys = _spellings_kept.get((path, column), (0.0, None))
+    # equivalent mutant: <= differs only at an age of exactly the TTL, to the nanosecond
+    return keys if keys is not None and _clock() - at < SPELLINGS_TTL_S else None
 
-    A file that is not there yet, or holds no ads table, has no spelling: the
-    query that follows fails on it as it always did.
+
+def _read_spellings(columns: list[str]) -> tuple[dict[str, dict[str, str]], bool]:
+    """Read by SQLite itself, not through DuckDB. For brand and model idx_car holds
+    the answer (2 ms for 5 000 cars); the other columns are read from the car rows.
+
+    Returns them, and whether there is any car. A file that is not there yet, or
+    holds no ads table, has none: the query that follows fails on it as it always did.
     """
     # equivalent mutant: SQL keywords and column names are case-insensitive
     sql = f"SELECT DISTINCT {', '.join(columns)} FROM listings WHERE kind = 'car'"
@@ -140,8 +147,33 @@ def spellings(*columns: CarColumn) -> list[dict[str, str]]:
         if os.path.exists(LISTINGS_DB) and "no such table" not in str(e):
             raise
         rows = []
-    return [{r[column]: car_key(column)(r[column]) for r in rows if r[column] is not None}
-            for column in columns]
+    # equivalent mutant: without the test NULL would have a key, and NULL is in no IN
+    return {column: {r[column]: car_key(column)(r[column]) for r in rows if r[column] is not None}
+            for column in columns}, bool(rows)
+
+
+def spellings(*columns: str) -> list[dict[str, str]]:
+    """For each of `columns`, each value the car ads carry in it, with its `car_key`.
+
+    SQL cannot fold as Python does (DuckDB has no NFKD, its spaces are not
+    Python's): a second rule written in SQL files « Land  Rover » apart from
+    « Land Rover ». So Python folds the spellings, and a query compares the
+    stored values themselves.
+    """
+    path = str(LISTINGS_DB)
+    found = {column: _kept(path, column) for column in columns}
+    if None in found.values():
+        with _spellings_lock:  # requests arriving together read once
+            found = {column: _kept(path, column) for column in columns}
+            stale = [column for column, keys in found.items() if keys is None]
+            if stale:
+                at = _clock()  # before the read: what is written during it is not older
+                read, any_car = _read_spellings(stale)
+                for column, keys in read.items():
+                    found[column] = keys
+                    if any_car:  # none yet: the first search of a machine is about to write
+                        _spellings_kept[path, column] = (at, keys)
+    return [found[column] or {} for column in columns]
 
 
 def spelled(**matches: Callable[[str], bool]) -> tuple[str, list]:
