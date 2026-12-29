@@ -8,6 +8,7 @@ wait for another is seen waiting through the module's own condition
 from __future__ import annotations
 
 import gc
+import sys
 import threading
 from concurrent.futures import Future
 from contextlib import closing
@@ -20,13 +21,14 @@ import pytest
 import arpent
 from arpent import bootstrap, duck, insee, opendata, proximity
 
+from .conftest import BoundedCondition
 from .sections_world import bordeaux  # noqa: F401
 
 WAIT_S = 10.0
 COUNT = "SELECT count(*) AS n FROM dvf"
 
 
-class _Watched(threading.Condition):
+class _Watched(BoundedCondition):
     """`duck._lock`, saying each time a thread starts waiting on it, and able
     to keep a woken thread from going on before the test says so."""
 
@@ -531,6 +533,14 @@ def test_without_a_listings_cache_nothing_is_attached_until_there_is_one(world):
     assert duck.query(ADS) == [{"ads": 5, "cells": 1}]
 
 
+def test_the_ads_of_a_cache_whose_folder_has_an_apostrophe_are_read(world, monkeypatch):
+    folder = world[0] / "l'index"
+    folder.mkdir()
+    ads = (world[0] / "listings.db").rename(folder / "listings.db")
+    monkeypatch.setattr(duck, "LISTINGS_DB", ads)
+    assert duck.query("SELECT count(*) AS ads FROM lbc.listings") == [{"ads": 5}]
+
+
 @pytest.mark.parametrize("ours_first", [False, True])
 def test_a_connection_put_in_by_hand_is_not_equipped(world, monkeypatch, ours_first):
     if ours_first:
@@ -584,12 +594,16 @@ def test_a_read_dropped_unclosed_is_closed_when_collected(world):
     assert duck._running == {} and _is_closed(cur)
 
 
-def test_a_read_that_cannot_open_its_file_is_not_counted(world, tmp_path):
+def test_a_read_that_cannot_open_its_file_is_not_counted(world, tmp_path, monkeypatch):
     broken = tmp_path / "broken.duckdb"
     broken.write_text("not a database")
+    gc.collect()  # what earlier tests left behind is not this test's
+    unraisable: list[str] = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: unraisable.append(str(u.exc_value)))
     with pytest.raises(duckdb.Error):
         duck.reader(broken)
     gc.collect()
+    assert unraisable == []  # the read half made is collected without a sound
     assert duck._running == {} and duck._con is None
     assert duck.query(COUNT) == [{"n": 36}]
 
