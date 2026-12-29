@@ -610,7 +610,9 @@ Notes de réalisation (12a) :
      l'OpenAPI).
 8. **Limiteur de débit en mémoire.** Il est garanti seulement avec un seul worker
    uvicorn. L'API refuse de démarrer si `WEB_CONCURRENCY` > 1 et le dit, au lieu
-   de laisser le limiteur fuir sans bruit.
+   de laisser le limiteur fuir sans bruit. Depuis, un Redis partagé
+   (`ARPENT_REDIS_URL`, optionnel) lève ce refus : les limites s'y comptent
+   pour tous les processus (docs/EXPLOITATION.md, « Plusieurs processus »).
 
 Notes de réalisation (12b) :
 - SHA des actions relevés dans les journaux des runs de ce dépôt (« Download

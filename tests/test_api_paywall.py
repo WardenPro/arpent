@@ -8,6 +8,7 @@ import threading
 import pytest
 from sqlalchemy import select
 
+from arpent.api import ratelimit
 from arpent.appdb import db, plan, quota
 from arpent.appdb.models import AgentRun, AgentSchedule, Document, SavedSearch, Usage, User, now
 from arpent.assistant import runs
@@ -16,6 +17,7 @@ from arpent.tools import listing_offer
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login
 from .test_appdb import _hold_until_all_write
+from .test_ratelimit import counted
 
 SCRIPT = [{"text": "ok"}]
 DEC = 1_796_083_200  # 2026-12-01T00:00:00Z
@@ -245,6 +247,43 @@ def test_the_last_question_queued_twice_at_once_makes_one_run():
     assert ok == 202
     assert refused == (402, later.text) and later.json() == OFFERED_ARE_USED
     assert [r["question"] for r in c.get("/api/v1/runs").json() if r["chat_id"]] == ["Nancy ?"]
+
+
+def _last_question() -> str:
+    """An account with one question left; returns its id."""
+    _asked("f@x.fr", *["done"] * (plan.FREE_QUESTIONS - 1))
+    with db.session() as s:
+        return s.scalars(select(User.id).where(User.email == "f@x.fr")).one()
+
+
+def test_a_run_refused_at_the_last_moment_takes_no_place_in_the_rate_limit(counted_in):
+    """Whether the quota is found spent before the run is written or as it is, a
+    question that was not queued is not a message."""
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    user_id = _last_question()
+    url = f"/api/v1/agents/{c.get('/api/v1/agents').json()[0]['id']}/runs"
+    (ok, _), refused = _at_once(*[lambda: c.post(url, json={"question": "Nancy ?"})] * 2)
+    assert ok == 202
+    assert counted(ratelimit.CHAT, counted_in, user_id) == 1  # the one that was queued
+    early = c.post(url, json={"question": "Metz ?"})
+    assert refused == (early.status_code, early.text) and early.json() == OFFERED_ARE_USED
+    assert counted(ratelimit.CHAT, counted_in, user_id) == 1
+
+
+def test_a_message_refused_at_the_last_moment_counts_as_one_refused_at_once(counted_in):
+    """In a conversation a question refused for the quota does count in the rate
+    limit, early or late: the same refusal, the same effect."""
+    app, _ = app_with(SCRIPT)
+    c = login(app, "f@x.fr", subscribed=False)
+    user_id = _last_question()
+    here, there = _chat(c), _chat(c)
+    (ok, _), refused = _at_once(lambda: _ask(c, here), lambda: _ask(c, there))
+    assert ok == 200
+    assert counted(ratelimit.CHAT, counted_in, user_id) == 2  # the answered one and the late one
+    early = _ask(c, here)
+    assert refused == (early.status_code, early.text) and early.json() == OFFERED_ARE_USED
+    assert counted(ratelimit.CHAT, counted_in, user_id) == 3
 
 
 def test_no_question_left_is_said_before_what_is_wrong_with_the_question():

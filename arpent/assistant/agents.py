@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import cars, playbook
@@ -222,7 +223,10 @@ _synced: set[str] = set()
 
 def sync_system(db: Session) -> None:
     """Bring the provided agents in line with `PROVIDED` — once per database per
-    process: a redeploy with a reworded sheet updates them in place."""
+    process: a redeploy with a reworded sheet updates them in place. Each process
+    does it for itself, and doing it again changes nothing; `arpent-api` does it
+    once before its workers start (`__main__._serve`), so none of them meets an
+    empty table."""
     bind = db.get_bind()
     key = str(bind.engine.url)
     if key in _synced:
@@ -236,7 +240,14 @@ def sync_system(db: Session) -> None:
         db.add(agent)
     for gone in stored.values():
         db.delete(gone)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another process inserted them between our read and our write (two
+        # machines starting on an empty database): its rows are the same ones.
+        # Not remembered: the next call brings them in line, as an update.
+        db.rollback()
+        return
     _synced.add(key)
 
 

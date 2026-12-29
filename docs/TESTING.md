@@ -28,13 +28,13 @@ Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <s
 | `test-py` | Tests (Python 3.11 / 3.12 / 3.13) | pytest + couverture, planchers 60 % global et 90 % sur les paquets web, couverture dans le résumé du run | idem ; en local, la seule version de Python de l'interpréteur |
 | `test-front` | Front (lint, types, tests, build) | `gen:api` puis `git diff --exit-code` sur `src/api/schema.d.ts`, Prettier, ESLint, tsc, Vitest + couverture, build | Node 22, `npm ci` dans `frontend/`, git |
 | `build` | Wheel + smoke | le wheel embarque les deux interfaces ; installé dans un venv neuf, `arpent-api` démarre sur un port libre, avec un dossier personnel neuf, et répond aux sondes HTTP | le front construit par `test-front`, le réseau (pip) |
-| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable |
+| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` ; puis, sur un vrai Redis, les tests du magasin partagé de plusieurs processus (`-k realredis` : limites, cache, reprise du chat, compteurs, deux vrais `arpent-api`) | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable, `ARPENT_TEST_REDIS_URL` vers un Redis jetable (les clés `arpent:*` de sa base y sont effacées) |
 | `e2e` | E2E (Playwright, axe, visuel) | Playwright contre `e2e/server.py`, lancé par ce même interpréteur sur un port libre (`E2E_PORT`, pour ne jamais réutiliser le serveur de démo d'une autre copie), `--update-snapshots=none`, 2 navigateurs à la fois comme sur un runner GitHub (laissé libre, Playwright en ouvre 28 dans l'espace Coder et la base du serveur de démo sature) | le front construit, `npm ci`, Chromium (`npx playwright install --with-deps chromium` ou `PW_CHROMIUM_PATH`) |
 | `security` | Security audits | pip-audit sur les deux verrous, `npm audit --audit-level=high`, gitleaks sur l'historique | Docker, le réseau, un clone complet (pas un worktree git : gitleaks ne verrait pas l'historique) |
 | `lint-workflows` | Lint workflows | actionlint, hadolint | Docker |
 
 - **Un outil absent fait échouer l'étape**, avec la raison (Docker, la variable
-  `ARPENT_TEST_POSTGRES_URL`, Chromium, `node_modules`, le front pas construit…) :
+  `ARPENT_TEST_POSTGRES_URL`, `ARPENT_TEST_REDIS_URL`, Chromium, `node_modules`, le front pas construit…) :
   aucune étape n'est sautée en silence.
 - **`--skip <étape>`** (répétable) l'écarte explicitement : le résumé l'affiche
   `NOT RUN` et la dernière ligne dit `passed, but NOT RUN: …` au lieu de
@@ -53,12 +53,21 @@ Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <s
 - La CI exporte `CI=true`, que Playwright et Vitest lisent (`test.only` refusé,
   une reprise par test en échec, serveur de démo jamais réutilisé) : `CI=1` devant
   la commande reproduit ce comportement.
-- Postgres jetable pour `integration`, avec l'image de la CI :
+- Postgres et Redis jetables pour `integration`, avec les images de la CI :
 
   ```bash
   docker run --rm -d --name arpent-pg -p 5432:5432 -e POSTGRES_USER=arpent -e POSTGRES_PASSWORD=arpent -e POSTGRES_DB=arpent_test postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test .venv/bin/python scripts/verify.py integration
+  docker run --rm -d --name arpent-redis -p 6379:6379 redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test ARPENT_TEST_REDIS_URL=redis://127.0.0.1:6379/15 .venv/bin/python scripts/verify.py integration
   ```
+
+  Sans Docker, un `redis-server` local fait l'affaire
+  (`redis-server --port 6390 --save "" --appendonly no`). Les mêmes tests
+  tournent partout ailleurs sur `fakeredis`, sans serveur : un test qui prend
+  la fixture `shared_store` (`tests/conftest.py`) a deux variantes,
+  `fakeredis` et `realredis`, la seconde ignorée sans `ARPENT_TEST_REDIS_URL`.
+  Lancer seulement les tests Redis :
+  `ARPENT_TEST_REDIS_URL=redis://127.0.0.1:6379/15 .venv/bin/python -m pytest tests -k realredis`.
 
 Les étapes sont tenues alignées sur la CI par `tests/test_verify.py` : chaque étape
 est lancée par le job requis du même id, sous le nom de contrôle attendu, et aucun
@@ -266,7 +275,7 @@ même, avec son diff et sa raison.
 | Usability / UI-UX | axe-core (`@axe-core/playwright`) sans aucune violation sur l'explorateur et la fiche, en desktop et en Pixel 7 ; contrastes AA (orange foncé `accent-strong` pour le texte blanc) | ✅ |
 | Threat modeling | [THREAT_MODEL.md](THREAT_MODEL.md), un test par mesure | ✅ v1, revu à chaque lot |
 | Config tests | Alembic `check` (aucun changement de modèle sans migration) sur Postgres en CI, et modèles comparés aux migrations sur SQLite (`tests/test_appdb.py`) ; `providers.yaml` validé au chargement (`tests/test_assistant_config.py`) ; toute variable lue par le code figure dans `.env.example`, toute action GitHub est épinglée par SHA et toute image (Dockerfiles de `deploy/`, `.devcontainer/` et `.devcontainer/coder/`, compose, workflows) par digest (`tests/test_config_files.py`) ; `docker compose config` (job `docker`) | ✅ |
-| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
+| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; Redis 7 en service GitHub, limites, cache, reprise du chat et compteurs partagés, deux vrais processus `arpent-api` qui refusent au même total qu'un seul (`ARPENT_TEST_REDIS_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
 | Tap compare | `/api/v1/map/communes` contre `web.data.cells` de `/legacy` sur le même jeu de données : mêmes mailles, mêmes ventes, mêmes médianes (`tests/test_map_communes.py`) | ✅ |
 | Formal verification | hors périmètre : remplacée par des invariants hypothesis documentés | — |
 
@@ -312,4 +321,8 @@ même, avec son diff et sa raison.
 - Les dépendances Python de CI sont figées dans `requirements-dev.lock`.
   Régénération :
   `uv pip compile pyproject.toml --extra dev --universal --python-version 3.11 -o requirements-dev.lock`.
+  Celles de l'image, dans `deploy/requirements.lock`, se régénèrent ensuite
+  (elles reprennent les versions du premier) avec la commande écrite en tête
+  du fichier ; elles comprennent les extras `postgres` et `redis`, pour que
+  les profils de compose marchent sans reconstruire l'image.
   Côté front, c'est `frontend/package-lock.json`.
