@@ -506,9 +506,20 @@ def anchor_decote(price: float, anchor_price: Optional[float]) -> Optional[float
     return round((anchor_price - price) / anchor_price * 100.0, 2)
 
 
+# The dashes `fold` leaves apart from « - ». It has already turned the
+# non-breaking hyphen into U+2010, the small and full-width ones into « - ».
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2012\u2013\u2014\u2015\u2212", "-"))
+
+
+def car_fold(label: Optional[str]) -> str:
+    """A car's brand or model as it is compared: `fold`, and one kind of dash
+    (« Mercedes‑Benz » typed with a non-breaking hyphen is Mercedes-Benz)."""
+    return fold(label).translate(_DASHES)
+
+
 def model_key(row: dict) -> tuple[str, str]:
     """Use the same spelling for the fit and its fallback cohort."""
-    return fold(row.get("brand")), fold(row.get("model"))
+    return car_fold(row.get("brand")), car_fold(row.get("model"))
 
 
 def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Fit]:

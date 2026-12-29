@@ -20,6 +20,7 @@ from typing import Any, Optional
 from .. import cars, market, rent_market, scoring, yields
 from ..duck import (
     as_bool,
+    car_key,
     commune_key,
     commune_match,
     furnished_sql,
@@ -29,7 +30,6 @@ from ..duck import (
     spellings,
 )
 from ..store import market_window_sql
-from ..text import fold
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
     CAR_COHORT_MIN as CAR_COHORT_MIN,
@@ -416,9 +416,10 @@ _NUM_FILTERS: dict[str, tuple[str, Any]] = {
 
 # Substring match, accent- and case-insensitive: leboncoin writes "Citroën" and
 # "Électrique" where the box gets "citroen" and "electrique", and a model is a
-# prefix of its trim level ("208" in "208 1.2 PureTech Allure"). Brand and model
-# are folded as the search and the price model do (`duck.spelled`).
-_LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
+# prefix of its trim level ("208" in "208 1.2 PureTech Allure"). The car ones are
+# folded in Python (`duck.spelled`), brand and model as the price model keys them.
+_CAR_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type")
+_LIKE_FILTERS = (*_CAR_FILTERS, "city")
 
 # Values we normalise ourselves at scrape time, so an exact match is right and
 # a substring one would let "A" (DPE) match every letter-A-containing label.
@@ -492,7 +493,7 @@ def furnished_filter(raw: Any) -> Optional[bool]:
 
 
 def _holds(wanted: str) -> Callable[[str], bool]:
-    """The search's test of a brand or a model (`filters.py`), once folded."""
+    """The search's test of a car's label (`filters.py`), once folded."""
     return lambda stored: wanted in stored
 
 
@@ -520,15 +521,15 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
             # equivalent mutant: SQL keywords and column names are case-insensitive
             sql += " AND " + commune_match("city")
             params.extend([commune_key(str(raw))] * 2)
-        elif raw and key in ("brand", "model"):
-            continue  # folded in Python, both at once: below
+        elif raw and key in _CAR_FILTERS:
+            continue  # folded in Python, all at once: below
         elif raw:
             # strpos treats % and _ as literal characters; ILIKE would allow
             # a user-supplied wildcard to silently broaden the result set.
             sql += f" AND strpos(lower(strip_accents({key})), lower(strip_accents(?))) > 0"
             params.append(str(raw))
-    cars_wanted = {key: _holds(fold(str(filters[key])))
-                   for key in ("brand", "model") if filters.get(key)}
+    cars_wanted = {key: _holds(car_key(key)(str(filters[key])))
+                   for key in _CAR_FILTERS if filters.get(key)}
     if cars_wanted:
         condition, values = spelled(**cars_wanted)
         sql += f" AND {condition}"

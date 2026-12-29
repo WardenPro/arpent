@@ -22,13 +22,13 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, Optional
 
 from .duckdb_ext import load_extension
+from .hedonic import car_fold
 from .opendata import DVF_DB_PATH
-from .store import _DEFAULT_PATH as LISTINGS_DB
+from .store import _DEFAULT_PATH as LISTINGS_DB, reading
 from .text import fold
 
 log = logging.getLogger(__name__)
@@ -107,30 +107,46 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
 
-def spellings(*columns: Literal["brand", "model"]) -> list[dict[str, str]]:
-    """For each of `columns`, each value the ads carry in it, with its `text.fold`.
+# The columns of a car's ad compared as folded text. Only a car has them.
+CarColumn = Literal["brand", "model", "fuel", "gearbox", "vehicle_type"]
 
-    A car's brand and model are compared folded, and SQL cannot fold as Python
-    does (DuckDB has no NFKD, its spaces are not Python's): a second rule written
-    in SQL files « Land  Rover » apart from « Land Rover ». So Python folds the
-    spellings, and a query compares the stored values themselves.
 
-    Read by SQLite itself, not through DuckDB: idx_car holds the answer, which
-    takes it 2 ms where the scanner reads the whole table (76 ms for 120 000 ads).
-    Only a car has a brand or a model.
+def car_key(column: CarColumn) -> Callable[[Optional[str]], str]:
+    """How `column` is compared: brand and model as the price model keys them."""
+    return car_fold if column in ("brand", "model") else fold
+
+
+def spellings(*columns: CarColumn) -> list[dict[str, str]]:
+    """For each of `columns`, each value the car ads carry in it, with its `car_key`.
+
+    SQL cannot fold as Python does (DuckDB has no NFKD, its spaces are not
+    Python's): a second rule written in SQL files « Land  Rover » apart from
+    « Land Rover ». So Python folds the spellings, and a query compares the
+    stored values themselves.
+
+    Read by SQLite itself, not through DuckDB. For brand and model idx_car holds
+    the answer (2 ms for 5 000 cars); the other columns are read from the car
+    rows (20 ms for 5 000, 80 ms for 20 000).
+
+    A file that is not there yet, or holds no ads table, has no spelling: the
+    query that follows fails on it as it always did.
     """
     # equivalent mutant: SQL keywords and column names are case-insensitive
     sql = f"SELECT DISTINCT {', '.join(columns)} FROM listings WHERE kind = 'car'"
-    with closing(sqlite3.connect(f"{Path(LISTINGS_DB).resolve().as_uri()}?mode=ro", uri=True)) as con:
-        con.row_factory = sqlite3.Row
-        rows = con.execute(sql).fetchall()
-    return [{r[column]: fold(r[column]) for r in rows if r[column] is not None}
+    try:
+        with reading(Path(LISTINGS_DB)) as con:
+            rows = con.execute(sql).fetchall()
+    except sqlite3.OperationalError as e:
+        if os.path.exists(LISTINGS_DB) and "no such table" not in str(e):
+            raise
+        rows = []
+    return [{r[column]: car_key(column)(r[column]) for r in rows if r[column] is not None}
             for column in columns]
 
 
 def spelled(**matches: Callable[[str], bool]) -> tuple[str, list]:
     """The condition « each named column, folded, satisfies its test », and its
-    parameters: `spelled(brand=…, model=…)`, in one read of the ads."""
+    parameters: `spelled(brand=…, fuel=…)`, in one read of the ads."""
     conditions, params = [], []
     for (column, match), keys in zip(matches.items(), spellings(*matches), strict=True):
         raws = [raw for raw, key in keys.items() if match(key)]

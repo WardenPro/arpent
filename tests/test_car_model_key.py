@@ -15,11 +15,14 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from arpent import duck, hedonic, store
+from arpent.hedonic import car_fold
 from arpent.text import fold
 from arpent.web import data
 
 from .conftest import require_h3
 from .hypothesis_profiles import examples
+
+_LABELS = ("brand", "model", "fuel", "gearbox", "vehicle_type")
 
 # `write` empties the table first, so one database serves every example.
 _PROPERTY = settings(max_examples=examples(50),
@@ -42,16 +45,18 @@ def ads(tmp_path, monkeypatch) -> Iterator:
     duck.connect()  # opened here: not part of the first example's time
 
     def write(cars: list[tuple]) -> list[dict]:
+        """One ad per tuple: brand, model, then fuel, gearbox and vehicle type."""
         now = int(time.time())
-        rows = [{"id": f"c{i}", "brand": b, "model": m, "price": 5000 + i,
-                 "year": 2018, "mileage_km": 60_000} for i, (b, m) in enumerate(cars)]
+        rows = [{"id": f"c{i}", "price": 5000 + i, "year": 2018, "mileage_km": 60_000,
+                 **dict.fromkeys(_LABELS), **dict(zip(_LABELS, car, strict=False))}
+                for i, car in enumerate(cars)]
         with conn:
             conn.execute("DELETE FROM listings")
             conn.executemany(
-                "INSERT INTO listings (id, site, kind, brand, model, price, year,"
+                f"INSERT INTO listings (id, site, kind, {', '.join(_LABELS)}, price, year,"
                 " mileage_km, lat, lng, url, first_seen_at, last_seen_at) VALUES"
-                " (:id, 'leboncoin', 'car', :brand, :model, :price, :year, :mileage_km,"
-                f" 48.7, 6.2, :id, {now}, {now})", rows)
+                f" (:id, 'leboncoin', 'car', {', '.join(':' + c for c in _LABELS)},"
+                f" :price, :year, :mileage_km, 48.7, 6.2, :id, {now}, {now})", rows)
         return rows
 
     try:
@@ -83,10 +88,13 @@ def _spelled(draw, word: str) -> str:
 def _fleets(draw) -> list[tuple]:
     """A few cars, most of them spellings of the same two brands and models."""
     names = [(draw(_WORD), draw(_WORD)) for _ in range(2)]
+    labels = [draw(_WORD) for _ in range(2)]
+    label = st.none() | st.sampled_from(labels).flatmap(_spelled)
     cars = []
     for _ in range(draw(st.integers(1, 6))):
         brand, model = draw(st.sampled_from(names))
-        cars.append((draw(_spelled(brand)), draw(st.none() | _spelled(model))))
+        cars.append((draw(_spelled(brand)), draw(st.none() | _spelled(model)),
+                     draw(label), draw(label), draw(label)))
     return cars
 
 
@@ -94,7 +102,11 @@ _SPLIT = [
     [("Land Rover", "Defender"), ("Land  Rover", "Defender")],
     [("Land Rover", "Range Rover"), ("Land Rover", "Range\xa0Rover")],
     [("Peugeot", "208"), ("Peugeot ", "208")],
+    [("Mercedes-Benz", "Classe A"), ("Mercedes\u2011Benz", "Classe A")],
 ]
+# Fuel, gearbox and vehicle type, each written two ways.
+_LABELLED = [("Peugeot", "208", "Hybride rechargeable", "Boîte manuelle", "4x4 SUV"),
+             ("Peugeot", "208", "Hybride\xa0 rechargeable", "Boîte\u202fmanuelle", "４ｘ４  SUV")]
 
 
 @_PROPERTY
@@ -102,6 +114,7 @@ _SPLIT = [
 @example(cars=_SPLIT[0])
 @example(cars=_SPLIT[1])
 @example(cars=_SPLIT[2])
+@example(cars=_SPLIT[3])
 def test_the_cockpit_groups_cars_as_the_price_model_does(ads, cars):
     rows = ads(cars)
     summary = data.car_summary((5.0, 48.0, 7.0, 49.0))
@@ -117,6 +130,7 @@ def test_the_cockpit_groups_cars_as_the_price_model_does(ads, cars):
 @example(cars=_SPLIT[0])
 @example(cars=_SPLIT[1])
 @example(cars=_SPLIT[2])
+@example(cars=_SPLIT[3])
 def test_the_ranking_reads_the_cars_of_the_same_key(ads, cars):
     rows = ads(cars)
     brand, model = hedonic.model_key(rows[0])
@@ -137,30 +151,68 @@ def test_the_ranking_reads_the_cars_of_the_same_key(ads, cars):
 @example(cars=_SPLIT[0])
 @example(cars=_SPLIT[1])
 @example(cars=_SPLIT[2])
-def test_the_brand_and_model_filters_read_as_the_search_does(ads, cars):
+@example(cars=_SPLIT[3])
+@example(cars=_LABELLED)
+def test_the_car_filters_read_as_the_search_does(ads, cars):
     """The cockpit's rows are clicked to filter on their spelling: every car
     counted in one must come back."""
     rows = ads(cars)
-    for key in ("brand", "model"):
+    for key in _LABELS:
         wanted = rows[0][key]
         if not wanted:
             continue
+        folded = car_fold if key in ("brand", "model") else fold
         sql, params = data.filter_sql({key: wanted}, kind="car")
         found = duck.query(f"SELECT id FROM lbc.listings WHERE kind = 'car'{sql}",
                            tuple(params))
         assert {c["id"] for c in found} == {
-            r["id"] for r in rows if r[key] is not None and fold(wanted) in fold(r[key])}
+            r["id"] for r in rows
+            if r[key] is not None and folded(wanted) in folded(r[key])}
 
 
 @_PROPERTY
 @given(cars=_fleets())
 @example(cars=_SPLIT[0])
 @example(cars=_SPLIT[2])
-def test_the_sqlite_cohort_reads_the_cars_of_the_same_brand(ads, cars):
+@example(cars=_SPLIT[3])
+@example(cars=[("Audi", "e_tron"), ("Audi", "e-tron"), ("Audi", "eXtron")])
+@example(cars=[("Fiat", "500 %"), ("Fiat", "500"), ("Fiat", "Panda", "a_b%")])
+@example(cars=[("Fiat", "500", "%"), ("Fiat", "500", "Diesel")])
+def test_the_sqlite_cohort_reads_the_cars_of_the_same_key(ads, cars):
+    """The price model's cohort: the brand's key, then the model and the fuel asked
+    for as words to find, `%` and `_` included."""
     rows = ads(cars)
-    brand = rows[0]["brand"]
+    brand, model, fuel = (rows[0][key] for key in ("brand", "model", "fuel"))
 
-    cohort = store.query_cohort_cars(brand=brand, path=duck.LISTINGS_DB)
+    def same_brand(row: dict) -> bool:
+        return hedonic.model_key(row)[0] == car_fold(brand)
 
-    assert {c["id"] for c in cohort} == {
-        r["id"] for r in rows if hedonic.model_key(r)[0] == fold(brand)}
+    for asked in ({}, {"model": model}, {"fuel": fuel}):
+        cohort = store.query_cohort_cars(brand=brand, path=duck.LISTINGS_DB, **asked)
+        assert {c["id"] for c in cohort} == {
+            r["id"] for r in rows if same_brand(r)
+            and (not asked.get("model") or car_fold(model) in car_fold(r["model"]))
+            and (not asked.get("fuel") or fold(fuel) in fold(r["fuel"]))}
+
+
+@pytest.mark.parametrize("found", ["no file", "empty file", "no listings table"])
+def test_a_cache_that_holds_nothing_yet_fails_as_it_did(ads, tmp_path, monkeypatch, found):
+    """A machine that never searched: the spellings add no error of their own, and
+    DuckDB's query says what it always said."""
+    missing = tmp_path / "none.db"
+    if found != "no file":
+        with sqlite3.connect(missing) as conn:
+            if found == "no listings table":
+                conn.execute("CREATE TABLE other (x)")
+    duck.close()
+    monkeypatch.setattr(duck, "LISTINGS_DB", missing)
+    car = {"id": "x", "brand": "Peugeot", "model": "208", "year": 2018,
+           "mileage_km": 60_000, "price": 5000}
+
+    data.filter_sql({"brand": "peugeot", "fuel": "diesel"}, kind="car")
+    assert data.score_cars_batch([car]) == {}
+    for read in (lambda: data.car_pool(["peugeot"]), lambda: data.comparable_cars(car),
+                 lambda: data.car_summary((5.0, 48.0, 7.0, 49.0))):
+        with pytest.raises(duckdb.Error):
+            read()
+    assert missing.exists() == (found != "no file")
