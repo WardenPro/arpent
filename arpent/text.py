@@ -34,12 +34,12 @@ def fold(s: Optional[str]) -> str:
 
 
 # What a keyboard types for characters ads are written with and `strip_accents`
-# keeps: French ligatures, « m² », the « ﬁ » of a pasted PDF, full-width letters.
-# Lower case only: the text is lowered first (« Œuvre », « Ｔ２ »).
+# keeps: French ligatures, « m² », the « ﬁ » of a pasted PDF. Lower case only:
+# the text is lowered first (« Œuvre »). Each entry is one more `replace` on the
+# text of every ad a search reads, unmeasurable for these; full-width letters
+# (« Ｔ２ »), which no French ad is written in, cost half as much again.
 SPELLED = {"œ": "oe", "æ": "ae", "²": "2", "³": "3", "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl",
-           "ﬃ": "ffi", "ﬄ": "ffl", "ℓ": "l", "㎡": "m2",
-           **{chr(ord("０") + i): str(i) for i in range(10)},
-           **{chr(ord("ａ") + i): chr(ord("a") + i) for i in range(26)}}
+           "ﬃ": "ffi", "ﬄ": "ffl", "ℓ": "l", "㎡": "m2"}
 
 
 def sql_fold_spelled(text: str) -> str:

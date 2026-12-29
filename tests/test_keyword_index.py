@@ -313,7 +313,8 @@ def test_any_search_answers_the_same_with_the_index(indexed, spy, ads, stale, q,
 # (term, text, whether the term is in the text)
 _SAME = [
     ("m2", "50 m²", True), ("m²", "50 m²", True), ("m2", "50㎡", False), ("m2", "50 ㎡", True),
-    ("fibre", "ﬁbre", True), ("t2", "Ｔ２", True), ("sol", "soℓ", True),
+    ("fibre", "ﬁbre", True), ("sol", "soℓ", True),
+    ("t2", "Ｔ２", False),  # full-width letters are not written out
     ("mer", "merœ", False),  # « meroe » is another word
     # « ß » and « μ » are no word characters to RE2: the word ends there.
     ("sol", "solß", True), ("mer", "μmer", True),

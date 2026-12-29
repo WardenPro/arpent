@@ -26,9 +26,7 @@ _RUNS = re.compile(r"[0-9a-z_]+")
 # The characters a search writes out, and its fold, written out: these tests are
 # about DuckDB, not about the constants.
 SPELLED = [("œ", "oe"), ("æ", "ae"), ("²", "2"), ("³", "3"), ("ﬀ", "ff"), ("ﬁ", "fi"),
-           ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ℓ", "l"), ("㎡", "m2"),
-           *zip("０１２３４５６７８９", "0123456789", strict=True),
-           *zip("ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ", "abcdefghijklmnopqrstuvwxyz", strict=True)]
+           ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ℓ", "l"), ("㎡", "m2")]
 
 
 def written_out(text):
@@ -63,7 +61,9 @@ def duck_fold():
     # RE2's \w is ASCII: any other letter cuts the word in two.
     ("Sœur, Straße, ﬁn", None, "soeur stra e fin"),
     # What a keyboard does not type is written out.
-    ("50 m², 3 m³, 12㎡", "Ｔ２ soℓ ﬂat oﬀre oﬃce buﬄe", "50 m2 3 m3 12m2 t2 sol flat offre office buffle"),
+    ("50 m², 3 m³, 12㎡", "soℓ ﬂat oﬀre oﬃce buﬄe", "50 m2 3 m3 12m2 sol flat offre office buffle"),
+    # Full-width letters are not: no French ad is written in them.
+    ("Ｔ２", None, ""),
     # A combining stroke vanishes and joins its neighbours.
     ("a\u0336b\u0336c", None, "abc"),
     ("e\u0301te\u0301", "É\u0301", "ete e"),
