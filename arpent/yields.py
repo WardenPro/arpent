@@ -39,6 +39,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
+from .commune_names import reference_names_sql, usual
 from .duck import furnished_sql, query
 from .store import market_window_sql
 
@@ -297,7 +298,7 @@ def commune_yield(
         f"""SELECT count(*) AS n_rent, median(price / surface) AS rent_ppsqm,
                    median(price) AS rent_median, median(surface) AS rent_surface,
                    mode(property_type ORDER BY property_type) AS rent_type,
-                   any_value(city) AS city, any_value(insee_code) AS insee,
+                   {usual("city")} AS city, {usual("insee_code")} AS insee,
                    {split_columns()}
             FROM lbc.listings WHERE {where}""",
         tuple(params),
@@ -419,9 +420,8 @@ def _department_of(insee: str) -> str:
 
 def _commune_name(insee: str) -> Optional[str]:
     """Le nom DVF de la commune `insee`, ou None si DVF ne la connaît pas."""
-    rows = query("SELECT any_value(nom_commune) AS name FROM dvf WHERE code_commune = ?",
-                 (insee,))
-    return rows[0]["name"] if rows else None
+    rows = query(reference_names_sql("code_commune = ?"), (insee,))
+    return rows[0]["nom_commune"] if rows else None
 
 
 def _commune_sales(

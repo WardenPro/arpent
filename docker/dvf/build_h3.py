@@ -29,6 +29,7 @@ Run after build_dvf.py:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import sys
 import time
 from pathlib import Path
@@ -61,11 +62,24 @@ ORDER = "res, cell"
 # REPLACE drops it, so a table rewritten by anything else loses its mark.
 MARK = f"rows ordered by {ORDER}"
 
+
+def _sibling(name: str):
+    """A script of this directory, loaded by path: it is not a package, and
+    these scripts are themselves loaded by path (build_dvf.py, arpent-init)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The name of each commune, the same as the site's (arpent/commune_names.py).
+NAMES_SQL = _sibling("build_names").reference_names_sql()
+
 CLEAN_SQL = f"""
 SELECT * FROM (
     SELECT
         latitude, longitude, price_per_sqm, valeur_fonciere,
-        surface_reelle_bati, type_local, year, nom_commune, code_commune,
+        surface_reelle_bati, type_local, year, code_commune,
         count(*) OVER (PARTITION BY {MUTATION_KEY}) AS lots
     FROM dvf
     WHERE latitude IS NOT NULL AND longitude IS NOT NULL
@@ -77,7 +91,9 @@ SELECT * FROM (
 
 BUILD_SQL = f"""
 CREATE OR REPLACE TABLE dvf_h3 AS
-WITH clean AS ({CLEAN_SQL})
+WITH clean AS ({CLEAN_SQL}),
+names AS ({NAMES_SQL}),
+cells AS (
 SELECT
     r.res::UTINYINT                              AS res,
     h3_latlng_to_cell(latitude, longitude, r.res) AS cell,
@@ -94,10 +110,14 @@ SELECT
     median(price_per_sqm) FILTER (type_local = 'Maison')      AS median_ppsqm_maison,
     median(price_per_sqm) FILTER (type_local = 'Appartement') AS median_ppsqm_appart,
     max(year)                                    AS last_year,
-    any_value(nom_commune)                       AS commune,
-    any_value(code_commune)                      AS code_commune
+    -- A cell on a border is the commune of most of its sales, the lowest
+    -- code when two have as many.
+    mode(code_commune ORDER BY code_commune)     AS code_commune
 FROM clean, (VALUES (5), (6), (7), (8), (9), (10)) AS r(res)
 GROUP BY 1, 2, 3, 4
+)
+SELECT cells.* EXCLUDE (code_commune), names.nom_commune AS commune, cells.code_commune
+FROM cells LEFT JOIN names ON names.code_commune = cells.code_commune
 ORDER BY {ORDER}
 """
 

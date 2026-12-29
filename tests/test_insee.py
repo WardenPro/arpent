@@ -53,6 +53,8 @@ def _dvf(path, sales=SALES, *, with_postcode=True):
         con.execute("""CREATE TABLE dvf (code_commune VARCHAR, nom_commune VARCHAR,
                        latitude DOUBLE, longitude DOUBLE)""")
         con.executemany("INSERT INTO dvf VALUES (?, ?, ?, ?)", [s[1:] for s in sales])
+    # Every DVF file dates its sales; the dates do not matter here.
+    con.execute("ALTER TABLE dvf ADD COLUMN date_mutation DATE")
     con.close()
     return path
 
@@ -173,7 +175,7 @@ def test_the_index_is_built_once_and_rebuilt_when_dvf_changes(dvf, monkeypatch):
     first = insee.index()
     assert insee.index() is first and len(calls) == 1
     con = duckdb.connect(str(dvf))
-    con.execute("INSERT INTO dvf VALUES ('88000', '88160', 'Épinal', 48.17, 6.45)")
+    con.execute("INSERT INTO dvf VALUES ('88000', '88160', 'Épinal', 48.17, 6.45, NULL)")
     con.close()
     assert insee.index().resolve("88000", "Epinal") == "88160"
     assert len(calls) == 2

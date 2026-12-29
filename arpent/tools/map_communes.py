@@ -33,6 +33,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import departements, yields
+from ..commune_names import usual
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
 from ..web import data
 from . import cache_search, map_reference
@@ -40,8 +41,8 @@ from . import cache_search, map_reference
 CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
 
-_COMMUNES_SQL = """
-SELECT code_commune, any_value(commune) AS commune,
+_COMMUNES_SQL = f"""
+SELECT code_commune, {usual("commune")} AS commune,
        sum(n)::BIGINT AS sales,
        sum(n * median_ppsqm) / nullif(sum(n) FILTER (WHERE median_ppsqm IS NOT NULL), 0)
            AS median_ppsqm,
@@ -49,7 +50,7 @@ SELECT code_commune, any_value(commune) AS commune,
 FROM dvf_h3
 WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 GROUP BY code_commune
-"""
+"""  # nosec B608 — a fixed column
 
 # Cells with as many sales in the order of their ids, as `data._sales_cells`:
 # which of them a truncated view keeps does not depend on how the rows are stored.
@@ -89,14 +90,14 @@ GROUP BY 1
 # Active ads per commune: the bubbles. Same box, same kind as the page. The
 # town and the ads' barycentre place the bubble of a commune that has no sales
 # cell in the box (see `communes`).
-_ADS_SQL = """
-SELECT insee_code AS code_commune, count(*)::BIGINT AS ads, any_value(city) AS city,
+_ADS_SQL = f"""
+SELECT insee_code AS code_commune, count(*)::BIGINT AS ads, {usual("city")} AS city,
        avg(lat) AS lat, avg(lng) AS lng
 FROM lbc.listings
 WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
   AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 GROUP BY insee_code
-"""
+"""  # nosec B608 — a fixed column
 
 
 # A cell, a commune and the whole visible area each have their own median.
@@ -403,7 +404,7 @@ def listings(bbox: tuple[float, float, float, float],
 
 
 _PLACE_SQL = f"""
-SELECT any_value(commune) AS commune, min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
+SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
        sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng
 FROM dvf_h3
 WHERE res = 8 AND {commune_match("commune")}

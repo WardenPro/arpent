@@ -42,6 +42,8 @@ def world(tmp_path, monkeypatch):
         con.execute("INSERT INTO dvf VALUES (?, ?, ?, 48.0, 6.0)", [postcode, code, name])
         # Every cell exists at several resolutions: only one may be counted.
         con.execute("INSERT INTO dvf_h3 VALUES (8, ?, ?, ?), (7, ?, ?, ?)", [code, name, n] * 2)
+    # Every DVF file dates its sales; the dates do not matter here.
+    con.execute("ALTER TABLE dvf ADD COLUMN date_mutation DATE")
     con.close()
     with store._connect(ads):
         pass

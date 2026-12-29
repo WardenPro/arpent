@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import importlib.util
 import json
 import os
 import sys
@@ -67,9 +68,23 @@ TOLERANCE = 1e-5
 
 KINDS = {"apartment": "Appartement", "house": "Maison"}
 
+
+def _sibling(name: str) -> Any:
+    """A script of this directory, loaded by path: it is not a package, and
+    these scripts are themselves loaded by path (build_dvf.py, arpent-init)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None  # nosec B101 — a file of this directory
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The name of each commune, the same as the site's (arpent/commune_names.py).
+NAMES_SQL = _sibling("build_names").reference_names_sql()
+
 CLEAN_SQL = f"""
 SELECT * FROM (
-    SELECT left(id_parcelle, 10) AS code, code_commune, nom_commune, type_local,
+    SELECT left(id_parcelle, 10) AS code, code_commune, type_local,
            year, price_per_sqm,
            count(*) OVER (PARTITION BY {MUTATION_KEY}) AS lots
     FROM dvf
@@ -91,16 +106,26 @@ FROM clean
 
 AGGREGATE_SQL = f"""
 CREATE OR REPLACE TABLE dvf_sections AS
-WITH typed AS ({_TYPED})
-SELECT code, kind,
-       any_value(code_commune)            AS code_commune,
-       any_value(nom_commune)             AS commune,
-       count(*)                           AS n,
-       quantile_cont(price_per_sqm, 0.25) AS p25_ppsqm,
-       median(price_per_sqm)              AS median_ppsqm,
-       quantile_cont(price_per_sqm, 0.75) AS p75_ppsqm,
-       max(year)                          AS last_year
-FROM typed GROUP BY code, kind
+WITH typed AS ({_TYPED}),
+names AS ({NAMES_SQL}),
+-- One commune for a section, whatever the type: that of most of its sales.
+owners AS (
+    SELECT code, mode(code_commune ORDER BY code_commune) AS code_commune
+    FROM typed WHERE kind = 'all' GROUP BY code
+),
+stats AS (
+    SELECT code, kind,
+           count(*)                           AS n,
+           quantile_cont(price_per_sqm, 0.25) AS p25_ppsqm,
+           median(price_per_sqm)              AS median_ppsqm,
+           quantile_cont(price_per_sqm, 0.75) AS p75_ppsqm,
+           max(year)                          AS last_year
+    FROM typed GROUP BY code, kind
+)
+SELECT stats.code, stats.kind, owners.code_commune, names.nom_commune AS commune,
+       stats.* EXCLUDE (code, kind)
+FROM stats JOIN owners ON owners.code = stats.code
+LEFT JOIN names ON names.code_commune = owners.code_commune
 """
 
 YEARS_SQL = f"""

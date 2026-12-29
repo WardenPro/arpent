@@ -5,6 +5,8 @@ RUN pip install --no-cache-dir duckdb==1.1.3
 
 WORKDIR /app
 COPY build_dvf.py /app/build_dvf.py
+# The name of each commune, for the grid and the sections.
+COPY build_names.py /app/build_names.py
 # Cadastral sections: medians per section + Etalab outlines (~10 MB per department).
 COPY build_sections.py /app/build_sections.py
 # Stations (SNCF) and schools (Annuaire de l'éducation), ~4 MB of downloads.

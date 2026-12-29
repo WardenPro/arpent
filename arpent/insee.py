@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from .commune_names import reference_names_sql
 from .store import department_from_zipcode
 from .text import fold
 
@@ -143,13 +144,19 @@ class CommuneIndex:
         return None
 
 
-_INDEX_SQL = """
-SELECT {postcode} AS code_postal, code_commune, any_value(nom_commune) AS nom,
-       min(latitude) AS s, max(latitude) AS n, min(longitude) AS w, max(longitude) AS e
-FROM dvf
-WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL
-GROUP BY 1, 2
-"""
+# The name of a code is counted over all its postcodes (commune_names.py).
+_INDEX_SQL = f"""
+WITH names AS ({reference_names_sql()}),
+places AS (
+    SELECT {{postcode}} AS code_postal, code_commune,
+           min(latitude) AS s, max(latitude) AS n, min(longitude) AS w, max(longitude) AS e
+    FROM dvf
+    WHERE nom_commune IS NOT NULL
+    GROUP BY 1, 2
+)
+SELECT code_postal, code_commune, nom_commune AS nom, s, n, w, e
+FROM places JOIN names USING (code_commune)
+"""  # nosec B608 — constants
 
 
 def build_index(dvf_path: str) -> CommuneIndex:

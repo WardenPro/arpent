@@ -18,6 +18,7 @@ import re
 from typing import Any, Optional
 
 from .. import market
+from ..commune_names import reference_names_sql
 from ..duck import query
 
 MIN_SALES = 5
@@ -50,14 +51,20 @@ WITH sales AS (
 )
 """  # nosec B608
 
-_RESOLVE_SQL = """
-SELECT code_commune, any_value(nom_commune) AS commune, count(*) AS n,
-       avg(latitude) AS lat, avg(longitude) AS lng
-FROM dvf
-WHERE {where}
-GROUP BY code_commune
-ORDER BY n DESC, code_commune
-"""
+# The sales `where` keeps are counted and placed; the name of each town is that
+# of all its sales (commune_names.py), not of those kept.
+_NAMES_SQL = reference_names_sql("code_commune IN (SELECT code_commune FROM found)")
+_RESOLVE_SQL = f"""
+WITH found AS (
+    SELECT code_commune, count(*) AS n, avg(latitude) AS lat, avg(longitude) AS lng
+    FROM dvf
+    WHERE {{where}}
+    GROUP BY code_commune
+)
+SELECT found.code_commune, names.nom_commune AS commune, n, lat, lng
+FROM found LEFT JOIN ({_NAMES_SQL}) AS names ON names.code_commune = found.code_commune
+ORDER BY n DESC, found.code_commune
+"""  # nosec B608 — constants; `where` is one of this module's fragments
 
 
 def _types(property_type: str) -> tuple[str, str]:

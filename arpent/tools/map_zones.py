@@ -30,6 +30,7 @@ from typing import Any, Optional
 import duckdb
 
 from .. import geo, living, market, opendata, yields
+from ..commune_names import reference_names, usual
 from ..duck import query
 from .map_sections import section_label
 from .map_sources import Memo, guard
@@ -160,8 +161,8 @@ def _section(code: str, kind: str) -> dict[str, Any]:
                       "FROM dvf_sections WHERE code = ? AND kind = ?", (code, kind))
         years = query("SELECT year, n, median_ppsqm FROM dvf_sections_year "
                       "WHERE code = ? AND kind = ? ORDER BY year", (code, kind))
-        names = query("SELECT any_value(commune) AS commune FROM dvf_sections WHERE code = ?",
-                      (code,))
+        names = query(f"SELECT {usual('commune')} AS commune FROM dvf_sections WHERE code = ?",
+                      (code,))  # nosec B608 — a fixed column
     except duckdb.CatalogException as exc:
         raise RuntimeError("sections cadastrales non construites") from exc
     commune = names[0]["commune"] if names else None
@@ -216,7 +217,7 @@ def commune_prices(code: str, kind: str = "all") -> tuple[Optional[dict], list[d
 
 def _commune(code: str, kind: str) -> dict[str, Any]:
     out = _blank(code)
-    info = query("""SELECT any_value(nom_commune) AS commune, count(*) AS rows,
+    info = query("""SELECT count(*) AS rows,
                            avg(latitude) AS lat, avg(longitude) AS lng,
                            min(longitude) AS w, min(latitude) AS s,
                            max(longitude) AS e, max(latitude) AS n
@@ -224,7 +225,8 @@ def _commune(code: str, kind: str) -> dict[str, Any]:
     if not info or not info[0]["rows"]:
         return out
     i = info[0]
-    out.update(found=True, commune=i["commune"], label=i["commune"] or code,
+    name = reference_names([code]).get(code)
+    out.update(found=True, commune=name, label=name or code,
                lat=i["lat"], lng=i["lng"])
     if i["w"] is not None:
         out["bbox"] = [i["w"], i["s"], i["e"], i["n"]]

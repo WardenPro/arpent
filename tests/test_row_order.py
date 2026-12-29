@@ -25,8 +25,8 @@ from typing import Any
 import duckdb
 import pytest
 
-from arpent import duck, opendata, store
-from arpent.tools import map_building, map_communes, price_history
+from arpent import commune_names, coverage, duck, insee, opendata, store, yields
+from arpent.tools import map_building, map_communes, map_zones, price_history
 from arpent.web import data
 
 from .conftest import require_h3
@@ -44,6 +44,8 @@ def _builder(name: str):
 
 build_dvf = _builder("build_dvf")
 build_h3 = _builder("build_h3")
+build_names = _builder("build_names")
+build_sections = _builder("build_sections")
 
 BBOX = (6.10, 48.60, 6.40, 48.80)
 # Three towns with as many sales each, so every ranking by volume ties.
@@ -220,3 +222,309 @@ def test_the_questions_asked_do_cut_among_rows_that_tie(files, monkeypatch):
     assert len(got["communes on the map, cells"]) == 7
     assert [(c["code_commune"], c["sales"]) for c in got["communes on the map, list"]] == [
         ("54304", 72), ("54395", 72), ("54547", 72)]
+
+
+# --------------------------------------------- one name per commune
+
+# DVF writes some communes two ways. Each town below has a second spelling that
+# one criterion of the rule alone puts behind the first; the others would pick
+# it (it is earlier in the alphabet, and for the first town also more recent).
+NAMED = {"54395": "Ville-Haute", "54547": "Ville-Basse", "54304": "Ville Neuve"}
+# (code, spelling, sales, day, postcode)
+_SPELLINGS = [
+    ("54395", "Ville-Haute", 6, "2023-05-02", "54000"),    # the most sales
+    ("54395", "Aville-Haute", 3, "2025-05-02", "54000"),
+    ("54547", "Ville-Basse", 4, "2025-05-02", "54500"),    # as many: the latest sale
+    ("54547", "Aville-Basse", 4, "2023-05-02", "54500"),
+    ("54304", "Ville Neuve", 4, "2024-05-02", "54520"),    # and the same day: the alphabet
+    ("54304", "Ville-Neuve", 4, "2024-05-02", "54520"),
+]
+_PLACES = {"54395": (48.660, 6.160), "54547": (48.680, 6.230), "54304": (48.700, 6.300)}
+# A few metres from Ville-Haute's: the cell they share is Ville-Haute's.
+_INTRUDER = ("54999", "Zville", 48.660, 6.160)
+
+
+def _spelled_sales() -> list[tuple]:
+    rows = []
+    for code, name, count, day, postcode in _SPELLINGS:
+        lat, lng = _PLACES[code]
+        for i in range(count):
+            price = 100_000.0 + 1000 * len(rows)
+            rows.append((day, int(day[:4]), "Vente", price, str(len(rows)), "RUE X", postcode,
+                         code, name, "54", "Appartement", 50.0, 2, lng, lat,
+                         f"{code}000AB{i:04d}", price / 50.0))
+    code, name, lat, lng = _INTRUDER
+    rows.append(("2025-06-02", 2025, "Vente", 90_000.0, "999", "RUE Z", "54999", code, name,
+                 "54", "Appartement", 50.0, 2, lng, lat, f"{code}000AB0000", 1800.0))
+    return rows
+
+
+# (id, kind, brand, model, price, lat, lng, city, insee_code, surface)
+def _spelled_ads() -> list[tuple]:
+    ads = []
+
+    def add(kind, city, code, lat, lng, *, brand=None, model=None):
+        ads.append((f"a{len(ads)}", "leboncoin", kind, brand, model, "apartment", 600.0,
+                    lat, lng, "57000", city, "57", code, 1, 1, 40.0))
+
+    # Towns DVF does not cover: one label more frequent, then two labels tied.
+    for city in ("Metz", "Metz", "Méz"):
+        add("for_sale", city, "57463", 49.10, 6.18)
+    for city in ("Yyy", "Xxx"):
+        add("for_sale", city, "57005", 49.20, 6.30)
+    # Two communes around one point, as many ads each.
+    for city, code in (("Bbb", "57004"), ("Aaa", "57003")):
+        add("for_sale", city, code, 49.30, 6.40)
+    # One name asked, two labels of it, two communes.
+    for city, code in (("Sàrre", "57001"), ("Sàrre", "57001"), ("Sarre", "57001"),
+                       ("Sarre", "57001"), ("Sarre", "57002")):
+        add("for_rent", city, code, 49.25, 6.35)
+    for brand, model in (("Peugeot", "208"), ("Peugeot", "208"), ("PEUGEOT", "208")):
+        add("car", "Metz", None, 49.40, 6.50, brand=brand, model=model)
+    for brand, model in (("Renault", "clio"), ("RENAULT", "Clio")):
+        add("car", "Metz", None, 49.40, 6.50, brand=brand, model=model)
+    return ads
+
+
+def _spelled_world(folder: Path, *, backwards: bool) -> tuple[Path, Path]:
+    """(DVF file, listings file), the rows of both written in one order or the other."""
+    folder.mkdir()
+    dvf, listings = folder / "dvf.duckdb", folder / "listings.db"
+    order = -1 if backwards else 1
+    con = duckdb.connect(str(dvf))
+    build_dvf._init_schema(con)
+    con.executemany(f"INSERT INTO dvf ({_COLUMNS}) VALUES ({','.join('?' * 17)})",
+                    _spelled_sales()[::order])
+    con.close()
+    assert build_h3.build(dvf) == 0
+    con = duckdb.connect(str(dvf))
+    build_sections.aggregate(con)
+    con.execute(build_sections.SECTIONS_DDL)
+    con.close()
+
+    conn = sqlite3.connect(listings)
+    conn.executescript(store._SCHEMA)
+    conn.executemany(
+        "INSERT INTO listings (id, site, kind, brand, model, property_type, price, lat, lng, "
+        "zipcode, city, department, insee_code, first_seen_at, last_seen_at, surface) "
+        f"VALUES ({','.join('?' * 16)})", _spelled_ads()[::order])
+    conn.commit()
+    conn.close()
+    return dvf, listings
+
+
+@pytest.fixture
+def spelled(tmp_path, monkeypatch):
+    """What every reader of a name answers, on the two orders of one world."""
+    require_h3()
+    monkeypatch.setenv("ARPENT_CARS", "1")
+    monkeypatch.setattr(duck, "_con", None)
+    answers = []
+    for folder, backwards in (("forwards", False), ("backwards", True)):
+        dvf, listings = _spelled_world(tmp_path / folder, backwards=backwards)
+        duck.close()
+        monkeypatch.setattr(duck, "LISTINGS_DB", listings)
+        monkeypatch.setattr(duck, "DVF_DB_PATH", str(dvf))
+        monkeypatch.setattr(opendata, "DVF_DB_PATH", str(dvf))
+        answers.append(_names_read(str(dvf)))
+    yield answers
+    duck.close()
+
+
+def _names_read(dvf: str) -> dict[str, Any]:
+    by_code = sorted(NAMED)
+    bbox = (6.0, 48.5, 6.5, 48.9)
+    listing_cells = data.listing_cells((6.0, 49.0, 7.0, 49.35), 7, kind="for_sale")
+    return {
+        "insee index": insee.build_index(dvf).by_postcode,
+        "yields": {c: yields._commune_name(c) for c in by_code},
+        "history, by code": {c: price_history.resolve(c)[0]["commune"] for c in by_code},
+        # Asked by the spelling that loses: the town answers under its name.
+        "history, by name": [r["commune"] for r in price_history.resolve("Aville-Haute")],
+        "history, around": {r["code_commune"]: r["commune"]
+                            for r in price_history._neighbours(48.68, 6.23, set())},
+        "building": {c: map_building.dvf_block(None, c)["commune_median"] for c in by_code},
+        "zone, commune": {c: map_zones.dvf_zone(c)["commune"] for c in by_code},
+        "zone, section": {(c, k): map_zones.dvf_zone(f"{c}000AB", k)["commune"]
+                          for c in by_code for k in ("all", "apartment")},
+        "search": {r["code_commune"]: r["commune"] for r in data.communes("ville")},
+        "summary": {r["code_commune"]: r["commune"]
+                    for r in data._dvf_summary(bbox, 8)["communes"]},
+        "map": {r["code_commune"]: r["commune"]
+                for r in map_communes.communes(bbox, "for_sale")["communes"]},
+        "coverage": {c: coverage.by_code(c).name for c in (*by_code, "57463")},
+        "grid": sorted({(f["properties"]["code_commune"], f["properties"]["commune"])
+                        for res in (5, 8, 10) for f in data.cells(bbox, res)["features"]}),
+        # From here on, the labels of the ads.
+        "map, ads only": {r["code_commune"]: r["commune"]
+                          for r in map_communes.communes((6.0, 49.0, 6.5, 49.35), "for_sale")
+                          ["communes"]},
+        "yield of a town": [(y["commune"], y["insee"]) for y in
+                            [yields.commune_yield(city="Sarre", with_cells=False)]],
+        "listing cells": sorted((f["properties"]["commune"], f["properties"]["code_commune"])
+                                for f in listing_cells["features"]),
+        "cars": sorted((m["brand"], m["model"]) for m in
+                       data.car_summary((6.0, 49.0, 7.0, 49.5))["models"]),
+    }
+
+
+def test_a_commune_has_one_name_whatever_order_the_rows_are_in(spelled):
+    forwards, backwards = spelled
+    different = [name for name in forwards if not _same(forwards[name], backwards[name])]
+    assert different == []
+
+
+def test_the_name_is_the_most_frequent_then_the_latest_then_the_first(spelled):
+    got = spelled[0]
+    assert got["insee index"] == {
+        "54000": {"54395": "ville haute"}, "54500": {"54547": "ville basse"},
+        "54520": {"54304": "ville neuve"}, "54999": {"54999": "zville"}}
+    for reader in ("yields", "history, by code", "zone, commune"):
+        assert got[reader] == NAMED, reader
+    assert got["history, by name"] == ["Ville-Haute"]
+    every = {**NAMED, "54999": "Zville"}
+    assert got["history, around"] == every
+    assert {c: m["label"] for c, m in got["building"].items()} == NAMED
+    assert got["zone, section"] == {(c, k): n for c, n in NAMED.items()
+                                     for k in ("all", "apartment")}
+    # Zville's one sale shares its cell of the map with Ville-Haute down to
+    # res 8: the cell takes the commune of most of its sales, name and code.
+    assert got["search"] == NAMED and got["summary"] == NAMED
+    assert got["map"] == NAMED
+    assert got["coverage"] == {**NAMED, "57463": "Metz"}
+    assert set(got["grid"]) == set(NAMED.items())
+
+
+def test_the_label_of_the_ads_is_the_most_frequent_then_the_first(spelled):
+    got = spelled[0]
+    assert got["map, ads only"] == {"57463": "Metz", "57005": "Xxx", "57003": "Aaa",
+                                    "57004": "Bbb"}
+    # "Sarre" is on three rentals and "Sàrre" on two; 57001 on four of them.
+    assert got["yield of a town"] == [("Sarre", "57001")]
+    # As many ads of 57003 as of 57004 in the last cell: the alphabet decides.
+    assert got["listing cells"] == [("Aaa", "57003"), ("Metz", "57463"), ("Xxx", "57005")]
+    assert got["cars"] == [("Peugeot", "208"), ("RENAULT", "Clio")]
+
+
+def test_the_builders_and_the_readers_ask_the_same_query():
+    for where in ("TRUE", "code_commune IN (?)"):
+        assert build_names.reference_names_sql(where) == commune_names.reference_names_sql(where)
+    assert build_names.reference_names_sql() == commune_names.reference_names_sql("TRUE")
+
+
+def test_the_name_is_counted_on_the_sales_of_the_codes_asked(tmp_path, monkeypatch):
+    path = tmp_path / "dvf.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute("CREATE TABLE dvf (code_commune VARCHAR, nom_commune VARCHAR, date_mutation DATE)")
+    con.executemany("INSERT INTO dvf VALUES (?, ?, ?)", [
+        # A dated spelling beats an undated one; no name and no code name nothing.
+        ("1", "Aaa", None), ("1", "Bbb", "2024-01-01"), ("1", None, "2025-01-01"),
+        ("1", None, "2025-01-01"), ("2", "Ccc", "2024-01-01"), (None, "Ddd", "2024-01-01"),
+        ("3", None, "2024-01-01")])
+    con.close()
+    monkeypatch.setattr(duck, "_con", None)
+    monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "none.db")
+    monkeypatch.setattr(duck, "DVF_DB_PATH", str(path))
+    try:
+        assert commune_names.reference_names(["1", "3"]) == {"1": "Bbb"}
+        assert commune_names.reference_names(iter(["2", "1"])) == {"1": "Bbb", "2": "Ccc"}
+        assert commune_names.reference_names([]) == {}
+    finally:
+        duck.close()
+
+
+def test_the_most_usual_value_of_a_label_in_sql():
+    con = duckdb.connect()
+    sql = f"SELECT {commune_names.usual('x')} FROM (SELECT unnest(?) AS x)"
+    try:
+        for values, wanted in ((["b", "a", "b"], "b"), (["b", "a"], "a"),
+                               ([None, None, "b"], "b"), ([None], None)):
+            assert con.execute(sql, [values]).fetchone()[0] == wanted
+            assert con.execute(sql, [values[::-1]]).fetchone()[0] == wanted
+    finally:
+        con.close()
+
+
+def test_a_grid_built_before_the_rule_reads_the_same_in_any_order(tmp_path, monkeypatch):
+    """Its cells hold either spelling, and it is only rewritten at the next
+    build of the sales: the reads pick one, the most cells then the first."""
+    require_h3()
+    monkeypatch.setattr(duck, "_con", None)
+    monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "none.db")
+    # (code, name of each cell)
+    cells = [("54395", n) for n in ("Ville-Haute", "Ville-Haute", "Aville-Haute")]
+    cells += [("54547", n) for n in ("Ville-Basse", "Aville-Basse")]
+    answers = []
+    for order in (1, -1):
+        path = tmp_path / f"dvf{order}.duckdb"
+        _spelled_dvf_for_old_grid(path, cells[::order])
+        duck.close()
+        monkeypatch.setattr(duck, "DVF_DB_PATH", str(path))
+        bbox = (6.0, 48.5, 6.5, 48.9)
+        answers.append({
+            "search": {r["code_commune"]: r["commune"] for r in data.communes("ville")},
+            "summary": {r["code_commune"]: r["commune"]
+                        for r in data._dvf_summary(bbox, 8)["communes"]},
+            "map": {r["code_commune"]: r["commune"]
+                    for r in map_communes._sale_communes(bbox, "for_sale")[1]},
+            "coverage": {c: coverage.by_code(c).name for c in ("54395", "54547")},
+            "section": map_zones.dvf_zone("54395000AB")["commune"],
+        })
+    duck.close()
+    wanted = {"54395": "Ville-Haute", "54547": "Aville-Basse"}
+    assert answers[0] == answers[1] == {
+        "search": wanted, "summary": wanted, "map": wanted, "coverage": wanted,
+        "section": "Ville-Haute"}
+
+
+def _spelled_dvf_for_old_grid(path: Path, cells: list[tuple[str, str]]) -> None:
+    con = duckdb.connect(str(path))
+    con.execute("CREATE TABLE dvf_h3 (res UTINYINT, cell UBIGINT, lat DOUBLE, lng DOUBLE, "
+                "n BIGINT, median_ppsqm DOUBLE, commune VARCHAR, code_commune VARCHAR, "
+                "n_maison BIGINT, n_appart BIGINT)")
+    con.executemany("INSERT INTO dvf_h3 VALUES (8, ?, 48.66, 6.16, 1, 2000.0, ?, ?, 0, 1)",
+                    [(i, name, code) for i, (code, name) in enumerate(cells)])
+    con.execute("CREATE TABLE dvf_sections (code VARCHAR, kind VARCHAR, commune VARCHAR, "
+                "n BIGINT, p25_ppsqm DOUBLE, median_ppsqm DOUBLE, p75_ppsqm DOUBLE)")
+    # One row per spelling, in the order of the cells.
+    con.executemany("INSERT INTO dvf_sections VALUES ('54395000AB', 'all', ?, 1, 1.0, 2.0, 3.0)",
+                    [(name,) for code, name in cells if code == "54395"])
+    con.execute("CREATE TABLE dvf_sections_year (code VARCHAR, kind VARCHAR, year INTEGER, "
+                "n BIGINT, median_ppsqm DOUBLE)")
+    con.execute("CREATE TABLE cadastre_sections (code VARCHAR, code_commune VARCHAR, "
+                "prefixe VARCHAR, section VARCHAR, w DOUBLE, s DOUBLE, e DOUBLE, n DOUBLE, "
+                "lat DOUBLE, lng DOUBLE)")
+    con.close()
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_cell_and_a_section_on_a_border_take_one_commune_and_its_name(tmp_path, order):
+    """Sales of two communes at one point, their parcels under one section."""
+    require_h3()
+
+    def sale(n: int, code: str, name: str) -> tuple:
+        return ("2024-05-02", 2024, "Vente", 100_000.0 + n, str(n), "RUE X", "54000", code, name,
+                "54", "Appartement", 50.0, 2, 6.16, 48.66, f"54001000AB{n:04d}", 2000.0 + n)
+
+    path = tmp_path / "dvf.duckdb"
+    con = duckdb.connect(str(path))
+    build_dvf._init_schema(con)
+    # As many sales of each: the lower code.
+    rows = [sale(1, "54002", "Deux"), sale(2, "54001", "Un"), sale(3, "54002", "Deux"),
+            sale(4, "54001", "Un")]
+    con.executemany(f"INSERT INTO dvf ({_COLUMNS}) VALUES ({','.join('?' * 17)})", rows[::order])
+    con.close()
+
+    def built() -> tuple[set, set]:
+        assert build_h3.build(path) == 0
+        with closing(duckdb.connect(str(path))) as c:
+            build_sections.aggregate(c)
+            return tuple(set(c.execute(f"SELECT code_commune, commune FROM {table}").fetchall())
+                         for table in ("dvf_h3", "dvf_sections"))
+
+    assert built() == ({("54001", "Un")}, {("54001", "Un")})
+    # One sale more for the other: the commune of most sales, whatever its code.
+    with closing(duckdb.connect(str(path))) as c:
+        c.execute(f"INSERT INTO dvf ({_COLUMNS}) VALUES ({','.join('?' * 17)})",
+                  sale(5, "54002", "Deux"))
+    assert built() == ({("54002", "Deux")}, {("54002", "Deux")})
