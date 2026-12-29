@@ -13,10 +13,10 @@ combining marks stripped, lowercased, whitespace collapsed. It is registered
 as a SQLite function too (see `store._connect`), so the cohort queries fold
 on both sides of the comparison exactly like the Python matcher does.
 
-`fold_spelled` goes one step further for the texts people search by word: it
-writes out the ligatures French spells with (« cœur », « Lætitia »), which
-`fold` keeps since Unicode gives them no decomposition. `sql_fold_spelled` is
-its twin for a text DuckDB reads.
+`sql_fold_spelled` is the fold of the texts people search by word, a DuckDB
+expression: it also spells out what a keyboard does not type (« cœur »,
+« 50 m² », the « ﬁ » of a pasted PDF). It is the only definition of that fold:
+Python asks DuckDB what it makes of each character (`wordindex.folded`).
 """
 from __future__ import annotations
 
@@ -33,23 +33,19 @@ def fold(s: Optional[str]) -> str:
     return " ".join(stripped.lower().split())
 
 
-# Lower case only: both folds lower the text first (« Œuvre », « Ægir »).
-LIGATURES = {"œ": "oe", "æ": "ae"}
-
-
-def fold_spelled(s: Optional[str]) -> str:
-    """`fold`, with « œ » and « æ » as a keyboard types them: « coeur » and
-    « cœur » are then one word."""
-    out = fold(s)
-    for ligature, letters in LIGATURES.items():
-        out = out.replace(ligature, letters)
-    return out
+# What a keyboard types for characters ads are written with and `strip_accents`
+# keeps: French ligatures, « m² », the « ﬁ » of a pasted PDF, full-width letters.
+# Lower case only: the text is lowered first (« Œuvre », « Ｔ２ »).
+SPELLED = {"œ": "oe", "æ": "ae", "²": "2", "³": "3", "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl",
+           "ﬃ": "ffi", "ﬄ": "ffl", "ℓ": "l", "㎡": "m2",
+           **{chr(ord("０") + i): str(i) for i in range(10)},
+           **{chr(ord("ａ") + i): chr(ord("a") + i) for i in range(26)}}
 
 
 def sql_fold_spelled(text: str) -> str:
-    """The DuckDB expression that folds the SQL expression `text` likewise:
-    lower case, accents stripped, « œ » and « æ » written out."""
+    """The DuckDB expression that folds the SQL expression `text`: lower case,
+    accents stripped, the characters of `SPELLED` written out."""
     out = f"lower(strip_accents({text}))"
-    for ligature, letters in LIGATURES.items():
-        out = f"replace({out}, '{ligature}', '{letters}')"
+    for char, letters in SPELLED.items():
+        out = f"replace({out}, '{char}', '{letters}')"
     return out

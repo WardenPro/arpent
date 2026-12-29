@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import sqlite3
 
+import duckdb
 import pytest
-from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis import HealthCheck, assume, example, given, settings, strategies as st
 
 from arpent import duck, store, wordindex
 from arpent.appdb.models import SavedSearch
@@ -21,6 +22,7 @@ from arpent.worker import alerts
 from .hypothesis_profiles import examples
 from .test_cache_search import _COLUMNS, NOW, _ad, explorer, ids  # noqa: F401 — fixture re-export
 from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
+from .test_wordindex import written_out
 
 _REGEX = f" AND regexp_matches({keywords.HAYSTACK}, ?)"
 _IDS = "id IN (SELECT unnest(?::VARCHAR[]))"
@@ -107,9 +109,8 @@ def test_without_an_index_every_ad_is_read_as_before(explorer, monkeypatch):  # 
         assert keywords.keyword_sql("дом") == (_REGEX, [r"\bдом\b"])
     # The explorer's file was never opened by the store: it has no index.
     sql, params = keywords.keyword_sql("vue mer, piscine")
-    assert sql == _REGEX * 2 == (
-        " AND regexp_matches(replace(replace(lower(strip_accents(coalesce(title, '') || ' ' || "
-        "coalesce(description, ''))), 'œ', 'oe'), 'æ', 'ae'), ?)") * 2
+    haystack = written_out("coalesce(title, '') || ' ' || coalesce(description, '')")
+    assert sql == _REGEX * 2 == f" AND regexp_matches({haystack}, ?)" * 2
     assert params == [r"\bvue(?:\W+\w+){0,3}?\W+mer\b", r"\bpiscine\b"]
     assert set(ids(cache_search.search(CacheQuery(q="vue mer")))) == {"seaview", "pro-flat"}
 
@@ -305,3 +306,95 @@ def test_any_search_answers_the_same_with_the_index(indexed, spy, ads, stale, q,
     # Not vacuous: whenever the index could be asked, it answered.
     wanted = keywords.index_query(keywords.terms(q))[0]
     assert all(a is not None for a in answers) and bool(answers) is (wanted is not None)
+
+
+# -------------------------------------- what is kept is what is shown
+
+# (term, text, whether the term is in the text)
+_SAME = [
+    ("m2", "50 m²", True), ("m²", "50 m²", True), ("m2", "50㎡", False), ("m2", "50 ㎡", True),
+    ("fibre", "ﬁbre", True), ("t2", "Ｔ２", True), ("sol", "soℓ", True),
+    ("mer", "merœ", False),  # « meroe » is another word
+    # « ß » and « μ » are no word characters to RE2: the word ends there.
+    ("sol", "solß", True), ("mer", "μmer", True),
+    # Word limits, and words stuck together.
+    ("mer", "mer.", True), ("mer", "commerce", False), ("mer", "la_mer", False),
+    ("vue mer", "vuemer", False), ("vue mer", "vue sur la mer", True),
+    ("45m", "45m²", False), ("45m2", "45m²", True), ("m", "50 m²", False),
+]
+
+
+@pytest.fixture
+def kept_and_shown(tmp_path, monkeypatch):
+    """For a term and a text: whether the search keeps the ad through the word
+    index, whether it does without it, and what Python says of the ad."""
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(duck, "LISTINGS_DB", str(path))
+    with store._connect(path):
+        pass
+    con = duckdb.connect()
+
+    def keeps(q, text):
+        sql, params = keywords.keyword_sql(q)
+        return bool(con.execute(
+            f"SELECT count(*) FROM (SELECT 'ad' AS id, ? AS title, '' AS description) WHERE true{sql}",
+            [text, *params]).fetchone()[0])
+
+    def both(q, text):
+        _write(path, "INSERT OR REPLACE INTO listings (id, site, title, first_seen_at, last_seen_at) "
+                     "VALUES ('ad', 'x', ?, 1, 1)", [(text,)])
+        store.index_words(path=path)
+        match = keywords.index_query(keywords.terms(q))[0]
+        assert match is None or wordindex.lookup(path, match) is not None
+        indexed = keeps(q, text)
+        with monkeypatch.context() as patch:
+            patch.setattr(wordindex, "lookup", lambda path, match: None)
+            scanned = keeps(q, text)
+        return indexed, scanned, keywords.title_hits(text, q) == 1, bool(keywords._matches(text, q))
+
+    yield both
+    con.close()
+
+
+@pytest.mark.parametrize("q,text,found", _SAME)
+def test_the_words_a_keyboard_types_find_the_ad_and_are_shown(kept_and_shown, q, text, found):
+    assert kept_and_shown(q, text) == (found,) * 4
+
+
+def test_an_excerpt_shows_the_square_metres_asked_for():
+    text = "Début. " * 300 + "Terrain de 500 m² clos." + " Jardin." * 300
+    assert "500 m² clos" in keywords.excerpt(text, "500 m2", 300)
+    assert keywords.title_hits(None, "xxxx") == 0  # no title, no word of it
+
+
+_PIECES = st.sampled_from([
+    "mer", "sol", "m2", "m", "fibre", "t2", "45", "bre", "so", "vue", "commerce", "cœur", "oe",
+    "œ", "æ", "ß", "μ", "²", "³", "ﬁ", "ﬂ", "ﬀ", "ﬃ", "ﬄ", "ℓ", "㎡", "Ｔ", "２", "ａ", "É",
+    "\u0301", "\u0336", "\ufe0f", "_", "-", "'", "’", " ", " ", " ", "\n", ".", "\u00a0", "²",
+    "가", "д", "İ", "\u212a", "\u212b",
+])
+_ANY_TEXT = st.lists(_PIECES | st.characters(exclude_categories=["Cs"], exclude_characters="\x00"),
+                     max_size=14).map("".join)
+_ONE_TERM = st.lists(st.lists(_PIECES, min_size=1, max_size=3).map("".join), min_size=1,
+                     max_size=3).map(" ".join)
+
+
+@pytest.mark.hypothesis
+@given(_ONE_TERM, _ANY_TEXT)
+@example("m2", "50 m²")
+@example("fibre", "ﬁbre")
+@example("t2", "Ｔ２")
+@example("sol", "soℓ")
+@example("sol", "solß")
+@example("mer", "μmer")
+@example("mer", "merœ")
+@example("mer", "commerce")
+@example("vue mer", "vuemer")
+@settings(max_examples=examples(150), deadline=None,
+          suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.filter_too_much])
+def test_an_ad_is_kept_exactly_when_the_term_can_be_shown_in_it(kept_and_shown, q, text):
+    """Property: through the index and without it, the search keeps an ad if and
+    only if `title_hits` and `excerpt` find the term in its text."""
+    assume(len(keywords.terms(q)) == 1)
+    answers = kept_and_shown(q, text)
+    assert len(set(answers)) == 1, answers
