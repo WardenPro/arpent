@@ -154,9 +154,12 @@ GROUP BY 1, 2
 
 def build_index(dvf_path: str) -> CommuneIndex:
     """One pass over DVF: a few seconds on the full table, then cached."""
-    import duckdb
+    from . import duck
 
-    con = duckdb.connect(dvf_path, read_only=True)
+    # On the process's one connection to the file: a connection of its own,
+    # opened after a rebuild while the map still read the replaced file, was
+    # handed that file by DuckDB, and kept it alive for the next open.
+    con = duck.reader(dvf_path)
     try:
         cols = {r[0] for r in con.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'dvf'"

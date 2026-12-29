@@ -11,12 +11,14 @@ import gc
 import threading
 from concurrent.futures import Future
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 import duckdb
 import pytest
 
-from arpent import bootstrap, duck, opendata
+import arpent
+from arpent import bootstrap, duck, insee, opendata, proximity
 
 from .sections_world import bordeaux  # noqa: F401
 
@@ -434,6 +436,33 @@ def _opens(monkeypatch) -> list[str]:
 
     monkeypatch.setattr(duckdb, "connect", counted)
     return opened
+
+
+def test_only_the_owner_and_the_builder_open_a_duckdb_file():
+    # A second connection kept on the DVF file would keep the replaced file
+    # alive across a swap, and DuckDB would hand it to the next open.
+    package = Path(arpent.__file__).parent
+    opening = {str(p.relative_to(package)) for p in package.rglob("*.py")
+               if "duckdb.connect(" in p.read_text(encoding="utf-8")}
+    assert opening == {"duck.py", "bootstrap.py"}
+
+
+def test_the_commune_index_is_built_from_the_file_swapped_in(world):
+    path = world[0] / "dvf.duckdb"
+    assert duck.query(COUNT) == [{"n": 36}]  # the map has the file open
+    assert "33281" in insee.build_index(str(path)).boxes
+    _rebuilt(path, "DELETE FROM dvf WHERE code_commune = '33281'")
+    assert "33281" not in insee.build_index(str(path)).boxes
+
+
+def test_the_stations_are_loaded_from_the_file_swapped_in(world):
+    path = world[0] / "dvf.duckdb"
+    assert duck.query(COUNT) == [{"n": 36}]  # the map has the file open
+    assert proximity.load(str(path)) is None
+    _rebuilt(path, "CREATE TABLE ref_stations AS "
+                   "SELECT 44.84 AS lat, -0.57 AS lng, 'Bordeaux Saint-Jean' AS name")
+    found = proximity.load(str(path))
+    assert found is not None and found.stations.size == 1
 
 
 def test_reference_reads_and_the_map_share_one_connection(world, monkeypatch):
