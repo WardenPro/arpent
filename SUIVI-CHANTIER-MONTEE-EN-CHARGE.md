@@ -1,4 +1,4 @@
-# Suivi du chantier « montée en charge » (au 2026-12-28)
+# Suivi du chantier « montée en charge » (au 2026-12-29)
 
 Note de reprise, sur la branche de session seulement : elle ne se fusionne pas.
 Elle dit où en est chaque branche `claude/…` poussée pour sauvegarde, ce qui a été
@@ -6,7 +6,9 @@ relu et vérifié par la session principale, et ce qui reste ouvert. Aucune PR n
 ouverte ; aucune de ces branches n'a passé `scripts/verify.py` complet ni la mutation
 (`scripts/mutate_diff.py`), qui viennent après l'accord du propriétaire.
 
-Toutes les branches partent de `main` à `afdd64d`.
+Toutes les branches partent de `main` à `afdd64d`. Le 28 décembre, la limite d'usage a
+arrêté six sous-agents en plein travail ; ils ont été relancés le 29, chacun là où il
+s'était arrêté, avec la consigne de pousser après chaque commit.
 
 ## Branches
 
@@ -15,12 +17,12 @@ Toutes les branches partent de `main` à `afdd64d`.
 | `claude/recherche-plein-texte` | Mots-clés par index FTS5 au lieu d'un balayage regex | Relue, vérifiée. Attend l'accord pour la PR. |
 | `claude/api-multi-processus-redis` | Plusieurs processus API, limites et caches partagés dans Redis (optionnel, `ARPENT_REDIS_URL`) | Relue, vérifiée, correctifs `take()` compris. |
 | `claude/clickhouse-lot-1` | Cellules de la carte lues dans ClickHouse (optionnel) + `docs/PLAN-CLICKHOUSE.md` | Relue, vérifiée. Recommandation : garder en réserve, ne pas fusionner maintenant. |
-| `claude/duckdb-curseurs` | Lectures DuckDB en parallèle, un curseur par lecture | 6 premiers commits relus et vérifiés. Suite en cours : propriétaire unique de la connexion DVF (`opendata._open_duckdb`). |
-| `claude/chat-une-reponse-a-la-fois` | Une seule réponse en cours par conversation (index unique partiel) | 2 premiers commits relus et vérifiés (SQLite et Postgres). Commits suivants non relus. |
-| `claude/communes-ligatures` | Une seule clé de nom de commune (« œ », tirets, apostrophes) | Relecture en cours : diff lu, ruff vert ; tests et latence de `duck.dvf_named` à confirmer. |
-| `claude/journaux-url-sortantes` | Les journaux ne gardent plus identifiants, paramètres ni jetons d'une URL | Fuite corrigée (vérifié). **Défaut ouvert** : `logs.scrub` quadratique, déni de service (voir plus bas). Ne pas fusionner en l'état. |
-| `claude/dvf-tables-rangees` | Tables `dvf_h3` et `dvf` triées à la construction | En cours, non relue. |
-| `claude/avertissement-vente-stocke` | `scoring.sale_warning` recalculé pour chaque annonce de chaque réponse | En cours, non relue. |
+| `claude/duckdb-curseurs` | Lectures DuckDB en parallèle, un curseur par lecture | 6 premiers commits relus et vérifiés. Agent relancé : propriétaire unique de la connexion DVF (`opendata._open_duckdb`). |
+| `claude/chat-une-reponse-a-la-fois` | Une seule réponse en cours par conversation (index unique partiel) | Agent terminé (`47df032`). Relu ; les 10 tests de course (plafond de la file, quota, reprise de `begin`) échouent sur `8c479c6` et passent sur la branche, SQLite et Postgres 16. Passage large des 18 fichiers concernés : à confirmer (2 échecs et 2 erreurs vus sous `-n 3` contre une seule base Postgres, cause en cours d'examen). |
+| `claude/communes-ligatures` | Une seule clé de nom de commune (« œ », tirets, apostrophes) | Relue : 3 764 tests passés, ruff vert. **Défaut ouvert** : `duck.dvf_named` coûte 283 ms contre 22 à 33 ms avant sur 7 M de ventes (8 ms en lisant par code). Agent relancé dessus, puis sur les quatre défauts voisins ci-dessous. |
+| `claude/journaux-url-sortantes` | Les journaux ne gardent plus identifiants, paramètres ni jetons d'une URL | Fuite corrigée (vérifié). **Défaut ouvert** : `logs.scrub` quadratique, déni de service (voir plus bas). Agent relancé dessus ; ses commits depuis `13aeeca` ne sont pas relus. Ne pas fusionner avant relecture. |
+| `claude/dvf-tables-rangees` | Tables `dvf_h3` et `dvf` triées à la construction | Agent relancé, non relue. |
+| `claude/avertissement-vente-stocke` | `scoring.sale_warning` recalculé pour chaque annonce de chaque réponse | Agent relancé, non relue. |
 
 ## Mesures faites par la session principale
 
@@ -54,12 +56,16 @@ Toutes les branches partent de `main` à `afdd64d`.
   communes × ClickHouse sur `arpent/web/data.py`. `SCHEMA_VERSION` de `arpent/store.py`
   passe à 13 dans la branche recherche : toute autre branche qui migre le schéma est à
   renuméroter.
-- **Signalés par les agents, pas encore pris en charge** (branche communes) : une ville
+- **Signalés par l'agent des communes, confiés au même agent dans la même branche** : une ville
   tapée autrement que le libellé du site renvoie 0 annonce depuis le cache
   (`arpent/freshness.py`) ; `store.query_cohort_immo` compare avec `LOWER` de SQLite,
   ASCII seulement (« épinal » ne trouve pas « Épinal ») ; filtre `city` des voitures
   sensible à « œ » et aux tirets ; `rental_yield(city=…)` compte les homonymes d'autres
-  départements.
+  départements. S'y ajoute un écart entre `commune_key` (Python) et `commune_sql`
+  (DuckDB) sur l'espace insécable.
+- **Branche chat × branche Redis** : aucun conflit de lignes, mais un refus tardif de
+  quota (levé par `begin` ou `enqueue`) sort du `try` où la branche Redis rend la
+  tentative (`give_back`) : à raccorder à la fusion de la seconde.
 
 ## Décisions qui reviennent au propriétaire
 
