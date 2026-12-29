@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
+from ..sale_sql import ordinary_sql
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -405,19 +406,10 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
 FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS, "furnished"}
 
-# The same fixed patterns as sale_warning, before SQL pagination or aggregation.
-_SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALES)
-# RE2 has no lookbehind, so the denied mentions (« pas de viager ») are cut out
-# before a second look, on the few rows that matched. The dot keeps the words on
-# either side of a cut from joining into a new mention.
-_DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}|{scoring.OWNER_LEAVES}"
-                 .replace("'", "''"))
-_SALE_TEXT = "concat_ws(' ', title, description)"
-_ORDINARY_TEXT = f"""(NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
-    AND NOT CASE WHEN regexp_matches({_SALE_TEXT}, '{_SPECIAL_TERMS}', 'i')
-        THEN regexp_matches(regexp_replace({_SALE_TEXT}, '{_DENIED_TERMS}', '.', 'gi'), '{_SPECIAL_TERMS}', 'i')
-        ELSE false END)"""
-_COMPARABLE = f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {{text}}))"
+# What `sale_warning` says of a sale, before SQL pagination or aggregation: `kind` and the
+# price as it reads them (an unknown one warns of nothing), `{text}` for the words.
+_COMPARABLE = (f"(kind IS DISTINCT FROM 'for_sale' OR "
+               f"((price IS NULL OR price > {scoring.SYMBOLIC_PRICE}) AND {{text}}))")
 # Reading the words of every ad was most of the time of a search: the store keeps what
 # they say (`store._read_sales`). Right only where no ad is `UNREAD_SALE`.
 STORED_COMPARABLE = _COMPARABLE.format(text=f"sale_read = '{scoring.SALE_RULES}:0'")
@@ -429,8 +421,8 @@ def comparable_sql() -> str:
     """Whether an ad's price compares with others, as `sale_warning` says it, read in its
     words if the store has not. The column is missing from a file not migrated to v10
     yet: the site opens it read-only."""
-    text = (f"CASE WHEN {UNREAD_SALE} THEN {_ORDINARY_TEXT} ELSE sale_read = '{scoring.SALE_RULES}:0' END"
-            if has_listing_column("sale_read") else _ORDINARY_TEXT)
+    text = (f"CASE WHEN {UNREAD_SALE} THEN {ordinary_sql()} ELSE sale_read = '{scoring.SALE_RULES}:0' END"
+            if has_listing_column("sale_read") else ordinary_sql())
     return _COMPARABLE.format(text=text)
 
 
