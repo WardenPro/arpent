@@ -537,6 +537,51 @@ def test_a_turn_refused_by_the_database_is_busy_when_the_other_answer_goes_on(ap
         assert s.get(Chat, chat_id).council_model is None
 
 
+@pytest.mark.parametrize("ends", ["commit", "rollback"])
+@pytest.mark.parametrize("app_url", URLS, indirect=True)
+def test_a_turn_waits_for_a_run_that_a_request_holding_nothing_is_writing(app_url, ends):
+    """An API of the version before writes its run without asking for the person's
+    row. Ours holds that row and waits for the other's write: at the unique index on
+    PostgreSQL, at the one write lock on SQLite. The other waits for nothing of ours,
+    so neither stops the other for good; ours is then busy, or begins if the other
+    gave up."""
+    user_id = _a_person()
+    chat_id = _a_conversation(user_id)
+    eng = db.engine()
+    postgres = eng.dialect.name == "postgresql"
+    ours_writes = threading.Event()
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def seen(conn, cursor, statement, parameters, context, executemany):
+        if threading.current_thread() is not threading.main_thread() and statement.startswith(
+                "INSERT INTO agent_runs" if postgres else "UPDATE"):
+            ours_writes.set()
+
+    with eng.connect() as other:
+        other.execute(text("INSERT INTO agent_runs (id, user_id, chat_id, question, status, "
+                           "created_at) VALUES ('rival', :user, :chat, 'Metz ?', 'running', 1)"),
+                      {"user": user_id, "chat": chat_id})
+        got: list[object] = []
+        ours = threading.Thread(target=lambda: got.extend(_together(_begun(chat_id, "Nancy ?"))))
+        ours.start()
+        assert ours_writes.wait(10)
+        if postgres:  # it has the person's row, and waits for the run of the other
+            with eng.connect() as watch:
+                waits = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                end = time.monotonic() + 10
+                while not watch.execute(waits).scalar() and time.monotonic() < end:
+                    time.sleep(0.01)
+                assert watch.execute(waits).scalar() == 1
+        assert got == []
+        getattr(other, ends)()
+    ours.join(30)
+    if ends == "commit":
+        assert [type(g) for g in got] == [turns.Busy]
+        assert _runs() == [("rival", "running", "Metz ?")]
+    else:
+        assert _runs() == [(got[0], "running", "Nancy ?")]
+
+
 def _migrate_in_another_process(url: str) -> None:
     db.upgrade(url)
 
