@@ -287,6 +287,18 @@ def test_every_character_of_a_name_folds_alike():
     assert [n for n, (f,) in zip(names, folded, strict=True) if f != commune_key(n)] == []
 
 
+def test_a_reference_name_written_with_odd_spaces_is_found(world):
+    """The Carte des loyers and the REI may write two spaces, or one that does
+    not break: the name is read under the key of every commune."""
+    con = duckdb.connect(str(world))
+    for table, name in (("ref_rents", "Schœneck\u00a0 Le  Haut"),
+                        ("ref_property_tax", "SCHOENECK\u202f\u00a0LE  HAUT")):
+        con.execute(f"UPDATE {table} SET commune = ? WHERE code_commune = '57638'", [name])  # nosec B608
+    con.close()
+    for module in (rents, property_tax):
+        assert [c["insee"] for c in module.resolve("Schoeneck le Haut")] == ["57638"]
+
+
 # ------------------------------------------------------ the town of an ad
 
 # (the town as a site or a keyboard writes it, its key)
