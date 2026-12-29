@@ -18,8 +18,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sqlite3
 import threading
 import time
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
 from typing import Any, Literal, Optional
 
 from .duckdb_ext import load_extension
@@ -101,6 +105,39 @@ def query(sql: str, params: tuple = ()) -> list[dict]:
         cur = connect().execute(sql, list(params))
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+
+def spellings(*columns: Literal["brand", "model"]) -> list[dict[str, str]]:
+    """For each of `columns`, each value the ads carry in it, with its `text.fold`.
+
+    A car's brand and model are compared folded, and SQL cannot fold as Python
+    does (DuckDB has no NFKD, its spaces are not Python's): a second rule written
+    in SQL files « Land  Rover » apart from « Land Rover ». So Python folds the
+    spellings, and a query compares the stored values themselves.
+
+    Read by SQLite itself, not through DuckDB: idx_car holds the answer, which
+    takes it 2 ms where the scanner reads the whole table (76 ms for 120 000 ads).
+    Only a car has a brand or a model.
+    """
+    # equivalent mutant: SQL keywords and column names are case-insensitive
+    sql = f"SELECT DISTINCT {', '.join(columns)} FROM listings WHERE kind = 'car'"
+    with closing(sqlite3.connect(f"{Path(LISTINGS_DB).resolve().as_uri()}?mode=ro", uri=True)) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(sql).fetchall()
+    return [{r[column]: fold(r[column]) for r in rows if r[column] is not None}
+            for column in columns]
+
+
+def spelled(**matches: Callable[[str], bool]) -> tuple[str, list]:
+    """The condition « each named column, folded, satisfies its test », and its
+    parameters: `spelled(brand=…, model=…)`, in one read of the ads."""
+    conditions, params = [], []
+    for (column, match), keys in zip(matches.items(), spellings(*matches), strict=True):
+        raws = [raw for raw, key in keys.items() if match(key)]
+        # equivalent mutant: SQL keywords are case-insensitive
+        conditions.append(f"{column} IN ({','.join('?' * len(raws))})" if raws else "FALSE")
+        params += raws
+    return " AND ".join(conditions), params
 
 
 def close() -> None:
