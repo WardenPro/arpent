@@ -145,6 +145,9 @@ class _Read:
     """
 
     def __init__(self, path: Any, *, grid: bool) -> None:
+        # equivalent mutant: the first value is only left when opening fails: then
+        # __init__ raises, no caller gets the object, and `close` (so `__del__`)
+        # returns on `_thread` being None before it touches `_cur`
         self._cur: Any = None
         self._thread: Optional[int] = None  # the thread counted for it
         with _lock:
@@ -182,6 +185,8 @@ def reader(path: Any) -> Any:
     read that saw a new file waits. It comes without the grid functions and
     the ads, unless the map already brought them in.
     """
+    # equivalent mutant: `grid` is only tested for truth (`if grid:` in
+    # `_connection`), so None asks for the same thing as False
     return _Read(path, grid=False)
 
 
