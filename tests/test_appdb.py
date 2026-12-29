@@ -297,6 +297,14 @@ def _start_and_join(threads: list[threading.Thread]) -> None:
     assert not any(t.is_alive() for t in threads), f"une requête n'a pas fini en {JOIN_S:.0f} s"
 
 
+def _patient(eng) -> None:
+    """On SQLite a write waits 5 s for another's to be committed, then fails with
+    « database is locked »: on a slow machine, a failure that says nothing."""
+    if eng.dialect.name == "sqlite":
+        event.listen(eng, "checkout", lambda conn, record, proxy: conn.execute(
+            f"PRAGMA busy_timeout={GUARD_S * 1000:.0f}"))
+
+
 @contextmanager
 def _hold_until_all_write(eng, writers: int) -> Iterator[list[tuple]]:
     """Hold each session where it is about to write its run, or the conversation
@@ -313,6 +321,7 @@ def _hold_until_all_write(eng, writers: int) -> Iterator[list[tuple]]:
     went on alone, and whatever the block saw was not requests arriving together.
 
     Gives the list that fills with whose row was held, each time one was."""
+    _patient(eng)
     met = threading.Condition()
     parked: set[int] = set()   # the threads that got to the write held here
     writing: set[int] = set()  # those with a write under way in the database
@@ -573,6 +582,7 @@ def test_a_turn_waits_for_a_run_that_a_request_holding_nothing_is_writing(app_ur
     chat_id = _a_conversation(user_id)
     eng = db.engine()
     postgres = eng.dialect.name == "postgresql"
+    _patient(eng)
     ours_writes = threading.Event()
 
     @event.listens_for(eng, "before_cursor_execute")
