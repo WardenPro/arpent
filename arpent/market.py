@@ -769,7 +769,7 @@ async def local_markets(
     radius_m: float = DEFAULT_MAX_RADIUS_M,
     surface_band: float = DEFAULT_SURFACE_BAND,
 ) -> dict[str, LocalMarket]:
-    """Async wrapper — DuckDB is synchronous and holds the GIL during a scan."""
+    """Async wrapper — DuckDB is synchronous: inline, a scan would stall the event loop."""
     try:
         return await asyncio.to_thread(
             local_markets_sync, candidates,

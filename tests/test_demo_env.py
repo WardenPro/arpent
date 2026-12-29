@@ -29,6 +29,8 @@ SECRETS = {
     "ARPENT_MCP_TOKEN": "mcp-real",
     "ARPENT_MCP_URL": "http://127.0.0.1:8000/mcp",
     "ARPENT_PROVIDERS": "/data/providers.yaml",
+    "ARPENT_REDIS_URL": "redis://:redis-real@redis.real:6379/0",
+    "REDIS_PASSWORD": "redis-real",
     "ARPENT_SMTP_HOST": "smtp.real",
     "ARPENT_SMTP_PASSWORD": "smtp-real",
     "POSTGRES_PASSWORD": "pg-real",

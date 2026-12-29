@@ -1,8 +1,10 @@
 """`/api/v1/listings` and `/api/v1/img` through the FastAPI app."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -511,6 +513,43 @@ def test_cache_is_bounded(monkeypatch, tmp_path):
     for i in range(15):
         images._write_cache(f"https://img.leboncoin.fr/{i}.jpg", images.Image(b"x", "image/jpeg"))
     assert len(list(tmp_path.glob("*.bin"))) <= 11
+
+
+def test_a_cached_photo_is_whole_or_not_there(monkeypatch, tmp_path):
+    """Another API process may read the file while this one writes it."""
+    monkeypatch.setenv("ARPENT_IMAGE_CACHE", str(tmp_path))
+    url = "https://img.leboncoin.fr/a.jpg"
+    images._write_cache(url, images.Image(b"old", "image/jpeg"))
+    seen = []
+    real = images.os.replace
+
+    def replacing(src, dst):
+        # What a reader finds at that instant: the previous photo, whole.
+        seen.append((images._read_cache(url), Path(src).read_bytes(), Path(src).name))
+        real(src, dst)
+
+    monkeypatch.setattr(images.os, "replace", replacing)
+    images._write_cache(url, images.Image(b"new photo", "image/png"))
+    assert seen[0] == (images.Image(b"old", "image/jpeg"), b"new photo",
+                       f"{images._key(url)}.bin.{os.getpid()}.tmp")
+    assert seen[1][1] == b"image/png"
+    assert images._read_cache(url) == images.Image(b"new photo", "image/png")
+    assert sorted(p.suffix for p in tmp_path.iterdir()) == [".bin", ".type"]  # nothing left over
+
+
+def test_a_photo_that_could_not_be_written_leaves_the_previous_one(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARPENT_IMAGE_CACHE", str(tmp_path))
+    url = "https://img.leboncoin.fr/a.jpg"
+    images._write_cache(url, images.Image(b"old", "image/jpeg"))
+
+    def disk_full(src, dst):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(images.os, "replace", disk_full)
+    with pytest.raises(OSError, match="No space left"):
+        images._write_cache(url, images.Image(b"new photo", "image/png"))
+    assert images._read_cache(url) == images.Image(b"old", "image/jpeg")
+    assert sorted(p.suffix for p in tmp_path.iterdir()) == [".bin", ".type"]
 
 
 def test_parse_endpoint_resolves_communes_from_dvf(api):

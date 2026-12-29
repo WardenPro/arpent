@@ -8,7 +8,8 @@ the answer. Now:
   response only *follows* it, and dropping that response leaves it running;
 - what it said so far is kept with it (`Live`), and anyone may follow it again
   from its first word: a page reloaded, a connection that dropped, a second tab
-  (`GET /chats/{id}/stream`);
+  (`GET /chats/{id}/stream`); with several API processes the request may land
+  on another one, which reads the copy the turn keeps in Redis (`relay.py`);
 - an `agent_runs` row (status `running`) marks the conversation as being
   answered, with `started_at`: a person who comes back sees « l'agent
   réfléchit depuis 1 min 12 s », then the answer, read from the database
@@ -30,7 +31,6 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from itertools import groupby
 from typing import Any, Optional
 
 from sqlalchemy import and_, func, or_, select
@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 
 from ..appdb import db as appdb, models, quota
 from ..appdb.models import AgentRun, Chat, ChatMessage, Document, now
-from . import loop, runs, service
+from . import loop, relay, runs, service
 from .runs import PENDING
 
 CHAT_BUDGET_S = 600.0
@@ -180,9 +180,13 @@ class Live:
     log: list[loop.LoopEvent] = field(default_factory=list)
     followers: list[Follower] = field(default_factory=list)
     ended: bool = False
+    # With ARPENT_REDIS_URL: the copy the other API processes follow (`relay.py`).
+    copy: Optional[relay.Writer] = None
 
     def say(self, ev: loop.LoopEvent) -> None:
         self.log.append(ev)
+        if self.copy is not None:
+            self.copy.say(ev)
         # One that left is forgotten here: each reconnection adds another.
         self.followers = [f for f in self.followers if not f.closed]
         for f in self.followers:
@@ -190,6 +194,8 @@ class Live:
 
     def end(self) -> None:
         self.ended = True
+        if self.copy is not None:
+            self.copy.end()
         for f in self.followers:
             f.put(None)
 
@@ -203,13 +209,7 @@ class Live:
 
     def said(self) -> list[loop.LoopEvent]:
         """Everything so far, each run of words as one event."""
-        out: list[loop.LoopEvent] = []
-        for words, evs in groupby(self.log, key=lambda e: e.type == "token"):
-            if words:
-                out.append(loop.LoopEvent("token", {"text": "".join(e.data["text"] for e in evs)}))
-            else:
-                out.extend(evs)
-        return out
+        return relay.merged(self.log)
 
 
 def _shown(chat_id: str) -> int:
@@ -249,7 +249,11 @@ class Turns:
               text: str, model: Optional[str], document_ids: list[str],
               form: Optional[dict[str, Any]] = None) -> Follower:
         """`form`: the criteria of a message sent from the search form."""
-        live = self.live[run_id] = Live(baseline=_shown(chat_id))
+        baseline = _shown(chat_id)
+        # Kept in Redis as long as the turn may last, then as long as it takes to
+        # find out that its process died (`runs.sweep`).
+        live = self.live[run_id] = Live(baseline=baseline, copy=relay.writer(
+            run_id, baseline, self.timeout + runs.DEAD_S))
         follower = live.follow()
         task = asyncio.create_task(self._run(helper, run_id, user_id, chat_id, text, model,
                                              document_ids, live, form))

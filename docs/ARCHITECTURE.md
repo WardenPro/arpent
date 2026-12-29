@@ -121,7 +121,7 @@ La même image fait tourner trois processus, choisis par la commande :
 
 | Service  | Commande         | Rôle                                         | Réplicable |
 |----------|------------------|----------------------------------------------|------------|
-| `api`    | `arpent-api`        | site, API, boucle des agents (SSE)           | un seul processus, limites de débit en mémoire |
+| `api`    | `arpent-api`        | site, API, boucle des agents (SSE)           | un seul processus par défaut ; plusieurs avec Redis (`ARPENT_REDIS_URL`, voir « État en mémoire de l'API ») |
 | `mcp`    | `arpent-mcp --http` | les outils, seul processus qui scrape        | oui, derrière un jeton |
 | `worker` | `arpent-worker`     | alertes, relecture des prix (par le MCP), sauvegardes, runs d'agents | un seul pour les alertes ; les runs se partagent |
 
@@ -174,6 +174,10 @@ retrouve par `GET /api/v1/chats/{id}/stream` : la question, tout ce que la répo
 a dit jusque-là, puis la suite en direct (204 quand rien ne s’écrit). La page s’y
 raccroche seule après une coupure (`useChatStream.ts`), et tient la connexion pour
 morte après 40 s sans rien recevoir (l’API envoie un signe de vie toutes les 15 s).
+Avec plusieurs processus, celui qui écrit la réponse la recopie dans un flux Redis
+(`assistant/relay.py`) : la requête de reprise, arrivée sur un autre processus, y lit
+la même suite d'événements. Sans Redis, ou s'il ne répond pas, elle reçoit 204 et la
+page relit la conversation toutes les 3 s.
 Une réponse en cours note sa présence toutes les 10 s (`agent_runs.alive_at`). Sans
 signe depuis 60 s, son processus est mort : `runs.sweep` la déclare en erreur et la
 conversation le dit. À l’arrêt de l’API, les réponses en cours sont closes avec ce
@@ -210,9 +214,11 @@ du mois, connus seulement après la réponse, peuvent toujours finir un peu au-d
    annonces neuves ; sinon `search_cache` limité aux annonces vues depuis
    (`seen_days`). Les 3 premières annonces montrées et apparues depuis
    deviennent des notifications « Sélection IA » (`runs.notify_picks`).
-2. **Concurrence** — La commande `arpent-api` refuse `WEB_CONCURRENCY` supérieur
-   à 1. Les limites de débit des connexions et du chat sont locales au
-   processus. Les questions et les planifications peuvent être réparties
+2. **Concurrence** — Sans Redis, les limites de débit des connexions et du
+   chat sont locales au processus, et `arpent-api` refuse plus d'un worker
+   (`--workers`, `WEB_CONCURRENCY`). Avec `ARPENT_REDIS_URL`, elles se comptent
+   dans Redis et plusieurs processus sont admis : voir « État en mémoire de
+   l'API » plus bas. Les questions et les planifications peuvent être réparties
    entre plusieurs workers, mais les alertes et la sauvegarde nécessitent
    une instance unique.
 3. **Plafond BrightData** — `budget.py` consulte les dépenses estimées du
@@ -221,6 +227,45 @@ du mois, connus seulement après la réponse, peuvent toujours finir un peu au-d
 4. **Modèles locaux** — Le profil Compose `--profile ollama` permet un essai
    sur la même machine. Pour un serveur de modèles distant, indiquer son
    adresse dans le champ `baseURL` du fournisseur dans `providers.yaml`.
+
+### État en mémoire de l'API
+
+Ce que le processus `arpent-api` garde pour lui, et ce qu'il en advient quand
+il y en a plusieurs. « Redis » veut dire : partagé dès que `ARPENT_REDIS_URL`
+est défini (`redis_store.py`), en mémoire du processus sinon, comme avant.
+Les réglages et le comportement en cas de panne sont dans le
+[guide d'exploitation](EXPLOITATION.md#plusieurs-processus--arpent_redis_url).
+
+| État | Où il vit | Plusieurs processus |
+|---|---|---|
+| Sessions, jetons anti-CSRF, liens d'invitation et de réinitialisation | base applicative (`appdb/accounts.py`) | déjà partagé |
+| Connexion d'office de la démo (`e2e/autologin.py`, `--auto-login`) | une session ordinaire en base ; son jeton en mémoire de la démo | sans objet : la démo (`e2e/server.py`) est un seul processus, sans Redis, et n'est jamais montée dans le site |
+| Limites de débit, connexions ratées (`api/ratelimit.py`) | Redis | **partagé** : compter et décider sont un seul script atomique sur l'horloge de Redis (un verrou en mémoire), appelé avant le travail protégé, si bien que des demandes simultanées ne passent pas ensemble une limite qu'aucune n'a encore atteinte. Redis en panne : refus (503), jamais de repli en mémoire |
+| Réponse de l'assistant en cours, flux SSE et reprise après rechargement (`assistant/turns.py`) | la tâche et son journal dans le processus qui répond ; copie dans un flux Redis (`assistant/relay.py`) | **partagé** en lecture : un autre processus suit la copie. L'arrêt demandé passait déjà par la base (`agent_runs.status`) |
+| Une seule réponse à la fois par conversation (`turns.begin`) | base applicative | déjà partagé. Lecture puis écriture : deux envois au même instant dans la même conversation peuvent se croiser, avec un processus comme avec plusieurs ; un index unique partiel sur `agent_runs(chat_id)` pour les réponses en cours le fermerait |
+| File des tâches et planifications (`agent_runs`, `agent_schedules`) | base applicative, réservation par `UPDATE … WHERE` | déjà partagé |
+| Cache de réponses des outils (`cache.py`, serveur MCP) | mémoire du processus, puis `kv_cache` de `listings.db` ou Redis | **partagé** pour le niveau durable |
+| « Single-flight » du même cache | processus | **par processus** : deux requêtes identiques au même instant sur deux processus calculent deux fois. Sans gravité : les recherches payantes ont leur verrou par zone dans `listings.db` (`freshness.area_lease`). Pour l'avoir entre processus : un verrou Redis (`SET NX PX`) autour du calcul |
+| Cache des environs (`tools/environs.py`) | processus, jamais persisté | par processus : une réponse recalculée de plus, rien de faux |
+| Compteurs `/metrics` (`api/metrics.py`) | Redis (hash `arpent:metrics`), versés au plus 5 s après une requête | **partagé** ; `arpent_process_start_time_seconds` reste celui du processus interrogé |
+| Agents fournis déjà synchronisés (`agents._synced`) | processus (mémo d'une écriture idempotente) | **réglé** : synchronisés une fois avant le lancement des workers, et une insertion concurrente est tolérée |
+| Extractions de PDF simultanées (`documents/store.py`) | sémaphore du processus et fichiers verrous du dossier temporaire | **réglé** : deux à la fois sur la machine |
+| Cache des photos (`api/images.py`) | fichiers de `ARPENT_IMAGE_CACHE` | **réglé** : écriture atomique, un autre processus ne lit jamais une photo à moitié écrite |
+| Identifiants BrightData déchiffrés (`brd_secrets.py`) | processus, relus quand le fichier change | déjà sûr |
+| Connexion DuckDB (`duck.py`), configuration de l'assistant (`app.state`) | processus, en lecture seule | une par processus, rien à partager |
+
+**Ce qui empêche encore plusieurs machines** (plusieurs processus sur une
+machine n'en souffrent pas) :
+
+- `listings.db` (SQLite), `dvf.duckdb`, les documents, le cache des photos et
+  le fichier chiffré des identifiants BrightData sont des fichiers locaux : il
+  faudrait un volume partagé qui tienne les verrous de fichiers, ou sortir
+  les annonces de SQLite ;
+- les extractions de PDF sont comptées par machine, ce qui est la bonne unité
+  (la mémoire est celle de la machine) ;
+- la base applicative en SQLite supporte mal de nombreux processus qui
+  écrivent : passer à Postgres (`--profile postgres`) ;
+- le worker des alertes et des sauvegardes doit rester unique.
 
 ### Le contexte : ce que coûte un agent
 

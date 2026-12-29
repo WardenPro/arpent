@@ -141,17 +141,21 @@ def _to_int(x: Any) -> Optional[int]:
 
 
 def _open_duckdb():
-    """Open the local DVF DuckDB file (lazy import: duckdb only needed
-    when DVF is actually queried)."""
-    import duckdb
+    """A read on the local DVF DuckDB file, to close once done (`closing`).
 
+    A cursor of the one connection the process keeps on that file (see
+    `duck.connect`), not a connection of its own: opening one per call cost
+    every priced ad its share, and one left open across a rebuild kept the
+    replaced file alive for the map."""
     if not Path(DVF_DB_PATH).exists():
         raise RuntimeError(
             f"DVF DuckDB file not found at {DVF_DB_PATH}. "
             f"The worker builds it at start (or run arpent-init; set DVF_DB_PATH "
             f"to use an existing .duckdb file)."
         )
-    return duckdb.connect(DVF_DB_PATH, read_only=True)
+    from . import duck  # here, not at the top: duck imports this module
+
+    return duck.reader(DVF_DB_PATH)
 
 
 # Latest first, then every column returned: the sales of one day come out in

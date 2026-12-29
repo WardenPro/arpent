@@ -13,7 +13,7 @@ import sqlite3
 import duckdb
 import pytest
 
-from arpent import insee, opendata, search_index, store
+from arpent import bootstrap, insee, opendata, search_index, store
 from arpent.schemas import Listing, Location, Money, SearchResult
 
 # (code_postal, code_commune, nom_commune, lat, lng) — une vente par ligne.
@@ -174,9 +174,14 @@ def test_the_index_is_built_once_and_rebuilt_when_dvf_changes(dvf, monkeypatch):
     monkeypatch.setattr(insee, "build_index", lambda p: calls.append(p) or real(p))
     first = insee.index()
     assert insee.index() is first and len(calls) == 1
-    con = duckdb.connect(str(dvf))
+    # The way a rebuild arrives: `arpent-init` swaps a new file in. The process
+    # keeps the one it read open, which rules out writing into it.
+    work = dvf.with_name(dvf.name + ".next")
+    bootstrap._copy(dvf, work)
+    con = duckdb.connect(str(work))
     con.execute("INSERT INTO dvf VALUES ('88000', '88160', 'Épinal', 48.17, 6.45, NULL)")
     con.close()
+    bootstrap._swap(work, dvf)
     assert insee.index().resolve("88000", "Epinal") == "88160"
     assert len(calls) == 2
 
