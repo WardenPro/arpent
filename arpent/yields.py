@@ -444,8 +444,9 @@ def _commune_sales(
         where.append("code_commune = ?")
         params.append(insee)
     else:
-        where.append(dvf_named())
-        params.append(commune_key(city))
+        named, codes = dvf_named(city)
+        where.append(named)
+        params.extend(codes)
     if type_local:
         where.append("type_local = ?")
         params.append(type_local)

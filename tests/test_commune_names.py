@@ -387,28 +387,139 @@ def test_the_price_chart_resolves_a_whole_name_a_code_and_every_homonym(world):
     assert price_history.resolve("%") == [] and price_history.resolve("Nanc_") == []
 
 
-def test_dvf_named_reads_a_city_with_its_arrondissements_only_when_asked(world):
-    con = duckdb.connect(str(world))
-    con.execute(f"INSERT INTO dvf ({DVF_COLUMNS}) VALUES ('2024-06-01', 2024, 'Vente', 250000, "
-                "'69381', 'Lyon 1er Arrondissement', 'RUE L', '1', 'Appartement', 50, NULL, "
-                "4.83, 45.77, 5000), ('2024-06-01', 2024, 'Vente', 250000, '69382', "
-                "'Lyon 2e Arrondissement', 'RUE L', '2', 'Appartement', 50, NULL, 4.83, "
-                "45.75, 5000)")
+LYON = ("('2024-06-01', 2024, 'Vente', 250000, '{code}', '{name}', 'RUE L', '{n}', "
+        "'Appartement', 50, NULL, 4.83, 45.77, 5000)")
+
+
+def _add_sales(db, *towns: tuple[str, str]) -> None:
+    con = duckdb.connect(str(db))
+    for n, (code, name) in enumerate(towns):
+        # Test constants only.
+        con.execute(f"INSERT INTO dvf ({DVF_COLUMNS}) VALUES "  # nosec B608
+                    + LYON.format(code=code, name=name.replace("'", "''"), n=n))
     con.close()
     duck.close()
 
-    def codes(key: str, **kw) -> list[str]:
-        # B608: `dvf_named` is a fixed fragment, the key is bound.
-        rows = duck.query("SELECT DISTINCT code_commune FROM dvf "
-                          f"WHERE {duck.dvf_named(**kw)} ORDER BY 1", (key,))  # nosec B608
-        return [r["code_commune"] for r in rows]
 
-    assert codes("lyon", parent=True) == ["69381", "69382"]
-    assert codes("lyon") == codes("lyon", parent=False) == []
-    assert codes("lyon 2e arrondissement") == ["69382"]
-    assert codes("lyon 2e arrondissement", parent=True) == []   # folded to « lyon »
-    assert codes("oeuilly") == ["02565", "51410"]
+def test_a_city_names_its_arrondissements_only_when_asked(world):
+    _add_sales(world, ("69382", "Lyon 2e Arrondissement"), ("69381", "Lyon 1er Arrondissement"),
+               # One commune under two spellings of its name: one code, once.
+               ("69381", "LYON 1ER ARRONDISSEMENT"), ("69381", "Lyon 1 Arrondissement"))
+    assert duck.commune_codes("Lyon", parent=True) == ["69381", "69382"]
+    assert duck.commune_codes("lyon") == duck.commune_codes("lyon", parent=False) == []
+    assert duck.commune_codes("Lyon 2e Arrondissement") == ["69382"]
+    assert duck.commune_codes("lyon 1er arrondissement") == ["69381"]
+    # An arrondissement keeps its own name beside its city's.
+    assert duck.commune_codes("Lyon 2e Arrondissement", parent=True) == ["69382"]
+    assert duck.commune_codes("lyon 1 arrondissement", parent=True) == ["69381"]
+    # A town without arrondissements is itself either way; homonyms come in order.
+    assert duck.commune_codes("OEUILLY") == duck.commune_codes("Œuilly", parent=True) == [
+        "02565", "51410"]
+    assert duck.commune_codes("Vandoeuvre") == duck.commune_codes(None) == []
     assert [t["code_commune"] for t in price_history.resolve("Lyon")] == ["69381", "69382"]
+    assert price_history.resolve("Lyon 2e Arrondissement")[0]["code_commune"] == "69382"
+
+
+def test_the_sales_of_a_name_are_asked_by_the_codes_it_stands_for(world):
+    assert duck.dvf_named("Vandoeuvre les Nancy") == ("code_commune IN (?)", ["54547"])
+    assert duck.dvf_named("oeuilly") == ("code_commune IN (?, ?)", ["02565", "51410"])
+    # No such name: a clause that reads no sale, and still reads the file.
+    clause, codes = duck.dvf_named("Atlantide")
+    assert codes == [] and duck.query(f"SELECT count(*) AS n FROM dvf WHERE {clause}") == [{"n": 0}]
+
+
+def test_the_names_of_a_file_are_read_once(world, monkeypatch):
+    reads: list[str] = []
+    read = duck._read_names
+    monkeypatch.setattr(duck, "_read_names", lambda path: reads.append(path) or read(path))
+    # The shared connection is open, read-only: the names are read beside it,
+    # which a connection that could write would be refused.
+    assert duck.query("SELECT count(*) AS n FROM dvf") == [{"n": 29}]
+    for typed in ("Nancy", "Oeuilly", "Atlantide", "Nancy"):
+        duck.commune_codes(typed)
+        duck.commune_codes(typed, parent=True)
+    assert duck.commune_codes("nancy") == ["54395"] and reads == [str(world)]
+
+
+def test_two_threads_asking_at_once_read_the_names_once(world, monkeypatch):
+    import threading
+
+    reads: list[str] = []
+    read = duck._read_names
+    started, go = threading.Event(), threading.Event()
+
+    def slow(path):
+        reads.append(path)
+        started.set()
+        assert go.wait(10)
+        return read(path)
+
+    monkeypatch.setattr(duck, "_read_names", slow)
+    found: list[list[str]] = []
+    threads = [threading.Thread(target=lambda: found.append(duck.commune_codes("nancy")))
+               for _ in range(2)]
+    threads[0].start()
+    assert started.wait(10)
+    threads[1].start()          # arrives while the first one is still reading
+    threads[1].join(0.2)
+    assert threads[1].is_alive() and reads == [str(world)]
+    go.set()
+    for t in threads:
+        t.join(10)
+    assert found == [["54395"], ["54395"]] and reads == [str(world)]
+
+
+async def test_a_replaced_dvf_file_brings_its_own_communes(world, tmp_path):
+    """`arpent-init` swaps a new file in (bootstrap._swap): the commune it adds
+    is found, the one it no longer holds is not."""
+    import os
+
+    assert len(await opendata.dvf_search(nom_commune="Nancy")) == 6
+    assert await opendata.dvf_search(nom_commune="Schoeneck") == []
+    assert yields._commune_sales(None, "nancy", "apartment")["n_sales"] == 6
+
+    fresh = tmp_path / "fresh.duckdb"
+    con = duckdb.connect(str(fresh))
+    con.execute(DVF_DDL)
+    con.execute("ALTER TABLE dvf ADD COLUMN code_postal VARCHAR")
+    con.execute("ALTER TABLE dvf ADD COLUMN nombre_pieces_principales INTEGER")
+    con.close()
+    _add_sales(fresh, ("57638", "Schœneck"), ("57638", "Schœneck"))
+    os.replace(fresh, world)
+
+    assert await opendata.dvf_search(nom_commune="Nancy") == []
+    assert [s.commune for s in await opendata.dvf_search(nom_commune="Schoeneck")] == [
+        "Schœneck"] * 2
+    assert duck.commune_codes("SCHŒNECK") == ["57638"] and duck.commune_codes("nancy") == []
+    assert yields._commune_sales(None, "nancy", "apartment")["n_sales"] == 0
+    assert yields._commune_sales(None, "Schoeneck", "apartment")["n_sales"] == 2
+    assert [t["code_commune"] for t in price_history.resolve("schoeneck")] == ["57638"]
+
+
+async def test_each_reader_asks_the_names_of_its_own_file(world, tmp_path, monkeypatch):
+    """`dvf_search` reads `opendata.DVF_DB_PATH` on a connection of its own."""
+    other = tmp_path / "other.duckdb"
+    con = duckdb.connect(str(other))
+    con.execute(DVF_DDL)
+    con.execute("ALTER TABLE dvf ADD COLUMN code_postal VARCHAR")
+    con.execute("ALTER TABLE dvf ADD COLUMN nombre_pieces_principales INTEGER")
+    con.close()
+    _add_sales(other, ("57638", "Schœneck"))
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", str(other))
+    assert len(await opendata.dvf_search(nom_commune="Schoeneck")) == 1
+    assert await opendata.dvf_search(nom_commune="Nancy") == []
+    assert duck.commune_codes("nancy") == ["54395"]                  # this module's file
+    assert duck.commune_codes("nancy", path=str(other)) == []
+    assert duck.dvf_named("Schoeneck", path=str(other)) == ("code_commune IN (?)", ["57638"])
+
+
+async def test_without_a_dvf_file_no_name_is_known_and_the_read_says_why(tmp_path, monkeypatch):
+    absent = str(tmp_path / "absent.duckdb")
+    assert duck.commune_codes("Nancy", path=absent) == []
+    assert duck.commune_codes("Paris", parent=True, path=absent) == []
+    monkeypatch.setattr(opendata, "DVF_DB_PATH", absent)
+    with pytest.raises(RuntimeError, match="DVF DuckDB file not found"):
+        await opendata.dvf_search(nom_commune="Nancy")
 
 
 # -------------------------------------------- the legacy map's search box

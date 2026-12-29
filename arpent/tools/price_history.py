@@ -18,7 +18,7 @@ import re
 from typing import Any, Optional
 
 from .. import market
-from ..duck import commune_key, dvf_named, query
+from ..duck import dvf_named, query
 
 MIN_SALES = 5
 YEARS_BACK = 4          # default window: the four years before this one, then this one
@@ -72,7 +72,8 @@ def resolve(commune: str) -> list[dict[str, Any]]:
     name = commune.strip()
     if re.fullmatch(r"\d[0-9AB]\d{3}", name):
         return query(_RESOLVE_SQL.format(where="code_commune = ?"), (name,))
-    return query(_RESOLVE_SQL.format(where=dvf_named(parent=True)), (commune_key(name),))
+    named, codes = dvf_named(name, parent=True)
+    return query(_RESOLVE_SQL.format(where=named), tuple(codes))
 
 
 def _department(code: str) -> str:

@@ -111,21 +111,86 @@ def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> 
     return name
 
 
-def dvf_named(*, parent: bool = False) -> str:
-    """WHERE fragment over `dvf`: the sales of the communes named by the one
-    bound `commune_key`; with `parent`, a city also names its arrondissements.
+# The communes of one DVF file by the key of their name, kept for the process:
+# (the file it was read from, {parent: {key: codes}}). Folding `nom_commune` on
+# every sale takes seconds and grouping the sales a quarter of one: the names
+# are read once per file, and the sales are then asked by their code.
+_Names = dict[bool, dict[str, list[str]]]
+_names: Optional[tuple[Any, _Names]] = None
+_names_lock = threading.Lock()
 
-    The key is computed once per (commune, name) and the sales are then read by
-    their code: folding `nom_commune` on each of the twenty million rows takes
-    seconds, where their plain names are read from the column's dictionary.
-    """
-    name = commune_sql("commune", parent=parent)  # equivalent mutant: DuckDB ignores identifier case
-    # Constants only: the key is bound by the caller. MATERIALIZED keeps the
-    # fold above the grouping, off the rows.
-    # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
-    names = "SELECT code_commune, nom_commune AS commune, count(*) AS n FROM dvf GROUP BY ALL"
-    return (f"code_commune IN (WITH named AS MATERIALIZED ({names}) "
-            f"SELECT code_commune FROM named WHERE {name} = ?)")
+
+def _read_names(path: str) -> _Names:
+    """One pass over the sales of `path`, on a connection of its own: neither
+    the shared one nor the listings cache, which the MCP server's `dvf` tool
+    runs without."""
+    import duckdb
+
+    name = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
+    city = commune_sql("commune", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    con = duckdb.connect(path, read_only=True)
+    try:
+        # B608: `name` and `city` are fixed fragments, nothing comes from outside.
+        rows = con.execute(
+            f"""WITH named AS MATERIALIZED (
+                    SELECT code_commune, nom_commune AS commune, count(*) AS n FROM dvf
+                    WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL GROUP BY ALL
+                ), keyed AS (
+                    SELECT code_commune, {name} AS name, {city} AS city FROM named
+                )
+                SELECT FALSE, name, list(DISTINCT code_commune ORDER BY code_commune)
+                FROM keyed GROUP BY name
+                UNION ALL
+                -- A city is asked by its name or by an arrondissement's own.
+                SELECT TRUE, name, list(DISTINCT code_commune ORDER BY code_commune)
+                FROM (SELECT code_commune, name FROM keyed
+                      UNION ALL SELECT code_commune, city FROM keyed)
+                GROUP BY name""").fetchall()  # nosec B608
+    finally:
+        con.close()
+    names: _Names = {False: {}, True: {}}
+    for parent, key, codes in rows:
+        names[parent][key] = codes
+    return names
+
+
+def _dvf_names(path: str) -> _Names:
+    """The names of the DVF file at `path`, read again when `arpent-init`
+    swapped a new file in (arpent/bootstrap.py)."""
+    global _names
+    try:
+        st = os.stat(path)
+    except OSError:
+        # No file, no commune: the read of the sales that follows says so.
+        return {False: {}, True: {}}
+    # Before reading: a swap in between is then seen at the next call.
+    identity = (path, st.st_ino, st.st_mtime_ns)
+    # Held while reading: a second thread waits for the names, it does not read them too.
+    with _names_lock:
+        if _names is None or _names[0] != identity:
+            _names = (identity, _read_names(path))
+        return _names[1]
+
+
+def commune_codes(name: Optional[str], *, parent: bool = False,
+                  path: Optional[str] = None) -> list[str]:
+    """The INSEE codes of the communes DVF files under `name`, whatever its
+    spelling (`commune_key`), in order; with `parent`, a city also names its
+    arrondissements (Paris, Lyon, Marseille). Empty when DVF knows no such name.
+
+    `path` is the DVF file, for a caller that reads another one than this module."""
+    return list(_dvf_names(path or DVF_DB_PATH)[parent].get(commune_key(name), ()))
+
+
+def dvf_named(name: Optional[str], *, parent: bool = False,
+              path: Optional[str] = None) -> tuple[str, list[str]]:
+    """WHERE fragment over `dvf` and the values it binds: the sales of the
+    communes named `name` (see `commune_codes`), read by their code."""
+    codes = commune_codes(name, parent=parent, path=path)
+    if not codes:
+        # equivalent mutant: SQL keywords are case-insensitive
+        return "FALSE", []
+    return f"code_commune IN ({', '.join('?' * len(codes))})", codes
 
 
 def commune_match(column: Literal["commune", "city"]) -> str:
