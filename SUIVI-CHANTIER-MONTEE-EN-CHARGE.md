@@ -4,6 +4,44 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
+## Mise à jour du 29 décembre 2026, 15 h 10 UTC (prime sur le reste de la note)
+
+Le propriétaire a dit « go pr » : sept PR ont été ouvertes vers `main`, la session y
+est abonnée (`subscribe_pr_activity`) et les fusionne en *squash* dès que tous les
+contrôles sont verts et que chaque survivant de mutation est traité.
+
+| PR | Branche | État |
+|---|---|---|
+| WardenPro/arpent#223 | `claude/journaux-url-sortantes` | **fusionnée** (`87c9631`) |
+| WardenPro/arpent#224 | `claude/avertissement-vente-stocke` | **fusionnée** (`5086e7a`) |
+| WardenPro/arpent#226 | `claude/image-dvf-build-h3` (nouvelle branche) | **fusionnée** (`5655564`) |
+| WardenPro/arpent#220 | `claude/recherche-plein-texte` | contrôles requis verts ou en cours ; 7 mutants à traiter dans `arpent/wordindex.py` : `_read_only` mutmut_3, 6, 9 (`uri`), 7 (`timeout`), 8 (`isolation_level`) à tuer par des tests de comportement ; `lookup` mutmut_6, 7 (casse du SQL) : justification à replacer sur la ligne mutée |
+| WardenPro/arpent#221 | `claude/chat-une-reponse-a-la-fois` | survivant `runs.x_enqueue__mutmut_22` tué (`cffd1b1`, vérifié rouge puis vert par la session) ; la CI retourne, le lot de mutation 2/2 reste à lire |
+| WardenPro/arpent#222 | `claude/api-multi-processus-redis` | trois choses à pousser : (1) `test_redis_expires_an_entry_by_itself[realredis]` instable (Redis 7.4 de la CI : `DBSIZE` compte une clé expirée pas encore ramassée) ; (2) les six lots de mutation sortent en code 2 avant tout mutant, car `tests/env_scan.py` prend les variantes écrites par mutmut dans `mutants-diff/` pour du code du projet ; (3) fusion de `main`, conflits sur `docs/THREAT_MODEL.md` (la menace Redis prend le numéro libre suivant) et `tests/test_config_files.py` (garder les tests des deux côtés) |
+| WardenPro/arpent#225 | `claude/duckdb-curseurs` | contrôles et mutation en cours, aucun échec |
+
+Règles prises depuis :
+
+- **Sous-agents : Sonnet 5.6, raisonnement moyen** (`model: "sonnet"`, `effort:
+  "medium"`), et la session principale relit et revérifie tout leur code (chaque test
+  ajouté est rejoué rouge avec la mutation appliquée à la main, puis vert).
+- Après chaque fusion, revérifier chaque branche restante contre `main`
+  (`git merge-tree --write-tree --name-only origin/main origin/<branche>`) ; un conflit
+  se règle en fusionnant `main` dans la branche, jamais par rebase ni force-push.
+- Quand chat et Redis sont tous deux dans `main` : brancher `give_back` sur le refus
+  tardif de quota (voir « Points à ne pas oublier »).
+
+Branches sans PR, en cours chez des sous-agents, à relire puis à montrer au
+propriétaire avant de reposer la question de la PR : `claude/communes-ligatures`
+(reste `yields.commune_rentals`, `rent_market.py`, `tools/map_communes.place`),
+`claude/dvf-tables-rangees` (cœur vérifié par la session à `134ff34` : 1,5 M de lignes
+triées à l'identique, 13 arrêts brutaux tous récupérés ; reste les noms de commune
+reproductibles), `claude/vente-comparable-espaces` (régression de coût fixe et tests).
+`claude/clickhouse-lot-1` reste en réserve.
+
+Vérifications de la session sur les branches fusionnées ou en PR : voir les
+descriptions des PR, qui disent ce qui a été vérifié et ce qui ne l'a pas été.
+
 ## À lire d'abord
 
 1. **Décisions du propriétaire, déjà prises** :
@@ -13,8 +51,9 @@ suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
      comparable) se relisent et se montrent d'abord, puis la question se repose.
    - **ClickHouse : en réserve.** La branche `claude/clickhouse-lot-1` reste sur
      GitHub, sans PR. Ne pas la fusionner, ne pas la supprimer.
-2. **Aucune PR n'est ouverte, rien n'est fusionné.** Tout le travail est sur GitHub,
-   dans les branches du tableau ci-dessous. Tous les sous-agents sont arrêtés.
+2. **À la coupure, aucune PR n'était ouverte et rien n'était fusionné** (ce n'est
+   plus vrai : voir la mise à jour ci-dessus). Tout le travail est sur GitHub, dans les
+   branches du tableau ci-dessous.
 3. **Où on en est** : l'étape 4 du flux de `CLAUDE.md` (vérification complète
    `scripts/verify.py`, puis mutation `scripts/mutate_diff.py`) a été lancée sur quatre
    branches et **n'a abouti sur aucune** : la machine était saturée (charge 30 à 55
