@@ -3,19 +3,31 @@
 Two tiers:
 
 1. **Memory** — `ttl_seconds` (default 600). Fast path, dies with the process.
-2. **Disk** — `disk_ttl_seconds` (default 3600), a SQLite table in the same
-   file as the listings cache. An MCP server is restarted on every client
-   session; without a durable tier each restart re-pays BrightData for
-   searches it fetched minutes earlier.
+2. **Durable** — `disk_ttl_seconds` (default 3600). An MCP server is restarted
+   on every client session; without a durable tier each restart re-pays
+   BrightData for searches it fetched minutes earlier. Where it lives:
+
+   - a SQLite table in the same file as the listings cache (the default):
+     shared by the processes of one machine;
+   - Redis, once `ARPENT_REDIS_URL` is set (`redis_store.py`): shared by every
+     process on every machine, and expired by Redis itself. A Redis that does
+     not answer is a cache without its durable tier, never a failed tool: the
+     value is fetched and kept in memory, and Redis is left alone for
+     `SHARED_RETRY_S` so an outage costs one timeout, not one per call.
 
 Values must be JSON-encodable, or Pydantic models of a type listed in
 `_PERSISTABLE_MODELS` (`SearchResult` / `Listing` — the two expensive
 payloads). Anything else stays memory-only: `get_or_set` never fails
 because a value could not be persisted.
+
+Single-flight is per process: two processes asked the same thing at the same
+instant both fetch it. The fetches that cost money do not rely on it: a live
+search holds a lease on its area across processes (`freshness.area_lease`).
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -25,10 +37,13 @@ from typing import Any, Optional
 
 from pydantic import BaseModel
 
-from . import store
+from . import redis_store, store
 from .schemas import Listing, SearchResult
 
 log = logging.getLogger(__name__)
+
+# After a failure, how long the cache does without Redis before trying it again.
+SHARED_RETRY_S = 30.0
 
 # Models the disk tier can rebuild. A model outside this map is treated as
 # non-persistable rather than silently degraded to a plain dict, which would
@@ -70,6 +85,12 @@ def _decode(blob: str) -> tuple[bool, Any]:
         return False, None
 
 
+def _shared_key(key: str) -> str:
+    """The Redis name of a cache key: hashed, a key quotes what was searched
+    for and has no bound on its length."""
+    return f"{redis_store.PREFIX}cache:{hashlib.sha256(key.encode()).hexdigest()}"
+
+
 class TTLCache:
     def __init__(
         self,
@@ -86,6 +107,7 @@ class TTLCache:
             disk_ttl_seconds = int(os.getenv("CACHE_DISK_TTL_SECONDS", "3600"))
         self.disk_ttl = disk_ttl_seconds
         self.persist = persist and disk_ttl_seconds > 0
+        self._shared_down_until = 0.0  # time.monotonic()
         self._data: dict[str, tuple[float, Any]] = {}
         self._inflight: dict[str, asyncio.Future] = {}
         self._lock = asyncio.Lock()
@@ -98,11 +120,58 @@ class TTLCache:
         for k, _ in items[: max(1, self.max // 5)]:
             self._data.pop(k, None)
 
+    def _shared_failed(self, what: str, e: redis_store.Unavailable) -> None:
+        self._shared_down_until = time.monotonic() + SHARED_RETRY_S
+        log.warning("cache: Redis %s failed (%s) — memory-only for %.0f s",
+                    what, e, SHARED_RETRY_S)
+
+    def _shared_up(self) -> bool:
+        # equivalent mutant: `>`, two readings of the clock are never exactly SHARED_RETRY_S apart
+        return time.monotonic() >= self._shared_down_until
+
+    async def _read(self, key: str) -> Optional[tuple[str, float]]:
+        """(blob, expires_at) from the durable tier, or None."""
+        if not redis_store.enabled():
+            return await asyncio.to_thread(store.cache_get, key)
+        if not self._shared_up():
+            return None
+        name = _shared_key(key)
+
+        def get(r: Any) -> tuple[Optional[str], int]:
+            # One round trip, not one transaction: a Redis at its memory ceiling
+            # refuses whatever is queued in a MULTI, reads included.
+            # equivalent mutant: None is as falsy as False
+            blob, ttl_ms = r.pipeline(transaction=False).get(name).pttl(name).execute()
+            return blob, ttl_ms
+
+        try:
+            blob, ttl_ms = await asyncio.to_thread(redis_store.run, get)
+        except redis_store.Unavailable as e:
+            self._shared_failed("read", e)
+            return None
+        # PTTL is negative for a key that is gone, or was written without an expiry.
+        # equivalent mutant: an entry in its last millisecond, read or fetched again, is the same answer
+        if blob is None or ttl_ms <= 0:
+            return None
+        return blob, time.time() + ttl_ms / 1000
+
+    async def _write(self, key: str, blob: str) -> None:
+        if not redis_store.enabled():
+            await asyncio.to_thread(store.cache_set, key, blob, time.time() + self.disk_ttl)
+            return
+        if not self._shared_up():
+            return
+        name, ttl_ms = _shared_key(key), int(self.disk_ttl * 1000)
+        try:
+            await asyncio.to_thread(redis_store.run, lambda r: r.set(name, blob, px=ttl_ms))
+        except redis_store.Unavailable as e:
+            self._shared_failed("write", e)
+
     async def _disk_get(self, key: str) -> tuple[bool, Any]:
         if not self.persist:
             return False, None
         try:
-            row = await asyncio.to_thread(store.cache_get, key)
+            row = await self._read(key)
         except Exception as e:  # a broken cache file must never break a tool
             log.warning("cache: disk read failed (%s) — falling through", e)
             return False, None
@@ -124,9 +193,7 @@ class TTLCache:
         if blob is None:
             return
         try:
-            await asyncio.to_thread(
-                store.cache_set, key, blob, time.time() + self.disk_ttl
-            )
+            await self._write(key, blob)
         except Exception as e:
             log.warning("cache: disk write failed (%s) — memory-only", e)
 
@@ -185,4 +252,6 @@ class TTLCache:
             "memory_ttl_seconds": self.ttl,
             "disk_ttl_seconds": self.disk_ttl if self.persist else 0,
             "disk_persist": self.persist,
+            # Where the durable tier lives, for whoever reads `cache_stats`.
+            "durable_tier": ("redis" if redis_store.enabled() else "sqlite") if self.persist else None,
         }

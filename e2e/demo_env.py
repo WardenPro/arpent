@@ -24,7 +24,9 @@ PREFIXES = ("BRD_", "PROXY_", "ARPENT_SMTP_")
 # ARPENT_QUOTA_TOKENS (a number, ends in _TOKENS) is not one of them.
 CREDENTIAL = re.compile(r"(^|_)(API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASS|PASSWD)$")
 # Where the real site's other services and data live: the demo has its own.
-NAMES = frozenset({"ARPENT_MCP_URL", "ARPENT_PROVIDERS", "ARPENT_SECRETS_FILE"})
+# ARPENT_REDIS_URL carries a password too, and would have the demo count its
+# rate limits, and copy its answers, in the real site's Redis.
+NAMES = frozenset({"ARPENT_MCP_URL", "ARPENT_PROVIDERS", "ARPENT_SECRETS_FILE", "ARPENT_REDIS_URL"})
 
 
 def is_real(name: str) -> bool:

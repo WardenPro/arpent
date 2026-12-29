@@ -75,6 +75,44 @@ def test_a_reseed_updates_in_place():
     assert again == first  # same ids, old name restored, retired agent gone
 
 
+def test_two_processes_meeting_an_empty_table_do_not_break_each_other(monkeypatch):
+    """Two machines started on a fresh database: the second insert of the same
+    agents is refused by the database, and that is not an error."""
+    real, raced = agents.instructions, []
+
+    def while_another_process_inserts(seed):
+        if not raced:
+            raced.append(seed.slug)
+            with db.session() as other:  # between this process's read and its write
+                agents.sync_system(other)
+            agents._synced.clear()
+        return real(seed)
+
+    with db.session() as s:
+        monkeypatch.setattr(agents, "instructions", while_another_process_inserts)
+        agents.sync_system(s)  # loses the race, quietly
+        assert agents._synced == set()  # and does not take the table for checked
+        slugs = sorted(s.scalars(select(Agent.slug)))
+        assert slugs == sorted(seed.slug for seed in agents.PROVIDED)
+        agents.sync_system(s)  # the next call finds the rows and brings them in line
+        assert agents._synced == {str(s.get_bind().engine.url)}
+        assert sorted(s.scalars(select(Agent.slug))) == slugs
+
+
+def test_the_api_has_its_agents_before_its_workers_start(monkeypatch):
+    from arpent.api import __main__ as cli
+
+    seen = []
+
+    def serving(app, **kw):
+        with db.session() as s:
+            seen.append(sorted(s.scalars(select(Agent.slug))))
+
+    monkeypatch.setattr(cli.uvicorn, "run", serving)
+    cli.main(["--port", "8099"])
+    assert seen == [sorted(seed.slug for seed in agents.PROVIDED)]
+
+
 def test_personal_agents_crud_and_isolation():
     app, _ = app_with(SCRIPT)
     alice, bob = login(app, "a@x.fr"), login(app, "b@x.fr")

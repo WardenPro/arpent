@@ -19,13 +19,22 @@ import os
 import re
 import subprocess  # nosec B404 — fixed argv, our own module, no shell
 import sys
+import tempfile
 import threading
+import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from .. import paths
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover — Windows
+    fcntl = None  # type: ignore[assignment]
 
 MAX_BYTES = 10 * 1024 * 1024
 # What a provider takes in one image: 5 MB (Anthropic), 8000 px a side. The
@@ -43,8 +52,14 @@ _ID = re.compile(r"^[a-f0-9]{32}$")
 # or the end-of-archive record a ZIP reader looks for from the end.
 _HTML = re.compile(rb"<\s*(html|script|body|svg|iframe|!doctype)", re.IGNORECASE)
 _ZIP_END = b"PK\x05\x06"
-# Extraction is CPU-bound: two at a time, whoever sends them.
-_slots = threading.BoundedSemaphore(2)
+# Extraction is CPU-bound, and each child may take the memory `extract.py`
+# allows it: two at a time on this machine, whoever sends them and whichever
+# process receives them. The semaphore holds the threads of this process, the
+# file locks (`_machine_slot`) the other API processes: with four workers and
+# the semaphore alone, eight children could run at once.
+SLOTS = 2
+SLOT_POLL_S = 0.05
+_slots = threading.BoundedSemaphore(SLOTS)
 # The child is run by path, not `-m`: `-I` ignores PYTHONPATH and the current
 # directory, so `-m` could import another installed copy of the package than
 # the one running here (a worktree, an editable install elsewhere).
@@ -220,8 +235,51 @@ def load(user_id: str, doc_id: str, media_type: str) -> Optional[bytes]:
         return None
 
 
+def _slot_dir() -> Path:
+    """Where the slot files live: the temporary directory, which is per machine
+    (or container), as the CPU and the memory are."""
+    return Path(tempfile.gettempdir())
+
+
+def _slot_files() -> list[Path]:
+    """One file per slot, named after the user: another account's files could
+    not be opened."""
+    return [_slot_dir() / f"arpent-extract-{os.getuid()}-{i}.lock" for i in range(SLOTS)]
+
+
+@contextmanager
+def _machine_slot() -> Iterator[None]:
+    """Hold one of the machine's `SLOTS` while a child runs; waits for one. A lock
+    belongs to its open file: a process that dies gives its slot back."""
+    if fcntl is None:  # pragma: no cover — Windows: one process at a time, as before
+        yield
+        return
+    with ExitStack() as opened:
+        try:
+            files = [opened.enter_context(open(path, "a")) for path in _slot_files()]
+        except OSError as e:
+            # A temporary directory that cannot be written must not refuse every
+            # upload: the semaphore of this process still holds, and it is said.
+            _log.warning("documents: no extraction slot file (%s), limit held per process only",
+                         type(e).__name__)
+            yield
+            return
+        while True:
+            for held in files:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                try:
+                    yield
+                finally:
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                return
+            time.sleep(SLOT_POLL_S)
+
+
 def extract(data: bytes, timeout: float = EXTRACT_TIMEOUT_S) -> Extracted:
-    with _slots:
+    with _slots, _machine_slot():
         try:
             done = subprocess.run(  # nosec B603 — argv is ours, the PDF goes in on stdin
                 [sys.executable, "-I", str(_CHILD)],
