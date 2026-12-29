@@ -383,7 +383,16 @@ async def test_closing_does_not_wait_for_ever_nor_for_nothing():
     task = asyncio.create_task(stubborn())
     pool.tasks.add(task)
     await asyncio.sleep(0)
-    await asyncio.wait_for(pool.close(timeout=0.05), 2)
+    closing = asyncio.create_task(pool.close(timeout=0.05))
+    # Shorter than `CLOSE_S`, and started after `close` armed its own timer: the loop
+    # ends the two in the order of their deadlines, however slow the machine.
+    later = asyncio.create_task(asyncio.sleep(2))
+    ended: list[asyncio.Task] = []
+    closing.add_done_callback(ended.append)
+    later.add_done_callback(ended.append)
+    await asyncio.wait({closing}, timeout=GUARD_S)
+    assert ended[:1] == [closing]  # it gave up after the time it was given
+    later.cancel()
     assert not task.done()
     held.set()
     await task

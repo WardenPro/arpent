@@ -38,6 +38,10 @@ class Slow:
         yield Done("end")
 
 
+# Longer than any guard: an answer or a look that never comes by itself in a test.
+NEVER_S = 3600.0
+
+
 def app_with(delay: float, timeout: float | None = None,
              until: threading.Event | None = None):
     app = main.create_app()
@@ -329,17 +333,17 @@ def test_the_stop_endpoint():
 
 
 def test_deleting_a_conversation_stops_the_answer_being_written():
-    app = app_with(delay=30)
+    # Only the deletion can end this turn: neither its answer nor its poll ever would.
+    app = app_with(delay=NEVER_S)
     c = login(app, "a@x.fr")
     chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def delete_after_the_first_word():
-        # The endpoint's own pool: the poll is too slow to be what stops the turn.
-        pool = app.state.turns = turns.Turns(poll=60)
+        pool = app.state.turns = turns.Turns(poll=NEVER_S)  # the endpoint's own pool
         _, reading = _start(app, chat_id, pool)
         assert (await reading.__anext__()).data["text"] == "Je regarde"
         assert c.delete(f"/api/v1/chats/{chat_id}").status_code == 204
-        await asyncio.wait_for(asyncio.gather(*pool.tasks), 2)
+        await asyncio.wait_for(asyncio.gather(*pool.tasks), GUARD_S)
 
     asyncio.run(asyncio.wait_for(delete_after_the_first_word(), GUARD_S))
     assert c.get("/api/v1/chats").json() == []
