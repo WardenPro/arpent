@@ -8,7 +8,8 @@ the answer. Now:
   response only *follows* it, and dropping that response leaves it running;
 - what it said so far is kept with it (`Live`), and anyone may follow it again
   from its first word: a page reloaded, a connection that dropped, a second tab
-  (`GET /chats/{id}/stream`);
+  (`GET /chats/{id}/stream`); with several API processes the request may land
+  on another one, which reads the copy the turn keeps in Redis (`relay.py`);
 - an `agent_runs` row (status `running`) marks the conversation as being
   answered, with `started_at`: a person who comes back sees « l'agent
   réfléchit depuis 1 min 12 s », then the answer, read from the database
@@ -30,15 +31,15 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from itertools import groupby
 from typing import Any, Optional
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..appdb import db as appdb
+from ..appdb import db as appdb, models, quota
 from ..appdb.models import AgentRun, Chat, ChatMessage, Document, now
-from . import loop, runs, service
+from . import loop, relay, runs, service
 from .runs import PENDING
 
 CHAT_BUDGET_S = 600.0
@@ -100,22 +101,44 @@ class Busy(Exception):
     """This conversation is already being answered."""
 
 
+BUSY = "une réponse est déjà en cours dans cette conversation"
+
+
 def begin(db: Session, chat: Chat, text: str, model: Optional[str],
           council: Optional[str] = None) -> AgentRun:
-    """Mark the conversation as being answered, or refuse a second turn. `council` is the
+    """Mark the conversation as being answered, or refuse a second turn (`Busy`) or
+    one the person has no question left for (`quota.Exhausted`). `council` is the
     specialists' model the person chose: None keeps the conversation's, "" goes back to the
     default (`service._specialists_model`). Stored only once the turn is accepted."""
     runs.sweep(db)
-    if pending(db, chat.id) is not None:
-        raise Busy("une réponse est déjà en cours dans cette conversation")
-    if council is not None:
-        chat.council_model = council or None
-    run = AgentRun(user_id=chat.user_id, agent_id=chat.agent_id, chat_id=chat.id,
-                   question=text, model=model, status="running", started_at=now(),
-                   alive_at=now())
-    db.add(run)
-    db.commit()
-    return run
+    chat_id, user_id, agent_id = chat.id, chat.user_id, chat.agent_id
+
+    def write() -> AgentRun:
+        # Held: the person's other requests, in any process, look and count after us.
+        with quota.held(db, user_id):
+            if pending(db, chat_id) is not None:
+                raise Busy(BUSY)
+            quota.require(db, db.scalars(
+                select(models.User).where(models.User.id == user_id)).one())
+            if council is not None:
+                chat.council_model = council or None
+            run = AgentRun(user_id=user_id, agent_id=agent_id, chat_id=chat_id,
+                           question=text, model=model, status="running", started_at=now(),
+                           alive_at=now())
+            db.add(run)
+            db.commit()
+            return run
+
+    try:
+        return write()
+    except IntegrityError:
+        # A run was written in this conversation by a request that held nothing (an API
+        # of the version before, during a deployment), and the database lets one be
+        # pending per conversation (`uq_agent_runs_chat_pending`). Looked at again, the
+        # conversation is busy, or free once more if that answer has already ended.
+        # What the database refuses twice is something else (a conversation deleted
+        # meanwhile), and not ours to rename.
+        return write()
 
 
 @dataclass
@@ -157,9 +180,13 @@ class Live:
     log: list[loop.LoopEvent] = field(default_factory=list)
     followers: list[Follower] = field(default_factory=list)
     ended: bool = False
+    # With ARPENT_REDIS_URL: the copy the other API processes follow (`relay.py`).
+    copy: Optional[relay.Writer] = None
 
     def say(self, ev: loop.LoopEvent) -> None:
         self.log.append(ev)
+        if self.copy is not None:
+            self.copy.say(ev)
         # One that left is forgotten here: each reconnection adds another.
         self.followers = [f for f in self.followers if not f.closed]
         for f in self.followers:
@@ -167,6 +194,8 @@ class Live:
 
     def end(self) -> None:
         self.ended = True
+        if self.copy is not None:
+            self.copy.end()
         for f in self.followers:
             f.put(None)
 
@@ -180,13 +209,7 @@ class Live:
 
     def said(self) -> list[loop.LoopEvent]:
         """Everything so far, each run of words as one event."""
-        out: list[loop.LoopEvent] = []
-        for words, evs in groupby(self.log, key=lambda e: e.type == "token"):
-            if words:
-                out.append(loop.LoopEvent("token", {"text": "".join(e.data["text"] for e in evs)}))
-            else:
-                out.extend(evs)
-        return out
+        return relay.merged(self.log)
 
 
 def _shown(chat_id: str) -> int:
@@ -226,7 +249,11 @@ class Turns:
               text: str, model: Optional[str], document_ids: list[str],
               form: Optional[dict[str, Any]] = None) -> Follower:
         """`form`: the criteria of a message sent from the search form."""
-        live = self.live[run_id] = Live(baseline=_shown(chat_id))
+        baseline = _shown(chat_id)
+        # Kept in Redis as long as the turn may last, then as long as it takes to
+        # find out that its process died (`runs.sweep`).
+        live = self.live[run_id] = Live(baseline=baseline, copy=relay.writer(
+            run_id, baseline, self.timeout + runs.DEAD_S))
         follower = live.follow()
         task = asyncio.create_task(self._run(helper, run_id, user_id, chat_id, text, model,
                                              document_ids, live, form))

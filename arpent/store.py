@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from . import paths
+from . import paths, wordindex
 from .filters import furnished_from_text, site_furnished
 from .schemas import Listing
 from .scoring import SALE_RULES, sale_mark
@@ -275,7 +275,8 @@ END;
 # v10: sale_read, whether the text of a sale says its price compares with no other.
 # v11: full_text, whether the description is the whole one of the ad's own page.
 # v12: the last complete reading of an area, which a partial one used to erase.
-SCHEMA_VERSION = 12
+# v13: word_stale and its triggers, the ads whose words the index has yet to read (wordindex.py).
+SCHEMA_VERSION = 13
 
 
 def _ensure_dir(path: Path) -> None:
@@ -551,6 +552,8 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
             conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA}")
             if existed:
                 _migrate(conn)
+            # After _migrate: an ad stale here has every column the index reads.
+            wordindex.ensure(conn)
             # After _migrate: the view reads last_observed_at, which the
             # migration may have just added. Creating it first would work
             # (SQLite resolves view bodies lazily) but would leave a window
@@ -567,6 +570,29 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+
+# How long a reader waits for a file being created or checkpointed. In WAL, a
+# writer in the middle of a transaction does not make it wait at all.
+_READ_WAIT_S = 5.0
+
+
+@contextmanager
+def reading(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
+    """The file as it is, for a query that only reads columns every version has.
+
+    Unlike `_connect`, this neither creates nor migrates the file and can take
+    no write lock on it: what a page of the site asks on every display must
+    not wait for the worker's transaction, nor be the one that migrates.
+    Raises sqlite3.OperationalError when the file is not there.
+    """
+    conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True,
+                           timeout=_READ_WAIT_S)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
     finally:
         conn.close()
 
@@ -879,7 +905,24 @@ def upsert_listings(
             if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
         _read_sales(conn, [row["id"] for row in rows])
+        # Last: the index commits before this transaction does, and one undone
+        # after that would have the whole index written again.
+        wordindex.drain(conn, path)
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
+
+
+def index_words(*, path: Optional[Path] = None) -> int:
+    """Index the words of every ad not indexed yet (wordindex.py); returns how many.
+
+    A batch per transaction: after a migration, which leaves every ad to
+    index, no other writer waits for more than one batch."""
+    total = 0
+    while True:
+        with _connect(path or _DEFAULT_PATH) as conn:
+            done = wordindex.drain(conn, path or _DEFAULT_PATH)
+        if not done:
+            return total
+        total += done
 
 
 def id_at(url: str, *, path: Path = _DEFAULT_PATH) -> Optional[str]:

@@ -55,7 +55,7 @@ WEB_PACKAGES = (
     "arpent/api", "arpent/tools", "arpent/appdb", "arpent/assistant", "arpent/documents",
     "arpent/worker", "arpent/backup.py", "arpent/mcp_auth.py", "arpent/logs.py",
     "arpent/brd_secrets.py", "arpent/freshness.py", "arpent/buildings.py", "arpent/proximity.py",
-    "arpent/liveness.py",
+    "arpent/liveness.py", "arpent/redis_store.py",
 )
 # Held to 90 % of lines covered; the whole of arpent to 60 % (pyproject's fail_under).
 STRICT_COVERAGE = ("arpent/api/*,arpent/tools/*,arpent/appdb/*,arpent/assistant/*,"
@@ -98,7 +98,8 @@ command.check(db.alembic_config(db.database_url()))
 GITLEAKS = "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 ACTIONLINT = "rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667"
 HADOLINT = "hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d"
-DOCKERFILES = ("deploy/Dockerfile", ".devcontainer/Dockerfile", ".devcontainer/coder/Dockerfile")
+DOCKERFILES = ("deploy/Dockerfile", ".devcontainer/Dockerfile", ".devcontainer/coder/Dockerfile",
+               "docker/dvf/Dockerfile")
 
 NODE_HINT = "install Node 22 (the version CI uses)"
 
@@ -423,8 +424,15 @@ def step_integration() -> None:
     if not url:
         raise StepFailed("ARPENT_TEST_POSTGRES_URL is not set: point it at an empty, throwaway "
                          "Postgres 16 database (docs/TESTING.md starts one in Docker)")
-    need_modules("pytest", "psycopg", "alembic")
+    if not os.environ.get("ARPENT_TEST_REDIS_URL"):
+        raise StepFailed("ARPENT_TEST_REDIS_URL is not set: point it at a throwaway Redis "
+                         "(docs/TESTING.md starts one in Docker)")
+    need_modules("pytest", "psycopg", "alembic", "redis")
     run([PYTHON, "-m", "pytest", "-q", "tests/test_appdb.py", "-k", "postgres", "-rs"])
+    # The shared store of several API processes (ARPENT_REDIS_URL) on a real
+    # Redis: every test that takes the `shared_store` fixture, in its `realredis`
+    # variant. Their `fakeredis` variant runs in test-py.
+    run([PYTHON, "-m", "pytest", "-q", "tests", "-k", "realredis", "-rs"])
     # Migrated to head, then compared with the models: on the test database,
     # whatever ARPENT_APP_DB_URL says around.
     env = {**os.environ, "ARPENT_APP_DB_URL": url}
@@ -484,7 +492,8 @@ STEPS: dict[str, Step] = {
     "build": Step("Wheel + smoke",
                   "the front built by test-front, network for pip", step_build),
     "integration": Step("Integration (Postgres)",
-                        "ARPENT_TEST_POSTGRES_URL: an empty Postgres 16 database", step_integration),
+                        "ARPENT_TEST_POSTGRES_URL: an empty Postgres 16 database; "
+                        "ARPENT_TEST_REDIS_URL: a throwaway Redis", step_integration),
     "e2e": Step("E2E (Playwright, axe, visuel)",
                 "the front built by test-front, `npm ci`, Chromium", step_e2e),
     "security": Step("Security audits",

@@ -203,9 +203,10 @@ def _fire(db: Session, due: Due, at: int, offered: Callable[[], Collection[str]]
     """One occurrence: move the schedule on, and make its run unless a rule says no.
 
     The compare-and-set comes first, so the transaction takes the row before
-    anything else is read or written. A worker that finds `next_run_at` already
-    moved (or the schedule paused) makes nothing. Nothing below may commit: the
-    transaction must hold the move and the run together.
+    anything else is read or written (but the person's row, which `fire_due`
+    holds). A worker that finds `next_run_at` already moved (or the schedule
+    paused) makes nothing. Nothing below may commit: the transaction must hold
+    the move and the run together.
     """
     moved = db.execute(update(AgentSchedule).where(
         AgentSchedule.id == due.id, AgentSchedule.active.is_(True),
@@ -251,7 +252,10 @@ def fire_due(db: Session, at: Optional[int] = None, *,
                   model=row.model, days=row.days, clock=row.at_time, tz=row.tz,
                   occurrence=row.next_run_at or 0)
         try:
-            run_id = _fire(db, due, at, offered_models)
+            # Held: no question of theirs slips in from the API while the quota and
+            # the queue are counted and the run written.
+            with quota.held(db, due.user_id):
+                run_id = _fire(db, due, at, offered_models)
         except (IntegrityError, OperationalError) as e:  # a lost race, or a busy database
             db.rollback()
             log.warning("schedule %s: occurrence left to the next pass (%s)", row.id,

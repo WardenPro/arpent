@@ -1,6 +1,6 @@
 // Soak test (nightly): a low, steady rate for 30 minutes. What it looks for
-// is drift — latency creeping up, or errors once DuckDB's single connection
-// has served thousands of queries — rather than raw throughput.
+// is drift — latency creeping up, or errors once DuckDB's shared connection
+// has handed out thousands of cursors — rather than raw throughput.
 //   k6 run perf/soak.js   (SOAK_DURATION=5m for a shorter run)
 import { sleep } from 'k6'
 import { browse, login } from './common.js'

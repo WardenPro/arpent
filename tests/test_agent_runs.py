@@ -7,8 +7,9 @@ import asyncio
 import pytest
 from sqlalchemy import select
 
+from arpent.api import ratelimit
 from arpent.appdb import db
-from arpent.appdb.models import AgentRun, ChatMessage, Usage, User
+from arpent.appdb.models import AgentRun, Chat, ChatMessage, Usage, User
 from arpent.assistant import loop, runs
 from arpent.worker import __main__ as worker_main
 
@@ -48,6 +49,19 @@ def test_a_run_is_queued_then_answered_in_its_own_conversation():
     assert [r["id"] for r in c.get("/api/v1/runs").json()] == [run["id"]]
 
 
+def test_a_queued_question_keeps_the_model_it_was_asked_of():
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    chosen = app.state.assistant.config.model_ids()[-1]
+    r = c.post(f"/api/v1/agents/{_agent_id(c)}/runs",
+               json={"question": "Et à Nancy ?", "model": chosen})
+    assert r.status_code == 202, r.text
+    with db.session() as s:
+        run = s.get(AgentRun, r.json()["id"])
+        # What the worker answers with, and what the conversation goes on with.
+        assert (run.model, s.get(Chat, run.chat_id).model) == (chosen, chosen)
+
+
 def test_runs_are_private_and_bounded():
     app, _ = app_with(SCRIPT)
     alice, bob = login(app, "a@x.fr"), login(app, "b@x.fr")
@@ -62,6 +76,22 @@ def test_runs_are_private_and_bounded():
         _queue(alice)
     r = alice.post(f"/api/v1/agents/{_agent_id(alice)}/runs", json={"question": "encore"})
     assert r.status_code == 429 and "attente" in r.json()["detail"]
+
+
+def test_a_question_refused_before_it_is_queued_takes_no_place_in_the_message_limit(monkeypatch):
+    monkeypatch.setattr(ratelimit.CHAT, "limit", 2)
+    app, _ = app_with(SCRIPT)
+    c = login(app, "a@x.fr")
+    url = f"/api/v1/agents/{_agent_id(c)}/runs"
+    for _ in range(3):
+        assert c.post(url, json={"question": "x", "model": "nope/nope"}).status_code == 400
+    monkeypatch.setattr(runs, "MAX_PENDING_PER_USER", 1)
+    assert c.post(url, json={"question": "une"}).status_code == 202
+    queue_full = c.post(url, json={"question": "deux"})
+    assert queue_full.status_code == 429 and "attente" in queue_full.json()["detail"]
+    # That one was a message all the same: the limit is reached.
+    over = c.post(url, json={"question": "trois"})
+    assert over.status_code == 429 and over.json()["detail"].startswith("trop de messages")
 
 
 def test_a_failing_model_ends_the_run_in_error():

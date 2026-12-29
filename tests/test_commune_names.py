@@ -626,30 +626,32 @@ def test_the_sales_of_a_name_are_asked_by_the_codes_it_stands_for(world):
 
 
 def test_the_names_of_a_file_are_read_once(world, monkeypatch):
-    reads: list[str] = []
-    read = duck._read_names
-    monkeypatch.setattr(duck, "_read_names", lambda path: reads.append(path) or read(path))
-    # The shared connection is open, read-only: the names are read beside it,
-    # which a connection that could write would be refused.
+    reads: list[object] = []
+    cursors: list[str] = []
+    read, reader = duck._read_names, duck.reader
+    monkeypatch.setattr(duck, "_read_names", lambda con: reads.append(con) or read(con))
+    monkeypatch.setattr(duck, "reader", lambda path: cursors.append(path) or reader(path))
     assert duck.query("SELECT count(*) AS n FROM dvf") == [{"n": 29}]
     for typed in ("Nancy", "Oeuilly", "Atlantide", "Nancy"):
         duck.commune_codes(typed)
         duck.commune_codes(typed, parent=True)
-    assert duck.commune_codes("nancy") == ["54395"] and reads == [str(world)]
+    assert duck.commune_codes("nancy") == ["54395"] and len(reads) == 1
+    # Names already known take no read: nothing to wait for.
+    assert cursors == [str(world)]
 
 
 def test_two_threads_asking_at_once_read_the_names_once(world, monkeypatch):
     import threading
 
-    reads: list[str] = []
+    reads: list[object] = []
     read = duck._read_names
     started, go = threading.Event(), threading.Event()
 
-    def slow(path):
-        reads.append(path)
+    def slow(con):
+        reads.append(con)
         started.set()
         assert go.wait(10)
-        return read(path)
+        return read(con)
 
     monkeypatch.setattr(duck, "_read_names", slow)
     found: list[list[str]] = []
@@ -659,11 +661,11 @@ def test_two_threads_asking_at_once_read_the_names_once(world, monkeypatch):
     assert started.wait(10)
     threads[1].start()          # arrives while the first one is still reading
     threads[1].join(0.2)
-    assert threads[1].is_alive() and reads == [str(world)]
+    assert threads[1].is_alive() and len(reads) == 1
     go.set()
     for t in threads:
         t.join(10)
-    assert found == [["54395"], ["54395"]] and reads == [str(world)]
+    assert found == [["54395"], ["54395"]] and len(reads) == 1
 
 
 async def test_a_replaced_dvf_file_brings_its_own_communes(world, tmp_path):
@@ -693,8 +695,31 @@ async def test_a_replaced_dvf_file_brings_its_own_communes(world, tmp_path):
     assert [t["code_commune"] for t in price_history.resolve("schoeneck")] == ["57638"]
 
 
+def test_the_names_of_a_file_swapped_under_the_shared_connection_are_those_of_the_new_one(
+        world, tmp_path):
+    """The names are the first thing asked after a swap, while the process still
+    holds the replaced file: a connection of their own would be handed that one
+    (DuckDB keeps one instance per path)."""
+    import os
+    import shutil
+
+    assert duck.commune_codes("Schoeneck") == []
+    assert duck.query("SELECT count(*) AS n FROM dvf") == [{"n": 29}]  # held open from here
+    fresh = tmp_path / "fresh.duckdb"
+    shutil.copyfile(world, fresh)
+    con = duckdb.connect(str(fresh))
+    # Test constants only.
+    con.execute(f"INSERT INTO dvf ({DVF_COLUMNS}) VALUES "  # nosec B608
+                + LYON.format(code="57638", name="Schœneck", n=0))
+    con.close()
+    os.replace(fresh, world)
+
+    assert duck.commune_codes("Schoeneck") == ["57638"]
+    assert duck.query("SELECT count(*) AS n FROM dvf") == [{"n": 30}]
+
+
 async def test_each_reader_asks_the_names_of_its_own_file(world, tmp_path, monkeypatch):
-    """`dvf_search` reads `opendata.DVF_DB_PATH` on a connection of its own."""
+    """`dvf_search` reads `opendata.DVF_DB_PATH`, the map `duck.DVF_DB_PATH`."""
     other = tmp_path / "other.duckdb"
     con = duckdb.connect(str(other))
     con.execute(DVF_DDL)

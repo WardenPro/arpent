@@ -26,12 +26,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from ...appdb import quota
 from ...appdb.db import get_db
 from ...appdb.models import Chat, ChatMessage, Document, User
-from ...assistant import agents, runs, service, turns, ui_tools
+from ...assistant import agents, loop, relay, runs, service, turns, ui_tools
 from ...documents import store as doc_store
 from ..auth import current_user
-from ..paywall import LOCKED, a_question_left, subscribers_only
+from ..paywall import LOCKED, a_question_left, out_of_questions, subscribers_only
 from ..ratelimit import CHAT
 from ..schemas import (
     ApiError,
@@ -201,9 +202,8 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
                                                      Document.id.in_(requested)))
         if set(owned) != requested:
             raise HTTPException(status_code=404, detail="document introuvable")
-    if CHAT.blocked(user.id):
+    if not CHAT.take(user.id):
         raise HTTPException(status_code=429, detail="trop de messages, réessayez dans quelques minutes")
-    CHAT.hit(user.id)
     a_question_left(db, user)
     helper = assistant(request)
     try:
@@ -217,6 +217,8 @@ def post_message(chat_id: ChatId, body: MessageIn, request: Request, db: DB,
         run = turns.begin(db, chat, body.text, body.model, body.council_model)
     except turns.Busy as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
+    except quota.Exhausted as e:  # its last question went to a request arriving with this one
+        raise out_of_questions(e) from None
     # Started here, on the event loop, and not by the response: a browser gone before
     # the first byte never reads it, and the conversation stayed « en cours » with
     # nobody answering.
@@ -235,11 +237,18 @@ def follow_answer(chat_id: ChatId, request: Request, db: DB, user: CurrentUser) 
     terminée, ou écrite par le worker ; `GET /chats/{id}` dit alors où elle en est."""
     chat = _own_chat(db, user, chat_id)
     run = turns.pending(db, chat.id)
-    live = running(request).live.get(run.id) if run else None
-    if run is None or live is None:
+    if run is None:
+        return Response(status_code=204)
+    live: turns.Live | relay.Remote | None = running(request).live.get(run.id)
+    if live is None:
+        # Written by another API process: followed through Redis, when there is one.
+        live = relay.open(run.id, partial(runs.answering, run.id))
+    if live is None:
         return Response(status_code=204)
     head = {"question": run.question, "started_at": run.started_at, "baseline": live.baseline}
     db.rollback()  # the stream lasts as long as the answer: no database connection held for it
+    if isinstance(live, relay.Remote):
+        return _streamed(_relayed(live, head))
     return _streamed(_rejoin(live, head))
 
 
@@ -256,9 +265,19 @@ async def _events(follower: turns.Follower) -> AsyncIterator[str]:
 
 async def _rejoin(live: turns.Live, head: dict[str, Any]) -> AsyncIterator[str]:
     follower, said = live.follow(), live.said()  # no await between them: nothing falls in the gap
-    yield _sse("turn", {**head, "events": [{"event": e.type, "data": e.data} for e in said]})
+    yield _turn(head, said)
     async for chunk in _events(follower):
         yield chunk
+
+
+async def _relayed(remote: relay.Remote, head: dict[str, Any]) -> AsyncIterator[str]:
+    yield _turn(head, remote.said())
+    async for ev in remote.events(PING_S):
+        yield PING if ev.type == "ping" else _sse(ev.type, ev.data)
+
+
+def _turn(head: dict[str, Any], said: list[loop.LoopEvent]) -> str:
+    return _sse("turn", {**head, "events": [{"event": e.type, "data": e.data} for e in said]})
 
 
 # A figure the calculator refuses (charges above the rent, 60 % of upkeep…): a 400
