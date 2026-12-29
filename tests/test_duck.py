@@ -7,6 +7,7 @@ wait for another is seen waiting through the module's own condition
 """
 from __future__ import annotations
 
+import ast
 import gc
 import sys
 import threading
@@ -440,12 +441,56 @@ def _opens(monkeypatch) -> list[str]:
     return opened
 
 
+def _opens_a_duckdb_file(source: str) -> bool:
+    """Does `source` call `duckdb.connect` on a database that may be a file?
+    Without one, or on a literal ":memory:", it opens nothing on disk; anything
+    else, a variable included, counts."""
+    nodes = list(ast.walk(ast.parse(source)))
+    modules = {a.asname or a.name for n in nodes if isinstance(n, ast.Import)
+               for a in n.names if a.name == "duckdb"}
+    functions = {a.asname or a.name for n in nodes
+                 if isinstance(n, ast.ImportFrom) and n.module == "duckdb"
+                 for a in n.names if a.name == "connect"}
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        match node.func:
+            case ast.Attribute(value=ast.Name(id=name), attr="connect") if name in modules:
+                pass
+            case ast.Name(id=name) if name in functions:
+                pass
+            case _:
+                continue
+        database = node.args[:1] or [k.value for k in node.keywords if k.arg in ("database", None)]
+        match database:
+            case [] | [ast.Constant(value=":memory:")]:
+                continue
+        return True
+    return False
+
+
+@pytest.mark.parametrize(("source", "opens"), [
+    ("import duckdb\nduckdb.connect()", False),
+    ("import duckdb\nduckdb.connect(':memory:')", False),
+    ("import duckdb\nduckdb.connect(database=':memory:', config={})", False),
+    ("import sqlite3\nsqlite3.connect('listings.db')", False),
+    ("import duckdb\nduckdb.connect(str(path))", True),
+    ("import duckdb\nduckdb.connect(database=path, read_only=True)", True),
+    ("import duckdb\nduckdb.connect(**options)", True),
+    ("def f():\n    import duckdb as db\n    db.connect('dvf.duckdb')", True),
+    ("from duckdb import connect as open_db\nopen_db(path)", True),
+])
+def test_what_counts_as_opening_a_duckdb_file(source, opens):
+    assert _opens_a_duckdb_file(source) is opens
+
+
 def test_only_the_owner_and_the_builder_open_a_duckdb_file():
     # A second connection kept on the DVF file would keep the replaced file
-    # alive across a swap, and DuckDB would hand it to the next open.
+    # alive across a swap, and DuckDB would hand it to the next open. A database
+    # in memory (wordindex.py) holds no file.
     package = Path(arpent.__file__).parent
     opening = {str(p.relative_to(package)) for p in package.rglob("*.py")
-               if "duckdb.connect(" in p.read_text(encoding="utf-8")}
+               if _opens_a_duckdb_file(p.read_text(encoding="utf-8"))}
     assert opening == {"duck.py", "bootstrap.py"}
 
 
