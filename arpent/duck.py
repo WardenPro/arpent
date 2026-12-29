@@ -323,8 +323,25 @@ _labels: tuple[Optional[int], _Labels] = (None, {})  # (data_version, labels)
 _labels_lock = threading.Lock()
 
 
+def _label_keys(labels: list[str]) -> _Labels:
+    """The two town keys (`town_sql`) of each label, on a connection of its own:
+    neither the shared one, which needs a DVF file, nor the callers' `query`."""
+    import duckdb
+
+    town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+    parent = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    con = duckdb.connect()
+    try:
+        # B608: two fixed fragments, the labels are bound.
+        rows = con.execute(f"SELECT city, {town}, {parent} FROM (SELECT unnest(?) AS city)",  # nosec B608
+                           [labels]).fetchall()
+    finally:
+        con.close()
+    return {label: (key, city) for label, key, city in rows}
+
+
 def town_labels() -> _Labels:
-    """The two town keys (`town_sql`) of every label `lbc.listings.city` holds.
+    """The two town keys of every label `listings.city` holds in the cache.
 
     A label's keys are computed once: `town_sql` costs some microseconds a row
     and a cache holds thousands of labels, few of them new after a scrape."""
@@ -341,21 +358,21 @@ def town_labels() -> _Labels:
             uri = Path(LISTINGS_DB).resolve().as_uri() + "?mode=ro"
             _watched = (file, sqlite3.connect(uri, uri=True, check_same_thread=False))
             _labels = (None, {})
+        con = _watched[1]
         # Before reading: a commit in between is then seen at the next call.
-        version = _watched[1].execute("PRAGMA data_version").fetchone()[0]
+        version = con.execute("PRAGMA data_version").fetchone()[0]
         if _labels[0] != version:
-            # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
-            stored = [r["city"] for r in query(
-                "SELECT city FROM lbc.listings WHERE city IS NOT NULL GROUP BY city")]
+            # A file nothing has written the ads to yet holds no label.
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'listings'").fetchall():
+                return {}
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            stored = [city for city, in con.execute(
+                "SELECT DISTINCT city FROM listings WHERE city IS NOT NULL")]
             known = _labels[1]
             new = [label for label in stored if label not in known]
             if new:
-                town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
-                parent = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
-                # B608: two fixed fragments, the labels are bound.
-                rows = query(f"SELECT city AS label, {town} AS town, {parent} AS parent "  # nosec B608
-                             "FROM (SELECT unnest(?) AS city)", (new,))
-                known = known | {r["label"]: (r["town"], r["parent"]) for r in rows}
+                known = known | _label_keys(new)
             _labels = (version, {label: known[label] for label in stored})
         return _labels[1]
 

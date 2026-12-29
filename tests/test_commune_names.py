@@ -1100,15 +1100,14 @@ def test_a_label_rewritten_by_another_program_is_read_again(labelled):
 
 def test_a_label_is_keyed_once_however_often_the_cache_changes(labelled, monkeypatch):
     keyed: list = []
-    read = duck.query
+    read = duck._label_keys
 
-    def spy(sql, params=()):
-        if "unnest(?) AS city" in sql:
-            keyed.append(sorted(params[0]))
-        return read(sql, params)
+    def spy(labels):
+        keyed.append(sorted(labels))
+        return read(labels)
 
     duck.town_labels()
-    monkeypatch.setattr(duck, "query", spy)
+    monkeypatch.setattr(duck, "_label_keys", spy)
     for _ in range(3):
         assert _matched("Nantes") == NANTES
     assert keyed == []
@@ -1146,3 +1145,21 @@ def test_without_a_cache_file_no_label_is_known(tmp_path, monkeypatch):
     monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "absent.db")
     assert duck.town_labels() == {}
     assert duck.town_match("Nantes") == ("FALSE", [])
+    # Nor in a file the ads have not been written to yet.
+    (tmp_path / "absent.db").touch()
+    assert duck.town_labels() == {}
+
+
+def test_the_labels_need_neither_the_dvf_file_nor_the_query_of_the_callers(labelled, monkeypatch):
+    """`town_match` builds a fragment: whoever runs it may read another DVF file,
+    none, or answer `query` in its place."""
+    def refused(*args):
+        raise AssertionError("the labels are the cache's alone")
+
+    duck.close()
+    monkeypatch.setattr(duck, "DVF_DB_PATH", "/nowhere/dvf.duckdb")
+    monkeypatch.setattr(duck, "query", refused)
+    monkeypatch.setattr(duck, "connect", refused)
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET city = 'Rezé 44400' WHERE id = '100'")
+    assert duck.town_match("Reze") == ("city IN (SELECT unnest(?))", [["Rezé 44400"]])
