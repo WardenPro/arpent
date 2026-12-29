@@ -3,11 +3,13 @@ depuis … » and then to the answer (assistant/turns.py)."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, event as db_event, select, update
+from sqlalchemy.exc import IntegrityError
 
 from arpent.api import main
 from arpent.appdb import db
@@ -16,6 +18,7 @@ from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
 from .test_api_chats import ALONE, PROVIDERS, login, memory_tools
+from .test_appdb import _hold_until_all_write
 
 
 class Slow:
@@ -98,6 +101,56 @@ def test_coming_back_shows_the_answer_being_written():
         s.commit()
     assert c.get(f"/api/v1/chats/{chat_id}").json()["pending"] is None
     assert c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": "Et Metz ?"}).status_code == 200
+
+
+def test_two_messages_sent_at_once_get_one_answer_and_one_refusal():
+    """A double click: the second request is told what a later one is told."""
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
+    _hold_until_all_write(db.engine(), writers=2)
+    got: dict[str, tuple[int, str]] = {}
+
+    def send(text: str) -> None:
+        r = c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": text})
+        got[text] = (r.status_code, r.text)
+
+    threads = [threading.Thread(target=send, args=(text,)) for text in ("Nancy ?", "Metz ?")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    (answered, (_, stream)), (_, refusal) = sorted(got.items(), key=lambda kv: kv[1][0])
+    assert sorted(status for status, _ in got.values()) == [200, 409], got
+    assert "voici le dossier" in stream
+    assert refusal == (409, '{"detail":"une réponse est déjà en cours dans cette conversation"}')
+    done = _wait(c, chat_id)
+    assert [(m["role"], m["content"]) for m in done["messages"]] == [
+        ("user", answered), ("assistant", "Je regarde : voici le dossier.")]
+    assert [r["question"] for r in c.get("/api/v1/runs").json()] == [answered]
+
+
+def test_a_write_refused_for_another_reason_is_not_called_a_second_answer():
+    """Only a turn already pending makes « déjà en cours »: a conversation deleted
+    while its message arrived is refused by the database too, and is not that."""
+    app = app_with(delay=0)
+    c = login(app, "a@x.fr")
+    chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
+    tried: list[str] = []
+
+    @db_event.listens_for(db.engine(), "before_cursor_execute")
+    def count(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO agent_runs"):
+            tried.append(statement)
+
+    with db.session() as s, db.session() as other:
+        chat = s.get(Chat, chat_id)
+        other.execute(delete(Chat).where(Chat.id == chat_id))
+        other.commit()
+        with pytest.raises(IntegrityError):
+            turns.begin(s, chat, "Dossier ?", None)
+        assert s.scalar(select(AgentRun)) is None  # and the session is left usable
+    assert len(tried) == 2  # looked at again once, in case it was a second answer: no more
 
 
 def test_a_turn_past_its_timeout_ends_in_error_and_frees_the_chat():

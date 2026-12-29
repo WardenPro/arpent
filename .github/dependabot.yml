@@ -52,6 +52,10 @@ updates:
   - package-ecosystem: docker
     directory: /.devcontainer
     schedule: { interval: weekly }
+  # The standalone DVF builder's base (same digest as deploy/Dockerfile).
+  - package-ecosystem: docker
+    directory: /docker/dvf
+    schedule: { interval: weekly }
   # The bases of the Coder workspace that `projet run` checks in (Ubuntu as CI).
   - package-ecosystem: docker
     directory: /.devcontainer/coder

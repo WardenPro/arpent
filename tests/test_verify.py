@@ -803,6 +803,12 @@ def test_each_dockerfile_linted_is_named_in_the_log(every_step_can_run):
     assert [label.rsplit(" < ", 1)[-1] for label in labels] == list(verify.DOCKERFILES)
 
 
+def test_every_tracked_dockerfile_is_linted():
+    tracked = subprocess.run(["git", "ls-files", "*Dockerfile*"], cwd=ROOT, check=True,
+                             capture_output=True, text=True).stdout.split()
+    assert sorted(verify.DOCKERFILES) == sorted(tracked)
+
+
 def test_the_coverage_lines_reach_the_summary(monkeypatch, every_step_can_run):
     lines: list[str] = []
     monkeypatch.setattr(verify, "summary", lines.append)

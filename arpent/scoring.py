@@ -265,15 +265,23 @@ SYMBOLIC_PRICE = 1
 
 
 def sale_warning(row: dict) -> Optional[str]:
-    """Why the advertised amount cannot be valued or financed as a sale."""
+    """Why the advertised amount cannot be valued or financed as a sale.
+
+    A row may carry what the store read in its words (`sale_read`, see `sale_mark`). Words
+    it found ordinary under the rules of this build are not read again, for every answer
+    and every ad of it: only the price, which the mark leaves out, can still warn. Any
+    other mark, or none, and the words are read here."""
     if row.get("kind") != "for_sale":
         return None
+    ordinary = row.get("sale_read") == ORDINARY_WORDS
     # equivalent mutant: the fallback "XXXX" matches neither a buyer request nor a special sale.
     title = row.get("title") or ""
-    if BUYER_TITLE.match(title):
+    if not ordinary and BUYER_TITLE.match(title):
         return "Demande d’achat"
     if row.get("price") is not None and row["price"] <= SYMBOLIC_PRICE:
         return "Prix symbolique"
+    if ordinary:
+        return None
     # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"
     # These three letters match i or s with re.I but not with str.lower().
@@ -291,6 +299,11 @@ def sale_warning(row: dict) -> Optional[str]:
 SALE_RULES = hashlib.sha256("\n".join([
     "1", BUYER_TITLE.pattern, *(p.pattern for p, _ in SPECIAL_SALES), NEGATION, ANSWERED_NO, OWNER_LEAVES,
 ]).encode()).hexdigest()[:8]
+
+
+# The mark of words that warn of nothing, the only one `sale_warning` takes at its word:
+# the mark of words that warn does not say of what.
+ORDINARY_WORDS = f"{SALE_RULES}:0"
 
 
 def sale_mark(title: Optional[str], description: Optional[str]) -> str:

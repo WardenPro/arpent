@@ -25,10 +25,17 @@ def subscribers_only(user: User, feature: plan.Feature) -> None:
 
 def a_question_left(db: Session, user: User) -> None:
     """Soft block (lot 10): checked before a turn starts, never during one."""
-    month = quota.month(db, user)
-    if month.exhausted:
-        spent = month.once and month.no_question_left
-        raise HTTPException(status_code=402 if spent else 429, detail=quota.refusal(month))
+    try:
+        quota.require(db, user)
+    except quota.Exhausted as e:
+        raise out_of_questions(e) from None
+
+
+def out_of_questions(e: quota.Exhausted) -> HTTPException:
+    """The refusal as the API says it, wherever it was found out: before the turn
+    (`a_question_left`), or when its run was written (`quota.held`)."""
+    spent = e.month.once and e.month.no_question_left
+    return HTTPException(status_code=402 if spent else 429, detail=str(e))
 
 
 def plan_out(user: User) -> Plan:

@@ -80,12 +80,16 @@ def open_run(db: Session, user: User, agent: Optional[Agent], question: str,
 
 def enqueue(db: Session, user: User, agent: Optional[Agent], question: str,
             model: Optional[str] = None) -> AgentRun:
-    """The run and the conversation its answer will be written in, asked by hand."""
-    if pending(db, user.id) >= MAX_PENDING_PER_USER:
-        raise TooManyRuns(f"{MAX_PENDING_PER_USER} questions déjà en attente : "
-                          "attendez qu'une réponse arrive")
-    run = open_run(db, user, agent, question, model)
-    db.commit()
+    """The run and the conversation its answer will be written in, asked by hand.
+    Raises `quota.Exhausted` or `TooManyRuns`: both are counted while the person's
+    row is held, so questions queued at the same instant do not all pass."""
+    with quota.held(db, user.id):
+        quota.require(db, user)
+        if pending(db, user.id) >= MAX_PENDING_PER_USER:
+            raise TooManyRuns(f"{MAX_PENDING_PER_USER} questions déjà en attente : "
+                              "attendez qu'une réponse arrive")
+        run = open_run(db, user, agent, question, model)
+        db.commit()
     return run
 
 
