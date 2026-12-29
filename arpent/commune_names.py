@@ -10,8 +10,9 @@ alphabetical order. The builders run the same query to write it into the grid
 and the sections (docker/dvf/build_names.py, a copy a test compares: their
 image has no `arpent` package).
 
-Labels that are not a DVF sales name (the cells of the grid, the town of the
-ads, a car's brand) are picked with `usual`.
+The grid holds that name once built this way; its reads pick among the cells
+with `GRID_NAME`. Other labels (the town of the ads, a car's brand, a section)
+are picked with `usual`.
 """
 from __future__ import annotations
 
@@ -58,6 +59,14 @@ def reference_names(codes: Iterable[str], *,
     except duckdb.CatalogException:
         rows = run(reference_names_sql(among), wanted)
     return {r["code_commune"]: r["nom_commune"] for r in rows}
+
+
+# SQL aggregate over cells of `dvf_h3`: the name of the one with the most sales,
+# of the highest id when several have as many. On a grid built with the rule
+# above every cell of a code says the same; on an older one the answer no longer
+# depends on the order of the rows. Not `usual`: sorting the names of a whole map
+# view took twice the time of the read, this costs about what `any_value` did.
+GRID_NAME = "arg_max(commune, n::HUGEINT * 18446744073709551616 + cell)"
 
 
 def usual(column: str) -> str:

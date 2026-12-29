@@ -499,13 +499,16 @@ def test_the_most_usual_value_of_a_label_in_sql():
 
 def test_a_grid_built_before_the_rule_reads_the_same_in_any_order(tmp_path, monkeypatch):
     """Its cells hold either spelling, and it is only rewritten at the next
-    build of the sales: the reads pick one, the most cells then the first."""
+    build of the sales: a read of many cells takes the name of the busiest (the
+    highest id when two are), a section the spelling on most of its rows."""
     require_h3()
     monkeypatch.setattr(duck, "_con", None)
     monkeypatch.setattr(duck, "LISTINGS_DB", _no_ads(tmp_path))
-    # (code, name of each cell)
-    cells = [("54395", n) for n in ("Ville-Haute", "Ville-Haute", "Aville-Haute")]
-    cells += [("54547", n) for n in ("Ville-Basse", "Aville-Basse")]
+    # (id, code, name, sales). 54395: the busiest cell is neither the first name
+    # nor the most repeated; 54547: two as busy, the higher id.
+    cells = [(1, "54395", "Ville-Haute", 5), (2, "54395", "Aville-Haute", 3),
+             (3, "54395", "Aville-Haute", 3), (10, "54547", "Ville-Basse", 2),
+             (4, "54547", "Aville-Basse", 2)]
     answers = []
     for order in (1, -1):
         path = tmp_path / f"dvf{order}.duckdb"
@@ -523,24 +526,24 @@ def test_a_grid_built_before_the_rule_reads_the_same_in_any_order(tmp_path, monk
             "section": map_zones.dvf_zone("54395000AB")["commune"],
         })
     duck.close()
-    wanted = {"54395": "Ville-Haute", "54547": "Aville-Basse"}
+    wanted = {"54395": "Ville-Haute", "54547": "Ville-Basse"}
     assert answers[0] == answers[1] == {
         "search": wanted, "summary": wanted, "map": wanted, "coverage": wanted,
-        "section": "Ville-Haute"}
+        "section": "Aville-Haute"}
 
 
-def _spelled_dvf_for_old_grid(path: Path, cells: list[tuple[str, str]]) -> None:
+def _spelled_dvf_for_old_grid(path: Path, cells: list[tuple[int, str, str, int]]) -> None:
     con = duckdb.connect(str(path))
     con.execute("CREATE TABLE dvf_h3 (res UTINYINT, cell UBIGINT, lat DOUBLE, lng DOUBLE, "
                 "n BIGINT, median_ppsqm DOUBLE, commune VARCHAR, code_commune VARCHAR, "
                 "n_maison BIGINT, n_appart BIGINT)")
-    con.executemany("INSERT INTO dvf_h3 VALUES (8, ?, 48.66, 6.16, 1, 2000.0, ?, ?, 0, 1)",
-                    [(i, name, code) for i, (code, name) in enumerate(cells)])
+    con.executemany("INSERT INTO dvf_h3 VALUES (8, ?, 48.66, 6.16, ?, 2000.0, ?, ?, 0, 1)",
+                    [(i, n, name, code) for i, code, name, n in cells])
     con.execute("CREATE TABLE dvf_sections (code VARCHAR, kind VARCHAR, commune VARCHAR, "
                 "n BIGINT, p25_ppsqm DOUBLE, median_ppsqm DOUBLE, p75_ppsqm DOUBLE)")
-    # One row per spelling, in the order of the cells.
+    # One row per cell of the town, in their order.
     con.executemany("INSERT INTO dvf_sections VALUES ('54395000AB', 'all', ?, 1, 1.0, 2.0, 3.0)",
-                    [(name,) for code, name in cells if code == "54395"])
+                    [(name,) for _, code, name, _ in cells if code == "54395"])
     con.execute("CREATE TABLE dvf_sections_year (code VARCHAR, kind VARCHAR, year INTEGER, "
                 "n BIGINT, median_ppsqm DOUBLE)")
     con.execute("CREATE TABLE cadastre_sections (code VARCHAR, code_commune VARCHAR, "

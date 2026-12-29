@@ -17,7 +17,7 @@ import time
 from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
-from ..commune_names import usual
+from ..commune_names import GRID_NAME, usual
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
@@ -134,9 +134,8 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
     # One letter matches thousands of communes and none of them usefully.
     if len(q) < 2:
         return []
-    name = usual("commune")  # equivalent mutant: DuckDB ignores identifier case
     return query(
-        f"""SELECT {name} AS commune, code_commune,
+        f"""SELECT {GRID_NAME} AS commune, code_commune,
                   sum(n)::BIGINT AS sales,
                   sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng,
                   min(lat) AS south, max(lat) AS north,
@@ -154,7 +153,7 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
            -- the prefix meaningful without making it decisive.
            -- Then the INSEE code: communes with as many sales keep one order,
            -- and one cut at the limit, however the rows are stored.
-           ORDER BY sales * CASE WHEN strip_accents({name})
+           ORDER BY sales * CASE WHEN strip_accents({GRID_NAME})
                                       ILIKE strip_accents(?) THEN 5
                                  ELSE 1 END DESC, code_commune
            LIMIT ?""",  # nosec B608 — a fixed fragment, every value bound
@@ -962,7 +961,7 @@ def _dvf_summary(bbox: tuple[float, float, float, float], res: int) -> dict:
         (res, bbox[1], bbox[3], bbox[0], bbox[2]),
     )[0]
     communes = query(
-        f"""SELECT {usual("commune")} AS commune, code_commune,
+        f"""SELECT {GRID_NAME} AS commune, code_commune,
                   sum(n) AS sales, median(median_ppsqm) AS median_ppsqm
            FROM dvf_h3
            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?

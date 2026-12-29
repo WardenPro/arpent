@@ -33,7 +33,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import departements, yields
-from ..commune_names import usual
+from ..commune_names import GRID_NAME, usual
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
 from ..web import data
 from . import cache_search, map_reference
@@ -42,7 +42,7 @@ CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
 
 _COMMUNES_SQL = f"""
-SELECT code_commune, {usual("commune")} AS commune,
+SELECT code_commune, {GRID_NAME} AS commune,
        sum(n)::BIGINT AS sales,
        sum(n * median_ppsqm) / nullif(sum(n) FILTER (WHERE median_ppsqm IS NOT NULL), 0)
            AS median_ppsqm,
