@@ -163,12 +163,13 @@ def test_the_car_filters_read_as_the_search_does(ads, cars):
         if not wanted:
             continue
         folded = car_fold if key in ("brand", "model") else fold
+        stem = 4 if key == "gearbox" else None  # the search's rule (`filters.py`)
         sql, params = data.filter_sql({key: wanted}, kind="car")
         found = duck.query(f"SELECT id FROM lbc.listings WHERE kind = 'car'{sql}",
                            tuple(params))
         assert {c["id"] for c in found} == {
             r["id"] for r in rows
-            if r[key] is not None and folded(wanted) in folded(r[key])}
+            if r[key] is not None and folded(wanted)[:stem] in folded(r[key])}
 
 
 @_PROPERTY
@@ -312,3 +313,18 @@ def test_a_sweep_of_a_brand_covers_it_typed_with_another_dash():
 
     assert scope(brand="Mercedes\u2011Benz", model="e\u2013tron") == scope(
         brand="Mercedes-Benz", model="e-tron")
+
+
+# What someone types, beside what leboncoin writes: the search compares the first
+# four letters (« manu » is « manuelle », « auto » is « automatique »).
+@pytest.mark.parametrize("asked, found", [
+    ("manuelle", "c0"), ("manu", "c0"), ("Manual", "c0"),
+    ("automatique", "c1"), ("automatic", "c1"), ("Automatisée", "c1"),
+])
+def test_the_site_the_search_and_the_store_read_a_gearbox_alike(ads, monkeypatch, asked, found):
+    rows = ads([("Peugeot", "208", None, "Manuelle"), ("Peugeot", "208", None, "Automatique"),
+                ("Peugeot", "208")])
+    _in_nancy(rows)
+
+    assert _found(rows, {"gearbox": asked}, monkeypatch) == dict.fromkeys(
+        ("site", "search", "stored"), {found})

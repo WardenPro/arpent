@@ -468,6 +468,14 @@ def _matches_range(
     return True
 
 
+def gearbox_asked(value: str) -> str:
+    """What a gearbox filter looks for in an ad's folded label: its first four
+    letters, so that « manu » and « manual » match « manuelle », « auto » and
+    « automatic » match « automatique ». The one rule of the search, of the ads
+    it answers from the store and of the site."""
+    return fold(value)[:4]
+
+
 def matches(l: Listing, f: SearchFilters) -> bool:
     """Apply post-fetch filtering. Each None field skips its check."""
     if f.property_type and not _listing_matches_property_type(l, f.property_type):
@@ -522,8 +530,7 @@ def matches(l: Listing, f: SearchFilters) -> bool:
             return False
     if f.gearbox:
         g = listing_gearbox(l)
-        # "manu" matches "manuelle", "auto" matches "automatique"
-        if not g or fold(f.gearbox)[:4] not in fold(g):
+        if not g or gearbox_asked(f.gearbox) not in fold(g):
             return False
     if f.vehicle_type:
         vt = listing_vehicle_type(l)

@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from . import store
-from .filters import FEATURE_HINTS, SearchFilters
+from .filters import FEATURE_HINTS, SearchFilters, gearbox_asked
 from .geo import haversine_m
 from .hedonic import car_fold
 from .schemas import Listing, Location, Money, SearchResult, Seller
@@ -90,11 +90,11 @@ _SUPERSET_KEYS = frozenset({"features"})
 _LOCATION_KEYS = frozenset({"city", "zipcode", "department", "near", "kind"})
 # Filters the store can apply in SQL. A request carrying any other key (an
 # adapter-specific extra) is never answered from the cache.
-_TEXT_EQ = ("property_type", "brand", "fuel", "gearbox", "vehicle_type", "seller_kind")
+_TEXT_EQ = ("property_type", "brand", "fuel", "vehicle_type", "seller_kind")
 # Compared as the price model keys them (`hedonic.car_fold`).
 _CAR_NAMES = ("brand", "model")
 _SUPPORTED = (_MIN_KEYS | _MAX_KEYS | _SUBSET_KEYS | _SUPERSET_KEYS | _LOCATION_KEYS
-              | frozenset(_TEXT_EQ) | {"model", "furnished"})
+              | frozenset(_TEXT_EQ) | {"model", "gearbox", "furnished"})
 
 
 def max_age_days() -> float:
@@ -321,6 +321,9 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
         # equivalent mutant: SQL keywords and column names are case-insensitive
         where += " AND furnished = ?"
         params.append(int(sf.furnished))
+    if sf.gearbox:
+        where += " AND instr(fold(gearbox), ?) > 0"
+        params.append(gearbox_asked(sf.gearbox))
     if sf.model:
         where += " AND instr(car_fold(model), ?) > 0"
         params.append(car_fold(sf.model))

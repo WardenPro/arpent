@@ -29,6 +29,7 @@ from ..duck import (
     spelled,
     spellings,
 )
+from ..filters import gearbox_asked
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -528,7 +529,9 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
             # a user-supplied wildcard to silently broaden the result set.
             sql += f" AND strpos(lower(strip_accents({key})), lower(strip_accents(?))) > 0"
             params.append(str(raw))
-    cars_wanted = {key: _holds(car_key(key)(str(filters[key])))
+    # A gearbox is looked for by its stem, as the search does (`gearbox_asked`).
+    cars_wanted = {key: _holds(gearbox_asked(str(filters[key])) if key == "gearbox"
+                               else car_key(key)(str(filters[key])))
                    for key in _CAR_FILTERS if filters.get(key)}
     if cars_wanted:
         condition, values = spelled(**cars_wanted)
