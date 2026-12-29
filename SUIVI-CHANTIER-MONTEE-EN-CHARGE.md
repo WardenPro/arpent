@@ -1,92 +1,288 @@
-# Suivi du chantier « montée en charge » (au 2026-12-29)
+# Chantier « montée en charge » : note de reprise
 
-Note de reprise, sur la branche de session seulement : elle ne se fusionne pas.
-Elle dit où en est chaque branche `claude/…` poussée pour sauvegarde, ce qui a été
-relu et vérifié par la session principale, et ce qui reste ouvert. Aucune PR n'est
-ouverte ; aucune de ces branches n'a passé `scripts/verify.py` complet ni la mutation
-(`scripts/mutate_diff.py`), qui viennent après l'accord du propriétaire.
+État au 29 décembre 2026, au moment d'une coupure pour limite d'usage. Cette note
+suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
+`claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-Toutes les branches partent de `main` à `afdd64d`. Le 28 décembre, la limite d'usage a
-arrêté six sous-agents en plein travail ; ils ont été relancés le 29, chacun là où il
-s'était arrêté, avec la consigne de pousser après chaque commit.
+## À lire d'abord
+
+1. **Décisions du propriétaire, déjà prises** :
+   - **Ouvrir les PR : oui** (dit le 29). Ce oui vaut pour les branches montrées et
+     vérifiées : recherche, Redis, chat, journaux, avertissement de vente, curseurs.
+     Les branches pas finies ou pas encore montrées (communes, tri DVF, vente
+     comparable) se relisent et se montrent d'abord, puis la question se repose.
+   - **ClickHouse : en réserve.** La branche `claude/clickhouse-lot-1` reste sur
+     GitHub, sans PR. Ne pas la fusionner, ne pas la supprimer.
+2. **Aucune PR n'est ouverte, rien n'est fusionné.** Tout le travail est sur GitHub,
+   dans les branches du tableau ci-dessous. Tous les sous-agents sont arrêtés.
+3. **Où on en est** : l'étape 4 du flux de `CLAUDE.md` (vérification complète
+   `scripts/verify.py`, puis mutation `scripts/mutate_diff.py`) a été lancée sur quatre
+   branches et **n'a abouti sur aucune** : la machine était saturée (charge 30 à 55
+   pour 4 cœurs, neuf suites en parallèle). Seul `lint-py` est allé au bout, vert
+   partout. Aucun test n'a échoué sur un défaut du code.
+4. **Leçon pour la reprise** : faire l'étape 4 **une branche à la fois**, sans autre
+   agent qui lance des tests en même temps, et en processus détaché
+   (`setsid nohup … > journal 2>&1 &`) : une commande de fond est tuée au bout de deux
+   heures, et la suite Python en série prend déjà 30 à 60 minutes machine calme.
 
 ## Branches
 
-| Branche | Sujet | État |
-|---|---|---|
-| `claude/recherche-plein-texte` | Mots-clés par index FTS5 au lieu d'un balayage regex | Relue, vérifiée. Attend l'accord pour la PR. |
-| `claude/api-multi-processus-redis` | Plusieurs processus API, limites et caches partagés dans Redis (optionnel, `ARPENT_REDIS_URL`) | Relue, vérifiée, correctifs `take()` compris. |
-| `claude/clickhouse-lot-1` | Cellules de la carte lues dans ClickHouse (optionnel) + `docs/PLAN-CLICKHOUSE.md` | Relue, vérifiée. Recommandation : garder en réserve, ne pas fusionner maintenant. |
-| `claude/duckdb-curseurs` | Lectures DuckDB en parallèle, un curseur par lecture | Agent terminé (`0763bfe`). Relue en entier. Essai indépendant : carte + lectures de référence + lectures imbriquées pendant 6 remplacements du fichier, aucune erreur ni blocage sur la branche ; sur `main` le même essai lève `database with name "lbc" already exists`. Suite des fichiers concernés : en cours de passage. |
-| `claude/chat-une-reponse-a-la-fois` | Une seule réponse en cours par conversation (index unique partiel) | Agent terminé (`47df032`). Relue et vérifiée : les 10 tests de course échouent sur `8c479c6` et passent sur la branche ; 16 tests Postgres passés en série, 502 passés sur SQLite (18 fichiers). Les 2 échecs vus plus tôt venaient d'un lancement `-n 3` contre une seule base Postgres. |
-| `claude/communes-ligatures` | Une seule clé de nom de commune (« œ », tirets, apostrophes) | Six commits de plus (`6705b31`) relus. `dvf_named` : 3,7 ms en régime contre 15,6 ms sur `main` (premier appel 292 ms), remplacement du fichier vérifié. Trois des quatre défauts voisins corrigés (relus, pas réessayés par moi). Agent relancé : le libellé de ville à code postal (« Nantes 44000 ») côté DuckDB, à reproduire d'abord. |
-| `claude/journaux-url-sortantes` | Les journaux ne gardent plus identifiants, paramètres ni jetons d'une URL | Agent terminé (`e497cd1`). Relue et vérifiée : 0 secret sur 9 ; 50 716 formes adverses de 64 000 caractères, la plus lente 35 ms, aucune quadratique ; 0 fuite sur 60 000 lignes coupées ; requête de 60 Ko 88 ms et `/healthz` 120 ms sous charge (2 397 et 8 685 ms avec le premier jet) ; 158 tests passés. |
-| `claude/dvf-tables-rangees` | Tables `dvf_h3` et `dvf` triées à la construction | Agent relancé, non relue. |
-| `claude/avertissement-vente-stocke` | `scoring.sale_warning` recalculé pour chaque annonce de chaque réponse | Agent terminé (`3cd0f14`). Relue et vérifiée : 1 200 000 comparaisons avec `sale_warning` de `main`, 0 écart ; 3 000 ventes ordinaires 148,6 ms → 1,4 ms ; 332 tests passés. Pas de version de schéma. |
+Toutes partent de `afdd64d` (`main`, inchangé au 29). Copies de travail locales sous
+`.claude/worktrees/agent-<id>`. Si la machine a été recyclée, elles sont perdues :
+`git fetch origin <branche> && git worktree add <dossier> <branche>`, puis dans la
+copie `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"`.
 
-Ajoutée le 29 : `claude/vente-comparable-espaces` (agent en cours), pour l'écart entre
-`data.comparable_sql()` (RE2, `\s` ASCII) et `scoring.sale_warning` (Python) sur les
-espaces insécables.
+| Branche | HEAD sur GitHub | Copie (`agent-…`) | Relue et vérifiée par la session | Étape 4 |
+|---|---|---|---|---|
+| `claude/recherche-plein-texte` | `683c135` | `a78292c1b6255b195` | oui | `lint-py` vert ; reste tout le reste |
+| `claude/chat-une-reponse-a-la-fois` | `47df032` | `a4b03ff6d49772eba` | oui | `lint-py` vert ; reste tout le reste |
+| `claude/api-multi-processus-redis` | `5a5b19a` | `a4e8cc71621ee0b4b` | oui | pas commencée |
+| `claude/journaux-url-sortantes` | `e497cd1` | `a3202ac4f041a2cf3` | oui | `lint-py` vert ; reste tout le reste |
+| `claude/avertissement-vente-stocke` | `3cd0f14` | `a27b03917cad4edf6` | oui | `lint-py` vert ; reste tout le reste |
+| `claude/duckdb-curseurs` | `0763bfe` | `afd8418e748be3e0f` | oui | pas commencée |
+| `claude/communes-ligatures` | `82ef1db` (WIP) | `ab65745e50a580538` | oui jusqu'à `6705b31` ; `fac0ffc` et `82ef1db` **non** | pas commencée ; travail inachevé |
+| `claude/dvf-tables-rangees` | `134ff34` | `aa3600d598b76fa43` | **non** | pas commencée |
+| `claude/vente-comparable-espaces` | `5647c46` (WIP) | `a2d130022a0da4cf0` | **non** | pas commencée ; travail inachevé |
+| `claude/clickhouse-lot-1` | `3b307fd` | `a2b2256666b5fdc13` | oui | **en réserve, pas de PR** |
+
+## Ce que chaque branche fait, en une ligne
+
+- **recherche** : index de mots SQLite (FTS5) devant la confirmation par expression
+  régulière ; 2,4 à 26 fois plus rapide sur 300 000 annonces, mêmes pages.
+- **chat** : une seule réponse en cours par conversation (index unique partiel), file
+  de 5 et quota non contournables par des envois simultanés (`quota.held`).
+- **Redis** : limites de débit et relais du chat partagés entre processus API
+  (`ARPENT_REDIS_URL`, absent = comportement inchangé) ; refus en 503 si Redis tombe.
+- **journaux** : plus de secret ni de donnée personnelle dans les journaux via les URL
+  (`logs.scrub`), lignes de plus de 16 000 caractères coupées (`logs.bounded`).
+- **avertissement** : `scoring.sale_warning` lit la marque stockée `sale_read` au lieu
+  de relire le texte ; 3 000 ventes ordinaires 148,6 ms → 1,4 ms.
+- **curseurs** : un curseur DuckDB par lecture (plus de verrou global), une seule
+  connexion au fichier DVF par processus (`duck.reader`), corrige `lbc already exists`.
+- **communes** : communes à ligature (« œ »), clé de nom commune à Python et DuckDB,
+  `dvf_named` par codes INSEE mis en cache, libellé de ville à code postal.
+- **tri DVF** : tables `dvf` et `dvf_h3` rangées à la construction ; gain principal de
+  débit de la carte.
+- **vente comparable** : accorder `data.comparable_sql()` (RE2) avec
+  `scoring.sale_warning` (Python).
+- **ClickHouse** : première tranche (`ARPENT_CLICKHOUSE_URL`), dormante sans variable.
+
+## Reprendre : la marche à suivre
+
+Ordre de fusion prévu, **une PR à la fois**, chacune fusionnée en *squash* dès que la
+CI de GitHub est verte, la suivante remise à jour sur `main` (fusion de `main` dans la
+branche, jamais de force-push) :
+
+1. recherche plein texte
+2. chat
+3. Redis (y raccorder `give_back`, voir « Points à ne pas oublier »)
+4. journaux
+5. avertissement de vente
+6. curseurs DuckDB
+7. puis, une fois finies, relues et montrées : tri DVF, communes, vente comparable
+
+Pour chaque branche, dans sa copie de travail :
+
+1. Postgres 16 jetable : binaires dans `/usr/lib/postgresql/16/bin`, lancés par
+   l'utilisateur `postgres` (`su postgres -s /bin/sh -c …`), dossier sous `/var/tmp`
+   (le scratchpad ne lui est pas accessible) : `initdb -A trust -U arpent -D <dossier>`,
+   `pg_ctl -D <dossier> -o '-p 55441 -c listen_addresses=127.0.0.1 -k <dossier>' start`,
+   `createdb`. Exporter `ARPENT_TEST_POSTGRES_URL`. L'arrêter et le supprimer après.
+2. `.venv/bin/python scripts/verify.py lint-py test-py integration` (partie Python).
+   Les tests Postgres en série, jamais `-n` contre une seule base.
+3. Dans le clone principal, branche extraite en `--detach`, après `npm ci` dans
+   `frontend/` (fait le 29, à refaire si la machine a changé) :
+   `.venv/bin/python scripts/verify.py test-front build e2e security lint-workflows`.
+   `security` et `lint-workflows` demandent Docker (`dockerd` à relancer à la main, il
+   ne tourne pas au démarrage) et un clone complet, pas un worktree. Dire nommément
+   toute étape `NOT RUN`.
+4. `.venv/bin/python scripts/mutate_diff.py --max-children 2` (ou par lots
+   `--shard i/N` ; `--plan` donne N). Chaque survivant est tué par un test ou justifié
+   dans le code (`# equivalent mutant: <raison>`).
+5. PR : `gh api repos/WardenPro/arpent/pulls` (titre court ; description : quoi,
+   pourquoi, ce qui a été vérifié), puis `subscribe_pr_activity`, puis fusion
+   `gh api -X PUT repos/WardenPro/arpent/pulls/<n>/merge -f merge_method=squash`.
+   Prévenir le propriétaire à chaque PR ouverte et à chaque fusion.
+
+Pièges vus :
+
+- **Faux échecs sous charge** : les tests de propriété (Hypothesis) ont une limite de
+  200 ms par cas en local et aucune sur la CI ; `CI=true` charge le profil de la CI.
+  Les tests du front ont une limite de 5 s par test : sous charge, 22 tests sur 1 597
+  ont échoué par délai dépassé sur la branche recherche (ni un défaut, ni un succès :
+  à refaire machine calme). `tests/test_url_safety.py` a échoué une fois de la même
+  façon sur la branche curseurs, puis 44 passés relancé seul.
+- Chaque copie de travail a son `.venv` : celui du clone principal teste le code du
+  clone principal.
+- CodeGraph est absent de ce clone : `Grep`/`Read` directement.
+- Le serveur MCP `arpent` n'a pas de données ici (`artifacts/dvf.duckdb` manque).
+- Les bancs du scratchpad (16 Go) sont perdus au recyclage : les chiffres utiles sont
+  dans cette note.
+
+## Comptes rendus des sous-agents à la coupure
+
+### Étape 4 lancée, non terminée (rien à committer, HEAD inchangés)
+
+- **recherche** : `lint-py` vert. `test-py` arrêté à 6 % sans échec. `integration` non
+  lancée. Mutation coupée pendant « Running stats », aucun mutant testé ; plan :
+  281 lignes, 5 lots. Survivants attendus par l'agent dans `arpent/wordindex.py`, non
+  vus tourner : `decode("UTF-8")` dans `_text`, `timeout` et `isolation_level` des
+  `sqlite3.connect`, `MAX_STALE + 2` dans `lookup`.
+- **chat** : `lint-py` passé. `test-py` interrompu deux fois (7 %, 2 %) sans échec.
+  `integration` verte auparavant sur ce même HEAD (16 passés, `alembic check` sans
+  écart). Mutation : seul `--plan` a tourné, 65 lignes, 2 lots (`a_question_left`,
+  `out_of_questions`, `Exhausted.__init__`, `require`, `enqueue`, `_fire`, `fire_due`,
+  `begin` ; `held`, `post_message` et `create_run`, décorées, ne sont pas mutées).
+- **journaux** : `lint-py` vert. `test-py` interrompu vers 5 % sans échec (30 tests
+  par minute sous charge, soit environ 3 h). `integration` non lancée. Mutation :
+  107 mutants sur `arpent/logs.py`, coupée pendant les statistiques, aucun testé.
+- **avertissement** : `lint-py` vert. `test-py` tué vers 8 % sans échec. `integration`
+  et mutation non lancées (9 mutants faits à la main la veille, tous tués).
+
+### Communes (`82ef1db`, inachevé)
+
+- **Le défaut du libellé existe**, reproduit par le vrai parseur leboncoin : la ville
+  est stockée « Nantes 44000 ». « Nantes » rendait 0 annonce sur 6 dans l'explorateur,
+  `rental_yield(city=…)`, `coverage.by_name` et `map_communes.place` ; `rent_market`
+  n'en comptait que 3 sur 5.
+- `insee_code` n'est rempli à l'écriture que si l'écrivain a le fichier DVF ; la part
+  réelle en production n'est pas mesurée.
+- **Fait** : `fac0ffc`, `duck.town_key` (Python) et `duck.town_sql` (DuckDB) partagent
+  les mêmes motifs, test de propriété à 8 000 exemples. `82ef1db`, le filtre `city` de
+  l'explorateur et `coverage.by_name` passent par `duck.town_match`, 7 tests rouges
+  avant et verts après. Page filtrée par ville, CPU médian : 163 → 77 ms sur
+  20 000 annonces, 1 593 → 399 ms sur 200 000 (machine chargée, ordres de grandeur).
+- **Reste à faire** : `yields.commune_rentals` (et le repli des ventes quand la ville
+  vient du libellé), `rent_market.py`, `tools/map_communes.place`, chacun avec son
+  test. Suite ciblée de l'agent sur l'état committé en `82ef1db` : 450 tests passés
+  (`test_commune_names`, `test_coverage`, `test_cache_search`, `test_api_listings`,
+  `test_regression_listings`). Le filtre `city` des voitures reste évalué par annonce.
+
+### Tri DVF (`134ff34`, tout committé, pas relu)
+
+- **Lectures** : départage des égalités partout (`ORDER BY n DESC, dvf_h3.cell`, etc.).
+- **Builders** : `dvf_h3` rangée par `(res, cell)`, index `dvf_h3_res_bbox` supprimé
+  (jamais lu, 107 Mo pour une table de 123 Mo) ; `dvf` rangée par
+  `code_commune, id_parcelle, date_mutation`, département par département.
+- **Bases existantes** : fonctionnent sans rien faire ; `arpent-init` les range sur sa
+  copie sans rien télécharger ; `--tidy` dans les deux builders.
+- **Tests** : 228 passés sur les fichiers touchés, 60 sur `test_bootstrap.py`, ruff
+  vert. `tests/test_row_order.py` : 16 lectures identiques sur base rangée et non
+  rangée, alors que 11 diffèrent avec les requêtes de `main`.
+- **Chiffres de l'agent** (France entière, 20 M de lignes, machine chargée) : cellules
+  d'une vue 72 → 6 ms de CPU, 8 → 97 requêtes/s à 1 client, 10 → 110 à 32 clients.
+  Ventes : autour d'un point 127 → 30 groupes lus, commune 19 → 3, parcelle 15 → 2.
+  Base 1,41 → 0,94 Go. Ranger une base existante : 154 s, moins de 806 Mo de mémoire,
+  2,3 Go de disque à côté. Le tri ajoute 97 s à 172 s d'ingestion.
+- **Reste** : débit à 1, 4, 16, 32 clients sur la base des nouveaux builders ; mesure
+  avec `claude/duckdb-curseurs` (fusion d'essai sans conflit, script prêt, pas
+  lancé) ; builders sur DuckDB 1.1.3 ; coût d'un rafraîchissement ; la doc cite une
+  seule vue de Lyon, pas une moyenne.
+
+### Vente comparable (`5647c46`, inachevé, aucun test écrit)
+
+- **Reproduit** : les trois cas divergent sur `main` ; sur 20 000 annonces
+  synthétiques, SQL et Python diffèrent sur 110 ventes.
+- **Écarts** : `\s`, `\w`, `\d`, `\b` sont ASCII en RE2 ; `(?i)` de RE2 ignore « İ » et
+  « ı » ; le titre d'acheteur est touché aussi ; `kind` ou prix NULL donnent NULL en
+  SQL là où Python n'avertit pas. Écart d'algorithme lu dans le code, non reproduit :
+  la coupe des mentions niées n'est pas ce que fait `_mention`.
+- **Fait** : `arpent/sale_sql.py` dérive le SQL des motifs de `scoring` ;
+  `comparable_sql()` l'utilise ; `sale_warning` est intact. Les 27 cas de la
+  reproduction concordent, ruff passe.
+- **Justesse** : sur les 20 000 annonces, SQL et Python comptent tous deux 19 303
+  ventes comparables (19 193 contre 19 303 avant). 328 tests existants passés.
+- **Régression de coût à traiter avant de montrer** (20 000 annonces, avant → après) :
+  toutes non lues 220 → 307 ms ; toutes lues par le store 61 → 82 ms ; coût fixe par
+  requête 37 → 76 ms, payé même quand le store a tout lu. Cause pas encore cherchée.
+- **Reste** : cette régression, le test de propriété `hypothesis`, le balayage
+  Unicode, les tests qui tuent les mutants, la liste des autres paires Python/SQL
+  (`keywords.py`, `commune_sql`).
 
 ## Mesures faites par la session principale
 
-- **Carte, 4 M de ventes synthétiques, 16 clients** : DuckDB actuel 26 req/s ; sans le
-  verrou seul 34 ; ClickHouse 80 ; DuckDB avec table triée par `(res, cell)` 156. À
-  1 client : 66, 75, 80, 190. Mêmes lignes sur 300 vues pour les six variantes.
-  Conclusion : le tri des tables est le gain principal, ClickHouse n'apporte rien à
-  cette taille.
+- **Carte, 4 M de ventes synthétiques** (req/s à 1 client / 16 clients) : DuckDB actuel
+  66 / 26 ; sans le verrou seul 75 / 34 ; ClickHouse 80 / 80 ; DuckDB avec table triée
+  par `(res, cell)` 190 / 156. Le tri est le gain principal ; ClickHouse n'apporte rien
+  à cette taille.
 - **Connexion** : 30 mauvais mots de passe au même instant, 30 vérifiés sur `main`,
-  5 sur la branche Redis (25 refusés en 429).
-- **Curseurs** : pendant une lecture de 2,7 s, une lecture rapide attendait 2,3 s sur
-  `main`, 0,5 à 9 ms sur la branche ; 8 lecteurs pendant 6 remplacements du fichier
-  DVF, aucune erreur.
-- **Recherche** (300 000 annonces) : 2,4 à 26 fois plus rapide selon la requête, mêmes
-  pages ; test différentiel indépendant, 6 graines × 600 recherches identiques.
-- **Journaux** : 9 secrets ou données personnelles visibles sur `main`, aucun sur la
-  branche.
+  5 sur la branche Redis (25 refusés en 429). Sans Redis : 5 678 tests passés.
+- **Curseurs** : pendant une lecture lente, une lecture rapide attendait 2,3 s sur
+  `main`, 0,5 à 9 ms sur la branche. Carte + lectures de référence + lectures
+  imbriquées pendant 6 remplacements du fichier : aucune erreur ni blocage sur la
+  branche ; sur `main` le même essai lève `database with name "lbc" already exists`.
+  78 fichiers de tests : 3 685 passés, 1 faux échec sous charge.
+- **Recherche** : test différentiel indépendant, 6 graines × 600 recherches identiques.
+- **Chat** : les 10 tests de course échouent sur `8c479c6` et passent sur la branche
+  (SQLite et Postgres 16) ; 16 tests Postgres en série, 502 sur SQLite.
+- **Journaux** : 9 secrets visibles sur `main`, 0 sur la branche ; 50 716 formes
+  adverses de 64 000 caractères, la plus lente 35 ms ; 0 fuite sur 60 000 lignes
+  coupées ; requête de 60 Ko 88 ms et `/healthz` 120 ms sous charge (2 397 et 8 685 ms
+  avec le premier jet) ; 158 tests passés.
+- **Avertissement** : 1 200 000 comparaisons avec `sale_warning` de `main`, 0 écart ;
+  332 tests passés.
+- **Communes** (jusqu'à `6705b31`) : `dvf_named` 3,7 ms contre 15,6 ms pour le
+  `LOWER` de `main` sur 7 M de ventes (premier appel 292 ms) ; nom inconnu : zéro
+  vente en 1,3 ms ; remplacement du fichier vu. 83 fichiers : 4 249 tests passés.
 
-## Défauts ouverts
+## Points à ne pas oublier
 
-- **`claude/journaux-url-sortantes`** : `logs.scrub("a." * 50_000)` prend 6,1 s. Une
-  requête anonyme `GET /` + `"a." * 30000` prend 2,4 s au lieu de 27 ms, et `/healthz`
-  8,7 s pendant quatre requêtes de ce genre. Cause : le préfixe de schéma de `_URL`
-  (`[A-Za-z][A-Za-z0-9+.-]*://`) rebalaie la ligne depuis chaque frontière de mot.
-  Renvoyé à l'agent ; à refaire si son correctif n'est pas dans la branche.
-- **`logs.scrub` quadratique** : corrigé et vérifié le 29 (voir le tableau).
-- **Numéro de menace T29** pris par deux branches (Redis et journaux) dans
-  `docs/THREAT_MODEL.md` : la seconde fusionnée passe en T30.
-- **Conflits de fusion connus** : Redis × ClickHouse sur neuf fichiers
-  (`.github/workflows/ci.yml`, `deploy/compose.yml`, `scripts/verify.py`,
-  `tests/test_verify.py`, `tests/conftest.py`, `pyproject.toml`, trois docs) ;
-  communes × ClickHouse sur `arpent/web/data.py`. `SCHEMA_VERSION` de `arpent/store.py`
-  passe à 13 dans la branche recherche : toute autre branche qui migre le schéma est à
-  renuméroter.
-- **Signalés par l'agent des communes, confiés au même agent dans la même branche** : une ville
-  tapée autrement que le libellé du site renvoie 0 annonce depuis le cache
-  (`arpent/freshness.py`) ; `store.query_cohort_immo` compare avec `LOWER` de SQLite,
-  ASCII seulement (« épinal » ne trouve pas « Épinal ») ; filtre `city` des voitures
-  sensible à « œ » et aux tirets ; `rental_yield(city=…)` compte les homonymes d'autres
-  départements. S'y ajoute un écart entre `commune_key` (Python) et `commune_sql`
-  (DuckDB) sur l'espace insécable.
-- **Branche chat × branche Redis** : aucun conflit de lignes, mais un refus tardif de
-  quota (levé par `begin` ou `enqueue`) sort du `try` où la branche Redis rend la
-  tentative (`give_back`) : à raccorder à la fusion de la seconde.
+- **Conflits de fusion connus** (`git merge-tree`, à refaire sur les HEAD finals) :
+  curseurs × communes sur `arpent/duck.py` ; communes × tri DVF sur
+  `arpent/web/data.py` ; journaux × Redis sur `docs/THREAT_MODEL.md` (la seconde
+  fusionnée renumérote sa menace en T30). Les autres paires parmi les six premières
+  fusionnent proprement. ClickHouse, en réserve, entrerait en conflit avec Redis (neuf
+  fichiers) et communes.
+- **`SCHEMA_VERSION`** de `arpent/store.py` passe à 13 dans la branche recherche :
+  toute branche suivante qui migre le schéma est à renuméroter.
+- **Chat × Redis** : pas de conflit de lignes, mais un refus tardif de quota (levé par
+  `begin` ou `enqueue`) sort du `try` où la branche Redis rend la tentative
+  (`give_back`) : à raccorder dans la seconde fusionnée.
+- **Vente comparable × avertissement** : les deux touchent à la lecture d'une vente
+  (`scoring.sale_warning`, `web/data.py`) ; vérifier la fusion.
+- **Non vérifié nulle part** : le relais du chat entre deux vrais processus API dans
+  un navigateur ; les jobs CI Redis sur GitHub.
 
-## Décisions qui reviennent au propriétaire
+## Problèmes rencontrés et leur état
 
+| Problème | État |
+|---|---|
+| Verrou DuckDB unique, recherche par balayage, API mono-processus | résolus (curseurs, recherche, Redis) |
+| Deux réponses simultanées par conversation, file et quota contournables | résolus (chat) |
+| Limites de connexion dépassables par envois simultanés | résolu (Redis) |
+| Secrets dans les journaux, filtre quadratique | résolus (journaux) |
+| Communes à « œ », `dvf_named` lent, cache par ville, cohorte, voitures | résolus (communes) ; les trois derniers relus, pas réessayés par la session |
+| `lbc already exists` après un remplacement du fichier, connexion rouverte par appel | résolus (curseurs) |
+| `sale_warning` recalculé par annonce | résolu (avertissement) |
+| Tables `dvf` / `dvf_h3` non rangées | corrigé sur la branche tri DVF, **à relire** |
+| Libellé de ville à code postal (« Nantes 44000 ») | à moitié corrigé (communes, `82ef1db`) : restent `yields`, `rent_market`, `map_communes` |
+| `comparable_sql()` et `sale_warning` en désaccord | correctif en cours (`5647c46`), sans tests : **à finir** |
+| `any_value(nom_commune)` : libellés non reproductibles, 343 codes INSEE à deux graphies (aussi dans `build_h3.py`) | signalé par l'agent du tri, **à confier** |
+| `docker/dvf/Dockerfile` ne copie pas `build_h3.py` | signalé par l'agent du tri, **à confier** |
+| Requête de la liste notée > 3 s pour ~1 500 annonces (banc de l'agent curseurs) | signalé, à mesurer après le tri DVF, **à confier** |
+| `sale_warning` : environ 105 µs par annonce sans marque | couvert par la branche avertissement |
+| Tests de propriété instables sous charge | expliqué (limite Hypothesis locale), rien à faire |
+
+## Décisions qui reviennent encore au propriétaire
+
+- Trace de débogage de l'assistant active par défaut (`ARPENT_ASSISTANT_TRACE`) : elle
+  écrit questions, réponses et résultats d'outils dans les journaux. La couper par
+  défaut ? (recommandé : oui)
 - Communes homonymes (`rental_yield(city=…)`, `price_history`) : répondre « N communes
-  s'appellent X » au lieu d'un chiffre mélangé ; change la forme d'une réponse d'outil.
-- `scoring.text_penalties` pèse trois fois plus que `sale_warning` dans la liste notée ;
-  le stocker à l'indexation demande une colonne et une version de schéma.
-
-- Ouvrir la PR de la recherche plein texte.
-- ClickHouse : garder en réserve (recommandé) ou fusionner le lot 1 dormant.
-- Redis : refus en 503 quand Redis ne répond pas ; au-delà de cinq connexions
-  simultanées depuis une même adresse IP, les suivantes reçoivent 429 et réessaient.
-- Trace de débogage de l'assistant active par défaut (`ARPENT_ASSISTANT_TRACE`), qui
-  écrit questions, réponses et résultats d'outils dans les journaux : la couper par
-  défaut ?
+  s'appellent X » au lieu d'un chiffre mélangé ? Change la forme d'une réponse d'outil.
+- `scoring.text_penalties` pèse trois fois plus que `sale_warning` dans la liste
+  notée : le stocker à l'indexation demande une colonne et une version de schéma.
 - Jetons d'invitation et de réinitialisation dans le chemin des liens (historique du
-  navigateur) : les déplacer demande de toucher au front.
-- Communes : garder les quatre commits dans une seule PR ; développer « St » en
-  « Saint » pour tous les outils.
+  navigateur) : les déplacer touche au front.
+- Redis : refus en 503 quand Redis ne répond pas ; Redis ou Valkey ; à la sixième
+  connexion simultanée d'une même adresse, réponse 429.
+- Chat : doublons fermés en `error` ou en `stopped` ; comportement de l'ancienne API
+  pendant un déploiement.
+- Communes : tout garder dans une seule PR ; développer « St » en « Saint » pour tous
+  les outils ; changement de clé de zone (une lecture payante anticipée par zone au
+  déploiement).
+- Tri DVF : ordre retenu par commune puis parcelle ; une variante « département puis
+  courbe » fait 14 % de mieux sur les rectangles et 2,5 fois moins bien sur les
+  communes.
+- Vente comparable : relever le plancher `duckdb>=1.1` (la syntaxe des lambdas change
+  entre 1.3 et 2.0) ; la première requête d'un processus paie une fois 0,2 à 0,5 s.
