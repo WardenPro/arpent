@@ -259,16 +259,18 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
         # L'indexeur n'écrit pas `insee_code` : une location indexée ne porte
         # que sa ville et son département. Sans ce repli, le rendement d'une
         # commune demandé par son code (le dossier) ne voyait aucune location.
+        named, labels = town_match(name)
         where.append(
             "(insee_code = ? OR (insee_code IS NULL AND department = ?"
-            f" AND {town_match()}))")
-        params += [insee, _department_of(insee), *[town_key(name)] * 2]
+            f" AND {named}))")
+        params += [insee, _department_of(insee), *labels]
     elif insee:
         where.append("insee_code = ?")
         params.append(insee)
     else:
-        where.append(town_match())
-        params += [town_key(city)] * 2
+        named, labels = town_match(city)
+        where.append(named)
+        params += labels
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
@@ -320,7 +322,7 @@ def commune_yield(
     code = insee or rent.get("insee") or (_insee_of(town_name(city)) if city else None)
     # An ad's `city` is the label of its site: its town alone names the commune.
     # « St-Louis » is a shorthand DVF does not write: the asked name serves then.
-    commune = town_name(rent.get("city"))
+    commune: Optional[str] = town_name(rent.get("city"))
     if not commune or (city and commune_key(commune) != town_key(commune)):
         commune = city
     n_rent = int(rent["n_rent"] or 0)

@@ -18,8 +18,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sqlite3
 import threading
 import time
+from pathlib import Path
 from typing import Any, Literal, Optional
 
 from .duckdb_ext import load_extension
@@ -264,21 +266,66 @@ def commune_match(column: Literal["commune", "city"]) -> str:
     return f"({commune_sql(column)} = ? OR {commune_sql(column, parent=True)} = ?)"
 
 
-def town_match(*, parent: bool = True) -> str:
-    """WHERE fragment over the ads (`lbc.listings`, or rows that kept its
-    `city`): those of the town whose `town_key` is bound. With `parent`, bind it
-    twice: an arrondissement then also answers for Paris, Lyon or Marseille.
+# The town of each label of the listings cache, kept for the process and read
+# again once anyone, in any process, has committed to the file: `PRAGMA
+# data_version` of a connection that never writes says so.
+_Labels = dict[str, tuple[str, str]]  # label -> (town, the city of an arrondissement)
+_watched: Optional[tuple[tuple[str, int], Any]] = None  # (file, its connection)
+_labels: tuple[Optional[int], _Labels] = (None, {})  # (data_version, labels)
+_labels_lock = threading.Lock()
 
-    The key is computed once per label, not per ad: `town_sql` costs some ten
-    microseconds a row, and the ads of a cache share a few thousand labels.
-    MATERIALIZED keeps the key above the grouping, off the rows.
+
+def town_labels() -> _Labels:
+    """The two town keys (`town_sql`) of every label `lbc.listings.city` holds.
+
+    A label's keys are computed once: `town_sql` costs some microseconds a row
+    and a cache holds thousands of labels, few of them new after a scrape."""
+    global _watched, _labels
+    with _labels_lock:
+        try:
+            file = (str(LISTINGS_DB), os.stat(LISTINGS_DB).st_ino)
+        except OSError:
+            return {}
+        if _watched is None or _watched[0] != file:
+            if _watched is not None:
+                _watched[1].close()
+            # The open connection pins the inode: a new file cannot take it.
+            uri = Path(LISTINGS_DB).resolve().as_uri() + "?mode=ro"
+            _watched = (file, sqlite3.connect(uri, uri=True, check_same_thread=False))
+            _labels = (None, {})
+        # Before reading: a commit in between is then seen at the next call.
+        version = _watched[1].execute("PRAGMA data_version").fetchone()[0]
+        if _labels[0] != version:
+            # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+            stored = [r["city"] for r in query(
+                "SELECT city FROM lbc.listings WHERE city IS NOT NULL GROUP BY city")]
+            known = _labels[1]
+            new = [label for label in stored if label not in known]
+            if new:
+                town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+                parent = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+                # B608: two fixed fragments, the labels are bound.
+                rows = query(f"SELECT city AS label, {town} AS town, {parent} AS parent "  # nosec B608
+                             "FROM (SELECT unnest(?) AS city)", (new,))
+                known = known | {r["label"]: (r["town"], r["parent"]) for r in rows}
+            _labels = (version, {label: known[label] for label in stored})
+        return _labels[1]
+
+
+def town_match(name: Optional[str], *, parent: bool = True) -> tuple[str, list[list[str]]]:
+    """WHERE fragment over the ads (`lbc.listings`, or rows that kept its
+    `city`) and the values it binds: those of the town `name` (see `town_key`).
+    With `parent`, an arrondissement also answers for Paris, Lyon or Marseille.
     """
-    town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
-    city = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
-    named = f"({town} = ? OR {city} = ?)" if parent else f"{town} = ?"
+    key = town_key(name)
+    labels = [label for label, (town, city) in town_labels().items()
+              if key == town or (parent and key == city)]
+    if not labels:
+        # equivalent mutant: SQL keywords are case-insensitive
+        return "FALSE", []
+    # One list, not one marker per label: DuckDB is slow to bind thousands.
     # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
-    labels = "SELECT city FROM lbc.listings GROUP BY city"
-    return f"city IN (WITH labels AS MATERIALIZED ({labels}) SELECT city FROM labels WHERE {named})"
+    return "city IN (SELECT unnest(?))", [labels]
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:

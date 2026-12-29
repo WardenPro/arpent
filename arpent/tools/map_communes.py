@@ -33,7 +33,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import departements, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, query, town_key, town_match
+from ..duck import as_bool, commune_key, commune_match, furnished_sql, query, town_match
 from ..web import data
 from . import cache_search, map_reference
 
@@ -412,12 +412,13 @@ def place(name: str) -> Optional[dict[str, Any]]:
     rows = query(_PLACE_SQL, (commune_key(name),) * 2)
     if not rows or rows[0]["lat"] is None:
         # The ads file their town under the label of their site.
+        named, labels = town_match(name)
         rows = query(
             f"""SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
                        avg(lat) AS lat, avg(lng) AS lng
                 FROM lbc.listings WHERE removed_at IS NULL AND kind IN ('for_sale', 'for_rent')
-                  AND lat IS NOT NULL AND lng IS NOT NULL AND {town_match()}""",  # nosec B608
-            (town_key(name),) * 2,
+                  AND lat IS NOT NULL AND lng IS NOT NULL AND {named}""",  # nosec B608
+            tuple(labels),
         )
     row = rows[0] if rows else None
     if not row or row["lat"] is None:

@@ -23,7 +23,7 @@ import statistics
 from typing import Any, Optional
 
 from . import market, rents, yields
-from .duck import as_bool, furnished_sql, query, town_key, town_match, town_name
+from .duck import as_bool, furnished_sql, query, town_match, town_name
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -77,8 +77,7 @@ def _comparables(row: dict, department: Optional[str]) -> list[dict]:
         near = "(d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?)"
         near_params = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
     # The town of the ad, whatever its site and the others' write after it.
-    city = town_key(row.get("city"))
-    same_city = town_match()
+    same_city, city_labels = town_match(row.get("city"))
     # equivalent mutant: SQL keywords and column names are case-insensitive
     like_it = " AND ".join(where)
     rows = query(
@@ -93,7 +92,7 @@ def _comparables(row: dict, department: Optional[str]) -> list[dict]:
                    coalesce(department = ? AND {same_city}, FALSE) AS in_commune
             FROM d WHERE department = ? OR {near}
             ORDER BY dist_m NULLS LAST, id""",
-        (*params, department, department, city, city, department, *near_params),
+        (*params, department, department, *city_labels, department, *near_params),
     )
     for r in rows:
         r["furnished"] = as_bool(r["furnished"])

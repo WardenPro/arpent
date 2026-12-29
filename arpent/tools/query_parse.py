@@ -408,37 +408,40 @@ def _communes(phrases: list[str]) -> dict[str, str]:
     (`duck.town_key`). The longest match still wins in _city."""
     if not phrases:
         return {}
-    from ..duck import commune_sql, query, town_key, town_name, town_sql
+    from ..duck import commune_sql, query, town_key, town_labels, town_name
 
     # Only the fixed SQL for the columns is interpolated. The phrases are bound below.
     name = commune_sql("commune", parent=True)  # equivalent mutant: DuckDB ignores identifier case
-    town = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
     towns = {phrase: town_key(phrase) for phrase in phrases}
-    # Grouped first: each name is keyed once, not once per sale cell or ad.
+    wanted = set(towns.values())
+    # The labels of the ads that name one of those towns, each with its key.
+    named = {label: city for label, (_, city) in town_labels().items() if city in wanted}
+    # DVF's names grouped first: each is keyed once, not once per sale cell.
     rows = query(
         f"""WITH communes AS MATERIALIZED (
                 SELECT commune, sum(n) AS weight FROM dvf_h3 WHERE res = 8 GROUP BY commune
-            ), labels AS MATERIALIZED (
-                SELECT city, count(*) AS weight FROM lbc.listings
-                WHERE kind IN ('for_sale', 'for_rent') AND removed_at IS NULL GROUP BY city
             ), names AS MATERIALIZED (
                 SELECT commune, {name} AS name, weight, 0 AS source FROM communes
-                UNION ALL
-                SELECT city, {town}, weight, 1 FROM labels
             )
-            SELECT commune, name, source FROM names
-            WHERE (source = 0 AND name IN (SELECT unnest(?)))
-               OR (source = 1 AND name IN (SELECT unnest(?)))
+            SELECT commune, name, source, weight FROM names
+            WHERE name IN (SELECT unnest(?))
+            UNION ALL
+            SELECT city, NULL, 1, count(*) FROM lbc.listings
+            WHERE kind IN ('for_sale', 'for_rent') AND removed_at IS NULL
+              AND city IN (SELECT unnest(?::VARCHAR[])) GROUP BY city
             ORDER BY source, weight DESC, commune""",  # nosec B608
-        (phrases, list(towns.values())),
+        (phrases, list(named)),
     )
     dvf: dict[str, str] = {}
     ads: dict[str, str] = {}
     for r in rows:
-        names, spelled = (ads, town_name(r["commune"])) if r.get("source") else (dvf, r["commune"])
+        if r.get("source"):
+            names, key, spelled = ads, named[r["commune"]], town_name(r["commune"])
+        else:
+            names, key, spelled = dvf, r["name"], r["commune"]
         # equivalent mutant: re.I ignores the case of the arrondissement suffix in the pattern.
-        names.setdefault(r["name"], re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "",
-                                           spelled, flags=re.I))
+        names.setdefault(key, re.sub(r"\s+\d+(?:er|e|eme)?\s+arrondissement$", "",
+                                    spelled, flags=re.I))
     return {phrase: dvf.get(phrase) or ads[key] for phrase, key in towns.items()
             if phrase in dvf or key in ads}
 

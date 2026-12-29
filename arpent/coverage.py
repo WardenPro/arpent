@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
 from . import insee
-from .duck import has_listing_column, query, town_key, town_match
+from .duck import has_listing_column, query, town_match
 
 DAY = 86400
 FULL_READ_DAYS = 30
@@ -54,7 +54,7 @@ class Commune:
     name: str
     codes: frozenset[str]  # INSEE; several for a name borne by several communes
     where: str  # its ads, over lbc.listings
-    params: tuple[str, ...]
+    params: tuple[Any, ...]
 
 
 def _codes_of(name: str) -> frozenset[str]:
@@ -73,8 +73,8 @@ def _postcodes(codes: frozenset[str]) -> set[str]:
 
 def by_name(city: str) -> Commune:
     """The town as the explorer's `city` filter reads it."""
-    # equivalent mutant: SQL column names are case-insensitive
-    return Commune(city, _codes_of(city), town_match(), (town_key(city),) * 2)
+    named, labels = town_match(city)
+    return Commune(city, _codes_of(city), named, tuple(labels))
 
 
 def by_code(code: str) -> Commune:

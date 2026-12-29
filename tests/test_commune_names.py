@@ -978,3 +978,80 @@ def test_the_parser_spells_a_town_as_its_ads_do_without_their_tail(
     _publish("68", _lbc_rental(400, label))
     assert query_parse.dvf_commune_lookup(typed) == spelled
     assert query_parse.parse(f"maison {typed}")["filters"]["city"] == spelled
+
+
+# The labels of the cache are kept for the process: whoever writes is seen.
+
+def _matched(town: str) -> set[str]:
+    named, params = duck.town_match(town)
+    # B608: `named` is a fixed fragment, its values are bound.
+    return {r["id"] for r in duck.query(f"SELECT id FROM lbc.listings WHERE {named}",  # nosec B608
+                                        tuple(params))}
+
+
+def test_an_ad_indexed_under_a_new_label_is_found_at_once(labelled):
+    assert _matched("Nantes") == NANTES
+    _publish("44", _lbc_rental(400, "Nantes 44100 Chantenay"),
+             _lbc_rental(401, "Rezé 44400"))
+    assert _matched("Nantes") == NANTES | {"400"}
+    assert _matched("reze") == {"401"}
+    assert query_parse.dvf_commune_lookup("reze") == "Rezé"
+
+
+def test_a_label_rewritten_by_another_program_is_read_again(labelled):
+    assert _matched("Rezé") == set()
+    other = sqlite3.connect(duck.LISTINGS_DB)
+    other.execute("UPDATE listings SET city = 'Rezé 44400' WHERE id = '100'")
+    other.commit()
+    other.close()
+    assert (_matched("Rezé"), _matched("Nantes")) == ({"100"}, NANTES - {"100"})
+
+
+def test_a_label_is_keyed_once_however_often_the_cache_changes(labelled, monkeypatch):
+    keyed: list = []
+    read = duck.query
+
+    def spy(sql, params=()):
+        if "unnest(?) AS city" in sql:
+            keyed.append(sorted(params[0]))
+        return read(sql, params)
+
+    duck.town_labels()
+    monkeypatch.setattr(duck, "query", spy)
+    for _ in range(3):
+        assert _matched("Nantes") == NANTES
+    assert keyed == []
+    # A commit with no new label: the labels are read again, none is keyed.
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET price = price + 1")
+    assert _matched("Nantes") == NANTES and keyed == []
+    _publish("44", _lbc_rental(400, "Rezé 44400"))
+    assert _matched("Reze") == {"400"} and keyed == [["Rezé 44400"]]
+    # A label no ad holds any more is forgotten.
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("DELETE FROM listings WHERE id = '400'")
+    assert "Rezé 44400" not in duck.town_labels()
+
+
+def test_another_cache_file_has_its_own_labels(labelled, tmp_path, monkeypatch):
+    def cache(path, lid, label):
+        ad = _lbc_rental(lid, label)
+        store.upsert_listings([(ad, _extra(ad, "for_rent", "44"))], path=path)
+        return path
+
+    assert _matched("Nantes") == NANTES
+    # A name a URI has to escape.
+    other = cache(tmp_path / "other cache? #1 %20.db", 500, "Rezé 44400")
+    monkeypatch.setattr(duck, "LISTINGS_DB", other)
+    duck.close()
+    assert _matched("Reze") == {"500"} and set(duck.town_labels()) == {"Rezé 44400"}
+    # A file swapped in under the same name, as a restored backup is: its ads
+    # are read, without opening DuckDB again.
+    cache(tmp_path / "newer.db", 501, "Orvault 44700").replace(other)
+    assert _matched("Orvault") == {"501"} and set(duck.town_labels()) == {"Orvault 44700"}
+
+
+def test_without_a_cache_file_no_label_is_known(tmp_path, monkeypatch):
+    monkeypatch.setattr(duck, "LISTINGS_DB", tmp_path / "absent.db")
+    assert duck.town_labels() == {}
+    assert duck.town_match("Nantes") == ("FALSE", [])

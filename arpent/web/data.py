@@ -24,7 +24,6 @@ from ..duck import (
     furnished_sql,
     has_listing_column,
     query,
-    town_key,
     town_match,
 )
 from ..store import market_window_sql
@@ -515,9 +514,10 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
         if raw and key == "city" and kind in ("for_sale", "for_rent"):
             # The whole name of the town, against the label of the ad's site
             # (« Nantes 44000 Centre-ville »): both under duck.town_key.
+            named, labels = town_match(str(raw))
             # equivalent mutant: SQL keywords and column names are case-insensitive
-            sql += " AND " + town_match()
-            params.extend([town_key(str(raw))] * 2)
+            sql += " AND " + named
+            params.extend(labels)
         elif raw and key == "city":
             # A car has no commune of its own: its town is the label of its site
             # (« Vandœuvre-lès-Nancy 54500 »), and the town asked is read inside it,
