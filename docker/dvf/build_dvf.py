@@ -269,6 +269,32 @@ def _recover(con: duckdb.DuckDBPyConnection) -> None:
         _drop_scratch(scratch)
 
 
+def _sorted_copy(con: duckdb.DuckDBPyConnection) -> None:
+    """Fill `sorting.dvf` with the sales in `ORDER`, a department at a time.
+
+    One ORDER BY over the whole table gives the same rows, and has to hold
+    them all at once: on the whole of France it spilled 3.5 GB next to the
+    file and took the process to 1.7 GB. `ORDER` starts with the commune,
+    whose code starts with its department: the departments one after the
+    other, each sorted in memory, are the whole table in order.
+    """
+    con.execute("CREATE TABLE sorting.dvf AS SELECT * FROM dvf LIMIT 0")
+    starts = [r[0] for r in con.execute(
+        "SELECT DISTINCT left(code_commune, 2) AS start FROM dvf "
+        "WHERE code_commune IS NOT NULL ORDER BY start").fetchall()]
+    # Bounds on the column itself, not on its first two characters: DuckDB
+    # then skips the row groups that hold nothing of the department.
+    for start, following in zip(starts, [*starts[1:], None], strict=False):
+        where, bounds = "code_commune >= ?", [start]
+        if following is not None:
+            where, bounds = where + " AND code_commune < ?", [start, following]
+        con.execute(f"INSERT INTO sorting.dvf SELECT * FROM dvf WHERE {where} "
+                    f"ORDER BY {ORDER}", bounds)
+    # An ORDER BY puts the sales without commune last: so do they come here.
+    con.execute("INSERT INTO sorting.dvf SELECT * FROM dvf WHERE code_commune IS NULL "
+                f"ORDER BY {ORDER}")
+
+
 def sort(con: duckdb.DuckDBPyConnection) -> None:
     """Rewrite the sales in `ORDER`, with their indexes, and mark the table.
 
@@ -286,7 +312,7 @@ def sort(con: duckdb.DuckDBPyConnection) -> None:
     scratch = _scratch(con)
     con.execute(f"ATTACH '{scratch}' AS sorting")
     try:
-        con.execute(f"CREATE TABLE sorting.dvf AS SELECT * FROM dvf ORDER BY {ORDER}")
+        _sorted_copy(con)
         con.execute("CHECKPOINT sorting")
         # From here to the INSERT the rows are in the scratch file alone:
         # `_recover` reads them back if this process dies.

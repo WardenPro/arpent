@@ -417,6 +417,33 @@ def test_sorting_stores_the_sales_by_commune_then_parcel_then_date(tmp_path):
         assert build_dvf.is_tidy(con)
 
 
+def test_sorting_a_department_at_a_time_is_the_order_by_of_the_whole_table(tmp_path):
+    # Codes of every shape, several of them sharing their first two characters
+    # and some shorter than that: the pieces put end to end are one ORDER BY.
+    codes = ["75101", "2A004", "2B033", "97101", "97411", "01001", "01002", "0", "", "7",
+             "75", "751", "2a004", "99", None, "54395", "54", "69123", "69", "é1", None]
+    rows = [(code, f"P{(i * 7) % 5}" if i % 4 else None, f"2024-0{1 + i % 9}-1{i % 9}", 2024)
+            for i, code in enumerate(codes * 3)]
+    db = _sales_file(tmp_path, rows)
+    with closing(duckdb.connect(str(db))) as con:
+        expected = con.execute(
+            "SELECT code_commune, id_parcelle, strftime(date_mutation, '%Y-%m-%d') FROM dvf "
+            f"ORDER BY {build_dvf.ORDER}").fetchall()
+        build_dvf.sort(con)
+        assert con.execute(_STORED).fetchall() == expected
+        assert len(expected) == 63 and expected[-1][0] is None and expected[0][0] == ""
+
+
+def test_sorting_a_table_without_any_sale_leaves_it_empty_and_marked(tmp_path):
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        build_dvf.sort(con)
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (0,)
+        assert build_dvf.is_tidy(con) and _indexes(con) == SALES_INDEXES
+    assert _beside(db) == ["dvf.duckdb"]
+
+
 def test_a_file_without_sales_table_is_not_tidy(tmp_path):
     with closing(duckdb.connect(str(tmp_path / "empty.duckdb"))) as con:
         assert build_dvf.is_tidy(con) is False
@@ -578,7 +605,7 @@ def _killed_mid_sort(tmp_path) -> Path:
     db = _sales_file(tmp_path)
     with closing(duckdb.connect(str(db))) as con:
         con.execute(f"ATTACH '{db}.sorting' AS sorting")
-        con.execute(f"CREATE TABLE sorting.dvf AS SELECT * FROM dvf ORDER BY {build_dvf.ORDER}")
+        build_dvf._sorted_copy(con)
         con.execute("DETACH sorting")
         con.execute("TRUNCATE dvf")
     return db
