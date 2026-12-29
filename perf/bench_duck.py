@@ -30,6 +30,16 @@ What each `--query` runs, and what bounds it:
     listings  the ads in view (`data.listings`, unscored): the SQLite file
               read through DuckDB's scanner.
     view      one pan of the map: summary, then cells, then listings.
+    markets   the local reference of a page of ads (`market.local_markets_sync`,
+              40 flats): one read of the sales, the way `opendata` hands it out.
+    scored    the ads in view with their score (`data.listings`): `listings`,
+              plus one `markets` per type of property.
+    handout   a reference read that reads one constant: what it costs to be
+              handed the DVF file and to give it back, without the query.
+
+`--reference-only` closes the map's connection before measuring: the state of
+a process that never reads the map (the MCP server), where nothing else keeps
+the DVF file open between two reference reads.
 
 Without the real `h3` extension (no network) the grid functions are the Python
 substitutes of tests/h3_shim.py: `cells` then calls Python once per row, under
@@ -50,6 +60,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,7 +69,7 @@ sys.path.insert(0, str(ROOT))
 import duckdb  # noqa: E402
 import pytest  # noqa: E402 — MonkeyPatch, for the shim's patching API
 
-from arpent import duck, opendata, store  # noqa: E402
+from arpent import duck, market, opendata, store  # noqa: E402
 from arpent.web import data  # noqa: E402
 from tests import h3_shim  # noqa: E402
 
@@ -206,8 +217,29 @@ def _pan(rng: random.Random) -> None:
     data.listings(bbox, "for_sale", scored=False)
 
 
+PAGE = 40  # ads priced in one call
+
+
+def _markets(rng: random.Random) -> None:
+    w, s, e, n = _view(rng)
+    page = [market.Candidate(key=str(i), lat=rng.uniform(s, n), lng=rng.uniform(w, e),
+                             surface=rng.uniform(25, 120)) for i in range(PAGE)]
+    if not market.local_markets_sync(page, property_type="apartment"):
+        raise SystemExit("no local reference in this world: the read measured nothing")
+
+
+def _scored(rng: random.Random) -> None:
+    data.listings(_view(rng), "for_sale")
+
+
+def _handout(rng: random.Random) -> None:
+    with closing(opendata._open_duckdb()) as con:
+        con.execute("SELECT 1").fetchall()
+
+
 QUERIES: dict[str, Callable[[random.Random], None]] = {
     "cells": _cells, "grid": _grid, "summary": _summary, "listings": _listings, "view": _pan,
+    "markets": _markets, "scored": _scored, "handout": _handout,
 }
 
 
@@ -268,6 +300,8 @@ def main() -> int:
                         help="where the world lives; built once, then reused")
     parser.add_argument("--duckdb-threads", type=int, default=None,
                         help="SET threads on the shared instance (default: DuckDB's own)")
+    parser.add_argument("--reference-only", action="store_true",
+                        help="close the map's connection before measuring")
     args = parser.parse_args()
 
     shim = h3_shim.install(pytest.MonkeyPatch())
@@ -290,6 +324,8 @@ def main() -> int:
           f"{settings['ads']:,} ads")
     print(f"{'threads':>7} {'calls/s':>9} {'p50 ms':>8} {'p95 ms':>8} {'max ms':>8}")
     for level in (int(n) for n in args.threads.split(",")):
+        if args.reference_only:
+            duck.close()
         run(read, level, min(1.0, args.seconds))  # warm the buffers at this level
         got = run(read, level, args.seconds)
         print(f"{got['threads']:>7} {got['per_s']:>9.1f} {got['p50_ms']:>8.1f} "
