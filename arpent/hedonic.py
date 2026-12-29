@@ -59,6 +59,7 @@ import math
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Optional
 
 from .scoring import MAD_SCALE, mad, median
@@ -512,6 +513,9 @@ def anchor_decote(price: float, anchor_price: Optional[float]) -> Optional[float
 _DASHES = str.maketrans(dict.fromkeys("\u2010\u2012\u2013\u2014\u2015\u2212", "-"))
 
 
+# Kept: the ranking folds the brand and the model of every car of its pool, up to
+# 20 000, and they are the same few thousand labels.
+@lru_cache(maxsize=16_384)
 def car_fold(label: Optional[str]) -> str:
     """A car's brand or model as it is compared: `fold`, one kind of dash
     (« Mercedes‑Benz » typed with a non-breaking hyphen is Mercedes-Benz) and
