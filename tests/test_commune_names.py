@@ -14,6 +14,7 @@ réseau.
 """
 from __future__ import annotations
 
+import copy
 import sqlite3
 import time
 import unicodedata
@@ -22,13 +23,16 @@ import duckdb
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from arpent import duck, insee, opendata, property_tax, rents, store, yields
+from arpent import coverage, duck, insee, opendata, property_tax, rents, store, yields
+from arpent.adapters.leboncoin import listing_from_ad
 from arpent.duck import commune_key, commune_sql
+from arpent.indexer.area import _extra
 from arpent.tools import price_history
 from arpent.web import data
 
 from . import test_property_tax as rei
 from .conftest import require_h3
+from .fixtures import AD_FULL
 from .hypothesis_profiles import examples
 from .test_rents import HEADER as RENTS_HEADER, build_rents
 from .test_web import DVF_COLUMNS, DVF_DDL, RENT_COLUMNS, build_h3
@@ -757,3 +761,79 @@ def test_the_cars_of_a_town_are_read_inside_the_label_of_the_site(cars):
 def test_a_town_that_names_nothing_has_no_car(cars):
     assert _cars_of("-") == set()
     assert len(data.listings(BBOX, "car", scored=False)["listings"]) == len(CARS)
+
+
+# ------------------------------------- an ad under the label of its site
+
+def _lbc_rental(list_id: int, label: str | None = None, **location):
+    """A flat to let as leboncoin's search sends it (tests/fixtures.py: its
+    town is « Nantes 44000 », `city_label`), read by the real parser."""
+    ad = copy.deepcopy(AD_FULL)
+    ad.update(list_id=list_id, category_id="10", category_name="Locations",
+              subject="Appartement T2 50 m²", price=[650], price_cents=[65000],
+              url=f"https://www.leboncoin.fr/ad/locations/{list_id}")
+    ad["attributes"] = [
+        {"key": "real_estate_type", "key_label": "Type de bien", "value": "2",
+         "value_label": "Appartement"},
+        {"key": "square", "key_label": "Surface habitable", "value": "50", "value_label": "50 m²"},
+        {"key": "rooms", "key_label": "Pièces", "value": "2", "value_label": "2"},
+    ]
+    if label is not None:
+        ad["location"]["city_label"] = label
+    ad["location"].update(location)
+    return listing_from_ad(ad)
+
+
+NANTES = {"100", "101", "102", "103", "200", "201"}
+NANTES_BBOX = (-2.6, 46.7, -0.5, 47.7)
+
+
+@pytest.fixture
+def labelled(world, monkeypatch):
+    """Rentals of Nantes and Nancy, written by the store as the indexer files
+    them: `listings.city` is the label of the site, whatever it carries."""
+    nantes = [_lbc_rental(100 + i) for i in range(4)]
+    nantes += [_lbc_rental(200, "Nantes 44300 Doulon", zipcode="44300"),
+               _lbc_rental(201, "Nantes 44000 Centre-ville")]
+    # DVF has no sale in Nantes here: its ads get no INSEE code.
+    store.upsert_listings(((ad, _extra(ad, "for_rent", "44")) for ad in nantes),
+                          path=duck.LISTINGS_DB)
+    # Nancy is known to DVF, but these were written on a machine without the
+    # file (insee.resolver() is then None): no code either.
+    monkeypatch.setattr(insee, "resolver", lambda: None)
+    nancy = [_lbc_rental(300 + i, "Nancy 54000 Centre", zipcode="54000", lat=LAT, lng=LNG)
+             for i in range(3)]
+    store.upsert_listings(((ad, _extra(ad, "for_rent", "54")) for ad in nancy),
+                          path=duck.LISTINGS_DB)
+    conn = sqlite3.connect(duck.LISTINGS_DB)
+    stored = conn.execute("SELECT DISTINCT city, insee_code FROM listings WHERE id IN "
+                          "('100', '200', '300') ORDER BY city").fetchall()
+    conn.close()
+    # Nothing between the parser and the file cleans the label.
+    assert stored == [("Nancy 54000 Centre", None), ("Nantes 44000", None),
+                      ("Nantes 44300 Doulon", None)]
+
+
+def _rentals_of(town: str) -> set[str]:
+    out = data.listings(NANTES_BBOX, "for_rent", scored=False, filters={"city": town})
+    return {x["id"] for x in out["listings"]}
+
+
+@pytest.mark.parametrize("typed", ["Nantes", "nantes", "NANTES", "Nantes 44000", "nantes 44300"])
+def test_the_explorer_finds_the_ads_of_a_town_under_the_label_of_their_site(labelled, typed):
+    assert _rentals_of(typed) == NANTES
+
+
+def test_the_explorer_still_asks_for_the_whole_name_of_the_town(labelled):
+    assert _rentals_of("Nant") == _rentals_of("Nantes-sur-Loire") == _rentals_of("-") == set()
+    box = (LNG - 1.0, LAT - 1.0, LNG + 1.0, LAT + 1.0)
+    nancy = data.listings(box, "for_rent", scored=False, filters={"city": "nancy"})
+    assert {x["id"] for x in nancy["listings"]} == {"nancy-0", "nancy-1", "300", "301", "302"}
+
+
+def test_the_coverage_of_a_town_counts_the_ads_the_explorer_lists(labelled):
+    """`coverage.by_name` reads the town as the explorer's filter does."""
+    town = coverage.by_name("nantes")
+    # B608: `town.where` is a fixed fragment, its values are bound.
+    found = duck.query(f"SELECT id FROM lbc.listings WHERE {town.where}", town.params)  # nosec B608
+    assert {r["id"] for r in found} == NANTES

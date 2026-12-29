@@ -255,9 +255,21 @@ def commune_match(column: Literal["commune", "city"]) -> str:
     return f"({commune_sql(column)} = ? OR {commune_sql(column, parent=True)} = ?)"
 
 
-def town_match(column: Literal["city"]) -> str:
-    """`commune_match` for the town of an ad: bind `town_key` of the name twice."""
-    return f"({town_sql(column)} = ? OR {town_sql(column, parent=True)} = ?)"
+def town_match(*, parent: bool = True) -> str:
+    """WHERE fragment over the ads (`lbc.listings`, or rows that kept its
+    `city`): those of the town whose `town_key` is bound. With `parent`, bind it
+    twice: an arrondissement then also answers for Paris, Lyon or Marseille.
+
+    The key is computed once per label, not per ad: `town_sql` costs some ten
+    microseconds a row, and the ads of a cache share a few thousand labels.
+    MATERIALIZED keeps the key above the grouping, off the rows.
+    """
+    town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+    city = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    named = f"({town} = ? OR {city} = ?)" if parent else f"{town} = ?"
+    # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+    labels = "SELECT city FROM lbc.listings GROUP BY city"
+    return f"city IN (WITH labels AS MATERIALIZED ({labels}) SELECT city FROM labels WHERE {named})"
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
