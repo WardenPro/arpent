@@ -508,6 +508,22 @@ def _migrate_price_history(conn: sqlite3.Connection) -> None:
         _log.info("price_history: %d timestamps converted from ns to seconds", ns)
 
 
+@lru_cache(maxsize=4096)  # equivalent mutant: the size of a cache changes no answer
+def town_key(name: Optional[str]) -> str:
+    """The town of an ad or of a search, whoever wrote it: leboncoin's
+    « Saint-Étienne 42000 Centre », a keyboard's « st etienne ».
+
+    `insee.normalize_name` with the arrondissements kept: a search of « Lyon 3e
+    Arrondissement » read that one only. Also the SQL function `town_key`, on
+    every connection: `listings.city` keeps the site's label, and no column
+    stores the key. Kept per label: an area read asks it for every ad of a site.
+    """
+    # Lazy: insee imports this module.
+    from .insee import normalize_name
+
+    return normalize_name(name, arrondissements=False)
+
+
 @contextmanager
 def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     _ensure_dir(path)
@@ -519,6 +535,9 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     # the Python matcher uses (see text.fold), which keeps a cohort query and
     # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
     conn.create_function("fold", 1, fold, deterministic=True)
+    # equivalent mutant: SQLite ignores the case of a function's name, and
+    # `deterministic` only allows it to reuse a result
+    conn.create_function("town_key", 1, town_key, deterministic=True)
     try:
         # Of two programs creating the file at once, SQLite refuses one without waiting. The
         # mode is the file's, so the other one sets it for both, or else the next opening.

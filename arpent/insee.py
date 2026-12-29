@@ -64,16 +64,20 @@ Resolve = Callable[[Optional[str], Optional[str], Optional[float], Optional[floa
                    Optional[str]]
 
 
-def normalize_name(name: Optional[str]) -> str:
+def normalize_name(name: Optional[str], *, arrondissements: bool = True) -> str:
     """The form both sides are compared in: « Saint-Étienne » = « st etienne »,
     « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon ».
 
     The key of every commune lookup (`duck.commune_key`: « Vandœuvre » =
     « vandoeuvre »), then what only an ad's town carries: a postcode, a
-    neighbourhood, « CEDEX », « St » for « Saint »."""
+    neighbourhood, « CEDEX », « St » for « Saint ».
+
+    Without `arrondissements`, « Paris 15e Arrondissement » stays apart from
+    « Paris »: a search of the one did not read the other (`store.town_key`)."""
     s = commune_key(name)
     s = _POSTCODE_TAIL.sub("", s)
-    s = _ARRONDISSEMENT.sub("", s)
+    if arrondissements:
+        s = _ARRONDISSEMENT.sub("", s)
     s = _CEDEX.sub("", s)
     return _SAINT.sub(lambda m: "saint" if m.group(1) == "st" else "sainte", s)
 
