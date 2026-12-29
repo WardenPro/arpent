@@ -313,10 +313,10 @@ def commune_yield(
         tuple(params),
     )[0]
 
+    # The typed name may carry what a site writes after a town (« Nancy 54000 »).
     # city is set whenever insee is not: the first line of the function says so.
     # equivalent mutant: `if city` only narrows the type for mypy, since `city`
     # is always set when the code gets this far
-    # The typed name may carry what a site writes after a town (« Nancy 54000 »).
     code = insee or rent.get("insee") or (_insee_of(town_name(city)) if city else None)
     # An ad's `city` is the label of its site: its town alone names the commune.
     # « St-Louis » is a shorthand DVF does not write: the asked name serves then.

@@ -894,10 +894,13 @@ def test_the_sales_of_a_town_are_found_when_its_name_is_a_label(labelled, typed,
 def test_the_sales_are_asked_by_the_typed_name_when_the_ads_shorten_it(world, monkeypatch):
     """DVF writes « Saint », an ad « St » : the ads count, the sales are still found."""
     _add_sales(world, ("68297", "Saint-Louis"))
-    _publish("68", _lbc_rental(400, "St-Louis 68300"))
+    _publish("68", _lbc_rental(400, "St-Louis 68300", zipcode="68300", department_id="68"))
     monkeypatch.setattr(yields, "_insee_of", lambda city: None)
     y = yields.commune_yield(city="Saint-Louis", with_cells=False)
     assert (y["rents"]["n"], y["commune"], y["sales"]["n_sales"]) == (1, "Saint-Louis", 1)
+    # By its code no name is asked: the commune is the town as the ads write it.
+    y = yields.commune_yield(insee="68297", with_cells=False)
+    assert (y["rents"]["n"], y["commune"]) == (1, "St-Louis")
 
 
 def test_the_commune_of_a_code_dvf_does_not_name_is_the_town_of_its_ads(world):
@@ -915,6 +918,11 @@ def test_the_commune_of_a_code_dvf_does_not_name_is_the_town_of_its_ads(world):
 ])
 def test_the_town_of_a_label_is_shown_as_the_site_spells_it(label, name):
     assert duck.town_name(label) == name
+
+
+def test_a_typed_label_gets_the_code_of_its_town_without_any_ad(world):
+    y = yields.commune_yield(city="L'Haÿ-les-Roses 94240 Centre", with_cells=False)
+    assert (y["insee"], y["rents"]["n"], y["sales"]["n_sales"]) == ("94038", 0, 5)
 
 
 def _ad(lid: str) -> dict:
