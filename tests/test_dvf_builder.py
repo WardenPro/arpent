@@ -208,7 +208,7 @@ def test_missing_builders_still_report_the_existing_sales(tmp_path, monkeypatch,
     monkeypatch.setenv("DVF_DB_PATH", str(db))
     monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path))
     monkeypatch.setenv("DVF_YEARS", "auto")
-    for step in ("H3", "SECTIONS", "POIS", "RENTS"):
+    for step in ("H3", "SECTIONS", "POIS", "PLACES", "RENTS"):
         monkeypatch.delenv(f"DVF_SKIP_{step}", raising=False)
 
     assert build_dvf.main() == 0
@@ -216,6 +216,7 @@ def test_missing_builders_still_report_the_existing_sales(tmp_path, monkeypatch,
     assert "build_h3.py missing — skipping the H3 grid" in out
     assert "build_sections.py missing — skipping the cadastral sections" in out
     assert "build_pois.py missing — skipping stations and schools" in out
+    assert "build_places.py missing — skipping shops, health and stops" in out
     assert "build_rents.py missing — skipping the rents per commune" in out
     assert "DONE — DB total: 3 rows over 2 year(s)" in out
 
