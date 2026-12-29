@@ -23,7 +23,7 @@ import statistics
 from typing import Any, Optional
 
 from . import market, rents, yields
-from .duck import as_bool, commune_key, commune_match, furnished_sql, query
+from .duck import as_bool, furnished_sql, query, town_key, town_match
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -76,10 +76,9 @@ def _comparables(row: dict, department: Optional[str]) -> list[dict]:
         # equivalent mutant: SQL keywords and column names are case-insensitive
         near = "(d.latitude BETWEEN ? AND ? AND d.longitude BETWEEN ? AND ?)"
         near_params = [lat - dlat, lat + dlat, lng - dlng, lng + dlng]
-    # equivalent mutant: no commune is named "XXXX", and an ad without a city has no commune line
-    city = commune_key(row.get("city") or "")
-    # equivalent mutant: SQL keywords and column names are case-insensitive
-    same_city = commune_match("city")
+    # The town of the ad, whatever its site and the others' write after it.
+    city = town_key(row.get("city"))
+    same_city = town_match()
     # equivalent mutant: SQL keywords and column names are case-insensitive
     like_it = " AND ".join(where)
     rows = query(
@@ -135,7 +134,7 @@ def _reference(row: dict, department: Optional[str]) -> Optional[dict]:
         return None
     furnished = row.get("furnished") is True
     try:
-        found = rents.estimate(insee=row.get("insee_code"), city=row.get("city"),
+        found = rents.estimate(insee=row.get("insee_code"), city=town_key(row.get("city")),
                                department=department, property_type=ptype,
                                rooms=row.get("rooms"), surface=surface, furnished=furnished)
     except Exception as e:  # noqa: BLE001 — an optional reference, never a crash

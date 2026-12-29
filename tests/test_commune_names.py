@@ -29,6 +29,7 @@ from arpent import (
     insee,
     opendata,
     property_tax,
+    rent_market,
     rents,
     store,
     yields,
@@ -887,3 +888,19 @@ def test_the_sales_of_a_town_are_found_when_its_name_is_a_label(labelled, typed,
     found = yields.commune_yield(city=typed, with_cells=False)
     assert (found["insee"], found["commune"]) == (None, typed)
     assert (found["sales"]["n_sales"], found["sales"]["sale_ppsqm"]) == (6, 3000.0)
+
+
+def _ad(lid: str) -> dict:
+    row, = duck.query("SELECT * FROM lbc.listings WHERE id = ?", (lid,))
+    return {**row, "furnished": None}
+
+
+@pytest.mark.parametrize("ad", ["100", "200", "201"])
+def test_the_rents_around_an_ad_count_its_whole_town(labelled, ad):
+    summaries = {s["scope"]: s for s in rent_market.around(_ad(ad))["summaries"]}
+    assert summaries["commune"]["n"] == 5          # the town's six, but the ad itself
+
+
+def test_the_reference_rent_of_an_ad_is_found_under_the_label_of_its_site(labelled):
+    found = rent_market.around(_ad("300"))["reference"]
+    assert (found["commune"], found["rent"]) == ("Nancy", 600)
