@@ -18,7 +18,7 @@ from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
 from .test_api_chats import ALONE, PROVIDERS, login, memory_tools
-from .test_appdb import _hold_until_all_write
+from .test_appdb import _hold_until_all_write, _start_and_join
 
 
 class Slow:
@@ -108,7 +108,6 @@ def test_two_messages_sent_at_once_get_one_answer_and_one_refusal():
     app = app_with(delay=0)
     c = login(app, "a@x.fr")
     chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
-    _hold_until_all_write(db.engine(), writers=2)
     got: dict[str, tuple[int, str]] = {}
 
     def send(text: str) -> None:
@@ -116,10 +115,9 @@ def test_two_messages_sent_at_once_get_one_answer_and_one_refusal():
         got[text] = (r.status_code, r.text)
 
     threads = [threading.Thread(target=send, args=(text,)) for text in ("Nancy ?", "Metz ?")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
+    with _hold_until_all_write(db.engine(), writers=2):
+        _start_and_join(threads)
+    assert len(got) == 2, got
     (answered, (_, stream)), (_, refusal) = sorted(got.items(), key=lambda kv: kv[1][0])
     assert sorted(status for status, _ in got.values()) == [200, 409], got
     assert "voici le dossier" in stream
