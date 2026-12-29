@@ -166,6 +166,7 @@ def test_sql_says_of_any_ad_what_sale_warning_says(ask, rows):
     (("for_rent", 0, "Viager", None), True),
     (sale(), True),
     (sale(description="T3. Cherche maison"), True),       # only the title says who buys
+    (sale(title="Cherche", description="maison"), True),  # and it alone
     (sale(title="T3", description="bouquet. mensualité"), True),
     (sale(description="pas de bouquet et renteviager"), True),
     (sale(description="Pas de viager. Pas de viagerviager"), True),
@@ -251,10 +252,62 @@ def test_no_piece_of_a_pattern_tells_a_character_from_its_copy(unicode_table):
 # ---------------------------------------------------------------- what the patterns may say
 
 
-@pytest.mark.parametrize("pattern", [r"(?=a)", r"a(b)", "a.", r"a\Z", r"\1", "[a-z]", r"\W"])
-def test_a_pattern_the_sql_cannot_say_is_refused(pattern):
+@pytest.mark.parametrize("pattern", [r"(?=a)", "a(b)", "a.", r"a\Z", r"\1", "[a-z]", r"\W"])
+@pytest.mark.parametrize("spelled", ["_exact", "_hint"])
+def test_a_pattern_the_sql_cannot_say_is_refused(spelled, pattern):
     from arpent import sale_sql
 
-    with pytest.raises(ValueError):
-        sale_sql._exact(pattern)
-        sale_sql._hint(pattern)
+    with pytest.raises(ValueError, match="cannot be said|only .* groups|a range in"):
+        getattr(sale_sql, spelled)(pattern)
+
+
+@pytest.mark.parametrize(("patterns", "why"), [
+    (("a~",), "kept for"), (("_",), "kept for"), (("7",), "kept for"), (("`",), "kept for"),
+    (("a\u2009b",), "the space"), (("\u017f",), "at once"),
+])
+def test_a_character_the_copy_cannot_hold_is_refused(monkeypatch, patterns, why):
+    from arpent import sale_sql
+
+    monkeypatch.setattr(sale_sql, "_patterns", lambda: patterns)
+    sale_sql._unicode.cache_clear()
+    try:
+        with pytest.raises(ValueError, match=why):
+            sale_sql._unicode()
+    finally:
+        sale_sql._unicode.cache_clear()
+
+
+@pytest.mark.parametrize(("version", "spelled"), [
+    ("1.1.0", "x -> x"), ("1.2.2", "x -> x"), ("1.3.0", "lambda x: x"), ("2.0.1", "lambda x: x"),
+])
+def test_a_lambda_is_written_for_the_duckdb_installed(monkeypatch, version, spelled):
+    from arpent import sale_sql
+
+    monkeypatch.setattr(duckdb, "__version__", version)
+    assert sale_sql._fn("x", "x") == spelled
+
+
+def test_a_text_is_quoted_in_printable_ascii():
+    from arpent import sale_sql
+
+    text = "l'été\n\x00\xa0🏠 \\s ~"
+    sql = sale_sql._sql(text)
+    assert sql.isascii() and sql.isprintable()
+    assert duckdb.execute(f"SELECT {sql}").fetchone() == (text,)
+
+
+def test_the_hint_drops_word_boundaries_and_upper_bounds():
+    """Both only narrow a match, and the hint may match too much, never too little."""
+    from arpent import sale_sql
+
+    a, b = sale_sql._hint("a"), sale_sql._hint("b")
+    assert sale_sql._hint(r"\ba{1,3}b{2}\b") == a + "{1,}" + b + "{2}"
+
+
+def test_the_end_of_a_text_is_the_end_re_sees():
+    """`$` of `re` also stands before a last line break."""
+    from arpent import sale_sql
+
+    for spelled in (sale_sql._exact("a$"), sale_sql._hint("a$")):
+        assert [duckdb.execute("SELECT regexp_matches(?, ?)", [text, spelled]).fetchone()[0]
+                for text in ("a", "a\n", "a\n\n", "ab")] == [True, True, False, False]
