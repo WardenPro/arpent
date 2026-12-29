@@ -99,6 +99,13 @@ ORDERS: dict[str, dict[str, str | None]] = {
                           "code_commune, id_parcelle, date_mutation",
         # What sorting each year as it is ingested would give, with no rewrite.
         "annee_zorder": "year, zorder(latitude, longitude), date_mutation",
+        # Departments in the order of their codes, so the INSEE codes of a row
+        # group stay within one or two of them; the curve inside each.
+        "dep_zorder": "code_departement, zorder(latitude, longitude), date_mutation",
+        "dep_zorder_commune": "code_departement, "
+                              "zorder(avg(latitude) OVER (PARTITION BY code_commune), "
+                              "avg(longitude) OVER (PARTITION BY code_commune)), "
+                              "code_commune, id_parcelle, date_mutation",
     },
 }
 INDEXES = {
@@ -419,21 +426,31 @@ def compare(expected: list[tuple], got: list[tuple]) -> str:
         return "identiques"
     if _close(expected, got):
         return "flottants au dernier chiffre"
-    if sorted(got, key=_key) == sorted(expected, key=_key):
+    ours, theirs = sorted(expected, key=_key), sorted(got, key=_key)
+    if ours == theirs:
         return "mêmes lignes, autre ordre"
+    # Rows that differ by a last digit do not sort alike: pair them on the
+    # columns that are not floats.
+    def loose(row: tuple) -> tuple:
+        return _key(tuple(v for v in row if not isinstance(v, float)))
+
+    if _close(sorted(expected, key=loose), sorted(got, key=loose)):
+        return "autre ordre, flottants au dernier chiffre"
     return "autres lignes"
 
 
 def same_answers(cons: dict[str, Any], classes: dict[str, list[Statement]]) -> None:
-    """Every statement on every file against the first one."""
+    """Every statement on every file against the first one. The first file is
+    also read a second time: what differs there differs from one run to the
+    next already, whatever the order of the rows."""
     names = list(cons)
     print(f"\nRéponses comparées à celles de « {names[0]} » (requêtes par verdict) :\n")
-    print("| requête | " + " | ".join(names[1:]) + " |")
-    print("|---|" + "---|" * (len(names) - 1))
+    print(f"| requête | {names[0]}, relu | " + " | ".join(names[1:]) + " |")
+    print("|---|" + "---|" * len(names))
     for label, statements in classes.items():
         expected = [_rows(cons[names[0]], s) for s in statements]
         cells = []
-        for name in names[1:]:
+        for name in names:
             verdicts: dict[str, int] = {}
             for statement, rows in zip(statements, expected, strict=True):
                 verdict = compare(rows, _rows(cons[name], statement))
@@ -504,8 +521,11 @@ def run(args: argparse.Namespace) -> None:
     h3 = h3_ready()
     with open(args.workload, "rb") as f:
         classes = _on_table(pickle.load(f), args.table)  # nosec B301
+    whole = dict(classes)
     if args.only:
         classes = {k: v for k, v in classes.items() if any(o in k for o in args.only)}
+    if args.sample:
+        classes = {k: v[:args.sample] for k, v in classes.items()}
     listings = _empty_listings(Path(args.workload).resolve().parent)
     cons = {Path(p).stem.removeprefix(f"{args.table}-"): open_db(Path(p), listings) for p in args.files}
     names = list(cons)
@@ -514,20 +534,22 @@ def run(args: argparse.Namespace) -> None:
     if not args.skip_check:
         same_answers(cons, classes)
 
-    print(f"\nUn client, {args.rounds} passes : latence médiane (ms) / CPU par requête (ms). {_load()}\n")
-    print("| requête | n | " + " | ".join(names) + " |")
-    print("|---|---:|" + "---:|" * len(names))
-    for label, statements in classes.items():
-        cells = [cost(cons[name], statements, args.rounds) for name in names]
-        print(f"| {label} | {len(statements)} | "
-              + " | ".join(f"{ms:.1f} / {cpu:.1f}" for ms, cpu in cells) + " |", flush=True)
+    if not args.skip_cost:
+        print(f"\nUn client, {args.rounds} passes : latence médiane (ms) / CPU par requête (ms). "
+              f"{_load()}\n")
+        print("| requête | n | " + " | ".join(names) + " |")
+        print("|---|---:|" + "---:|" * len(names))
+        for label, statements in classes.items():
+            cells = [cost(cons[name], statements, args.rounds) for name in names]
+            print(f"| {label} | {len(statements)} | "
+                  + " | ".join(f"{ms:.1f} / {cpu:.1f}" for ms, cpu in cells) + " |", flush=True)
 
     lock = threading.Lock() if args.lock else None
     for label in args.throughput:
-        chosen = [k for k in classes if label in k]
+        chosen = [k for k in whole if label in k]
         if not chosen:
             raise SystemExit(f"aucune classe ne contient « {label} »")
-        statements = classes[chosen[0]]
+        statements = whole[chosen[0]]
         print(f"\n{chosen[0]} : requêtes/s (p50 ms, p95 ms), {args.seconds:g} s par palier, "
               f"{'un verrou pour tous' if lock else 'un curseur par client'}, "
               f"{args.repeat} mesures alternées\n")
@@ -583,6 +605,8 @@ def main() -> int:
     r.add_argument("--workload", type=Path, required=True)
     r.add_argument("--table", choices=tuple(ORDERS), required=True)
     r.add_argument("--only", nargs="*", default=[], help="classes whose name contains one of these")
+    r.add_argument("--sample", type=int, default=0,
+                   help="the first N statements of each class (all of them for the throughput)")
     r.add_argument("--rounds", type=int, default=3)
     r.add_argument("--throughput", nargs="*", default=[], help="classes timed under concurrent clients")
     r.add_argument("--clients", default="1,4,16,32")
@@ -590,6 +614,7 @@ def main() -> int:
     r.add_argument("--repeat", type=int, default=3)
     r.add_argument("--lock", action="store_true", help="one statement at a time, as duck.query did")
     r.add_argument("--skip-check", action="store_true")
+    r.add_argument("--skip-cost", action="store_true")
     r.add_argument("files", nargs="+")
     p = sub.add_parser("plan", help="EXPLAIN ANALYZE of one statement on each file")
     p.add_argument("--workload", type=Path, required=True)
