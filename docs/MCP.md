@@ -403,6 +403,12 @@ carte. `DVF_SKIP_H3=1` le désactive ; pour ne régénérer que la grille :
 .venv/bin/python docker/dvf/build_h3.py .cache/dvf/dvf.duckdb
 ```
 
+Les deux tables sont écrites dans l'ordre où elles sont lues, les ventes par
+commune puis par parcelle, la grille par résolution puis par cellule, et
+marquées une fois rangées ; `--tidy` range une base construite avant, sans
+rien télécharger
+([EXPLOITATION.md](EXPLOITATION.md#ordre-des-lignes-de-dvf-et-dvf_h3)).
+
 Compter ~30 s et ~100 Mo pour 7,2M ventes. Pourquoi H3 plutôt que les sections
 cadastrales : une section varie de trois ordres de grandeur en surface, donc sa
 médiane n'est pas comparable à celle de sa voisine. Les cellules H3 sont
