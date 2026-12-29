@@ -61,6 +61,7 @@ def create_run(agent_id: Id, body: RunIn, request: Request, db: DB, user: Curren
     except runs.TooManyRuns as e:
         raise HTTPException(status_code=429, detail=str(e)) from None
     except quota.Exhausted as e:  # its last question went to a request arriving with this one
+        CHAT.give_back(attempt, user.id)  # not a message either, as when found out above
         raise out_of_questions(e) from None
 
 
