@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import logging
 import math
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -512,9 +513,16 @@ _DASHES = str.maketrans(dict.fromkeys("\u2010\u2012\u2013\u2014\u2015\u2212", "-
 
 
 def car_fold(label: Optional[str]) -> str:
-    """A car's brand or model as it is compared: `fold`, and one kind of dash
-    (« Mercedes‑Benz » typed with a non-breaking hyphen is Mercedes-Benz)."""
-    return fold(label).translate(_DASHES)
+    """A car's brand or model as it is compared: `fold`, one kind of dash
+    (« Mercedes‑Benz » typed with a non-breaking hyphen is Mercedes-Benz) and
+    none of the characters that show nothing."""
+    text = label or ""
+    # Format characters (soft hyphen, zero-width space and joiners, BOM): pasted
+    # text carries them. Removed before `fold`, so the spaces around one close up.
+    # equivalent mutant: an ASCII text holds none, this only spares the reading of it
+    if not text.isascii():
+        text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return fold(text).translate(_DASHES)
 
 
 def model_key(row: dict) -> tuple[str, str]:

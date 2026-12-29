@@ -257,3 +257,14 @@ def test_a_file_that_cannot_answer_for_another_reason_is_an_error(ads, tmp_path,
 
     with pytest.raises(sqlite3.OperationalError):
         data.filter_sql({"brand": "peugeot"}, kind="car")
+
+
+@pytest.mark.parametrize("unseen", "\u00ad\u200b\u200c\u200d\u2060\ufeff\u200e")
+def test_what_pasted_text_carries_unseen_is_not_part_of_a_key(ads, unseen):
+    """A soft hyphen or a zero-width space shows nothing: « Peu­geot » is Peugeot."""
+    rows = ads([("Peugeot", "208"), (f"Peu{unseen}geot{unseen}", f"2{unseen}08"),
+                (f"{unseen} Peugeot", f"208 {unseen}")])
+
+    assert {hedonic.model_key(r) for r in rows} == {("peugeot", "208")}
+    assert [m["n"] for m in data.car_summary((5.0, 48.0, 7.0, 49.0))["models"]] == [3]
+    assert hedonic.model_key({"brand": f"Land {unseen} Rover"})[0] == "land rover"
