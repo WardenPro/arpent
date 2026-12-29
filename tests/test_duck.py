@@ -447,6 +447,17 @@ def test_only_the_owner_and_the_builder_open_a_duckdb_file():
     assert opening == {"duck.py", "bootstrap.py"}
 
 
+def test_the_connection_itself_comes_with_the_grid_functions_and_the_ads(world):
+    assert duck.connect().cursor().execute(ADS).fetchall() == [(5, 1)]
+
+
+def test_the_file_is_opened_read_only(world):
+    with pytest.raises(duckdb.Error, match="read-only"):
+        duck.query("CREATE TABLE scratch AS SELECT 1 AS x")
+    with pytest.raises(duckdb.Error, match="read-only"), closing(opendata._open_duckdb()) as con:
+        con.execute("CREATE TABLE scratch AS SELECT 1 AS x")
+
+
 def test_the_commune_index_is_built_from_the_file_swapped_in(world):
     path = world[0] / "dvf.duckdb"
     assert duck.query(COUNT) == [{"n": 36}]  # the map has the file open
