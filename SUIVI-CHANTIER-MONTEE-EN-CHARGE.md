@@ -17,12 +17,16 @@ s'était arrêté, avec la consigne de pousser après chaque commit.
 | `claude/recherche-plein-texte` | Mots-clés par index FTS5 au lieu d'un balayage regex | Relue, vérifiée. Attend l'accord pour la PR. |
 | `claude/api-multi-processus-redis` | Plusieurs processus API, limites et caches partagés dans Redis (optionnel, `ARPENT_REDIS_URL`) | Relue, vérifiée, correctifs `take()` compris. |
 | `claude/clickhouse-lot-1` | Cellules de la carte lues dans ClickHouse (optionnel) + `docs/PLAN-CLICKHOUSE.md` | Relue, vérifiée. Recommandation : garder en réserve, ne pas fusionner maintenant. |
-| `claude/duckdb-curseurs` | Lectures DuckDB en parallèle, un curseur par lecture | 6 premiers commits relus et vérifiés. Agent relancé : propriétaire unique de la connexion DVF (`opendata._open_duckdb`). |
-| `claude/chat-une-reponse-a-la-fois` | Une seule réponse en cours par conversation (index unique partiel) | Agent terminé (`47df032`). Relu ; les 10 tests de course (plafond de la file, quota, reprise de `begin`) échouent sur `8c479c6` et passent sur la branche, SQLite et Postgres 16. Passage large des 18 fichiers concernés : à confirmer (2 échecs et 2 erreurs vus sous `-n 3` contre une seule base Postgres, cause en cours d'examen). |
-| `claude/communes-ligatures` | Une seule clé de nom de commune (« œ », tirets, apostrophes) | Relue : 3 764 tests passés, ruff vert. **Défaut ouvert** : `duck.dvf_named` coûte 283 ms contre 22 à 33 ms avant sur 7 M de ventes (8 ms en lisant par code). Agent relancé dessus, puis sur les quatre défauts voisins ci-dessous. |
-| `claude/journaux-url-sortantes` | Les journaux ne gardent plus identifiants, paramètres ni jetons d'une URL | Fuite corrigée (vérifié). **Défaut ouvert** : `logs.scrub` quadratique, déni de service (voir plus bas). Agent relancé dessus ; ses commits depuis `13aeeca` ne sont pas relus. Ne pas fusionner avant relecture. |
+| `claude/duckdb-curseurs` | Lectures DuckDB en parallèle, un curseur par lecture | Agent terminé (`0763bfe`). Relue en entier. Essai indépendant : carte + lectures de référence + lectures imbriquées pendant 6 remplacements du fichier, aucune erreur ni blocage sur la branche ; sur `main` le même essai lève `database with name "lbc" already exists`. Suite des fichiers concernés : en cours de passage. |
+| `claude/chat-une-reponse-a-la-fois` | Une seule réponse en cours par conversation (index unique partiel) | Agent terminé (`47df032`). Relue et vérifiée : les 10 tests de course échouent sur `8c479c6` et passent sur la branche ; 16 tests Postgres passés en série, 502 passés sur SQLite (18 fichiers). Les 2 échecs vus plus tôt venaient d'un lancement `-n 3` contre une seule base Postgres. |
+| `claude/communes-ligatures` | Une seule clé de nom de commune (« œ », tirets, apostrophes) | Six commits de plus (`6705b31`) relus. `dvf_named` : 3,7 ms en régime contre 15,6 ms sur `main` (premier appel 292 ms), remplacement du fichier vérifié. Trois des quatre défauts voisins corrigés (relus, pas réessayés par moi). Agent relancé : le libellé de ville à code postal (« Nantes 44000 ») côté DuckDB, à reproduire d'abord. |
+| `claude/journaux-url-sortantes` | Les journaux ne gardent plus identifiants, paramètres ni jetons d'une URL | Agent terminé (`e497cd1`). Relue et vérifiée : 0 secret sur 9 ; 50 716 formes adverses de 64 000 caractères, la plus lente 35 ms, aucune quadratique ; 0 fuite sur 60 000 lignes coupées ; requête de 60 Ko 88 ms et `/healthz` 120 ms sous charge (2 397 et 8 685 ms avec le premier jet) ; 158 tests passés. |
 | `claude/dvf-tables-rangees` | Tables `dvf_h3` et `dvf` triées à la construction | Agent relancé, non relue. |
-| `claude/avertissement-vente-stocke` | `scoring.sale_warning` recalculé pour chaque annonce de chaque réponse | Agent relancé, non relue. |
+| `claude/avertissement-vente-stocke` | `scoring.sale_warning` recalculé pour chaque annonce de chaque réponse | Agent terminé (`3cd0f14`). Relue et vérifiée : 1 200 000 comparaisons avec `sale_warning` de `main`, 0 écart ; 3 000 ventes ordinaires 148,6 ms → 1,4 ms ; 332 tests passés. Pas de version de schéma. |
+
+Ajoutée le 29 : `claude/vente-comparable-espaces` (agent en cours), pour l'écart entre
+`data.comparable_sql()` (RE2, `\s` ASCII) et `scoring.sale_warning` (Python) sur les
+espaces insécables.
 
 ## Mesures faites par la session principale
 
@@ -48,6 +52,7 @@ s'était arrêté, avec la consigne de pousser après chaque commit.
   8,7 s pendant quatre requêtes de ce genre. Cause : le préfixe de schéma de `_URL`
   (`[A-Za-z][A-Za-z0-9+.-]*://`) rebalaie la ligne depuis chaque frontière de mot.
   Renvoyé à l'agent ; à refaire si son correctif n'est pas dans la branche.
+- **`logs.scrub` quadratique** : corrigé et vérifié le 29 (voir le tableau).
 - **Numéro de menace T29** pris par deux branches (Redis et journaux) dans
   `docs/THREAT_MODEL.md` : la seconde fusionnée passe en T30.
 - **Conflits de fusion connus** : Redis × ClickHouse sur neuf fichiers
@@ -68,6 +73,11 @@ s'était arrêté, avec la consigne de pousser après chaque commit.
   tentative (`give_back`) : à raccorder à la fusion de la seconde.
 
 ## Décisions qui reviennent au propriétaire
+
+- Communes homonymes (`rental_yield(city=…)`, `price_history`) : répondre « N communes
+  s'appellent X » au lieu d'un chiffre mélangé ; change la forme d'une réponse d'outil.
+- `scoring.text_penalties` pèse trois fois plus que `sale_warning` dans la liste notée ;
+  le stocker à l'indexation demande une colonne et une version de schéma.
 
 - Ouvrir la PR de la recherche plein texte.
 - ClickHouse : garder en réserve (recommandé) ou fusionner le lot 1 dormant.
