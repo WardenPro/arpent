@@ -515,6 +515,14 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
             # equivalent mutant: SQL keywords and column names are case-insensitive
             sql += " AND " + commune_match("city")
             params.extend([commune_key(str(raw))] * 2)
+        elif raw and key == "city":
+            # A car has no commune of its own: its town is the label of its site
+            # (« Vandœuvre-lès-Nancy 54500 »), and the town asked is read inside it,
+            # both under the key of a commune. NULLIF: a name with no key (« - »)
+            # is inside every label, and asks for none.
+            town = commune_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+            sql += f" AND contains({town}, nullif(?, ''))"
+            params.append(commune_key(str(raw)))
         elif raw:
             # strpos treats % and _ as literal characters; ILIKE would allow
             # a user-supplied wildcard to silently broaden the result set.

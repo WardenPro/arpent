@@ -620,3 +620,63 @@ def test_the_map_search_adds_the_cells_of_a_commune_up(world):
                                               max(c["lat"] for c in cells))
     assert (town["west"], town["east"]) == (min(c["lng"] for c in cells),
                                             max(c["lng"] for c in cells))
+
+
+# ------------------------------------------------ the cars of a town (explorer)
+
+BBOX = (LNG - 1.0, LAT - 1.0, LNG + 1.0, LAT + 1.0)
+
+
+def _car(lid: str, city: str | None) -> tuple:
+    now = int(time.time())
+    return (lid, "leboncoin", "car", "Citroën", "C3", 2016, 120_000, "Essence", "Manuelle",
+            "citadine", 6000.0, "particulier", "Citroën C3", f"https://example.test/{lid}",
+            LAT, LNG, "54500", city, "54", None, now - 86400 * 5, now, "")
+
+
+# leboncoin files a car under its town, postcode and often neighbourhood.
+CARS = [
+    _car("oe", "Vandœuvre-lès-Nancy 54500"),
+    _car("kb", "Vandoeuvre les Nancy"),
+    _car("hay", "L'Haÿ-les-Roses 94240 Centre"),
+    _car("nancy", "Nancy 54000"),
+    _car("nowhere", None),
+]
+
+
+@pytest.fixture
+def cars(world, cars_on):
+    from .test_web import CAR_COLUMNS
+
+    conn = sqlite3.connect(duck.LISTINGS_DB)
+    conn.executemany(f"INSERT INTO listings ({CAR_COLUMNS}) VALUES ({','.join('?' * 23)})", CARS)
+    conn.commit()
+    conn.close()
+
+
+def _cars_of(town: str) -> set[str]:
+    out = data.listings(BBOX, "car", scored=False, filters={"city": town})
+    return {x["id"] for x in out["listings"]}
+
+
+@pytest.mark.parametrize("typed", [
+    "Vandœuvre-lès-Nancy", "Vandoeuvre-lès-Nancy", "vandoeuvre les nancy", "VANDŒUVRE LES NANCY",
+    "Vandœuvre\u00a0lès\u2011Nancy",
+])
+def test_the_cars_of_a_town_whatever_the_keyboard(cars, typed):
+    assert _cars_of(typed) == {"oe", "kb"}
+
+
+def test_the_cars_of_a_town_are_read_inside_the_label_of_the_site(cars):
+    """Unlike a flat, a car is looked for by a piece of its town's name, as it
+    was: the label carries the postcode, and no INSEE code stands for it."""
+    assert _cars_of("l hay les roses") == {"hay"}
+    assert _cars_of("L’Haÿ") == {"hay"}
+    assert _cars_of("nancy") == {"oe", "kb", "nancy"}
+    assert _cars_of("Nancy 54000") == {"nancy"}
+    assert _cars_of("Metz") == set()
+
+
+def test_a_town_that_names_nothing_has_no_car(cars):
+    assert _cars_of("-") == set()
+    assert len(data.listings(BBOX, "car", scored=False)["listings"]) == len(CARS)
