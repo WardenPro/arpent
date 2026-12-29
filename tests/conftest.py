@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 import duckdb
@@ -259,6 +260,54 @@ def _h3(monkeypatch):
     grid, so it needs a backstop that notices.
     """
     h3_shim.install(monkeypatch)
+
+
+# The longest a thread waits for a read or a close of `arpent.duck` to end. A
+# test ends them in milliseconds: the margin is for a loaded machine.
+DUCK_WAIT_S = 15.0
+
+
+class BoundedCondition(threading.Condition):
+    """`duck._lock` for the tests: a wait nothing ends is a failure, not a hang.
+
+    A read never counted out keeps `duck.close()` waiting for ever, the one of
+    a fixture's teardown included. No per-test limit ends that: pytest cancels
+    faulthandler's timer as soon as a test fails, so the mutation run stopped
+    at its own limit, the mutant untested (scripts/mutate_diff.py).
+    """
+
+    stuck = False  # once one wait has run out, the next ones do not wait
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if timeout is not None:
+            return super().wait(timeout)
+        if not self.stuck and super().wait(DUCK_WAIT_S):
+            return True
+        self.stuck = True
+        raise AssertionError("duck: waited for a read or a close that never ends")
+
+
+@pytest.fixture(autouse=True)
+def _dvf_connection(monkeypatch):
+    """No DVF connection outlives its test.
+
+    The process keeps one connection on the DVF file (`duck.connect`), and
+    every reference read now leaves it open behind it. Left to the next test,
+    it would come back as that test's `monkeypatch` undid a `duck._con = None`,
+    no longer known as ours, and be read in place of the next test's file.
+
+    `monkeypatch` is asked for so that this closes before it undoes anything.
+    """
+    from arpent import duck
+
+    monkeypatch.setattr(duck, "_lock", BoundedCondition())
+    yield
+    try:
+        duck.close()
+    finally:
+        # What a failed test left counted is not the next test's to wait for.
+        duck._running.clear()
+        duck._closing = 0
 
 
 def pytest_sessionfinish(session, exitstatus):

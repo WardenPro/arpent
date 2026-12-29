@@ -38,12 +38,106 @@ demandent des accès réels et peuvent être facturés.
    peuvent donc dépasser le plafond de leur coût cumulé en vol. Un plafond
    strict demanderait une réservation atomique en base et une estimation de
    coût par transport.
-3. **Débit de la carte.** `duck.py` sérialise toutes les requêtes derrière une
-   connexion DuckDB et un verrou. C'est adapté à un utilisateur local. Pour
-   plusieurs clients, mesurer le temps des requêtes puis ouvrir des connexions
-   de lecture par travailleur. Le classement automobile reconstruit également
-   les modèles de cohortes pour chaque vue ; un cache invalidé après indexation
-   serait le prochain gain mesurable.
+3. **Débit de la carte.** Traité pour le verrou (décembre 2026) : `duck.py`
+   garde une connexion DuckDB partagée, et chaque lecture s'exécute sur son
+   propre curseur, en même temps que les autres. Le verrou ne couvre plus que
+   l'ouverture, la fermeture et le remplacement du fichier DVF, qui attend la
+   fin des lectures en cours. `perf/bench_duck.py` mesure le débit selon le
+   nombre de threads, sur un monde construit sur place :
+
+   ```bash
+   .venv/bin/python perf/bench_duck.py --query grid --sales 2000000            # table telle que construite
+   .venv/bin/python perf/bench_duck.py --query grid --sales 2000000 --sorted   # rangée par (res, cell)
+   ```
+
+   Lectures par seconde sur 2 millions de ventes et 1,2 million de mailles,
+   sous un quota de 2 CPU (celui du conteneur de l'API), sur une machine
+   partagée, donc bruitée. `grid` est la requête du maillage sans son contour,
+   `summary` le résumé de la vue :
+
+   | Lecture | `dvf_h3` | Threads | Avant | Après | p95 avant | p95 après |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | `grid` | telle que construite | 4 | 43 | 52 | 121 ms | 108 ms |
+   | `grid` | telle que construite | 16 | 41 | 58 | 456 ms | 521 ms |
+   | `grid` | rangée | 4 | 239 | 325 | 26 ms | 26 ms |
+   | `grid` | rangée | 16 | 195 | 237 | 140 ms | 153 ms |
+   | `summary` | telle que construite | 4 | 49 | 83 | 147 ms | 78 ms |
+   | `summary` | telle que construite | 16 | 43 | 92 | 497 ms | 323 ms |
+   | `summary` | rangée | 4 | 184 | 329 | 31 ms | 24 ms |
+   | `summary` | rangée | 16 | 167 | 247 | 118 ms | 121 ms |
+
+   Ce que ces chiffres disent :
+
+   - **Les curseurs seuls rapportent peu sur le maillage tel qu'il est
+     construit.** La requête y balaie toute la table et occupe déjà les deux
+     CPU à elle seule : d'une campagne à l'autre le gain à 4 threads va de
+     −13 % à +21 %, dans le bruit, et le p95 ne s'améliore pas.
+   - **Ranger `dvf_h3` par `(res, cell)` est le gain principal** (4 à 6 fois
+     plus de lectures, avec ou sans verrou), et les curseurs s'y ajoutent :
+     +36 % sur `grid`, +79 % sur `summary` à 4 threads. Le banc range sa
+     propre copie (`--sorted`) ; les constructeurs de `docker/dvf/` ne le font
+     pas encore.
+   - **Un seul thread va aussi vite qu'avant**, au bruit près.
+   - **Python plafonne le reste.** Il ne fait tourner qu'un thread à la fois :
+     la conversion des lignes en dictionnaires, et `scoring.sale_warning`
+     appliqué à chaque annonce de chaque réponse (plus du tiers du temps de
+     `listings`). Sur le monde par défaut du banc (300 000 ventes), un
+     déplacement complet de la carte (`view` : résumé, maillage,
+     1 500 annonces) passe de 11,8 à 15,0 par seconde à 4 threads et de 11,8
+     à 12,9 à 16, où son p95 n'est pas meilleur qu'avant.
+   - **Le contour des mailles n'a pas pu être mesuré.** Sans l'extension `h3`
+     il est calculé en Python (`tests/h3_shim.py`), et `cells` ne monte alors
+     pas avec les threads. Le banc est à relancer sur une machine qui a
+     l'extension.
+
+   **Une seule connexion sur le fichier DVF par processus.** Les lectures de
+   référence (ventes autour d'un bien, loyers, taxe foncière, index des
+   communes et des gares) prennent elles aussi un curseur de cette connexion
+   (`duck.reader`, derrière `opendata._open_duckdb()`), au lieu d'ouvrir
+   chacune la leur. DuckDB garde une instance par chemin tant qu'une connexion
+   la tient : une connexion ouverte pendant un remplacement du fichier faisait
+   recevoir l'ancien fichier à la suivante, et la première lecture de la carte
+   échouait alors sur « database with name "lbc" already exists ». Un
+   remplacement attend maintenant la fin de toutes les lectures, celles de
+   référence comprises. Ce qu'il en coûte de se faire remettre le fichier et de
+   le rendre (`--query handout`, 300 000 ventes, quota de 2 CPU, machine
+   chargée) :
+
+   | Processus | Avant | Après |
+   | --- | --- | --- |
+   | la carte tient déjà le fichier ouvert (l'API) | 2,3 ms | 0,4 ms |
+   | aucune autre lecture (`--reference-only`, le serveur MCP) | 61 ms | 0,5 ms |
+
+   Sur la référence locale d'une page de 40 annonces (`--query markets`,
+   autour de 200 ms sur cette machine), le gain n'est visible que dans le
+   second cas (225 ms → 148 ms) ; dans le premier il reste dans le bruit.
+
+   À savoir pour la suite :
+
+   - **Un processus garde le fichier ouvert dès sa première lecture.** Une
+     reconstruction arrive donc par remplacement du fichier, comme le fait
+     `arpent-init`, jamais par écriture dans le fichier en place pendant
+     qu'un serveur tourne.
+   - **Aucune autre connexion ne doit rester ouverte sur ce fichier dans le
+     processus** : elle garderait l'ancien fichier en vie après un
+     remplacement. Dans le paquet, seuls `duck.py` et `bootstrap.py` (qui
+     tourne dans un processus à lui) ouvrent un fichier DuckDB ; un test le
+     vérifie.
+   - **Les extensions et les annonces n'arrivent qu'avec la carte.** Une
+     lecture de référence répond sans `h3`, sans `sqlite` et sans
+     `listings.db`. Les annonces ne sont attachées que si leur fichier
+     existe : attaché sans exister, il ferait échouer tout parcours du
+     catalogue (`duckdb_tables()`), y compris celui des lectures de
+     référence. Si le fichier disparaît après coup, ces parcours échouent
+     jusqu'à son retour.
+
+   Les gains suivants, dans l'ordre : ranger les tables à la construction,
+   calculer `sale_warning` une fois à l'indexation, puis servir l'API par
+   plusieurs processus, ce qui demande de sortir du processus les limiteurs de
+   débit (`api/ratelimit.py`). `threads` de DuckDB reste à sa valeur par
+   défaut, qui suit déjà le quota de CPU du conteneur. Reste aussi : le
+   classement automobile reconstruit les modèles de cohortes pour chaque vue ;
+   un cache invalidé après indexation serait un gain mesurable.
 4. **Déploiement reproductible.** Les dépendances Python ont des bornes basses
    mais pas de fichier de verrouillage. Le constructeur DVF utilise sa propre
    version de DuckDB, et les extensions H3/SQLite peuvent demander un accès
