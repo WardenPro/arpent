@@ -90,11 +90,13 @@ _SUPERSET_KEYS = frozenset({"features"})
 _LOCATION_KEYS = frozenset({"city", "zipcode", "department", "near", "kind"})
 # Filters the store can apply in SQL. A request carrying any other key (an
 # adapter-specific extra) is never answered from the cache.
-_TEXT_EQ = ("property_type", "brand", "fuel", "vehicle_type", "seller_kind")
+_TEXT_EQ = ("property_type", "seller_kind")  # normalised values: the whole of one
+# Labels as the ad writes them: what is asked is a part of one, as in `filters.matches`.
+_TEXT_PART = ("brand", "fuel", "vehicle_type")
 # Compared as the price model keys them (`hedonic.car_fold`).
 _CAR_NAMES = ("brand", "model")
 _SUPPORTED = (_MIN_KEYS | _MAX_KEYS | _SUBSET_KEYS | _SUPERSET_KEYS | _LOCATION_KEYS
-              | frozenset(_TEXT_EQ) | {"model", "gearbox", "furnished"})
+              | frozenset(_TEXT_EQ + _TEXT_PART) | {"model", "gearbox", "furnished"})
 
 
 def max_age_days() -> float:
@@ -313,8 +315,15 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
     for key in _TEXT_EQ:
         value = getattr(sf, key)
         if value:
+            where += f" AND fold({key}) = ?"
+            params.append(fold(value))
+    for key in _TEXT_PART:
+        value = getattr(sf, key)
+        if value:
             folded = car_fold if key in _CAR_NAMES else fold
-            where += f" AND {folded.__name__}({key}) = ?"
+            # instr, not LIKE: « % » and « _ » are letters. An ad that does not say is
+            # out, even when nothing is left to look for once folded.
+            where += f" AND coalesce({key}, '') <> '' AND instr({folded.__name__}({key}), ?) > 0"
             params.append(folded(value))
     if sf.furnished is not None:
         # NULL (the ad does not say) equals neither value.

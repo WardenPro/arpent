@@ -283,7 +283,8 @@ def _found(rows: list[dict], asked: dict, monkeypatch) -> dict[str, set]:
     ads_ = [Listing(site="leboncoin", id=r["id"], url=r["id"], title="",
                     attributes={label: r[key] for key, label in
                                 (("brand", "Marque"), ("model", "Modèle"),
-                                 ("gearbox", "Boîte de vitesse")) if r[key]})
+                                 ("gearbox", "Boîte de vitesse"), ("fuel", "Énergie"),
+                                 ("vehicle_type", "Type de véhicule")) if r[key]})
             for r in rows]
     monkeypatch.setattr(store, "_DEFAULT_PATH", duck.LISTINGS_DB)
     request = freshness.request_of("leboncoin", None, sought, 1, 100)
@@ -417,3 +418,41 @@ def test_a_column_no_car_fills_is_kept_too(ads, monkeypatch):
 
     assert duck.spellings("vehicle_type") == duck.spellings("vehicle_type") == [{}]
     assert len(reads) == 1
+
+
+# A part of the label, as someone types it: « mercedes » is « Mercedes-Benz ».
+@pytest.mark.parametrize("asked, found", [
+    ({"brand": "mercedes"}, {"c0"}),
+    ({"brand": "Benz"}, {"c0"}),
+    ({"fuel": "hybride"}, {"c0", "c1"}),
+    ({"fuel": "essence"}, {"c1"}),
+    ({"vehicle_type": "suv"}, {"c0"}),
+    ({"brand": "%"}, set()),          # a letter of what is asked, not a joker
+    ({"fuel": "_"}, set()),
+    ({"brand": " "}, {"c0", "c1"}),   # nothing to look for: any ad that says it
+    ({"fuel": "\xa0"}, {"c0", "c1"}),
+    ({"vehicle_type": " "}, {"c0", "c1"}),
+])
+def test_the_store_finds_a_part_of_a_label_as_the_search_does(ads, monkeypatch, asked, found):
+    rows = ads([("Mercedes-Benz", "Classe A", "Hybride rechargeable", None, "4x4, SUV"),
+                ("Peugeot", "208", "Essence / Hybride", None, "Citadine"),
+                (None, None)])
+    _in_nancy(rows)
+
+    read = _found(rows, asked, monkeypatch)
+
+    assert (read["search"], read["stored"]) == (found, found)
+
+
+@pytest.mark.parametrize("key, swept, asked", [
+    ("brand", "Mercedes-Benz", "mercedes"),
+    ("fuel", "Hybride rechargeable", "hybride"),
+    ("vehicle_type", "4x4, SUV", "suv"),
+])
+def test_a_sweep_does_not_cover_a_wider_label_than_the_one_it_read(key, swept, asked):
+    def scope(**filters_):
+        return freshness.scope_of(filters.SearchFilters(kind="car", **filters_))
+
+    assert not freshness.covers(scope(**{key: swept}), scope(**{key: asked}))
+    assert not freshness.covers(scope(**{key: swept}), scope())
+    assert freshness.covers(scope(**{key: swept}), scope(**{key: swept.upper()}))
