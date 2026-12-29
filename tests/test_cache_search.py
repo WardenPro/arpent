@@ -91,8 +91,22 @@ def test_keyword_pattern_reads_like_a_person(text, hit):
 
 def test_terms_fold_and_cap():
     assert keywords.terms("Vue Mer, Piscine") == [["vue", "mer"], ["piscine"]]
+    assert keywords.terms("Cœur, ŒUVRE Lætitia Ǽ") == [["coeur"], ["oeuvre", "laetitia", "ae"]]
     assert keywords.terms("   ,  ") == []
     assert len(keywords.terms(",".join(["a"] * 50))) == keywords.MAX_TERMS
+
+
+def test_the_query_and_the_text_spell_ligatures_alike():
+    from arpent import text
+
+    assert text.fold_spelled("  CŒUR  d'Ægir ") == "coeur d'aegir"
+    assert text.fold_spelled(None) == ""
+    # `fold` itself keeps them: the labels and names compared with it are stored that way.
+    assert text.fold("Cœur") == "cœur"
+    assert text.sql_fold_spelled("x") == (
+        "replace(replace(lower(strip_accents(x)), 'œ', 'oe'), 'æ', 'ae')")
+    assert keywords.HAYSTACK == text.sql_fold_spelled(
+        "coalesce(title, '') || ' ' || coalesce(description, '')")
 
 
 def test_long_excerpts_preserve_separate_matches_in_source_order():
@@ -111,7 +125,8 @@ def test_excerpt_limits_preserve_short_text_and_compact_whitespace_only_if_neede
     assert keywords.excerpt("1234567890", None, 8) == "1234567…"
 
 
-@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150])
+@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150,
+                                    "œ" * 800, "Æ " * 450])
 def test_excerpt_points_into_the_original_text_after_folding(prefix):
     detail = "Sans piscine. "
     text = prefix + " " + detail + "Jardin. " * 200
@@ -119,6 +134,18 @@ def test_excerpt_points_into_the_original_text_after_folding(prefix):
     assert detail in result and len(result) <= 500
     text = prefix + " piscine"
     assert keywords._matches(text, "piscine") == [(len(text), len(prefix) + 1)]
+
+
+def test_a_ligature_reads_as_its_letters_in_titles_and_excerpts():
+    assert keywords.title_hits("Coup de cœur", "coeur, coup de cœur, c, ur") == 2
+    assert keywords.title_hits("Coup de coeur à Ægir", "cœur, aegir, æ") == 2
+    passage = "Un vrai coup de cœur : chef-d'œuvre signé."
+    text = "Début. " * 300 + passage + " Jardin." * 300
+    for q in ("coeur", "cœur", "chef d oeuvre", "Œuvre"):
+        assert passage in keywords.excerpt(text, q, 300), q
+    assert passage not in keywords.excerpt(text, "ur", 300)
+    (end, start), = keywords._matches(text, "coeur")
+    assert text[start:end].strip() == "cœur"
 
 
 def test_excerpt_spends_space_on_distinct_passages_only():
@@ -190,7 +217,8 @@ def test_any_query_yields_metacharacter_free_patterns(q):
         assert all(w.isalnum() or "_" in w for w in words)
         assert len(words) <= keywords.MAX_WORDS
     sql, params = keywords.keyword_sql(q)
-    assert sql.count("?") == len(params) <= keywords.MAX_TERMS
+    # With an index: the ads it found, the ads it cannot answer for, and the patterns twice.
+    assert sql.count("?") == len(params) <= 2 * keywords.MAX_TERMS + 2
 
 
 # ------------------------------------------------------------ validation
@@ -562,3 +590,47 @@ def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
     assert found["description"] == "Superbe vu"
     # The facts are read on the whole text, not on the cut one.
     assert found["facts"]["lots"] == []
+
+
+def test_reading_the_prices_takes_no_write_lock_and_migrates_nothing(tmp_path, monkeypatch):
+    """The sidebar asks them on every page: a writer in the middle of a
+    transaction does not make it wait, and a file an older build left stays as
+    it is until a writer opens it."""
+    from arpent import store
+
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    assert cache_search.prices_now(["a"]) == {}
+    assert not path.exists()
+
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.executescript(store._SCHEMA + store._VIEWS)
+    writer.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                   _ad("a", 100_000, title="Vue mer"))
+    writer.execute("PRAGMA user_version = 12")
+
+    def shape():
+        with store.reading(path) as conn:
+            return (conn.execute("PRAGMA user_version").fetchone()[0],
+                    sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master")))
+
+    before = shape()
+    assert before[0] == 12 and "word_stale" not in before[1]
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("UPDATE listings SET price = 1")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect",
+                      lambda *a, **k: pytest.fail("this opening waits for the writer, and migrates"))
+        try:
+            assert cache_search.prices_now(["a", "gone"]) == {
+                "a": {"id": "a", "price": 100_000.0, "last_seen_at": NOW}}
+        finally:
+            writer.execute("ROLLBACK")
+    assert shape() == before and str(path) not in store._initialized
+    with store.reading(path) as conn, pytest.raises(sqlite3.OperationalError, match="readonly"):
+        conn.execute("UPDATE listings SET price = 2")
+    writer.close()
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        with store.reading(tmp_path / "absent.db"):
+            pass

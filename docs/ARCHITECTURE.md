@@ -18,6 +18,18 @@ collecte. La carte du site et les alertes réutilisent les filtres SQL de
 `tools/cache_search.py`. Le cache de réponses à durée limitée (`cache.py`)
 est distinct du stockage des annonces et de leur historique (`store.py`).
 
+Une recherche par mots-clés ne relit pas le texte de toutes les annonces :
+`wordindex.py` tient, dans `listings.db.words` à côté de `listings.db`, un
+index plein texte (FTS5) des mots de chacune. Trois déclencheurs SQL de
+`listings.db` notent dans `word_stale` toute annonce écrite, modifiée ou
+supprimée, quel que soit le programme ; `store.upsert_listings` puis le worker
+indexent ces annonces. La recherche lit l'index avec `sqlite3` en lecture
+seule, passe les identifiants trouvés à DuckDB, et laisse le motif de
+`tools/keywords.py` décider pour ce que l'index ne tranche pas : un groupe de
+mots (l'index dit qu'ils sont proches, le motif vérifie l'ordre) et les
+annonces pas encore indexées. Sans index, ou avec un index en retard, le motif
+lit tous les textes, comme avant.
+
 ## Où travailler
 
 | Besoin | Emplacement | Responsabilité |
@@ -31,6 +43,7 @@ est distinct du stockage des annonces et de leur historique (`store.py`).
 | Changer les lectures de la carte | `web/data.py` et `duck.py` | SQL de lecture et connexion DuckDB. |
 | Changer la carte historique | `web/app.py`, `web/static/` | Routes Starlette et interface servie sur `/legacy`. |
 | Changer la recherche dans le cache | `tools/cache_search.py`, `tools/keywords.py` | Une seule fonction derrière l'outil MCP `search_cache` et `GET /api/v1/listings`. |
+| Changer la recherche par mots-clés | `tools/keywords.py`, `wordindex.py` | Le motif de `keywords.pattern` définit ce qu'un mot-clé trouve ; l'index des mots (`listings.db.words`) choisit les annonces dont le texte est relu. `tests/test_keyword_index.py` compare les deux chemins. |
 | Changer le site web (API) | `api/main.py`, `api/routers/`, `api/spa.py` | Routes `/api/v1/*`, sondes, service de la SPA. |
 | Changer le site web (front) | `frontend/src/` | React + Vite + TS ; `npm run build` écrit dans `api/static/`. |
 | Changer les écritures | `search_index.py`, `store.py`, `indexer/` | Champs communs au MCP et à l’indexeur, historique des prix et retraits. |

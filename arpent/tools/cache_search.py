@@ -187,8 +187,11 @@ def _near_sql(lat: float, lng: float, radius_km: float) -> tuple[str, list]:
 def _has_images_column() -> bool:
     """Whether listings.db is at schema v5 yet.
 
-    The site opens the file read-only and never migrates it — the MCP server
-    and the indexer own the write side — so a v4 file can be live for a while.
+    The searches of the site read the file through DuckDB, attached read-only,
+    and cannot migrate it. A writer does, the first time it opens the file
+    (the MCP server, the indexer, the worker; in the API process, only the
+    BrightData spend ledger of the admin pages goes through the store), so a
+    v4 file can be live for a while.
     """
     rows = query(
         "SELECT 1 FROM duckdb_columns() WHERE database_name = 'lbc' "
@@ -551,12 +554,13 @@ def car_ids(ids: list[str]) -> set[str]:
 def prices_now(ids: list[str]) -> dict[str, dict[str, Any]]:
     """id → its stored price and when it was last read (`last_seen_at`), for the
     ads a person kept with the price of that day. Straight from listings.db: the
-    sidebar asks this on every page, and needs nothing from DVF."""
-    if not ids:
+    sidebar asks this on every page, and needs nothing from DVF. Read-only: it
+    neither waits for a writer nor migrates the file."""
+    if not ids or not store._DEFAULT_PATH.is_file():  # no ad stored yet
         return {}
     marks = ",".join("?" for _ in ids)
     sql = f"SELECT id, price, last_seen_at FROM listings WHERE id IN ({marks})"  # nosec B608 — placeholders only
-    with store._connect(store._DEFAULT_PATH) as conn:
+    with store.reading(store._DEFAULT_PATH) as conn:
         # equivalent mutant: SQLite's rows read the names of their columns in any case
         return {r["id"]: dict(r) for r in conn.execute(sql, ids)}
 
