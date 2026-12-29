@@ -21,6 +21,7 @@ from typing import Annotated, Optional
 from pydantic import AfterValidator, BaseModel, Field
 
 from .geo import haversine_m
+from .hedonic import car_fold
 from .schemas import Listing
 from .text import fold
 
@@ -505,11 +506,11 @@ def matches(l: Listing, f: SearchFilters) -> bool:
     # while the URL had asked leboncoin for exactly the right cars.
     if f.brand:
         brand = listing_brand(l)
-        if not brand or fold(f.brand) not in fold(brand):
+        if not brand or car_fold(f.brand) not in car_fold(brand):
             return False
     if f.model:
         m = listing_model(l)
-        if not m or fold(f.model) not in fold(m):
+        if not m or car_fold(f.model) not in car_fold(m):
             return False
     if not _matches_range(l, listing_mileage, f.mileage_min, f.mileage_max):
         return False

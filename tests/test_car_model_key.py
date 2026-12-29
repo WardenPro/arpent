@@ -14,8 +14,9 @@ import duckdb
 import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
-from arpent import duck, hedonic, store
+from arpent import duck, filters, freshness, hedonic, store
 from arpent.hedonic import car_fold
+from arpent.schemas import Listing
 from arpent.text import fold
 from arpent.web import data
 
@@ -268,3 +269,46 @@ def test_what_pasted_text_carries_unseen_is_not_part_of_a_key(ads, unseen):
     assert {hedonic.model_key(r) for r in rows} == {("peugeot", "208")}
     assert [m["n"] for m in data.car_summary((5.0, 48.0, 7.0, 49.0))["models"]] == [3]
     assert hedonic.model_key({"brand": f"Land {unseen} Rover"})[0] == "land rover"
+
+
+def _found(rows: list[dict], asked: dict, monkeypatch) -> dict[str, set]:
+    """The cars each reader of `asked` returns: the site, the live search's matcher
+    and the search answered from the store."""
+    sql, params = data.filter_sql(asked, kind="car")
+    site = duck.query(f"SELECT id FROM lbc.listings WHERE kind = 'car'{sql}", tuple(params))
+    sought = filters.SearchFilters(kind="car", department="54", **asked)
+    ads_ = [Listing(site="leboncoin", id=r["id"], url=r["id"], title="",
+                    attributes={label: r[key] for key, label in
+                                (("brand", "Marque"), ("model", "Modèle"),
+                                 ("gearbox", "Boîte de vitesse")) if r[key]})
+            for r in rows]
+    monkeypatch.setattr(store, "_DEFAULT_PATH", duck.LISTINGS_DB)
+    request = freshness.request_of("leboncoin", None, sought, 1, 100)
+    return {"site": {c["id"] for c in site},
+            "search": {a.id for a in ads_ if filters.matches(a, sought)},
+            "stored": {c["id"] for c in freshness.stored(request, 0)[1]}}
+
+
+def _in_nancy(cars: list[dict]) -> None:
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET department = '54'")
+
+
+@pytest.mark.parametrize("asked", [
+    {"brand": "Mercedes-Benz"}, {"brand": "mercedes\u2011benz"},
+    {"model": "e-tron"}, {"model": "E\u2013TRON"},
+])
+def test_the_site_the_search_and_the_store_read_a_dash_alike(ads, monkeypatch, asked):
+    rows = ads([(brand, model) for brand in _DASHED[:2] for model in ("e-tron", "e\u2212tron")])
+    _in_nancy(rows)
+
+    every = {r["id"] for r in rows}
+    assert _found(rows, asked, monkeypatch) == dict.fromkeys(("site", "search", "stored"), every)
+
+
+def test_a_sweep_of_a_brand_covers_it_typed_with_another_dash():
+    def scope(**asked):
+        return freshness.scope_of(filters.SearchFilters(kind="car", **asked))
+
+    assert scope(brand="Mercedes\u2011Benz", model="e\u2013tron") == scope(
+        brand="Mercedes-Benz", model="e-tron")
