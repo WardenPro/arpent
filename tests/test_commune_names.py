@@ -15,6 +15,7 @@ réseau.
 from __future__ import annotations
 
 import copy
+import re
 import sqlite3
 import time
 import unicodedata
@@ -201,23 +202,16 @@ def test_the_key_of_no_name_is_empty():
     assert commune_key(None) == ""
 
 
-def _written_alike(char: str) -> bool:
-    """Python drops the accents with NFKD, which also spells out the characters
-    Unicode keeps for compatibility (« ﬁ », « ² », « Ĳ », « ª »); DuckDB's
-    `strip_accents` leaves them. No name of a commune holds one: the two sides
-    are held to agree on everything else, the spaces and the hyphen that do not
-    break a line included."""
-    return (char.isspace() or char == "\u2011"
-            or unicodedata.normalize("NFKD", char) == unicodedata.normalize("NFD", char))
-
-
-# Latin letters with their accents, composed or not, digits and punctuation
-# (U+0020 to U+024F, the combining accents), every space Unicode knows and the
-# typographic punctuation (U+2000 to U+206F), and the separators Python alone
-# reads as spaces.
+# The characters of the names the two sides are held to agree on: Latin letters
+# with their accents, composed or not, digits and punctuation (U+0020 to U+024F,
+# the combining accents), every space Unicode knows, the typographic punctuation
+# and what Unicode keeps for compatibility of the Latin script (superscripts and
+# letter-like signs, ligatures, full width), and the separators Python alone
+# reads as spaces. Other scripts are out: no name of a commune is written in one.
 _NAME_ALPHABET = sorted(
-    {chr(c) for block in (range(0x20, 0x250), range(0x300, 0x34f), range(0x2000, 0x2070))
-     for c in block if _written_alike(chr(c))}
+    {chr(c) for block in (range(0x20, 0x250), range(0x300, 0x34f), range(0x2000, 0x20a0),
+                          range(0x2100, 0x2190), range(0xfb00, 0xfb07), range(0xff00, 0xff5f))
+     for c in block if unicodedata.category(chr(c)) != "Cn"}
     | set("\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f\x85\u1680\u3000"))
 _SEPARATORS = " \u00a0\u202f\u2009\t-\u2010\u2011'’"
 _NAMES = st.lists(
@@ -240,10 +234,57 @@ def test_python_and_sql_give_any_name_the_same_key(name):
 
 def test_the_alphabet_of_the_property_holds_what_a_web_page_writes():
     """The property above proves nothing on a character it never draws."""
-    for char in "\u00a0\u202f\u2009\u2011\u2010œŒÿÉ’'-\u0301":
+    for char in "\u00a0\u202f\u2009\u2011\u2010œŒÿÉ’'-\u0301ﬁ²Ĳª½№Ａ":
         assert char in _NAME_ALPHABET
-    for char in "ﬁ²Ĳª":
-        assert char not in _NAME_ALPHABET
+
+
+def _sql_keys(name: str) -> tuple:
+    """Every way DuckDB keys a name: of a commune, of an ad's town, each with
+    an arrondissement read as its city or not."""
+    fragments = [commune_sql("commune"), commune_sql("commune", parent=True),
+                 duck.town_sql("city"), duck.town_sql("city", parent=True)]
+    # B608: fixed fragments, the name is bound.
+    return _PARITY.execute(
+        f"SELECT {', '.join(fragments)} FROM (SELECT ? AS commune, ? AS city)",  # nosec B608
+        [name, name]).fetchone()
+
+
+def _python_keys(name: str) -> tuple:
+    def city(key):
+        return re.sub(duck._ARRONDISSEMENT_OF, r"\1", key)
+
+    return (commune_key(name), city(commune_key(name)),
+            duck.town_key(name), city(duck.town_key(name)))
+
+
+# Names a page or a source writes that a keyboard does not.
+@pytest.mark.parametrize("name,key", [
+    ("Saint\u00a0Étienne", "saint etienne"), ("Saint\u202fLô", "saint lo"),
+    ("Paris\u00a08e arrondissement", "paris 8e arrondissement"),
+    ("Sainte\u2011Foy", "sainte foy"), ("Ａix", "aix"), ("ﬁ", "fi"),
+    ("Ｓｔ－Ｄｉé ８８１００", "st die 88100"), ("Ĳ½ Cedex", "ij1⁄2 cedex"),
+    ("\u00a8Œ\u2026", "oe..."),
+])
+def test_python_and_duckdb_key_what_a_page_writes_alike(name, key):
+    assert commune_key(name) == key
+    assert _sql_keys(name) == _python_keys(name)
+
+
+@settings(max_examples=examples(400))
+@given(name=_NAMES)
+def test_every_key_of_duckdb_is_pythons(name):
+    assert _sql_keys(name) == _python_keys(name)
+
+
+def test_every_character_of_a_name_folds_alike():
+    """A property draws a few hundred names; the characters are few enough to
+    be read one by one."""
+    names = [f"a{char}a" for char in _NAME_ALPHABET]
+    # B608: `commune_sql` is a fixed fragment, the names are bound.
+    folded = _PARITY.execute(
+        f"SELECT {commune_sql('commune')} FROM (SELECT unnest(?) AS commune)",  # nosec B608
+        [names]).fetchall()
+    assert [n for n, (f,) in zip(names, folded, strict=True) if f != commune_key(n)] == []
 
 
 # ------------------------------------------------------ the town of an ad

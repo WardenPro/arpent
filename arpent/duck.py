@@ -21,6 +21,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -97,8 +98,9 @@ def commune_key(name: Optional[str]) -> str:
     What it leaves alone: « St » is not spelled out (`insee.normalize_name`
     does it for the ads), and « æ », which no commune of France is written
     with, is not unfolded. The characters Unicode keeps for compatibility
-    (« ﬁ », « ² ») are spelled out here and not by `commune_sql`: no name of a
-    commune holds one.
+    (« ﬁ », « ² », full width) are spelled out on both sides for the Latin
+    script (`_COMPATIBILITY_BLOCKS`); DuckDB does not fold the other scripts
+    as Python does, and no name of a commune is written in one.
     """
     # `fold` already made a plain hyphen of the one that does not break (U+2011).
     return re.sub(r"[-'’\u2010\s]+", " ", fold(name).replace("œ", "oe")).strip()
@@ -108,6 +110,43 @@ def commune_key(name: Optional[str]) -> str:
 # the spaces of Unicode (no-break, thin…), and the last five are the controls
 # Python also splits on. With the two typographic hyphens, U+2010 and U+2011.
 _SEPARATORS_SQL = r"[-''’\x{2010}\x{2011}[:space:]\p{Z}\x{1c}-\x{1f}\x{85}]+"
+
+
+# Where a Latin text holds characters that NFKD (`text.fold`) spells out and
+# DuckDB's `strip_accents` leaves as they are: signs and ligatures of Latin,
+# punctuation, superscripts, letter-like signs, full width.
+_COMPATIBILITY_BLOCKS = (range(0xA0, 0x250), range(0x2000, 0x20A0), range(0x2100, 0x2190),
+                         range(0xFB00, 0xFB07), range(0xFF00, 0xFF5F))
+
+
+def _spelled_out() -> dict[str, str]:
+    """What `fold` makes of each of those characters."""
+    table: dict[str, str] = {}
+    for block in _COMPATIBILITY_BLOCKS:
+        for char in map(chr, block):
+            spelled = unicodedata.normalize("NFKD", char)
+            if spelled != unicodedata.normalize("NFD", char):
+                table[char] = "".join(c for c in spelled if not unicodedata.combining(c))
+    return table
+
+
+_SPELLED = _spelled_out()
+
+
+def _spelled_sql(column: str) -> str:
+    """`column` with those characters spelled out. A name without any, nearly
+    every one, pays one regular expression. The table goes in as two strings:
+    DuckDB binds a list of hundreds of literals in milliseconds, at every query."""
+    chars = "\x01".join(_SPELLED)
+    # An apostrophe among the spellings is doubled, as SQL quotes it.
+    spelled = "\x01".join(_SPELLED.values()).replace("'", "''")
+    found = f"list_position(string_split('{chars}', chr(1)), c)"
+    each = f"coalesce(string_split('{spelled}', chr(1))[{found}], c)"
+    # A comprehension, not a lambda: the two lambda syntaxes of DuckDB exclude
+    # each other across the versions we accept.
+    return (f"CASE WHEN regexp_matches({column}, '[{''.join(_SPELLED)}]') "
+            f"THEN array_to_string([{each} FOR c IN string_split({column}, '')], '') "
+            f"ELSE {column} END")
 
 
 # Paris, Lyon and Marseille have communes of their own under them.
@@ -124,7 +163,7 @@ def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> 
 
     It runs a regular expression on every row: fine on a reference table or the
     listings, far too slow on the sales themselves (see `dvf_named`)."""
-    name = (f"trim(regexp_replace(replace(lower(strip_accents({column})), 'œ', 'oe'), "
+    name = (f"trim(regexp_replace(replace(lower(strip_accents({_spelled_sql(column)})), 'œ', 'oe'), "
             f"'{_SEPARATORS_SQL}', ' ', 'g'))")
     return _city_sql(name) if parent else name
 
