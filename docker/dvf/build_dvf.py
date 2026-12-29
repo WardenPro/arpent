@@ -10,6 +10,10 @@ Re-running with the same year refreshes that year: Etalab republishes the
 files twice a year, and the most recent year is first published for its
 first half only (`full-2026-s1.csv.gz`), then replaced by the whole year.
 
+Once the years are in, the table is rewritten in the order its readers ask
+for it (`ORDER`). `python build_dvf.py --tidy` does that alone, on a file
+built before the rows were ordered: nothing is downloaded.
+
 Env vars:
     DVF_YEARS      comma-separated years, or "auto" (default) to ingest
                    every year Etalab currently publishes
@@ -53,6 +57,35 @@ _YEAR_FILE = re.compile(r"/full-(\d{4})(-s[12])?\.csv\.gz$")
 # moment the window moves, so list what is published instead — that is how
 # the shipped DB ended up holding a single year.
 DEFAULT_YEARS = "auto"
+
+# The order the rows are stored in. DuckDB keeps the min and max of each
+# column for every row group (122 880 rows) and skips the row groups a filter
+# cannot match, so what a query reads depends on what sits together. Etalab
+# publishes a file per year, department after department: a commune was in
+# one row group per year at least, and the sales around a point in most of
+# the table (127 row groups read out of 178, on the whole of France).
+#
+# A commune's sales together, in the order of the INSEE codes, and inside it
+# the parcels in the order of their id, whose first ten characters are the
+# cadastral section. Measured with every query that reads the table
+# (perf/bench_layout.py), row groups read per query:
+#
+#                               around a point   a commune   a parcel
+#     year, department (was)         127            19          15
+#     this order                      30             3           2
+#     along a space-filling curve      9           137         111
+#
+# The curve is the best for a rectangle and the worst for everything else:
+# INSEE codes are not in the order of the map, so their min and max per row
+# group no longer exclude anything, and the commune sheet, the yields, the
+# price history and the `dvf` tool each read most of the table, slower than
+# before any ordering. This order makes every reader faster: a department is
+# compact on the map, a commune more so, a section more still.
+ORDER = "code_commune, id_parcelle, date_mutation"
+# Written on the table once it is in that order, for `arpent-init` to tell a
+# file built before this from one that is (arpent/bootstrap.py).
+MARK = f"rows ordered by {ORDER}"
+INDEXED = ("code_postal", "code_commune", "year", "type_local")
 
 
 def published_files(resources: list[dict]) -> dict[int, str]:
@@ -105,6 +138,11 @@ def _download(year: int, url: str, dest: Path) -> bool:
 
 
 def _ingest(con: duckdb.DuckDBPyConnection, year: int, csv_gz: Path) -> int:
+    # The year lands after the rows already there, in Etalab's order: the
+    # table is no longer in `ORDER` until `sort` has run. `sort` makes the
+    # indexes again, so they are not kept up to date row by row meanwhile.
+    con.execute("COMMENT ON TABLE dvf IS NULL")
+    _unindex(con)
     # Drop existing rows for this year (idempotent refresh)
     con.execute("DELETE FROM dvf WHERE year = ?", [year])
     # geo-dvf full.csv has a stable header; let DuckDB infer types.
@@ -180,8 +218,108 @@ def _init_schema(con: duckdb.DuckDBPyConnection) -> None:
     # it. A DB built before it existed gains the column here; its rows stay
     # NULL until their year is ingested again.
     con.execute("ALTER TABLE dvf ADD COLUMN IF NOT EXISTS id_parcelle VARCHAR")
-    for col in ("code_postal", "code_commune", "year", "type_local"):
+    _index(con)
+
+
+def _index(con: duckdb.DuckDBPyConnection) -> None:
+    for col in INDEXED:
         con.execute(f"CREATE INDEX IF NOT EXISTS idx_dvf_{col} ON dvf({col});")
+
+
+def _unindex(con: duckdb.DuckDBPyConnection) -> None:
+    for col in INDEXED:
+        con.execute(f"DROP INDEX IF EXISTS idx_dvf_{col}")
+
+
+def _scratch(con: duckdb.DuckDBPyConnection) -> Path:
+    """Where the sorted rows wait while the table is rewritten: next to the file."""
+    path = con.execute("SELECT path FROM duckdb_databases() "
+                       "WHERE database_name = current_database()").fetchone()[0]
+    return Path(f"{path}.sorting")
+
+
+def _drop_scratch(scratch: Path) -> None:
+    for f in (scratch, scratch.with_name(scratch.name + ".wal")):
+        f.unlink(missing_ok=True)
+
+
+def _recover(con: duckdb.DuckDBPyConnection) -> None:
+    """Put back the sales of a sort that died halfway.
+
+    `sort` empties the table once every row is safe in its scratch file, then
+    fills it again. Killed in between, it leaves no sale here and all of them
+    there: they are read back. A scratch file next to a table that has its
+    rows is from a sort that died earlier, or later: it is only removed.
+    """
+    scratch = _scratch(con)
+    if not scratch.exists():
+        return
+    try:
+        if con.execute("SELECT count(*) FROM dvf").fetchone()[0] == 0:
+            con.execute(f"ATTACH '{scratch}' AS sorting (READ_ONLY)")
+            try:
+                con.execute("INSERT INTO dvf BY NAME SELECT * FROM sorting.dvf")
+                print("[dvf] sales restored from an interrupted sort", flush=True)
+            finally:
+                con.execute("DETACH sorting")
+    except duckdb.Error as e:
+        # Unreadable, or without its table: the sort died before it was whole.
+        print(f"[dvf] leftover {scratch.name} ignored ({e})", flush=True)
+    finally:
+        _drop_scratch(scratch)
+
+
+def sort(con: duckdb.DuckDBPyConnection) -> None:
+    """Rewrite the sales in `ORDER`, with their indexes, and mark the table.
+
+    The years are ingested one after the other, so the order can only be
+    given once they are all in: one more pass over the table.
+
+    The sorted rows go to a scratch file first, then back in place of the old
+    ones. Sorting straight into the file (CREATE OR REPLACE ... ORDER BY)
+    writes the new table after the old one and frees the old one's blocks in
+    the middle: a DuckDB file only shrinks from its end, so it kept the size of
+    both for good (2.2 GB for 0.95 GB of data, measured). Emptied first, the
+    file takes the sorted rows where the old ones were.
+    """
+    _recover(con)
+    scratch = _scratch(con)
+    con.execute(f"ATTACH '{scratch}' AS sorting")
+    try:
+        con.execute(f"CREATE TABLE sorting.dvf AS SELECT * FROM dvf ORDER BY {ORDER}")
+        con.execute("CHECKPOINT sorting")
+        # From here to the INSERT the rows are in the scratch file alone:
+        # `_recover` reads them back if this process dies.
+        _unindex(con)
+        con.execute("TRUNCATE dvf")
+        con.execute("CHECKPOINT")
+        # A plain scan of one table keeps the order of its rows.
+        con.execute("INSERT INTO dvf BY NAME SELECT * FROM sorting.dvf")
+    finally:
+        con.execute("DETACH sorting")
+    _drop_scratch(scratch)
+    # Made on rows a commune holds together, the indexes are four times smaller.
+    _index(con)
+    con.execute(f"COMMENT ON TABLE dvf IS '{MARK}'")
+    con.execute("CHECKPOINT")
+
+
+def is_tidy(con: duckdb.DuckDBPyConnection) -> bool:
+    """Whether the sales of this file are stored in `ORDER`."""
+    row = con.execute(
+        "SELECT comment FROM duckdb_tables() WHERE table_name = 'dvf'").fetchone()
+    return row is not None and row[0] == MARK
+
+
+def tidy(path: Path) -> None:
+    """Put the sales a file already holds in `ORDER`: the same rows, read
+    faster. For a file built before the rows were ordered, or whose years
+    were merged by hand; nothing is downloaded."""
+    con = duckdb.connect(str(path))
+    try:
+        sort(con)
+    finally:
+        con.close()
 
 
 def main() -> int:
@@ -207,6 +345,7 @@ def main() -> int:
 
     con = duckdb.connect(str(db_path))
     _init_schema(con)
+    _recover(con)
 
     total = 0
     for y in years:
@@ -228,6 +367,12 @@ def main() -> int:
             except OSError:
                 pass
 
+    # Not when no year came and the rows are in order already: a run that
+    # downloaded nothing has nothing to rewrite.
+    if not is_tidy(con):
+        t0 = time.time()
+        sort(con)
+        print(f"[dvf] rows ordered by {ORDER} in {time.time() - t0:.1f}s", flush=True)
     con.execute("ANALYZE")
     size = db_path.stat().st_size / 1e6
     print(f"[dvf] ingested this run: {total:,} rows", flush=True)
@@ -344,4 +489,7 @@ def _build_rents(db_path: Path) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--tidy"]:
+        tidy(Path(os.getenv("DVF_DB_PATH", "/data/dvf.duckdb")))
+        sys.exit(0)
     sys.exit(main())

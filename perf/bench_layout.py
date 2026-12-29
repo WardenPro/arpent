@@ -102,6 +102,9 @@ ORDERS: dict[str, dict[str, str | None]] = {
         # Departments in the order of their codes, so the INSEE codes of a row
         # group stay within one or two of them; the curve inside each.
         "dep_zorder": "code_departement, zorder(latitude, longitude), date_mutation",
+        # No geometry at all: the postcodes of a department follow its post
+        # offices, so communes that share one, or have close ones, are neighbours.
+        "dep_cp_commune": "code_departement, code_postal, code_commune, id_parcelle, date_mutation",
         "dep_zorder_commune": "code_departement, "
                               "zorder(avg(latitude) OVER (PARTITION BY code_commune), "
                               "avg(longitude) OVER (PARTITION BY code_commune)), "
