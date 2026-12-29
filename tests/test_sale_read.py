@@ -337,6 +337,7 @@ def warnings(cards: list[dict]) -> dict:
 def test_the_answers_are_those_of_before(stored):
     now = answers()
     assert same(now, before())
+    assert [p["listing"]["kind"] for p in now["pages"]] == [*["for_sale"] * 6, "for_rent", "car"]
     said = {"lue_plain": None, "lue_viager": "Viager", "lue_wanted": "Demande d’achat",
             "lue_euro": "Prix symbolique", "lue_denied": None}
     for cards in (now["map"]["listings"], now["ppsqm"]["listings"], now["unscored"]["listings"],

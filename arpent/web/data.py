@@ -85,6 +85,7 @@ def listing_columns() -> str:
     store's own note, to take out of the row before it leaves in an answer, and it is
     missing from a file not migrated to v10 yet, which the site cannot migrate: the
     words of such a file are read as before."""
+    # equivalent mutant: SQL names are case-insensitive, and a column read keeps its stored name
     read = ", sale_read" if has_listing_column("sale_read") else ""
     return f"{_LISTING_COLUMNS}, {furnished_sql()} AS furnished{read}"
 
