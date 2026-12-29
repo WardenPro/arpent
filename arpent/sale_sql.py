@@ -43,6 +43,7 @@ _OTHER, _WORD, _DIGIT, _SPACE = "~", "_", "0", "\t"
 # free once the text is in lower case, stand for its letters (« é »).
 _SIGNS = "`@#%&"
 _KEPT_SPACES = " \n\r"
+_CUT = 167  # « § », outside ASCII: no re-encoded text holds it
 
 _TOKEN = re.compile(r"\\.|\[\^?(?:\\.|[^\]\\])+\]|\(\?:|\{\d+(?:,\d*)?\}|.", re.S)
 _SYNTAX = frozenset({"(?:", ")", "|", "?", "+", "*", "^"})
@@ -226,16 +227,25 @@ def _quoted(pattern: str) -> str:
 
 
 def _matches(text: str, pattern: str) -> str:
-    """SQL for the successive matches of `pattern` in `text`, as `re.finditer` gives
-    them: the matches `m` and what lies between them `p`."""
-    return (f"struct_pack(m := regexp_extract_all({text}, {_quoted(pattern)}), "
-            f"p := regexp_split_to_array({text}, {_quoted(pattern)}))")
+    """SQL for `text` cut around the successive matches of `pattern`, those `re.finditer`
+    gives: what precedes the first, the first, what follows it, the second… Not from
+    `regexp_split_to_array`: before DuckDB 2.0 it searches each rest on its own, where a
+    `\\b` no longer sees the character before."""
+    return (f"string_split(regexp_replace({text}, {_quoted(pattern)}, "
+            f"chr({_CUT}) || '\\0' || chr({_CUT}), 'g'), chr({_CUT}))")
 
 
-def _start(row: str, i: str) -> str:
-    """Where the match `i` of `row` starts: the length of all that precedes it."""
-    return (f"(length(array_to_string(list_slice({row}.p, 1, {i}), '')) "
-            f"+ length(array_to_string(list_slice({row}.m, 1, {i} - 1), '')))")
+def _count(cut: str) -> str:
+    return f"range(1, len({cut}) // 2 + 1)"
+
+
+def _start(cut: str, i: str) -> str:
+    """Where the match `i` of `cut` starts: the length of all that precedes it."""
+    return f"length(array_to_string(list_slice({cut}, 1, 2 * {i} - 1), ''))"
+
+
+def _length(cut: str, i: str) -> str:
+    return f"length({cut}[2 * {i}])"
 
 
 def _any(items: str, name: str, test: str) -> str:
@@ -266,12 +276,12 @@ def ordinary_sql() -> str:
     window = (f"(CASE WHEN regexp_matches(substr({before}, {first} + 1, 1), '\\w') THEN '{_WORD}' "
               f"ELSE '{_OTHER}' END || substr(text_, {first} + 1, {end} + {reach} - {first}))")
     around = (f"{_start('own_', 'j_')} <= {start} - {first} + 1 AND "
-              f"{end} - {first} + 1 <= {_start('own_', 'j_')} + length(own_.m[j_])")
+              f"{end} - {first} + 1 <= {_start('own_', 'j_')} + {_length('own_', 'j_')}")
     leaving = _let(window, "win_", _let(_matches("win_", leaves), "own_",
-                                        _any("range(1, len(own_.m) + 1)", "j_", around)))
-    span = _fn("i_", f"struct_pack(s := {_start('hit_', 'i_')}, n := length(hit_.m[i_]))")
+                                        _any(_count("own_"), "j_", around)))
+    span = _fn("i_", f"struct_pack(s := {_start('hit_', 'i_')}, n := {_length('hit_', 'i_')})")
     mentions = functools.reduce(lambda a, b: f"list_concat({a}, {b})", (
-        _let(_matches("text_", _exact(p)), "hit_", f"list_transform(range(1, len(hit_.m) + 1), {span})")
+        _let(_matches("text_", _exact(p)), "hit_", f"list_transform({_count('hit_')}, {span})")
         for p in special))
     warned = _any(mentions, "at_", f"NOT {denied} AND NOT {answered} AND NOT {leaving}")
     wanted = f"regexp_matches(left(text_, length(coalesce(title, ''))), {_quoted(_exact(buyer))})"
