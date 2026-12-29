@@ -366,7 +366,9 @@ async def test_redis_expires_an_entry_by_itself(db, shared_store):
     factory, calls = _counted({"v": 1})
     await TTLCache(ttl_seconds=60, disk_ttl_seconds=0.2).get_or_set("k", factory)
     time.sleep(0.3)
-    assert shared_store.direct.dbsize() == 0
+    # Asked by name, which makes Redis expire it now: DBSIZE still counts a dead
+    # key until the active cycle happens to sample it.
+    assert shared_store.direct.exists(cache_module._shared_key("k")) == 0
     await TTLCache(ttl_seconds=60, disk_ttl_seconds=0.2).get_or_set("k", factory)
     assert len(calls) == 2
 

@@ -120,12 +120,17 @@ def test_a_slow_route_keeps_its_histogram_in_the_shared_counters(shared_store, m
 
 def test_counts_reach_redis_by_themselves_within_the_flush_period(shared_store, monkeypatch):
     assert metrics.FLUSH_S == 5.0
-    monkeypatch.setattr(metrics, "FLUSH_S", 0.05)
+    field = '["requests", "GET", "/healthz", 200]'
+    # Not at each request: under a period that no slow machine outlasts.
+    monkeypatch.setattr(metrics, "FLUSH_S", 3600.0)
     with _site(monkeypatch) as client:  # one event loop, as a serving process has
         client.get("/healthz")
         client.get("/healthz")
-        field = '["requests", "GET", "/healthz", 200]'
-        assert shared_store.direct.hget("arpent:metrics", field) is None  # not at each request
+        assert shared_store.direct.hget("arpent:metrics", field) is None
+    monkeypatch.setattr(metrics, "FLUSH_S", 0.05)
+    with _site(monkeypatch) as client:
+        client.get("/healthz")
+        client.get("/healthz")
         wait_for(lambda: shared_store.direct.hget("arpent:metrics", field) == "2")
         client.get("/healthz")  # and again: the timer is set anew
         wait_for(lambda: shared_store.direct.hget("arpent:metrics", field) == "3")

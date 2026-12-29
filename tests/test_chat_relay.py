@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -189,6 +190,7 @@ async def test_a_silent_turn_pings_and_is_checked_against_its_run(shared_store, 
     async with asyncio.timeout(5):
         assert [(await anext(following)).type, (await anext(following)).type] == ["ping", "ping"]
         live.say(token("a"))
+        await written(shared_store, 2)  # there before the reader looks again, however slow
         assert _types([await anext(following)]) == [("token", "a")]
         # Silence again, and this time the run is over (its process died, or it lost
         # Redis): the stream ends, without a ping, and the page comes back by itself.
@@ -199,22 +201,42 @@ async def test_a_silent_turn_pings_and_is_checked_against_its_run(shared_store, 
 
 async def test_a_ping_waits_for_a_whole_period_of_silence(shared_store, monkeypatch):
     monkeypatch.setattr(relay, "POLL_S", 0.01)
+    # The reader's clock is the test's: a slow machine adds no silence of its own.
+    now = [0.0]
+    monkeypatch.setattr(relay, "time", SimpleNamespace(monotonic=lambda: now[0]))
     live = turns.Live(baseline=0, copy=relay.writer(RUN, 0, 60))
     await written(shared_store, 1)
-    following = relay.open(RUN, lambda: True).events(0.2)
+    remote = relay.open(RUN, lambda: True)
+    looks = []
+    more = remote._more
 
-    async def talk() -> None:
-        for _ in range(8):  # 0.4 s without 0.2 s of silence
-            await asyncio.sleep(0.05)
-            live.say(token("a"))
-        live.say(LoopEvent("done", {}))
-        live.end()
+    def counted_look():
+        looks.append(None)
+        return more()
 
-    talking = asyncio.create_task(talk())
+    monkeypatch.setattr(remote, "_more", counted_look)
+    following = remote.events(10)
+
+    async def looked(times: int) -> None:
+        until = len(looks) + times
+        while len(looks) < until:
+            await asyncio.sleep(0.01)
+
     async with asyncio.timeout(5):
-        got = [e.type async for e in following]
-    await talking
-    assert "ping" not in got and got[-1] == "done"
+        for _ in range(4):  # 24 s in all, never 10 s without a word
+            reading = asyncio.ensure_future(anext(following))
+            await looked(1)  # it is waiting: the last word has been counted
+            now[0] += 6
+            await looked(2)  # it has seen those 6 s, found nothing, and looked again
+            assert not reading.done()
+            live.say(token("a"))
+            assert (await reading).type == "token"
+        reading = asyncio.ensure_future(anext(following))
+        await looked(1)
+        now[0] += 10  # a whole period without a word
+        assert (await reading).type == "ping"
+    await following.aclose()
+    live.end()
 
 
 async def test_a_reader_that_loses_redis_ends_its_stream(shared_store, monkeypatch, caplog):
@@ -249,6 +271,13 @@ def other_process(c, app) -> TestClient:
 def test_a_page_that_comes_back_on_another_process_follows_the_answer(shared_store, monkeypatch):
     gate = threading.Event()
     app = app_for(Gated(gate))
+    real = chats._relayed
+
+    def opened(remote, head):
+        gate.set()  # only now that the stream has been read: a timer could fire before
+        return real(remote, head)
+
+    monkeypatch.setattr(chats, "_relayed", opened)
     with served(app, monkeypatch) as (c, _):
         chat_id = new_chat(c)
         ask_and_drop(c, chat_id, "à Nancy")
@@ -257,7 +286,6 @@ def test_a_page_that_comes_back_on_another_process_follows_the_answer(shared_sto
         stream = relay.key(run_of(chat_id))
         wait_for(lambda: any("à Nancy" in fields.get("event", "")
                              for _, fields in shared_store.direct.xrange(stream)))
-        threading.Timer(0.3, gate.set).start()
         r = other.get(f"/api/v1/chats/{chat_id}/stream")
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")

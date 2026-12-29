@@ -111,13 +111,26 @@ def test_reset_clears_the_keys_named_and_no_other(counted_in):
     assert limiter.take("email:c@d.fr") is None
 
 
-def test_an_attempt_leaves_the_window_when_it_ends(counted_in):
-    limiter = RateLimiter("t", limit=2, window_s=0.3)
+def test_an_attempt_leaves_the_window_when_it_ends(counted_in, monkeypatch):
+    # No sleep: with a window shorter than a slow machine's pauses, an attempt
+    # left it before the next line. Time passes by hand instead: on the clock in
+    # memory, and in Redis (which reads its own) by making every hit older.
+    now = [50.0]
+    monkeypatch.setattr(ratelimit, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    limiter = RateLimiter("t", limit=2, window_s=60)
+
+    def passes(seconds: int) -> None:
+        now[0] += seconds
+        if counted_in is not None:
+            (name,) = limiter._shared(("k",))
+            for hit in counted_in.direct.zrange(name, 0, -1):
+                counted_in.direct.zincrby(name, -seconds * 1000, hit)
+
     assert limiter.take("k")
-    time.sleep(0.2)
+    passes(40)
     assert limiter.take("k")
     assert limiter.take("k") is None
-    time.sleep(0.15)  # the first is 0.35 s old, the second 0.15 s
+    passes(30)  # the first is 70 s old, the second 30 s
     assert limiter.take("k")  # drops the first for good, keeps the second
     assert counted(limiter, counted_in, "k") == 2
     assert limiter.take("k") is None
