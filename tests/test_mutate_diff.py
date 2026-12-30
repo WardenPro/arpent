@@ -1221,3 +1221,178 @@ def test_the_command_needs_its_tools(monkeypatch, capsys, module, package):
                         lambda name, *rest: None if name == module else find_spec(name, *rest))
     assert mutate_diff.main(["--base", "abc123"]) == 2
     assert capsys.readouterr().err == f"{package} is missing: pip install -r requirements-dev.lock\n"
+
+
+# --- a mutant that blocks -------------------------------------------------------
+
+def test_the_guard_times_a_run_out_once_nothing_moves():
+    now, left = [100.0], threading.Event()
+    codes: list[int] = []
+
+    def leave(code: int) -> None:
+        codes.append(code)
+        left.set()
+
+    threads = threading.active_count()
+    guard = mutate_diff.HangGuard(0.2, lambda: now[0], leave)
+    assert threading.active_count() == threads     # no thread for a test to count
+    for hook in (guard.pytest_collectreport, guard.pytest_runtest_logstart,
+                 guard.pytest_runtest_logreport, guard.pytest_sessionfinish):
+        now[0] += 0.15
+        hook()
+        assert guard.moved == now[0]
+    assert not left.wait(0.4)                       # its clock has not moved
+    now[0] += 0.25
+    assert left.wait(5)
+    assert codes == [mutate_diff.TIMEOUT_EXIT_CODE]
+
+
+def test_the_guard_leaves_with_a_code_mutmut_reads_as_a_timeout():
+    from mutmut.stats import status_by_exit_code
+
+    assert status_by_exit_code[mutate_diff.TIMEOUT_EXIT_CODE] == "timeout"
+    assert mutate_diff.HANG_LIMIT < mutate_diff.TEST_LIMIT
+
+
+def test_only_a_mutants_own_run_is_guarded(monkeypatch):
+    from mutmut.runners.harness import PytestRunner
+
+    calls: list[tuple[str | None, list[str], dict[str, Any]]] = []
+
+    def run_tests(self: Any, *, mutant_name: str | None, tests: Iterable[str]) -> int:
+        return self.execute_pytest([*tests], mutant=mutant_name)
+
+    def execute_pytest(self: Any, params: list[str], mutant: str | None, **kwargs: Any) -> int:
+        calls.append((mutant, params, kwargs))
+        return 0
+
+    monkeypatch.setattr(PytestRunner, "run_tests", run_tests)
+    monkeypatch.setattr(PytestRunner, "execute_pytest", execute_pytest)
+    monkeypatch.setattr(mutate_diff, "HangGuard", lambda seconds: f"guard of {seconds}")
+    runner = object.__new__(PytestRunner)
+
+    with mutate_diff.hang_guard(7):
+        runner.run_tests(mutant_name=None, tests=["a"])             # the forced failure
+        object.__new__(PytestRunner).run_tests(mutant_name="m", tests=["b"])
+    assert calls == [(None, ["a"], {}), ("m", ["b"], {"plugins": ["guard of 7"]})]
+    assert PytestRunner.run_tests is run_tests
+
+
+def test_a_mutant_timed_out_is_read_with_its_diff(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _meta(tmp_path, {"exit_code_by_key": {"arpent.m.x_f__mutmut_2": mutate_diff.TIMEOUT_EXIT_CODE}})
+    monkeypatch.setattr(mutate_diff, "_show", lambda key: f"diff of {key}")
+    assert mutate_diff.load_mutants("arpent/m.py", {"arpent.m.x_f__mutmut_2": F}) == [
+        Mutant("arpent.m.x_f__mutmut_2", "timeout", frozenset(), "diff of arpent.m.x_f__mutmut_2")]
+
+
+def test_the_summary_names_the_mutants_timed_out():
+    timed_out = [Mutant(f"arpent.m.x_f__mutmut_{n}", "timeout", frozenset(), f"diff {n}") for n in (1, 2)]
+    assert mutate_diff.summary([], total=3, base="main", timed_out=timed_out) == (
+        f"{TITLE}Base `main` : 3 mutants sur les lignes modifiées, aucun ne survit.\n"
+        "\n2 mutants bloqués, tués par le délai :\n"
+        "\n`arpent.m.x_f__mutmut_1`\n\n```diff\ndiff 1\n```\n"
+        "\n`arpent.m.x_f__mutmut_2`\n\n```diff\ndiff 2\n```\n")
+
+
+def test_the_command_passes_and_names_a_mutant_timed_out(command):
+    timed_out = Mutant("arpent.m.x_f__mutmut_1", "timeout", frozenset(), "diff one")
+    command.mutants = [timed_out]
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([], total=1, base="abc123", timed_out=[timed_out]) + "\n")
+
+
+GIVE_BACK = textwrap.dedent("""\
+    def give_back(lock, times):
+        if times > 0:
+            lock.release()
+    """)
+# A lock the mutant `times > 1` never gives back: the test fails, then its
+# fixture waits for ever. The fixture is only told of the lock once give_back has
+# returned: mutmut's forced failure, in its own process, must not wait too.
+GIVE_BACK_TESTS = textwrap.dedent("""\
+    import threading
+
+    import pytest
+
+    from arpent import m
+
+
+    def held():
+        lock = threading.Lock()
+        lock.acquire()
+        return lock
+
+
+    @pytest.fixture(scope="{scope}")
+    def given_back():
+        locks = []
+        yield locks
+        for lock in locks:
+            lock.acquire()
+
+
+    @pytest.mark.parametrize("turn", [1, 2])
+    def test_give_back(given_back, turn):
+        lock = held()
+        m.give_back(lock, 1)
+        given_back.append(lock)
+        assert not lock.locked()
+
+
+    def test_nothing_to_give_back():
+        lock = held()
+        m.give_back(lock, 0)
+        assert lock.locked()
+    """)
+# mutmut's own limit is 15 times (the time of the covering tests + this many
+# seconds): hours, as for a function that minutes of tests cover.
+BLOCKING_PROJECT = textwrap.dedent("""\
+    [tool.pytest.ini_options]
+    testpaths = ["tests"]
+
+    [tool.mutmut]
+    source_paths = ["arpent/"]
+    timeout_constant = 600
+    """)
+
+
+def _toy_project(root: Path, tests: str) -> None:
+    """A repository of its own, with this script and `give_back` not yet written."""
+    script = (Path(__file__).resolve().parent.parent / "scripts" / "mutate_diff.py").read_text(encoding="utf-8")
+    assert "\nTEST_LIMIT = 60\n" in script
+    files = {"scripts/mutate_diff.py": script.replace("\nTEST_LIMIT = 60\n", "\nTEST_LIMIT = 5\n"),
+             "arpent/__init__.py": "", "arpent/m.py": "def give_back(lock, times):\n    pass\n",
+             "tests/__init__.py": "", "tests/test_m.py": tests,
+             "pyproject.toml": BLOCKING_PROJECT, ".gitignore": "mutants-diff/\n__pycache__/\n"}
+    for name, content in files.items():
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(content, encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    (root / "arpent" / "m.py").write_text(GIVE_BACK, encoding="utf-8")
+
+
+# "function": the teardown of the failed test itself. "module": the teardown
+# left to the end of the session, which -x reaches with the next test unrun.
+# It runs mutmut itself, too long and too heavy inside a mutation run.
+@pytest.mark.skipif(sys.platform == "win32", reason="mutmut forks")
+@pytest.mark.skipif("MUTANT_UNDER_TEST" in os.environ, reason="runs mutmut inside mutmut")
+@pytest.mark.parametrize("scope", ["function", "module"])
+def test_a_mutant_that_blocks_after_a_failure_is_timed_out_and_named(tmp_path, scope):
+    _toy_project(tmp_path, GIVE_BACK_TESTS.format(scope=scope))
+    # Nothing of a mutation or CI run that this suite may itself be in.
+    env = {name: value for name, value in os.environ.items()
+           if name != "MUTANT_UNDER_TEST" and not name.startswith("GITHUB_")}
+
+    done = subprocess.run(
+        [sys.executable, "scripts/mutate_diff.py", "--base", "HEAD", "--time-limit", "1.5", "--max-children", "1"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=400)
+
+    report = done.stdout[done.stdout.index("### Mutation du diff"):]
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "1 mutant bloqué, tué par le délai" in report
+    assert "`arpent.m.x_give_back__mutmut_2`" in report
+    assert "+    if times > 1:" in report

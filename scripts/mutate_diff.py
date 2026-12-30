@@ -33,6 +33,11 @@ runs nothing and needs only Python: it says how many shards the diff is worth
 (none when there is nothing to mutate) and gives them to the CI, which starts a
 job for each.
 
+A mutant that blocks is timed out, as when it outlasts mutmut's own limit: it
+counts as detected, and the report names it. mutmut's limit grows with the time
+of the covering tests, past the job's own for the most tested functions, so each
+mutant's process watches itself (see HangGuard).
+
 The run has its own mutmut configuration, laid over `[tool.mutmut]` of
 pyproject.toml (the nightly run's) without changing it, and its own directory,
 `mutants-diff/`, emptied first. mutmut forks: on Windows, run this in Coder.
@@ -43,9 +48,11 @@ usage, git or mutmut error.
 """
 from __future__ import annotations
 
+import _thread
 import argparse
 import ast
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -59,7 +66,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -91,6 +98,12 @@ WORKERS_PER_CPU = 2
 # hangs there outlasted the job (#217). Wall-clock time, on CPUs shared by twice as
 # many workers: ten times the slowest test, 5.5 s with a worker per CPU.
 TEST_LIMIT = 60
+# Seconds a mutant's run may go without a test phase (setup, call, teardown) or
+# the session moving on, before HangGuard times it out. Under TEST_LIMIT, so that
+# a test that hangs is timed out, and named, rather than killed by pytest.
+HANG_LIMIT = 0.9 * TEST_LIMIT
+# The exit code mutmut reads as "timeout" (its own workers use it).
+TIMEOUT_EXIT_CODE = 36
 # How a diff is cut for the CI (--plan). A mutant is only known once mutmut has
 # parsed the files, which takes the whole installation: the plan counts changed
 # lines instead, at three mutants a line (2.1 to 3.4 on the PRs of ten mutants or
@@ -333,14 +346,15 @@ def base_label(base: str) -> str:
 
 def summary(survivors: list[Mutant], *, total: int, base: str,
             excused: Iterable[Mutant] = (), untested: int = 0, limit: float = 0,
-            shard: Shard = WHOLE, overall: int = 0) -> str:
+            shard: Shard = WHOLE, overall: int = 0, timed_out: Iterable[Mutant] = ()) -> str:
     """Markdown for the run's summary on GitHub (in French, like the other ones).
 
     `survivors` fail the run; `excused` are the survivors whose equivalence the
     code explains, listed with their reason so that the review reads each one.
     `untested` mutants were left when the run stopped at `limit` minutes: the
     summary says so first, since the job fails for them whatever the others say.
-    `total` counts the mutants of `shard`, out of the `overall` ones of the diff."""
+    `total` counts the mutants of `shard`, out of the `overall` ones of the diff.
+    `timed_out` are the mutants a time limit stopped: detected, but named."""
     whose = "des lignes modifiées"
     if shard.count > 1:
         whose = f"de ce lot ({overall} sur les lignes modifiées, tous lots confondus)"
@@ -353,7 +367,7 @@ def summary(survivors: list[Mutant], *, total: int, base: str,
         head += f"{total} mutants dans ce lot, sur les {overall} des lignes modifiées"
     else:
         head += f"{total} mutants sur les lignes modifiées"
-    excused = list(excused)
+    excused, timed_out = list(excused), list(timed_out)
     if survivors:
         plural = "s" if len(survivors) > 1 else ""
         out = [f"{head}, **{len(survivors)} survivant{plural}** "
@@ -363,13 +377,17 @@ def summary(survivors: list[Mutant], *, total: int, base: str,
     elif excused:
         out = [f"{head}, aucun survivant non justifié.\n"]
     else:
-        return f"{head}, aucun ne survit.\n"
+        out = [f"{head}, aucun ne survit.\n"]
     if excused:
         plural = "s" if len(excused) > 1 else ""
         out.append(f"\n{len(excused)} mutant{plural} équivalent{plural}, justifié{plural} "
                    "dans le code :\n")
         out += [f"\n`{m.key}` ({m.status}) : {m.reason}\n\n```diff\n{m.diff}\n```\n"
                 for m in excused]
+    if timed_out:
+        plural = "s" if len(timed_out) > 1 else ""
+        out.append(f"\n{len(timed_out)} mutant{plural} bloqué{plural}, tué{plural} par le délai :\n")
+        out += [f"\n`{m.key}`\n\n```diff\n{m.diff}\n```\n" for m in timed_out]
     return "".join(out)
 
 
@@ -520,6 +538,69 @@ def time_limit(seconds: float | None) -> Iterator[list[bool]]:
         SourceFileMutationData.save = save  # type: ignore[method-assign]
 
 
+class HangGuard:
+    """A pytest plugin for one mutant's run: leaves the process with mutmut's
+    timeout code once nothing has moved for `limit` seconds.
+
+    pytest's faulthandler_timeout does not hold there: pytest cancels it as soon
+    as a test fails, which leaves that test's teardown without a limit, and what
+    -x leaves to the end of the session never had one.
+
+    Nothing a test does can put it off: its thread is not one that `threading`
+    lists, it sets no signal or timer, and it keeps its own clock and exit, which
+    a test may replace in `time` and `os`. It needs the GIL to run: a test that
+    holds it (a regex that backtracks) is left to faulthandler_timeout."""
+
+    def __init__(self, limit: float, clock: Callable[[], float] = time.monotonic,
+                 leave: Callable[[int], object] = os._exit) -> None:
+        self.limit, self.clock, self.leave = limit, clock, leave
+        self.moved = clock()
+        _thread.start_new_thread(self._watch, ())
+
+    def _watch(self) -> None:
+        never = _thread.allocate_lock()
+        never.acquire()
+        while (left := self.moved + self.limit - self.clock()) > 0:
+            never.acquire(timeout=left)
+        self.leave(TIMEOUT_EXIT_CODE)
+
+    def _beat(self) -> None:
+        self.moved = self.clock()
+
+    def pytest_collectreport(self) -> None:
+        self._beat()
+
+    def pytest_runtest_logstart(self) -> None:
+        self._beat()
+
+    def pytest_runtest_logreport(self) -> None:  # one for each phase of a test
+        self._beat()
+
+    def pytest_sessionfinish(self) -> None:  # before the last fixtures are torn down
+        self._beat()
+
+
+@contextlib.contextmanager
+def hang_guard(seconds: float) -> Iterator[None]:
+    """Give the pytest run of every mutant forked inside a HangGuard of `seconds`."""
+    from mutmut.runners.harness import PytestRunner
+
+    run_tests = PytestRunner.run_tests
+
+    def guarded(self: PytestRunner, *, mutant_name: str | None, tests: Iterable[str]) -> int:
+        # Without a name, it is the forced failure, run in mutmut's own process.
+        if mutant_name is not None:  # in the mutant's own process, gone afterwards
+            self.execute_pytest = functools.partial(  # type: ignore[method-assign]
+                self.execute_pytest, plugins=[HangGuard(seconds)])
+        return run_tests(self, mutant_name=mutant_name, tests=tests)
+
+    PytestRunner.run_tests = guarded  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        PytestRunner.run_tests = run_tests  # type: ignore[method-assign]
+
+
 def _show(key: str) -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -586,6 +667,9 @@ def load_mutants(path: str, selected: dict[str, Function]) -> list[Mutant] | Non
         if function is None:
             continue
         status = status_by_exit_code[code]
+        if status == "timeout":
+            mutants.append(Mutant(key, status, frozenset(), _show(key)))
+            continue
         if status not in FAILING:  # NOT_RUN included
             mutants.append(Mutant(key, status, frozenset()))
             continue
@@ -733,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
                     if (mine := {key: f for key, f in mutants.items() if key in kept})}
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
     limit = None if args.time_limit is None else args.time_limit * 60 - (time.monotonic() - started)
-    with time_limit(limit) as stopped:
+    with time_limit(limit) as stopped, hang_guard(HANG_LIMIT):
         code = mutmut("run", "--max-children", str(workers), *names)
     by_path = {path: load_mutants(path, mine) for path, mine in selected.items()}
     mutants = [m for loaded in by_path.values() for m in loaded or []]
@@ -750,7 +834,8 @@ def main(argv: list[str] | None = None) -> int:
     for m in undetected:
         print(f"\n{m.diff}" + (f"\n(equivalent: {m.reason})" if m.reason else ""))
     _report(summary(survivors, total=len(names), base=base, excused=excused,
-                    untested=untested, limit=args.time_limit or 0, shard=args.shard, overall=overall))
+                    untested=untested, limit=args.time_limit or 0, shard=args.shard, overall=overall,
+                    timed_out=[m for m in mutants if m.status == "timeout"]))
     return 1 if survivors or untested else 0
 
 

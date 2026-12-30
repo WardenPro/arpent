@@ -182,16 +182,27 @@ fichiers non suivis.
   copie : une suite cassée à cet endroit compterait tous les mutants comme
   tués, ce second passage ne se saute donc pas. Ces deux passages prennent
   l'essentiel du temps pour une fonction modifiée. Il lance deux workers
-  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant qui
-  fait attendre un test sans fin garde son worker, sans CPU, jusqu'à la limite
-  d'un test (`TEST_LIMIT`, 60 s : le mutant est alors compté comme tué), et les
-  autres occupent les CPU pendant ce temps. mutmut ne mute ni le code
+  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant bloqué
+  garde son worker, sans CPU, jusqu'à son délai, et les autres occupent les CPU
+  pendant ce temps. mutmut ne mute ni le code
   hors fonction ni les fonctions décorées (hors `@staticmethod` et
   `@classmethod`) : ces lignes sont listées, sans échec. `--time-limit <min>`
   borne la commande (la CI passe 30 pour un job de 35) : à la limite, mutmut
   est arrêté comme par Ctrl-C, et le résumé donne les survivants parmi les
   mutants testés et le nombre de ceux qui ne l'ont pas été. La commande échoue
   alors : les lignes de ces derniers ne sont pas vérifiées.
+- Python, un mutant qui bloque (verrou jamais rendu, attente sans fin) est
+  arrêté au délai, compté comme détecté (sans échec, comme un dépassement de
+  délai de mutmut) et nommé dans le résumé, avec son diff. Le délai de mutmut
+  seul ne suffit pas (15 fois la durée des tests qui couvrent la fonction, soit
+  parfois plus que le job), et `faulthandler_timeout` de pytest est annulé dès
+  qu'un test échoue : le teardown qui suit, ou la fin de session après `-x`,
+  n'avaient aucune limite. Le processus de chaque mutant se surveille donc
+  lui-même (`HangGuard`) : sans phase de test terminée (setup, call, teardown)
+  pendant `HANG_LIMIT` (54 s), il sort en « timeout ». La règle vaut pour tout
+  module. Elle a besoin du GIL : un test qui le garde (regex qui s'emballe) est
+  tué par `faulthandler_timeout` (`TEST_LIMIT`, 60 s), sans être nommé ; après
+  un échec, il ne reste pour lui que le délai de mutmut.
 - Front : `npm run mutate:diff` passe à StrykerJS (`stryker.config.mjs`, runner
   Vitest) les plages modifiées de `src/**/*.{ts,tsx}` hors tests, aides de test,
   `.d.ts` et `main.tsx` (`scripts/changed-ranges.mjs`) ; tout mutant non
