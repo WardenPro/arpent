@@ -34,7 +34,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -255,31 +254,33 @@ def backfill(path: Optional[Path] = None, *, limit: int = 50_000,
                ORDER BY last_seen_at DESC LIMIT ?""",
             (int(limit),),
         ).fetchall()
-        pending: list[tuple[str, str]] = []
-        for r in rows:
-            report["seen"] += 1
-            code = resolve(r["zipcode"], r["city"], r["lat"], r["lng"])
-            if code is None:
-                report["unresolved"] += 1
-                continue
-            pending.append((code, r["id"]))
-            if len(pending) >= batch:
-                report["filled"] += _write(conn, pending)
-                pending = []
-        report["filled"] += _write(conn, pending)
+    pending: list[tuple[str, str]] = []
+    for r in rows:
+        report["seen"] += 1
+        code = resolve(r["zipcode"], r["city"], r["lat"], r["lng"])
+        if code is None:
+            report["unresolved"] += 1
+            continue
+        pending.append((code, r["id"]))
+        if len(pending) >= batch:
+            report["filled"] += _write(db, pending)
+            pending = []
+    report["filled"] += _write(db, pending)
     log.info("insee backfill: %(seen)d read, %(filled)d filled, %(unresolved)d left NULL",
              report)
     log.info("insee backfill: %.1f s", time.monotonic() - started)
     return report
 
 
-def _write(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> int:
+def _write(db: Path, pending: list[tuple[str, str]]) -> int:
+    from . import store
+
     if not pending:
         return 0
-    cur = conn.executemany(
-        "UPDATE listings SET insee_code = ? WHERE id = ? AND insee_code IS NULL", pending)
-    conn.commit()
-    return cur.rowcount
+    with store._connect(db, write=True) as conn:
+        return conn.executemany(
+            "UPDATE listings SET insee_code = ? WHERE id = ? AND insee_code IS NULL",
+            pending).rowcount
 
 
 def main(argv: Optional[list[str]] = None) -> int:

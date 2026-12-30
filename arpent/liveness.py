@@ -260,7 +260,7 @@ def retire_without_photos(keep: Iterable[str] = (), *, now: Optional[float] = No
     which brings their photos, and that reading skips a removed ad.
     """
     before = int(_clock(now) - NO_PHOTO_DAYS * DAY_S)
-    with store._connect(path or store._DEFAULT_PATH) as conn:
+    with store._connect(path or store._DEFAULT_PATH, write=True) as conn:
         return conn.execute(_NO_PHOTO_SQL,
                             (store.NO_PHOTO, before, json.dumps(list(keep)))).rowcount
 
@@ -275,7 +275,7 @@ def record(results: dict[str, str], seen: dict[str, int], *, votes_allowed: bool
     """
     t = int(_clock(now))
     removed: list[str] = []
-    with store._connect(path or store._DEFAULT_PATH) as conn:
+    with store._connect(path or store._DEFAULT_PATH, write=True) as conn:
         for ad_id, verdict in results.items():
             guard = (ad_id, seen[ad_id])
             if verdict == PRESENT:
