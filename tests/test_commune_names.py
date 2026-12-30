@@ -1242,8 +1242,13 @@ def test_no_character_of_unicode_is_latin_to_one_side_only():
     """`commune_key` and `commune_sql` are the same rule written twice: asked
     about every character there is, so that no list of blocks or of accents
     has to be trusted. The other scripts, which no French commune is written
-    in, are left to each side."""
-    names = [f"a{chr(c)}b" for c in range(1, 0x110000) if not 0xD800 <= c < 0xE000]
+    in, are left to each side.
+
+    Every character this Python knows, that is: DuckDB carries its own Unicode
+    tables, and drops a mark that an older Python (3.11 has Unicode 14) still
+    counts as unassigned and so leaves alone. A surrogate is no character."""
+    names = [f"a{chr(c)}b" for c in range(1, 0x110000)
+             if unicodedata.category(chr(c)) not in ("Cn", "Cs")]
     differing = _sql_and_python_differ(names)
     assert differing == [], (len(differing), differing[:20])
 
