@@ -144,7 +144,7 @@ export function Messages({
 
 function Failure({ children }: { children: string }) {
   return (
-    <p role="alert" className="text-sm text-red-500">
+    <p role="alert" className="text-sm text-danger-fg">
       {children}
     </p>
   )

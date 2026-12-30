@@ -105,7 +105,7 @@ export function AgentForm(props: {
         </Select>
       </label>
       {props.error && (
-        <p role="alert" className="text-sm text-red-500">
+        <p role="alert" className="text-sm text-danger-fg">
           {props.error}
         </p>
       )}

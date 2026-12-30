@@ -52,7 +52,7 @@ export function ListingsBlockView({
       </p>
       {/* The line stays once the deck moves on, empty: the frame must not move up. */}
       {stacked && (
-        <p className="mt-1 text-xs font-medium text-accent">
+        <p className="mt-1 text-xs font-medium text-accent-fg">
           {at === 0 ? 'Le meilleur choix' : ' '}
         </p>
       )}

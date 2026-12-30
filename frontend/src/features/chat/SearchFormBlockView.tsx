@@ -97,7 +97,7 @@ export function SearchFormBlockView({ block, sent, busy = false, onSubmit }: Pro
   const errorLine = (key: NumberField) =>
     !answered &&
     errors[key] && (
-      <span id={`${id}-${key}-error`} className="text-xs text-red-500">
+      <span id={`${id}-${key}-error`} className="text-xs text-danger-fg">
         {errors[key]}
       </span>
     )
