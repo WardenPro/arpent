@@ -10,9 +10,11 @@ Words are reduced to `\\w+` runs of the folded text before they reach the
 pattern, so no user character is ever a regex metacharacter: there is
 nothing to escape and nothing to inject.
 
-The query and the searched text are folded alike: lower case, accents
-stripped, « œ » and « æ » written out (`text.fold_spelled` and its SQL twin),
-so that « coeur » finds « cœur » and « cœur » finds « coeur ».
+The query and the searched text are folded alike, by `text.sql_fold_spelled`
+in DuckDB and `wordindex.folded` in Python: lower case, accents stripped,
+« œ », « ² » or « ﬁ » written out, so that « coeur » finds « cœur » and « m2 »
+finds « m² ». What Python marks in an ad (`title_hits`, `excerpt`) is what the
+pattern found: it reads it with the same word characters (`re.ASCII`, as RE2).
 
 The pattern is the definition. Where the word index (`arpent.wordindex`) can
 answer, `keyword_sql` asks it which ads to keep, and the pattern reads only
@@ -26,7 +28,8 @@ from pathlib import Path
 from typing import Optional
 
 from .. import duck, wordindex
-from ..text import fold_spelled as fold, sql_fold_spelled
+from ..text import sql_fold_spelled
+from ..wordindex import folded as fold
 
 MAX_TERMS = 8
 MAX_WORDS = 6
@@ -118,8 +121,8 @@ def keyword_sql(q: str | None) -> tuple[str, list]:
 
 def title_hits(title: str | None, q: str | None) -> int:
     """How many terms the title alone matches — the relevance tiebreak."""
-    folded = fold(title)
-    return sum(1 for words in terms(q) if re.search(pattern(words), folded))
+    folded = fold(title or "")
+    return sum(1 for words in terms(q) if re.search(pattern(words), folded, re.ASCII))
 
 
 def _matches(text: str, q: str | None) -> list[tuple[int, int]]:
@@ -130,7 +133,7 @@ def _matches(text: str, q: str | None) -> list[tuple[int, int]]:
     folded = fold(text)
     hits = set()
     for words in wanted:
-        if match := re.search(pattern(words), folded):
+        if match := re.search(pattern(words), folded, re.ASCII):
             start, end = match.span()
             # Decomposed accents and ligatures can shift later positions.
             if fold(text[start:end]) != match.group():
