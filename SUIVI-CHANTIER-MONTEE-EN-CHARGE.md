@@ -4,7 +4,25 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 30 décembre 2026, 18 h 40 UTC (prime sur tout le reste de la note)
+## Mise à jour du 30 décembre 2026, 21 h 45 UTC (prime sur tout le reste de la note)
+
+**`main` est à `e2a91e2`, contrôles verts.** Les cinq PR sont fusionnées : #251 (mention
+des ventes non analysées), #252 (contraste), #254 (tests instables), #250 (liste triée par
+décote plus rapide), #253 (verrou rendu pendant l'attente). **Aucune PR de la session n'est
+ouverte, aucun agent ne tourne, aucune vérification n'est programmée.** Restent ouvertes
+les PR Dependabot #227 à #235 et #241, non touchées.
+
+Reste à faire, quand le propriétaire le demande : mettre `main` en production (skill
+`maj-prod`), seul moyen pour que les correctifs SQLite (#248, #253) y arrivent ; chercher
+alors d'éventuels fichiers de sauvegarde `.SUSPECT`.
+
+Notés, non traités : la migration au premier démarrage après une mise en production
+bloque encore la carte du processus (~4 s pour 100 000 annonces) ; sur une machine
+surchargée, l'outil de mutation peut compter un test lent comme une détection ; avec
+Python 3.11, 42 marques non latines sont repliées différemment par Python et DuckDB ;
+`/legacy` en 320 px : la recherche couvre les boutons de zoom.
+
+## Mise à jour du 30 décembre 2026, 18 h 40 UTC (dépassée par celle de 21 h 45)
 
 Le propriétaire a dit **oui aux cinq PR** ; elles sont ouvertes, la session y est abonnée,
 et ce oui vaut pour pousser les correctifs et fusionner en squash dès que tout est vert.
