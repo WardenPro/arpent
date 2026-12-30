@@ -37,7 +37,9 @@ rater, et les conclusions que la donnée ne permet pas.
 - **Annonces immobilières en cache.** `search_cache` recherche les mots-clés
   dans le titre et la description complète, sans tenir compte de la casse, des
   accents ni des ligatures « œ » et « æ » (« coeur » trouve « cœur », et
-  inversement). Le champ `excerpt` contient
+  inversement). Ce qu'un clavier ne tape pas se lit en toutes lettres : « m2 »
+  trouve « 50 m² », « fibre » trouve « ﬁbre ». En revanche « 45m » ne trouve
+  plus « 45m² », qui se lit « 45m2 ». Le champ `excerpt` contient
   jusqu'à 6 000 caractères et conserve des passages autour des mots demandés.
   Une mention comme « sans piscine » peut donc expliquer une correspondance.
   Les mots de chaque annonce sont indexés à côté du cache

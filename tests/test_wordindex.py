@@ -23,10 +23,21 @@ from arpent.schemas import Listing
 from .hypothesis_profiles import examples
 
 _RUNS = re.compile(r"[0-9a-z_]+")
-# What a search matches on (`keywords.HAYSTACK`), written out: these tests are
-# about DuckDB, not about the constant.
-_FOLDED = ("replace(replace(lower(strip_accents(coalesce(?, '') || ' ' || coalesce(?, ''))), "
-           "'œ', 'oe'), 'æ', 'ae')")
+# The characters a search writes out, and its fold, written out: these tests are
+# about DuckDB, not about the constants.
+SPELLED = [("œ", "oe"), ("æ", "ae"), ("²", "2"), ("³", "3"), ("ﬀ", "ff"), ("ﬁ", "fi"),
+           ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ℓ", "l"), ("㎡", "m2")]
+
+
+def written_out(text):
+    out = f"lower(strip_accents({text}))"
+    for char, letters in SPELLED:
+        out = f"replace({out}, '{char}', '{letters}')"
+    return out
+
+
+# What a search matches on (`keywords.HAYSTACK`).
+_FOLDED = written_out("coalesce(?, '') || ' ' || coalesce(?, '')")
 
 
 @pytest.fixture(scope="module")
@@ -48,12 +59,16 @@ def duck_fold():
     ("Coup de cœur", None, "coup de coeur"),
     ("Œuvre de Lætitia", "ÆGIR, ǽ", "oeuvre de laetitia aegir ae"),
     # RE2's \w is ASCII: any other letter cuts the word in two.
-    ("Sœur, Straße, ﬁn", None, "soeur stra e n"),
+    ("Sœur, Straße, ﬁn", None, "soeur stra e fin"),
+    # What a keyboard does not type is written out.
+    ("50 m², 3 m³, 12㎡", "soℓ ﬂat oﬀre oﬃce buﬄe", "50 m2 3 m3 12m2 sol flat offre office buffle"),
+    # Full-width letters are not: no French ad is written in them.
+    ("Ｔ２", None, ""),
     # A combining stroke vanishes and joins its neighbours.
     ("a\u0336b\u0336c", None, "abc"),
     ("e\u0301te\u0301", "É\u0301", "ete e"),
     ("L'appartement d’angle", "rez-de-chaussée", "l appartement d angle rez de chaussee"),
-    ("T3bis 3ème 45m²", "vue_mer", "t3bis 3eme 45m vue_mer"),
+    ("T3bis 3ème 45m²", "vue_mer", "t3bis 3eme 45m2 vue_mer"),
     ("maison\nde\tville", "à\u00a0vendre", "maison de ville a vendre"),
     # Kelvin and ångström signs fold to letters, a variation selector to nothing.
     ("\u212a \u212b", "ok\ufe0fay ✅ fin", "k a okay fin"),
@@ -71,6 +86,7 @@ _TRICKY = st.sampled_from([
     "œ", "Œ", "æ", "ǽ", "oe", "o", "e",
     "\u0301", "\u0336", "\ufe0f", "\u200d", "\u00a0", "✅", "🏡", "가", "\u1100\u1161", "İ", "ǅ",
     "\u212a", "\u212b", "Ω", "я", "A", "z", "0", "«", "»", "…", "€",
+    "³", "ﬂ", "ﬀ", "ﬃ", "ﬄ", "ℓ", "㎡", "Ｔ", "２", "ａ",
 ])
 _TEXT = st.lists(_TRICKY | st.characters(exclude_categories=["Cs"], exclude_characters="\x00"),
                  max_size=40).map("".join)
@@ -91,11 +107,9 @@ def test_every_character_folds_alone_as_it_does_between_letters():
     of the 1 112 063 gives the same words: none leans on its neighbours."""
     table = wordindex.fold_table()[0]
     con = duckdb.connect()
-    alone = dict(con.execute(r"""
+    alone = dict(con.execute(rf"""
         SELECT i, p FROM (
-            SELECT i, regexp_replace(
-                replace(replace(lower(strip_accents(chr(i::INTEGER))), 'œ', 'oe'), 'æ', 'ae'),
-                '[^0-9a-z_]+', ' ', 'g') AS p
+            SELECT i, regexp_replace({written_out("chr(i::INTEGER)")}, '[^0-9a-z_]+', ' ', 'g') AS p
             FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
         WHERE p <> ' '""").fetchall())
     con.close()
@@ -104,6 +118,43 @@ def test_every_character_folds_alone_as_it_does_between_letters():
     assert len(named) > 3000 and table[ord("É")] == "e" and table[0x0301] == ""
     assert table[ord("ß")] == " " and table[ord("-")] == " " and table[0x1F3E1] == " "
     assert [table[ord(c)] for c in "œŒæÆǽ"] == ["oe", "oe", "ae", "ae", "ae"]
+
+
+def test_python_folds_each_character_as_the_whole_expression_does():
+    """`_char_folds` runs the fold on the characters it may change only: it
+    finds the same ones as the fold run on all of Unicode."""
+    con = duckdb.connect()
+    changed = dict(con.execute(rf"""
+        SELECT i, f FROM (
+            SELECT i, {written_out("chr(i::INTEGER)")} AS f
+            FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
+        WHERE f <> chr(i::INTEGER)""").fetchall())
+    con.close()
+    assert wordindex._char_folds() == changed
+
+
+@pytest.mark.hypothesis
+@given(_TEXT)
+@settings(max_examples=examples(300), deadline=None)
+def test_python_reads_the_text_duckdb_reads(duck_fold, text):
+    """Property: what `title_hits` and `excerpt` read is what the pattern read."""
+    assert wordindex.folded(text) + " " == duck_fold(text, None)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Vue MÉR, Cœur 50 m²", "vue mer, coeur 50 m2"),
+    ("straße д", "straße д"),  # kept: not word characters, but in the pattern
+    ("\u1100\u1161", "가"),  # composed again, as strip_accents does
+    ("Vue\x00Mer", "vue\x00mer"),
+    ("Vue\x00Mer é", "vue"),  # DuckDB stops reading there
+    ("a\x00é\x00b", "a"),  # at the first NUL
+    ("", ""),
+])
+def test_folded(text, expected, duck_fold):
+    assert wordindex.folded(text) == expected
+    # `duck_fold` joins a title and a description with a space, lost in a cut text.
+    cut = "\x00" in text and not text.isascii()
+    assert duck_fold(text, None) == expected + ("" if cut else " ")
 
 
 def test_a_text_duckdb_cuts_short_is_not_given_words(duck_fold):
@@ -467,6 +518,28 @@ def test_an_index_written_under_another_fold_is_written_again(db, monkeypatch):
     assert store.index_words(path=db) == 1
     assert _found(db, '"coeur"') == (["a"], [])
     assert _marks(db)[1][0][1] == wordindex.fold_table()[1] != before[1][0][1]
+
+
+def test_an_index_written_before_m2_was_read_is_written_again(db, monkeypatch):
+    """The fold is part of the signature: a build that writes « m² » out does not
+    read the index of one that did not, and indexes its ads again."""
+    before = """SELECT i, p FROM (
+        SELECT i, regexp_replace(replace(replace(lower(strip_accents(
+            'a' || chr(i::INTEGER) || 'b')), 'œ', 'oe'), 'æ', 'ae'), '[^0-9a-z_]+', ' ', 'g') AS p
+        FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
+        WHERE p <> 'a b' AND p <> 'a' || chr(i::INTEGER) || 'b'"""
+    with monkeypatch.context() as patch:
+        patch.setattr(wordindex, "_FOLD_SQL", before)
+        wordindex.fold_table.cache_clear()
+        try:
+            store.upsert_listings([_listing("a", "50 m²", None)], path=db)
+            assert _docs(db) == {"a": "50 m"}
+        finally:
+            wordindex.fold_table.cache_clear()
+    assert wordindex.lookup(db, '"m2"') is None
+    assert store.index_words(path=db) == 1
+    assert _docs(db) == {"a": "50 m2"}
+    assert _found(db, '"m2"') == (["a"], [])
 
 
 @pytest.mark.parametrize("lost", ["file", "mark", "sync"])
