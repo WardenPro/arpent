@@ -502,12 +502,14 @@ def _stored_labels() -> list[str]:
         # A file nothing has written the ads to yet holds no label.
         # equivalent mutant: SQL keywords and column names are case-insensitive
         if not con.execute("SELECT 1 FROM duckdb_tables() WHERE database_name = 'lbc' "
+                           # equivalent mutant: SQL keywords and column names are case-insensitive
                            "AND table_name = 'listings'").fetchall():
             return []
-        # equivalent mutant: SQL keywords and column names are case-insensitive
         return [city for city, in con.execute(
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             "SELECT DISTINCT city FROM lbc.listings WHERE city IS NOT NULL").fetchall()]
     finally:
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         con.execute("DETACH lbc")
 
 

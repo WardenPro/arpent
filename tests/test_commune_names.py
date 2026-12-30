@@ -1233,6 +1233,16 @@ def test_the_table_of_spellings_is_what_fold_makes_of_each_character():
             assert fold(f"a{table.get(char, char)}b") == fold(f"a{char}b"), hex(ord(char))
 
 
+def test_one_connection_reads_the_labels_of_the_process(labelled, monkeypatch):
+    """Loading the scanner costs hundreds of milliseconds: once is enough."""
+    monkeypatch.setattr(duck, "_private", None)
+    assert _matched("Nantes") == NANTES
+    first = duck._private
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET city = 'Rezé 44400' WHERE id = '100'")
+    assert _matched("Reze") == {"100"} and duck._private is first is not None
+
+
 def _aged(path, seconds: int = 60) -> None:
     """Last written `seconds` ago."""
     then = time.time_ns() - seconds * 10**9
@@ -1275,6 +1285,9 @@ def test_the_stamp_of_the_cache_changes_with_the_file_and_with_its_log(stamped):
     other.write_bytes(b"frames?")
     os.utime(other, ns=(then, then))
     other.replace(wal)
+    assert changed()
+    # The file is still watched once it has a log.
+    _aged(db, 45)
     assert changed()
     wal.unlink()
     assert changed()
