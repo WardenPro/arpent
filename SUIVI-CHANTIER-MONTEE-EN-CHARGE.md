@@ -31,6 +31,30 @@ anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voi
 `2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
 branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
 
+**30 décembre, 4 h UTC, état.** Fusionnée : WardenPro/arpent#238 (tri DVF, `2099bee`).
+`main` est à `2099bee`.
+
+- **#240 voitures** : verte en CI sur `9e1cf17`, mais **ne pas fusionner** : l'agent a
+  retiré la garde `"FALSE"` de `duck.spelled` au profit de `IN ()`, que DuckDB 1.1.1
+  refuse (erreur de syntaxe ; le projet autorise `duckdb>=1.1`). Remise de la garde et
+  raccord à `main` demandés à l'agent.
+- **#239 communes** : cause du `Bus error` établie par l'agent (connexion `sqlite3` gardée
+  par `town_labels` + SQLite de DuckDB dans le même processus), correctif local `596c113`
+  à relire ; raccord à `main` et mutation en cours. Rien poussé.
+- **Défaut de `main`, séparé** : écritures du magasin pendant une lecture DuckDB de `lbc`
+  dans un même processus → SIGBUS (3/3 en 10 s selon l'agent des communes, base saine sur
+  disque). Agent sur `claude/sqlite-une-seule-bibliotheque` : gravité, processus exposés,
+  remèdes chiffrés. Scripts dans le scratchpad `bus/` (perdus au recyclage).
+- **Vente comparable, voie B** (`claude/vente-comparable-marque`, locale, 5 commits,
+  `05faf24`) : relue et sabotée par moi, montrée au propriétaire, en attente du oui. Un
+  complément en cours (deux limites sans départage). Devra fusionner `main` avant PR.
+- **`listings_stats` / `listings_gap`** sans la règle des ventes spéciales : agent sur
+  `claude/gap-ventes-speciales`.
+- **Front** : toujours en attente du oui pour `claude/front-prechargement-css` et
+  `claude/legacy-carte-hors-ligne`.
+- **À faire quand la machine est calme** : mesurer la requête des annonces notées (> 3 s
+  pour ~1 500 annonces), maintenant que le tri DVF est dans `main`.
+
 **30 décembre, 1 h 30 UTC, état.** Fusionnées : WardenPro/arpent#236 (test du chat,
 `b9e2c9f`) et WardenPro/arpent#237 (mots-clés, `831cfa4`). `main` est à `831cfa4`.
 
