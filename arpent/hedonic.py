@@ -56,8 +56,10 @@ from __future__ import annotations
 
 import logging
 import math
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Optional
 
 from .scoring import MAD_SCALE, mad, median
@@ -506,9 +508,30 @@ def anchor_decote(price: float, anchor_price: Optional[float]) -> Optional[float
     return round((anchor_price - price) / anchor_price * 100.0, 2)
 
 
+# The dashes `fold` leaves apart from « - ». It has already turned the
+# non-breaking hyphen into U+2010, the small and full-width ones into « - ».
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2012\u2013\u2014\u2015\u2212", "-"))
+
+
+# Kept: the ranking folds the brand and the model of every car of its pool, up to
+# 20 000, and they are the same few thousand labels.
+@lru_cache(maxsize=16_384)
+def car_fold(label: Optional[str]) -> str:
+    """A car's brand or model as it is compared: `fold`, one kind of dash
+    (« Mercedes‑Benz » typed with a non-breaking hyphen is Mercedes-Benz) and
+    none of the characters that show nothing."""
+    text = label or ""
+    # Format characters (soft hyphen, zero-width space and joiners, BOM): pasted
+    # text carries them. Removed before `fold`, so the spaces around one close up.
+    # equivalent mutant: an ASCII text holds none, this only spares the reading of it
+    if not text.isascii():
+        text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return fold(text).translate(_DASHES)
+
+
 def model_key(row: dict) -> tuple[str, str]:
     """Use the same spelling for the fit and its fallback cohort."""
-    return fold(row.get("brand")), fold(row.get("model"))
+    return car_fold(row.get("brand")), car_fold(row.get("model"))
 
 
 def fits_by_model(rows: list[dict]) -> dict[tuple[str, str], Fit]:
