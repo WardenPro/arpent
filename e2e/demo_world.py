@@ -435,7 +435,7 @@ def build_listings(path: Path, now: int) -> int:
     rows.append(_state({**gone, "last_seen_at": left}, None) | {"removed_at": left})
     rows += _let_since(len(rows), now)
     cols = list(rows[0])
-    with store._connect(path) as conn:
+    with store._connect(path, write=True) as conn:
         conn.executemany(
             f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
             [tuple(r[c] for c in cols) for r in rows],

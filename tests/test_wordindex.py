@@ -321,8 +321,10 @@ def test_a_large_file_is_indexed_a_batch_per_transaction(tmp_path, monkeypatch):
 
     monkeypatch.setattr(wordindex, "drain", spy)
     assert store.index_words(path=path) == 7
-    assert seen == [(False, path, None), 7, (False, path, None), 4, (False, path, None), 1,
-                    (False, path, None), 0]
+    # Each batch starts with the write lock taken (store._connect, `write`) and is
+    # committed before the next: the counts another connection reads say so.
+    assert seen == [(True, path, None), 7, (True, path, None), 4, (True, path, None), 1,
+                    (True, path, None), 0]
     assert sorted(_docs(path)) == [f"a{i}" for i in range(7)]
 
 
