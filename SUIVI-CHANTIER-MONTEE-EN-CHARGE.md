@@ -17,14 +17,21 @@ Rien n'est poussé des branches ci-dessous : chacune attend le oui du propriéta
 | `claude/contraste-pastilles-theme-clair` | `agent-a7508ec092fbd0754` | `227ab2d` (main fusionné) | vert, orange et rouge de texte en thème clair, lien « Ouvrir » ; maquettes dans `maquettes-contraste/` ; à montrer puis demander |
 | `claude/verrou-lache-entre-essais` | `agent-a150a1c2c074ccab9` | `07b28aa` (main fusionné) | relue, vérifiée à 18 h 20 UTC (375 tests, lint, harnais avec écrivain étranger : aucune écriture perdue, sabotage : 19 échecs) ; attente au pire 19,8 s → < 0,1 s d'après l'agent ; à montrer puis demander |
 | `claude/tests-instables-sous-charge` | `agent-a11958eea9ee31630` | `26d40ab` (main fusionné) | relue, vérifiée à 18 h 20 UTC (571 tests, vitest carte 35, sabotages rouges) : limite de 60 s réservée aux mutants, profil Hypothesis sans limite de temps hors CI, `data-zoom` écrit à l'arrêt de la caméra ; à montrer puis demander |
-| `claude/blocage-extension-sqlite` | worktree de l'agent `aace6f9ddf65700eb` | en cours | un pytest resté bloqué 19 min au chargement de l'extension SQLite de DuckDB (`tests/h3_shim.py`) ; enquête en cours |
 
 Leçon de la PR #239 : la CI teste Python 3.11, 3.12 et 3.13, dont les tables Unicode
 diffèrent (14, 15, 15.1) ; un test qui parcourt « tout Unicode » doit s'en tenir aux
 caractères que l'interpréteur connaît. Un environnement 3.11 se monte avec
 `python3.11 -m venv` pour rejouer un échec propre à cette version.
 
-Vu sans être traité : le test E2E « map view: pins answer the keyboard »
+Blocage non reproduit (enquête close sans changement de code, pas de branche) : un
+pytest est resté bloqué 19 min dans `tests/test_web.py`, au `LOAD` de l'extension
+SQLite de DuckDB (`tests/h3_shim.py`), machine très chargée. 28 passes parallèles et
+1 731 chargements n'ont rien bloqué. **Si cela revient, avant de tuer le processus** :
+`gdb -batch -p <PID> -ex 'thread apply all bt'`, deux fois à une minute d'écart (la pile
+de faulthandler ne montre que Python). Hypothèses : interblocage dans DuckDB pendant
+`LOAD` ; téléchargement automatique de l'extension resté sans réponse ; simple lenteur.
+
+Corrigé depuis sur `claude/tests-instables-sous-charge` : le test E2E « map view: pins answer the keyboard »
 (`explorer.spec.ts`) a échoué une fois sous forte charge puis réussi à la relance.
 
 ## Mise à jour du 30 décembre 2026, 14 h 10 UTC (dépassée par celle de 17 h 20 pour les PR et les branches)
