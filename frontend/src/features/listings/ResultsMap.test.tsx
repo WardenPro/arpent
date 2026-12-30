@@ -533,6 +533,21 @@ describe('ResultsMap', () => {
     expect(map).toHaveAttribute('data-framed', 'true')
   })
 
+  it('gives the zoom of a camera at rest, not the one pins arriving in flight see', () => {
+    const { rerender } = setup()
+    const map = screen.getByTestId('results-map')
+    fire('load')
+    fire('moveend')
+    expect(map).toHaveAttribute('data-zoom', '10.0')
+    // The camera on its way to 11, the pins of the box it left arrive.
+    calls.zoom = 10.6
+    rerender({ pins: PINS.slice(1) })
+    expect(map).toHaveAttribute('data-zoom', '10.0')
+    calls.zoom = 11
+    fire('moveend')
+    expect(map).toHaveAttribute('data-zoom', '11.0')
+  })
+
   it('flies to the first box after the wait for the tiles, should they never come', () => {
     vi.useFakeTimers()
     try {
