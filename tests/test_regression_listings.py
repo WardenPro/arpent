@@ -18,9 +18,10 @@ from unittest.mock import patch
 
 import pytest
 
-from arpent import market, scoring, store
+from arpent import duck, market, scoring, store
 from arpent.tools import cache_search, query_parse
 from arpent.tools.cache_search import CacheQuery
+from arpent.web import data
 
 from .test_cache_search import NOW, explorer, ids  # noqa: F401 — fixture re-export
 from .test_web import LAT, LNG, _rentals, world  # noqa: F401 — fixture re-export
@@ -1132,3 +1133,15 @@ def test_the_veille_ranks_an_indexed_ad_on_its_commune(indexed_rentals, monkeypa
     monkeypatch.setattr(dossier, "risks", risks)
     asyncio.run(watch.risks_near(card))
     assert asked == ["54395"]
+
+
+@pytest.mark.parametrize("sort", [None, *data.SORTS])
+def test_ads_the_sort_cannot_tell_apart_come_by_id(reg, sort):
+    """Alike in every column a sort reads, and written in the reverse order of their
+    ids: without a last key, the file's own order says which of them the limit cuts."""
+    there = {"lat": LAT + 1.0, "lng": LNG + 1.0, "year": 2000, "mileage_km": 1}
+    _insert(reg / "listings.db", [_row(f"tie-{n}", **there) for n in (3, 1, 2, 0)])
+    duck.close()
+    box = (LNG + 0.9, LAT + 0.9, LNG + 1.1, LAT + 1.1)
+    found = data.listings(box, sort=sort, scored=False, limit=3)["listings"]
+    assert [x["id"] for x in found] == ["tie-0", "tie-1", "tie-2"]

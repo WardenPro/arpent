@@ -541,7 +541,7 @@ def listings(
     rows = query(
         f"""SELECT {listing_columns()} FROM lbc.listings
             WHERE removed_at IS NULL AND {where}
-            ORDER BY {sort_sql(sort)}
+            ORDER BY {sort_sql(sort)}, id
             LIMIT {int(limit)}""",
         tuple(params),
     )
