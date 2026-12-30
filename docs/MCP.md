@@ -37,7 +37,9 @@ rater, et les conclusions que la donnée ne permet pas.
 - **Annonces immobilières en cache.** `search_cache` recherche les mots-clés
   dans le titre et la description complète, sans tenir compte de la casse, des
   accents ni des ligatures « œ » et « æ » (« coeur » trouve « cœur », et
-  inversement). Le champ `excerpt` contient
+  inversement). Ce qu'un clavier ne tape pas se lit en toutes lettres : « m2 »
+  trouve « 50 m² », « fibre » trouve « ﬁbre ». En revanche « 45m » ne trouve
+  plus « 45m² », qui se lit « 45m2 ». Le champ `excerpt` contient
   jusqu'à 6 000 caractères et conserve des passages autour des mots demandés.
   Une mention comme « sans piscine » peut donc expliquer une correspondance.
   Les mots de chaque annonce sont indexés à côté du cache
@@ -238,8 +240,8 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `electricity_tariff` | Historique tarifs réglementés EDF (CRE) |
 | `pois` | Points d'intérêt autour d'un bien |
 | `list_poi_categories` | Catégories de POI acceptées par `pois` |
-| `listings_stats` | Stats sur les annonces indexées en DB |
-| `listings_gap` | Gaps de prix dans la base locale |
+| `listings_stats` | Médiane et quartiles des annonces passées en argument, ventes au prix non comparable à part |
+| `listings_gap` | Écart de chaque annonce passée en argument à leur médiane |
 | `cache_stats` | Stats du cache d'annonces + du cache de réponses (mémoire et disque) |
 | `scrape_backends` | Backends disponibles + dépense BrightData (jour + session) |
 | `proxy_fetch` | Fetch HTTP via proxy BrightData, limité aux hôtes autorisés |
@@ -409,6 +411,12 @@ carte. `DVF_SKIP_H3=1` le désactive ; pour ne régénérer que la grille :
 ```bash
 .venv/bin/python docker/dvf/build_h3.py .cache/dvf/dvf.duckdb
 ```
+
+Les deux tables sont écrites dans l'ordre où elles sont lues, les ventes par
+commune puis par parcelle, la grille par résolution puis par cellule, et
+marquées une fois rangées ; `--tidy` range une base construite avant, sans
+rien télécharger
+([EXPLOITATION.md](EXPLOITATION.md#ordre-des-lignes-de-dvf-et-dvf_h3)).
 
 Compter ~30 s et ~100 Mo pour 7,2M ventes. Pourquoi H3 plutôt que les sections
 cadastrales : une section varie de trois ordres de grandeur en surface, donc sa

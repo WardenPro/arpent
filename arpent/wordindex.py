@@ -38,11 +38,12 @@ import hashlib
 import logging
 import secrets
 import sqlite3
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .text import sql_fold_spelled
+from .text import SPELLED, sql_fold_spelled
 
 log = logging.getLogger(__name__)
 
@@ -63,14 +64,30 @@ _SIGNATURE_LENGTH = 16
 # What the fold of a search leaves of each character between two letters, its
 # runs of anything but `[0-9a-z_]` as one space. Kept: the characters that are
 # neither a separator (« a b ») nor themselves.
+# The characters the fold may change: those `strip_accents` or `lower` change,
+# and those it spells out. The whole fold is run on these alone, a few thousand:
+# on the 1 112 063 of Unicode, its replacements take seconds.
+_MAY_CHANGE = f"""
+SELECT i FROM (
+    SELECT i, lower(strip_accents(chr(i::INTEGER))) AS base
+    FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
+WHERE base <> chr(i::INTEGER) OR base IN ({", ".join(f"'{c}'" for c in SPELLED)})
+"""
 _FOLD_SQL = f"""
 SELECT i, p FROM (
     SELECT i, regexp_replace({sql_fold_spelled("'a' || chr(i::INTEGER) || 'b'")},
                              '[^0-9a-z_]+', ' ', 'g') AS p
-    FROM range(1, 1114112) t(i) WHERE i NOT BETWEEN 55296 AND 57343)
+    FROM ({_MAY_CHANGE}))
 WHERE p <> 'a b' AND p <> 'a' || chr(i::INTEGER) || 'b'
 """
 _WORD_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyz_")
+
+# The characters the fold changes, each with what it becomes.
+_CHARS_SQL = f"""
+SELECT i, f FROM (
+    SELECT i, {sql_fold_spelled("chr(i::INTEGER)")} AS f FROM ({_MAY_CHANGE}))
+WHERE f <> chr(i::INTEGER)
+"""
 
 
 class _Fold(dict):
@@ -87,7 +104,7 @@ def fold_table() -> tuple[_Fold, str]:
     About 3 000 characters are not separators: the letters that lose an accent
     (« é », « Å ») or their capital, the ligatures written out (« œ », « Æ »),
     and the marks that vanish (combining accents, emoji variation selectors).
-    0.3 s, once per process.
+    0.4 s, once per process.
     """
     import duckdb
 
@@ -105,6 +122,28 @@ def fold_table() -> tuple[_Fold, str]:
         table[char] = folded[1:-1]
     digest = hashlib.sha256(repr((LAYOUT, sorted(rows))).encode()).hexdigest()
     return table, digest[:_SIGNATURE_LENGTH]
+
+
+@lru_cache(maxsize=1)
+def _char_folds() -> dict[int, str]:
+    """What this process's DuckDB makes of each character it changes."""
+    import duckdb
+
+    con = duckdb.connect()
+    try:
+        return dict(con.execute(_CHARS_SQL).fetchall())
+    finally:
+        con.close()
+
+
+def folded(text: str) -> str:
+    """`text` as the keyword pattern reads it in DuckDB (`text.sql_fold_spelled`),
+    for what Python says of an ad the pattern kept."""
+    # DuckDB cuts a text that holds both a NUL and a non-ASCII character there.
+    if "\x00" in text and not text.isascii():
+        text = text.partition("\x00")[0]
+    # As DuckDB does, what the accents left apart is composed again (« 가 »).
+    return unicodedata.normalize("NFC", text.translate(_char_folds()))
 
 
 def words(title: Optional[str], description: Optional[str]) -> Optional[str]:

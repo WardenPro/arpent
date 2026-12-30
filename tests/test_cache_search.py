@@ -15,6 +15,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 from pydantic import ValidationError
 
+from arpent import store
 from arpent.tools import cache_search, keywords
 from arpent.tools.cache_search import CacheQuery
 
@@ -60,6 +61,7 @@ def explorer(world):  # noqa: F811 — pytest fixture injection
         f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", EXPLORER_ADS
     )
     conn.execute("UPDATE listings SET images = '{not json' WHERE id = 'bad-images'")
+    store._read_sales(conn)  # as `upsert_listings` does: an unread sale is in no median
     conn.commit()
     conn.close()
     cache_search._has_images_column.cache_clear()
@@ -97,14 +99,15 @@ def test_terms_fold_and_cap():
 
 
 def test_the_query_and_the_text_spell_ligatures_alike():
-    from arpent import text
+    from arpent import text, wordindex
 
-    assert text.fold_spelled("  CŒUR  d'Ægir ") == "coeur d'aegir"
-    assert text.fold_spelled(None) == ""
+    from .test_wordindex import written_out
+
+    assert wordindex.folded("  CŒUR  d'Ægir ") == "  coeur  d'aegir "
+    assert keywords.terms("  CŒUR  d'Ægir ") == [["coeur", "d", "aegir"]]
     # `fold` itself keeps them: the labels and names compared with it are stored that way.
     assert text.fold("Cœur") == "cœur"
-    assert text.sql_fold_spelled("x") == (
-        "replace(replace(lower(strip_accents(x)), 'œ', 'oe'), 'æ', 'ae')")
+    assert text.sql_fold_spelled("x") == written_out("x")
     assert keywords.HAYSTACK == text.sql_fold_spelled(
         "coalesce(title, '') || ' ' || coalesce(description, '')")
 

@@ -21,6 +21,7 @@ from typing import Annotated, Optional
 from pydantic import AfterValidator, BaseModel, Field
 
 from .geo import haversine_m
+from .hedonic import car_fold
 from .schemas import Listing
 from .text import fold
 
@@ -467,6 +468,14 @@ def _matches_range(
     return True
 
 
+def gearbox_asked(value: str) -> str:
+    """What a gearbox filter looks for in an ad's folded label: its first four
+    letters, so that « manu » and « manual » match « manuelle », « auto » and
+    « automatic » match « automatique ». The one rule of the search, of the ads
+    it answers from the store and of the site."""
+    return fold(value)[:4]
+
+
 def matches(l: Listing, f: SearchFilters) -> bool:
     """Apply post-fetch filtering. Each None field skips its check."""
     if f.property_type and not _listing_matches_property_type(l, f.property_type):
@@ -505,11 +514,11 @@ def matches(l: Listing, f: SearchFilters) -> bool:
     # while the URL had asked leboncoin for exactly the right cars.
     if f.brand:
         brand = listing_brand(l)
-        if not brand or fold(f.brand) not in fold(brand):
+        if not brand or car_fold(f.brand) not in car_fold(brand):
             return False
     if f.model:
         m = listing_model(l)
-        if not m or fold(f.model) not in fold(m):
+        if not m or car_fold(f.model) not in car_fold(m):
             return False
     if not _matches_range(l, listing_mileage, f.mileage_min, f.mileage_max):
         return False
@@ -521,8 +530,7 @@ def matches(l: Listing, f: SearchFilters) -> bool:
             return False
     if f.gearbox:
         g = listing_gearbox(l)
-        # "manu" matches "manuelle", "auto" matches "automatique"
-        if not g or fold(f.gearbox)[:4] not in fold(g):
+        if not g or gearbox_asked(f.gearbox) not in fold(g):
             return False
     if f.vehicle_type:
         vt = listing_vehicle_type(l)

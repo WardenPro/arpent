@@ -7,6 +7,7 @@ document.addEventListener('click', event => {
   if (!el) return;
   const d = el.dataset;
   switch (d.action) {
+    case 'reload': location.reload(); break;
     case 'hide-panel': hidePanel(); break;
     case 'clear-compare': clearCompare(); break;
     case 'close-dossier': closeDossier(); break;

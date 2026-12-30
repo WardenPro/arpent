@@ -18,34 +18,42 @@ from arpent.assistant import config, loop, runs, service, turns
 from arpent.assistant.providers.base import Done, Message, TextDelta, ToolCall, Usage
 
 from .test_api_chats import ALONE, PROVIDERS, login, memory_tools
-from .test_appdb import _hold_until_all_write
+from .test_appdb import GUARD_S, _hold_until_all_write, _start_and_join
 
 
 class Slow:
-    """Says a word, waits `delay`, then finishes its answer."""
+    """Says a word, waits `delay` (and for `until`, if given), then finishes its answer."""
 
-    def __init__(self, delay: float) -> None:
+    def __init__(self, delay: float, until: threading.Event | None = None) -> None:
         self.delay = delay
+        self.until = until
 
     async def stream(self, messages, tools, max_tokens=4096, answer_only=False):
         yield TextDelta("Je regarde")
         await asyncio.sleep(self.delay)
+        if self.until is not None and not await asyncio.to_thread(self.until.wait, GUARD_S):
+            raise AssertionError("nobody let the answer finish")  # an `error` in the stream
         yield TextDelta(" : voici le dossier.")
         yield Usage(10, 5)
         yield Done("end")
 
 
-def app_with(delay: float, timeout: float | None = None):
+# Longer than any guard: an answer or a look that never comes by itself in a test.
+NEVER_S = 3600.0
+
+
+def app_with(delay: float, timeout: float | None = None,
+             until: threading.Event | None = None):
     app = main.create_app()
     app.state.assistant = service.Assistant(
-        config=config.parse(PROVIDERS), provider_for=lambda spec, model: Slow(delay),
+        config=config.parse(PROVIDERS), provider_for=lambda spec, model: Slow(delay, until),
         tools=memory_tools, exists=lambda ids: set())
     if timeout is not None:
         app.state.turns = turns.Turns(timeout=timeout)
     return app
 
 
-def _wait(c: TestClient, chat_id: str, until=lambda d: d["pending"] is None, seconds=5.0):
+def _wait(c: TestClient, chat_id: str, until=lambda d: d["pending"] is None, seconds=GUARD_S):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         detail = c.get(f"/api/v1/chats/{chat_id}").json()
@@ -74,7 +82,7 @@ def test_leaving_mid_answer_does_not_stop_it():
             assert turns.pending(s, chat_id).status == "running"
         await asyncio.gather(*pool.tasks)
 
-    asyncio.run(asyncio.wait_for(leave_after_the_first_word(), 10))
+    asyncio.run(asyncio.wait_for(leave_after_the_first_word(), GUARD_S))
     done = c.get(f"/api/v1/chats/{chat_id}").json()
     assert done["pending"] is None and done["chat"]["pending"] is False
     assert [m["role"] for m in done["messages"]] == ["user", "assistant"]
@@ -105,21 +113,23 @@ def test_coming_back_shows_the_answer_being_written():
 
 def test_two_messages_sent_at_once_get_one_answer_and_one_refusal():
     """A double click: the second request is told what a later one is told."""
-    app = app_with(delay=0)
+    # The answer does not end before one request has had its response, which can only
+    # be the refusal: the other one, however late, finds the conversation busy.
+    refused = threading.Event()
+    app = app_with(delay=0, until=refused)
     c = login(app, "a@x.fr")
     chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
-    _hold_until_all_write(db.engine(), writers=2)
     got: dict[str, tuple[int, str]] = {}
 
     def send(text: str) -> None:
         r = c.post(f"/api/v1/chats/{chat_id}/messages", json={"text": text})
         got[text] = (r.status_code, r.text)
+        refused.set()
 
     threads = [threading.Thread(target=send, args=(text,)) for text in ("Nancy ?", "Metz ?")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
+    with _hold_until_all_write(db.engine(), writers=2):
+        _start_and_join(threads)
+    assert len(got) == 2, got
     (answered, (_, stream)), (_, refusal) = sorted(got.items(), key=lambda kv: kv[1][0])
     assert sorted(status for status, _ in got.values()) == [200, 409], got
     assert "voici le dossier" in stream
@@ -186,7 +196,7 @@ def test_the_stream_ends_with_its_turn_even_a_broken_one(monkeypatch):
             await task
         return said
 
-    said = asyncio.run(asyncio.wait_for(follow(), 5))
+    said = asyncio.run(asyncio.wait_for(follow(), GUARD_S))
     assert said == ["token", "token", "usage", "usage", "done"]
 
 
@@ -213,7 +223,7 @@ def test_a_turn_passes_on_what_it_was_given(monkeypatch):
                               "local/rapide", [], form)
         return [ev.type async for ev in follower.events()]
 
-    assert asyncio.run(asyncio.wait_for(follow(), 5)) == ["done"]
+    assert asyncio.run(asyncio.wait_for(follow(), GUARD_S)) == ["done"]
     assert got == [(app.state.assistant, chat_id, "Lyon ?", "local/rapide",
                     {"documents": (), "budget": 12.5, "form": form, "interactive": True})]
 
@@ -238,9 +248,9 @@ def test_stopping_mid_answer_keeps_what_was_written():
             assert turns.stop(s, pool, chat_id) is True
             assert turns.stop(s, pool, chat_id) is False  # already stopped
         assert [ev.type async for ev in reading] == ["stopped"]
-        await asyncio.wait_for(asyncio.gather(*pool.tasks), 2)
+        await asyncio.wait_for(asyncio.gather(*pool.tasks), GUARD_S)
 
-    asyncio.run(asyncio.wait_for(stop_after_the_first_word(), 10))
+    asyncio.run(asyncio.wait_for(stop_after_the_first_word(), GUARD_S))
     done = c.get(f"/api/v1/chats/{chat_id}").json()
     assert done["pending"] is None
     last = done["messages"][-1]
@@ -301,7 +311,7 @@ def test_a_stop_asked_of_another_process_is_seen_by_the_turn():
             assert runs.stop(s, run_id)
         assert [ev.type async for ev in reading] == ["stopped"]
 
-    asyncio.run(asyncio.wait_for(stop_from_elsewhere(), 3))
+    asyncio.run(asyncio.wait_for(stop_from_elsewhere(), GUARD_S))
     assert c.get(f"/api/v1/chats/{chat_id}").json()["messages"][-1]["stopped"] is True
 
 
@@ -323,19 +333,19 @@ def test_the_stop_endpoint():
 
 
 def test_deleting_a_conversation_stops_the_answer_being_written():
-    app = app_with(delay=30)
+    # Only the deletion can end this turn: neither its answer nor its poll ever would.
+    app = app_with(delay=NEVER_S)
     c = login(app, "a@x.fr")
     chat_id = c.post("/api/v1/chats", json=ALONE).json()["id"]
 
     async def delete_after_the_first_word():
-        # The endpoint's own pool: the poll is too slow to be what stops the turn.
-        pool = app.state.turns = turns.Turns(poll=60)
+        pool = app.state.turns = turns.Turns(poll=NEVER_S)  # the endpoint's own pool
         _, reading = _start(app, chat_id, pool)
         assert (await reading.__anext__()).data["text"] == "Je regarde"
         assert c.delete(f"/api/v1/chats/{chat_id}").status_code == 204
-        await asyncio.wait_for(asyncio.gather(*pool.tasks), 2)
+        await asyncio.wait_for(asyncio.gather(*pool.tasks), GUARD_S)
 
-    asyncio.run(asyncio.wait_for(delete_after_the_first_word(), 10))
+    asyncio.run(asyncio.wait_for(delete_after_the_first_word(), GUARD_S))
     assert c.get("/api/v1/chats").json() == []
     assert c.get("/api/v1/runs").json()[0]["status"] == "stopped"
     with db.session() as s:
@@ -377,9 +387,9 @@ def test_a_background_run_can_be_stopped(monkeypatch, position, kept):
         with db.session() as s:
             run_id = runs.claim(s)
         task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
-        await asyncio.wait_for(first_word.wait(), 5)
+        await asyncio.wait_for(first_word.wait(), GUARD_S)
         assert c.post(f"/api/v1/chats/{queued['chat_id']}/stop").status_code == 204
-        return await asyncio.wait_for(task, 2)
+        return await asyncio.wait_for(task, GUARD_S)
 
     assert asyncio.run(answer_then_stop()) == "stopped"
     assert c.get(f"/api/v1/runs/{queued['id']}").json()["status"] == "stopped"
@@ -448,7 +458,7 @@ def test_the_words_before_a_long_tool_call_are_stored_at_once():
         await asyncio.gather(*pool.tasks, return_exceptions=True)
         return stored
 
-    stored = asyncio.run(asyncio.wait_for(until_the_tool_starts(), 10))
+    stored = asyncio.run(asyncio.wait_for(until_the_tool_starts(), GUARD_S))
     assert [(m["role"], m["content"]) for m in stored] == [
         ("user", "Annonces à Nancy ?"), ("assistant", "Je cherche les annonces.")]
     with db.session() as s:

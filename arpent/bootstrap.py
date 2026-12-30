@@ -26,6 +26,13 @@ a file another process reads, so the builds work on a copy next to it
 done. A reader sees the old data or the new, never half of either. One run at
 a time (`dvf.duckdb.init.lock`); another finds it taken and leaves.
 
+The sales and the grid are stored in the order their readers ask for them
+(`ORDER` in build_dvf.py and build_h3.py), and each builder marks its table
+once it is. A file built before that, or whose sales were merged by hand,
+holds the same rows in another order: its table is rewritten in order on the
+copy, without downloading anything, and its dates stay. Until then the site
+reads it as it is, only slower.
+
 Every build is dated in `arpent_datasets`: `edition` is the date of the data
 itself (the last sale, the rents' year, the REI's), `built_at` when this file
 got it.
@@ -81,11 +88,13 @@ class Dataset:
     edition_sql: str              # the date of the data, as text
     max_age_days: Optional[int]   # None: rebuilt with `follows` only
     follows: Optional[str] = None
+    ordered: bool = False         # its builder stores the rows in an order (`tidy`)
 
 
 DATASETS: tuple[Dataset, ...] = (
-    Dataset("dvf", "ventes DVF", "dvf", "build_dvf.py", _SALES_EDITION, 183),
-    Dataset("h3", "grille de la carte", "dvf_h3", "build_h3.py", _SALES_EDITION, None, "dvf"),
+    Dataset("dvf", "ventes DVF", "dvf", "build_dvf.py", _SALES_EDITION, 183, ordered=True),
+    Dataset("h3", "grille de la carte", "dvf_h3", "build_h3.py", _SALES_EDITION, None, "dvf",
+            ordered=True),
     Dataset("sections", "sections cadastrales", "dvf_sections", "build_sections.py",
             _SALES_EDITION, None, "dvf"),
     Dataset("pois", "gares et écoles", "ref_schools", "build_pois.py",
@@ -110,6 +119,7 @@ class State:
     built_at: Optional[dt.datetime] = None   # None: never dated
     complete: bool = True
     edition: Optional[str] = None
+    tidy: bool = True                        # False: rows not in the builder's order
 
 
 def builders_dir() -> Path:
@@ -150,6 +160,17 @@ def _edition(con: Any, ds: Dataset) -> Optional[str]:
         return None
 
 
+def _tidy(con: Any, ds: Dataset) -> bool:
+    """Whether `ds`'s rows are stored in the order its builder writes them in.
+    A dataset with no order, or whose builder cannot say, has nothing to tidy."""
+    if not ds.ordered:
+        return True
+    try:
+        return bool(_load(ds.script).is_tidy(con))
+    except Exception:  # noqa: BLE001 — a builder missing or older: the build's to report
+        return True
+
+
 def read_state(path: Path) -> dict[str, State]:
     """Each dataset's rows and dates; all absent when there is no file."""
     import duckdb
@@ -166,7 +187,9 @@ def read_state(path: Path) -> dict[str, State]:
         out = {}
         for ds in DATASETS:
             built_at, complete, edition = dated.get(ds.name, (None, True, None))
-            out[ds.name] = State(_rows(con, ds.table), built_at, bool(complete), edition)
+            rows = _rows(con, ds.table)
+            out[ds.name] = State(rows, built_at, bool(complete), edition,
+                                 tidy=rows == 0 or _tidy(con, ds))
         return out
     finally:
         con.close()
@@ -186,9 +209,11 @@ def _record(path: Path, ds: Dataset, built_at: dt.datetime, complete: bool) -> N
 
 
 def _pending(states: dict[str, State], refresh: bool, now: dt.datetime) -> bool:
-    """Whether a run has anything to build or date: otherwise no copy is made."""
+    """Whether a run has anything to build, date or put in order: otherwise no
+    copy is made."""
     return any(reason(ds, states[ds.name], set(), refresh, now) is not None
                or (states[ds.name].rows and states[ds.name].built_at is None)
+               or not states[ds.name].tidy
                for ds in DATASETS)
 
 
@@ -372,7 +397,9 @@ def _update(path: Path, refresh: bool, now: dt.datetime, rebuilt: set[str]) -> d
         for ds in DATASETS:
             states = read_state(path)
             why = reason(ds, states[ds.name], rebuilt, refresh, now)
-            if why is None:
+            if why is None and not states[ds.name].tidy:
+                done[ds.name] = _tidy_into(ds, path, work)
+            elif why is None:
                 done[ds.name] = ("adopté (déjà là, daté d'aujourd'hui)"
                                  if ds.name in adopted else "à jour")
             elif ds.name != "dvf" and states["dvf"].rows == 0:
@@ -398,6 +425,25 @@ def _build_into(ds: Dataset, why: str, path: Path, work: Path, tmp: Path,
     _swap(work, path)
     rebuilt.add(ds.name)
     return f"construit ({why})" if complete else f"construit en partie ({why}), complété demain"
+
+
+def _tidy_into(ds: Dataset, path: Path, work: Path) -> str:
+    """The rows `ds` already holds, rewritten in its builder's order on a copy
+    swapped in: nothing is downloaded and its dates stay. A failure keeps the
+    file as it was, slower to read and right all the same."""
+    log.info("init %s : rangement des lignes (mêmes données, rien à télécharger)", ds.name)
+    started = time.monotonic()
+    _copy(path, work)
+    try:
+        _load(ds.script).tidy(work)
+    except Exception as e:  # noqa: BLE001 — same contract as the builds
+        log.warning("init %s : rangement en échec (%s: %s), base gardée telle quelle",
+                    ds.name, type(e).__name__, e)
+        _discard(work)
+        return "rangement en échec, réessayé au prochain lancement"
+    _swap(work, path)
+    log.info("init %s : rangé en %.0f s", ds.name, time.monotonic() - started)
+    return "rangé (mêmes données, lignes dans l'ordre des lectures)"
 
 
 def backfill(*, refresh_distances: bool) -> dict[str, str]:

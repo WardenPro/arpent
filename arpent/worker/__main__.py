@@ -28,7 +28,11 @@ search live itself (`prices.py`).
 It goes on beside the loop, since a paid page can take minutes; what it finds is
 told at the next tick.
 
-Each tick starts by indexing the words of the ads no write indexed
+Each tick starts by reading the sales no write read (`store.read_sales`), which
+are in no median until then: an older build changed their words, say. The worker's
+first opening of listings.db after a deployment reads those of the old rules.
+
+It then indexes the words of the ads no write indexed
 (`arpent/wordindex.py`): every ad after a migration, then those another
 program or an earlier build wrote.
 
@@ -91,6 +95,14 @@ def index_tick() -> int:
     if indexed:
         log.info("words: %d ad(s) indexed", indexed)
     return indexed
+
+
+def sales_tick() -> int:
+    """The sales no write read: they are in no median until read."""
+    read = store.read_sales()
+    if read:
+        log.info("sales: %d ad(s) read", read)
+    return read
 
 
 def push_tick() -> int:
@@ -280,6 +292,10 @@ async def serve(args: argparse.Namespace) -> int:
                 await price_watch.run()
             else:
                 price_watch.start()
+            try:
+                await asyncio.to_thread(sales_tick)
+            except Exception as e:  # noqa: BLE001 — listings.db locked: next tick
+                log.warning("sales: pass failed: %s", type(e).__name__)
             try:
                 await asyncio.to_thread(index_tick)
             except Exception as e:  # noqa: BLE001 — listings.db locked: the searches read every text
