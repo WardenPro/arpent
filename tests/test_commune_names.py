@@ -42,6 +42,7 @@ from arpent import (
 from arpent.adapters.leboncoin import listing_from_ad
 from arpent.duck import commune_key, commune_sql
 from arpent.indexer.area import _extra
+from arpent.text import fold
 from arpent.tools import map_communes, price_history, query_parse
 from arpent.web import data
 
@@ -608,6 +609,8 @@ def test_a_city_names_its_arrondissements_only_when_asked(world):
                ("69381", "LYON 1ER ARRONDISSEMENT"), ("69381", "Lyon 1 Arrondissement"))
     assert duck.commune_codes("Lyon", parent=True) == ["69381", "69382"]
     assert duck.commune_codes("lyon") == duck.commune_codes("lyon", parent=False) == []
+    assert duck.dvf_named("Lyon") == ("FALSE", [])
+    assert duck.dvf_named("Lyon", parent=True) == ("code_commune IN (?, ?)", ["69381", "69382"])
     assert duck.commune_codes("Lyon 2e Arrondissement") == ["69382"]
     assert duck.commune_codes("lyon 1er arrondissement") == ["69381"]
     # An arrondissement keeps its own name beside its city's.
@@ -848,6 +851,15 @@ def test_the_cars_of_a_town_are_read_inside_the_label_of_the_site(cars):
     assert _cars_of("nancy") == {"oe", "kb", "nancy"}
     assert _cars_of("Nancy 54000") == {"nancy"}
     assert _cars_of("Metz") == set()
+
+
+def test_the_town_of_a_car_narrows_the_other_filters_without_replacing_them(cars):
+    def found(**filters) -> set[str]:
+        out = data.listings(BBOX, "car", scored=False, filters=filters)
+        return {x["id"] for x in out["listings"]}
+
+    assert found(city="nancy", price_min=6000) == {"oe", "kb", "nancy"}
+    assert found(city="nancy", price_min=6001) == set()
 
 
 def test_a_town_that_names_nothing_has_no_car(cars):
@@ -1208,6 +1220,17 @@ def test_the_store_still_writes_after_the_towns_were_read(tmp_path):
                          cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True,
                          timeout=120)
     assert ran.returncode == 0, ran.stderr[-2000:]
+
+
+def test_the_table_of_spellings_is_what_fold_makes_of_each_character():
+    """Built at import, so called here: DuckDB's side of `commune_key`."""
+    table = duck._spelled_out()
+    assert (table["ﬁ"], table["²"], table["Ｎ"], table["½"]) == ("fi", "2", "N", "1\u20442")
+    # An accented letter is left to `strip_accents`, as is a plain one.
+    assert not {"é", "É", "a", "œ"} & set(table)
+    for block in duck._COMPATIBILITY_BLOCKS:
+        for char in map(chr, block):
+            assert fold(f"a{table.get(char, char)}b") == fold(f"a{char}b"), hex(ord(char))
 
 
 def _aged(path, seconds: int = 60) -> None:

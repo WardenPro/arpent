@@ -260,6 +260,8 @@ def _spelled_sql(column: str) -> str:
     each = f"coalesce(string_split('{spelled}', chr(1))[{found}], c)"
     # A comprehension, not a lambda: the two lambda syntaxes of DuckDB exclude
     # each other across the versions we accept.
+    # equivalent mutant: a separator in the class only sends more names to the
+    # spelling, which leaves every character outside the table as it is
     return (f"CASE WHEN regexp_matches({column}, '[{''.join(_SPELLED)}]') "
             f"THEN array_to_string([{each} FOR c IN string_split({column}, '')], '') "
             f"ELSE {column} END")

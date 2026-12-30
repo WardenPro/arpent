@@ -263,14 +263,14 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
         where.append(
             "(insee_code = ? OR (insee_code IS NULL AND department = ?"
             f" AND {named}))")
-        params += [insee, _department_of(insee), *labels]
+        params = [insee, _department_of(insee), *labels]
     elif insee:
         where.append("insee_code = ?")
-        params.append(insee)
+        params = [insee]
     else:
         named, labels = town_match(city)
         where.append(named)
-        params += labels
+        params = list(labels)
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
