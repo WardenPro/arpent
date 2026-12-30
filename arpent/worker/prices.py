@@ -53,7 +53,6 @@ import hashlib
 import logging
 import math
 import os
-import re
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -69,6 +68,7 @@ from ..appdb import db as appdb
 from ..appdb.models import Favorite, PriceReading, PriceWatchDay, SavedSearch, User
 from ..assistant import mcp_bridge
 from ..assistant.service import Assistant
+from ..duck import town_name
 from ..filters import SearchFilters
 from . import alerts, watch
 
@@ -187,8 +187,8 @@ def _ads(ids: list[str], seen_before: int) -> list[dict[str, Any]]:
 
 
 def _town(ad: dict[str, Any]) -> str:
-    """« Nantes 44000 » → « Nantes »: leboncoin's label carries the postcode."""
-    return re.sub(r"\s+\d{5}$", "", str(ad["city"] or "")).strip()
+    """« Nantes 44000 Centre » → « Nantes »: the town of the label, as written."""
+    return town_name(ad["city"])
 
 
 def _page_filters(ads: list[dict[str, Any]]) -> dict[str, Any]:
@@ -221,13 +221,15 @@ def _groups(ads: list[dict[str, Any]], alone: set[str], at: int) -> list[list[di
     by_town: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     out: list[list[dict[str, Any]]] = []
     for ad in ads:
-        if (ad["site"] == "leboncoin" and ad["id"] not in alone and _town(ad)
+        # One town under one key: each label carries its own neighbourhood.
+        town = store.town_key(ad["city"])
+        if (ad["site"] == "leboncoin" and ad["id"] not in alone and town
                 and ad["zipcode"] and ad["surface"]):
-            by_town[ad["kind"], str(ad["zipcode"]), _town(ad)].append(ad)
+            by_town[ad["kind"], str(ad["zipcode"]), town].append(ad)
         else:
             out.append([ad])
-    for town in by_town.values():
-        out += _split(sorted(town, key=lambda a: (a["surface"], a["id"])), at)
+    for group in by_town.values():
+        out += _split(sorted(group, key=lambda a: (a["surface"], a["id"])), at)
     return sorted(out, key=lambda g: min((a["last_seen_at"], a["id"]) for a in g))
 
 
