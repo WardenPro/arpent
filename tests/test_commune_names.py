@@ -30,6 +30,7 @@ from hypothesis import given, settings, strategies as st
 
 from arpent import (
     coverage,
+    dblock,
     duck,
     insee,
     opendata,
@@ -1241,6 +1242,14 @@ def test_one_connection_reads_the_labels_of_the_process(labelled, monkeypatch):
     with sqlite3.connect(duck.LISTINGS_DB) as conn:
         conn.execute("UPDATE listings SET city = 'Rezé 44400' WHERE id = '100'")
     assert _matched("Reze") == {"100"} and duck._private is first is not None
+
+
+def test_the_towns_are_read_on_duckdbs_side_of_the_file(labelled):
+    """The scanner reads them: never while `sqlite3` has listings.db open
+    (dblock.py). A thread inside that side is refused rather than left to die."""
+    with dblock.using(dblock.PYTHON), pytest.raises(RuntimeError, match="both SQLite libraries"):
+        duck.town_labels()
+    assert _matched("Nantes") == NANTES
 
 
 def _aged(path, seconds: int = 60) -> None:

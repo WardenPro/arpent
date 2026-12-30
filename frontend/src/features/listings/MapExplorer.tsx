@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
+import { Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useListingCards } from '../../api/chats'
 import type { Chip, MapListings, SearchFilters } from '../../api/client'
@@ -29,7 +29,8 @@ import {
 } from '../../lib/searchParams'
 import { useOnline } from '../../lib/useOnline'
 import { BASES, type Base } from '../map/basemap'
-import { MapPlaceholder } from '../map/MapPlaceholder'
+import { MapNotLoaded, MapPlaceholder } from '../map/MapPlaceholder'
+import { lazyMap } from '../map/lazyMap'
 import type { View } from './ExplorerToolbar'
 import { FilterChips } from './FilterChips'
 import { useAutoSource, useChoropleth, type ChoroplethSource } from './map/choropleth'
@@ -40,7 +41,7 @@ import { ListingOpener } from './opener'
 import { ResultsColumn } from './ResultsColumn'
 import { SearchBox } from './SearchBox'
 
-const ResultsMap = lazy(() => import('./ResultsMap'))
+const ResultsMap = lazyMap(() => import('./ResultsMap'), MapNotLoaded)
 
 /** Where the search is: the « 📍 Bordeaux ✕ » line under the search field. */
 const PLACE_FIELDS = new Set(['city', 'zipcode', 'department', 'near'])
@@ -87,7 +88,7 @@ export function MapExplorer(p: MapExplorerProps) {
   const online = useOnline()
   const kind: MapKind = filters.kind === 'for_rent' ? 'for_rent' : 'for_sale'
   const [bbox, setBbox] = useState<Bbox | null>(null)
-  // No WebGL2: no map, so no box will ever load and the legend has nothing to show.
+  // No WebGL2, or the map's code missing: no map, so no box will ever load and the legend has nothing to show.
   const [noMap, setNoMap] = useState(false)
   const [zoom, setZoom] = useState(0)
   const [base, setBase] = useState<Base>('plan')

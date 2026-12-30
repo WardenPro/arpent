@@ -6,6 +6,9 @@ both at once: "these ads, priced against the sales around them", "the rent this
 neighbourhood asks against what it sells for". DuckDB `ATTACH`es the SQLite
 file, so those stay one query instead of two round-trips joined in Python.
 
+A read holds the DuckDB side of `dblock` for as long as it has its cursor:
+the scanner's SQLite and Python's must not have listings.db open together.
+
 Read-only throughout. Nothing here triggers a scrape, and nothing here writes:
 the MCP server owns the write side of listings.db, and a read that took its
 lock would stall a scrape mid-cache.
@@ -27,7 +30,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from . import scoring
+from . import dblock, scoring
 from .duckdb_ext import load_extension
 from .hedonic import car_fold
 from .opendata import DVF_DB_PATH
@@ -84,7 +87,8 @@ def connect() -> Any:
     opened before the last of them is gone would be handed the old file
     again. That wait is `close`.
     """
-    with _lock:
+    # `dblock` before `_lock`, here as in `_Read`: the grid attaches listings.db.
+    with dblock.using(dblock.DUCKDB), _lock:
         return _connection(DVF_DB_PATH, grid=True)
 
 
@@ -161,10 +165,16 @@ class _Read:
         # returns on `_thread` being None before it touches `_cur`
         self._cur: Any = None
         self._thread: Optional[int] = None  # the thread counted for it
-        with _lock:
-            self._cur = _connection(path, grid=grid).cursor()
-            self._thread = threading.get_ident()
-            _running[self._thread] = _running.get(self._thread, 0) + 1
+        # Outside `_lock`: the wait for Python's side holds no other read back.
+        side = dblock.acquire(dblock.DUCKDB)
+        try:
+            with _lock:
+                self._cur = _connection(path, grid=grid).cursor()
+                self._thread = threading.get_ident()
+                _running[self._thread] = _running.get(self._thread, 0) + 1
+        except BaseException:
+            dblock.release(dblock.DUCKDB, side)
+            raise
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._cur, name)
@@ -182,6 +192,7 @@ class _Read:
                 if not _running[thread]:
                     del _running[thread]
                 _lock.notify_all()
+            dblock.release(dblock.DUCKDB, thread)
 
     __del__ = close
 
@@ -535,7 +546,10 @@ def town_labels() -> _Labels:
     A label's keys are computed once: `town_sql` costs some microseconds a row
     and a cache holds thousands of labels, few of them new after a scrape."""
     global _labels
-    with _labels_lock:
+    # The read is DuckDB's: it holds that side of `dblock`, taken before
+    # `_labels_lock` as before `_lock` in `_Read`, or a thread reading through
+    # DuckDB while it waits for the lock would close the door on its holder.
+    with dblock.using(dblock.DUCKDB), _labels_lock:
         # Before reading: a commit in between is then seen at the next call.
         found = _listings_stamp()
         if found is None:

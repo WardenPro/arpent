@@ -246,12 +246,22 @@ const state = {
 
 const cfg = () => KINDS[state.kind];
 
-const map = new maplibregl.Map({
+// MapLibre comes from unpkg: a network filter or a CDN failure can keep it out.
+// The page then says so, and a stand-in that does nothing takes the map's place
+// so that tabs, theme and views go on answering.
+// Asked as the lines below name it: a bare global, wherever the page keeps it.
+const noMap = typeof maplibregl === 'undefined';
+const map = noMap ? { on() {}, once() {}, setStyle() {}, getLayer() {} } : new maplibregl.Map({
   container: 'map', style: BASEMAPS[state.base], center: [6.18, 48.69], zoom: 12,
   hash: true, attributionControl: { compact: true },
 });
-map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left');
-map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }));
+if (noMap) {
+  document.body.classList.add('nomap');
+  document.getElementById('nomap').hidden = false;
+} else {
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left');
+  map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }));
+}
 
 // Basemap failures are silent otherwise — maplibre keeps rendering our layers
 // on a white background and nothing says why. Name the host, then switch to
@@ -672,6 +682,7 @@ async function get(url) {
 
 let pending = 0;
 async function refresh() {
+  if (noMap) return;                             // no view, so nothing to read
   const token = ++pending;
   const c = cfg();
   setFoot('chargement…');

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from . import paths, wordindex
+from . import dblock, paths, wordindex
 from .filters import furnished_from_text, site_furnished
 from .hedonic import car_fold
 from .schemas import Listing
@@ -535,6 +535,7 @@ def town_key(name: Optional[str]) -> str:
     return key(name)
 
 
+@dblock.python_side
 @contextmanager
 def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     _ensure_dir(path)
@@ -593,6 +594,7 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
 _READ_WAIT_S = 5.0
 
 
+@dblock.python_side
 @contextmanager
 def reading(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     """The file as it is, for a query that only reads columns every version has.
