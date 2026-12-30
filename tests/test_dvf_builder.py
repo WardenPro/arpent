@@ -325,3 +325,499 @@ def test_downloads_go_to_dvf_tmp_dir(monkeypatch, tmp_path):
     assert build_dvf.main() == 1
     assert seen == [tmp_path / "dl" / "dvf-2025.csv.gz"]
     assert (tmp_path / "dl").is_dir()
+
+
+# ------------------------------------------------------------ row order
+#
+# DuckDB skips the row groups whose min and max a filter cannot match, so the
+# order the rows are stored in decides what a query reads. The builders write
+# both tables in the order of their readers and mark them once they are.
+
+def _load_h3_builder():
+    spec = importlib.util.spec_from_file_location(
+        "build_h3_order", Path(build_dvf.__file__).with_name("build_h3.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# (commune, parcel, date, year): in the order Etalab publishes them, a year
+# after the other, and not in the order of the communes inside a year.
+SCATTERED = [
+    ("69123", "69123000AB0002", "2024-03-01", 2024),
+    ("54395", "54395000AC0009", "2024-05-02", 2024),
+    ("54395", "54395000AB0001", "2024-07-03", 2024),
+    (None, None, "2024-08-08", 2024),
+    ("69123", "69123000AB0002", "2023-01-04", 2023),
+    ("54395", "54395000AB0001", "2025-02-05", 2025),
+    ("54395", "54395000AB0001", "2023-09-06", 2023),
+    ("01001", None, "2025-04-07", 2025),
+]
+IN_ORDER = [
+    ("01001", None, "2025-04-07"),
+    ("54395", "54395000AB0001", "2023-09-06"),
+    ("54395", "54395000AB0001", "2024-07-03"),
+    ("54395", "54395000AB0001", "2025-02-05"),
+    ("54395", "54395000AC0009", "2024-05-02"),
+    ("69123", "69123000AB0002", "2023-01-04"),
+    ("69123", "69123000AB0002", "2024-03-01"),
+    (None, None, "2024-08-08"),
+]
+_STORED = ("SELECT code_commune, id_parcelle, strftime(date_mutation, '%Y-%m-%d') "
+           "FROM dvf ORDER BY rowid")
+
+
+def _scatter(con, rows=SCATTERED) -> None:
+    con.executemany(
+        "INSERT INTO dvf (code_commune, id_parcelle, date_mutation, year, valeur_fonciere) "
+        "VALUES (?, ?, ?, ?, 1000.0)", rows)
+
+
+def _indexes(con) -> list[str]:
+    return [r[0] for r in con.execute(
+        "SELECT index_name FROM duckdb_indexes() ORDER BY index_name").fetchall()]
+
+
+SALES_INDEXES = ["idx_dvf_code_commune", "idx_dvf_code_postal", "idx_dvf_type_local",
+                 "idx_dvf_year"]
+
+
+def _sales_file(tmp_path, rows=SCATTERED) -> Path:
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        _scatter(con, rows)
+    return db
+
+
+def _beside(db: Path) -> list[str]:
+    return sorted(p.name for p in db.parent.iterdir())
+
+
+def test_the_sales_order_is_the_one_the_readers_were_measured_on():
+    assert build_dvf.ORDER == "code_commune, id_parcelle, date_mutation"
+    assert build_dvf.MARK == "rows ordered by code_commune, id_parcelle, date_mutation"
+
+
+def test_sorting_stores_the_sales_by_commune_then_parcel_then_date(tmp_path):
+    db = _sales_file(tmp_path)
+    with closing(duckdb.connect(str(db))) as con:
+        assert not build_dvf.is_tidy(con)
+        build_dvf.sort(con)
+        assert con.execute(_STORED).fetchall() == IN_ORDER
+        assert build_dvf.is_tidy(con)
+        assert _indexes(con) == SALES_INDEXES
+        # Every column came back, not only the three of the order.
+        assert con.execute("SELECT count(*), sum(valeur_fonciere), count(DISTINCT year) "
+                           "FROM dvf").fetchone() == (8, 8000.0, 3)
+    # The rows waited in a file next to the base: nothing of it is left.
+    assert _beside(db) == ["dvf.duckdb"]
+    # Checkpointed: the order and the mark are in the file, not in a WAL.
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        assert con.execute(_STORED).fetchall() == IN_ORDER
+        assert build_dvf.is_tidy(con)
+
+
+def test_sorting_a_department_at_a_time_is_the_order_by_of_the_whole_table(tmp_path):
+    # Codes of every shape, several of them sharing their first two characters
+    # and some shorter than that: the pieces put end to end are one ORDER BY.
+    codes = ["75101", "2A004", "2B033", "97101", "97411", "01001", "01002", "0", "", "7",
+             "75", "751", "2a004", "99", None, "54395", "54", "69123", "69", "é1", None]
+    rows = [(code, f"P{(i * 7) % 5}" if i % 4 else None, f"2024-0{1 + i % 9}-1{i % 9}", 2024)
+            for i, code in enumerate(codes * 3)]
+    db = _sales_file(tmp_path, rows)
+    with closing(duckdb.connect(str(db))) as con:
+        expected = con.execute(
+            "SELECT code_commune, id_parcelle, strftime(date_mutation, '%Y-%m-%d') FROM dvf "
+            f"ORDER BY {build_dvf.ORDER}").fetchall()
+        build_dvf.sort(con)
+        assert con.execute(_STORED).fetchall() == expected
+        assert len(expected) == 63 and expected[-1][0] is None and expected[0][0] == ""
+
+
+def test_sorting_a_table_without_any_sale_leaves_it_empty_and_marked(tmp_path):
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        build_dvf.sort(con)
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (0,)
+        assert build_dvf.is_tidy(con) and _indexes(con) == SALES_INDEXES
+    assert _beside(db) == ["dvf.duckdb"]
+
+
+def test_a_file_without_sales_table_is_not_tidy(tmp_path):
+    with closing(duckdb.connect(str(tmp_path / "empty.duckdb"))) as con:
+        assert build_dvf.is_tidy(con) is False
+        con.execute("CREATE TABLE dvf (code_commune VARCHAR)")
+        con.execute("COMMENT ON TABLE dvf IS 'rows ordered by something else'")
+        assert build_dvf.is_tidy(con) is False
+        # The mark of another table is not this one's.
+        con.execute("CREATE TABLE other (i INTEGER)")
+        con.execute(f"COMMENT ON TABLE other IS '{build_dvf.MARK}'")
+        con.execute("DROP TABLE dvf")
+        assert build_dvf.is_tidy(con) is False
+
+
+def test_sorting_twice_changes_nothing(tmp_path):
+    db = _sales_file(tmp_path)
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf.sort(con)
+        build_dvf.sort(con)
+        assert con.execute(_STORED).fetchall() == IN_ORDER
+        assert _indexes(con) == SALES_INDEXES and build_dvf.is_tidy(con)
+
+
+def test_tidying_a_file_built_before_the_order_keeps_every_sale(tmp_path):
+    # Such a file may also predate `id_parcelle`.
+    db = tmp_path / "old.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        con.execute("CREATE TABLE dvf (date_mutation DATE, year INTEGER, code_commune VARCHAR, "
+                    "code_postal VARCHAR, type_local VARCHAR, valeur_fonciere DOUBLE, "
+                    "nom_commune VARCHAR)")
+        con.execute("INSERT INTO dvf VALUES "
+                    "('2024-03-01', 2024, '69123', '69001', 'Maison', 3.0, 'Lyon'), "
+                    "('2024-05-02', 2024, '54395', '54000', 'Appartement', 1.0, 'Nancy'), "
+                    "('2023-05-02', 2023, '54395', '54000', 'Appartement', 2.0, 'Nancy')")
+    build_dvf.tidy(db)
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        assert con.execute("SELECT code_commune, year, valeur_fonciere, id_parcelle FROM dvf "
+                           "ORDER BY rowid").fetchall() == [
+            ("54395", 2023, 2.0, None), ("54395", 2024, 1.0, None), ("69123", 2024, 3.0, None)]
+        assert build_dvf.is_tidy(con) and _indexes(con) == SALES_INDEXES
+        assert con.execute("SELECT * FROM dvf_communes").fetchall() == [
+            ("54395", "Nancy"), ("69123", "Lyon")]
+    assert _beside(db) == ["old.duckdb"]
+
+
+def test_tidy_closes_the_file_even_when_it_fails(tmp_path, monkeypatch):
+    db = _sales_file(tmp_path)
+    monkeypatch.setattr(build_dvf, "sort", lambda con: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        build_dvf.tidy(db)
+    # A second writer can open it: the first one let go.
+    with closing(duckdb.connect(str(db))) as con:
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (8,)
+
+
+def _dvf_csv(path: Path, rows: list[tuple]) -> Path:
+    import gzip
+
+    header = ("date_mutation,nature_mutation,valeur_fonciere,adresse_numero,adresse_suffixe,"
+              "adresse_nom_voie,adresse_code_voie,code_postal,code_commune,nom_commune,"
+              "code_departement,type_local,surface_reelle_bati,nombre_pieces_principales,"
+              "surface_terrain,longitude,latitude,id_parcelle")
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        fh.write(header + "\n")
+        for date, commune, parcel in rows:
+            fh.write(f"{date},Vente,120000,1,,RUE A,0001,{commune[:2]}000,{commune},Ville,"
+                     f"{commune[:2]},Appartement,60,3,,6.18,48.69,{parcel}\n")
+    return path
+
+
+def _build(monkeypatch, tmp_path, years: dict[int, list[tuple]], requested: str = "auto") -> int:
+    """`build_dvf.main()` on year files written here instead of downloaded."""
+    monkeypatch.setattr(build_dvf, "fetch_published_files",
+                        lambda: {y: f"{API}/full-{y}.csv.gz" for y in years})
+
+    def download(year, url, dest):
+        if years[year] is None:
+            return False
+        _dvf_csv(dest, years[year])
+        return True
+
+    monkeypatch.setattr(build_dvf, "_download", download)
+    monkeypatch.setenv("DVF_YEARS", requested)
+    monkeypatch.setenv("DVF_DB_PATH", str(tmp_path / "dvf.duckdb"))
+    monkeypatch.setenv("DVF_TMP_DIR", str(tmp_path / "dl"))
+    for step in ("H3", "SECTIONS", "POIS", "PLACES", "RENTS"):
+        monkeypatch.setenv(f"DVF_SKIP_{step}", "1")
+    return build_dvf.main()
+
+
+YEAR_2024 = [("2024-03-01", "69123", "69123000AB0002"), ("2024-05-02", "54395", "54395000AC0009"),
+             ("2024-07-03", "54395", "54395000AB0001")]
+YEAR_2025 = [("2025-02-05", "54395", "54395000AB0001"), ("2025-04-07", "01001", "01001000ZA0001")]
+
+
+def test_a_build_leaves_the_sales_in_order_with_their_indexes(monkeypatch, tmp_path, capsys):
+    assert _build(monkeypatch, tmp_path, {2024: YEAR_2024, 2025: YEAR_2025}) == 0
+    assert "[dvf] rows ordered by code_commune, id_parcelle, date_mutation in " in (
+        capsys.readouterr().out)
+    with closing(duckdb.connect(str(tmp_path / "dvf.duckdb"), read_only=True)) as con:
+        assert con.execute(_STORED).fetchall() == [
+            ("01001", "01001000ZA0001", "2025-04-07"),
+            ("54395", "54395000AB0001", "2024-07-03"),
+            ("54395", "54395000AB0001", "2025-02-05"),
+            ("54395", "54395000AC0009", "2024-05-02"),
+            ("69123", "69123000AB0002", "2024-03-01"),
+        ]
+        assert build_dvf.is_tidy(con) and _indexes(con) == SALES_INDEXES
+        assert con.execute("SELECT price_per_sqm, code_postal FROM dvf "
+                           "WHERE code_commune = '01001'").fetchone() == (2000.0, "01000")
+    assert _beside(tmp_path / "dvf.duckdb") == ["dl", "dvf.duckdb"]
+
+
+def test_a_refreshed_year_is_put_back_in_order(monkeypatch, tmp_path):
+    assert _build(monkeypatch, tmp_path, {2024: YEAR_2024, 2025: YEAR_2025}) == 0
+    # Etalab republishes 2025, with one more sale: it lands after every other row.
+    more = YEAR_2025 + [("2025-11-11", "01001", "01001000AA0001")]
+    assert _build(monkeypatch, tmp_path, {2025: more}) == 0
+    with closing(duckdb.connect(str(tmp_path / "dvf.duckdb"), read_only=True)) as con:
+        assert con.execute(_STORED).fetchall() == [
+            ("01001", "01001000AA0001", "2025-11-11"),
+            ("01001", "01001000ZA0001", "2025-04-07"),
+            ("54395", "54395000AB0001", "2024-07-03"),
+            ("54395", "54395000AB0001", "2025-02-05"),
+            ("54395", "54395000AC0009", "2024-05-02"),
+            ("69123", "69123000AB0002", "2024-03-01"),
+        ]
+        assert build_dvf.is_tidy(con) and _indexes(con) == SALES_INDEXES
+
+
+def test_an_ingested_year_takes_the_mark_away_until_the_sort(tmp_path):
+    db = _sales_file(tmp_path)
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf.sort(con)
+        assert build_dvf._ingest(con, 2025, _dvf_csv(tmp_path / "y.csv.gz", YEAR_2025)) == 2
+        # Killed here, the file says the truth: its rows are not in order.
+        assert not build_dvf.is_tidy(con)
+        assert _indexes(con) == []
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (8,)  # 6 kept, 2 of 2025
+
+
+def test_a_run_that_brings_no_year_does_not_rewrite_sales_already_in_order(
+        monkeypatch, tmp_path, capsys):
+    assert _build(monkeypatch, tmp_path, {2024: YEAR_2024}) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(build_dvf, "sort", lambda con: pytest.fail("sorted again"))
+    # data.gouv.fr answers, the file does not come.
+    assert _build(monkeypatch, tmp_path, {2024: None}) == 0
+    assert "rows ordered by" not in capsys.readouterr().out
+
+
+def test_a_run_that_brings_no_year_still_orders_a_file_that_is_not(monkeypatch, tmp_path):
+    db = _sales_file(tmp_path)
+    assert _build(monkeypatch, tmp_path, {2024: None}) == 0
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        assert con.execute(_STORED).fetchall() == IN_ORDER and build_dvf.is_tidy(con)
+
+
+# A sort empties the table once every row is safe in the file next to it, then
+# fills it again. Killed in between, the sales are in that file alone.
+
+def _killed_mid_sort(tmp_path) -> Path:
+    """The file of a sort killed after it emptied the table."""
+    db = _sales_file(tmp_path)
+    with closing(duckdb.connect(str(db))) as con:
+        con.execute(f"ATTACH '{db}.sorting' AS sorting")
+        build_dvf._sorted_copy(con)
+        con.execute("DETACH sorting")
+        con.execute("TRUNCATE dvf")
+    return db
+
+
+def test_the_sales_of_a_sort_killed_halfway_are_put_back(tmp_path, capsys):
+    db = _killed_mid_sort(tmp_path)
+    assert _beside(db) == ["dvf.duckdb", "dvf.duckdb.sorting"]
+    build_dvf.tidy(db)
+    assert "[dvf] sales restored from an interrupted sort" in capsys.readouterr().out
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        assert con.execute(_STORED).fetchall() == IN_ORDER and build_dvf.is_tidy(con)
+        assert con.execute("SELECT sum(valeur_fonciere) FROM dvf").fetchone() == (8000.0,)
+    assert _beside(db) == ["dvf.duckdb"]
+
+
+def test_a_build_puts_them_back_before_it_ingests(monkeypatch, tmp_path):
+    db = _killed_mid_sort(tmp_path)
+    assert _build(monkeypatch, tmp_path, {2026: [("2026-01-05", "54395", "54395000AB0001")]}) == 0
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        assert con.execute("SELECT year, count(*) FROM dvf GROUP BY year ORDER BY year"
+                           ).fetchall() == [(2023, 2), (2024, 4), (2025, 2), (2026, 1)]
+        assert build_dvf.is_tidy(con)
+    assert _beside(db) == ["dl", "dvf.duckdb"]
+
+
+def test_a_leftover_next_to_a_whole_table_is_removed_not_read(tmp_path, capsys):
+    # Killed before the table was emptied (or after it was filled again): the
+    # leftover holds what the table holds, or less. Reading it would double the sales.
+    db = _sales_file(tmp_path)
+    with closing(duckdb.connect(f"{db}.sorting")) as scratch:
+        scratch.execute("CREATE TABLE dvf AS SELECT '99999' AS code_commune")
+    Path(f"{db}.sorting.wal").write_bytes(b"")
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._recover(con)
+        assert con.execute("SELECT count(*) FROM dvf WHERE code_commune = '99999'"
+                           ).fetchone() == (0,)
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (8,)
+    assert "restored" not in capsys.readouterr().out
+    assert _beside(db) == ["dvf.duckdb"]
+
+
+def test_an_unreadable_leftover_is_reported_and_removed(tmp_path, capsys):
+    # Killed while the sorted rows were being written: nothing was emptied yet.
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        Path(f"{db}.sorting").write_bytes(b"not a database")
+        build_dvf._recover(con)
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (0,)
+        # The connection is still usable: the leftover is not attached any more.
+        con.execute(f"ATTACH '{db}.sorting' AS sorting")
+    assert "[dvf] leftover dvf.duckdb.sorting ignored (" in capsys.readouterr().out
+
+
+def test_a_leftover_without_the_sales_table_is_reported_and_removed(tmp_path, capsys):
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(f"{db}.sorting")) as scratch:
+        scratch.execute("CREATE TABLE other AS SELECT 1 AS i")
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._init_schema(con)
+        build_dvf._recover(con)
+        build_dvf._recover(con)  # nothing left: nothing to do, nothing to say
+    assert capsys.readouterr().out.count("leftover dvf.duckdb.sorting ignored") == 1
+    assert _beside(db) == ["dvf.duckdb"]
+
+
+def test_no_leftover_means_nothing_is_touched(tmp_path, capsys):
+    db = _sales_file(tmp_path)
+    with closing(duckdb.connect(str(db))) as con:
+        build_dvf._recover(con)
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (8,)
+    assert capsys.readouterr().out == ""
+
+
+def test_a_sort_that_fails_leaves_the_table_whole_and_its_scratch_detached(tmp_path):
+    db = tmp_path / "dvf.duckdb"
+    with closing(duckdb.connect(str(db))) as con:
+        # No `id_parcelle`: the ORDER BY fails before anything is emptied.
+        con.execute("CREATE TABLE dvf (code_commune VARCHAR, date_mutation DATE)")
+        con.execute("INSERT INTO dvf VALUES ('54395', '2024-01-01')")
+        with pytest.raises(duckdb.Error):
+            build_dvf.sort(con)
+        assert con.execute("SELECT count(*) FROM dvf").fetchone() == (1,)
+        assert not build_dvf.is_tidy(con)
+        assert con.execute("SELECT count(*) FROM duckdb_databases() "
+                           "WHERE database_name = 'sorting'").fetchone() == (0,)
+
+
+def test_the_tidy_command_orders_the_file_of_dvf_db_path(tmp_path):
+    import os
+    import subprocess
+
+    db = _sales_file(tmp_path)
+    done = subprocess.run(
+        [sys.executable, build_dvf.__file__, "--tidy"], capture_output=True, text=True,
+        env={**os.environ, "DVF_DB_PATH": str(db)}, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert "published years" not in done.stdout  # no listing asked, nothing downloaded
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        assert con.execute(_STORED).fetchall() == IN_ORDER and build_dvf.is_tidy(con)
+
+
+# ----------------------------------------------------------------- the grid
+
+def _grid_file(tmp_path) -> Path:
+    """Sales of two towns, as `test_rebuild_regenerates_the_h3_grid` writes them."""
+    db = tmp_path / "dvf.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("""
+        CREATE TABLE dvf (
+            date_mutation DATE, year INTEGER, nature_mutation VARCHAR,
+            valeur_fonciere DOUBLE, code_commune VARCHAR, nom_commune VARCHAR,
+            adresse_nom_voie VARCHAR, adresse_numero VARCHAR,
+            type_local VARCHAR, surface_reelle_bati DOUBLE,
+            longitude DOUBLE, latitude DOUBLE, price_per_sqm DOUBLE
+        )""")
+    con.executemany(
+        "INSERT INTO dvf VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [("2024-06-01", 2024, "Vente", 2000.0 * 60, code, town, "RUE T",
+          str(i), "Appartement", 60.0, lng + i * 0.004, lat + (i % 7) * 0.003, 2000.0)
+         for code, town, lng, lat in (("54395", "Nancy", 6.18, 48.69),
+                                      ("33063", "Bordeaux", -0.58, 44.84))
+         for i in range(40)],
+    )
+    con.close()
+    return db
+
+
+_GRID = "SELECT res, cell FROM dvf_h3 ORDER BY rowid"
+
+
+def test_the_grid_order_is_the_one_the_map_was_measured_on():
+    build_h3 = _load_h3_builder()
+    assert build_h3.ORDER == "res, cell"
+    assert build_h3.MARK == "rows ordered by res, cell"
+
+
+def test_the_grid_is_stored_by_resolution_then_cell_without_an_index(tmp_path):
+    require_h3()
+    build_h3 = _load_h3_builder()
+    db = _grid_file(tmp_path)
+    assert build_h3.build(db) == 0
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        stored = con.execute(_GRID).fetchall()
+        assert len(stored) > 40 and stored == sorted(stored)
+        assert {res for res, _ in stored} == {5, 6, 7, 8, 9, 10}
+        assert build_h3.is_tidy(con)
+        # DuckDB never read `dvf_h3_res_bbox`, and it weighed as much as the table.
+        assert _indexes(con) == []
+
+
+def test_a_grid_built_before_the_order_is_tidied_without_reading_a_sale(tmp_path):
+    require_h3()
+    build_h3 = _load_h3_builder()
+    db = _grid_file(tmp_path)
+    assert build_h3.build(db) == 0
+    with closing(duckdb.connect(str(db))) as con:
+        # As the builder left it until now: in the order of the hashes of a
+        # GROUP BY, with its index, and nothing saying so.
+        con.execute("CREATE OR REPLACE TABLE dvf_h3 AS SELECT * FROM dvf_h3 "
+                    "ORDER BY hash(cell), res DESC")
+        con.execute("CREATE INDEX dvf_h3_res_bbox ON dvf_h3 (res, lat, lng)")
+        con.execute("DROP TABLE dvf")
+        before = con.execute("SELECT * FROM dvf_h3 ORDER BY res, cell").fetchall()
+        scattered = con.execute(_GRID).fetchall()
+        assert scattered != sorted(scattered) and not build_h3.is_tidy(con)
+    build_h3.tidy(db)
+    with closing(duckdb.connect(str(db), read_only=True)) as con:
+        stored = con.execute(_GRID).fetchall()
+        assert stored == sorted(stored) and build_h3.is_tidy(con)
+        assert con.execute("SELECT * FROM dvf_h3 ORDER BY rowid").fetchall() == before
+        assert _indexes(con) == []
+
+
+def test_a_file_without_grid_is_not_tidy(tmp_path):
+    build_h3 = _load_h3_builder()
+    with closing(duckdb.connect(str(tmp_path / "empty.duckdb"))) as con:
+        assert build_h3.is_tidy(con) is False
+        con.execute("CREATE TABLE dvf_h3 (res INTEGER, cell UBIGINT)")
+        assert build_h3.is_tidy(con) is False
+        con.execute("CREATE TABLE dvf (i INTEGER)")
+        con.execute(f"COMMENT ON TABLE dvf IS '{build_h3.MARK}'")
+        assert build_h3.is_tidy(con) is False
+
+
+def test_tidying_the_grid_closes_the_file_even_when_it_fails(tmp_path):
+    build_h3 = _load_h3_builder()
+    db = tmp_path / "nogrid.duckdb"
+    duckdb.connect(str(db)).close()
+    with pytest.raises(duckdb.Error):
+        build_h3.tidy(db)
+    duckdb.connect(str(db)).close()  # not held
+
+
+def test_the_grid_command_tidies_on_request_and_builds_otherwise(tmp_path, monkeypatch):
+    build_h3 = _load_h3_builder()
+    asked = []
+    monkeypatch.setattr(build_h3, "tidy", lambda path: asked.append(("tidy", path)))
+    monkeypatch.setattr(build_h3, "build", lambda path: asked.append(("build", path)) or 7)
+    db = tmp_path / "dvf.duckdb"
+    db.write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["build_h3.py", str(db), "--tidy"])
+    assert build_h3.main() == 0
+    monkeypatch.setattr(sys, "argv", ["build_h3.py", str(db)])
+    assert build_h3.main() == 7
+    assert asked == [("tidy", db), ("build", db)]
+    monkeypatch.setattr(sys, "argv", ["build_h3.py", str(tmp_path / "absent.duckdb"), "--tidy"])
+    assert build_h3.main() == 1
+    assert len(asked) == 2

@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 from . import dblock, paths, wordindex
 from .filters import furnished_from_text, site_furnished
+from .hedonic import car_fold
 from .schemas import Listing
 from .scoring import SALE_RULES, sale_mark
 from .text import fold
@@ -521,6 +522,7 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     # the Python matcher uses (see text.fold), which keeps a cohort query and
     # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
     conn.create_function("fold", 1, fold, deterministic=True)
+    conn.create_function("car_fold", 1, car_fold, deterministic=True)  # a brand, a model
     try:
         # Of two programs creating the file at once, SQLite refuses one without waiting. The
         # mode is the file's, so the other one sets it for both, or else the next opening.
@@ -947,11 +949,14 @@ def query_cohort_cars(
         "kind='car'", "price IS NOT NULL",
         "year IS NOT NULL", "mileage_km IS NOT NULL",
         "last_seen_at >= ?",
-        "fold(brand)=fold(?)",
+        # equivalent mutant: SQL column and function names are case-insensitive
+        "car_fold(brand)=car_fold(?)",
     ]
     params: list[Any] = [since, brand]
     if model:
-        where.append("fold(model) LIKE fold(?)"); params.append(f"%{model}%")
+        # instr, not LIKE: a « % » or « _ » of the model asked for is that character.
+        # equivalent mutant: SQL column and function names are case-insensitive
+        where.append("instr(car_fold(model), car_fold(?))"); params.append(model)
     if year_min is not None:
         where.append("year >= ?"); params.append(year_min)
     if year_max is not None:
@@ -959,7 +964,8 @@ def query_cohort_cars(
     if mileage_max is not None:
         where.append("mileage_km <= ?"); params.append(mileage_max)
     if fuel:
-        where.append("fold(fuel) LIKE fold(?)"); params.append(f"%{fuel}%")
+        # equivalent mutant: SQL column and function names are case-insensitive
+        where.append("instr(fold(fuel), fold(?))"); params.append(fuel)
     if geo:
         if geo.get("department"):
             where.append("department = ?"); params.append(geo["department"])

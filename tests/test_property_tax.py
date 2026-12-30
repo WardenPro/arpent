@@ -408,6 +408,17 @@ def test_a_name_from_the_rents_reference_is_preferred(reference):
     assert property_tax.estimate(insee="15037")["commune"] == "Champagnac"
 
 
+@pytest.mark.parametrize("order", [1, -1])
+def test_two_spellings_in_the_rents_reference_give_one_name(reference, order):
+    """A segment kept from an older edition may write the commune otherwise."""
+    names = ["Mulhausen", "Mulhouse (68)", "Mulhouse (68)"]
+    con = duckdb.connect(str(reference))
+    con.execute("CREATE TABLE ref_rents (code_commune VARCHAR, commune VARCHAR)")
+    con.executemany("INSERT INTO ref_rents VALUES ('68224', ?)", [(n,) for n in names[::order]])
+    con.close()
+    assert property_tax.estimate(insee="68224")["commune"] == "Mulhouse (68)"
+
+
 @pytest.mark.parametrize("kwargs, message", [
     ({"insee": "68224", "surface": 0}, "surface : des m² habitables"),
     ({"insee": "68224", "surface": float("nan")}, "surface : des m² habitables"),
