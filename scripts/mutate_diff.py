@@ -17,6 +17,11 @@ mutated line or in the comment right above it:
 
 Such a survivor is excused, not failed, and listed with its reason.
 
+A justification covers the survivors of one place: the variants of one string
+(case, XX) are one, an operator or an argument next to it is another. One whose
+reason is about several places says how many, `# equivalent mutant (2): ...`.
+With more places surviving than it says, all its survivors fail.
+
 mutmut only mutates the body of top-level functions and of the methods of
 top-level classes, and skips decorated ones (@staticmethod and @classmethod
 aside). The changed lines it cannot mutate are listed, not failed.
@@ -28,10 +33,17 @@ it tested and how many it did not test. The command then fails: the lines of
 the untested mutants are not checked.
 
 `--shard I/N` tests one mutant in N, from the I-th on: the N shards of one
-commit and one base test every mutant between them, each one once. `--plan`
+commit and one base test every mutant between them, each one once. The mutants
+of a function that a justification may cover go to one shard, which counts
+their places. `--plan`
 runs nothing and needs only Python: it says how many shards the diff is worth
 (none when there is nothing to mutate) and gives them to the CI, which starts a
 job for each.
+
+A mutant that blocks is timed out, as when it outlasts mutmut's own limit: it
+counts as detected, and the report names it. mutmut's limit grows with the time
+of the covering tests, past the job's own for the most tested functions, so each
+mutant's process watches itself (see HangGuard).
 
 The run has its own mutmut configuration, laid over `[tool.mutmut]` of
 pyproject.toml (the nightly run's) without changing it, and its own directory,
@@ -43,9 +55,11 @@ usage, git or mutmut error.
 """
 from __future__ import annotations
 
+import _thread
 import argparse
 import ast
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -59,9 +73,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -91,6 +105,12 @@ WORKERS_PER_CPU = 2
 # hangs there outlasted the job (#217). Wall-clock time, on CPUs shared by twice as
 # many workers: ten times the slowest test, 5.5 s with a worker per CPU.
 TEST_LIMIT = 60
+# Seconds a mutant's run may go without a test phase (setup, call, teardown) or
+# the session moving on, before HangGuard times it out. Under TEST_LIMIT, so that
+# a test that hangs is timed out, and named, rather than killed by pytest.
+HANG_LIMIT = 0.9 * TEST_LIMIT
+# The exit code mutmut reads as "timeout" (its own workers use it).
+TIMEOUT_EXIT_CODE = 36
 # How a diff is cut for the CI (--plan). A mutant is only known once mutmut has
 # parsed the files, which takes the whole installation: the plan counts changed
 # lines instead, at three mutants a line (2.1 to 3.4 on the PRs of ten mutants or
@@ -117,7 +137,11 @@ _SHARD = re.compile(r"(\d+)/(\d+)")
 
 # The comment that excuses a survivor: on the mutated line, or in the block of
 # comment lines right above it, where the reason may go on over the next lines.
-JUSTIFICATION = re.compile(r"#\s*equivalent mutant:\s*(\S.*?)\s*$")
+# Group 1 is the number of places it covers (one, if not said), 2 the reason.
+JUSTIFICATION = re.compile(r"#\s*equivalent mutant(?:\s*\((\d+)\))?:\s*(\S.*?)\s*$")
+# What is left of an argument once mutmut has put None in its place, or taken it
+# away: the commas and spaces around the gap.
+_GAP = re.compile(r"(?<=\()[\s,]+|[\s,]+(?=[,)])")
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 _QUOTED = re.compile(r'"(.+)"')
 # A full commit SHA, as `git merge-base` prints it: the only base shortened.
@@ -132,6 +156,7 @@ class Function:
     first: int  # first line, decorators included
     last: int
     mutable: bool  # False where mutmut makes no mutant (decorated, nested class)
+    justified: bool = False  # on a mutant: a justification may cover it
 
 
 @dataclass(frozen=True)
@@ -141,6 +166,19 @@ class Mutant:
     lines: frozenset[int]  # lines of the source file that the mutant changes
     diff: str = ""
     reason: str = ""  # why it is equivalent, as written in the code; "" if not said
+    # With a reason: the line and the number of places of the justification, and
+    # the place of this mutant (see place_of).
+    marker: int = 0
+    places: int = 1
+    place: tuple[object, ...] = ()
+    overreach: str = ""  # why its justification does not excuse it after all
+
+
+@dataclass(frozen=True)
+class Justification:
+    line: int  # of the marker
+    places: int
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -153,11 +191,15 @@ class Shard:
     def __str__(self) -> str:
         return f"{self.index}/{self.count}"
 
-    def of(self, names: list[str]) -> list[str]:
+    def of(self, names: list[str], together: Mapping[str, str] | None = None) -> list[str]:
         """Its part of `names`: one in `count`. The mutants of a function follow
         one another and run the same tests, so that dealing them out one by one
-        gives every shard as many, and as long ones, as the others."""
-        return names[self.index - 1::self.count]
+        gives every shard as many, and as long ones, as the others. Those that
+        `together` gives the same group are dealt as one."""
+        units: dict[str, list[str]] = {}
+        for name in names:
+            units.setdefault((together or {}).get(name, name), []).append(name)
+        return [name for unit in list(units.values())[self.index - 1::self.count] for name in unit]
 
 
 WHOLE = Shard(1, 1)
@@ -297,8 +339,8 @@ def _comment(text: str) -> str | None:
     return stripped[1:].strip() if stripped.startswith("#") else None
 
 
-def justification(lines: Iterable[int], file_lines: list[str]) -> str:
-    """Why the mutant of `lines` is equivalent, as written next to them; "" if not.
+def find_justification(lines: Iterable[int], file_lines: list[str]) -> Justification | None:
+    """The justification of the mutant of `lines`, as written next to them.
 
     The marker goes on a mutated line itself, or in the comment lines right
     above one, where the reason may run on over the comment lines that follow."""
@@ -307,7 +349,7 @@ def justification(lines: Iterable[int], file_lines: list[str]) -> str:
             continue
         inline = JUSTIFICATION.search(file_lines[n - 1])
         if inline:
-            return inline[1]
+            return Justification(n, int(inline[1] or 1), inline[2])
         top = n - 1
         while top > 0 and _comment(file_lines[top - 1]) is not None:
             top -= 1
@@ -316,8 +358,40 @@ def justification(lines: Iterable[int], file_lines: list[str]) -> str:
             found = JUSTIFICATION.search(text)
             if found:
                 more = [_comment(t) or "" for t in block[i + 1:]]
-                return " ".join([found[1], *more]).strip()
-    return ""
+                return Justification(top + i + 1, int(found[1] or 1), " ".join([found[2], *more]).strip())
+    return None
+
+
+def place_of(show: str, span: list[int] | None, key: str) -> tuple[object, ...]:
+    """What tells the places of a line apart: the source a mutant replaces, as
+    mutmut records it, and the new code. The span alone would take two arguments
+    of a call for one place. Case and mutmut's XX are dropped from the code, so
+    that the variants of one string are one, and so are None and the commas of
+    the gap, so that an argument replaced by None and one taken away are one.
+    Without a span, the mutant is a place of its own."""
+    added = "".join(line[1:].strip() for line in show.splitlines()
+                    if line.startswith("+") and not line.startswith("+++"))
+    code = _GAP.sub("", added.replace("None", ""))
+    return (tuple(span) if span else key, code.replace("XX", "").casefold())
+
+
+def judge(mutants: list[Mutant]) -> list[Mutant]:
+    """The mutants of one file, without the excuse of a justification that does
+    not say as many places as its survivors have."""
+    covered: dict[int, set[tuple[object, ...]]] = {}
+    for m in mutants:
+        if m.reason:
+            covered.setdefault(m.marker, set()).add(m.place)
+    judged = []
+    for m in mutants:
+        count = len(covered.get(m.marker, ())) if m.reason else 0
+        if count > m.places:
+            m = replace(m, reason="", overreach=(
+                f"la justification de la ligne {m.marker} (« {m.reason} ») couvre {count} endroits "
+                f"au lieu de {m.places} : les séparer, ou écrire `equivalent mutant ({count}):` "
+                "si la raison vaut pour chacun"))
+        judged.append(m)
+    return judged
 
 
 def failing_on_changed(mutants: Iterable[Mutant], changed: set[int]) -> list[Mutant]:
@@ -333,14 +407,15 @@ def base_label(base: str) -> str:
 
 def summary(survivors: list[Mutant], *, total: int, base: str,
             excused: Iterable[Mutant] = (), untested: int = 0, limit: float = 0,
-            shard: Shard = WHOLE, overall: int = 0) -> str:
+            shard: Shard = WHOLE, overall: int = 0, timed_out: Iterable[Mutant] = ()) -> str:
     """Markdown for the run's summary on GitHub (in French, like the other ones).
 
     `survivors` fail the run; `excused` are the survivors whose equivalence the
     code explains, listed with their reason so that the review reads each one.
     `untested` mutants were left when the run stopped at `limit` minutes: the
     summary says so first, since the job fails for them whatever the others say.
-    `total` counts the mutants of `shard`, out of the `overall` ones of the diff."""
+    `total` counts the mutants of `shard`, out of the `overall` ones of the diff.
+    `timed_out` are the mutants a time limit stopped: detected, but named."""
     whose = "des lignes modifiées"
     if shard.count > 1:
         whose = f"de ce lot ({overall} sur les lignes modifiées, tous lots confondus)"
@@ -353,23 +428,28 @@ def summary(survivors: list[Mutant], *, total: int, base: str,
         head += f"{total} mutants dans ce lot, sur les {overall} des lignes modifiées"
     else:
         head += f"{total} mutants sur les lignes modifiées"
-    excused = list(excused)
+    excused, timed_out = list(excused), list(timed_out)
     if survivors:
         plural = "s" if len(survivors) > 1 else ""
         out = [f"{head}, **{len(survivors)} survivant{plural}** "
                "(à tuer par un test ou, s'il est équivalent, à justifier dans le code : "
                "`# equivalent mutant: <raison>`) :\n"]
-        out += [f"\n`{m.key}` ({m.status})\n\n```diff\n{m.diff}\n```\n" for m in survivors]
+        out += [f"\n`{m.key}` ({m.status}){' : ' + m.overreach if m.overreach else ''}"
+                f"\n\n```diff\n{m.diff}\n```\n" for m in survivors]
     elif excused:
         out = [f"{head}, aucun survivant non justifié.\n"]
     else:
-        return f"{head}, aucun ne survit.\n"
+        out = [f"{head}, aucun ne survit.\n"]
     if excused:
         plural = "s" if len(excused) > 1 else ""
         out.append(f"\n{len(excused)} mutant{plural} équivalent{plural}, justifié{plural} "
                    "dans le code :\n")
         out += [f"\n`{m.key}` ({m.status}) : {m.reason}\n\n```diff\n{m.diff}\n```\n"
                 for m in excused]
+    if timed_out:
+        plural = "s" if len(timed_out) > 1 else ""
+        out.append(f"\n{len(timed_out)} mutant{plural} bloqué{plural}, tué{plural} par le délai :\n")
+        out += [f"\n`{m.key}`\n\n```diff\n{m.diff}\n```\n" for m in timed_out]
     return "".join(out)
 
 
@@ -520,6 +600,69 @@ def time_limit(seconds: float | None) -> Iterator[list[bool]]:
         SourceFileMutationData.save = save  # type: ignore[method-assign]
 
 
+class HangGuard:
+    """A pytest plugin for one mutant's run: leaves the process with mutmut's
+    timeout code once nothing has moved for `limit` seconds.
+
+    pytest's faulthandler_timeout does not hold there: pytest cancels it as soon
+    as a test fails, which leaves that test's teardown without a limit, and what
+    -x leaves to the end of the session never had one.
+
+    Nothing a test does can put it off: its thread is not one that `threading`
+    lists, it sets no signal or timer, and it keeps its own clock and exit, which
+    a test may replace in `time` and `os`. It needs the GIL to run: a test that
+    holds it (a regex that backtracks) is left to faulthandler_timeout."""
+
+    def __init__(self, limit: float, clock: Callable[[], float] = time.monotonic,
+                 leave: Callable[[int], object] = os._exit) -> None:
+        self.limit, self.clock, self.leave = limit, clock, leave
+        self.moved = clock()
+        _thread.start_new_thread(self._watch, ())
+
+    def _watch(self) -> None:
+        never = _thread.allocate_lock()
+        never.acquire()
+        while (left := self.moved + self.limit - self.clock()) > 0:
+            never.acquire(timeout=left)
+        self.leave(TIMEOUT_EXIT_CODE)
+
+    def _beat(self) -> None:
+        self.moved = self.clock()
+
+    def pytest_collectreport(self) -> None:
+        self._beat()
+
+    def pytest_runtest_logstart(self) -> None:
+        self._beat()
+
+    def pytest_runtest_logreport(self) -> None:  # one for each phase of a test
+        self._beat()
+
+    def pytest_sessionfinish(self) -> None:  # before the last fixtures are torn down
+        self._beat()
+
+
+@contextlib.contextmanager
+def hang_guard(seconds: float) -> Iterator[None]:
+    """Give the pytest run of every mutant forked inside a HangGuard of `seconds`."""
+    from mutmut.runners.harness import PytestRunner
+
+    run_tests = PytestRunner.run_tests
+
+    def guarded(self: PytestRunner, *, mutant_name: str | None, tests: Iterable[str]) -> int:
+        # Without a name, it is the forced failure, run in mutmut's own process.
+        if mutant_name is not None:  # in the mutant's own process, gone afterwards
+            self.execute_pytest = functools.partial(  # type: ignore[method-assign]
+                self.execute_pytest, plugins=[HangGuard(seconds)])
+        return run_tests(self, mutant_name=mutant_name, tests=tests)
+
+    PytestRunner.run_tests = guarded  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        PytestRunner.run_tests = run_tests  # type: ignore[method-assign]
+
+
 def _show(key: str) -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -539,7 +682,9 @@ def select_mutants(path: str, functions: list[Function], changed: set[int]) -> d
     from mutmut.mutation.file_mutation import mutate_file_contents
     from mutmut.utils.format_utils import get_mutant_name
 
-    mutated = mutate_file_contents(path, Path(path).read_text(encoding="utf-8"), None, set())
+    source = Path(path).read_text(encoding="utf-8")
+    file_lines = source.splitlines()
+    mutated = mutate_file_contents(path, source, None, set())
     selected: dict[str, Function] = {}
     for name in mutated.mutant_names:
         key = get_mutant_name(Path(path), name)
@@ -549,7 +694,8 @@ def select_mutants(path: str, functions: list[Function], changed: set[int]) -> d
         span = mutated.source_span_by_mutant_name.get(name)
         first, last = (span.start_line, span.end_line) if span else (function.first, function.last)
         if not changed.isdisjoint(range(first, last + 1)):
-            selected[key] = function
+            reached = find_justification(range(first, last + 1), file_lines)
+            selected[key] = replace(function, justified=reached is not None)
     return selected
 
 
@@ -586,13 +732,21 @@ def load_mutants(path: str, selected: dict[str, Function]) -> list[Mutant] | Non
         if function is None:
             continue
         status = status_by_exit_code[code]
+        if status == "timeout":
+            mutants.append(Mutant(key, status, frozenset(), _show(key)))
+            continue
         if status not in FAILING:  # NOT_RUN included
             mutants.append(Mutant(key, status, frozenset()))
             continue
         first, last = (spans[key][0], spans[key][2]) if key in spans else (function.first, function.last)
         show = _show(key)
         lines = frozenset(mutated_lines(show, first, last, file_lines))
-        mutants.append(Mutant(key, status, lines, show, justification(lines, file_lines)))
+        found = find_justification(lines, file_lines)
+        if found is None:
+            mutants.append(Mutant(key, status, lines, show))
+        else:
+            mutants.append(Mutant(key, status, lines, show, found.reason, found.line, found.places,
+                                  place_of(show, spans.get(key), key)))
     return mutants
 
 
@@ -722,7 +876,9 @@ def main(argv: list[str] | None = None) -> int:
     if not selected:
         _report(f"{heading}mutmut ne produit aucun mutant sur les lignes modifiées : rien à tester.")
         return 0
-    names = args.shard.of([key for mutants in selected.values() for key in mutants])
+    together = {key: f"{path}:{f.key}" for path, mutants in selected.items()
+                for key, f in mutants.items() if f.justified}
+    names = args.shard.of([key for mutants in selected.values() for key in mutants], together)
     if args.shard.count > 1:
         print(f"Mutants of shard {args.shard}: {len(names)}")
         if not names:
@@ -733,7 +889,7 @@ def main(argv: list[str] | None = None) -> int:
                     if (mine := {key: f for key, f in mutants.items() if key in kept})}
     shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
     limit = None if args.time_limit is None else args.time_limit * 60 - (time.monotonic() - started)
-    with time_limit(limit) as stopped:
+    with time_limit(limit) as stopped, hang_guard(HANG_LIMIT):
         code = mutmut("run", "--max-children", str(workers), *names)
     by_path = {path: load_mutants(path, mine) for path, mine in selected.items()}
     mutants = [m for loaded in by_path.values() for m in loaded or []]
@@ -744,13 +900,16 @@ def main(argv: list[str] | None = None) -> int:
         _report(f"{heading}mutmut a échoué (code {code}) : voir le journal du job.")
         return 2
 
-    undetected = [m for path, loaded in by_path.items() for m in failing_on_changed(loaded or [], changed[path])]
+    undetected = [m for path, loaded in by_path.items()
+                  for m in judge(failing_on_changed(loaded or [], changed[path]))]
     survivors = [m for m in undetected if not m.reason]
     excused = [m for m in undetected if m.reason]
     for m in undetected:
-        print(f"\n{m.diff}" + (f"\n(equivalent: {m.reason})" if m.reason else ""))
+        note = f"equivalent: {m.reason}" if m.reason else m.overreach
+        print(f"\n{m.diff}" + (f"\n({note})" if note else ""))
     _report(summary(survivors, total=len(names), base=base, excused=excused,
-                    untested=untested, limit=args.time_limit or 0, shard=args.shard, overall=overall))
+                    untested=untested, limit=args.time_limit or 0, shard=args.shard, overall=overall,
+                    timed_out=[m for m in mutants if m.status == "timeout"]))
     return 1 if survivors or untested else 0
 
 
