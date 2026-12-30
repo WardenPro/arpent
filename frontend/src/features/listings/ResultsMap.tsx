@@ -321,7 +321,6 @@ export default function ResultsMap(props: ResultsMapProps) {
     if (el) {
       el.dataset.pinned = String(points.length)
       el.dataset.markers = String(kept.size)
-      el.dataset.zoom = map.getZoom().toFixed(1)
     }
     mark()
   }, [mark, spread])
@@ -347,8 +346,12 @@ export default function ResultsMap(props: ResultsMapProps) {
     map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), 'top-left')
     const moved = () => {
       const box = bounds(map)
-      // For the end-to-end tests: where a place of the map is on the screen.
-      if (container.current) container.current.dataset.bbox = box.join(',')
+      // For the end-to-end tests: where a place of the map is on the screen, and the zoom it
+      // has come to. Not in `layout`, which pins arriving run mid-flight too.
+      if (container.current) {
+        container.current.dataset.bbox = box.join(',')
+        container.current.dataset.zoom = map.getZoom().toFixed(1)
+      }
       // And whether the map has reached the search's box (or been stopped on its way).
       if (flown.current && container.current) container.current.dataset.framed = 'true'
       latest.current.onMove(box, map.getZoom())
