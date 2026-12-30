@@ -76,10 +76,16 @@ def test_a_waiting_side_is_not_overtaken() -> None:
     held.leave()
     assert waiting.entered()
     assert late.waits()
+    # The turn changed hands: the newcomers of the side inside now wait too.
+    behind = _Holder(dblock.PYTHON, order, "behind")
+    assert behind.waits()
     waiting.leave()
     assert late.entered()
+    assert behind.waits()
     late.leave()
-    assert order == ["first", "python", "late"]
+    assert behind.entered()
+    behind.leave()
+    assert order == ["first", "python", "late", "behind"]
 
 
 def test_every_waiter_is_counted() -> None:
