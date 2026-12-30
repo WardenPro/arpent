@@ -52,6 +52,17 @@ def _sql(path, *statements):
     con.close()
     if os.environ.get("FAKE_CRASH") == _current:
         raise RuntimeError(_current + " died halfway")
+
+# The two builders that store their rows in an order mark their table once it
+# is, like the real ones; `tidy` gives the order to a table that has none.
+def _marked(con, table):
+    row = con.execute(
+        "SELECT comment FROM duckdb_tables() WHERE table_name = ?", [table]).fetchone()
+    return row is not None and row[0] == "in order"
+
+def _tidy(name, table, path):
+    _note("tidy_" + name, path=Path(path).name)
+    _sql(path, "COMMENT ON TABLE " + table + " IS 'in order'")
 """
 
 FAKES = {
@@ -63,14 +74,28 @@ def main():
     if os.environ.get("FAKE_DVF_EMPTY") != "1":
         _sql(os.environ["DVF_DB_PATH"],
              "CREATE OR REPLACE TABLE dvf AS SELECT 2026 AS year, DATE '2026-06-30' AS date_mutation "
-             "UNION ALL SELECT 2025, DATE '2025-01-02'")
+             "UNION ALL SELECT 2025, DATE '2025-01-02'",
+             "COMMENT ON TABLE dvf IS 'in order'")
     return code
+
+def is_tidy(con):
+    return _marked(con, "dvf")
+
+def tidy(path):
+    _tidy("dvf", "dvf", path)
 """,
     "build_h3.py": """
 def build(path):
     code = _note("h3")
-    _sql(path, "CREATE OR REPLACE TABLE dvf_h3 AS SELECT 1 AS cell")
+    _sql(path, "CREATE OR REPLACE TABLE dvf_h3 AS SELECT 1 AS cell",
+         "COMMENT ON TABLE dvf_h3 IS 'in order'")
     return code
+
+def is_tidy(con):
+    return _marked(con, "dvf_h3")
+
+def tidy(path):
+    _tidy("h3", "dvf_h3", path)
 """,
     "build_sections.py": """
 def departments_from_env():
@@ -103,6 +128,10 @@ def build(path):
     _sql(path, "CREATE OR REPLACE TABLE ref_rents AS SELECT 2025 AS year "
                "UNION ALL SELECT 2024")
     return code
+
+# Not one of the ordered datasets: nobody asks, whatever this would answer.
+def is_tidy(con):
+    return False
 """,
     "build_property_tax.py": """
 def build(path):
@@ -159,7 +188,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("ARPENT_BUILDERS_DIR", str(builders))
     monkeypatch.setenv("FAKE_CALLS", str(calls))
     for name in ("DVF", "H3", "SECTIONS", "POIS", "RENTS", "PROPERTY_TAX", "LIVING", "MAFRANCE",
-                 "DVF_EMPTY", "CRASH"):
+                 "DVF_EMPTY", "CRASH", "TIDY_DVF", "TIDY_H3"):
         monkeypatch.delenv(f"FAKE_{name}", raising=False)
     backfills = []
     monkeypatch.setattr(bootstrap, "backfill",
@@ -193,6 +222,14 @@ def world(tmp_path, monkeypatch):
                     "SELECT name, edition, built_at, rows, complete FROM arpent_datasets").fetchall()}
             finally:
                 con.close()
+
+        def scatter(self, *tables: str) -> None:
+            """Take the mark of ordered rows away, as on a file built before
+            the builders ordered anything."""
+            con = duckdb.connect(str(path))
+            for table in tables:
+                con.execute(f"COMMENT ON TABLE {table} IS NULL")
+            con.close()
 
         def age(self, name: str, days: int, complete: bool = True) -> None:
             con = duckdb.connect(str(path))
@@ -809,3 +846,136 @@ def test_without_a_dvf_file_the_error_says_who_builds_it(tmp_path, monkeypatch):
     assert str(err.value) == (
         f"DVF DuckDB file not found at {tmp_path / 'none.duckdb'}. The worker builds it at "
         "start (or run arpent-init; set DVF_DB_PATH to use an existing .duckdb file).")
+
+
+# ------------------------------------------------------------- row order
+#
+# build_dvf.py and build_h3.py store their rows in the order of their readers
+# and mark the table. A file built before that, or whose sales were merged by
+# hand, holds the same rows in another order: `arpent-init` rewrites them in
+# order on a copy, without building anything.
+
+def test_only_the_sales_and_the_grid_are_ordered():
+    assert [ds.name for ds in DATASETS if ds.ordered] == ["dvf", "h3"]
+    assert State(3).tidy is True
+
+
+def test_a_file_built_before_the_order_is_tidied_without_building_anything(world, caplog):
+    world.run()
+    world.calls()
+    world.scatter("dvf", "dvf_h3")
+    before = world.dates()
+    state = bootstrap.read_state(world.path)
+    assert (state["dvf"].tidy, state["h3"].tidy, state["rents"].tidy) == (False, False, True)
+    caplog.set_level("INFO", logger="arpent.bootstrap")
+
+    done = world.run(now=NOW + dt.timedelta(days=30))
+
+    # On the copy, the sales first; no builder ran, nothing was downloaded.
+    assert world.calls() == [{"name": "tidy_dvf", "path": "dvf.duckdb.next"},
+                             {"name": "tidy_h3", "path": "dvf.duckdb.next"}]
+    assert done["dvf"] == done["h3"] == "rangé (mêmes données, lignes dans l'ordre des lectures)"
+    assert {k: done[k] for k in ALL[2:]} == dict.fromkeys(ALL[2:], "à jour")
+    # The data did not change: neither did its dates.
+    assert world.dates() == before
+    state = bootstrap.read_state(world.path)
+    assert state["dvf"].tidy and state["h3"].tidy
+    assert [m for m in caplog.messages if "dvf " in m] == [
+        "init dvf : rangement des lignes (mêmes données, rien à télécharger)",
+        "init dvf : rangé en 2 s"]
+    assert sorted(p.name for p in world.path.parent.iterdir()) == [
+        "dvf.duckdb", "dvf.duckdb.init.lock"]
+
+    # Once in order, the next launch has nothing to do.
+    stamp = world.path.stat().st_mtime_ns
+    done = world.run(now=NOW + dt.timedelta(days=31))
+    assert world.calls() == []
+    assert {k: done[k] for k in ALL} == dict.fromkeys(ALL, "à jour")
+    assert world.path.stat().st_mtime_ns == stamp
+
+
+def test_only_the_table_out_of_order_is_tidied(world):
+    world.run()
+    world.calls()
+    world.scatter("dvf_h3")
+    done = world.run()
+    assert world.names() == ["tidy_h3"]
+    assert (done["dvf"], done["h3"]) == (
+        "à jour", "rangé (mêmes données, lignes dans l'ordre des lectures)")
+
+
+def test_sales_to_rebuild_are_rebuilt_not_tidied(world):
+    # The build orders them: tidying first would be a second pass for nothing.
+    world.run()
+    world.calls()
+    world.scatter("dvf", "dvf_h3")
+    world.age("dvf", 183)
+    done = world.run()
+    assert world.names() == ["dvf", "h3", "sections"]
+    assert done["dvf"] == "construit (construit le 2026-06-19, plus de 183 jours)"
+    assert bootstrap.read_state(world.path)["dvf"].tidy
+
+
+def test_a_tidy_that_fails_keeps_the_file_and_is_tried_again(world, monkeypatch, caplog):
+    world.run()
+    world.calls()
+    world.scatter("dvf")
+    stamp = world.path.stat().st_mtime_ns
+    monkeypatch.setenv("FAKE_TIDY_DVF", "raise")
+    caplog.set_level("INFO", logger="arpent.bootstrap")
+
+    done = world.run()
+
+    assert done["dvf"] == "rangement en échec, réessayé au prochain lancement"
+    assert done["h3"] == "à jour"
+    assert caplog.messages[:2] == [
+        "init dvf : rangement des lignes (mêmes données, rien à télécharger)",
+        "init dvf : rangement en échec (RuntimeError: tidy_dvf down), base gardée telle quelle"]
+    assert world.path.stat().st_mtime_ns == stamp
+    assert sorted(p.name for p in world.path.parent.iterdir()) == [
+        "dvf.duckdb", "dvf.duckdb.init.lock"]
+    world.calls()
+
+    monkeypatch.delenv("FAKE_TIDY_DVF")
+    assert world.run()["dvf"] == "rangé (mêmes données, lignes dans l'ordre des lectures)"
+    assert world.names() == ["tidy_dvf"]
+
+
+def test_a_tidy_that_dies_halfway_leaves_the_file_as_it_was(world, monkeypatch):
+    world.run()
+    world.scatter("dvf_h3")
+    stamp = world.path.stat().st_mtime_ns
+    # The copy has its mark already when the builder dies: it is thrown away whole.
+    monkeypatch.setenv("FAKE_CRASH", "tidy_h3")
+    assert world.run()["h3"] == "rangement en échec, réessayé au prochain lancement"
+    assert world.path.stat().st_mtime_ns == stamp
+    assert not bootstrap.read_state(world.path)["h3"].tidy
+    assert not world.path.with_name("dvf.duckdb.next").exists()
+
+
+def test_a_table_that_is_absent_has_nothing_to_tidy(world):
+    assert bootstrap.read_state(world.path)["dvf"].tidy is True  # no file at all
+    world.run()
+    con = duckdb.connect(str(world.path))
+    con.execute("DROP TABLE dvf_h3")
+    con.close()
+    state = bootstrap.read_state(world.path)["h3"]
+    assert (state.rows, state.tidy) == (0, True)
+
+
+def test_builders_that_cannot_tell_the_order_leave_the_file_alone(world, tmp_path):
+    # A builders folder older than the order (ARPENT_BUILDERS_DIR on a checkout
+    # that is behind), or one that does not load: the build reports that, not this.
+    world.run()
+    world.calls()
+    world.scatter("dvf", "dvf_h3")
+    builders = tmp_path / "builders"
+    old = (builders / "build_dvf.py").read_text(encoding="utf-8")
+    (builders / "build_dvf.py").write_text(
+        old.replace("def is_tidy(con):", "def was_tidy(con):"), encoding="utf-8")
+    (builders / "build_h3.py").write_text("raise ImportError('no h3 here')", encoding="utf-8")
+    state = bootstrap.read_state(world.path)
+    assert state["dvf"].tidy and state["h3"].tidy
+    done = world.run()
+    assert world.names() == []
+    assert (done["dvf"], done["h3"]) == ("à jour", "à jour")

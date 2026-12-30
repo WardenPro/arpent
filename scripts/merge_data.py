@@ -208,6 +208,14 @@ def merge_dvf(source: Path, target: Path) -> dict:
             con.execute("DELETE FROM main.dvf WHERE year = ?", [year])
             con.execute("INSERT INTO main.dvf BY NAME "
                         "SELECT * FROM src.main.dvf WHERE year = ?", [year])
+        if taken:
+            # The years taken land after the rows already there: the sales are
+            # no longer in the order build_dvf.py marks them with, and
+            # `arpent-init` puts them back in order at its next run.
+            con.execute("COMMENT ON TABLE main.dvf IS NULL")
+            # Nor are the names of the communes counted on these sales: the
+            # site counts them itself until `arpent-init` writes them again.
+            con.execute("DROP TABLE IF EXISTS main.dvf_communes")
         con.execute("COMMIT")
         con.execute("CHECKPOINT")
         after = per_year("main.dvf")
