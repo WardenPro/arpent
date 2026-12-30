@@ -370,6 +370,7 @@ def test_cells_are_geojson_with_ordered_breaks(client):
     assert r.status_code == 200
     fc = r.json()
     assert fc["res"] == 8 and fc["features"]
+    assert fc["source"] == "dvf"  # sales, not the grid of the ads
     assert fc["breaks"] == sorted(fc["breaks"])
     feat = fc["features"][0]
     ring = feat["geometry"]["coordinates"][0]

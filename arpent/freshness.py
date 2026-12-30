@@ -51,8 +51,9 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from . import store
-from .filters import FEATURE_HINTS, SearchFilters
+from .filters import FEATURE_HINTS, SearchFilters, gearbox_asked
 from .geo import haversine_m
+from .hedonic import car_fold
 from .schemas import Listing, Location, Money, SearchResult, Seller
 from .text import fold
 
@@ -89,9 +90,13 @@ _SUPERSET_KEYS = frozenset({"features"})
 _LOCATION_KEYS = frozenset({"city", "zipcode", "department", "near", "kind"})
 # Filters the store can apply in SQL. A request carrying any other key (an
 # adapter-specific extra) is never answered from the cache.
-_TEXT_EQ = ("property_type", "brand", "fuel", "gearbox", "vehicle_type", "seller_kind")
+_TEXT_EQ = ("property_type", "seller_kind")  # normalised values: the whole of one
+# Labels as the ad writes them: what is asked is a part of one, as in `filters.matches`.
+_TEXT_PART = ("brand", "fuel", "vehicle_type")
+# Compared as the price model keys them (`hedonic.car_fold`).
+_CAR_NAMES = ("brand", "model")
 _SUPPORTED = (_MIN_KEYS | _MAX_KEYS | _SUBSET_KEYS | _SUPERSET_KEYS | _LOCATION_KEYS
-              | frozenset(_TEXT_EQ) | {"model", "furnished"})
+              | frozenset(_TEXT_EQ + _TEXT_PART) | {"model", "gearbox", "furnished"})
 
 
 def max_age_days() -> float:
@@ -174,7 +179,7 @@ def scope_of(sf: SearchFilters) -> dict[str, Any]:
             norm = (str(v).upper() if key in _SUBSET_KEYS else str(v).lower() for v in value)
             out[key] = sorted(set(norm))
         elif isinstance(value, str):
-            out[key] = fold(value)
+            out[key] = (car_fold if key in _CAR_NAMES else fold)(value)
         else:
             out[key] = value
     return out
@@ -312,14 +317,27 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
         if value:
             where += f" AND fold({key}) = ?"
             params.append(fold(value))
+    for key in _TEXT_PART:
+        value = getattr(sf, key)
+        if value:
+            folded = car_fold if key in _CAR_NAMES else fold
+            # instr, not LIKE: « % » and « _ » are letters. An ad that does not say is
+            # out, even when nothing is left to look for once folded.
+            where += f" AND coalesce({key}, '') <> '' AND instr({folded.__name__}({key}), ?) > 0"
+            params.append(folded(value))
     if sf.furnished is not None:
         # NULL (the ad does not say) equals neither value.
         # equivalent mutant: SQL keywords and column names are case-insensitive
         where += " AND furnished = ?"
         params.append(int(sf.furnished))
+    if sf.gearbox:
+        # equivalent mutant: SQL keywords and function names are case-insensitive
+        where += " AND instr(fold(gearbox), ?) > 0"
+        params.append(gearbox_asked(sf.gearbox))
     if sf.model:
-        where += " AND instr(fold(model), ?) > 0"
-        params.append(fold(sf.model))
+        # equivalent mutant: SQL keywords and function names are case-insensitive
+        where += " AND instr(car_fold(model), ?) > 0"
+        params.append(car_fold(sf.model))
     for key in ("dpe", "ges"):
         letters = sorted({str(x).upper() for x in (getattr(sf, key) or [])})
         if letters:
