@@ -31,6 +31,27 @@ anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voi
 `2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
 branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
 
+**Revérification complète du 30 décembre, 0 h 30 UTC** (demandée par le propriétaire).
+Suite Python entière (4 processus), `ruff check .` et `mypy arpent` sur chaque arbre :
+
+| Arbre | Tests | Lint, types |
+|---|---|---|
+| `main` `9787bcd` | 6125 réussis, 88 sautés | propres |
+| test du chat `e3256e5` | 6125 réussis, 88 sautés | propres |
+| communes `ae4507e` | 6361 réussis, 88 sautés | propres |
+| tri DVF `45300c0` | 6177 réussis, 88 sautés | propres |
+| voitures `2ac9470` | 6179 réussis, 1 échec (voir dessous), 88 sautés | propres |
+| mots-clés `e59cdb4` fusionnée avec `main` | 6157 réussis, 88 sautés | propres |
+| vente comparable `6ea8355` (ancienne base) | 5654 réussis, 4 sautés | propres |
+
+L'échec sur voitures est `tests/test_sale_read.py::test_any_ads_get_the_answers_of_before` :
+un contre-exemple aléatoire gardé dans `.hypothesis/` de ce worktree. Rejoué sur `main`
+seul, il échoue de même ; avec le profil de la CI, le fichier passe sur la branche. C'est le
+défaut connu de `main` (lecture des ventes en Python contre SQL), celui de la décision A/B.
+Le test instable du chat : sur `main`, une seconde requête en retard de 6 s donne
+`[200, 200] == [200, 409]` (le message vu en CI) ; sur la branche, le test passe.
+Non relancés ici : front, E2E, Postgres, vrai Redis, mutation des branches (étape 4, après le oui).
+
 **Copie de sécurité des trois branches locales**, puisqu'elles ne sont pas sur GitHub
 et que le propriétaire n'a pas encore dit oui : `sauvegarde/*.bundle` sur cette branche
 de note (un fichier par branche, commits depuis `main` `9787bcd`). Pour en reprendre
