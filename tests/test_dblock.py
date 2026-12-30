@@ -212,6 +212,7 @@ def _enter(opening: AbstractContextManager[object]) -> None:
 _PYTHON_DOORS: dict[str, Callable[[], object]] = {
     "store._connect": lambda: None,
     "store.reading": lambda: None,
+    "store.read_sales": store.read_sales,
     "wordindex.lookup": lambda: wordindex.lookup(store._DEFAULT_PATH, '"mer"'),
     "duck.spellings": lambda: duck.spellings("brand"),
 }
