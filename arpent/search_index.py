@@ -50,7 +50,7 @@ def page_scope(filters: dict[str, Any]) -> dict[str, Any]:
     return {k: filters[k] for k in _PAGE_SCOPE if filters.get(k)}
 
 
-def _kind(listing: Listing, f: dict[str, Any]) -> Optional[str]:
+def kind_of(listing: Listing, f: dict[str, Any]) -> Optional[str]:
     """Filter first, then the ad's URL, then the car filters."""
     if f.get("kind"):
         return f["kind"]
@@ -98,7 +98,7 @@ def typed_fields(listing: Listing, f: dict[str, Any]) -> dict[str, Any]:
     one they may not have.
     """
     extra: dict[str, Any] = {}
-    kind = _kind(listing, f)
+    kind = kind_of(listing, f)
     if kind:
         extra["kind"] = kind
     if kind in ("for_sale", "for_rent"):

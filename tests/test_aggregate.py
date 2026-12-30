@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from arpent import server
 from arpent.aggregate import _quantile, stats, with_gap_from_median
 from arpent.schemas import Listing, Money
 
@@ -90,3 +91,86 @@ def test_gap_preserves_order_and_uses_only_positive_values_for_the_median():
     out = with_gap_from_median([make(0, 50), make(100), make(200, 50), make(600, 50)])
     assert [row["_value"] for row in out] == [0, None, 4, 12]
     assert [row["_gap_pct"] for row in out] == [-100, None, -50, 50]
+
+
+def ad(ident: str, price: float, title: str = "Appartement", **extra) -> dict:
+    """An ad as `search` returns it: no `kind`, only the URL says it is a sale."""
+    return {"site": "leboncoin", "id": ident, "title": title,
+            "url": f"https://www.leboncoin.fr/ad/ventes_immobilieres/{ident}",
+            "price": {"amount": price, "currency": "EUR"},
+            "attributes": {"Surface habitable": "50 m²"}, **extra}
+
+
+ORDINARY = [ad("a", 290_000), ad("b", 300_000), ad("c", 310_000)]
+SPECIAL = [ad("viager", 60_000, "Appartement en viager occupé"), ad("euro", 1)]
+
+
+@pytest.mark.parametrize("metric, median", [("price", 300_000), ("price_per_sqm", 6000)])
+async def test_stats_tool_leaves_special_sales_out_and_says_so(metric, median):
+    out = await server.listings_stats(ORDINARY + SPECIAL, metric=metric)
+    assert (out["count"], out["median"], out["min"]) == (3, median, 290_000 * median / 300_000)
+    assert out["caveats"] == [
+        "2 vente(s) hors calcul, prix non comparable : Prix symbolique, Viager."]
+
+
+async def test_stats_tool_says_nothing_when_nothing_is_left_out():
+    assert "caveats" not in await server.listings_stats(ORDINARY)
+
+
+async def test_stats_tool_keeps_every_ad_for_the_surface():
+    out = await server.listings_stats(ORDINARY + SPECIAL, metric="surface")
+    assert out["count"] == 5
+    assert "caveats" not in out
+
+
+@pytest.mark.parametrize("metric", ["price", "price_per_sqm"])
+async def test_gap_tool_lists_special_sales_with_their_warning_and_no_gap(metric):
+    out = await server.listings_gap(ORDINARY + SPECIAL, metric=metric)
+    by_id = {d["id"]: d for d in out}
+    assert [d["id"] for d in out] == ["a", "b", "c", "viager", "euro"]
+    assert by_id["b"]["_gap_pct"] == 0
+    assert "price_warning" not in by_id["b"]
+    for ident, warning in (("viager", "Viager"), ("euro", "Prix symbolique")):
+        d = by_id[ident]
+        assert (d["price_warning"], d["_value"], d["_gap_pct"]) == (warning, None, None)
+
+
+async def test_gap_tool_never_ranks_a_special_sale_as_a_deal():
+    cheap = ad("deal", 200_000)
+    out = await server.listings_gap(ORDINARY + SPECIAL + [cheap], max_gap_pct=-20.0)
+    assert [d["id"] for d in out] == ["deal"]
+
+
+async def test_gap_tool_still_compares_the_surface_of_a_special_sale():
+    viager = (await server.listings_gap(ORDINARY + SPECIAL, metric="surface"))[3]
+    assert (viager["price_warning"], viager["_value"], viager["_gap_pct"]) == ("Viager", 50, 0)
+
+
+async def test_the_description_and_the_kind_of_an_ad_are_read():
+    told = ad("told", 60_000, description="Vente en nue-propriété.")
+    typed = ad("typed", 1, url="https://x/typed", kind="for_sale")
+    out = await server.listings_gap([told, typed])
+    assert [d["price_warning"] for d in out] == ["Nue-propriété", "Prix symbolique"]
+
+
+async def test_a_warning_already_on_the_ad_is_kept():
+    # What the assistant copies from a `search_cache` card, without the text it was read in.
+    out = await server.listings_stats(ORDINARY + [ad("v", 60_000, price_warning="Viager")])
+    assert (out["count"], out["median"]) == (3, 300_000)
+
+
+@pytest.mark.parametrize("extra", [
+    {"url": "https://www.leboncoin.fr/ad/locations/1"},
+    {"url": "https://x/unknown"},
+    {"kind": "for_rent"},
+])
+async def test_nothing_is_left_out_of_an_ad_not_known_to_be_a_sale(extra):
+    out = await server.listings_stats([ad("r", 1, "Studio en viager", **extra)])
+    assert out["count"] == 1
+    assert "caveats" not in out
+
+
+async def test_stats_tool_with_special_sales_only_counts_none_and_says_why():
+    out = await server.listings_stats([ad("euro", 1)])
+    assert out == {"metric": "price", "count": 0, "caveats": [
+        "1 vente(s) hors calcul, prix non comparable : Prix symbolique."]}

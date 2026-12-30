@@ -240,8 +240,8 @@ est presque toujours un viager, une épave ou un lot mal étiqueté.
 | `electricity_tariff` | Historique tarifs réglementés EDF (CRE) |
 | `pois` | Points d'intérêt autour d'un bien |
 | `list_poi_categories` | Catégories de POI acceptées par `pois` |
-| `listings_stats` | Stats sur les annonces indexées en DB |
-| `listings_gap` | Gaps de prix dans la base locale |
+| `listings_stats` | Médiane et quartiles des annonces passées en argument, ventes au prix non comparable à part |
+| `listings_gap` | Écart de chaque annonce passée en argument à leur médiane |
 | `cache_stats` | Stats du cache d'annonces + du cache de réponses (mémoire et disque) |
 | `scrape_backends` | Backends disponibles + dépense BrightData (jour + session) |
 | `proxy_fetch` | Fetch HTTP via proxy BrightData, limité aux hôtes autorisés |

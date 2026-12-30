@@ -23,7 +23,7 @@ from mcp.types import Tool
 
 from . import budget, cars, detect, freshness, playbook, search_index, settings, store
 from .adapters import registry
-from .aggregate import stats, with_gap_from_median
+from .aggregate import price_warning, stats, with_gap_from_median
 from .browser import get_pool
 from .cache import TTLCache
 from .filters import SearchFilters
@@ -686,9 +686,13 @@ async def listings_stats(listings: list[dict], metric: str = "price") -> dict:
 
     `metric` ∈ {"price", "price_per_sqm", "surface"}.
     Pass the listings returned by `search` (with no transformation).
+
+    The price medians leave out the sales whose price does not compare (viager,
+    nue-propriété, 1 €…); `caveats` then says how many and why.
     """
     parsed = [Listing.model_validate(l) for l in listings]
-    return stats(parsed, metric=metric)
+    warnings = [price_warning(p, l) for p, l in zip(parsed, listings, strict=True)]
+    return stats(parsed, metric=metric, warnings=warnings)
 
 
 @mcp.tool()
@@ -701,9 +705,14 @@ async def listings_gap(
 
     Useful for "show me listings ≥20% under the median €/m²" — pass
     `max_gap_pct=-20.0` to keep only listings ≤ median × 0.8.
+
+    A sale whose price does not compare (viager, nue-propriété, 1 €…) is not in
+    the median of prices: it is listed with `price_warning` and no gap, so
+    `max_gap_pct` never returns it on a price metric.
     """
     parsed = [Listing.model_validate(l) for l in listings]
-    out = with_gap_from_median(parsed, metric=metric)
+    warnings = [price_warning(p, l) for p, l in zip(parsed, listings, strict=True)]
+    out = with_gap_from_median(parsed, metric=metric, warnings=warnings)
     if max_gap_pct is not None:
         out = [d for d in out if d.get("_gap_pct") is not None and d["_gap_pct"] <= max_gap_pct]
     return out
