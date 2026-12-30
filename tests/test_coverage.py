@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from contextlib import closing
 
 import duckdb
 import pytest
@@ -63,7 +64,7 @@ def world(tmp_path, monkeypatch):
 def ad(path, lid, *, code=NANCY, city="Nancy", kind="for_sale", site="leboncoin", first=0.0,
        last=0.0, posted=None, removed=False, price=100_000, surface=50.0):
     """An ad first and last seen that many days ago."""
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(
             "INSERT INTO listings (id, site, kind, price, surface, title, url, city, insee_code, "
             "first_seen_at, last_seen_at, posted_at, removed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -164,7 +165,7 @@ def test_the_first_page_of_a_department_is_no_reading_of_the_town(world):
 def test_a_file_not_migrated_yet(world):
     """The site opens it read-only: the columns come when another program does."""
     read(world, "city", "nancy")
-    with sqlite3.connect(world) as conn:
+    with closing(sqlite3.connect(world)) as conn, conn:
         for column in ("full_at", "full_total", "full_scanned"):
             conn.execute(f"ALTER TABLE area_sweeps DROP COLUMN {column}")
     out = nancy()
