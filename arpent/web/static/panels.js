@@ -368,6 +368,11 @@ function filterModel(i) {
 
 function renderList() {
   if (state.view !== 'list') return;
+  if (noMap) {
+    document.getElementById('lbody').innerHTML =
+      '<div class="sec empty">Pas de carte, pas d’annonces à lister.</div>';
+    return;
+  }
   const cols = cfg().cols;
   const rows = sortedListings();
   document.getElementById('ltitle').textContent =
