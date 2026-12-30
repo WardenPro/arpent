@@ -935,6 +935,27 @@ def test_the_indexer_files_a_rental_under_for_rent():
     assert search_index.typed_fields(ad, {"kind": "for_rent"})["kind"] == "for_rent"
 
 
+def test_a_seloger_ad_indexed_without_a_kind_is_filed_from_its_url(tmp_path):
+    """`search` sans filtre `kind` et `get_listing` indexent une annonce SeLoger
+    d'après son adresse seule : sans type, `search_cache` ne la trouve jamais."""
+    from arpent import search_index, store
+    from arpent.schemas import Listing, SearchResult
+
+    db = tmp_path / "listings.db"
+    paths = {"sale": "achat/appartement/annecy-74/1.htm",
+             "rent": "location/appartement/annecy-74/2.htm",
+             "silent": "201234569.htm"}
+    ads = [Listing(site="seloger", id=ident, title="T2",
+                   url=f"https://www.seloger.com/annonces/{path}")
+           for ident, path in paths.items()]
+    result = SearchResult(site="seloger", query={}, listings=ads)
+    store.upsert_listings(search_index.rows(result), path=db)
+    conn = sqlite3.connect(db)
+    written = dict(conn.execute("SELECT id, kind FROM listings").fetchall())
+    conn.close()
+    assert written == {"sale": "for_sale", "rent": "for_rent", "silent": None}
+
+
 def test_the_rental_yield_counts_the_rentals_the_indexer_wrote(reg):
     """yields.py et web/data.py::cell_rent lisaient `kind = 'rental'`, une valeur
     que l'indexeur n'a jamais écrite : le rendement ne voyait aucune location."""

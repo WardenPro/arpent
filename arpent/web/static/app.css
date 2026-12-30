@@ -36,6 +36,13 @@
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
   #map { position:absolute; inset:0; }
+  /* Above the bar, clear of the panels, which stop short of it. */
+  #nomap { position:absolute; left:14px; right:14px; bottom:70px; margin:0 auto; width:fit-content;
+           max-width:calc(100% - 28px); padding:10px 14px; text-align:center; background:var(--panel);
+           border-radius:6px; box-shadow:var(--shadow); z-index:5; }
+  #nomap p { margin:0 0 6px; }
+  .nomap .panel { max-height:calc(100vh - 210px); }
+  .nomap #find { display:none; }
   .panel {
     position:absolute; background:var(--panel); border-radius:6px; box-shadow:var(--shadow);
     max-height:calc(100vh - 120px); overflow-y:auto; z-index:2;
