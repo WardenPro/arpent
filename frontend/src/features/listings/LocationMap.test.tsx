@@ -113,6 +113,13 @@ describe('LocationMap', () => {
     warn.mockRestore()
   })
 
+  it('says why on its own too, with no page to tell', () => {
+    calls.broken = true
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+    render(<LocationMap lat={43.17} lng={5.6} places={[]} interactive={false} />)
+    expect(screen.getByRole('status')).toHaveTextContent('WebGL2')
+  })
+
   it('pins the ad, its station and its school, and frames them together', () => {
     const stopped = vi.fn()
     render(

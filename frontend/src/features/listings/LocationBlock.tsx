@@ -29,6 +29,7 @@ function Located({ listing, lat, lng }: { listing: ListingFull; lat: number; lng
   const [open, setOpen] = useState(false)
   // No map (no WebGL2, or its code missing): nothing to enlarge.
   const [noMap, setNoMap] = useState(false)
+  // Stryker disable next-line ArrayDeclaration: any constant list keeps the same callback
   const stop = useCallback(() => setNoMap(true), [])
   const found = useMapPois(boxAround(lat, lng), true).data?.places
   // The same list from one render to the next: the map redraws its pins only for a new one.

@@ -50,6 +50,23 @@ describe('lazyMap', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
+  it('tells the callback the page holds now, not only the first one', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const Map = lazyMap<Props>(() => Promise.reject(new Error('gone')), MapNotLoaded)
+    const page = (stopped: () => void) => (
+      <Suspense fallback={null}>
+        <Map name="Nancy" onUnavailable={stopped} />
+      </Suspense>
+    )
+    const first = vi.fn()
+    const next = vi.fn()
+    const view = render(page(first))
+    await screen.findByRole('status')
+    view.rerender(page(next))
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
   it('stands in for a map whose page has nothing to be told', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const Map = lazyMap<Props>(() => Promise.reject(new Error('gone')), MapNotLoaded)
