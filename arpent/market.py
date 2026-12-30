@@ -603,10 +603,17 @@ def _query(
     basis: str,
     type_local: Optional[str],
     k: int,
+    near_m: float = GRID_M,
 ) -> str:
     """One statement: clean the DVF rows near the batch, then rank the k
     nearest per candidate and aggregate. `clean` is evaluated once for the
     whole batch rather than per candidate.
+
+    In a town the k nearest are a few streets away, and pairing every candidate
+    with every sale of its search box was most of the time of a ranked page. So
+    the sales within `near_m` are paired first, through a grid of that step: a
+    candidate with k of them has all its k nearest there. Only the others are
+    paired with the whole box. The cohorts are the same either way.
 
     Only land needs a second ranking to find the nearest building plots
     even when they fall outside the k nearest plots overall.
@@ -624,12 +631,20 @@ def _query(
     band = "" if b["dim"] == "NULL" else (
         "AND d.dim BETWEEN c.dim * (1 - ?) AND c.dim * (1 + ?)"
     )
-    order = f"{dist}, {SALE_TIEBREAK}"
+    # Grid steps in degrees, a hair over `near_m` for every candidate, so the
+    # sales within `near_m` are all in its cell or one of the eight around it.
+    step_lat, step_lng = bbox_degrees(
+        # equivalent mutant: a wider step only pairs more sales before the radius cuts them
+        max(abs(c.lat) for c in candidates), near_m * 1.001
+    )
+    enough = f"count(*) >= {int(k)}"
+    order = f"d.dist_m, {SALE_TIEBREAK}"
     nearest = f"rn <= {int(k)}"
     plot_rank = ""
     agg = ", ".join(_NEAREST_STATS)
     if basis == LAND:
-        plot_rank = f", row_number() OVER (PARTITION BY c.cid, d.flagged ORDER BY {order}) AS rn_flag"
+        enough += f" AND count(*) FILTER (WHERE flagged) >= {int(k)}"
+        plot_rank = f", row_number() OVER (PARTITION BY d.cid, d.flagged ORDER BY {order}) AS rn_flag"
         building = f"flagged AND rn_flag <= {int(k)}"
         agg = ", ".join(f"{fn} FILTER (WHERE {cond})"
                         for cond in (nearest, building) for fn in _NEAREST_STATS)
@@ -653,19 +668,43 @@ def _query(
               {b['where']}
               {type_filter}
         ),
-        clean AS (SELECT * FROM near WHERE lots = 1),
+        clean AS MATERIALIZED (SELECT * FROM near WHERE lots = 1),
+        gridded AS (
+            SELECT *, floor(latitude / {step_lat}) AS gy, floor(longitude / {step_lng}) AS gx
+            FROM clean
+        ),
+        around AS (
+            SELECT cid, lat, lng, dim,
+                   floor(lat / {step_lat}) + y AS gy, floor(lng / {step_lng}) + x AS gx
+            FROM cand, range(-1, 2) AS ys(y), range(-1, 2) AS xs(x)
+        ),
+        close_by AS MATERIALIZED (
+            SELECT c.cid, d.*, {dist} AS dist_m
+            FROM around c
+            JOIN gridded d ON d.gy = c.gy AND d.gx = c.gx
+            WHERE {dist} <= {float(near_m)}
+              {band}
+        ),
+        served AS (SELECT cid FROM close_by GROUP BY cid HAVING {enough}),
         pairs AS (
-            SELECT c.cid, d.value, d.dim, d.flagged,
-                   {dist} AS dist_m,
-                   row_number() OVER (PARTITION BY c.cid ORDER BY {order}) AS rn{plot_rank}
-            FROM cand c
+            SELECT cid, latitude, longitude, date_mutation, value, dim, flagged, dist_m
+            FROM close_by SEMI JOIN served USING (cid)
+            UNION ALL
+            SELECT c.cid, d.latitude, d.longitude, d.date_mutation, d.value, d.dim,
+                   d.flagged, {dist} AS dist_m
+            FROM (SELECT * FROM cand ANTI JOIN served USING (cid)) c
             JOIN clean d
               ON d.latitude  BETWEEN c.lat - ? AND c.lat + ?
              AND d.longitude BETWEEN c.lng - ? AND c.lng + ?
              {band}
+        ),
+        ranked AS (
+            SELECT d.cid, d.value, d.dim, d.flagged, d.dist_m,
+                   row_number() OVER (PARTITION BY d.cid ORDER BY {order}) AS rn{plot_rank}
+            FROM pairs d
         )
         SELECT cid, {agg}
-        FROM pairs
+        FROM ranked
         WHERE {nearest}
         GROUP BY cid
     """
@@ -706,16 +745,20 @@ def local_markets_sync(
     dlat, dlng = bbox_degrees(
         sum(c.lat for c in usable) / len(usable), reach
     )
-    sql = _query(selected, basis=basis, type_local=type_local, k=k)
+    # Half the reach at most: the disc searched first stays inside the box.
+    sql = _query(selected, basis=basis, type_local=type_local, k=k,
+                 # equivalent mutant: a smaller disc is inside the box too, and finds the same cohorts
+                 near_m=min(GRID_M, reach / 2))
     # Outer box covering the whole batch (cheap pre-filter for the mutation
     # window), then the per-candidate box inside the join.
+    band = [] if basis == UNIT else [surface_band, surface_band]
     params = [
         min(c.lat for c in usable) - dlat, max(c.lat for c in usable) + dlat,
         min(c.lng for c in usable) - dlng, max(c.lng for c in usable) + dlng,
+        *band,
         dlat, dlat, dlng, dlng,
+        *band,
     ]
-    if basis != UNIT:
-        params += [surface_band, surface_band]
 
     with closing(_open_duckdb()) as con:
         rows = con.execute(sql, params).fetchall()
