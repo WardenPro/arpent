@@ -343,10 +343,10 @@ def _add_furnished(conn: sqlite3.Connection) -> None:
                      [r for r in read if r[0] is not None])
 
 
-def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> None:
+def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> int:
     """Read the words of the sales not read yet, or read with other rules: all of them,
-    or those of `ids`. An ad left out is not wrong, only slower: `web.data.comparable_sql`
-    then reads it at every search."""
+    or those of `ids`; returns how many. Until then a sale compares with no other
+    (`web.data.comparable_sql`): its price is in no median."""
     # equivalent mutant: SQL keywords and column names are case-insensitive
     unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
               # equivalent mutant: SQL keywords and column names are case-insensitive
@@ -356,6 +356,17 @@ def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -
     marks = [(sale_mark(title, description), i) for i, title, description in rows]
     # equivalent mutant: SQL keywords and column names are case-insensitive
     conn.executemany("UPDATE listings SET sale_read = ? WHERE id = ?", marks)
+    return len(marks)
+
+
+def read_sales(*, path: Optional[Path] = None) -> int:
+    """Read the sales no write read (`_read_sales`): words changed by a program that
+    does not read them, an older build still running during a deployment say."""
+    with _connect(path or _DEFAULT_PATH) as conn:
+        # Locked before the words are read: changed between that and the mark, they
+        # would keep the mark of the old ones.
+        conn.execute("BEGIN IMMEDIATE")
+        return _read_sales(conn)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
