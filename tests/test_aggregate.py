@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from arpent import server
+from arpent import search_index, server
 from arpent.aggregate import _quantile, stats, with_gap_from_median
 from arpent.schemas import Listing, Money
 
@@ -174,3 +174,12 @@ async def test_stats_tool_with_special_sales_only_counts_none_and_says_why():
     out = await server.listings_stats([ad("euro", 1)])
     assert out == {"metric": "price", "count": 0, "caveats": [
         "1 vente(s) hors calcul, prix non comparable : Prix symbolique."]}
+
+
+@pytest.mark.parametrize("path, warned", [("achat", True), ("location", False)])
+async def test_a_seloger_url_says_whether_the_ad_is_a_sale(path, warned):
+    url = f"https://www.seloger.com/annonces/{path}/appartement/annecy-74/1.htm"
+    out = await server.listings_gap([ad("s", 1, url=url, site="seloger")])
+    assert ("price_warning" in out[0]) is warned
+    assert search_index.typed_fields(Listing.model_validate(ad("s", 1, url=url)), {})[
+        "kind"] == ("for_sale" if warned else "for_rent")

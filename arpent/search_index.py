@@ -55,9 +55,10 @@ def kind_of(listing: Listing, f: dict[str, Any]) -> Optional[str]:
     if f.get("kind"):
         return f["kind"]
     url = (listing.url or "").lower()
-    if "ventes_immobilieres" in url:
+    # leboncoin's paths, then SeLoger's.
+    if "ventes_immobilieres" in url or "/annonces/achat/" in url:
         return "for_sale"
-    if "locations" in url:
+    if "locations" in url or "/annonces/location/" in url:
         return "for_rent"
     if "voitures" in url or any(f.get(k) for k in _CAR_HINTS):
         return "car"
