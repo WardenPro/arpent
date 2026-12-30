@@ -14,19 +14,24 @@ import logging
 import math
 import statistics
 import time
+from collections.abc import Callable
 from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
 from ..commune_names import GRID_NAME, usual
 from ..duck import (
     as_bool,
+    car_key,
     commune_key,
     commune_sql,
     furnished_sql,
     has_listing_column,
     query,
+    spelled,
+    spellings,
     town_match,
 )
+from ..filters import gearbox_asked
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -439,8 +444,10 @@ _NUM_FILTERS: dict[str, tuple[str, Any]] = {
 
 # Substring match, accent- and case-insensitive: leboncoin writes "Citroën" and
 # "Électrique" where the box gets "citroen" and "electrique", and a model is a
-# prefix of its trim level ("208" in "208 1.2 PureTech Allure").
-_LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
+# prefix of its trim level ("208" in "208 1.2 PureTech Allure"). The car ones are
+# folded in Python (`duck.spelled`), brand and model as the price model keys them.
+_CAR_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type")
+_LIKE_FILTERS = (*_CAR_FILTERS, "city")
 
 # Values we normalise ourselves at scrape time, so an exact match is right and
 # a substring one would let "A" (DPE) match every letter-A-containing label.
@@ -513,6 +520,11 @@ def furnished_filter(raw: Any) -> Optional[bool]:
     return value
 
 
+def _holds(wanted: str) -> Callable[[str], bool]:
+    """The search's test of a car's label (`filters.py`), once folded."""
+    return lambda stored: wanted in stored
+
+
 def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[str, list]:
     """`{key: value}` → (` AND …` fragment, params), unknown keys ignored.
 
@@ -548,11 +560,21 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
             town = commune_sql("city")  # equivalent mutant: DuckDB ignores identifier case
             sql += f" AND contains({town}, nullif(?, ''))"
             params.append(commune_key(str(raw)))
+        elif raw and key in _CAR_FILTERS:
+            continue  # folded in Python, all at once: below
         elif raw:
             # strpos treats % and _ as literal characters; ILIKE would allow
             # a user-supplied wildcard to silently broaden the result set.
             sql += f" AND strpos(lower(strip_accents({key})), lower(strip_accents(?))) > 0"
             params.append(str(raw))
+    # A gearbox is looked for by its stem, as the search does (`gearbox_asked`).
+    cars_wanted = {key: _holds(gearbox_asked(str(filters[key])) if key == "gearbox"
+                               else car_key(key)(str(filters[key])))
+                   for key in _CAR_FILTERS if filters.get(key)}
+    if cars_wanted:
+        condition, values = spelled(**cars_wanted)
+        sql += f" AND {condition}"
+        params.extend(values)
     for key in _EXACT_FILTERS:
         raw = filters.get(key)
         if raw:
@@ -970,14 +992,23 @@ def car_summary(
     fsql, fparams = filter_sql(filters)
     where += " AND kind = 'car'" + fsql
     params += fparams
-    common = f"FROM lbc.listings WHERE removed_at IS NULL AND {where}"
+    # `hedonic.model_key` of each row, for SQL to group on: see `duck.spellings`.
+    brand_keys, model_keys = spellings("brand", "model")
+    params = [list(brand_keys), list(brand_keys.values()),
+              list(model_keys), list(model_keys.values()), *params]
+    common = f"""FROM lbc.listings
+        LEFT JOIN (SELECT unnest(?::VARCHAR[]) AS brand_raw,
+                          unnest(?::VARCHAR[]) AS brand_key) ON brand = brand_raw
+        LEFT JOIN (SELECT unnest(?::VARCHAR[]) AS model_raw,
+                          unnest(?::VARCHAR[]) AS model_key) ON model = model_raw
+        WHERE removed_at IS NULL AND {where}"""
     agg = query(
         f"""SELECT count(*) AS cars, median(price) AS median_price,
                    quantile_cont(price, 0.25) AS p25_price,
                    quantile_cont(price, 0.75) AS p75_price,
                    median(mileage_km) AS median_mileage,
                    median(year) AS median_year,
-                   count(DISTINCT strip_accents(lower(brand))) AS brands
+                   count(DISTINCT brand_key) AS brands
             {common}""",
         tuple(params),
     )[0]
@@ -988,8 +1019,7 @@ def car_summary(
                    count(*) AS n, median(price) AS median_price,
                    median(mileage_km) AS median_mileage, median(year) AS median_year
             {common} AND brand IS NOT NULL
-            GROUP BY strip_accents(lower(brand)),
-                     strip_accents(lower(coalesce(model, '')))
+            GROUP BY brand_key, coalesce(model_key, '')
             ORDER BY n DESC LIMIT 40""",
         tuple(params),
     )

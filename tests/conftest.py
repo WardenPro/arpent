@@ -305,6 +305,8 @@ def _dvf_connection(monkeypatch):
 
     monkeypatch.setattr(duck, "_lock", BoundedCondition())
     yield
+    # Nor the spellings of its ads (`duck.spellings`), kept for thirty seconds.
+    duck._spellings_kept.clear()
     try:
         duck.close()
     finally:
