@@ -249,7 +249,8 @@ const cfg = () => KINDS[state.kind];
 // MapLibre comes from unpkg: a network filter or a CDN failure can keep it out.
 // The page then says so, and a stand-in that does nothing takes the map's place
 // so that tabs, theme and views go on answering.
-const noMap = !window.maplibregl;
+// Asked as the lines below name it: a bare global, wherever the page keeps it.
+const noMap = typeof maplibregl === 'undefined';
 const map = noMap ? { on() {}, once() {}, setStyle() {}, getLayer() {} } : new maplibregl.Map({
   container: 'map', style: BASEMAPS[state.base], center: [6.18, 48.69], zoom: 12,
   hash: true, attributionControl: { compact: true },

@@ -13,7 +13,9 @@ function legacyFolder(from = import.meta.dirname) {
 
 // The original map files are classic scripts sharing a single browser scope.
 // Load them together with a stand-in for the map so the test stays offline.
-function legacy() {
+// `page` stands for what the scripts reach in the document; without `library`,
+// MapLibre did not load.
+function legacy({ library = true, page = {} } = {}) {
   const script = ['map', 'panels', 'dossier']
     .map((name) => readFileSync(join(legacyFolder(), name + '.js'), 'utf8'))
     .join('\n')
@@ -21,14 +23,15 @@ function legacy() {
     addControl() {}
     on() {}
   }
+  const maplibregl = { Map: MapStub, NavigationControl: MapStub, ScaleControl: MapStub }
   return runInNewContext(
     script + '\n;({ cellHTML, compareMetrics, state, withPpsqm, listingHTML })',
     {
-      maplibregl: { Map: MapStub, NavigationControl: MapStub, ScaleControl: MapStub },
+      ...(library ? { maplibregl } : {}),
       document: {
         documentElement: { dataset: {} },
-        body: { dataset: {} },
-        getElementById: () => ({ addEventListener() {} }),
+        body: { dataset: {}, ...page.body },
+        getElementById: (id) => page[id] ?? { addEventListener() {} },
         querySelectorAll: () => [],
       },
       window: { matchMedia: () => ({ addEventListener() {} }) },
@@ -70,4 +73,27 @@ it('preserves the warning instead of rebuilding a unit price from the viager amo
   expect(listing.price_per_sqm).toBeUndefined()
   expect(listingHTML({ listing })).toContain('Viager · prix non comparable')
   expect(withPpsqm({ kind: 'for_rent', price: 750, surface: 50 }).price_per_sqm).toBe(15)
+})
+
+it('loads without MapLibre, and says so on the page', () => {
+  const classes = []
+  const notice = { hidden: true }
+  const page = { body: { classList: { add: (name) => classes.push(name) } }, nomap: notice }
+
+  const { cellHTML } = legacy({ library: false, page })
+
+  expect(classes).toEqual(['nomap'])
+  expect(notice.hidden).toBe(false)
+  expect(cellHTML).toBeTypeOf('function')
+})
+
+it('leaves the notice hidden when MapLibre is there', () => {
+  const classes = []
+  const notice = { hidden: true }
+  const page = { body: { classList: { add: (name) => classes.push(name) } }, nomap: notice }
+
+  legacy({ page })
+
+  expect(classes).toEqual([])
+  expect(notice.hidden).toBe(true)
 })
