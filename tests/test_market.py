@@ -300,6 +300,21 @@ def test_the_nearest_sales_are_the_same_in_town_and_in_the_country(dvf, basis, p
         assert values == expected
 
 
+def test_a_sale_just_within_the_first_radius_is_not_lost_to_the_grid(dvf):
+    """The sales looked at first come through a grid: one a step narrower than the
+    radius would miss a sale two cells away."""
+    narrow = M.GRID_M / 1.001 / M.M_PER_DEG_LAT
+    # 20 cm under the top of a cell of that narrow grid.
+    lat = (math.floor(48.69 / narrow) + 1) * narrow - 0.2 / M.M_PER_DEG_LAT
+    for _ in range(8):
+        dvf.add(lat=lat - 499.95 / M.M_PER_DEG_LAT, lng=6.1844, ppsqm=2000)
+    dvf.add(lat=lat + 499.9 / M.M_PER_DEG_LAT, lng=6.1844, ppsqm=3000)
+
+    res = M.local_markets_sync([cand(lat=lat)], property_type="apartment", k=8)
+
+    assert sorted(res["a"].sample) == [2000.0] * 7 + [3000.0]
+
+
 def test_multilot_sale_is_dropped(dvf):
     """THE DVF pitfall: a building sold as one mutation repeats the total
     price on every lot, inflating €/m² by the number of lots. ~29% of the

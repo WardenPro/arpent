@@ -634,6 +634,7 @@ def _query(
     # Grid steps in degrees, a hair over `near_m` for every candidate, so the
     # sales within `near_m` are all in its cell or one of the eight around it.
     step_lat, step_lng = bbox_degrees(
+        # equivalent mutant: a wider step only pairs more sales before the radius cuts them
         max(abs(c.lat) for c in candidates), near_m * 1.001
     )
     enough = f"count(*) >= {int(k)}"
@@ -746,6 +747,7 @@ def local_markets_sync(
     )
     # Half the reach at most: the disc searched first stays inside the box.
     sql = _query(selected, basis=basis, type_local=type_local, k=k,
+                 # equivalent mutant: any radius inside the box keeps the same cohorts
                  near_m=min(GRID_M, reach / 2))
     # Outer box covering the whole batch (cheap pre-filter for the mutation
     # window), then the per-candidate box inside the join.
