@@ -160,8 +160,9 @@ def area_of(sf: SearchFilters) -> Optional[Area]:
         return Area("near", f"{n.lat:.5f},{n.lng:.5f},{int(n.radius_m)}", frozen)
     if sf.zipcode and str(sf.zipcode).strip().isdigit() and len(str(sf.zipcode).strip()) == 5:
         return Area("zipcode", str(sf.zipcode).strip(), frozen)
-    if sf.city and fold(sf.city):
-        return Area("city", fold(sf.city), frozen)
+    town = store.town_key(sf.city)
+    if town:
+        return Area("city", town, frozen)
     if sf.department:
         return Area("department", str(sf.department).strip().upper(), frozen)
     return None
@@ -248,6 +249,10 @@ def request_of(site: str, query: Optional[str], sf: SearchFilters,
 
 
 def _sweep_area(row: dict) -> Area:
+    if row["area_kind"] == "city":
+        # Rows written before `town_key` hold the town as `fold` left it,
+        # hyphens and ligature kept: the key of a key is itself, so both read.
+        return Area("city", store.town_key(row["area_value"]))
     return Area(row["area_kind"], row["area_value"])
 
 
@@ -288,7 +293,9 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
         where += " AND zipcode = ?"
         params.append(area.value)
     elif area.kind == "city":
-        where += " AND fold(city) = ?"
+        # The label of the site, read under the key the area was asked in.
+        # equivalent mutant: SQLite ignores the case of AND, of a function and of a column
+        where += " AND town_key(city) = ?"
         params.append(area.value)
     else:
         # Bounding box first (indexable), then the equirectangular distance —
