@@ -45,6 +45,8 @@
      --bg, --panel or --panel-hover (e2e/contrast.spec.ts). */
   --accent-text: #a9380a;
   --success-text: #126f34;
+  /* Errors and amounts lost, as text: red-500 gets 3.52:1 on --panel. */
+  --danger-text: #b91c1c;
   /* Chart lines, in this order (ChartBlockView): orange, blue, aqua, violet,
      pink. Checked with the dataviz validator against the panel colour, light
      and dark: CVD and normal-vision separation pass for neighbours. Aqua and
@@ -74,6 +76,7 @@
   --muted: #9a9a9a;
   --accent-text: #f0612d;
   --success-text: #22c55e;
+  --danger-text: #fb2c36;
   --series-1: #f0612d;
   --series-2: #338ced;
   --series-3: #00a888;
@@ -95,6 +98,7 @@
   --color-muted: var(--muted);
   --color-accent-fg: var(--accent-text);
   --color-success-fg: var(--success-text);
+  --color-danger-fg: var(--danger-text);
   --color-map-land: var(--map-land);
   --color-map-water: var(--map-water);
   --color-map-border: var(--map-border);

@@ -56,7 +56,7 @@ function Answers({ schedule }: { schedule: Schedule }) {
               <Link
                 to={`/chat/${r.chat_id}`}
                 aria-label={`Ouvrir la réponse du ${when}`}
-                className="text-accent-strong underline"
+                className="text-accent-fg underline"
               >
                 Ouvrir
               </Link>
