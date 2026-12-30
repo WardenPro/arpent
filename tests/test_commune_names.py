@@ -1223,6 +1223,50 @@ def test_the_store_still_writes_after_the_towns_were_read(tmp_path):
     assert ran.returncode == 0, ran.stderr[-2000:]
 
 
+def _latin(key: str) -> bool:
+    """Whether a key reads in Latin letters, figures and signs (below U+0250)."""
+    return all(ord(c) < 0x250 for c in key)
+
+
+def _sql_and_python_differ(names: list[str]) -> list[tuple[str, str, str]]:
+    """The names read in Latin on either side that the two sides key apart."""
+    rows = duckdb.execute(
+        f"SELECT {commune_sql('commune')} FROM (SELECT unnest(?) AS commune)",  # nosec B608
+        [names]).fetchall()
+    return [(name.encode("unicode_escape").decode(), commune_key(name), sql)
+            for name, (sql,) in zip(names, rows, strict=True)
+            if commune_key(name) != sql and (_latin(sql) or _latin(commune_key(name)))]
+
+
+def test_no_character_of_unicode_is_latin_to_one_side_only():
+    """`commune_key` and `commune_sql` are the same rule written twice: asked
+    about every character there is, so that no list of blocks or of accents
+    has to be trusted. The other scripts, which no French commune is written
+    in, are left to each side."""
+    names = [f"a{chr(c)}b" for c in range(1, 0x110000) if not 0xD800 <= c < 0xE000]
+    differing = _sql_and_python_differ(names)
+    assert differing == [], (len(differing), differing[:20])
+
+
+# Where Unicode keeps what reads as Latin without being typed so: Latin itself,
+# signs and ligatures, circled and squared forms, full width, the letters of
+# formulas; and every mark, which either side may drop.
+_LOOKALIKES = st.one_of(
+    st.characters(min_codepoint=1, max_codepoint=0x24F),
+    st.characters(categories=["Mn", "Mc", "Me"]),
+    *(st.characters(min_codepoint=low, max_codepoint=high, exclude_categories=["Cs"])
+      for low, high in ((0x1D00, 0x24FF), (0x3250, 0x33FF), (0xA700, 0xA7FF), (0xFB00, 0xFFEF),
+                        (0x1D400, 0x1D7FF), (0x1F100, 0x1F1FF), (0x1FBF0, 0x1FBF9))),
+).filter(lambda c: _latin(commune_key(f"a{c}b")))
+
+
+@settings(max_examples=examples(100), deadline=None)
+@given(name=st.lists(st.one_of(_LOOKALIKES, st.sampled_from(["st", " ", "-", "oe", "é"])),
+                     max_size=12).map("".join))
+def test_python_and_sql_give_any_lookalike_name_the_same_key(name):
+    assert _sql_and_python_differ([name]) == []
+
+
 def test_the_table_of_spellings_is_what_fold_makes_of_each_character():
     """Built at import, so called here: DuckDB's side of `commune_key`."""
     table = duck._spelled_out()

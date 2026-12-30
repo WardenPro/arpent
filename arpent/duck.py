@@ -229,13 +229,16 @@ def commune_key(name: Optional[str]) -> str:
 
     What it leaves alone: « St » is not spelled out (`insee.normalize_name`
     does it for the ads), and « æ », which no commune of France is written
-    with, is not unfolded. The characters Unicode keeps for compatibility
-    (« ﬁ », « ² », full width) are spelled out on both sides for the Latin
-    script (`_COMPATIBILITY_BLOCKS`); DuckDB does not fold the other scripts
-    as Python does, and no name of a commune is written in one.
+    with, is not unfolded. Whatever reads in Latin reads alike on both sides:
+    the characters Unicode keeps for compatibility (« ﬁ », « ² », « ㎡ ») are
+    spelled out for DuckDB too (`_COMPATIBILITY_BLOCKS`), and every mark is
+    dropped, as `strip_accents` does, not only those `fold` calls combining
+    (the selector that makes an emoji of « ❤ »). DuckDB does not fold the other
+    scripts as Python does, and no name of a commune is written in one.
     """
+    key = "".join(c for c in fold(name) if not unicodedata.category(c).startswith("M"))
     # `fold` already made a plain hyphen of the one that does not break (U+2011).
-    return re.sub(r"[-'’\u2010\s]+", " ", fold(name).replace("œ", "oe")).strip()
+    return re.sub(r"[-'’\u2010\s]+", " ", key.replace("œ", "oe")).strip()
 
 
 # What `\s` is to Python, for RE2: its `[:space:]` is ASCII only, `\p{Z}` adds
@@ -244,11 +247,17 @@ def commune_key(name: Optional[str]) -> str:
 _SEPARATORS_SQL = r"[-''’\x{2010}\x{2011}[:space:]\p{Z}\x{1c}-\x{1f}\x{85}]+"
 
 
-# Where a Latin text holds characters that NFKD (`text.fold`) spells out and
-# DuckDB's `strip_accents` leaves as they are: signs and ligatures of Latin,
-# punctuation, superscripts, letter-like signs, full width.
-_COMPATIBILITY_BLOCKS = (range(0xA0, 0x250), range(0x2000, 0x20A0), range(0x2100, 0x2190),
-                         range(0xFB00, 0xFB07), range(0xFF00, 0xFF5F))
+# Where Unicode holds the characters that NFKD (`text.fold`) spells in Latin and
+# DuckDB's `strip_accents` leaves as they are: ligatures, superscripts, circled
+# and squared signs (« ㎡ »), full width, the letters of formulas. A test asks
+# both sides about every character there is, and names any left out of these.
+_COMPATIBILITY_BLOCKS = (
+    range(0xA0, 0x250), range(0x2B0, 0x2E4), range(0x37A, 0x386), range(0x1D00, 0x20A9),
+    range(0x2100, 0x2190), range(0x2460, 0x24EB), range(0x2A74, 0x2C7E), range(0x3000, 0x3001),
+    range(0x309B, 0x309D), range(0x3250, 0x3260), range(0x32B1, 0x32D0), range(0x3371, 0x3400),
+    range(0xA7F2, 0xA7FA), range(0xFB00, 0xFB2A), range(0xFC5E, 0xFC64), range(0xFE10, 0xFFE6),
+    range(0x10783, 0x107BA), range(0x1D400, 0x1D800), range(0x1F100, 0x1F191),
+    range(0x1FBF0, 0x1FBFA))
 
 
 def _spelled_out() -> dict[str, str]:
