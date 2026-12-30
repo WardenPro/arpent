@@ -161,8 +161,9 @@ def _section(code: str, kind: str) -> dict[str, Any]:
                       "FROM dvf_sections WHERE code = ? AND kind = ?", (code, kind))
         years = query("SELECT year, n, median_ppsqm FROM dvf_sections_year "
                       "WHERE code = ? AND kind = ? ORDER BY year", (code, kind))
-        names = query(f"SELECT {usual('commune')} AS commune FROM dvf_sections WHERE code = ?",
-                      (code,))  # nosec B608 — a fixed column
+        # B608: `usual` is given a fixed column, nothing comes from outside.
+        named = f"SELECT {usual('commune')} AS commune FROM dvf_sections WHERE code = ?"  # nosec B608
+        names = query(named, (code,))
     except duckdb.CatalogException as exc:
         raise RuntimeError("sections cadastrales non construites") from exc
     commune = names[0]["commune"] if names else None
