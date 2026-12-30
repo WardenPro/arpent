@@ -17,7 +17,15 @@ import time
 from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
+from ..duck import (
+    as_bool,
+    commune_key,
+    commune_match,
+    comparable_sql,
+    furnished_sql,
+    has_listing_column,
+    query,
+)
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -231,7 +239,10 @@ _LISTING_CELL_SQL = """
 WITH pts AS (
     SELECT lat, lng, price, surface, mileage_km, year, city, insee_code,
            property_type, {state} AS state,
-           CASE WHEN surface > 0 THEN price / surface END AS ppsqm
+           -- What the cell's prices are read from: a viager or a placeholder is
+           -- counted in `n` and priced in none.
+           CASE WHEN {comparable} THEN price END AS asked,
+           CASE WHEN surface > 0 AND {comparable} THEN price / surface END AS ppsqm
     FROM lbc.listings
     WHERE removed_at IS NULL AND price IS NOT NULL
       AND lat IS NOT NULL AND lng IS NOT NULL
@@ -242,9 +253,9 @@ WITH pts AS (
 SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
        h3_cell_to_lat(cell) AS lat, h3_cell_to_lng(cell) AS lng,
        count(*)                           AS n,
-       median(price)                      AS median_price,
-       quantile_cont(price, 0.25)         AS p25_price,
-       quantile_cont(price, 0.75)         AS p75_price,
+       median(asked)                      AS median_price,
+       quantile_cont(asked, 0.25)         AS p25_price,
+       quantile_cont(asked, 0.75)         AS p75_price,
        median(ppsqm)                      AS median_ppsqm,
        quantile_cont(ppsqm, 0.25)         AS p25_ppsqm,
        quantile_cont(ppsqm, 0.75)         AS p75_ppsqm,
@@ -261,7 +272,7 @@ GROUP BY cell
 
 def _listing_cell_sql(where: str, res: int) -> str:
     return _LISTING_CELL_SQL.format(
-        where=where, res=int(res), state=furnished_sql(),
+        where=where, res=int(res), state=furnished_sql(), comparable=comparable_sql(),
         # equivalent mutant: DuckDB ignores identifier case
         split=yields.split_columns("ppsqm", "state"))
 
@@ -412,18 +423,6 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 # a substring one would let "A" (DPE) match every letter-A-containing label.
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
 FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS, "furnished"}
-
-def comparable_sql() -> str:
-    """Whether an ad's price compares with others. For a sale, its price is not a
-    placeholder and the store read its words and found them ordinary (`sale_read`): what
-    warns is written once, in `scoring.sale_warning`. A sale not read yet, or read with
-    other rules, compares with none until the store reads it (`store.read_sales`), and so
-    does every sale of a file not migrated to v10 yet, which the site opens read-only."""
-    ordinary = (f"sale_read = '{scoring.ORDINARY_WORDS}'"
-                # equivalent mutant: SQL keywords are case-insensitive
-                if has_listing_column("sale_read") else "false")
-    return f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {ordinary}))"
-
 
 # {comparable}: filled by `sort_sql`.
 _PPSQM = "CASE WHEN surface > 0 AND {comparable} THEN price / surface END"

@@ -185,7 +185,7 @@ def _cached_listings(
     Read through `duck` rather than the map's module: the same joined read
     model, without importing the web package into the MCP server.
     """
-    from .duck import as_bool, furnished_sql, query
+    from .duck import as_bool, comparable_sql, furnished_sql, query
     from .yields import furnished_where
 
     dlat = radius_m / market.M_PER_DEG_LAT
@@ -206,14 +206,16 @@ def _cached_listings(
     conditions = " AND ".join(where)
     rows = query(
         f"""SELECT id, kind, property_type, title, price, surface, rooms, dpe,
-                   city, url, first_seen_at, last_seen_at, {furnished_sql()} AS furnished
+                   city, url, first_seen_at, last_seen_at, {furnished_sql()} AS furnished,
+                   {comparable_sql()} AS comparable
             FROM lbc.listings WHERE {conditions}{only}
             ORDER BY last_seen_at DESC LIMIT {int(limit)}""",
         tuple(params),
     )
     for r in rows:
         r["furnished"] = as_bool(r["furnished"])
-    prices = [r["price"] for r in rows if r.get("price")]
+    # `pop` first: the column is for the median, not for the ads listed.
+    prices = [r["price"] for r in rows if r.pop("comparable") and r.get("price")]
     return {
         "n": len(rows),
         "median_price": round(sorted(prices)[len(prices) // 2]) if prices else None,
@@ -232,7 +234,8 @@ def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = No
     The ads' answer to DVF: what sellers asked around here this year, active or
     gone, where DVF says what buyers paid, a year or more ago. A removed ad's
     last price is an asking price, not a sale; `removed_median_days` says how
-    fast they went, from the site's publication date when it is known.
+    fast they went, from the site's publication date when it is known. A sale whose
+    price compares with no other (`duck.comparable_sql`) is counted, not priced.
 
     Rentals come with `by_furnishing`, or are kept to the side asked for, and
     those of homes within the €/m² band of the yields: a holiday let priced by
@@ -240,10 +243,11 @@ def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = No
     a plot, which that band does not describe.
     """
     from . import yields
-    from .duck import has_listing_column, query, started_at_sql
+    from .duck import comparable_sql, has_listing_column, query, started_at_sql
     from .store import NO_PHOTO, market_window_sql
 
     started = started_at_sql()
+    comparable = comparable_sql()
     # An ad taken off for want of a photo: its price counts, how fast it went is unknown.
     # equivalent mutant: SQL keywords and column names are case-insensitive
     left = "removed_at IS NOT NULL" + (f" AND check_status IS DISTINCT FROM '{NO_PHOTO}'"
@@ -264,8 +268,8 @@ def _asking_12m(where: list[str], params: list[Any], *, kind: Optional[str] = No
     row = query(
         f"""SELECT count(*) FILTER (WHERE removed_at IS NULL) AS n_active,
                    count(*) FILTER (WHERE removed_at IS NOT NULL) AS n_removed,
-                   median(price) AS median_price,
-                   median(price / surface) FILTER (WHERE surface > 0) AS median_ppsqm,
+                   median(price) FILTER (WHERE {comparable}) AS median_price,
+                   median(price / surface) FILTER (WHERE surface > 0 AND {comparable}) AS median_ppsqm,
                    median((removed_at - {started}) / 86400.0)
                        FILTER (WHERE {left}) AS removed_median_days
                    {split}

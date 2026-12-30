@@ -396,7 +396,7 @@ def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, ex
     or read with other rules, compares with none, whatever its words."""
     import duckdb
 
-    from arpent.web import data
+    from arpent import duck
 
     row = {"kind": "for_sale", "price": 90_000, "title": "Lot", "description": text}
     assert S.sale_warning(row) == expected
@@ -410,11 +410,11 @@ def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, ex
 
     ordinary = expected is None
     for migrated in (True, False):
-        monkeypatch.setattr(data, "has_listing_column", lambda name, there=migrated: there)
+        monkeypatch.setattr(duck, "has_listing_column", lambda name, there=migrated: there)
         for sale_read in (mark, None, "00000000:0", "00000000:1"):
             compares = migrated and ordinary and sale_read == mark
             # NULL, for a sale not read, leaves it out as false does.
-            assert (ask(data.comparable_sql(), sale_read) is True) is compares, (migrated, sale_read)
+            assert (ask(duck.comparable_sql(), sale_read) is True) is compares, (migrated, sale_read)
 
 
 def test_an_ad_repeating_a_denied_mention_stays_linear():

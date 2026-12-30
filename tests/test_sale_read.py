@@ -11,7 +11,7 @@ import sys
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from arpent import duck, logs, scoring, server, store
+from arpent import dossier, duck, logs, scoring, server, store
 from arpent.schemas import Listing, Money
 from arpent.tools import cache_search
 from arpent.tools.cache_search import CacheQuery
@@ -188,7 +188,7 @@ def test_the_price_per_m2_sort_puts_the_prices_that_do_not_compare_last(sales):
 def test_a_file_without_the_column_is_searched_all_the_same(sales, monkeypatch):
     """The site opens the file read-only, maybe before the store migrated it."""
     sales(lue_plain=WARNED, lue_viager=ORDINARY)
-    for module in (cache_search, data):
+    for module in (cache_search, data, duck):
         monkeypatch.setattr(module, "has_listing_column", lambda name: name != "sale_read")
     asked = []
     query = cache_search.query
@@ -635,3 +635,49 @@ def test_every_sale_of_the_demo_is_read(tmp_path):
     sales_ = [r[0] for r in conn.execute("SELECT id FROM listings WHERE kind = 'for_sale'")]
     conn.close()
     assert sales_ and all(marks_[i] in (ORDINARY, WARNED) for i in sales_)
+
+
+# ---------------------------------------------------------------- every median
+
+FAR_LAT, FAR_LNG = LAT + 1.0, LNG + 1.0  # no other ad of the world is there
+
+
+def a_street_of_sales(path, *, odd: bool) -> None:
+    """Two ordinary sales of 2 000 and 2 400 €/m², and on `odd`, a viager and a
+    placeholder price beside them."""
+    there = {"lat": FAR_LAT, "lng": FAR_LNG, "surface": 50.0}
+    rows = [_row("far-low", price=100_000.0, **there), _row("far-high", price=120_000.0, **there)]
+    if odd:
+        rows = [_row("far-viager", price=1_000.0, description="Viager occupé", **there),
+                _row("far-euro", price=1.0, **there)]
+    _insert(path, rows)
+    duck.close()
+
+
+def test_the_mesh_of_the_ads_prices_only_the_sales_that_compare(stored):
+    def cell() -> dict:
+        box = (FAR_LNG - 0.05, FAR_LAT - 0.05, FAR_LNG + 0.05, FAR_LAT + 0.05)
+        [feature] = data.listing_cells(box, 7, kind="for_sale")["features"]
+        return {k: v for k, v in feature["properties"].items() if "price" in k or "ppsqm" in k or k == "n"}
+
+    a_street_of_sales(stored, odd=False)
+    before_odd = cell()
+    assert (before_odd["median_price"], before_odd["median_ppsqm"]) == (110_000, 2_200)
+    a_street_of_sales(stored, odd=True)
+    # All four are ads of the cell; two of them say what a sale is asked there.
+    assert cell() == {**before_odd, "n": 4}
+
+
+def test_the_dossier_prices_only_the_sales_that_compare(stored):
+    def held() -> dict:
+        return dossier._cached_listings(FAR_LAT, FAR_LNG, 1_000, None, "for_sale", 10)
+
+    a_street_of_sales(stored, odd=False)
+    before_odd = held()
+    a_street_of_sales(stored, odd=True)
+    after = held()
+    assert after["n"] == 4 and after["asking_12m"]["n_active"] == 4
+    for part in (lambda d: d, lambda d: d["asking_12m"]):
+        assert part(after)["median_price"] == part(before_odd)["median_price"]
+    assert after["asking_12m"]["median_ppsqm"] == before_odd["asking_12m"]["median_ppsqm"] == 2_200
+    assert [set(item) for item in after["items"]] == [set(before_odd["items"][0])] * 4
