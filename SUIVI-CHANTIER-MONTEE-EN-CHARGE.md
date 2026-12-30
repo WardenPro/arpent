@@ -4,7 +4,25 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 30 décembre 2026, 17 h 20 UTC (prime sur tout le reste de la note)
+## Mise à jour du 30 décembre 2026, 18 h 40 UTC (prime sur tout le reste de la note)
+
+Le propriétaire a dit **oui aux cinq PR** ; elles sont ouvertes, la session y est abonnée,
+et ce oui vaut pour pousser les correctifs et fusionner en squash dès que tout est vert.
+
+| PR | Branche | Tête poussée | Sujet |
+|---|---|---|---|
+| #250 | `claude/annonces-notees-lentes` | `8865ccf` | liste triée par décote plus rapide |
+| #251 | `claude/ventes-non-lues-mention` | `06057f4` | mention des ventes pas encore analysées |
+| #252 | `claude/contraste-pastilles-theme-clair` | `227ab2d` | contraste des textes de couleur |
+| #253 | `claude/verrou-lache-entre-essais` | `07b28aa` | verrou rendu pendant l'attente d'un autre programme |
+| #254 | `claude/tests-instables-sous-charge` | `26d40ab` | trois tests instables sous charge |
+
+Après chaque fusion, raccorder les autres à `main` par une fusion (jamais de rebase).
+Conflit probable : `arpent/store.py` entre #251 et #253 (`read_sales`). Descriptions des
+PR dans le scratchpad `pr/` (`lente.md`, `mention.md`, `contraste.md`, `verrou2.md`,
+`instables.md`). `verify.py` complet et la mutation locale n'ont pas été lancés : la CI tranche.
+
+## Mise à jour du 30 décembre 2026, 17 h 20 UTC (dépassée par celle de 18 h 40 pour les PR)
 
 **`main` est à `bf0446c`** : la PR #239 (communes : ligatures, libellés lus par DuckDB,
 même repli des caractères en Python et en SQL) est fusionnée. **Aucune PR ouverte.**
