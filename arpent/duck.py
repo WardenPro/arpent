@@ -18,12 +18,10 @@ from __future__ import annotations
 import logging
 import os
 import re
-import sqlite3
 import threading
 import time
 import unicodedata
 from contextlib import closing
-from pathlib import Path
 from typing import Any, Literal, Optional
 
 from .duckdb_ext import load_extension
@@ -130,13 +128,18 @@ def _equip(con: Any) -> None:
     # the one a reference read does on its cursor included.
     if not os.path.exists(LISTINGS_DB):
         return
+    _attach_listings(con)
+    _equipped = con
+
+
+def _attach_listings(con: Any) -> None:
+    """The listings cache, as `lbc`, through DuckDB's sqlite scanner."""
     # READ_ONLY so a read can never take a write lock away from the MCP
     # server while it is caching a scrape.
     # ATTACH does not accept a bound parameter. Escape the SQL literal: the
     # path is configurable and may contain an apostrophe (or SQL syntax).
     path_literal = str(LISTINGS_DB).replace("'", "''")
     con.execute(f"ATTACH '{path_literal}' AS lbc (TYPE sqlite, READ_ONLY)")
-    _equipped = con
 
 
 class _Read:
@@ -432,28 +435,88 @@ def commune_match(column: Literal["commune", "city"]) -> str:
 
 
 # The town of each label of the listings cache, kept for the process and read
-# again once anyone, in any process, has committed to the file: `PRAGMA
-# data_version` of a connection that never writes says so.
+# again once the file or its write-ahead log has changed, whoever wrote.
+#
+# Never through Python's `sqlite3`: DuckDB's sqlite scanner is a second copy of
+# SQLite, and the locks of a file are held by the process, so neither copy sees
+# the other's. A Python connection kept open here (for `PRAGMA data_version`)
+# had the files of its write-ahead log truncated or removed under it: the
+# process died of a bus error, or the next write of the store failed with « disk
+# I/O error ».
 _Labels = dict[str, tuple[str, str]]  # label -> (town, the city of an arrondissement)
-_watched: Optional[tuple[tuple[str, int], Any]] = None  # (file, its connection)
-_labels: tuple[Optional[int], _Labels] = (None, {})  # (data_version, labels)
+_Stamp = tuple[Any, ...]
+_labels: tuple[Optional[_Stamp], _Labels] = (None, {})  # (the file's stamp, labels)
 _labels_lock = threading.Lock()
+# A file written this recently is read again: two writes within one tick of its
+# clock can leave the same stamp.
+_SETTLED_NS = 100_000_000
+
+
+def _listings_stamp() -> Optional[tuple[_Stamp, int]]:
+    """What changes with every commit to the listings cache, and when it last
+    did; None without a file. `stat` only: opening and closing one of these files
+    would drop the locks this process holds on it."""
+    path = str(LISTINGS_DB)
+    try:
+        db = os.stat(path)
+    except OSError:
+        return None
+    stamp: _Stamp = (db.st_ino, db.st_size, db.st_mtime_ns)
+    written = db.st_mtime_ns
+    try:
+        wal = os.stat(path + "-wal")
+    except OSError:
+        return stamp, written
+    # An empty log holds no write: every reader creates and removes one.
+    if wal.st_size:
+        stamp += (wal.st_ino, wal.st_size, wal.st_mtime_ns)
+        written = max(written, wal.st_mtime_ns)
+    return stamp, written
+
+
+# A connection to a database in memory, for the labels alone: neither the shared
+# one, which needs a DVF file, nor the callers' `query`. Kept, because loading
+# the scanner into a new database costs hundreds of milliseconds. Used under
+# `_labels_lock`; it holds no file between two reads.
+_private: Any = None
+
+
+def _labels_connection() -> Any:
+    global _private
+    if _private is None:
+        import duckdb
+
+        con = duckdb.connect()
+        load_extension(con, "sqlite")
+        _private = con
+    return _private
+
+
+def _stored_labels() -> list[str]:
+    """Every label `listings.city` holds, read by DuckDB."""
+    con = _labels_connection()
+    _attach_listings(con)
+    try:
+        # A file nothing has written the ads to yet holds no label.
+        # equivalent mutant: SQL keywords and column names are case-insensitive
+        if not con.execute("SELECT 1 FROM duckdb_tables() WHERE database_name = 'lbc' "
+                           "AND table_name = 'listings'").fetchall():
+            return []
+        # equivalent mutant: SQL keywords and column names are case-insensitive
+        return [city for city, in con.execute(
+            "SELECT DISTINCT city FROM lbc.listings WHERE city IS NOT NULL").fetchall()]
+    finally:
+        con.execute("DETACH lbc")
 
 
 def _label_keys(labels: list[str]) -> _Labels:
-    """The two town keys (`town_sql`) of each label, on a connection of its own:
-    neither the shared one, which needs a DVF file, nor the callers' `query`."""
-    import duckdb
-
+    """The two town keys (`town_sql`) of each label."""
     town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
     parent = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
-    con = duckdb.connect()
-    try:
-        # B608: two fixed fragments, the labels are bound.
-        rows = con.execute(f"SELECT city, {town}, {parent} FROM (SELECT unnest(?) AS city)",  # nosec B608
-                           [labels]).fetchall()
-    finally:
-        con.close()
+    # B608: two fixed fragments, the labels are bound.
+    rows = _labels_connection().execute(
+        f"SELECT city, {town}, {parent} FROM (SELECT unnest(?) AS city)",  # nosec B608
+        [labels]).fetchall()
     return {label: (key, city) for label, key, city in rows}
 
 
@@ -462,35 +525,21 @@ def town_labels() -> _Labels:
 
     A label's keys are computed once: `town_sql` costs some microseconds a row
     and a cache holds thousands of labels, few of them new after a scrape."""
-    global _watched, _labels
+    global _labels
     with _labels_lock:
-        try:
-            file = (str(LISTINGS_DB), os.stat(LISTINGS_DB).st_ino)
-        except OSError:
-            return {}
-        if _watched is None or _watched[0] != file:
-            if _watched is not None:
-                _watched[1].close()
-            # The open connection pins the inode: a new file cannot take it.
-            uri = Path(LISTINGS_DB).resolve().as_uri() + "?mode=ro"
-            _watched = (file, sqlite3.connect(uri, uri=True, check_same_thread=False))
-            _labels = (None, {})
-        con = _watched[1]
         # Before reading: a commit in between is then seen at the next call.
-        version = con.execute("PRAGMA data_version").fetchone()[0]
-        if _labels[0] != version:
-            # A file nothing has written the ads to yet holds no label.
-            # equivalent mutant: SQL keywords and column names are case-insensitive
-            if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'listings'").fetchall():
-                return {}
-            # equivalent mutant: SQL keywords and column names are case-insensitive
-            stored = [city for city, in con.execute(
-                "SELECT DISTINCT city FROM listings WHERE city IS NOT NULL")]
+        found = _listings_stamp()
+        if found is None:
+            return {}
+        stamp, written = found
+        if _labels[0] != stamp:
+            stored = _stored_labels()
             known = _labels[1]
             new = [label for label in stored if label not in known]
             if new:
                 known = known | _label_keys(new)
-            _labels = (version, {label: known[label] for label in stored})
+            settled = time.time_ns() - written >= _SETTLED_NS
+            _labels = (stamp if settled else None, {label: known[label] for label in stored})
         return _labels[1]
 
 

@@ -298,8 +298,8 @@ def _dvf_connection(monkeypatch):
 
     `monkeypatch` is asked for so that this closes before it undoes anything.
 
-    What `duck` keeps of the files it read (commune names, town labels and the
-    connection that watches them) is dropped too: each test reads its own.
+    What `duck` keeps of the files it read (commune names, town labels) is
+    dropped too: each test reads its own.
     """
     from arpent import duck
 
@@ -311,9 +311,7 @@ def _dvf_connection(monkeypatch):
         # What a failed test left counted is not the next test's to wait for.
         duck._running.clear()
         duck._closing = 0
-        if duck._watched is not None:
-            duck._watched[1].close()
-        duck._watched, duck._labels, duck._names = None, (None, {}), None
+        duck._labels, duck._names = (None, {}), None
 
 
 def pytest_sessionfinish(session, exitstatus):

@@ -15,10 +15,14 @@ réseau.
 from __future__ import annotations
 
 import copy
+import os
 import re
 import sqlite3
+import subprocess
+import sys
 import time
 import unicodedata
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -1164,6 +1168,139 @@ def test_another_cache_file_has_its_own_labels(labelled, tmp_path, monkeypatch):
     # are read, without opening DuckDB again.
     cache(tmp_path / "newer.db", 501, "Orvault 44700").replace(other)
     assert _matched("Orvault") == {"501"} and set(duck.town_labels()) == {"Orvault 44700"}
+
+
+# DuckDB reads the cache with a second copy of SQLite, and closing a file there
+# drops the locks this process holds on it: another program (the worker, the MCP
+# server) then takes itself for alone and removes the write-ahead log. A Python
+# connection kept open here kept using that log, and the store's next write
+# failed. In a process of its own, with the real scanner, as the site runs.
+_AFTER_A_READ_OF_THE_TOWNS = """
+import os, subprocess, sys
+import duckdb, pytest
+from tests import h3_shim
+duckdb.connect(os.environ["DVF_DB_PATH"]).close()
+h3_shim.install(pytest.MonkeyPatch())
+from arpent import duck
+from tests.test_commune_names import _lbc_rental, _publish
+
+def found():
+    named, params = duck.town_match("Nantes")
+    return len(duck.query(f"SELECT id FROM lbc.listings WHERE {named}", tuple(params)))
+
+# The other program: it opens the cache, reads and closes it.
+other = ("import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
+         "print(c.execute('SELECT count(*) FROM listings').fetchone()[0]); c.close()")
+for n in range(1, 5):
+    _publish("44", _lbc_rental(n, f"Nantes 4400{n}"))
+    assert found() == n, (n, found())
+    seen = subprocess.run([sys.executable, "-c", other, str(duck.LISTINGS_DB)],
+                          capture_output=True, text=True, check=True).stdout
+    assert int(seen) == n, (n, seen)
+"""
+
+
+def test_the_store_still_writes_after_the_towns_were_read(tmp_path):
+    env = os.environ | {"ARPENT_CACHE_DB": str(tmp_path / "listings.db"),
+                        "DVF_DB_PATH": str(tmp_path / "dvf.duckdb")}
+    # A fixed script, run by this interpreter.
+    ran = subprocess.run([sys.executable, "-c", _AFTER_A_READ_OF_THE_TOWNS],  # nosec B603
+                         cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True,
+                         timeout=120)
+    assert ran.returncode == 0, ran.stderr[-2000:]
+
+
+def _aged(path, seconds: int = 60) -> None:
+    """Last written `seconds` ago."""
+    then = time.time_ns() - seconds * 10**9
+    os.utime(path, ns=(then, then))
+
+
+@pytest.fixture
+def stamped(tmp_path, monkeypatch):
+    """A cache file and its log as `stat` sees them: nothing opens them."""
+    db, wal = tmp_path / "listings.db", tmp_path / "listings.db-wal"
+    db.write_bytes(b"db")
+    _aged(db)
+    monkeypatch.setattr(duck, "LISTINGS_DB", db)
+    return db, wal
+
+
+def test_the_stamp_of_the_cache_changes_with_the_file_and_with_its_log(stamped):
+    db, wal = stamped
+    seen = [duck._listings_stamp()]
+
+    def changed() -> bool:
+        seen.append(duck._listings_stamp())
+        return seen[-1][0] != seen[-2][0]
+
+    assert not changed()
+    # An empty log holds no write: every reader creates one and removes it.
+    wal.touch()
+    assert not changed()
+    wal.write_bytes(b"frame")
+    _aged(wal, 50)
+    assert changed()
+    # Written over in place, as a log restarted after a checkpoint is.
+    _aged(wal, 40)
+    assert changed()
+    then = wal.stat().st_mtime_ns
+    wal.write_bytes(b"frames!")
+    os.utime(wal, ns=(then, then))
+    assert changed()
+    other = wal.with_name("other-wal")
+    other.write_bytes(b"frames?")
+    os.utime(other, ns=(then, then))
+    other.replace(wal)
+    assert changed()
+    wal.unlink()
+    assert changed()
+    # The file itself: its date, its size, then another file under its name.
+    _aged(db, 30)
+    assert changed()
+    then = db.stat().st_mtime_ns
+    db.write_bytes(b"longer")
+    os.utime(db, ns=(then, then))
+    assert changed()
+    other = db.with_name("other.db")
+    other.write_bytes(b"others")
+    os.utime(other, ns=(then, then))
+    other.replace(db)
+    assert changed()
+    db.unlink()
+    assert duck._listings_stamp() is None
+
+
+def test_the_cache_was_last_written_when_its_file_or_its_log_was(stamped):
+    db, wal = stamped
+    assert duck._listings_stamp()[1] == db.stat().st_mtime_ns
+    wal.write_bytes(b"frame")
+    _aged(wal, 10)
+    assert duck._listings_stamp()[1] == wal.stat().st_mtime_ns
+    _aged(wal, 90)
+    assert duck._listings_stamp()[1] == db.stat().st_mtime_ns
+
+
+def test_the_labels_are_read_again_only_once_the_file_may_have_changed(stamped, monkeypatch):
+    db, _ = stamped
+    reads: list[int] = []
+    monkeypatch.setattr(duck, "_stored_labels", lambda: reads.append(1) or ["Nantes 44000"])
+    written = db.stat().st_mtime_ns
+    # Written too recently to tell a second write of the same tick: read each time.
+    monkeypatch.setattr(duck.time, "time_ns", lambda: written + duck._SETTLED_NS - 1)
+    for _ in range(3):
+        assert set(duck.town_labels()) == {"Nantes 44000"}
+    assert len(reads) == 3
+    # Settled: read once more, then kept.
+    monkeypatch.setattr(duck.time, "time_ns", lambda: written + duck._SETTLED_NS)
+    for _ in range(3):
+        assert set(duck.town_labels()) == {"Nantes 44000"}
+    assert len(reads) == 4
+    _aged(db, 30)
+    monkeypatch.undo()
+    monkeypatch.setattr(duck, "_stored_labels", lambda: reads.append(1) or [])
+    monkeypatch.setattr(duck, "LISTINGS_DB", db)
+    assert duck.town_labels() == {} and len(reads) == 5
 
 
 def test_without_a_cache_file_no_label_is_known(tmp_path, monkeypatch):
