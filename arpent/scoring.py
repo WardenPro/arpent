@@ -83,8 +83,6 @@ def _rule(flag: str, factor: float, pattern: str, note: str, unless: Optional[st
 # the mention, give or take the small words listed here: in « pas de clé, ne
 # démarre pas » or « non viabilisé, loué » it is about something else. A line
 # break ends its reach too, so « Ascenseur : non » cannot deny the next line.
-#
-# Plain strings with no lookaround: web/data.py runs them in DuckDB (RE2) too.
 _GAP = r"(?:[^\S\r\n]+|-)"
 NEGATION = (
     r"(?:\b(?:non|pas|jamais|aucune?s?|sans|ni|hors|rien|z[ée]ro|(?:libre|exempte?|franc)\s+de)"
@@ -293,9 +291,10 @@ def sale_warning(row: dict) -> Optional[str]:
     return None
 
 
-# Names the words above. A mark left by other words is not read (`web.data.comparable_sql`)
-# and is replaced (`store._read_sales`), so a new wording needs no migration. Only words
-# count: after a change of the code of `sale_warning` or `_mention`, raise the "1" below.
+# Names the words above. A mark left by other words compares with no price
+# (`duck.comparable_sql`) until it is replaced (`store.read_sales`), so a new wording needs
+# no migration. Only words count: after a change of the code of `sale_warning` or
+# `_mention`, raise the "1" below.
 SALE_RULES = hashlib.sha256("\n".join([
     "1", BUYER_TITLE.pattern, *(p.pattern for p, _ in SPECIAL_SALES), NEGATION, ANSWERED_NO, OWNER_LEAVES,
 ]).encode()).hexdigest()[:8]

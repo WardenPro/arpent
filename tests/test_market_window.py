@@ -11,7 +11,7 @@ import time
 import duckdb
 import pytest
 
-from arpent import dossier, duck
+from arpent import dossier, duck, scoring
 
 DAY = 86400
 NOW = int(time.time())
@@ -23,8 +23,9 @@ def lbc(monkeypatch):
     con.execute("ATTACH ':memory:' AS lbc")
     con.execute("""CREATE TABLE lbc.listings (
         id VARCHAR, kind VARCHAR, property_type VARCHAR, price DOUBLE, surface DOUBLE,
-        lat DOUBLE, lng DOUBLE, first_seen_at BIGINT, posted_at BIGINT, removed_at BIGINT)""")
-    con.executemany("INSERT INTO lbc.listings VALUES (?,?,?,?,?,?,?,?,?,?)", [
+        lat DOUBLE, lng DOUBLE, first_seen_at BIGINT, posted_at BIGINT, removed_at BIGINT,
+        sale_read VARCHAR)""")
+    con.executemany("INSERT INTO lbc.listings VALUES (?,?,?,?,?,?,?,?,?,?,NULL)", [
         ("up", "for_sale", "house", 300_000, 100, 45.9, 6.1, NOW - 50 * DAY, NOW - 60 * DAY, None),
         # Published 40 days ago, gone 10 days ago: 30 days on the market.
         ("sold", "for_sale", "house", 200_000, 100, 45.9, 6.1, NOW - 35 * DAY, NOW - 40 * DAY,
@@ -37,6 +38,8 @@ def lbc(monkeypatch):
          NOW - 800 * DAY),
         ("elsewhere", "for_sale", "house", 900_000, 100, 48.0, 2.0, NOW - DAY, None, None),
     ])
+    # As the store leaves them: an unread sale is in no median.
+    con.execute("UPDATE lbc.listings SET sale_read = ?", [scoring.ORDINARY_WORDS])
     monkeypatch.setattr(duck, "_con", con)
     duck._columns_seen.clear()
     yield con

@@ -4,17 +4,21 @@ the words, nor the rules that read them."""
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
+import sys
 
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from arpent import duck, scoring, store
+from arpent import dossier, duck, logs, scoring, server, store
 from arpent.schemas import Listing, Money
 from arpent.tools import cache_search
 from arpent.tools.cache_search import CacheQuery
 from arpent.web import data
+from arpent.worker import __main__ as worker_main
 
+from .conftest import require_h3
 from .hypothesis_profiles import examples
 from .test_cache_search import NOW, explorer  # noqa: F401 — fixture re-export
 from .test_regression_listings import _insert, _row
@@ -152,12 +156,15 @@ def test_the_totals_use_what_the_store_read_without_reading_the_words(sales, mon
 
 
 @pytest.mark.parametrize("unread", [None, "00000000:0"])
-def test_an_ad_not_read_yet_is_read_by_the_search(sales, unread):
+def test_a_sale_not_read_yet_is_in_no_median_until_the_store_reads_it(sales, explorer, unread):  # noqa: F811
     sales(lue_plain=ORDINARY, lue_viager=unread)
     assert medians() == (100_000, 2_000)
-    # The other ad keeps its mark, whatever its words.
-    sales(lue_plain=WARNED, lue_viager=unread)
+    # Its words warn of nothing, and it waits all the same.
+    sales(lue_plain=unread, lue_viager=WARNED)
     assert medians() == (None, None)
+    store.read_sales(path=explorer / "listings.db")
+    duck.close()
+    assert medians() == (100_000, 2_000)
 
 
 def test_a_ranked_keyword_search_uses_the_marks_too(sales):
@@ -181,12 +188,15 @@ def test_the_price_per_m2_sort_puts_the_prices_that_do_not_compare_last(sales):
 def test_a_file_without_the_column_is_searched_all_the_same(sales, monkeypatch):
     """The site opens the file read-only, maybe before the store migrated it."""
     sales(lue_plain=WARNED, lue_viager=ORDINARY)
-    for module in (cache_search, data):
+    for module in (cache_search, data, duck):
         monkeypatch.setattr(module, "has_listing_column", lambda name: name != "sale_read")
     asked = []
     query = cache_search.query
     monkeypatch.setattr(cache_search, "query", lambda sql, params=(): asked.append(sql) or query(sql, params))
-    assert medians() == (100_000, 2_000)
+    # No mark to believe: no sale compares, whatever its words.
+    assert medians() == (None, None)
+    assert medians(sort="ppsqm_asc") == (None, None)
+    assert medians(q="annonce", sort="relevance") == (None, None)
     assert not [sql for sql in asked if "sale_read" in sql]
 
 
@@ -232,6 +242,7 @@ _WORDS = st.lists(
         "nue-propriété", "usufruit", "démembrement", "vente aux enchères", "licitation",
         "adjudication", "pas de", "sans", "aucun", "ni", ": non", "Cherche", "Recherche",
         "je cherche à acheter une", "appartement", "maison", "T3", "balcon", "\n", ".", ",",
+        "\xa0", "\u202f", "nue\xa0propriété", "Cherche\xa0appartement",
     ]) | st.text(max_size=6),
     max_size=10,
 ).flatmap(lambda words: st.sampled_from([" ", "", "\n"]).map(lambda gap: gap.join(words)))
@@ -280,9 +291,12 @@ def answers(ids=ASKED) -> dict:
 
 
 def before(ids=ASKED) -> dict:
-    """The answers of before: every word read again, whatever the store said of it."""
+    """The answers of before: every word read again for the warnings, whatever the store
+    said of it."""
+    warn = scoring.sale_warning
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(scoring, "ORDINARY_WORDS", "no mark is this")
+        patch.setattr(scoring, "sale_warning",
+                      lambda row: warn({k: v for k, v in row.items() if k != "sale_read"}))
         return answers(ids)
 
 
@@ -365,19 +379,21 @@ def test_the_answers_use_what_the_store_read_without_reading_the_words(stored):
 
 
 @pytest.mark.parametrize("stale", [None, "00000000:0"])
-def test_a_sale_not_read_yet_is_read_by_the_answer(stored, stale):
+def test_a_sale_not_read_yet_is_warned_by_the_answer_and_compares_with_none(stored, stale):
     write(stored, "UPDATE listings SET sale_read = ? WHERE kind = 'for_sale'", (stale,))
     now = answers()
     assert same(now, before())
     assert warnings(now["map"]["listings"])["lue_viager"] == "Viager"
+    assert compared("%") == set()
 
 
 def test_words_that_just_changed_are_read_again(stored):
-    """Changed by a program that does not read them: the trigger forgets the reading, and
-    the answer reads the new words until the store does."""
+    """Changed by a program that does not read them: the trigger forgets the reading. The
+    answer warns of the new words, and no median takes the sale until the store reads them."""
     write(stored, "UPDATE listings SET description = 'Vente en nue-propriété' WHERE id = 'lue_plain'")
     write(stored, "UPDATE listings SET description = 'Vente classique' WHERE id = 'lue_viager'")
     assert marks(stored)["lue_plain"] is None and marks(stored)["lue_viager"] is None
+    assert compared("lue_%") == {"lue_denied"}
     now = answers()
     assert same(now, before())
     assert warnings(now["cards"]) == {
@@ -392,13 +408,30 @@ def test_words_that_just_changed_are_read_again(stored):
     assert warnings(now["cards"])["lue_denied"] == "Vente aux enchères"
 
 
-def test_a_file_not_migrated_answers_the_same(stored, monkeypatch):
+def by_id(cards: list[dict]) -> str:
+    return json.dumps(sorted(cards, key=lambda c: c["id"]), ensure_ascii=False)
+
+
+def assert_same_but_for_the_sales_compared(old: dict, now: dict) -> None:
+    """A file not migrated says of each ad what a migrated one says. Only no sale compares
+    in SQL: none is in a median, and the price per m\u00b2 sort puts them all last."""
+    assert all(same(old[k], now[k]) for k in ("map", "unscored", "pages", "cards"))
+    assert by_id(old["ppsqm"]["listings"]) == by_id(now["ppsqm"]["listings"])
+    for k in ("discount", "relevance"):
+        assert old[k]["median_price"] is None and old[k]["median_ppsqm"] is None
+        assert same({**old[k], "median_price": 0, "median_ppsqm": 0},
+                    {**now[k], "median_price": 0, "median_ppsqm": 0})
+
+
+def test_a_file_not_migrated_warns_the_same_and_compares_no_sale(stored, monkeypatch):
     """The site opens the file read-only, maybe before the store added the column: it
-    must not name it, and reads the words as it always did."""
+    must not name it. The warnings read the words; SQL has no mark to believe."""
     now = answers()
+    assert now["discount"]["median_price"] is not None
     not_migrated(stored, monkeypatch)
     assert "sale_read" not in data.listing_columns()
-    assert same(answers(), now)
+    assert compared("%") == set()
+    assert_same_but_for_the_sales_compared(answers(), now)
 
 
 _AD = st.fixed_dictionaries({
@@ -409,35 +442,242 @@ _AD = st.fixed_dictionaries({
 })
 
 
+def comparable_in_python(fields: dict) -> bool:
+    return (fields["kind"] == "for_sale" and fields["price"] is not None
+            and scoring.sale_warning(fields) is None)
+
+
 @given(ads=st.lists(_AD, min_size=1, max_size=5), reworded=_AD, data_=st.data())
 @settings(max_examples=examples(6), deadline=None,
           suppress_health_check=[HealthCheck.function_scoped_fixture])
 def test_any_ads_get_the_answers_of_before(stored, ads, reworded, data_):
     """Any ads: as the store read them, in a file it has not migrated, then with words
-    changed behind its back. Five rounds of answers an example: a small budget."""
+    changed behind its back and read again. Five rounds of answers an example: a small
+    budget. SQL compares exactly the sales Python does not warn of, among those read."""
     ids = [f"any{i}" for i in range(len(ads))]
     write(stored, "DELETE FROM listings WHERE id LIKE 'any%'")
     _insert(stored, [_row(i, last_seen_at=NOW - 100 - n, **fields)
                      for n, (i, fields) in enumerate(zip(ids, ads, strict=True))])
-    with store._connect(stored) as conn:
-        store._read_sales(conn)
+    store.read_sales(path=stored)
+    duck.close()
     read = marks(stored)
     for i, fields in zip(ids, ads, strict=True):
         assert read[i] == (scoring.sale_mark(fields["title"], fields["description"])
                            if fields["kind"] == "for_sale" else None)
+    expected = {i for i, fields in zip(ids, ads, strict=True) if comparable_in_python(fields)}
+    assert compared("any%") == expected
     now = answers(ids)
     assert same(now, before(ids))
     with pytest.MonkeyPatch.context() as patch:
         not_migrated(stored, patch)
+        assert compared("any%") == set()
         old = answers(ids)
     duck.close()
-    # The price per m² sort of an unread file reads the words in SQL: not this change.
-    assert all(same(old[k], now[k]) for k in ("map", "unscored", "pages", "cards", "discount"))
+    assert_same_but_for_the_sales_compared(old, now)
 
     changed = data_.draw(st.sampled_from(ids))
     write(stored, "UPDATE listings SET title = ?, description = ? WHERE id = ?",
           (reworded["title"], reworded["description"], changed))
-    kept = (reworded["title"], reworded["description"]) == (
-        ads[ids.index(changed)]["title"], ads[ids.index(changed)]["description"])
+    duck.close()
+    was = ads[ids.index(changed)]
+    kept = (reworded["title"], reworded["description"]) == (was["title"], was["description"])
     assert kept or marks(stored)[changed] is None
+    assert compared("any%") == (expected if kept else expected - {changed})
     assert same(answers(ids), before(ids))
+
+    store.read_sales(path=stored)
+    duck.close()
+    now_words = {**was, "title": reworded["title"], "description": reworded["description"]}
+    assert compared("any%") == (expected - {changed}) | ({changed} if comparable_in_python(now_words) else set())
+
+
+# ---------------------------------------------------------------- never comparable
+#
+# What SQL compares must never be a sale the words warn of, whatever the file knows of
+# them. SQL once read them itself, and did not read them as Python does.
+
+# Warned by `sale_warning`, each written so that RE2 took it for ordinary words.
+MISREAD = {
+    "nbsp": ("T3", "Vente en nue\xa0propri\u00e9t\u00e9"),
+    "narrow-nbsp": ("T3", "Vente \u00e0\u202fterme"),
+    "nbsp-title": ("Cherche\xa0appartement", None),
+    "dotless-i": ("T3", "Vente en v\u0131ager"),
+    "dotted-I": ("T3", "VENTE EN V\u0130AGER"),
+}
+STATES = ["read", "unread", "stale", "not_migrated"]
+
+
+def compared(like: str = "odd-%") -> set[str]:
+    """The sales named `like` that SQL lets into the medians and the price per m\u00b2 sort."""
+    rows = duck.query(f"SELECT id FROM lbc.listings WHERE kind = 'for_sale' AND id LIKE ? "
+                      f"AND {data.comparable_sql()}", (like,))
+    return {r["id"] for r in rows}
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_a_sale_the_words_warn_of_never_compares(stored, monkeypatch, state):
+    _insert(stored, [_row(f"odd-{name}", title=title, description=description)
+                     for name, (title, description) in MISREAD.items()]
+            + [_row("odd-plain", title="T3", description="Balcon")])
+    for title, description in MISREAD.values():
+        assert scoring.sale_warning({"kind": "for_sale", "title": title, "description": description})
+    with store._connect(stored) as conn:
+        store._read_sales(conn)
+    duck.close()
+    if state in ("unread", "stale"):
+        write(stored, "UPDATE listings SET sale_read = ?",
+              (None if state == "unread" else "00000000:0",))
+    elif state == "not_migrated":
+        not_migrated(stored, monkeypatch)
+    assert compared() == ({"odd-plain"} if state == "read" else set())
+
+
+# ---------------------------------------------------------------- who reads them
+
+
+def unread_file(path, monkeypatch):
+    """A sale stored by a program that does not read it, in a file no one here has opened."""
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    store.upsert_listings([(ad("a", description="Balcon"), {"kind": "for_sale"}),
+                           (ad("b"), {"kind": "for_sale"})], path=path)
+    write(path, "UPDATE listings SET sale_read = NULL")
+
+
+def test_read_sales_reads_what_no_write_did_and_says_how_many(tmp_path, monkeypatch):
+    path = tmp_path / "l.db"
+    unread_file(path, monkeypatch)
+    assert store.read_sales() == 2
+    assert marks(path) == {"a": ORDINARY, "b": ORDINARY}
+    assert store.read_sales() == 0
+
+
+def test_no_one_changes_the_words_between_their_reading_and_the_mark(tmp_path, monkeypatch):
+    """The trigger would forget the old mark first, and the mark of the old words stay."""
+    path = tmp_path / "l.db"
+    unread_file(path, monkeypatch)
+    refused = []
+
+    def reading_meanwhile(title, description):
+        other = sqlite3.connect(path, timeout=0)
+        try:
+            other.execute("UPDATE listings SET description = 'Viager'")
+            other.commit()
+        except sqlite3.OperationalError as e:
+            refused.append(str(e))
+        finally:
+            other.close()
+        return scoring.sale_mark(title, description)
+
+    monkeypatch.setattr(store, "sale_mark", reading_meanwhile)
+    store.read_sales(path=path)
+    assert refused == ["database is locked"] * 2
+
+
+def test_the_worker_reads_the_sales_no_write_read(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "l.db"
+    unread_file(path, monkeypatch)
+    with caplog.at_level(logging.INFO, logger="arpent.worker"):
+        assert worker_main.sales_tick() == 2
+        assert worker_main.sales_tick() == 0
+    assert marks(path) == {"a": ORDINARY, "b": ORDINARY}
+    assert [r.getMessage() for r in caplog.records] == ["sales: 2 ad(s) read"]
+
+
+def test_the_worker_reads_the_sales_before_the_alerts_and_survives_a_failure(monkeypatch, caplog):
+    order = []
+
+    def locked():
+        order.append("sales")
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(worker_main, "sales_tick", locked)
+    monkeypatch.setattr(worker_main, "index_tick", lambda: order.append("words"))
+    monkeypatch.setattr(worker_main, "tick", lambda: order.append("alerts"))
+    monkeypatch.setattr(logs, "setup", lambda: None)  # caplog keeps its handler
+    worker_main.main(["--once"])
+    assert order == ["sales", "words", "alerts"]
+    assert "sales: pass failed: OperationalError" in [r.getMessage() for r in caplog.records]
+
+
+def test_the_mcp_server_reads_the_sales_of_old_rules_as_it_starts(tmp_path, monkeypatch):
+    """After a deployment with new words: the API waits for this server to answer
+    (deploy/compose.yml), so the site it opens has every sale read."""
+    path = tmp_path / "l.db"
+    unread_file(path, monkeypatch)
+    write(path, "UPDATE listings SET sale_read = '00000000:0'")
+    store._initialized.clear()  # a new process
+    started = []
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: started.append(marks_as_stored(path)))
+    monkeypatch.setattr(server, "_install_parent_death_signal", lambda: None)
+    monkeypatch.setattr(logs, "setup", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["arpent-mcp"])
+    server.main()
+    assert started == [{"a": ORDINARY, "b": ORDINARY}]
+
+
+def marks_as_stored(path) -> dict:
+    """`marks` without opening the file as the store does, which reads it."""
+    conn = sqlite3.connect(path)
+    try:
+        return dict(conn.execute("SELECT id, sale_read FROM listings"))
+    finally:
+        conn.close()
+
+
+def test_every_sale_of_the_demo_is_read(tmp_path):
+    """e2e/demo_world.py inserts its ads as no write of the store does."""
+    require_h3()
+    from e2e import demo_world
+
+    _, listings = demo_world.build(tmp_path)
+    marks_ = marks_as_stored(listings)
+    conn = sqlite3.connect(listings)
+    sales_ = [r[0] for r in conn.execute("SELECT id FROM listings WHERE kind = 'for_sale'")]
+    conn.close()
+    assert sales_ and all(marks_[i] in (ORDINARY, WARNED) for i in sales_)
+
+
+# ---------------------------------------------------------------- every median
+
+FAR_LAT, FAR_LNG = LAT + 1.0, LNG + 1.0  # no other ad of the world is there
+
+
+def a_street_of_sales(path, *, odd: bool) -> None:
+    """Two ordinary sales of 2 000 and 2 400 €/m², and on `odd`, a viager and a
+    placeholder price beside them."""
+    there = {"lat": FAR_LAT, "lng": FAR_LNG, "surface": 50.0}
+    rows = [_row("far-low", price=100_000.0, **there), _row("far-high", price=120_000.0, **there)]
+    if odd:
+        rows = [_row("far-viager", price=1_000.0, description="Viager occupé", **there),
+                _row("far-euro", price=1.0, **there)]
+    _insert(path, rows)
+    duck.close()
+
+
+def test_the_mesh_of_the_ads_prices_only_the_sales_that_compare(stored):
+    def cell() -> dict:
+        box = (FAR_LNG - 0.05, FAR_LAT - 0.05, FAR_LNG + 0.05, FAR_LAT + 0.05)
+        [feature] = data.listing_cells(box, 7, kind="for_sale")["features"]
+        return {k: v for k, v in feature["properties"].items() if "price" in k or "ppsqm" in k or k == "n"}
+
+    a_street_of_sales(stored, odd=False)
+    before_odd = cell()
+    assert (before_odd["median_price"], before_odd["median_ppsqm"]) == (110_000, 2_200)
+    a_street_of_sales(stored, odd=True)
+    # All four are ads of the cell; two of them say what a sale is asked there.
+    assert cell() == {**before_odd, "n": 4}
+
+
+def test_the_dossier_prices_only_the_sales_that_compare(stored):
+    def held() -> dict:
+        return dossier._cached_listings(FAR_LAT, FAR_LNG, 1_000, None, "for_sale", 10)
+
+    a_street_of_sales(stored, odd=False)
+    before_odd = held()
+    a_street_of_sales(stored, odd=True)
+    after = held()
+    assert after["n"] == 4 and after["asking_12m"]["n_active"] == 4
+    for part in (lambda d: d, lambda d: d["asking_12m"]):
+        assert part(after)["median_price"] == part(before_odd)["median_price"]
+    assert after["asking_12m"]["median_ppsqm"] == before_odd["asking_12m"]["median_ppsqm"] == 2_200
+    assert [set(item) for item in after["items"]] == [set(before_odd["items"][0])] * 4

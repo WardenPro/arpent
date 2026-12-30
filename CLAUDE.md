@@ -1,5 +1,21 @@
 # Arpent — MCP scraper immobilier & auto
 
+## Règle d'or : pour le moment, seulement l'immobilier
+
+Décision du propriétaire (30 décembre 2026) : tant qu'il ne dit pas le contraire,
+le travail porte sur les biens immobiliers (ventes, locations, terrains,
+parkings). L'auto est hors périmètre.
+
+- **Rien de neuf côté auto** : ni fonction, ni correctif, ni optimisation, ni
+  question au propriétaire sur les annonces de voitures.
+- **Un problème vu côté auto se note, sans plus** : une ligne dans le message de
+  fin de tâche, pas de sous-agent. C'est la seule exception à « Un problème vu
+  est un problème traité ».
+- **Le code auto existant reste en place** et ses tests restent verts : on ne le
+  supprime pas, on ne le désactive pas, et on n'y touche que si un changement
+  immobilier le casse.
+- **Dans un fichier ou une règle que les deux partagent**, l'immobilier décide.
+
 ## Code intelligence : utiliser CodeGraph en premier
 
 Ce dépôt est indexé par **CodeGraph** (`.codegraph/` à la racine). Pour comprendre,
