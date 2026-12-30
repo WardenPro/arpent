@@ -82,6 +82,22 @@ def test_a_waiting_side_is_not_overtaken() -> None:
     assert order == ["first", "python", "late"]
 
 
+def test_every_waiter_is_counted() -> None:
+    held = _Holder(dblock.DUCKDB)
+    assert held.entered()
+    waiters = [_Holder(dblock.PYTHON), _Holder(dblock.PYTHON)]
+    assert all(waiter.waits() for waiter in waiters)
+    held.leave()
+    for waiter in waiters:
+        assert waiter.entered()
+        waiter.leave()
+    # A count left wrong by two waiters would keep the next pair from running together.
+    one, two = _Holder(dblock.DUCKDB), _Holder(dblock.DUCKDB)
+    assert one.entered() and two.entered()
+    one.leave()
+    two.leave()
+
+
 def test_a_thread_enters_its_own_side_again_and_not_the_other() -> None:
     with dblock.using(dblock.DUCKDB):
         waiting = _Holder(dblock.PYTHON)
@@ -89,7 +105,7 @@ def test_a_thread_enters_its_own_side_again_and_not_the_other() -> None:
         with dblock.using(dblock.DUCKDB):  # past the waiter: it would wait for itself
             pass
         assert waiting.waits()
-        with pytest.raises(RuntimeError, match="both SQLite libraries"):
+        with pytest.raises(RuntimeError, match="^one thread cannot read listings.db with both SQLite libraries$"):
             dblock.acquire(dblock.PYTHON)
     assert waiting.entered()
     waiting.leave()
