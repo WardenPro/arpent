@@ -4,7 +4,32 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 30 décembre 2026, 12 h 45 UTC (prime sur tout le reste de la note)
+## Mise à jour du 30 décembre 2026, 14 h 35 UTC (prime sur tout le reste de la note)
+
+**`main` est à `7da259c`.** Fusionnées depuis 12 h 45 : WardenPro/arpent#245
+(`/legacy` sans MapLibre, `64d0627`), #246 (viagers hors des médianes, `7399ec1`),
+#247 (`/legacy` sur téléphone, `94c1fd8`), #248 (**verrou des deux bibliothèques
+SQLite**, `c0ff194`), #249 (garde-fous de `mutate_diff.py`, `7da259c`). Le
+propriétaire a dit « oui » aux trois dernières à 13 h 10.
+
+**Depuis #249, une justification `# equivalent mutant:` ne couvre qu'un endroit de
+sa ligne** ; pour plusieurs, écrire `# equivalent mutant (N): raison`. Essai réel
+fait après coup : une ligne à deux chaînes compte trois endroits (la valeur entière
+remplacée par `None` en est un).
+
+| PR / branche | État |
+|---|---|
+| WardenPro/arpent#239 `claude/communes-ligatures` | seule PR ouverte ; l'agent raccorde à `c0ff194` (verrou) puis rend son rapport, sans mutation locale ; **relire et rejouer le SIGBUS avant tout push** ; la CI dira les survivants |
+| `claude/verrou-lache-entre-essais` (locale) | suite du verrou, chez l'agent `a150a1c2c074ccab9` : pire attente de ~30 s à ~0,1 s ; montrer puis demander |
+| `claude/ventes-non-lues-mention` (locale) | chez son agent, code en cours, maquettes dans le scratchpad ; relire, montrer avant/après, demander |
+| `claude/annonces-notees-lentes` (locale) | mesure, chez son agent |
+| ClickHouse, voie A, `attente/modeles-voitures-depart` | en réserve / mise de côté, inchangé |
+
+**À dire au propriétaire s'il déploie :** le correctif SQLite n'est en production
+qu'après un déploiement de `main` (skill `maj-prod`) ; regarder aussi les fichiers
+`.SUSPECT` des sauvegardes.
+
+## Mise à jour du 30 décembre 2026, 12 h 45 UTC (dépassée par celle de 14 h 35 pour les PR)
 
 **Décisions du propriétaire (message « oui à tout… ») :** oui aux PR ventes
 comparables, viagers dans `listings_gap`/`listings_stats`, cartes non chargées,
