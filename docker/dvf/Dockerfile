@@ -8,6 +8,8 @@ RUN pip install --no-cache-dir duckdb==2.0.0
 
 WORKDIR /app
 COPY build_dvf.py /app/build_dvf.py
+# The name of each commune, for the sales, the grid and the sections.
+COPY build_names.py /app/build_names.py
 # H3 grid of the map (table dvf_h3), aggregated from the sales just ingested.
 COPY build_h3.py /app/build_h3.py
 # Cadastral sections: medians per section + Etalab outlines (~10 MB per department).

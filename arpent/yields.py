@@ -39,6 +39,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
+from .commune_names import reference_names, usual
 from .duck import (
     commune_key,
     dvf_named,
@@ -227,7 +228,7 @@ def cell_yields(
                          AND sale_ppsqm > 0
                     THEN rent_ppsqm * 12 * 100.0 / sale_ppsqm END AS yield_pct
         FROM joined
-        ORDER BY n_rent DESC, n_sales DESC
+        ORDER BY n_rent DESC, n_sales DESC, cell
         LIMIT {int(limit)}
     """
     params = [s, n, w, e, *(filters_params or []), int(res), s, n, w, e]
@@ -305,11 +306,13 @@ def commune_yield(
     where, params = commune_rentals(insee, city, property_type)
     where += furnished_where(furnished)
 
+    # equivalent mutant: DuckDB identifiers are case-insensitive, and the alias names the column
+    town, insee_code = usual("city"), usual("insee_code")
     rent = query(
         f"""SELECT count(*) AS n_rent, median(price / surface) AS rent_ppsqm,
                    median(price) AS rent_median, median(surface) AS rent_surface,
                    mode(property_type ORDER BY property_type) AS rent_type,
-                   any_value(city) AS city, any_value(insee_code) AS insee,
+                   {town} AS city, {insee_code} AS insee,
                    {split_columns()}
             FROM lbc.listings WHERE {where}""",
         tuple(params),
@@ -433,9 +436,7 @@ def _department_of(insee: str) -> str:
 
 def _commune_name(insee: str) -> Optional[str]:
     """Le nom DVF de la commune `insee`, ou None si DVF ne la connaît pas."""
-    rows = query("SELECT any_value(nom_commune) AS name FROM dvf WHERE code_commune = ?",
-                 (insee,))
-    return rows[0]["name"] if rows else None
+    return reference_names([insee], read=query).get(insee)
 
 
 def _commune_sales(

@@ -37,6 +37,7 @@ import logging
 import math
 from typing import Any, Optional
 
+from .commune_names import usual
 from .duck import commune_key, commune_sql, town_name
 from .rents import ARRONDISSEMENTS
 from .tools.borrowing import _eur
@@ -152,9 +153,11 @@ def _lookup(con: Any, code: str) -> tuple[Optional[dict], Optional[dict], Option
         "SELECT 1 FROM duckdb_tables() WHERE table_name = 'ref_rents'").fetchall()
     if has_rents:
         # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
-        found = con.execute("SELECT commune FROM ref_rents WHERE code_commune = ? LIMIT 1",
-                            [code]).fetchone()
-        name = found[0] if found else None
+        # Its segments may write a commune two ways: the usual one.
+        name = con.execute(
+            # equivalent mutant: DuckDB identifiers are case-insensitive, and the value is read by position
+            f"SELECT {usual('commune')} FROM ref_rents WHERE code_commune = ?",  # nosec B608
+            [code]).fetchone()[0]
     return commune, dept, name or _DISPLAY.get(code) or _name(commune["commune"])
 
 
