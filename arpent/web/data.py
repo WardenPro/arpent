@@ -14,10 +14,23 @@ import logging
 import math
 import statistics
 import time
+from collections.abc import Callable
 from typing import Any, Optional
 
 from .. import cars, market, rent_market, scoring, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, has_listing_column, query
+from ..commune_names import GRID_NAME, usual
+from ..duck import (
+    as_bool,
+    car_key,
+    commune_key,
+    commune_match,
+    furnished_sql,
+    has_listing_column,
+    query,
+    spelled,
+    spellings,
+)
+from ..filters import gearbox_asked
 from ..store import market_window_sql
 from .ranking import (  # Re-export for existing callers; map ranking now has one home.
     CAR_COHORT_K as CAR_COHORT_K,
@@ -142,7 +155,7 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
     if len(q) < 2:
         return []
     return query(
-        """SELECT any_value(commune) AS commune, code_commune,
+        f"""SELECT {GRID_NAME} AS commune, code_commune,
                   sum(n)::BIGINT AS sales,
                   sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng,
                   min(lat) AS south, max(lat) AS north,
@@ -158,10 +171,12 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
            -- outright: "genev" then opens with Genevrières and its 3 sales,
            -- ahead of Saint-Julien-en-Genevois and its 418. A multiplier keeps
            -- the prefix meaningful without making it decisive.
-           ORDER BY sales * CASE WHEN strip_accents(any_value(commune))
+           -- Then the INSEE code: communes with as many sales keep one order,
+           -- and one cut at the limit, however the rows are stored.
+           ORDER BY sales * CASE WHEN strip_accents({GRID_NAME})
                                       ILIKE strip_accents(?) THEN 5
-                                 ELSE 1 END DESC
-           LIMIT ?""",
+                                 ELSE 1 END DESC, code_commune
+           LIMIT ?""",  # nosec B608 — a fixed fragment, every value bound
         (f"%{q}%", f"{q}%", limit),
     )
 
@@ -173,14 +188,21 @@ def cells(
 ) -> dict:
     """H3 cells of DVF sales inside `bbox`, as a GeoJSON FeatureCollection."""
     col = CELL_METRICS.get(metric, "median_ppsqm")
+    return _collection(_sales_cells(bbox, res), res, metric, col, source="dvf")
+
+
+def _sales_cells(bbox: tuple[float, float, float, float], res: int) -> list[dict]:
+    """The cells of `cells`, busiest first. Cells with as many sales come in
+    the order of their ids: without that, which of them a truncated view keeps
+    was left to the order of the rows in the file, and writing the table in
+    another order (docker/dvf/build_h3.py) changed the map."""
     w, s, e, n = bbox
-    rows = query(
+    return query(
         f"""SELECT {_CELL_COLUMNS} FROM dvf_h3
             WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-            ORDER BY n DESC LIMIT {CELL_LIMIT}""",
+            ORDER BY n DESC, dvf_h3.cell LIMIT {CELL_LIMIT}""",
         (res, s, n, w, e),
     )
-    return _collection(rows, res, metric, col, source="dvf")
 
 
 def _collection(
@@ -251,8 +273,8 @@ SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
        median(surface)                    AS median_surface,
        median(mileage_km)                 AS median_mileage,
        median(year)                       AS median_year,
-       mode(city)                         AS commune,
-       mode(insee_code)                   AS code_commune,
+       {town}                             AS commune,
+       {code}                             AS code_commune,
        {split}
 FROM binned
 GROUP BY cell
@@ -262,6 +284,8 @@ GROUP BY cell
 def _listing_cell_sql(where: str, res: int) -> str:
     return _LISTING_CELL_SQL.format(
         where=where, res=int(res), state=furnished_sql(),
+        # equivalent mutant: DuckDB ignores identifier case
+        town=usual("city"), code=usual("insee_code"),
         # equivalent mutant: DuckDB ignores identifier case
         split=yields.split_columns("ppsqm", "state"))
 
@@ -405,8 +429,10 @@ _NUM_FILTERS: dict[str, tuple[str, Any]] = {
 
 # Substring match, accent- and case-insensitive: leboncoin writes "Citroën" and
 # "Électrique" where the box gets "citroen" and "electrique", and a model is a
-# prefix of its trim level ("208" in "208 1.2 PureTech Allure").
-_LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
+# prefix of its trim level ("208" in "208 1.2 PureTech Allure"). The car ones are
+# folded in Python (`duck.spelled`), brand and model as the price model keys them.
+_CAR_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type")
+_LIKE_FILTERS = (*_CAR_FILTERS, "city")
 
 # Values we normalise ourselves at scrape time, so an exact match is right and
 # a substring one would let "A" (DPE) match every letter-A-containing label.
@@ -479,6 +505,11 @@ def furnished_filter(raw: Any) -> Optional[bool]:
     return value
 
 
+def _holds(wanted: str) -> Callable[[str], bool]:
+    """The search's test of a car's label (`filters.py`), once folded."""
+    return lambda stored: wanted in stored
+
+
 def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[str, list]:
     """`{key: value}` → (` AND …` fragment, params), unknown keys ignored.
 
@@ -503,11 +534,21 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
             # equivalent mutant: SQL keywords and column names are case-insensitive
             sql += " AND " + commune_match("city")
             params.extend([commune_key(str(raw))] * 2)
+        elif raw and key in _CAR_FILTERS:
+            continue  # folded in Python, all at once: below
         elif raw:
             # strpos treats % and _ as literal characters; ILIKE would allow
             # a user-supplied wildcard to silently broaden the result set.
             sql += f" AND strpos(lower(strip_accents({key})), lower(strip_accents(?))) > 0"
             params.append(str(raw))
+    # A gearbox is looked for by its stem, as the search does (`gearbox_asked`).
+    cars_wanted = {key: _holds(gearbox_asked(str(filters[key])) if key == "gearbox"
+                               else car_key(key)(str(filters[key])))
+                   for key in _CAR_FILTERS if filters.get(key)}
+    if cars_wanted:
+        condition, values = spelled(**cars_wanted)
+        sql += f" AND {condition}"
+        params.extend(values)
     for key in _EXACT_FILTERS:
         raw = filters.get(key)
         if raw:
@@ -759,7 +800,10 @@ def cell(res: int, cell_id: str, *, furnished: Optional[bool] = None) -> Optiona
                surface_reelle_bati AS surface, price_per_sqm AS ppsqm,
                type_local, nom_commune AS commune
         FROM inside WHERE lots = 1
-        ORDER BY date_mutation DESC LIMIT 500""",
+        -- Every column shown is in the order: sales of the same day come out
+        -- the same, and the same 500, however the rows are stored.
+        ORDER BY date_mutation DESC, valeur_fonciere, surface_reelle_bati,
+                 type_local, nom_commune LIMIT 500""",
         params,
     )
     # The per-year medians of this cell — what makes "Évolution" in the compare
@@ -922,24 +966,34 @@ def car_summary(
     fsql, fparams = filter_sql(filters)
     where += " AND kind = 'car'" + fsql
     params += fparams
-    common = f"FROM lbc.listings WHERE removed_at IS NULL AND {where}"
+    # `hedonic.model_key` of each row, for SQL to group on: see `duck.spellings`.
+    brand_keys, model_keys = spellings("brand", "model")
+    params = [list(brand_keys), list(brand_keys.values()),
+              list(model_keys), list(model_keys.values()), *params]
+    common = f"""FROM lbc.listings
+        LEFT JOIN (SELECT unnest(?::VARCHAR[]) AS brand_raw,
+                          unnest(?::VARCHAR[]) AS brand_key) ON brand = brand_raw
+        LEFT JOIN (SELECT unnest(?::VARCHAR[]) AS model_raw,
+                          unnest(?::VARCHAR[]) AS model_key) ON model = model_raw
+        WHERE removed_at IS NULL AND {where}"""
     agg = query(
         f"""SELECT count(*) AS cars, median(price) AS median_price,
                    quantile_cont(price, 0.25) AS p25_price,
                    quantile_cont(price, 0.75) AS p75_price,
                    median(mileage_km) AS median_mileage,
                    median(year) AS median_year,
-                   count(DISTINCT strip_accents(lower(brand))) AS brands
+                   count(DISTINCT brand_key) AS brands
             {common}""",
         tuple(params),
     )[0]
+    # equivalent mutant: DuckDB identifiers are case-insensitive, and the alias names the column
+    brand, model = usual("brand"), usual("model")
     models = query(
-        f"""SELECT any_value(brand) AS brand, any_value(model) AS model,
+        f"""SELECT {brand} AS brand, {model} AS model,
                    count(*) AS n, median(price) AS median_price,
                    median(mileage_km) AS median_mileage, median(year) AS median_year
             {common} AND brand IS NOT NULL
-            GROUP BY strip_accents(lower(brand)),
-                     strip_accents(lower(coalesce(model, '')))
+            GROUP BY brand_key, coalesce(model_key, '')
             ORDER BY n DESC LIMIT 40""",
         tuple(params),
     )
@@ -957,11 +1011,11 @@ def _dvf_summary(bbox: tuple[float, float, float, float], res: int) -> dict:
         (res, bbox[1], bbox[3], bbox[0], bbox[2]),
     )[0]
     communes = query(
-        """SELECT any_value(commune) AS commune, code_commune,
+        f"""SELECT {GRID_NAME} AS commune, code_commune,
                   sum(n) AS sales, median(median_ppsqm) AS median_ppsqm
            FROM dvf_h3
            WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-           GROUP BY code_commune ORDER BY sales DESC LIMIT 40""",
+           GROUP BY code_commune ORDER BY sales DESC, code_commune LIMIT 40""",  # nosec B608
         (res, bbox[1], bbox[3], bbox[0], bbox[2]),
     )
     return {"dvf": agg, "communes": communes}

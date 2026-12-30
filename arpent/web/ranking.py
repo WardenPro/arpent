@@ -11,10 +11,10 @@ import statistics
 import time
 from collections import defaultdict
 from collections.abc import Iterator
-from typing import Any, Optional
+from typing import Optional
 
 from .. import hedonic, market, scoring
-from ..duck import query
+from ..duck import query, spelled
 
 log = logging.getLogger(__name__)
 
@@ -144,23 +144,22 @@ CAR_POOL_DAYS = 90           # a two-year-old asking price is not a reference
 def car_pool(brands: list[str]) -> list[dict]:
     """Every gradeable car ad of these folded brands, in one query.
 
-    The SQL fold is a prefilter, not the grouping key: it narrows 200 000 rows
-    to the handful of brands on screen, and `hedonic.model_key` decides what is
-    comparable to what.
+    The brands narrow 200 000 rows to the handful on screen, and
+    `hedonic.model_key` decides what is comparable to what.
     """
     if not brands:
         return []
     since = int(time.time()) - CAR_POOL_DAYS * 86400
-    holes = ",".join("?" * len(brands))
+    brand_sql, brand_params = spelled(brand=set(brands).__contains__)
     return query(
         f"""SELECT id, brand, model, price, year, mileage_km
             FROM lbc.listings
             WHERE kind = 'car' AND removed_at IS NULL
               AND price > 0 AND year IS NOT NULL AND mileage_km IS NOT NULL
               AND last_seen_at >= ?
-              AND strip_accents(lower(coalesce(brand, ''))) IN ({holes})
+              AND {brand_sql}
             ORDER BY last_seen_at DESC LIMIT {CAR_POOL_LIMIT}""",
-        (since, *brands),
+        (since, *brand_params),
     )
 
 
@@ -324,10 +323,10 @@ def comparable_cars(row: dict, limit: int = 40) -> list[dict]:
     if not bkey:
         return []
     since = int(time.time()) - CAR_POOL_DAYS * 86400
-    scope_sql = "AND strip_accents(lower(coalesce(model, ''))) = ?" if mkey else ""
-    params: list[Any] = [since, bkey]
+    wanted = {"brand": bkey.__eq__}
     if mkey:
-        params.append(mkey)
+        wanted["model"] = mkey.__eq__
+    same_car, params = spelled(**wanted)
     pool = query(
         f"""SELECT id, title, url, price, year, mileage_km, fuel, gearbox,
                    city, seller_kind
@@ -335,10 +334,9 @@ def comparable_cars(row: dict, limit: int = 40) -> list[dict]:
             WHERE kind = 'car' AND removed_at IS NULL
               AND price > 0 AND year IS NOT NULL AND mileage_km IS NOT NULL
               AND last_seen_at >= ?
-              AND strip_accents(lower(coalesce(brand, ''))) = ?
-              {scope_sql}
+              AND {same_car}
             ORDER BY last_seen_at DESC LIMIT {CAR_POOL_LIMIT}""",
-        tuple(params),
+        (since, *params),
     )
     others = [c for c in pool if c["id"] != row["id"]]
     if not others or not (row.get("year") and row.get("mileage_km")):
