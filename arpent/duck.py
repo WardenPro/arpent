@@ -302,8 +302,12 @@ def spelled(**matches: Callable[[str], bool]) -> tuple[str, list]:
     # equivalent mutant: spellings answers one per column asked, strict never refuses
     for (column, match), keys in zip(matches.items(), spellings(*matches), strict=True):
         raws = [raw for raw, key in keys.items() if match(key)]
-        # no spelling at all gives `IN ()`, which DuckDB and SQLite read as false
-        conditions.append(f"{column} IN ({','.join('?' * len(raws))})")
+        # No spelling at all: DuckDB 1.1, which pyproject.toml still allows, refuses `IN ()`.
+        # equivalent mutant: on the tests' DuckDB (2.0) and on SQLite, `IN ()` is false
+        # too; the guard is for the older DuckDB.
+        conditions.append(f"{column} IN ({','.join('?' * len(raws))})" if raws
+                          # equivalent mutant: SQL keywords are case-insensitive
+                          else "FALSE")
         params += raws
     # equivalent mutant: SQL keywords are case-insensitive
     return " AND ".join(conditions), params
