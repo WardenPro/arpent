@@ -747,7 +747,7 @@ def local_markets_sync(
     )
     # Half the reach at most: the disc searched first stays inside the box.
     sql = _query(selected, basis=basis, type_local=type_local, k=k,
-                 # equivalent mutant: any radius inside the box keeps the same cohorts
+                 # equivalent mutant: a smaller disc is inside the box too, and finds the same cohorts
                  near_m=min(GRID_M, reach / 2))
     # Outer box covering the whole batch (cheap pre-filter for the mutation
     # window), then the per-candidate box inside the join.

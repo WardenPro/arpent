@@ -175,6 +175,24 @@ def test_selecting_a_single_market_preserves_the_full_batch_search_box(dvf):
     assert M.local_markets_sync(batch, property_type="apartment", only_keys=set()) == {}
 
 
+def test_the_sales_looked_at_first_never_reach_beyond_the_search_box(dvf):
+    """The box is as wide as at the batch's mean latitude: further north it is
+    narrower than the radius, and a sale it leaves out must not come back through
+    the sales looked at first."""
+    # The other one, further east, keeps the sale inside the box of the whole batch.
+    north, south = cand("north", lat=51), cand("south", lat=43, lng=6.2)
+    for _ in range(11):
+        dvf.add(lat=north.lat, lng=north.lng, ppsqm=2000)
+    # 480 m east: within the 500 m radius, beyond north's own box (461 m wide at 51°).
+    east = 480 / (M.M_PER_DEG_LAT * math.cos(math.radians(north.lat)))
+    dvf.add(lat=north.lat, lng=north.lng + east, ppsqm=3000)
+
+    res = M.local_markets_sync([north, south], property_type="apartment", k=12, radius_m=500)
+
+    assert res["north"].n == 11
+    assert res["north"].sample == [2000.0] * 11
+
+
 @pytest.mark.parametrize("basis", [M.BUILT, M.UNIT, M.LAND])
 def test_second_ranking_is_reserved_for_building_plots(basis):
     sql = M._query([cand()], basis=basis, type_local=None, k=12).lower()
