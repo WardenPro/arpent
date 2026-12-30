@@ -828,8 +828,7 @@ def test_the_run_settings_lie_over_the_nightly_ones(monkeypatch):
         "mutants_dir": "mutants-diff",
         "also_copy": mutate_diff.ALSO_COPY,
         "pytest_add_cli_args_test_selection": mutate_diff.TESTS,
-        "pytest_add_cli_args": ["--benchmark-disable", "-o", "faulthandler_timeout=60",
-                                "-o", "faulthandler_exit_on_timeout=true"],
+        "pytest_add_cli_args": ["--benchmark-disable", "-o", "faulthandler_timeout=60"],
         "pytest_add_cli_args_stats_run": ["-n", "4", "--dist", "worksteal"],
         "process_isolation": "fork",
     }
@@ -1264,18 +1263,25 @@ def test_only_a_mutants_own_run_is_guarded(monkeypatch):
         return self.execute_pytest([*tests], mutant=mutant_name)
 
     def execute_pytest(self: Any, params: list[str], mutant: str | None, **kwargs: Any) -> int:
-        calls.append((mutant, params, kwargs))
+        # mutmut's adds these to what it is given.
+        calls.append((mutant, params + self._pytest_add_cli_args, kwargs))
         return 0
 
     monkeypatch.setattr(PytestRunner, "run_tests", run_tests)
     monkeypatch.setattr(PytestRunner, "execute_pytest", execute_pytest)
     monkeypatch.setattr(mutate_diff, "HangGuard", lambda seconds: f"guard of {seconds}")
-    runner = object.__new__(PytestRunner)
+
+    def runner() -> PytestRunner:
+        made = object.__new__(PytestRunner)
+        made._pytest_add_cli_args = ["-v"]
+        return made
 
     with mutate_diff.hang_guard(7):
-        runner.run_tests(mutant_name=None, tests=["a"])             # the forced failure
-        object.__new__(PytestRunner).run_tests(mutant_name="m", tests=["b"])
-    assert calls == [(None, ["a"], {}), ("m", ["b"], {"plugins": ["guard of 7"]})]
+        runner().run_tests(mutant_name=None, tests=["a"])           # the forced failure
+        runner().run_tests(mutant_name="m", tests=["b"])
+    # Only the mutant's run is ended by a test that takes too long.
+    assert calls == [(None, ["a", "-v"], {}), ("m", ["b", "-v", "-o", "faulthandler_exit_on_timeout=true"],
+                                               {"plugins": ["guard of 7"]})]
     assert PytestRunner.run_tests is run_tests
 
 

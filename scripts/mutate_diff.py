@@ -99,7 +99,8 @@ TESTS = ["tests/", "--ignore=tests/test_api_fuzz.py", "--ignore=tests/test_bench
 # say) holds its worker, without CPU, until `TEST_LIMIT`. With twice as many
 # workers as CPUs, the others keep the CPUs busy meanwhile.
 WORKERS_PER_CPU = 2
-# Seconds one test may take before pytest leaves with 1, which kills the mutant.
+# Seconds one test of a mutant's run may take before pytest leaves with 1, which
+# kills the mutant. The other runs only print where such a test is (see hang_guard).
 # mutmut's own limit is 15 times the time of all the tests that cover the function:
 # 44 minutes for the chat's answers (177 s of tests), so that a single mutant that
 # hangs there outlasted the job (#217). Wall-clock time, on CPUs shared by twice as
@@ -494,8 +495,7 @@ def configure_mutmut(files: list[str], processes: int = 1) -> None:
         "mutants_dir": MUTANTS_DIR,
         "also_copy": ALSO_COPY,
         "pytest_add_cli_args_test_selection": TESTS,
-        "pytest_add_cli_args": ["--benchmark-disable", "-o", f"faulthandler_timeout={TEST_LIMIT}",
-                                "-o", "faulthandler_exit_on_timeout=true"],
+        "pytest_add_cli_args": ["--benchmark-disable", "-o", f"faulthandler_timeout={TEST_LIMIT}"],
         "pytest_add_cli_args_stats_run": ["-n", str(processes), "--dist", "worksteal"],
         "process_isolation": "fork",
     }
@@ -644,7 +644,12 @@ class HangGuard:
 
 @contextlib.contextmanager
 def hang_guard(seconds: float) -> Iterator[None]:
-    """Give the pytest run of every mutant forked inside a HangGuard of `seconds`."""
+    """Give the pytest run of every mutant forked inside a HangGuard of `seconds`, and
+    let faulthandler_timeout end it.
+
+    Those runs only. The first ones, of the whole suite, have no mutant to kill:
+    a test that is merely slow there, on a loaded machine, would fail the run of
+    mutmut before it tested anything."""
     from mutmut.runners.harness import PytestRunner
 
     run_tests = PytestRunner.run_tests
@@ -652,6 +657,8 @@ def hang_guard(seconds: float) -> Iterator[None]:
     def guarded(self: PytestRunner, *, mutant_name: str | None, tests: Iterable[str]) -> int:
         # Without a name, it is the forced failure, run in mutmut's own process.
         if mutant_name is not None:  # in the mutant's own process, gone afterwards
+            self._pytest_add_cli_args = [*self._pytest_add_cli_args,
+                                         "-o", "faulthandler_exit_on_timeout=true"]
             self.execute_pytest = functools.partial(  # type: ignore[method-assign]
                 self.execute_pytest, plugins=[HangGuard(seconds)])
         return run_tests(self, mutant_name=mutant_name, tests=tests)
