@@ -6,11 +6,14 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
+import duckdb
 import pytest
 
-from arpent import dblock
+from arpent import backup, dblock, duck, store, wordindex
 
 # A thread that must not enter is given this long to prove it waits.
 _STILL_WAITING_S = 0.2
@@ -198,3 +201,75 @@ def test_the_store_and_the_map_share_listings_db_without_harm(tmp_path: Path) ->
         assert check.execute("SELECT count(*) FROM listings").fetchone()[0] == 400 * 20
     finally:
         check.close()
+
+
+def _enter(opening: AbstractContextManager[object]) -> None:
+    with opening:
+        pass
+
+
+# The first two are given the test's file below.
+_PYTHON_DOORS: dict[str, Callable[[], object]] = {
+    "store._connect": lambda: None,
+    "store.reading": lambda: None,
+    "wordindex.lookup": lambda: wordindex.lookup(store._DEFAULT_PATH, '"mer"'),
+    "duck.spellings": lambda: duck.spellings("brand"),
+}
+
+
+@pytest.mark.parametrize("door", _PYTHON_DOORS)
+def test_every_sqlite3_door_waits_for_the_map(door: str, tmp_path: Path,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """A door added or left without the lock opens listings.db under DuckDB's feet."""
+    db = tmp_path / "listings.db"
+    monkeypatch.setattr(duck, "LISTINGS_DB", db)
+    monkeypatch.setattr(duck, "_spellings_kept", {})
+    monkeypatch.setattr(store, "_DEFAULT_PATH", db)
+    # The defaults were bound at import: give the two context managers the file of the test.
+    monkeypatch.setitem(_PYTHON_DOORS, "store._connect", lambda: _enter(store._connect(db)))
+    monkeypatch.setitem(_PYTHON_DOORS, "store.reading", lambda: _enter(store.reading(db)))
+    with store._connect(db):
+        pass
+    done = threading.Event()
+
+    def enter() -> None:
+        _PYTHON_DOORS[door]()
+        done.set()
+
+    with dblock.using(dblock.DUCKDB):
+        thread = threading.Thread(target=enter, daemon=True)
+        thread.start()
+        assert not done.wait(_STILL_WAITING_S)
+    assert done.wait(_ENTERS_WITHIN_S)
+    thread.join(_ENTERS_WITHIN_S)
+
+
+def test_the_backup_waits_for_the_map(tmp_path: Path) -> None:
+    db = tmp_path / "listings.db"
+    with store._connect(db):
+        pass
+    done = threading.Event()
+
+    def save() -> None:
+        backup.snapshot_sqlite(db, tmp_path / "saved", "listings")
+        done.set()
+
+    with dblock.using(dblock.DUCKDB):
+        thread = threading.Thread(target=save, daemon=True)
+        thread.start()
+        assert not done.wait(_STILL_WAITING_S)
+    assert done.wait(_ENTERS_WITHIN_S)
+    thread.join(_ENTERS_WITHIN_S)
+
+
+def test_a_map_read_holds_its_side_until_its_cursor_is_closed(tmp_path: Path) -> None:
+    dvf = tmp_path / "dvf.duckdb"
+    duckdb.connect(str(dvf)).close()
+    cursor = duck.reader(dvf)
+    waiting = _Holder(dblock.PYTHON)
+    try:
+        assert waiting.waits()
+    finally:
+        cursor.close()
+    assert waiting.entered()
+    waiting.leave()
