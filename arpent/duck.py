@@ -27,6 +27,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, Optional
 
+from . import scoring
 from .duckdb_ext import load_extension
 from .hedonic import car_fold
 from .opendata import DVF_DB_PATH
@@ -719,6 +720,18 @@ def furnished_sql() -> str:
     to v9 yet: the site opens it read-only and cannot add the column."""
     # equivalent mutant: DuckDB ignores the case of identifiers and types
     return "furnished" if has_listing_column("furnished") else "NULL::INTEGER"
+
+
+def comparable_sql() -> str:
+    """Whether an ad's price compares with others. For a sale, its price is not a
+    placeholder and the store read its words and found them ordinary (`sale_read`): what
+    warns is written once, in `scoring.sale_warning`. A sale not read yet, or read with
+    other rules, compares with none until the store reads it (`store.read_sales`), and so
+    does every sale of a file not migrated to v10 yet, which the site opens read-only."""
+    ordinary = (f"sale_read = '{scoring.ORDINARY_WORDS}'"
+                # equivalent mutant: SQL keywords are case-insensitive
+                if has_listing_column("sale_read") else "false")
+    return f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {ordinary}))"
 
 
 def full_text_sql() -> str:

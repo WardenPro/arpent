@@ -1808,7 +1808,9 @@ def main() -> None:
         log.warning("could not summarise configuration: %s", e)
 
     # One sweep per process: expired rows are already invisible to reads,
-    # this just stops the table growing without bound across restarts.
+    # this just stops the table growing without bound across restarts. It is also
+    # the first opening of listings.db after a deployment, which migrates it and
+    # reads the sales again, before the API starts (deploy/compose.yml).
     try:
         store.cache_purge_expired()
     except Exception:  # a cold/locked cache file must not block startup

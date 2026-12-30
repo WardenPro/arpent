@@ -262,17 +262,6 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
 
 
 def _totals(where: str, params: list) -> list[dict]:
-    """The words of the ads are read only if the store has not read them all: loading
-    them takes as long as everything else here."""
-    if has_listing_column("sale_read"):
-        totals = _TOTALS.format(comparable=data.STORED_COMPARABLE)
-        rows = query(
-            f"""SELECT {totals}, count(*) FILTER (WHERE {data.UNREAD_SALE}) AS unread
-                FROM lbc.listings WHERE {where}""",  # nosec B608
-            tuple(params),
-        )
-        if not rows[0]["unread"]:
-            return rows
     totals = _TOTALS.format(comparable=data.comparable_sql())
     return query(f"SELECT {totals} FROM lbc.listings WHERE {where}", tuple(params))  # nosec B608
 
