@@ -14,6 +14,8 @@ type Props = {
   leaving?: boolean
   /** MapLibre could not start (no WebGL2): the picture stays, with why. */
   unavailable?: boolean
+  /** The map's code could not be fetched: the picture stays, with a way to retry. */
+  failed?: boolean
 }
 
 /**
@@ -25,11 +27,17 @@ type Props = {
  * first draw (Annonces) lands on its own ads: the picture fades into them.
  * Its land reaches past France, for a screen wider or taller than the box.
  */
-export function MapPlaceholder({ offline = false, leaving = false, unavailable = false }: Props) {
-  const loading = !leaving && !offline && !unavailable
+export function MapPlaceholder({
+  offline = false,
+  leaving = false,
+  unavailable = false,
+  failed = false,
+}: Props) {
+  const stopped = unavailable || failed
+  const loading = !leaving && !offline && !stopped
   return (
     <div
-      role={leaving || unavailable ? undefined : 'status'}
+      role={leaving || stopped ? undefined : 'status'}
       aria-busy={loading || undefined}
       aria-label={loading ? 'Chargement de la carte' : undefined}
       aria-hidden={leaving || undefined}
@@ -50,8 +58,8 @@ export function MapPlaceholder({ offline = false, leaving = false, unavailable =
           className="fill-none stroke-map-border"
         />
       </svg>
-      {unavailable ? (
-        <MapUnavailable />
+      {stopped ? (
+        <MapUnavailable failed={failed} />
       ) : (
         offline && (
           <div className="absolute inset-0 grid place-items-center p-4">
@@ -64,4 +72,9 @@ export function MapPlaceholder({ offline = false, leaving = false, unavailable =
       )}
     </div>
   )
+}
+
+/** The same picture for a map whose code never arrived (see `lazyMap`). */
+export function MapNotLoaded() {
+  return <MapPlaceholder failed />
 }

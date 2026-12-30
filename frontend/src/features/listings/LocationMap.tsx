@@ -32,15 +32,22 @@ export default function LocationMap({
   lng,
   places,
   interactive,
+  onUnavailable,
 }: {
   lat: number
   lng: number
   places: Near[]
   interactive: boolean
+  /** MapLibre could not start (no WebGL2): the block drops what only a map can do. */
+  onUnavailable?: () => void
 }) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const [unavailable, setUnavailable] = useState(false)
+
+  useEffect(() => {
+    if (unavailable) onUnavailable?.()
+  }, [unavailable, onUnavailable])
 
   useEffect(() => {
     const map = startMap({

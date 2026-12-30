@@ -1,13 +1,18 @@
 import { Maximize2 } from 'lucide-react'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { Suspense, useCallback, useMemo, useState } from 'react'
 import type { ListingFull } from '../../api/client'
 import { useMapPois } from '../../api/map'
 import { Modal } from '../../components/Modal'
 import { Skeleton } from '../../components/Skeleton'
 import { formatDistance, place, poiLabel } from '../../lib/format'
+import { lazyMap } from '../map/lazyMap'
+import { MapUnavailable } from '../map/MapUnavailable'
 import { boxAround, nearest } from './location'
 
-const LocationMap = lazy(() => import('./LocationMap'))
+const LocationMap = lazyMap(
+  () => import('./LocationMap'),
+  () => <MapUnavailable failed />,
+)
 
 /**
  * « Localisation » — the ad on a map with its nearest station and schools, to
@@ -22,6 +27,9 @@ export function LocationBlock({ listing }: { listing: ListingFull }) {
 
 function Located({ listing, lat, lng }: { listing: ListingFull; lat: number; lng: number }) {
   const [open, setOpen] = useState(false)
+  // No map (no WebGL2, or its code missing): nothing to enlarge.
+  const [noMap, setNoMap] = useState(false)
+  const stop = useCallback(() => setNoMap(true), [])
   const found = useMapPois(boxAround(lat, lng), true).data?.places
   // The same list from one render to the next: the map redraws its pins only for a new one.
   const places = useMemo(() => {
@@ -31,7 +39,13 @@ function Located({ listing, lat, lng }: { listing: ListingFull; lat: number; lng
   }, [found, lat, lng])
   const map = (interactive: boolean) => (
     <Suspense fallback={<Skeleton className="h-full w-full" />}>
-      <LocationMap lat={lat} lng={lng} places={places} interactive={interactive} />
+      <LocationMap
+        lat={lat}
+        lng={lng}
+        places={places}
+        interactive={interactive}
+        onUnavailable={stop}
+      />
     </Suspense>
   )
   return (
@@ -41,16 +55,18 @@ function Located({ listing, lat, lng }: { listing: ListingFull; lat: number; lng
       </h2>
       <div className="relative h-72 @5xl:h-[clamp(320px,40dvh,460px)] overflow-hidden rounded-xl border border-line bg-panel-hover">
         {map(false)}
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Agrandir la carte"
-          className="group absolute inset-0 cursor-zoom-in"
-        >
-          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-bg/90 px-2 py-1 text-xs font-medium text-fg shadow group-hover:bg-bg">
-            <Maximize2 size={12} aria-hidden /> Agrandir
-          </span>
-        </button>
+        {!noMap && (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-label="Agrandir la carte"
+            className="group absolute inset-0 cursor-zoom-in"
+          >
+            <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-bg/90 px-2 py-1 text-xs font-medium text-fg shadow group-hover:bg-bg">
+              <Maximize2 size={12} aria-hidden /> Agrandir
+            </span>
+          </button>
+        )}
       </div>
       {places.length > 0 && (
         <ul aria-label="Gare et écoles les plus proches" className="flex flex-col gap-1 text-xs">
