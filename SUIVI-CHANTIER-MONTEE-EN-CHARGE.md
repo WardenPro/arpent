@@ -31,6 +31,34 @@ anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voi
 `2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
 branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
 
+**30 décembre, 1 h 30 UTC, état.** Fusionnées : WardenPro/arpent#236 (test du chat,
+`b9e2c9f`) et WardenPro/arpent#237 (mots-clés, `831cfa4`). `main` est à `831cfa4`.
+
+- **#238 tri DVF** : bandit corrigé (`a8d5eb1`) ; 13 survivants de mutation, l'agent a un
+  commit local `717980d` à relire puis pousser.
+- **#239 communes** : **bloquée**. En CI, le serveur de démo est mort en `Bus error (core
+  dumped)` pendant l'E2E, juste après `search_cache(city=…)`. Piste non prouvée : deux
+  bibliothèques SQLite (Python et l'extension `sqlite_scanner` de DuckDB) sur le même
+  `listings.db` en WAL dans un processus, et la connexion Python gardée ouverte par
+  `duck.town_labels`. L'agent doit reproduire, dire si `main` est touché, corriger, tester.
+  Puis ses survivants de mutation (six lots rouges). Aussi : deux tables « écrire un
+  caractère en toutes lettres » (`text.SPELLED` de `main`, `_SPELLED` de `duck.py`).
+- **#240 voitures** : 12 survivants et un lot à relancer ; agent en cours.
+- **Vente comparable, voie B** : branche locale `claude/vente-comparable-marque`, agent en
+  cours ; à relire et à montrer avant PR.
+- **Front, deux branches locales relues, montrées, en attente du oui** :
+  `claude/front-prechargement-css` (`fd9da70`, une carte dont le code ne charge pas
+  n'efface plus la page) et `claude/legacy-carte-hors-ligne` (`68ab2b1`, l'ancienne carte
+  `/legacy` sans sa bibliothèque externe ; plus un trou dans deux tests du front). Les deux
+  sont dans le worktree `agent-a95993a47096fe118`. Maquettes dans le scratchpad
+  (`maquettes-prechargement/`, `maquettes-legacy/`), perdues au recyclage.
+- **Garde-fous de `mutate_diff`** (`claude/mutation-garde-fous`) : agent bloqué sur une
+  demande de permission que seul le propriétaire peut accorder ; rien de fait.
+- Décision demandée au propriétaire : réparer ou non la mise en page téléphone de
+  `/legacy` (boutons sur l'en-tête du panneau), page vouée au retrait.
+- La machine est très chargée quand plusieurs agents lancent la mutation (charge 48 à
+  1 h 25) : préférer `--max-children 2` et les lots de la CI.
+
 **30 décembre, 0 h 30 UTC : le propriétaire a dit « ok go » aux six décisions** (cinq PR,
 et la voie B pour la vente comparable). PR ouvertes, toutes suivies par la session ;
 ordre de fusion prévu : chat, mots-clés, tri DVF, communes, voitures. La mutation des
