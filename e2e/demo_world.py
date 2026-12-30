@@ -503,6 +503,8 @@ def build(directory: Path, now: int | None = None) -> tuple[Path, Path]:
     from arpent import proximity
 
     proximity.backfill(listings, ref=proximity.load(str(dvf)))
+    # The sales, inserted above without being read: in no median until they are.
+    store.read_sales(path=listings)
     # The words of the ads, as the worker indexes them: the keyword searches of
     # the demo and of the E2E suite read the index, like those of the site.
     store.index_words(path=listings)

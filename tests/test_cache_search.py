@@ -16,6 +16,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 from pydantic import ValidationError
 
+from arpent import store
 from arpent.tools import cache_search, keywords
 from arpent.tools.cache_search import CacheQuery
 
@@ -61,6 +62,7 @@ def explorer(world):  # noqa: F811 — pytest fixture injection
         f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", EXPLORER_ADS
     )
     conn.execute("UPDATE listings SET images = '{not json' WHERE id = 'bad-images'")
+    store._read_sales(conn)  # as `upsert_listings` does: an unread sale is in no median
     conn.commit()
     conn.close()
     cache_search._has_images_column.cache_clear()
