@@ -31,6 +31,27 @@ anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voi
 `2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
 branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
 
+**30 décembre, après redémarrage de la machine, état.** Fusionnée aussi :
+WardenPro/arpent#240 (voitures, `9ee4eef`). `main` est à `9ee4eef`. Seule #239 reste ouverte.
+
+Branches locales (aucune poussée ; worktrees sous `.claude/worktrees/`) :
+
+| Branche | Worktree | HEAD | État |
+|---|---|---|---|
+| `claude/communes-ligatures` (#239) | `agent-ab65745e50a580538` | `c08838c` local, `ae4507e` sur GitHub | plantage corrigé en local (`596c113`), `main` fusionné ; reste reproduction, mutation, rapport ; je relis avant tout push |
+| `claude/sqlite-une-seule-bibliotheque` | `agent-a150a1c2c074ccab9` | `0b06f8a` | **défaut grave de `main`** : deux SQLite sur `listings.db` dans un processus → SIGBUS et fichier illisible (rejoué par moi : 3/3 sans correctif, 0/3 avec). Correctif : verrou `arpent/dblock.py`. Reste : chemins à double côté, processus de test mort, pire cas d'attente. Accord du propriétaire sur le coût demandé |
+| `claude/vente-comparable-marque` | `agent-a682b80c6e9e8abd3` | `056c2ba` | relue, raccordée à `main`, montrée ; un dernier départage en cours ; attend le oui |
+| `claude/gap-ventes-speciales` | `agent-a828cfdd8fe62dab7` | `f268d3e` | relue, raccordée à `main`, montrée ; attend le oui |
+| `claude/front-prechargement-css` | `agent-a95993a47096fe118` | `fd9da70` | relue, montrée ; attend le oui ; à raccorder à `main` |
+| `claude/legacy-carte-hors-ligne` | même worktree | `68ab2b1` | relue, montrée ; attend le oui |
+| `claude/mutation-garde-fous` | `agent-a96db087eeb598a48` | `9787bcd` | agent relancé après le redémarrage, rien de commité |
+| `claude/annonces-notees-lentes` | (agent lancé) | — | mesure de la requête des annonces notées |
+
+Décisions demandées au propriétaire, sans réponse à ce jour : les quatre PR ci-dessus ;
+le principe du verrou SQLite et son coût ; un seuil pour les voitures à prix symbolique ;
+la mise en page téléphone de `/legacy` ; une mention à l'écran pour les ventes non lues.
+Recommandé au propriétaire : chercher des `.SUSPECT` dans les sauvegardes de production.
+
 **30 décembre, 4 h UTC, état.** Fusionnée : WardenPro/arpent#238 (tri DVF, `2099bee`).
 `main` est à `2099bee`.
 
