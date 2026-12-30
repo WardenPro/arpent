@@ -172,3 +172,18 @@
   :root[data-theme=dark] .maplibregl-ctrl-scale {
     background:var(--veil); color:var(--ink); border-color:var(--line);
   }
+  /* Too narrow for the top controls and a panel side by side: they stack, search,
+     then modes, then the panel. Last in the file, to win over the rules above. */
+  @media (max-width:899px) {
+    #find { z-index:6; }                       /* its results open over the modes */
+    #modes { top:58px; }
+    #layers, #dossier, #list, #compare { top:106px; max-height:calc(100dvh - 190px); }
+    #list, #compare { left:14px; right:14px; width:auto; }
+    #list .wrap { max-height:calc(100dvh - 240px); }
+    #foot { bottom:56px; }                     /* above the tabs, not across them */
+    .x { min-width:24px; min-height:24px; margin:-5px 0; }
+    /* No search box without a map, and the notice stands above the bar. */
+    .nomap #modes { top:14px; }
+    .nomap #foot { display:none; }             /* the notice says it all */
+    .nomap #layers, .nomap #dossier, .nomap #list, .nomap #compare { top:60px; max-height:calc(100dvh - 250px); }
+  }
