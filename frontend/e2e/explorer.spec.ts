@@ -248,6 +248,28 @@ test('no accessibility violations on the explorer and the detail page', async ({
   expect(detail.violations, JSON.stringify(detail.violations, null, 2)).toEqual([])
 })
 
+// The demo world's sales are all analysed: the count of the real answer is changed.
+test('the median says which sales it leaves out', async ({ page }) => {
+  await page.route('**/api/v1/listings?*', async (route) => {
+    const answer = await route.fetch()
+    await route.fulfill({ json: { ...(await answer.json()), unread_sales: 3 } })
+  })
+  await openExplorer(page, '?city=Nancy')
+  await expect(page.getByText(/Médiane de la sélection/)).toBeVisible()
+  await expect(
+    page.getByText('3 ventes pas encore analysées : elles ne sont pas dans la médiane.'),
+  ).toBeVisible()
+  // Readable in both themes: the header only, the cards are audited above.
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((t) => localStorage.setItem('arpent.theme', t), theme)
+    await page.reload()
+    await settled(page)
+    await expect(page.locator('html')).toHaveClass(new RegExp(theme))
+    const axe = await new AxeBuilder({ page }).include('.listings-page header').analyze()
+    expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([])
+  }
+})
+
 // ---- Vue carte de la maquette : colonne, épingles de la recherche, regroupements ----
 
 /** A single ad's pin: « Appartement à vendre, Nancy — 2 p. · 50 m² — 100 000 € ». */

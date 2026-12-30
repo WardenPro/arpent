@@ -305,6 +305,12 @@ SALE_RULES = hashlib.sha256("\n".join([
 ORDINARY_WORDS = f"{SALE_RULES}:0"
 
 
+# A sale the store has yet to read: never read, or read with other rules. The one
+# definition, in SQL that SQLite (`store._read_sales`) and DuckDB (`duck.unread_sale_sql`)
+# both take.
+UNREAD_WORDS_SQL = f"coalesce(substr(sale_read, 1, {len(SALE_RULES)}), '') <> '{SALE_RULES}'"
+
+
 def sale_mark(title: Optional[str], description: Optional[str]) -> str:
     """What `sale_warning` reads in the words of a sale, to store: the rules, then 1 if
     it warns. Not the price, which moves on its own and which SQL compares fast."""
