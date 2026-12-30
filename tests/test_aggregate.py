@@ -227,6 +227,8 @@ async def test_an_abridged_card_of_the_assistant_still_reads():
     out = await server.listings_gap(brief)
     assert [d["_gap_pct"] for d in out][1] == 0
     assert out[3]["price_warning"] == "Prix symbolique"
+    # What the abridged card no longer says stays empty, nothing is made up.
+    assert {(d["site"], d["url"]) for d in out} == {("", "")}
 
 
 async def test_a_search_ad_missing_its_url_is_still_refused():
@@ -234,3 +236,10 @@ async def test_a_search_ad_missing_its_url_is_still_refused():
     del broken["url"]
     with pytest.raises(ValueError, match="url"):
         await server.listings_stats([broken])
+
+
+async def test_a_flat_surface_joins_the_attributes_the_ad_already_has():
+    given = ad("a", 100, surface=40, attributes={"Type de bien": "Appartement"})
+    out = await server.listings_gap([given])
+    assert out[0]["attributes"] == {"Type de bien": "Appartement", "surface": "40"}
+    assert out[0]["_value"] == 2.5
