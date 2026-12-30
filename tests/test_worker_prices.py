@@ -236,6 +236,30 @@ def test_favourites_of_one_town_share_a_page(base):
     assert _row(base, "c")[:2] == (3, None)
 
 
+def test_favourites_of_one_town_share_a_page_whatever_their_labels(base):
+    """The neighbourhood a site writes after the postcode is no other town."""
+    uid = _user()
+    for lid, m2, city in (("a", 70.0, "Saint-Herblain 44800"), ("b", 82.0, "St-Herblain 44800 Centre"),
+                          ("c", 90.0, "SAINT HERBLAIN 44800 Bourg - Preux")):
+        _store(base, lid, surface=m2, city=city, zipcode="44800")
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 2, "c": 3})
+    result = run(server)
+    assert (result.calls, result.favorites) == (1, 3)
+    (name, args), = server.calls
+    assert (name, args["filters"]["city"]) == ("search", "Saint-Herblain")
+
+
+def test_a_label_that_names_no_town_is_read_on_its_own(base):
+    uid = _user()
+    for lid in ("a", "b"):
+        _store(base, lid, city="-")
+        _fav(uid, lid)
+    server = Server({"a": 1, "b": 1})
+    run(server)
+    assert [name for name, _ in server.calls] == ["get_listing", "get_listing"]
+
+
 def test_a_page_is_shared_only_when_it_would_hold_them_all(base, monkeypatch):
     monkeypatch.setattr(prices, "SHARED_MAX", 3)
     uid = _user()

@@ -12,10 +12,11 @@ import uuid
 
 import pytest
 
-from arpent import freshness, store
+from arpent import freshness, insee, store
 from arpent.adapters.base import ScrapeAdapter, registry
 from arpent.filters import NearFilter, SearchFilters
 from arpent.schemas import Listing, Location, Money, SearchResult
+from arpent.text import fold
 
 DAY = 86400
 
@@ -33,6 +34,8 @@ class CountingAdapter(ScrapeAdapter):
         self.calls = 0
         self.available = 6
         self.delay = 0.0
+        # How the site writes the town of its ads, when not as it was asked.
+        self.label: str | None = None
 
     async def search(self, query=None, filters=None, page=1, limit=20, backend="auto"):
         self.calls += 1
@@ -43,7 +46,8 @@ class CountingAdapter(ScrapeAdapter):
         ads = [
             Listing(site=self.id, id=f"{city}-{i}", url=f"https://fresh.test/ad/{city}-{i}",
                     title=f"Maison {i} à {city}", price=Money(amount=100_000.0 * i),
-                    location=Location(city=city, zipcode=zipcode, lat=49.1, lng=6.17))
+                    location=Location(city=self.label or city, zipcode=zipcode,
+                                      lat=49.1, lng=6.17))
             for i in range(1, self.available + 1)
         ]
         ads = [a for a in ads if f.get("price_max") is None
@@ -90,6 +94,7 @@ def test_area_follows_leboncoin_precedence():
     a = freshness.area_of(SearchFilters(city="Metz", zipcode="57000"))
     assert (a.kind, a.value, a.departments) == ("zipcode", "57000", frozenset({"57"}))
     assert freshness.area_of(SearchFilters(city="Écrouves")).value == "ecrouves"
+    assert freshness.area_of(SearchFilters(city="-")) is None
     assert freshness.area_of(SearchFilters(department="2a")).value == "2A"
     assert freshness.area_of(SearchFilters(kind="for_sale")) is None
 
@@ -203,6 +208,92 @@ async def test_a_second_search_of_the_same_area_costs_nothing(site, city):
     assert second["freshness"]["complete"] is True
     assert {l["id"] for l in second["listings"]} == {l["id"] for l in first["listings"]}
     assert second["total"] == 6
+
+
+# leboncoin writes the town of an ad with its postcode, often its neighbourhood.
+@pytest.mark.parametrize("typed", [
+    "Saint-Étienne-de-{}", "saint etienne de {}", "St Etienne de {}",
+    "SAINT\u00a0ETIENNE\u2011DE\u00a0{}", "Saint-Étienne-de-{} 42000",
+])
+async def test_the_cache_reads_a_town_as_the_site_writes_it(site, city, typed):
+    site.label = f"Saint-Étienne-de-{city} 42000 Centre"
+    first = await _search(typed.format(city))
+    second = await _search(typed.format(city))
+    assert site.calls == 1
+    assert (first["source"], second["source"]) == ("live", "cache")
+    assert second["total"] == 6
+    assert {l["id"] for l in second["listings"]} == {l["id"] for l in first["listings"]}
+    assert second["listings"][0]["location"]["city"] == site.label
+
+
+async def test_two_spellings_of_a_town_are_one_area(site, city):
+    site.label = f"Vandœuvre-lès-{city} 54500"
+    await _search(f"Vandoeuvre les {city}")
+    again = await _search(f"Vandœuvre-lès-{city}")
+    assert site.calls == 1
+    assert (again["source"], again["total"]) == ("cache", 6)
+    assert again["freshness"]["area"] == f"city:vandoeuvre les {city.lower()}"
+
+
+async def test_a_town_is_not_read_for_its_neighbour_of_a_longer_name(site, city):
+    site.label = f"Saint-Étienne-de-{city} 42000"
+    await _search(f"Saint-Étienne-de-{city}")
+    site.label = f"Saint-Étienne-de-{city}-le-Haut 42100"
+    other = await _search(f"Saint-Étienne-de-{city}-le-Haut")
+    assert (site.calls, other["source"], other["total"]) == (2, "live", 6)
+    back = await _search(f"Saint-Étienne-de-{city}")
+    assert (site.calls, back["source"], back["total"]) == (2, "cache", 6)
+    assert {l["location"]["city"] for l in back["listings"]} == {
+        f"Saint-Étienne-de-{city} 42000"}
+
+
+@pytest.mark.parametrize("label", [
+    "Saint-Étienne 42000 Centre", "Vandœuvre-lès-Nancy 54500", "L'Haÿ-les-Roses",
+    "Lyon 3e Arrondissement", "St-Denis Cedex", "Paris 75015",
+])
+def test_a_town_already_under_its_key_or_the_former_one_reads_the_same(label):
+    """What lets `area_sweeps` keep its rows: the key of a key, and of what
+    `fold` wrote before it, is the key."""
+    key = store.town_key(label)
+    assert store.town_key(key) == store.town_key(fold(label)) == key
+    # The coverage of a commune reads the same rows, arrondissements folded in.
+    assert insee.normalize_name(key) == insee.normalize_name(label)
+
+
+def test_the_store_reads_a_town_under_its_key_in_sql(tmp_path):
+    with store._connect(tmp_path / "listings.db") as conn:
+        assert conn.execute(
+            "SELECT town_key('Saint-Étienne 42000 Centre'), town_key('Lyon 3e Arrondissement'),"
+            " town_key(NULL)").fetchone()[:] == (
+                "saint etienne", "lyon 3e arrondissement", "")
+
+
+def test_an_arrondissement_is_not_its_city():
+    """A search of one arrondissement read that one only: it does not answer for the city."""
+    whole = freshness.area_of(SearchFilters(city="Lyon"))
+    third = freshness.area_of(SearchFilters(city="Lyon 3e Arrondissement"))
+    assert (whole.value, third.value) == ("lyon", "lyon 3e arrondissement")
+    assert not whole.contains(third) and not third.contains(whole)
+
+
+async def test_an_area_recorded_under_the_former_key_still_answers(site, city):
+    """`area_sweeps` holds the towns as `fold` wrote them, hyphens and ligature
+    kept: they are read under today's key, without a migration."""
+    name = f"Vandœuvre-lès-{city}"
+    filters = SearchFilters(kind="for_sale", property_type="house", city=name)
+    req = freshness.request_of("fresh", None, filters, 1, 20)
+    store.upsert_listings(
+        (Listing(site="fresh", id=f"{city}-{i}", url="u", title="Maison",
+                 price=Money(amount=100_000.0), location=Location(city=f"{name} 54500")),
+         {"kind": "for_sale", "property_type": "house"})
+        for i in range(3))
+    former = fold(name)
+    assert former == f"vandœuvre-les-{city.lower()}" != req.area.value
+    store.sweep_record(site="fresh", kind="for_sale", area_kind="city", area_value=former,
+                       scope=req.scope_json, total=3, scanned=3, complete=True)
+    out = await _search(f"Vandoeuvre les {city}")
+    assert (site.calls, out["source"], out["total"]) == (0, "cache", 3)
+    assert out["freshness"]["area"] == f"city:{former}"
 
 
 async def test_a_narrower_search_is_answered_by_a_wider_one(site, city):
