@@ -1145,3 +1145,35 @@ def test_ads_the_sort_cannot_tell_apart_come_by_id(reg, sort):
     box = (LNG + 0.9, LAT + 0.9, LNG + 1.1, LAT + 1.1)
     found = data.listings(box, sort=sort, scored=False, limit=3)["listings"]
     assert [x["id"] for x in found] == ["tie-0", "tie-1", "tie-2"]
+
+
+def written_in_both_orders(path, rows: list[dict], read) -> tuple:
+    """What `read` answers when the same ads were written one way, then the other."""
+    answers = []
+    for ordered in (rows, rows[::-1]):
+        conn = sqlite3.connect(path)
+        conn.execute("DELETE FROM listings WHERE id LIKE 'tie-%'")
+        conn.commit()
+        conn.close()
+        _insert(path, ordered)
+        duck.close()
+        answers.append(read())
+    return tuple(answers)
+
+
+def test_the_cap_of_the_mesh_keeps_the_same_cells_however_the_ads_were_written(reg, monkeypatch):
+    """Thirty cells of one ad each, two of them kept: the cell says which."""
+    rows = [_row(f"tie-{n:02}", lat=LAT + 1.0 + n / 20, lng=LNG + 1.0) for n in range(30)]
+    box = (LNG + 0.9, LAT + 0.9, LNG + 1.1, LAT + 2.6)
+
+    def cells() -> list[str]:
+        return [f["id"] for f in data.listing_cells(box, 8, kind="for_sale")["features"]]
+
+    _insert(reg / "listings.db", rows)
+    duck.close()
+    known = sorted(cells())
+    assert len(known) == 30
+    monkeypatch.setattr(data, "CELL_LIMIT", 2)
+    one, other = written_in_both_orders(reg / "listings.db", rows, cells)
+    assert one == other
+    assert one == known[:2]

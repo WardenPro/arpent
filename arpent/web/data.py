@@ -324,7 +324,7 @@ def listing_cells(
     col = LISTING_CELL_METRICS.get(metric, "median_price")
     where, params = _listing_cell_where(bbox, kind, filters)
     rows = query(
-        _listing_cell_sql(where, res) + f" ORDER BY n DESC LIMIT {CELL_LIMIT}",
+        _listing_cell_sql(where, res) + f" ORDER BY n DESC, cell LIMIT {CELL_LIMIT}",
         tuple(params),
     )
     furnished = _split_rents(rows, kind, filters)
