@@ -486,7 +486,8 @@ COMMENTED = """def f(rows):
     ({0, 99}, ""),                                      # outside the file
 ])
 def test_the_reason_is_read_next_to_the_mutated_line(lines, reason):
-    assert mutate_diff.justification(lines, COMMENTED) == reason
+    found = mutate_diff.find_justification(lines, COMMENTED)
+    assert (found.reason if found else "") == reason
 
 
 @pytest.mark.parametrize(("numbers", "text"), [
@@ -1396,3 +1397,112 @@ def test_a_mutant_that_blocks_after_a_failure_is_timed_out_and_named(tmp_path, s
     assert "1 mutant bloqué, tué par le délai" in report
     assert "`arpent.m.x_give_back__mutmut_2`" in report
     assert "+    if times > 1:" in report
+
+
+# --- what a justification covers ------------------------------------------------
+
+PRICED = textwrap.dedent("""\
+    def f(rows, run):
+        # equivalent mutant: SQL keywords are case-insensitive
+        return run("price IS NOT NULL", rows > 1)
+    """)
+PRICED_LINE = '    return run("price IS NOT NULL", rows > 1)'
+# Each mutant of its line: the source mutmut says it replaces, and the new line.
+LITERAL, CALL, TEST = [3, 15, 3, 34], [3, 11, 3, 45], [3, 36, 3, 44]
+PRICED_MUTANTS = {
+    "xx": (LITERAL, '    return run("XXprice IS NOT NULLXX", rows > 1)'),
+    "lower": (LITERAL, '    return run("price is not null", rows > 1)'),
+    "upper": (LITERAL, '    return run("PRICE IS NOT NULL", rows > 1)'),
+    "operator": (TEST, '    return run("price IS NOT NULL", rows >= 1)'),
+    "no_query": (CALL, '    return run(None, rows > 1)'),
+    "no_rows": (CALL, '    return run("price IS NOT NULL", None)'),
+    "rows_dropped": (CALL, '    return run("price IS NOT NULL", )'),
+    "query_dropped": (CALL, '    return run(rows > 1)'),
+}
+
+
+def _judged(command: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+            source: str, survivors: list[str]) -> int:
+    """The command's verdict on `source`, whose `survivors` (of PRICED_MUTANTS)
+    mutmut left alive: its files are written, and read for real."""
+    shift = source.splitlines().index(PRICED_LINE) + 1 - 3
+    keys = {name: f"arpent.m.x_f__mutmut_{n}" for n, name in enumerate(survivors, 1)}
+    (tmp_path / "arpent" / "m.py").write_text(source)
+    command.changed = {"arpent/m.py": {3 + shift}}
+    command.selected = {"arpent/m.py": dict.fromkeys(keys.values(), Function("x_f", 1, 3 + shift, mutable=True))}
+    meta = {"exit_code_by_key": dict.fromkeys(keys.values(), 0), "source_span_by_key": {}}
+    shows = {}
+    for name, key in keys.items():
+        (first, start, last, end), line = PRICED_MUTANTS[name]
+        meta["source_span_by_key"][key] = [first + shift, start, last + shift, end]
+        shows[key] = (f"# {key}: survived\n--- arpent/m.py\n+++ arpent/m.py\n@@ -1,3 +1,3 @@\n"
+                      f" def f(rows, run):\n-{PRICED_LINE}\n+{line}\n")
+
+    def run(*argv: str) -> int:
+        path = tmp_path / mutate_diff.MUTANTS_DIR / "arpent" / "m.py.meta"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(meta))
+        return 0
+
+    monkeypatch.setattr(mutate_diff, "mutmut", run)
+    monkeypatch.setattr(mutate_diff, "load_mutants", LOAD_MUTANTS)
+    monkeypatch.setattr(mutate_diff, "_show", shows.__getitem__)
+    return mutate_diff.main(["--base", "abc123"])
+
+
+LOAD_MUTANTS = mutate_diff.load_mutants
+
+
+@pytest.mark.parametrize("neighbour", ["operator", "no_query", "no_rows"])
+def test_a_justification_does_not_hide_the_mutant_next_to_the_one_it_is_about(
+        command, tmp_path, monkeypatch, neighbour):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, ["lower", "upper", neighbour]) == 1
+    report = command.summary.read_text(encoding="utf-8")
+    assert "**3 survivants**" in report
+    assert ("la justification de la ligne 2 (« SQL keywords are case-insensitive ») "
+            "couvre 2 endroits au lieu de 1") in report
+
+
+def test_two_arguments_of_a_call_are_two_places(command, tmp_path, monkeypatch):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, ["no_query", "no_rows"]) == 1
+
+
+# mutmut's two mutants of an argument: None in its place, and it taken away.
+@pytest.mark.parametrize("survivors", [["no_rows", "rows_dropped"], ["no_query", "query_dropped"]])
+def test_an_argument_replaced_and_dropped_is_one_place(command, tmp_path, monkeypatch, survivors):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, survivors) == 0
+
+
+def test_the_variants_of_one_string_are_one_place(command, tmp_path, monkeypatch):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, ["xx", "lower", "upper"]) == 0
+
+
+def test_a_justification_says_how_many_places_it_covers(command, tmp_path, monkeypatch):
+    said = PRICED.replace("equivalent mutant:", "equivalent mutant (2):")
+    assert _judged(command, tmp_path, monkeypatch, said, ["lower", "upper", "operator"]) == 0
+    assert "justifiés dans le code" in command.summary.read_text(encoding="utf-8")
+
+
+def test_the_number_a_justification_says_is_not_exceeded(command, tmp_path, monkeypatch):
+    said = PRICED.replace("equivalent mutant:", "equivalent mutant (2):")
+    assert _judged(command, tmp_path, monkeypatch, said, ["lower", "operator", "no_rows"]) == 1
+    assert "couvre 3 endroits au lieu de 2" in command.summary.read_text(encoding="utf-8")
+
+
+# Shards run on machines of their own: what one justification covers is only
+# counted if its mutants all go to the same one.
+def test_the_mutants_a_justification_may_cover_go_to_one_shard(mutmut_project, tmp_path):
+    (tmp_path / "arpent" / "m.py").write_text(PRICED)
+    function = Function("x_f", 1, 3, mutable=True)
+    selected = mutate_diff.select_mutants("arpent/m.py", [function], {3})
+    together = {key for key, f in selected.items() if f.justified}
+    assert together == set(selected) and len(together) > 3
+    shards = [Shard(i, 3).of(list(selected), dict.fromkeys(together, "f")) for i in (1, 2, 3)]
+    assert sorted(shards, key=len) == [[], [], list(selected)]
+
+
+def test_the_shards_keep_together_and_still_test_every_mutant_once():
+    names = [f"m{n}" for n in range(1, 8)]
+    together = {"m2": "g", "m5": "g"}
+    assert [Shard(i, 3).of(names, together) for i in (1, 2, 3)] == [
+        ["m1", "m4"], ["m2", "m5", "m6"], ["m3", "m7"]]

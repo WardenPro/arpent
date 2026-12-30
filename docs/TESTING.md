@@ -223,7 +223,8 @@ aucun. `--shard 2/6` lance un seul lot (côté front,
 `npm run mutate:diff -- <ref> --shard 2/3`), `--plan` affiche le découpage sans
 rien muter. Les lots partagent la même liste, celle du commit du run : chaque
 mutant est testé une fois, dans un seul lot, et un survivant ou un mutant non
-testé fait échouer le sien. Python distribue les mutants un par un, si bien que
+testé fait échouer le sien. Python distribue les mutants un par un (sauf ceux
+qu'une justification peut couvrir, gardés ensemble par fonction), si bien que
 les plus longs se répartissent ; le front distribue des plages entières, car
 StrykerJS ignore un mutant à cheval sur deux plages : une très grande plage (un
 nouveau fichier) reste dans un seul lot. Le titre de chaque résumé dit de quel
@@ -250,9 +251,24 @@ même, avec son diff et sa raison.
   where = ["kind='car'", "price IS NOT NULL"]
   ```
 
-  Le commentaire excuse tous les survivants de la ligne : il ne se pose que
-  sur une ligne dont chaque survivant est équivalent (une ligne qui en mêle
-  se récrit, ou se coupe).
+  Le commentaire couvre les survivants d'**un seul endroit** des lignes qu'il
+  vise. Les variantes d'une même chaîne (casse, `XX…XX`) sont un endroit ; une
+  autre chaîne, un opérateur, une constante ou chaque argument d'un appel en sont
+  un autre (l'argument remplacé par `None` et le même retiré n'en font qu'un). Quand la raison vaut vraiment pour plusieurs, elle en dit le nombre
+  (l'exemple ci-dessus, avec deux chaînes qui survivent) :
+
+  ```python
+  # equivalent mutant (2): SQL keywords are case-insensitive
+  where = ["kind='car'", "price IS NOT NULL"]
+  ```
+
+  S'il survit plus d'endroits qu'annoncé, tous les survivants de la
+  justification échouent, et le résumé dit combien il y en a : un mutant qu'un
+  test peut tuer ne se cache pas derrière la phrase de son voisin. Sinon, couper
+  la ligne pour que chaque endroit ait sa raison. Le nombre est un plafond.
+  Limite : un survivant seul est excusé quel qu'il soit ; la relecture lit son
+  diff dans le résumé. Pour que le compte soit juste en CI, les mutants d'une
+  fonction qu'une justification peut couvrir vont dans le même lot.
 - Front, avec la directive de Stryker, qui vise un mutateur précis :
 
   ```ts
