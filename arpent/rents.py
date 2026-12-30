@@ -28,9 +28,10 @@ cached rentals for the local premium.
 from __future__ import annotations
 
 import logging
-import unicodedata
 from contextlib import closing
 from typing import Any, Optional
+
+from .duck import commune_key, commune_sql, town_name
 
 log = logging.getLogger(__name__)
 
@@ -98,12 +99,6 @@ def segment_for(property_type: Optional[str], rooms: Optional[int] = None) -> st
     return "apartment"
 
 
-def _fold(name: str) -> str:
-    s = unicodedata.normalize("NFKD", name)
-    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
-    return " ".join(s.replace("-", " ").replace("'", " ").split())
-
-
 def _available(con: Any) -> bool:
     return bool(con.execute(
         # equivalent mutant: SQL keywords are case-insensitive
@@ -117,20 +112,24 @@ def _connect() -> Any:
 
 
 def resolve(city: str, department: Optional[str] = None) -> list[dict]:
-    """The communes of the reference named `city` (accents, case and hyphens
-    ignored), at most ten. Several means the name is ambiguous."""
+    """The communes of the reference named `city`, whatever its spelling
+    (`duck.commune_key`), at most ten. Several means the name is ambiguous.
+    A name typed as an ad's label (« Nancy 54000 ») is read as its town."""
+    key = commune_key(town_name(city))
     for code, name in _CITY_NAMES.items():
-        if _fold(city) == _fold(name):
+        if key == commune_key(name):
             return [{"insee": code, "commune": name, "department": code[:2]}]
     with closing(_connect()) as con:
         if not _available(con):
             return []
+        named = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
+        # B608: `named` is a fixed fragment, every value is bound.
         rows = con.execute(
-            """SELECT DISTINCT code_commune, commune, departement FROM ref_rents
-               WHERE replace(replace(lower(strip_accents(commune)), '-', ' '), '''', ' ') = ?
-                 AND (? IS NULL OR departement = ?)
-               ORDER BY code_commune LIMIT 10""",
-            [_fold(city), department, department]).fetchall()
+            f"""SELECT DISTINCT code_commune, commune, departement FROM ref_rents
+                WHERE {named} = ?
+                  AND (? IS NULL OR departement = ?)
+                ORDER BY code_commune LIMIT 10""",  # nosec B608
+            [key, department, department]).fetchall()
     return [{"insee": c, "commune": n, "department": d} for c, n, d in rows]
 
 
