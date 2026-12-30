@@ -43,8 +43,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .commune_names import reference_names_sql
+from .duck import town_key
 from .store import department_from_zipcode
-from .text import fold
 
 log = logging.getLogger(__name__)
 
@@ -53,12 +53,6 @@ log = logging.getLogger(__name__)
 POINT_MARGIN_DEG = 0.01
 
 _ARRONDISSEMENT = re.compile(r"\s+\d+\s*(?:er|e|eme)?\s+arrondissement$")
-_CEDEX = re.compile(r"\s+cedex(?:\s+\d+)?$")
-# leboncoin writes its town with the postcode, and often the neighbourhood,
-# after it: « Thonon-les-Bains 74200 Ouest », « Bonneville 74130 ». The town is
-# what comes before the postcode. Seen in prod: half of the ads unresolved.
-_POSTCODE_TAIL = re.compile(r"\s+\d{5}(?:\s.*)?$")
-_SAINT = re.compile(r"\b(st|ste)\b")
 
 Resolve = Callable[[Optional[str], Optional[str], Optional[float], Optional[float]],
                    Optional[str]]
@@ -66,13 +60,12 @@ Resolve = Callable[[Optional[str], Optional[str], Optional[float], Optional[floa
 
 def normalize_name(name: Optional[str]) -> str:
     """The form both sides are compared in: « Saint-Étienne » = « st etienne »,
-    « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon »."""
-    s = fold(name).replace("-", " ").replace("'", " ")
-    s = " ".join(s.split())
-    s = _POSTCODE_TAIL.sub("", s)
-    s = _ARRONDISSEMENT.sub("", s)
-    s = _CEDEX.sub("", s)
-    return _SAINT.sub(lambda m: "saint" if m.group(1) == "st" else "sainte", s)
+    « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon ».
+
+    The town of an ad (`duck.town_key`: no postcode, neighbourhood or « CEDEX »,
+    « St » spelled out, « Vandœuvre » = « vandoeuvre »), with an arrondissement
+    read as its city: the commune index knows a city by its own name."""
+    return _ARRONDISSEMENT.sub("", town_key(name))
 
 
 def department_of(code: str) -> str:

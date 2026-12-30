@@ -520,6 +520,19 @@ def _migrate_price_history(conn: sqlite3.Connection) -> None:
         _log.info("price_history: %d timestamps converted from ns to seconds", ns)
 
 
+@lru_cache(maxsize=4096)
+def town_key(name: Optional[str]) -> str:
+    """`duck.town_key`, the town of an ad or of a search (« Saint-Étienne 42000
+    Centre » and « st etienne » alike), kept per label: an area read asks it
+    for every ad of a site. Also the SQL function `town_key` of every
+    connection, so that no column and no schema version stores the key.
+    """
+    # Lazy: duck imports this module.
+    from .duck import town_key as key
+
+    return key(name)
+
+
 # How long for a lock another program holds on the file, and the longest pause between
 # two tries for it.
 _BUSY_WAIT_S = 30.0
@@ -540,6 +553,7 @@ def _open(path: Path, write: bool) -> sqlite3.Connection:
         # the Python matcher uses (see text.fold), which keeps a cohort query and
         # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
         conn.create_function("fold", 1, fold, deterministic=True)
+        conn.create_function("town_key", 1, town_key, deterministic=True)
         conn.create_function("car_fold", 1, car_fold, deterministic=True)  # a brand, a model
         # Of two programs creating the file at once, SQLite refuses one without waiting. The
         # mode is the file's, so the other one sets it for both, or else the next opening.
@@ -1082,7 +1096,10 @@ def query_cohort_immo(
     if zipcode:
         where.append("zipcode = ?"); params.append(zipcode)
     elif city:
-        where.append("LOWER(city) = LOWER(?)"); params.append(city)
+        # The site's label (« Épinal 88000 Centre ») against the town as asked.
+        # NULLIF: a name with no key (« - ») is not the ads that carry no town.
+        # equivalent mutant: SQLite ignores the case of a function and of a column
+        where.append("nullif(town_key(city), '') = ?"); params.append(town_key(city))
     elif department:
         where.append("department = ?"); params.append(department)
     if surface_min is not None:

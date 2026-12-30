@@ -486,7 +486,8 @@ COMMENTED = """def f(rows):
     ({0, 99}, ""),                                      # outside the file
 ])
 def test_the_reason_is_read_next_to_the_mutated_line(lines, reason):
-    assert mutate_diff.justification(lines, COMMENTED) == reason
+    found = mutate_diff.find_justification(lines, COMMENTED)
+    assert (found.reason if found else "") == reason
 
 
 @pytest.mark.parametrize(("numbers", "text"), [
@@ -1221,3 +1222,287 @@ def test_the_command_needs_its_tools(monkeypatch, capsys, module, package):
                         lambda name, *rest: None if name == module else find_spec(name, *rest))
     assert mutate_diff.main(["--base", "abc123"]) == 2
     assert capsys.readouterr().err == f"{package} is missing: pip install -r requirements-dev.lock\n"
+
+
+# --- a mutant that blocks -------------------------------------------------------
+
+def test_the_guard_times_a_run_out_once_nothing_moves():
+    now, left = [100.0], threading.Event()
+    codes: list[int] = []
+
+    def leave(code: int) -> None:
+        codes.append(code)
+        left.set()
+
+    threads = threading.active_count()
+    guard = mutate_diff.HangGuard(0.2, lambda: now[0], leave)
+    assert threading.active_count() == threads     # no thread for a test to count
+    for hook in (guard.pytest_collectreport, guard.pytest_runtest_logstart,
+                 guard.pytest_runtest_logreport, guard.pytest_sessionfinish):
+        now[0] += 0.15
+        hook()
+        assert guard.moved == now[0]
+    assert not left.wait(0.4)                       # its clock has not moved
+    now[0] += 0.25
+    assert left.wait(5)
+    assert codes == [mutate_diff.TIMEOUT_EXIT_CODE]
+
+
+def test_the_guard_leaves_with_a_code_mutmut_reads_as_a_timeout():
+    from mutmut.stats import status_by_exit_code
+
+    assert status_by_exit_code[mutate_diff.TIMEOUT_EXIT_CODE] == "timeout"
+    assert mutate_diff.HANG_LIMIT < mutate_diff.TEST_LIMIT
+
+
+def test_only_a_mutants_own_run_is_guarded(monkeypatch):
+    from mutmut.runners.harness import PytestRunner
+
+    calls: list[tuple[str | None, list[str], dict[str, Any]]] = []
+
+    def run_tests(self: Any, *, mutant_name: str | None, tests: Iterable[str]) -> int:
+        return self.execute_pytest([*tests], mutant=mutant_name)
+
+    def execute_pytest(self: Any, params: list[str], mutant: str | None, **kwargs: Any) -> int:
+        calls.append((mutant, params, kwargs))
+        return 0
+
+    monkeypatch.setattr(PytestRunner, "run_tests", run_tests)
+    monkeypatch.setattr(PytestRunner, "execute_pytest", execute_pytest)
+    monkeypatch.setattr(mutate_diff, "HangGuard", lambda seconds: f"guard of {seconds}")
+    runner = object.__new__(PytestRunner)
+
+    with mutate_diff.hang_guard(7):
+        runner.run_tests(mutant_name=None, tests=["a"])             # the forced failure
+        object.__new__(PytestRunner).run_tests(mutant_name="m", tests=["b"])
+    assert calls == [(None, ["a"], {}), ("m", ["b"], {"plugins": ["guard of 7"]})]
+    assert PytestRunner.run_tests is run_tests
+
+
+def test_a_mutant_timed_out_is_read_with_its_diff(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _meta(tmp_path, {"exit_code_by_key": {"arpent.m.x_f__mutmut_2": mutate_diff.TIMEOUT_EXIT_CODE}})
+    monkeypatch.setattr(mutate_diff, "_show", lambda key: f"diff of {key}")
+    assert mutate_diff.load_mutants("arpent/m.py", {"arpent.m.x_f__mutmut_2": F}) == [
+        Mutant("arpent.m.x_f__mutmut_2", "timeout", frozenset(), "diff of arpent.m.x_f__mutmut_2")]
+
+
+def test_the_summary_names_the_mutants_timed_out():
+    timed_out = [Mutant(f"arpent.m.x_f__mutmut_{n}", "timeout", frozenset(), f"diff {n}") for n in (1, 2)]
+    assert mutate_diff.summary([], total=3, base="main", timed_out=timed_out) == (
+        f"{TITLE}Base `main` : 3 mutants sur les lignes modifiées, aucun ne survit.\n"
+        "\n2 mutants bloqués, tués par le délai :\n"
+        "\n`arpent.m.x_f__mutmut_1`\n\n```diff\ndiff 1\n```\n"
+        "\n`arpent.m.x_f__mutmut_2`\n\n```diff\ndiff 2\n```\n")
+
+
+def test_the_command_passes_and_names_a_mutant_timed_out(command):
+    timed_out = Mutant("arpent.m.x_f__mutmut_1", "timeout", frozenset(), "diff one")
+    command.mutants = [timed_out]
+    assert mutate_diff.main(["--base", "abc123"]) == 0
+    assert command.summary.read_text(encoding="utf-8") == (
+        mutate_diff.summary([], total=1, base="abc123", timed_out=[timed_out]) + "\n")
+
+
+GIVE_BACK = textwrap.dedent("""\
+    def give_back(lock, times):
+        if times > 0:
+            lock.release()
+    """)
+# A lock the mutant `times > 1` never gives back: the test fails, then its
+# fixture waits for ever. The fixture is only told of the lock once give_back has
+# returned: mutmut's forced failure, in its own process, must not wait too.
+GIVE_BACK_TESTS = textwrap.dedent("""\
+    import threading
+
+    import pytest
+
+    from arpent import m
+
+
+    def held():
+        lock = threading.Lock()
+        lock.acquire()
+        return lock
+
+
+    @pytest.fixture(scope="{scope}")
+    def given_back():
+        locks = []
+        yield locks
+        for lock in locks:
+            lock.acquire()
+
+
+    @pytest.mark.parametrize("turn", [1, 2])
+    def test_give_back(given_back, turn):
+        lock = held()
+        m.give_back(lock, 1)
+        given_back.append(lock)
+        assert not lock.locked()
+
+
+    def test_nothing_to_give_back():
+        lock = held()
+        m.give_back(lock, 0)
+        assert lock.locked()
+    """)
+# mutmut's own limit is 15 times (the time of the covering tests + this many
+# seconds): hours, as for a function that minutes of tests cover.
+BLOCKING_PROJECT = textwrap.dedent("""\
+    [tool.pytest.ini_options]
+    testpaths = ["tests"]
+
+    [tool.mutmut]
+    source_paths = ["arpent/"]
+    timeout_constant = 600
+    """)
+
+
+def _toy_project(root: Path, tests: str) -> None:
+    """A repository of its own, with this script and `give_back` not yet written."""
+    script = (Path(__file__).resolve().parent.parent / "scripts" / "mutate_diff.py").read_text(encoding="utf-8")
+    assert "\nTEST_LIMIT = 60\n" in script
+    files = {"scripts/mutate_diff.py": script.replace("\nTEST_LIMIT = 60\n", "\nTEST_LIMIT = 5\n"),
+             "arpent/__init__.py": "", "arpent/m.py": "def give_back(lock, times):\n    pass\n",
+             "tests/__init__.py": "", "tests/test_m.py": tests,
+             "pyproject.toml": BLOCKING_PROJECT, ".gitignore": "mutants-diff/\n__pycache__/\n"}
+    for name, content in files.items():
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(content, encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    (root / "arpent" / "m.py").write_text(GIVE_BACK, encoding="utf-8")
+
+
+# "function": the teardown of the failed test itself. "module": the teardown
+# left to the end of the session, which -x reaches with the next test unrun.
+# It runs mutmut itself, too long and too heavy inside a mutation run.
+@pytest.mark.skipif(sys.platform == "win32", reason="mutmut forks")
+@pytest.mark.skipif("MUTANT_UNDER_TEST" in os.environ, reason="runs mutmut inside mutmut")
+@pytest.mark.parametrize("scope", ["function", "module"])
+def test_a_mutant_that_blocks_after_a_failure_is_timed_out_and_named(tmp_path, scope):
+    _toy_project(tmp_path, GIVE_BACK_TESTS.format(scope=scope))
+    # Nothing of a mutation or CI run that this suite may itself be in.
+    env = {name: value for name, value in os.environ.items()
+           if name != "MUTANT_UNDER_TEST" and not name.startswith("GITHUB_")}
+
+    done = subprocess.run(
+        [sys.executable, "scripts/mutate_diff.py", "--base", "HEAD", "--time-limit", "1.5", "--max-children", "1"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=400)
+
+    report = done.stdout[done.stdout.index("### Mutation du diff"):]
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "1 mutant bloqué, tué par le délai" in report
+    assert "`arpent.m.x_give_back__mutmut_2`" in report
+    assert "+    if times > 1:" in report
+
+
+# --- what a justification covers ------------------------------------------------
+
+PRICED = textwrap.dedent("""\
+    def f(rows, run):
+        # equivalent mutant: SQL keywords are case-insensitive
+        return run("price IS NOT NULL", rows > 1)
+    """)
+PRICED_LINE = '    return run("price IS NOT NULL", rows > 1)'
+# Each mutant of its line: the source mutmut says it replaces, and the new line.
+LITERAL, CALL, TEST = [3, 15, 3, 34], [3, 11, 3, 45], [3, 36, 3, 44]
+PRICED_MUTANTS = {
+    "xx": (LITERAL, '    return run("XXprice IS NOT NULLXX", rows > 1)'),
+    "lower": (LITERAL, '    return run("price is not null", rows > 1)'),
+    "upper": (LITERAL, '    return run("PRICE IS NOT NULL", rows > 1)'),
+    "operator": (TEST, '    return run("price IS NOT NULL", rows >= 1)'),
+    "no_query": (CALL, '    return run(None, rows > 1)'),
+    "no_rows": (CALL, '    return run("price IS NOT NULL", None)'),
+    "rows_dropped": (CALL, '    return run("price IS NOT NULL", )'),
+    "query_dropped": (CALL, '    return run(rows > 1)'),
+}
+
+
+def _judged(command: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+            source: str, survivors: list[str]) -> int:
+    """The command's verdict on `source`, whose `survivors` (of PRICED_MUTANTS)
+    mutmut left alive: its files are written, and read for real."""
+    shift = source.splitlines().index(PRICED_LINE) + 1 - 3
+    keys = {name: f"arpent.m.x_f__mutmut_{n}" for n, name in enumerate(survivors, 1)}
+    (tmp_path / "arpent" / "m.py").write_text(source)
+    command.changed = {"arpent/m.py": {3 + shift}}
+    command.selected = {"arpent/m.py": dict.fromkeys(keys.values(), Function("x_f", 1, 3 + shift, mutable=True))}
+    meta = {"exit_code_by_key": dict.fromkeys(keys.values(), 0), "source_span_by_key": {}}
+    shows = {}
+    for name, key in keys.items():
+        (first, start, last, end), line = PRICED_MUTANTS[name]
+        meta["source_span_by_key"][key] = [first + shift, start, last + shift, end]
+        shows[key] = (f"# {key}: survived\n--- arpent/m.py\n+++ arpent/m.py\n@@ -1,3 +1,3 @@\n"
+                      f" def f(rows, run):\n-{PRICED_LINE}\n+{line}\n")
+
+    def run(*argv: str) -> int:
+        path = tmp_path / mutate_diff.MUTANTS_DIR / "arpent" / "m.py.meta"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(meta))
+        return 0
+
+    monkeypatch.setattr(mutate_diff, "mutmut", run)
+    monkeypatch.setattr(mutate_diff, "load_mutants", LOAD_MUTANTS)
+    monkeypatch.setattr(mutate_diff, "_show", shows.__getitem__)
+    return mutate_diff.main(["--base", "abc123"])
+
+
+LOAD_MUTANTS = mutate_diff.load_mutants
+
+
+@pytest.mark.parametrize("neighbour", ["operator", "no_query", "no_rows"])
+def test_a_justification_does_not_hide_the_mutant_next_to_the_one_it_is_about(
+        command, tmp_path, monkeypatch, neighbour):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, ["lower", "upper", neighbour]) == 1
+    report = command.summary.read_text(encoding="utf-8")
+    assert "**3 survivants**" in report
+    assert ("la justification de la ligne 2 (« SQL keywords are case-insensitive ») "
+            "couvre 2 endroits au lieu de 1") in report
+
+
+def test_two_arguments_of_a_call_are_two_places(command, tmp_path, monkeypatch):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, ["no_query", "no_rows"]) == 1
+
+
+# mutmut's two mutants of an argument: None in its place, and it taken away.
+@pytest.mark.parametrize("survivors", [["no_rows", "rows_dropped"], ["no_query", "query_dropped"]])
+def test_an_argument_replaced_and_dropped_is_one_place(command, tmp_path, monkeypatch, survivors):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, survivors) == 0
+
+
+def test_the_variants_of_one_string_are_one_place(command, tmp_path, monkeypatch):
+    assert _judged(command, tmp_path, monkeypatch, PRICED, ["xx", "lower", "upper"]) == 0
+
+
+def test_a_justification_says_how_many_places_it_covers(command, tmp_path, monkeypatch):
+    said = PRICED.replace("equivalent mutant:", "equivalent mutant (2):")
+    assert _judged(command, tmp_path, monkeypatch, said, ["lower", "upper", "operator"]) == 0
+    assert "justifiés dans le code" in command.summary.read_text(encoding="utf-8")
+
+
+def test_the_number_a_justification_says_is_not_exceeded(command, tmp_path, monkeypatch):
+    said = PRICED.replace("equivalent mutant:", "equivalent mutant (2):")
+    assert _judged(command, tmp_path, monkeypatch, said, ["lower", "operator", "no_rows"]) == 1
+    assert "couvre 3 endroits au lieu de 2" in command.summary.read_text(encoding="utf-8")
+
+
+# Shards run on machines of their own: what one justification covers is only
+# counted if its mutants all go to the same one.
+def test_the_mutants_a_justification_may_cover_go_to_one_shard(mutmut_project, tmp_path):
+    (tmp_path / "arpent" / "m.py").write_text(PRICED)
+    function = Function("x_f", 1, 3, mutable=True)
+    selected = mutate_diff.select_mutants("arpent/m.py", [function], {3})
+    together = {key for key, f in selected.items() if f.justified}
+    assert together == set(selected) and len(together) > 3
+    shards = [Shard(i, 3).of(list(selected), dict.fromkeys(together, "f")) for i in (1, 2, 3)]
+    assert sorted(shards, key=len) == [[], [], list(selected)]
+
+
+def test_the_shards_keep_together_and_still_test_every_mutant_once():
+    names = [f"m{n}" for n in range(1, 8)]
+    together = {"m2": "g", "m5": "g"}
+    assert [Shard(i, 3).of(names, together) for i in (1, 2, 3)] == [
+        ["m1", "m4"], ["m2", "m5", "m6"], ["m3", "m7"]]

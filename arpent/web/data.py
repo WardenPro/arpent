@@ -23,13 +23,14 @@ from ..duck import (
     as_bool,
     car_key,
     commune_key,
-    commune_match,
+    commune_sql,
     comparable_sql,
     furnished_sql,
     has_listing_column,
     query,
     spelled,
     spellings,
+    town_match,
 )
 from ..filters import gearbox_asked
 from ..store import market_window_sql
@@ -151,21 +152,36 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
     the centroid drifts out of town; finer and this groups half a million rows
     to answer a keystroke.
     """
-    q = (q or "").strip()
+    # Under the key of every commune lookup (duck.commune_key): nobody types
+    # "Megève" with the grave, "Vandœuvre" with the ligature or "Saint-Étienne"
+    # with the hyphen, and without it that search returns nothing at all while
+    # the town sits right there in the data.
+    key = commune_key(q)
     # One letter matches thousands of communes and none of them usefully.
-    if len(q) < 2:
+    if len(key) < 2:
         return []
+    name = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
+    # B608: `name` is a fixed fragment, every value is bound.
     return query(
-        f"""SELECT {GRID_NAME} AS commune, code_commune,
-                  sum(n)::BIGINT AS sales,
-                  sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng,
-                  min(lat) AS south, max(lat) AS north,
-                  min(lng) AS west, max(lng) AS east
-           FROM dvf_h3
-           -- Accent-insensitive both ways: nobody types "Megève" with the
-           -- grave, and without this that search returns nothing at all while
-           -- the town sits right there in the data.
-           WHERE res = 8 AND strip_accents(commune) ILIKE strip_accents(?)
+        f"""WITH named AS MATERIALIZED (
+               -- One row per name of a commune: the key is computed on those,
+               -- not on every cell of the grid. `top` ranks its busiest cell
+               -- as commune_names.GRID_NAME does.
+               SELECT code_commune, commune, sum(n) AS n_sales,
+                      max(n::HUGEINT * 18446744073709551616 + cell) AS top,
+                      sum(n * lat) AS lat_n, sum(n * lng) AS lng_n,
+                      min(lat) AS south, max(lat) AS north,
+                      min(lng) AS west, max(lng) AS east
+               FROM dvf_h3 WHERE res = 8 GROUP BY code_commune, commune
+           ), keyed AS (SELECT *, {name} AS name FROM named)
+           SELECT arg_max(commune, top) AS commune, code_commune,
+                  sum(n_sales)::BIGINT AS sales,
+                  sum(lat_n) / sum(n_sales) AS lat, sum(lng_n) / sum(n_sales) AS lng,
+                  min(south) AS south, max(north) AS north,
+                  min(west) AS west, max(east) AS east
+           FROM keyed
+           -- contains, not LIKE: a % or a _ typed in the box is a character.
+           WHERE contains(name, ?)
            GROUP BY code_commune
            -- Volume decides, with a bonus for a name that *starts* with what
            -- was typed. Sorting on the prefix first instead lets a hamlet win
@@ -174,11 +190,10 @@ def communes(q: str, limit: int = COMMUNE_LIMIT) -> list[dict]:
            -- the prefix meaningful without making it decisive.
            -- Then the INSEE code: communes with as many sales keep one order,
            -- and one cut at the limit, however the rows are stored.
-           ORDER BY sales * CASE WHEN strip_accents({GRID_NAME})
-                                      ILIKE strip_accents(?) THEN 5
+           ORDER BY sales * CASE WHEN starts_with(arg_max(name, top), ?) THEN 5
                                  ELSE 1 END DESC, code_commune
-           LIMIT ?""",  # nosec B608 — a fixed fragment, every value bound
-        (f"%{q}%", f"{q}%", limit),
+           LIMIT ?""",  # nosec B608
+        (key, key, limit),
     )
 
 
@@ -506,9 +521,20 @@ def filter_sql(filters: Optional[dict], *, kind: Optional[str] = None) -> tuple[
     for key in _LIKE_FILTERS:
         raw = filters.get(key)
         if raw and key == "city" and kind in ("for_sale", "for_rent"):
+            # The whole name of the town, against the label of the ad's site
+            # (« Nantes 44000 Centre-ville »): both under duck.town_key.
+            named, labels = town_match(str(raw))
             # equivalent mutant: SQL keywords and column names are case-insensitive
-            sql += " AND " + commune_match("city")
-            params.extend([commune_key(str(raw))] * 2)
+            sql += " AND " + named
+            params.extend(labels)
+        elif raw and key == "city":
+            # A car has no commune of its own: its town is the label of its site
+            # (« Vandœuvre-lès-Nancy 54500 »), and the town asked is read inside it,
+            # both under the key of a commune. NULLIF: a name with no key (« - »)
+            # is inside every label, and asks for none.
+            town = commune_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+            sql += f" AND contains({town}, nullif(?, ''))"
+            params.append(commune_key(str(raw)))
         elif raw and key in _CAR_FILTERS:
             continue  # folded in Python, all at once: below
         elif raw:
