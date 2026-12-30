@@ -162,6 +162,7 @@ def _section(code: str, kind: str) -> dict[str, Any]:
         years = query("SELECT year, n, median_ppsqm FROM dvf_sections_year "
                       "WHERE code = ? AND kind = ? ORDER BY year", (code, kind))
         # B608: `usual` is given a fixed column, nothing comes from outside.
+        # equivalent mutant: DuckDB identifiers are case-insensitive, and the alias names the column
         named = f"SELECT {usual('commune')} AS commune FROM dvf_sections WHERE code = ?"  # nosec B608
         names = query(named, (code,))
     except duckdb.CatalogException as exc:

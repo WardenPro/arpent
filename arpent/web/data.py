@@ -948,8 +948,10 @@ def car_summary(
             {common}""",
         tuple(params),
     )[0]
+    # equivalent mutant: DuckDB identifiers are case-insensitive, and the alias names the column
+    brand, model = usual("brand"), usual("model")
     models = query(
-        f"""SELECT {usual("brand")} AS brand, {usual("model")} AS model,
+        f"""SELECT {brand} AS brand, {model} AS model,
                    count(*) AS n, median(price) AS median_price,
                    median(mileage_km) AS median_mileage, median(year) AS median_year
             {common} AND brand IS NOT NULL

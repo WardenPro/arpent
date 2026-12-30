@@ -417,7 +417,9 @@ def test_the_label_of_the_ads_is_the_most_frequent_then_the_first(spelled):
 def test_the_builders_and_the_readers_ask_the_same_query():
     for where in ("TRUE", "code_commune IN (?)"):
         assert build_names.reference_names_sql(where) == commune_names.reference_names_sql(where)
-    assert build_names.reference_names_sql() == commune_names.reference_names_sql("TRUE")
+    # Asked for no codes, both mean every code.
+    assert (build_names.reference_names_sql() == commune_names.reference_names_sql()
+            == commune_names.reference_names_sql("TRUE"))
 
 
 def _no_ads(folder: Path) -> Path:

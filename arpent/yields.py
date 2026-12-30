@@ -294,11 +294,13 @@ def commune_yield(
     where, params = commune_rentals(insee, city, property_type)
     where += furnished_where(furnished)
 
+    # equivalent mutant: DuckDB identifiers are case-insensitive, and the alias names the column
+    town, insee_code = usual("city"), usual("insee_code")
     rent = query(
         f"""SELECT count(*) AS n_rent, median(price / surface) AS rent_ppsqm,
                    median(price) AS rent_median, median(surface) AS rent_surface,
                    mode(property_type ORDER BY property_type) AS rent_type,
-                   {usual("city")} AS city, {usual("insee_code")} AS insee,
+                   {town} AS city, {insee_code} AS insee,
                    {split_columns()}
             FROM lbc.listings WHERE {where}""",
         tuple(params),

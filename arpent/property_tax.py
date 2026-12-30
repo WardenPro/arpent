@@ -151,6 +151,7 @@ def _lookup(con: Any, code: str) -> tuple[Optional[dict], Optional[dict], Option
         # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
         # Its segments may write a commune two ways: the usual one.
         name = con.execute(
+            # equivalent mutant: DuckDB identifiers are case-insensitive, and the value is read by position
             f"SELECT {usual('commune')} FROM ref_rents WHERE code_commune = ?",  # nosec B608
             [code]).fetchone()[0]
     return commune, dept, name or _DISPLAY.get(code) or _name(commune["commune"])

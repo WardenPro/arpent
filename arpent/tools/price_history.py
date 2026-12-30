@@ -77,6 +77,7 @@ def resolve(commune: str) -> list[dict[str, Any]]:
     of Paris, Lyon, Marseille. An INSEE code is taken as is."""
     name = commune.strip()
     if re.fullmatch(r"\d[0-9AB]\d{3}", name):
+        # equivalent mutant: DuckDB identifiers are case-insensitive
         return _named(query(_RESOLVE_SQL.format(where="code_commune = ?"), (name,)))
     where = ("(lower(strip_accents(nom_commune)) = lower(strip_accents(?)) "
              "OR lower(strip_accents(nom_commune)) LIKE lower(strip_accents(?)) "
