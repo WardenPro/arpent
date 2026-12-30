@@ -1233,9 +1233,9 @@ def _sql_and_python_differ(names: list[str]) -> list[tuple[str, str, str]]:
     rows = duckdb.execute(
         f"SELECT {commune_sql('commune')} FROM (SELECT unnest(?) AS commune)",  # nosec B608
         [names]).fetchall()
-    return [(name.encode("unicode_escape").decode(), commune_key(name), sql)
+    return [(name.encode("unicode_escape").decode(), key, sql)
             for name, (sql,) in zip(names, rows, strict=True)
-            if commune_key(name) != sql and (_latin(sql) or _latin(commune_key(name)))]
+            if (key := commune_key(name)) != sql and (_latin(sql) or _latin(key))]
 
 
 def test_no_character_of_unicode_is_latin_to_one_side_only():
