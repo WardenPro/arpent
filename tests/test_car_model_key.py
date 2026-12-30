@@ -454,3 +454,82 @@ def test_a_sweep_does_not_cover_a_wider_label_than_the_one_it_read(key, swept, a
     assert not freshness.covers(scope(**{key: swept}), scope(**{key: asked}))
     assert not freshness.covers(scope(**{key: swept}), scope())
     assert freshness.covers(scope(**{key: swept}), scope(**{key: swept.upper()}))
+
+
+# Only a brand and a model take one kind of dash: the search compares a fuel or a body
+# as `fold` leaves it, and the store and the site answer what the search would.
+@pytest.mark.parametrize("key", ["fuel", "vehicle_type"])
+def test_a_dash_of_a_fuel_or_a_body_is_the_one_typed(ads, monkeypatch, key):
+    column = 2 if key == "fuel" else 4
+    cars = [["Peugeot", "208", None, None, None] for _ in range(2)]
+    cars[0][column], cars[1][column] = "tout-terrain", "tout\u2011terrain"
+    rows = ads([tuple(car) for car in cars])
+    _in_nancy(rows)
+
+    read = _found(rows, {key: "tout-terrain"}, monkeypatch)
+
+    assert read == dict.fromkeys(("site", "search", "stored"), {"c0"})
+
+    def scope(label: str) -> dict:
+        return freshness.scope_of(filters.SearchFilters(kind="car", **{key: label}))
+
+    assert not freshness.covers(scope("tout-terrain"), scope("tout\u2011terrain"))
+
+
+def test_the_comparables_of_a_model_take_it_with_any_dash(ads):
+    rows = ads([("Audi", "e-tron"), ("Audi", "e\u2011tron"), ("Audi", "e\u2212tron"),
+                ("Audi", "A3")])
+
+    assert {c["id"] for c in data.comparable_cars(rows[0])} == {"c1", "c2"}
+
+
+def test_the_city_of_a_car_search_still_narrows_it(ads):
+    ads([("Peugeot", "208"), ("Peugeot", "208")])
+    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+        conn.execute("UPDATE listings SET city = CASE id WHEN 'c0' THEN 'Nancy' ELSE 'Metz' END")
+
+    for asked in ({"city": "nancy"}, {"city": "nancy", "brand": "peugeot"}):
+        sql, params = data.filter_sql(asked, kind="car")
+        found = duck.query(f"SELECT id FROM lbc.listings WHERE kind = 'car'{sql}", tuple(params))
+        assert [c["id"] for c in found] == ["c0"]
+
+
+def test_kept_spellings_do_not_wait_for_another_columns_read(ads, monkeypatch):
+    """A list filtered on the brand answers while the fuels are being read again."""
+    ads([("Peugeot", "208", "Diesel")])
+    duck.spellings("brand")
+    inside, release = threading.Event(), threading.Event()
+    real = duck.reading
+
+    def slow(path):
+        inside.set()
+        assert release.wait(10)
+        return real(path)
+
+    monkeypatch.setattr(duck, "reading", slow)
+    fuels = threading.Thread(target=duck.spellings, args=("fuel",))
+    fuels.start()
+    assert inside.wait(10)
+    brands = threading.Thread(target=duck.spellings, args=("brand",))
+    brands.start()
+    brands.join(5)
+    waited = brands.is_alive()
+    release.set()
+    fuels.join(10)
+    brands.join(10)
+
+    assert not waited
+
+
+def test_the_model_asked_for_leaves_the_other_models_out(ads, monkeypatch):
+    rows = ads([("Peugeot", "208"), ("Peugeot", "3008")])
+    _in_nancy(rows)
+
+    assert _found(rows, {"model": "208"}, monkeypatch) == dict.fromkeys(
+        ("site", "search", "stored"), {"c0"})
+
+
+def test_the_comparables_of_a_brand_that_left_the_ads_are_none(ads):
+    ads([("Peugeot", "208")])
+
+    assert data.comparable_cars({"id": "x", "brand": "Simca", "model": "1000"}) == []

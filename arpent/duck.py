@@ -244,6 +244,7 @@ _spellings_lock = threading.Lock()
 
 
 def _kept(path: str, column: str) -> Optional[dict[str, str]]:
+    # equivalent mutant: the default age is never read, there are no keys to go with it
     at, keys = _spellings_kept.get((path, column), (0.0, None))
     # equivalent mutant: <= differs only at an age of exactly the TTL, to the nanosecond
     return keys if keys is not None and _clock() - at < SPELLINGS_TTL_S else None
@@ -298,11 +299,13 @@ def spelled(**matches: Callable[[str], bool]) -> tuple[str, list]:
     """The condition « each named column, folded, satisfies its test », and its
     parameters: `spelled(brand=…, fuel=…)`, in one read of the ads."""
     conditions, params = [], []
+    # equivalent mutant: spellings answers one per column asked, strict never refuses
     for (column, match), keys in zip(matches.items(), spellings(*matches), strict=True):
         raws = [raw for raw, key in keys.items() if match(key)]
-        # equivalent mutant: SQL keywords are case-insensitive
-        conditions.append(f"{column} IN ({','.join('?' * len(raws))})" if raws else "FALSE")
+        # no spelling at all gives `IN ()`, which DuckDB and SQLite read as false
+        conditions.append(f"{column} IN ({','.join('?' * len(raws))})")
         params += raws
+    # equivalent mutant: SQL keywords are case-insensitive
     return " AND ".join(conditions), params
 
 

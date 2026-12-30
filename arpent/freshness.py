@@ -331,9 +331,11 @@ def _where(req: Request, since: float) -> tuple[str, list[Any]]:
         where += " AND furnished = ?"
         params.append(int(sf.furnished))
     if sf.gearbox:
+        # equivalent mutant: SQL keywords and function names are case-insensitive
         where += " AND instr(fold(gearbox), ?) > 0"
         params.append(gearbox_asked(sf.gearbox))
     if sf.model:
+        # equivalent mutant: SQL keywords and function names are case-insensitive
         where += " AND instr(car_fold(model), ?) > 0"
         params.append(car_fold(sf.model))
     for key in ("dpe", "ges"):

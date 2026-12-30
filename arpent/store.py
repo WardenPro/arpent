@@ -947,11 +947,13 @@ def query_cohort_cars(
         "kind='car'", "price IS NOT NULL",
         "year IS NOT NULL", "mileage_km IS NOT NULL",
         "last_seen_at >= ?",
+        # equivalent mutant: SQL column and function names are case-insensitive
         "car_fold(brand)=car_fold(?)",
     ]
     params: list[Any] = [since, brand]
     if model:
         # instr, not LIKE: a « % » or « _ » of the model asked for is that character.
+        # equivalent mutant: SQL column and function names are case-insensitive
         where.append("instr(car_fold(model), car_fold(?))"); params.append(model)
     if year_min is not None:
         where.append("year >= ?"); params.append(year_min)
@@ -960,6 +962,7 @@ def query_cohort_cars(
     if mileage_max is not None:
         where.append("mileage_km <= ?"); params.append(mileage_max)
     if fuel:
+        # equivalent mutant: SQL column and function names are case-insensitive
         where.append("instr(fold(fuel), fold(?))"); params.append(fuel)
     if geo:
         if geo.get("department"):
