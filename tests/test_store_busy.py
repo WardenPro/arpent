@@ -153,6 +153,21 @@ def test_the_map_is_read_while_a_write_waits_for_another_program(
         writing.result()
 
 
+def test_the_town_labels_are_read_while_a_write_waits_for_another_program(
+        db: Path, waiting: threading.Event, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other DuckDB reader of the file (duck.town_labels) is let in too."""
+    with store._connect(db, write=True) as conn:
+        conn.execute("UPDATE listings SET city = 'Nancy 54000'")
+    monkeypatch.setattr(duck, "_labels", (None, {}))
+    with _another_program_writing(db) as release:
+        writing = _Thread(lambda: store.cache_set("k", "1", 2e9, path=db))
+        assert waiting.wait(_SOON_S)
+        assert list(_Thread(duck.town_labels).result()) == ["Nancy 54000"]
+        assert writing.is_alive()
+        release()
+        writing.result()
+
+
 def test_every_write_that_waited_is_in_the_file(db: Path, waiting: threading.Event) -> None:
     def write(n: int) -> None:
         store.cache_set(f"k{n}", str(n), 2e9, path=db)
