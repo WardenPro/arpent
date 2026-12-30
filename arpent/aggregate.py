@@ -32,6 +32,18 @@ _METRICS = {
 _PRICE_METRICS = ("price", "price_per_sqm")
 
 
+def as_listing(given: dict) -> Listing:
+    """An ad as `search` returns it, or a `search_cache` card: its `price` and
+    `surface` are flat, and once abridged for the assistant it has no `site` nor
+    `url`."""
+    price = given.get("price")
+    if isinstance(price, (int, float)):
+        given = {"site": "", "url": "", **given, "price": {"amount": price}}
+    if (surface := given.get("surface")) is not None:
+        given = {**given, "attributes": {**given.get("attributes", {}), "surface": str(surface)}}
+    return Listing.model_validate(given)
+
+
 def price_warning(listing: Listing, given: dict) -> Optional[str]:
     """Why this ad's amount does not compare, from the ad as the caller passed it.
 

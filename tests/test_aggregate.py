@@ -5,7 +5,9 @@ import pytest
 
 from arpent import search_index, server
 from arpent.aggregate import _quantile, stats, with_gap_from_median
+from arpent.assistant import mcp_bridge
 from arpent.schemas import Listing, Money
+from arpent.tools import cache_search
 
 
 def make(price: float, surface: float | None = None) -> Listing:
@@ -183,3 +185,52 @@ async def test_a_seloger_url_says_whether_the_ad_is_a_sale(path, warned):
     assert ("price_warning" in out[0]) is warned
     assert search_index.typed_fields(Listing.model_validate(ad("s", 1, url=url)), {})[
         "kind"] == ("for_sale" if warned else "for_rent")
+
+
+def card(ident: str, price: float | None, surface: float | None = 50, **stored) -> dict:
+    """An ad as `search_cache` answers it: a flat price and surface, no attributes."""
+    row = {"id": ident, "site": "leboncoin", "kind": "for_sale", "title": "Appartement",
+           "url": f"https://x/{ident}", "price": price, "surface": surface, **stored}
+    return cache_search.card(row, None)
+
+
+CARDS = [card("a", 290_000.0), card("b", 300_000.0), card("c", 310_000.0)]
+
+
+@pytest.mark.parametrize("metric, median", [
+    ("price", 300_000), ("price_per_sqm", 6000), ("surface", 50)])
+async def test_the_tools_read_the_cards_of_search_cache(metric, median):
+    special = [card("v", 60_000, description="Vente en viager occupé."), card("e", 1)]
+    out = await server.listings_stats(CARDS + special, metric=metric)
+    assert (out["count"], out["median"]) == (5 if metric == "surface" else 3, median)
+    gaps = await server.listings_gap(CARDS, metric=metric)
+    assert [d["_gap_pct"] for d in gaps][1] == 0
+
+
+async def test_a_card_keeps_its_own_kind_and_surface():
+    # Neither its URL nor attributes say anything: only the card's own fields do.
+    rent = card("r", 1, kind="for_rent")
+    out = await server.listings_gap([rent], metric="surface")
+    assert (out[0]["_value"], out[0]["price"]["amount"]) == (50, 1)
+    assert "price_warning" not in out[0]
+
+
+async def test_a_card_without_price_or_surface_still_reads():
+    bare = card("n", None, surface=None)
+    out = await server.listings_gap([bare, card("p", None)], metric="surface")
+    assert [d["_value"] for d in out] == [None, 50]
+
+
+async def test_an_abridged_card_of_the_assistant_still_reads():
+    # A crowded page is cut down to these keys before the model sees it.
+    brief = [mcp_bridge._brief(c) for c in [*CARDS, card("e", 1)]]
+    out = await server.listings_gap(brief)
+    assert [d["_gap_pct"] for d in out][1] == 0
+    assert out[3]["price_warning"] == "Prix symbolique"
+
+
+async def test_a_search_ad_missing_its_url_is_still_refused():
+    broken = ad("x", 1)
+    del broken["url"]
+    with pytest.raises(ValueError, match="url"):
+        await server.listings_stats([broken])

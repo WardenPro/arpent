@@ -23,7 +23,7 @@ from mcp.types import Tool
 
 from . import budget, cars, detect, freshness, playbook, search_index, settings, store
 from .adapters import registry
-from .aggregate import price_warning, stats, with_gap_from_median
+from .aggregate import as_listing, price_warning, stats, with_gap_from_median
 from .browser import get_pool
 from .cache import TTLCache
 from .filters import SearchFilters
@@ -685,12 +685,14 @@ async def listings_stats(listings: list[dict], metric: str = "price") -> dict:
     listing collection.
 
     `metric` ∈ {"price", "price_per_sqm", "surface"}.
-    Pass the listings returned by `search` (with no transformation).
+    Pass the listings returned by `search` or `search_cache` (with no
+    transformation). `search_cache` already answers `median_price` and
+    `median_ppsqm` over all its matches: quote those rather than a page's.
 
     The price medians leave out the sales whose price does not compare (viager,
     nue-propriété, 1 €…); `caveats` then says how many and why.
     """
-    parsed = [Listing.model_validate(l) for l in listings]
+    parsed = [as_listing(l) for l in listings]
     warnings = [price_warning(p, l) for p, l in zip(parsed, listings, strict=True)]
     return stats(parsed, metric=metric, warnings=warnings)
 
@@ -706,11 +708,15 @@ async def listings_gap(
     Useful for "show me listings ≥20% under the median €/m²" — pass
     `max_gap_pct=-20.0` to keep only listings ≤ median × 0.8.
 
+    Takes the listings of `search` or `search_cache`. A `search_cache` ad with a
+    `market.decote_pct` is already measured against its market, a better
+    reference than the median of the ads passed here: quote that one.
+
     A sale whose price does not compare (viager, nue-propriété, 1 €…) is not in
     the median of prices: it is listed with `price_warning` and no gap, so
     `max_gap_pct` never returns it on a price metric.
     """
-    parsed = [Listing.model_validate(l) for l in listings]
+    parsed = [as_listing(l) for l in listings]
     warnings = [price_warning(p, l) for p, l in zip(parsed, listings, strict=True)]
     out = with_gap_from_median(parsed, metric=metric, warnings=warnings)
     if max_gap_pct is not None:
