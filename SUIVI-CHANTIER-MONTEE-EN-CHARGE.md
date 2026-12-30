@@ -4,7 +4,43 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 29 décembre 2026, 20 h 50 UTC (prime sur tout le reste de la note)
+## Mise à jour du 30 décembre 2026, 12 h 45 UTC (prime sur tout le reste de la note)
+
+**Décisions du propriétaire (message « oui à tout… ») :** oui aux PR ventes
+comparables, viagers dans `listings_gap`/`listings_stats`, cartes non chargées,
+`/legacy` ; oui au verrou SQLite sur le principe ; **l'auto est hors périmètre**
+(règle d'or en tête de `CLAUDE.md`, fusionnée) ; réparer l'affichage téléphone de
+`/legacy` ; faire la mention à l'écran quand les ventes ne sont pas encore lues.
+
+**`main` est à `06afb46`.** Fusionnées depuis la mise à jour précédente :
+WardenPro/arpent#236 (test du chat), #237 (mots-clés), #238 (tri DVF), #240 (clé de
+modèle des voitures), #242 (ventes comparables, `9b325d6`), #243 (règle d'or,
+`6b4c5f1`), #244 (cartes non chargées, `06afb46`).
+
+| PR / branche | Tête | État |
+|---|---|---|
+| WardenPro/arpent#245 `claude/legacy-carte-hors-ligne` | `adddb1c` | CI en cours après un correctif (`typeof maplibregl`, 2 tests dans `frontend/scripts/legacy.test.mjs`) ; à fusionner dès le vert |
+| WardenPro/arpent#246 `claude/gap-ventes-speciales` | `05a7f00` | ouverte, CI en cours ; à fusionner dès le vert, mutation comprise |
+| WardenPro/arpent#239 `claude/communes-ligatures` | GitHub `ae4507e`, local plus avancé | l'agent raccorde à `main` ; **relire et rejouer sa reproduction du SIGBUS avant tout push** |
+| `claude/sqlite-une-seule-bibliotheque` (locale) | `84629d7` | relue, vérifiée, raccordée à `6b4c5f1` ; **attend le oui du propriétaire pour la PR** ; ensuite une PR de suite : lâcher le verrou entre deux essais d'écriture |
+| `claude/legacy-panneau-telephone` (locale) | `f43fde0` | relue ; maquettes envoyées ; **attend le oui pour la PR** (part de #245, à ouvrir après sa fusion) |
+| `claude/ventes-non-lues-mention` (locale) | — | chez son agent, bloqué sur une demande de permission dans l'app ; maquettes puis question |
+| `claude/annonces-notees-lentes`, `claude/mutation-garde-fous` (locales) | — | chez leurs agents |
+| `attente/modeles-voitures-depart` (réf. locale `9605f44`) | — | mise de côté : auto, ne pas pousser |
+| ClickHouse, `claude/vente-comparable-espaces` (voie A) | GitHub | en réserve |
+
+**Le défaut des deux bibliothèques SQLite est dans `main` et en production** tant
+que la branche du verrou n'est pas fusionnée : ne pas déployer sans en parler.
+
+**Leçon de #245 :** toute branche qui touche `arpent/web/static/` passe la suite
+vitest complète avant d'être rendue (`frontend/scripts/legacy.test.mjs` charge ces
+scripts hors navigateur).
+
+**Reste visible, noté :** sur un écran de 320 px, la recherche de `/legacy`
+recouvre les boutons de zoom (c'était déjà le cas) ; annonces SeLoger déjà en base
+avec un type vide (réparées à la prochaine lecture).
+
+## Mise à jour du 29 décembre 2026, 20 h 50 UTC (dépassée par celle du 30 décembre)
 
 **Les sept PR du « go pr » sont fusionnées.** `main` est à `9787bcd` : la PR Redis
 (WardenPro/arpent#222, `1abd18a`) puis celle des curseurs DuckDB (WardenPro/arpent#225,
