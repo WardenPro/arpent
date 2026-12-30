@@ -612,12 +612,24 @@ def test_a_city_name_finds_its_code_in_the_reference(reference, monkeypatch):
     assert seen == [("68224", "Appartement")]
 
 
+def _named(asked: list):
+    """`yields.dvf_named` without a DVF file: two communes carry any name."""
+    def dvf_named(name):
+        asked.append(name)
+        return "code_commune IN (?, ?)", ["00001", "00002"]
+    return dvf_named
+
+
 def test_an_ambiguous_name_resolves_to_no_code(reference, monkeypatch):
     seen: list = []
+    asked: list = []
     monkeypatch.setattr(yields, "query", _fake_market(0, seen=seen))
+    monkeypatch.setattr(yields, "dvf_named", _named(asked))
     y = yields.commune_yield(city="Sainte-Colombe", with_cells=False)
     assert y["insee"] is None and y["reference"] is None
-    assert seen == [("Sainte-Colombe", "Appartement")]
+    # No code: the sales are those of the communes DVF files under the name.
+    assert asked == ["Sainte-Colombe"]
+    assert seen == [("00001", "00002", "Appartement")]
 
 
 def test_without_the_reference_the_sales_are_found_by_the_cached_city(tmp_path, monkeypatch):
@@ -626,7 +638,10 @@ def test_without_the_reference_the_sales_are_found_by_the_cached_city(tmp_path, 
     y = yields.commune_yield(insee="68224", with_cells=False)
     assert y["gross_yield_pct"] is None and y["reference"] is None
     seen: list = []
+    asked: list = []
     monkeypatch.setattr(yields, "query", _fake_market(3, city="Mulhouse", seen=seen))
+    monkeypatch.setattr(yields, "dvf_named", _named(asked))
     y = yields.commune_yield(city="mulhouse", with_cells=False)
     assert y["insee"] is None
-    assert seen == [("Mulhouse", "Appartement")]
+    assert asked == ["Mulhouse"]                 # the town as the cached ads write it
+    assert seen == [("00001", "00002", "Appartement")]

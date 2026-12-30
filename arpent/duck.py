@@ -24,6 +24,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -136,13 +137,18 @@ def _equip(con: Any) -> None:
     # the one a reference read does on its cursor included.
     if not os.path.exists(LISTINGS_DB):
         return
+    _attach_listings(con)
+    _equipped = con
+
+
+def _attach_listings(con: Any) -> None:
+    """The listings cache, as `lbc`, through DuckDB's sqlite scanner."""
     # READ_ONLY so a read can never take a write lock away from the MCP
     # server while it is caching a scrape.
     # ATTACH does not accept a bound parameter. Escape the SQL literal: the
     # path is configurable and may contain an apostrophe (or SQL syntax).
     path_literal = str(LISTINGS_DB).replace("'", "''")
     con.execute(f"ATTACH '{path_literal}' AS lbc (TYPE sqlite, READ_ONLY)")
-    _equipped = con
 
 
 class _Read:
@@ -206,23 +212,383 @@ def reader(path: Any) -> Any:
     return _Read(path, grid=False)
 
 
-def commune_key(name: str) -> str:
-    return re.sub(r"[-'’\s]+", " ", fold(name).replace("œ", "oe")).strip()
+def commune_key(name: Optional[str]) -> str:
+    """The one form a commune's name is compared in, on both sides.
+
+    INSEE writes « Œuilly », « Saint-Étienne », « L'Haÿ-les-Roses »; a keyboard
+    writes « oeuilly », « saint etienne », « l’hay les roses »; the REI writes
+    capitals without accents; a web page writes spaces and a hyphen that do not
+    break the line. All of them give one key: case and accents dropped
+    (`text.fold`), the ligature « œ » unfolded, and every run of hyphens,
+    apostrophes (straight or typographic) and spaces of any kind read as one
+    space.
+
+    Every lookup of a commune by its name goes through this key, and through
+    `commune_sql` for the stored side. No table stores the key: the names stay
+    as their source writes them, so a file built earlier reads the same.
+
+    What it leaves alone: « St » is not spelled out (`insee.normalize_name`
+    does it for the ads), and « æ », which no commune of France is written
+    with, is not unfolded. Whatever reads in Latin reads alike on both sides:
+    the characters Unicode keeps for compatibility (« ﬁ », « ² », « ㎡ ») are
+    spelled out for DuckDB too (`_COMPATIBILITY_BLOCKS`), and every mark is
+    dropped, as `strip_accents` does, not only those `fold` calls combining
+    (the selector that makes an emoji of « ❤ »). DuckDB does not fold the other
+    scripts as Python does, and no name of a commune is written in one.
+    """
+    key = "".join(c for c in fold(name) if not unicodedata.category(c).startswith("M"))
+    # `fold` already made a plain hyphen of the one that does not break (U+2011).
+    return re.sub(r"[-'’\u2010\s]+", " ", key.replace("œ", "oe")).strip()
+
+
+# What `\s` is to Python, for RE2: its `[:space:]` is ASCII only, `\p{Z}` adds
+# the spaces of Unicode (no-break, thin…), and the last five are the controls
+# Python also splits on. With the two typographic hyphens, U+2010 and U+2011.
+_SEPARATORS_SQL = r"[-''’\x{2010}\x{2011}[:space:]\p{Z}\x{1c}-\x{1f}\x{85}]+"
+
+
+# Where Unicode holds the characters that NFKD (`text.fold`) spells in Latin and
+# DuckDB's `strip_accents` leaves as they are: ligatures, superscripts, circled
+# and squared signs (« ㎡ »), full width, the letters of formulas. A test asks
+# both sides about every character there is, and names any left out of these.
+_COMPATIBILITY_BLOCKS = (
+    range(0xA0, 0x250), range(0x2B0, 0x2E4), range(0x37A, 0x386), range(0x1D00, 0x20A9),
+    range(0x2100, 0x2190), range(0x2460, 0x24EB), range(0x2A74, 0x2C7E), range(0x3000, 0x3001),
+    range(0x309B, 0x309D), range(0x3250, 0x3260), range(0x32B1, 0x32D0), range(0x3371, 0x3400),
+    range(0xA7F2, 0xA7FA), range(0xFB00, 0xFB2A), range(0xFC5E, 0xFC64), range(0xFE10, 0xFFE6),
+    range(0x10783, 0x107BA), range(0x1D400, 0x1D800), range(0x1F100, 0x1F191),
+    range(0x1FBF0, 0x1FBFA))
+
+
+def _spelled_out() -> dict[str, str]:
+    """What `fold` makes of each of those characters."""
+    table: dict[str, str] = {}
+    for block in _COMPATIBILITY_BLOCKS:
+        for char in map(chr, block):
+            spelled = unicodedata.normalize("NFKD", char)
+            if spelled != unicodedata.normalize("NFD", char):
+                table[char] = "".join(c for c in spelled if not unicodedata.combining(c))
+    return table
+
+
+_SPELLED = _spelled_out()
+
+
+def _spelled_sql(column: str) -> str:
+    """`column` with those characters spelled out. A name without any, nearly
+    every one, pays one regular expression. The table goes in as two strings:
+    DuckDB binds a list of hundreds of literals in milliseconds, at every query."""
+    chars = "\x01".join(_SPELLED)
+    # An apostrophe among the spellings is doubled, as SQL quotes it.
+    spelled = "\x01".join(_SPELLED.values()).replace("'", "''")
+    found = f"list_position(string_split('{chars}', chr(1)), c)"
+    each = f"coalesce(string_split('{spelled}', chr(1))[{found}], c)"
+    # A comprehension, not a lambda: the two lambda syntaxes of DuckDB exclude
+    # each other across the versions we accept.
+    # equivalent mutant: a separator in the class only sends more names to the
+    # spelling, which leaves every character outside the table as it is
+    return (f"CASE WHEN regexp_matches({column}, '[{''.join(_SPELLED)}]') "
+            f"THEN array_to_string([{each} FOR c IN string_split({column}, '')], '') "
+            f"ELSE {column} END")
+
+
+# Paris, Lyon and Marseille have communes of their own under them.
+_ARRONDISSEMENT_OF = r"^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$"
+
+
+def _city_sql(name: str) -> str:
+    """`name`, a key in SQL, with an arrondissement read as its city."""
+    return f"regexp_replace({name}, '{_ARRONDISSEMENT_OF}', '\\1')"
 
 
 def commune_sql(column: Literal["commune", "city"], *, parent: bool = False) -> str:
-    """The SQL equivalent of commune_key, with optional PLM arrondissement folding."""
-    name = (f"trim(regexp_replace(replace(lower(strip_accents({column})), 'œ', 'oe'), "
-            "'[-''’[:space:]]+', ' ', 'g'))")
-    if parent:
-        return (f"regexp_replace({name}, "
-                r"'^(paris|lyon|marseille) [0-9]+(er|e|eme)? arrondissement$', '\1')")
+    """The SQL equivalent of commune_key, with optional PLM arrondissement folding.
+
+    It runs a regular expression on every row: fine on a reference table or the
+    listings, far too slow on the sales themselves (see `dvf_named`)."""
+    name = (f"trim(regexp_replace(replace(lower(strip_accents({_spelled_sql(column)})), 'œ', 'oe'), "
+            f"'{_SEPARATORS_SQL}', ' ', 'g'))")
+    return _city_sql(name) if parent else name
+
+
+# What a site writes around the town of an ad, as patterns over a commune key
+# (lower case, single plain spaces). Python's `re` and DuckDB's RE2 read each
+# of them alike: ASCII classes only, and `\b` taken as ASCII on both sides.
+# A postcode is five figures after the name, with whatever follows it.
+_POSTCODE_TAIL = r" [0-9]{5}( .*)?$"
+_CEDEX_TAIL = r" cedex( [0-9]+)?$"
+_SAINT = r"\bst(e?)\b"
+
+
+def town_key(name: Optional[str]) -> str:
+    """The town of an ad, whoever wrote it, as a commune key.
+
+    leboncoin files an ad under « Thonon-les-Bains 74200 Ouest » (the postcode,
+    often the neighbourhood), a business under « Lyon CEDEX 03 », a keyboard
+    under « st etienne ». `commune_key`, then the postcode and what follows it
+    dropped, « CEDEX » dropped, « St » spelled out: « thonon les bains »,
+    « lyon », « saint etienne ».
+
+    `listings.city` keeps the site's label and no column stores this key: it is
+    `town_sql` for DuckDB and the function `town_key` of every SQLite connection
+    (`store.town_key`). An arrondissement stays apart from its city, which
+    `town_sql(parent=True)` and `insee.normalize_name` fold in.
+    """
+    key = commune_key(name)
+    for tail in (_POSTCODE_TAIL, _CEDEX_TAIL):
+        key = re.sub(tail, "", key)
+    return re.sub(_SAINT, r"saint\1", key, flags=re.ASCII)
+
+
+# What commune_key reads as a space, in a label whose spaces are plain ones.
+_LABEL_SEPARATORS = "-'’\u2010\u2011 "
+
+
+def town_name(label: Optional[str]) -> str:
+    """The town of an ad's label as its site spells it, to be shown or looked
+    up: what `town_key` drops from the end is dropped, nothing is folded.
+
+    The label is cut where `town_key` itself says the town ends: at the first
+    separator before which it reads the same town as in the whole label."""
+    name = " ".join((label or "").split()).strip(_LABEL_SEPARATORS)
+    key = town_key(name)
+    for cut in re.finditer(f"[{_LABEL_SEPARATORS}]+", name):
+        if town_key(name[:cut.start()]) == key:
+            return name[:cut.start()]
     return name
+
+
+def town_sql(column: Literal["city"], *, parent: bool = False) -> str:
+    """The SQL equivalent of town_key; with `parent`, an arrondissement of
+    Paris, Lyon or Marseille is read as its city.
+
+    Four regular expressions on every row: for the listings, not for the sales."""
+    name = commune_sql(column)
+    for tail in (_POSTCODE_TAIL, _CEDEX_TAIL):
+        name = f"regexp_replace({name}, '{tail}', '')"
+    name = f"regexp_replace({name}, '{_SAINT}', 'saint\\1', 'g')"
+    return _city_sql(name) if parent else name
+
+
+# The communes of one DVF file by the key of their name, kept for the process:
+# (the file it was read from, {parent: {key: codes}}). Folding `nom_commune` on
+# every sale takes seconds and grouping the sales a quarter of one: the names
+# are read once per file, and the sales are then asked by their code.
+_Names = dict[bool, dict[str, list[str]]]
+_names: Optional[tuple[Any, _Names]] = None
+_names_lock = threading.Lock()
+
+
+def _read_names(con: Any) -> _Names:
+    """One pass over the sales, on a `reader` cursor of the DVF file: it needs
+    neither the grid functions nor the listings cache, which the MCP server's
+    `dvf` tool runs without."""
+    name = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
+    city = commune_sql("commune", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    # B608: `name` and `city` are fixed fragments, nothing comes from outside.
+    rows = con.execute(
+        f"""WITH named AS MATERIALIZED (
+                SELECT code_commune, nom_commune AS commune, count(*) AS n FROM dvf
+                WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL GROUP BY ALL
+            ), keyed AS (
+                SELECT code_commune, {name} AS name, {city} AS city FROM named
+            )
+            SELECT FALSE, name, list(DISTINCT code_commune ORDER BY code_commune)
+            FROM keyed GROUP BY name
+            UNION ALL
+            -- A city is asked by its name or by an arrondissement's own.
+            SELECT TRUE, name, list(DISTINCT code_commune ORDER BY code_commune)
+            FROM (SELECT code_commune, name FROM keyed
+                  UNION ALL SELECT code_commune, city FROM keyed)
+            GROUP BY name""").fetchall()  # nosec B608
+    names: _Names = {False: {}, True: {}}
+    for parent, key, codes in rows:
+        names[parent][key] = codes
+    return names
+
+
+def _dvf_names(path: str) -> _Names:
+    """The names of the DVF file at `path`, read again when `arpent-init`
+    swapped a new file in (arpent/bootstrap.py).
+
+    They are read on the shared connection (`reader`): after a swap, a second
+    one on the same path would be handed the replaced file. Not to be called by
+    a thread that holds a read, which would be given that file too."""
+    global _names
+    try:
+        st = os.stat(path)
+    except OSError:
+        # No file, no commune: the read of the sales that follows says so.
+        return {False: {}, True: {}}
+    # Before reading: a swap in between is then seen at the next call.
+    identity = (path, st.st_ino, st.st_mtime_ns)
+    known = _names
+    if known is not None and known[0] == identity:
+        return known[1]
+    # The cursor first: taking it may wait for the reads on a replaced file to
+    # end, and nothing waits for another read while it holds `_names_lock`.
+    # The lock is held while reading: a second thread waits for the names, it
+    # does not read them too.
+    with closing(reader(path)) as con, _names_lock:
+        if _names is None or _names[0] != identity:
+            _names = (identity, _read_names(con))
+        return _names[1]
+
+
+def commune_codes(name: Optional[str], *, parent: bool = False,
+                  path: Optional[str] = None) -> list[str]:
+    """The INSEE codes of the communes DVF files under `name`, whatever its
+    spelling (`commune_key`), in order; with `parent`, a city also names its
+    arrondissements (Paris, Lyon, Marseille). Empty when DVF knows no such name.
+
+    `path` is the DVF file, for a caller that reads another one than this module."""
+    return list(_dvf_names(path or DVF_DB_PATH)[parent].get(commune_key(name), ()))
+
+
+def dvf_named(name: Optional[str], *, parent: bool = False,
+              path: Optional[str] = None) -> tuple[str, list[str]]:
+    """WHERE fragment over `dvf` and the values it binds: the sales of the
+    communes named `name` (see `commune_codes`), read by their code."""
+    codes = commune_codes(name, parent=parent, path=path)
+    if not codes:
+        # equivalent mutant: SQL keywords are case-insensitive
+        return "FALSE", []
+    return f"code_commune IN ({', '.join('?' * len(codes))})", codes
 
 
 def commune_match(column: Literal["commune", "city"]) -> str:
     """Bind the same name twice so Paris also finds its arrondissements."""
     return f"({commune_sql(column)} = ? OR {commune_sql(column, parent=True)} = ?)"
+
+
+# The town of each label of the listings cache, kept for the process and read
+# again once the file or its write-ahead log has changed, whoever wrote.
+#
+# Never through Python's `sqlite3`: DuckDB's sqlite scanner is a second copy of
+# SQLite, and the locks of a file are held by the process, so neither copy sees
+# the other's. A Python connection kept open here (for `PRAGMA data_version`)
+# had the files of its write-ahead log truncated or removed under it: the
+# process died of a bus error, or the next write of the store failed with « disk
+# I/O error ».
+_Labels = dict[str, tuple[str, str]]  # label -> (town, the city of an arrondissement)
+_Stamp = tuple[Any, ...]
+_labels: tuple[Optional[_Stamp], _Labels] = (None, {})  # (the file's stamp, labels)
+_labels_lock = threading.Lock()
+# A file written this recently is read again: two writes within one tick of its
+# clock can leave the same stamp.
+_SETTLED_NS = 100_000_000
+
+
+def _listings_stamp() -> Optional[tuple[_Stamp, int]]:
+    """What changes with every commit to the listings cache, and when it last
+    did; None without a file. `stat` only: opening and closing one of these files
+    would drop the locks this process holds on it."""
+    path = str(LISTINGS_DB)
+    try:
+        db = os.stat(path)
+    except OSError:
+        return None
+    stamp: _Stamp = (db.st_ino, db.st_size, db.st_mtime_ns)
+    written = db.st_mtime_ns
+    try:
+        wal = os.stat(path + "-wal")
+    except OSError:
+        return stamp, written
+    # An empty log holds no write: every reader creates and removes one.
+    if wal.st_size:
+        stamp += (wal.st_ino, wal.st_size, wal.st_mtime_ns)
+        written = max(written, wal.st_mtime_ns)
+    return stamp, written
+
+
+# A connection to a database in memory, for the labels alone: neither the shared
+# one, which needs a DVF file, nor the callers' `query`. Kept, because loading
+# the scanner into a new database costs hundreds of milliseconds. Used under
+# `_labels_lock`; it holds no file between two reads.
+_private: Any = None
+
+
+def _labels_connection() -> Any:
+    global _private
+    if _private is None:
+        import duckdb
+
+        con = duckdb.connect()
+        load_extension(con, "sqlite")
+        _private = con
+    return _private
+
+
+def _stored_labels() -> list[str]:
+    """Every label `listings.city` holds, read by DuckDB."""
+    con = _labels_connection()
+    _attach_listings(con)
+    try:
+        # A file nothing has written the ads to yet holds no label.
+        # equivalent mutant: SQL keywords and column names are case-insensitive
+        if not con.execute("SELECT 1 FROM duckdb_tables() WHERE database_name = 'lbc' "
+                           # equivalent mutant: SQL keywords and column names are case-insensitive
+                           "AND table_name = 'listings'").fetchall():
+            return []
+        return [city for city, in con.execute(
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            "SELECT DISTINCT city FROM lbc.listings WHERE city IS NOT NULL").fetchall()]
+    finally:
+        # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+        con.execute("DETACH lbc")
+
+
+def _label_keys(labels: list[str]) -> _Labels:
+    """The two town keys (`town_sql`) of each label."""
+    town = town_sql("city")  # equivalent mutant: DuckDB ignores identifier case
+    parent = town_sql("city", parent=True)  # equivalent mutant: DuckDB ignores identifier case
+    # B608: two fixed fragments, the labels are bound.
+    rows = _labels_connection().execute(
+        f"SELECT city, {town}, {parent} FROM (SELECT unnest(?) AS city)",  # nosec B608
+        [labels]).fetchall()
+    return {label: (key, city) for label, key, city in rows}
+
+
+def town_labels() -> _Labels:
+    """The two town keys of every label `listings.city` holds in the cache.
+
+    A label's keys are computed once: `town_sql` costs some microseconds a row
+    and a cache holds thousands of labels, few of them new after a scrape."""
+    global _labels
+    # The read is DuckDB's: it holds that side of `dblock`, taken before
+    # `_labels_lock` as before `_lock` in `_Read`, or a thread reading through
+    # DuckDB while it waits for the lock would close the door on its holder.
+    with dblock.using(dblock.DUCKDB), _labels_lock:
+        # Before reading: a commit in between is then seen at the next call.
+        found = _listings_stamp()
+        if found is None:
+            return {}
+        stamp, written = found
+        if _labels[0] != stamp:
+            stored = _stored_labels()
+            known = _labels[1]
+            new = [label for label in stored if label not in known]
+            if new:
+                known = known | _label_keys(new)
+            settled = time.time_ns() - written >= _SETTLED_NS
+            _labels = (stamp if settled else None, {label: known[label] for label in stored})
+        return _labels[1]
+
+
+def town_match(name: Optional[str], *, parent: bool = True) -> tuple[str, list[list[str]]]:
+    """WHERE fragment over the ads (`lbc.listings`, or rows that kept its
+    `city`) and the values it binds: those of the town `name` (see `town_key`).
+    With `parent`, an arrondissement also answers for Paris, Lyon or Marseille.
+    """
+    key = town_key(name)
+    labels = [label for label, (town, city) in town_labels().items()
+              if key == town or (parent and key == city)]
+    if not labels:
+        # equivalent mutant: SQL keywords are case-insensitive
+        return "FALSE", []
+    # One list, not one marker per label: DuckDB is slow to bind thousands.
+    # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
+    return "city IN (SELECT unnest(?))", [labels]
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
