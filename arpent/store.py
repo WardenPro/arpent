@@ -347,7 +347,7 @@ def _add_furnished(conn: sqlite3.Connection) -> None:
 def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> int:
     """Read the words of the sales not read yet, or read with other rules: all of them,
     or those of `ids`; returns how many. Until then a sale compares with no other
-    (`web.data.comparable_sql`): its price is in no median."""
+    (`duck.comparable_sql`): its price is in no median."""
     # equivalent mutant: SQL keywords and column names are case-insensitive
     unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
               # equivalent mutant: SQL keywords and column names are case-insensitive
