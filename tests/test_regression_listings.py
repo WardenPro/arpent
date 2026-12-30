@@ -1177,3 +1177,20 @@ def test_the_cap_of_the_mesh_keeps_the_same_cells_however_the_ads_were_written(r
     one, other = written_in_both_orders(reg / "listings.db", rows, cells)
     assert one == other
     assert one == known[:2]
+
+
+def test_the_dossier_lists_the_same_ads_however_they_were_written(reg):
+    """Seen in the same second, the list cut at two: their ids say which, and so
+    what the median of the list is read from."""
+    rows = [_row(f"tie-{n}", lat=LAT + 1.0, lng=LNG + 1.0, price=100_000.0 + n * 10_000)
+            for n in range(6)]
+
+    from arpent import dossier
+
+    def held() -> tuple:
+        out = dossier._cached_listings(LAT + 1.0, LNG + 1.0, 500, None, "for_sale", 2)
+        return [item["id"] for item in out["items"]], out["median_price"]
+
+    one, other = written_in_both_orders(reg / "listings.db", rows, held)
+    assert one == other
+    assert one == (["tie-0", "tie-1"], 110_000)

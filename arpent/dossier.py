@@ -209,7 +209,7 @@ def _cached_listings(
                    city, url, first_seen_at, last_seen_at, {furnished_sql()} AS furnished,
                    {comparable_sql()} AS comparable
             FROM lbc.listings WHERE {conditions}{only}
-            ORDER BY last_seen_at DESC LIMIT {int(limit)}""",
+            ORDER BY last_seen_at DESC, id LIMIT {int(limit)}""",
         tuple(params),
     )
     for r in rows:
