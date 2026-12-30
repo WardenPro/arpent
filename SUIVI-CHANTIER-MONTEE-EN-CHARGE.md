@@ -31,6 +31,25 @@ anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voi
 `2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
 branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
 
+**30 décembre, 1 h 30 UTC : le propriétaire a dit « ok go » aux six décisions** (cinq PR,
+et la voie B pour la vente comparable). PR ouvertes, toutes suivies par la session ;
+ordre de fusion prévu : chat, mots-clés, tri DVF, communes, voitures. La mutation des
+lignes changées est laissée aux lots de la CI (machine de 4 cœurs) ; chaque survivant
+est tué ou justifié avant la fusion. Le dossier `sauvegarde/` est supprimé : les trois
+branches locales sont sur GitHub.
+
+| PR | Branche | Tête à l'ouverture |
+|---|---|---|
+| WardenPro/arpent#236 | `claude/chat-test-double-envoi-stable` | `e3256e5` |
+| WardenPro/arpent#237 | `claude/mots-cles-meme-repli` | `e59cdb4` |
+| WardenPro/arpent#238 | `claude/dvf-tables-rangees` | `45300c0` |
+| WardenPro/arpent#239 | `claude/communes-ligatures` | `ae4507e` |
+| WardenPro/arpent#240 | `claude/voitures-cle-modele` | `2ac9470` |
+
+Vente comparable, voie B : à écrire sur une branche neuve partie de `main` (la branche
+`claude/vente-comparable-espaces` garde la voie A, pour mémoire), puis à relire et à
+montrer au propriétaire avant sa PR.
+
 **Revérification complète du 30 décembre, 0 h 30 UTC** (demandée par le propriétaire).
 Suite Python entière (4 processus), `ruff check .` et `mypy arpent` sur chaque arbre :
 
@@ -51,19 +70,6 @@ défaut connu de `main` (lecture des ventes en Python contre SQL), celui de la d
 Le test instable du chat : sur `main`, une seconde requête en retard de 6 s donne
 `[200, 200] == [200, 409]` (le message vu en CI) ; sur la branche, le test passe.
 Non relancés ici : front, E2E, Postgres, vrai Redis, mutation des branches (étape 4, après le oui).
-
-**Copie de sécurité des trois branches locales**, puisqu'elles ne sont pas sur GitHub
-et que le propriétaire n'a pas encore dit oui : `sauvegarde/*.bundle` sur cette branche
-de note (un fichier par branche, commits depuis `main` `9787bcd`). Pour en reprendre
-une dans un clone à jour :
-
-```bash
-git fetch sauvegarde/voitures-cle-modele.bundle claude/voitures-cle-modele:claude/voitures-cle-modele
-```
-
-(même commande avec `mots-cles-meme-repli` ou `chat-test-double-envoi-stable`). Ce ne
-sont ni des branches poussées ni des PR : le dossier se supprime quand les branches
-ont leur PR.
 
 À savoir sur `main` : `tests/test_chat_detached.py::test_two_messages_sent_at_once_get_one_answer_and_one_refusal`
 peut échouer à tort sur une machine lente (vu sur #220 et #222) tant que
