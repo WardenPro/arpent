@@ -7,6 +7,9 @@ rather than mocked away.
 """
 from __future__ import annotations
 
+import math
+import random
+
 import duckdb
 import pytest
 
@@ -220,6 +223,81 @@ def test_nearest_sixty_use_the_full_coordinates_and_surface(dvf):
     lm = M.local_markets_sync([c], property_type="apartment")[c.key]
     assert sorted(lm.sample) == list(range(2001, 2061))
     assert lm.radius_m == pytest.approx(60 * 0.00001 * M.M_PER_DEG_LAT, abs=1e-7)
+
+
+def _nearest_by_hand(sales, candidates, *, basis, k):
+    """What the query must answer, read sale by sale: the k nearest comparables of
+    each candidate in its search box, and for land the k nearest building plots."""
+    lat = sum(c.lat for c in candidates) / len(candidates)
+    dlat, dlng = M.bbox_degrees(lat, M.DEFAULT_MAX_RADIUS_M)
+    out = {}
+    for c in candidates:
+        found = []
+        for s in sales:
+            if abs(s["lat"] - c.lat) > dlat or abs(s["lng"] - c.lng) > dlng:
+                continue
+            if basis != M.UNIT and not c.surface * 0.6 <= s["dim"] <= c.surface * 1.4:
+                continue
+            metres = math.hypot((s["lat"] - c.lat) * M.M_PER_DEG_LAT,
+                                (s["lng"] - c.lng) * M.M_PER_DEG_LAT * math.cos(math.radians(c.lat)))
+            found.append((metres, -s["day"], s["lat"], s["lng"], s["dim"] or 0, s["value"], s["plot"]))
+        found.sort()
+        cohort = found[:k]
+        plots = [f for f in found if f[-1]][:k]
+        if basis == M.LAND and len(plots) >= M.MIN_SALES_BY_BASIS[M.LAND]:
+            cohort = plots
+        if len(cohort) >= M.MIN_SALES_BY_BASIS[basis]:
+            out[c.key] = (len(cohort), sorted(f[5] for f in cohort), round(max(f[0] for f in cohort), 3))
+    return out
+
+
+@pytest.mark.parametrize("basis, property_type", [
+    (M.BUILT, "apartment"), (M.LAND, "land"), (M.UNIT, "parking"),
+])
+@pytest.mark.parametrize("k", [12, 30])
+def test_the_nearest_sales_are_the_same_in_town_and_in_the_country(dvf, basis, property_type, k):
+    """The query looks close by first and searches the whole box only for a candidate
+    that found too few there: neither way may change which sales are kept."""
+    dvf.execute("ALTER TABLE dvf ADD COLUMN surface_terrain DOUBLE")
+    rng = random.Random(k)
+    sales = []
+
+    def sell(lat, lng, plot):
+        day = rng.randint(1, 3)  # few days: many ties on the date
+        surface = rng.choice([50.0, 65.0, 80.0, 200.0])
+        value = float(rng.randrange(2_000, 2_400))
+        type_local = {M.BUILT: "Appartement", M.UNIT: "Dépendance", M.LAND: None}[basis]
+        dvf.execute(
+            "INSERT INTO dvf VALUES (?,2025,?,?,'54395','Nancy','Rue Test',?,?,?,?,?,?,?)",
+            [f"2025-01-0{day}", "Vente terrain à bâtir" if plot else "Vente",
+             value * surface if basis != M.UNIT else value, str(len(sales)), type_local,
+             surface if basis == M.BUILT else None, lng, lat,
+             value if basis == M.BUILT else None, surface if basis == M.LAND else None])
+        sales.append({"day": day, "lat": lat, "lng": lng, "plot": plot,
+                      "dim": surface if basis != M.UNIT else None, "value": value})
+
+    # A dense town, then a few sales spread over 20 km; rare building plots.
+    for _ in range(400):
+        sell(48.69 + rng.gauss(0, 0.004), 6.18 + rng.gauss(0, 0.006), rng.random() < 0.05)
+    for _ in range(250):
+        sell(48.69 + rng.uniform(-0.09, 0.09), 6.18 + rng.uniform(-0.13, 0.13), rng.random() < 0.2)
+    candidates = [cand(f"town{i}", lat=48.69 + rng.gauss(0, 0.004), lng=6.18 + rng.gauss(0, 0.006))
+                  for i in range(15)]
+    candidates += [cand(f"country{i}", lat=48.69 + rng.uniform(-0.08, 0.08),
+                        lng=6.18 + rng.uniform(-0.12, 0.12)) for i in range(15)]
+
+    got = M.local_markets_sync(candidates, property_type=property_type, k=k)
+
+    expected = _nearest_by_hand(sales, candidates, basis=basis, k=k)
+    assert {key.rstrip("0123456789") for key in expected} == {"town", "country"}
+    values = {key: (lm.n, sorted(lm.sample), round(lm.radius_m, 3)) for key, lm in got.items()}
+    if basis == M.LAND:  # a plot is priced per m² of terrain
+        assert values.keys() == expected.keys()
+        for key, (n, sample, radius) in values.items():
+            assert (n, radius) == (expected[key][0], expected[key][2])
+            assert sample == pytest.approx(expected[key][1])
+    else:
+        assert values == expected
 
 
 def test_multilot_sale_is_dropped(dvf):
