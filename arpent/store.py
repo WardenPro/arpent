@@ -28,11 +28,11 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from . import paths, wordindex
+from . import dblock, paths, wordindex
 from .filters import furnished_from_text, site_furnished
 from .hedonic import car_fold
 from .schemas import Listing
-from .scoring import SALE_RULES, sale_mark
+from .scoring import UNREAD_WORDS_SQL, sale_mark
 from .text import fold
 
 _log = logging.getLogger(__name__)
@@ -350,10 +350,9 @@ def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -
     (`duck.comparable_sql`): its price is in no median."""
     # equivalent mutant: SQL keywords and column names are case-insensitive
     unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
-              # equivalent mutant: SQL keywords and column names are case-insensitive
-              "AND coalesce(substr(sale_read, 1, 8), '') <> ?")
-    rows = (conn.execute(unread, (SALE_RULES,)) if ids is None else
-            (r for i in ids for r in conn.execute(f"{unread} AND id = ?", (SALE_RULES, i))))
+              f"AND {UNREAD_WORDS_SQL}")
+    rows = (conn.execute(unread) if ids is None else
+            (r for i in ids for r in conn.execute(f"{unread} AND id = ?", (i,))))
     marks = [(sale_mark(title, description), i) for i, title, description in rows]
     # equivalent mutant: SQL keywords and column names are case-insensitive
     conn.executemany("UPDATE listings SET sale_read = ? WHERE id = ?", marks)
@@ -522,6 +521,7 @@ def _migrate_price_history(conn: sqlite3.Connection) -> None:
         _log.info("price_history: %d timestamps converted from ns to seconds", ns)
 
 
+@dblock.python_side
 @contextmanager
 def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     _ensure_dir(path)
@@ -579,6 +579,7 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
 _READ_WAIT_S = 5.0
 
 
+@dblock.python_side
 @contextmanager
 def reading(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     """The file as it is, for a query that only reads columns every version has.

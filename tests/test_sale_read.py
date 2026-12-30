@@ -204,6 +204,29 @@ def test_rentals_are_never_unread_sales(sales, explorer, search):  # noqa: F811
     assert (found["total"], found["unread_sales"]) == (1, 0)
 
 
+def test_the_store_reads_again_just_the_sales_the_site_counts_as_unread(sales, explorer, monkeypatch):  # noqa: F811
+    """SQLite and DuckDB read the same condition (`scoring.UNREAD_WORDS_SQL`): no sale is
+    counted as unread that the store would leave as it is, nor the other way round."""
+    rules = scoring.SALE_RULES
+    stored = [None, "", "00000000:0", "00000000:1", ORDINARY, WARNED, f"{ORDINARY} ", f" {ORDINARY}",
+              rules, f"{rules}:", rules[:-1], f"{rules[:-1]}:0", f"{rules[1:]}:0", "0"]
+    ads = {f"mark-{i}": mark for i, mark in enumerate(stored)}
+    path = explorer / "listings.db"
+    # Each ad bears its id as its title, by which the reading below is known.
+    _insert(path, [_row(lid, title=lid, city="Marks") for lid in ads]
+            + [_row("mark-rent", kind="for_rent", title="mark-rent", city="Marks", price=600.0)])
+    sales(**ads, **{"mark-rent": None})
+    counted = {r["id"] for r in duck.query(
+        f"SELECT id FROM lbc.listings WHERE city = 'Marks' AND {duck.unread_sale_sql()}")}
+    duck.close()
+    read = []
+    monkeypatch.setattr(store, "sale_mark",
+                        lambda title, description: read.append(title) or scoring.sale_mark(title, description))
+    store.read_sales(path=path)
+    assert {title for title in read if title.startswith("mark-")} == counted
+    assert counted and len(counted) < len(ads)
+
+
 def test_a_ranked_keyword_search_uses_the_marks_too(sales):
     sales(lue_plain=WARNED, lue_viager=ORDINARY)
     assert medians(q="annonce", sort="relevance") == (1_000, 20)
