@@ -392,8 +392,8 @@ def test_no_rule_pattern_holds_a_look_alike_letter():
     ("Viager occupé", "Viager"),
 ])
 def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, expected, monkeypatch):
-    """The SQL medians and the card must agree on which prices compare, whether the
-    store has read the words, has not, or read them with other rules."""
+    """The SQL medians believe the mark of the store and nothing else: a sale not read,
+    or read with other rules, compares with none, whatever its words."""
     import duckdb
 
     from arpent.web import data
@@ -409,12 +409,12 @@ def test_a_denied_special_sale_is_an_ordinary_sale_in_python_and_in_sql(text, ex
             "? AS description, ?::VARCHAR AS sale_read)", [text, sale_read]).fetchone()[0]
 
     ordinary = expected is None
-    assert ask(data.STORED_COMPARABLE, mark) is ordinary
     for migrated in (True, False):
         monkeypatch.setattr(data, "has_listing_column", lambda name, there=migrated: there)
         for sale_read in (mark, None, "00000000:0", "00000000:1"):
-            assert ask(data.comparable_sql(), sale_read) is ordinary, (migrated, sale_read)
-    assert [ask(data.UNREAD_SALE, r) for r in (mark, None, "00000000:1")] == [False, True, True]
+            compares = migrated and ordinary and sale_read == mark
+            # NULL, for a sale not read, leaves it out as false does.
+            assert (ask(data.comparable_sql(), sale_read) is True) is compares, (migrated, sale_read)
 
 
 def test_an_ad_repeating_a_denied_mention_stays_linear():

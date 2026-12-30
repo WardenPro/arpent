@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
-from arpent import market, scoring
+from arpent import market, scoring, store
 from arpent.tools import cache_search, query_parse
 from arpent.tools.cache_search import CacheQuery
 
@@ -70,6 +70,7 @@ def _insert(path, rows: list[dict]) -> None:
             f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
             [r[c] for c in cols],
         )
+    store._read_sales(conn)  # as `upsert_listings` does: an unread sale is in no median
     conn.commit()
     conn.close()
 

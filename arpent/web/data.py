@@ -413,33 +413,15 @@ _LIKE_FILTERS = ("brand", "model", "fuel", "gearbox", "vehicle_type", "city")
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
 FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS, "furnished"}
 
-# The same fixed patterns as sale_warning, before SQL pagination or aggregation.
-_SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALES)
-# RE2 has no lookbehind, so the denied mentions (« pas de viager ») are cut out
-# before a second look, on the few rows that matched. The dot keeps the words on
-# either side of a cut from joining into a new mention.
-_DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}|{scoring.OWNER_LEAVES}"
-                 .replace("'", "''"))
-_SALE_TEXT = "concat_ws(' ', title, description)"
-_ORDINARY_TEXT = f"""(NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
-    AND NOT CASE WHEN regexp_matches({_SALE_TEXT}, '{_SPECIAL_TERMS}', 'i')
-        THEN regexp_matches(regexp_replace({_SALE_TEXT}, '{_DENIED_TERMS}', '.', 'gi'), '{_SPECIAL_TERMS}', 'i')
-        ELSE false END)"""
-_COMPARABLE = f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {{text}}))"
-# Reading the words of every ad was most of the time of a search: the store keeps what
-# they say (`store._read_sales`). Right only where no ad is `UNREAD_SALE`.
-STORED_COMPARABLE = _COMPARABLE.format(text=f"sale_read = '{scoring.SALE_RULES}:0'")
-UNREAD_SALE = (f"kind = 'for_sale' AND (sale_read IS NULL OR "
-               f"sale_read NOT IN ('{scoring.SALE_RULES}:0', '{scoring.SALE_RULES}:1'))")
-
-
 def comparable_sql() -> str:
-    """Whether an ad's price compares with others, as `sale_warning` says it, read in its
-    words if the store has not. The column is missing from a file not migrated to v10
-    yet: the site opens it read-only."""
-    text = (f"CASE WHEN {UNREAD_SALE} THEN {_ORDINARY_TEXT} ELSE sale_read = '{scoring.SALE_RULES}:0' END"
-            if has_listing_column("sale_read") else _ORDINARY_TEXT)
-    return _COMPARABLE.format(text=text)
+    """Whether an ad's price compares with others. For a sale, its price is not a
+    placeholder and the store read its words and found them ordinary (`sale_read`): what
+    warns is written once, in `scoring.sale_warning`. A sale not read yet, or read with
+    other rules, compares with none until the store reads it (`store.read_sales`), and so
+    does every sale of a file not migrated to v10 yet, which the site opens read-only."""
+    ordinary = (f"sale_read = '{scoring.ORDINARY_WORDS}'"
+                if has_listing_column("sale_read") else "false")
+    return f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {ordinary}))"
 
 
 # {comparable}: filled by `sort_sql`.
