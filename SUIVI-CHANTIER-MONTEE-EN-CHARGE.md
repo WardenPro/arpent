@@ -15,8 +15,9 @@ Rien n'est poussé des branches ci-dessous : chacune attend le oui du propriéta
 | `claude/annonces-notees-lentes` | `agent-a9324a67817f3627f` | `8865ccf` (main fusionné) | relue, vérifiée (426 tests, lint) ; question posée « j'ouvre la PR ? », sans réponse |
 | `claude/ventes-non-lues-mention` | `agent-a3cc6757ff6f2b0c7` | `06057f4` (main fusionné) | relue, vérifiée (395 tests Python, 456 vitest, sabotages rouges) ; maquettes dans le scratchpad `maquettes-non-lues/` ; à montrer puis demander |
 | `claude/contraste-pastilles-theme-clair` | `agent-a7508ec092fbd0754` | `227ab2d` (main fusionné) | vert, orange et rouge de texte en thème clair, lien « Ouvrir » ; maquettes dans `maquettes-contraste/` ; à montrer puis demander |
-| `claude/verrou-lache-entre-essais` | `agent-a150a1c2c074ccab9` | en cours | suite du verrou SQLite (attente au pire ~30 s) ; l'agent travaille |
-| `claude/tests-instables-sous-charge` | worktree de l'agent `a11958eea9ee31630` | en cours | deux tests qui échouent sous forte charge ; l'agent travaille |
+| `claude/verrou-lache-entre-essais` | `agent-a150a1c2c074ccab9` | `07b28aa` (main fusionné) | relue, vérifiée à 18 h 20 UTC (375 tests, lint, harnais avec écrivain étranger : aucune écriture perdue, sabotage : 19 échecs) ; attente au pire 19,8 s → < 0,1 s d'après l'agent ; à montrer puis demander |
+| `claude/tests-instables-sous-charge` | `agent-a11958eea9ee31630` | `26d40ab` (main fusionné) | relue, vérifiée à 18 h 20 UTC (571 tests, vitest carte 35, sabotages rouges) : limite de 60 s réservée aux mutants, profil Hypothesis sans limite de temps hors CI, `data-zoom` écrit à l'arrêt de la caméra ; à montrer puis demander |
+| `claude/blocage-extension-sqlite` | worktree de l'agent `aace6f9ddf65700eb` | en cours | un pytest resté bloqué 19 min au chargement de l'extension SQLite de DuckDB (`tests/h3_shim.py`) ; enquête en cours |
 
 Leçon de la PR #239 : la CI teste Python 3.11, 3.12 et 3.13, dont les tables Unicode
 diffèrent (14, 15, 15.1) ; un test qui parcourt « tout Unicode » doit s'en tenir aux
