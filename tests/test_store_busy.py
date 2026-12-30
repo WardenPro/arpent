@@ -249,6 +249,8 @@ def test_the_functions_of_a_connection_can_be_indexed(db: Path) -> None:
     """SQLite takes a function in an index only when it is told it is deterministic."""
     with store._connect(db) as conn:
         conn.execute("CREATE INDEX by_fold ON listings (fold(title))")
+        conn.execute("CREATE INDEX by_town ON listings (town_key(city))")
         conn.execute("CREATE INDEX by_car_fold ON listings (car_fold(brand))")
         conn.execute("DROP INDEX by_fold")
+        conn.execute("DROP INDEX by_town")
         conn.execute("DROP INDEX by_car_fold")

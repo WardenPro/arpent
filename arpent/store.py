@@ -554,6 +554,7 @@ def _open(path: Path, write: bool) -> sqlite3.Connection:
         # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
         # equivalent mutant: SQL function names are case-insensitive
         conn.create_function("fold", 1, fold, deterministic=True)
+        # equivalent mutant: SQL function names are case-insensitive
         conn.create_function("town_key", 1, town_key, deterministic=True)
         # equivalent mutant: SQL function names are case-insensitive
         conn.create_function("car_fold", 1, car_fold, deterministic=True)  # a brand, a model
