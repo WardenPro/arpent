@@ -420,6 +420,7 @@ def comparable_sql() -> str:
     other rules, compares with none until the store reads it (`store.read_sales`), and so
     does every sale of a file not migrated to v10 yet, which the site opens read-only."""
     ordinary = (f"sale_read = '{scoring.ORDINARY_WORDS}'"
+                # equivalent mutant: SQL keywords are case-insensitive
                 if has_listing_column("sale_read") else "false")
     return f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {ordinary}))"
 

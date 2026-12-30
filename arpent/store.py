@@ -365,6 +365,7 @@ def read_sales(*, path: Optional[Path] = None) -> int:
     with _connect(path or _DEFAULT_PATH) as conn:
         # Locked before the words are read: changed between that and the mark, they
         # would keep the mark of the old ones.
+        # equivalent mutant: SQL keywords are case-insensitive
         conn.execute("BEGIN IMMEDIATE")
         return _read_sales(conn)
 
