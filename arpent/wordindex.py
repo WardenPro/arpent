@@ -43,6 +43,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from . import dblock
 from .text import SPELLED, sql_fold_spelled
 
 log = logging.getLogger(__name__)
@@ -380,23 +381,24 @@ def lookup(path: Path, match: str) -> Optional[tuple[list[str], list[str]]]:
     another fold, the two files out of step, or too many stale ads.
     """
     try:
-        main = _read_only(path)
-        try:
-            # B608: `_NAMES` is this module's own table and trigger names.
-            triggers = main.execute(
+        with dblock.using(dblock.PYTHON):  # `path` is listings.db
+            main = _read_only(path)
+            try:
+                # B608: `_NAMES` is this module's own table and trigger names.
+                triggers = main.execute(
+                    # equivalent mutant: SQL keywords and names are case-insensitive
+                    "SELECT count(*) FROM sqlite_master "  # nosec B608
+                    f"WHERE type = 'trigger' AND name IN ({_NAMES})").fetchone()[0]
                 # equivalent mutant: SQL keywords and names are case-insensitive
-                "SELECT count(*) FROM sqlite_master "  # nosec B608
-                f"WHERE type = 'trigger' AND name IN ({_NAMES})").fetchone()[0]
-            # equivalent mutant: SQL keywords and names are case-insensitive
-            mark = main.execute("SELECT mark FROM word_sync").fetchone()
-            # One more than what is read, to tell that there are more.
-            stale = [r[0] for r in main.execute(
-                # equivalent mutant: SQL keywords and names are case-insensitive
-                "SELECT id FROM word_stale LIMIT ?",
-                # equivalent mutant: any limit above MAX_STALE tells that there are more
-                (MAX_STALE + 1,))]
-        finally:
-            main.close()
+                mark = main.execute("SELECT mark FROM word_sync").fetchone()
+                # One more than what is read, to tell that there are more.
+                stale = [r[0] for r in main.execute(
+                    # equivalent mutant: SQL keywords and names are case-insensitive
+                    "SELECT id FROM word_stale LIMIT ?",
+                    # equivalent mutant: any limit above MAX_STALE tells that there are more
+                    (MAX_STALE + 1,))]
+            finally:
+                main.close()
         if triggers != len(_TRIGGERS) or mark is None or len(stale) > MAX_STALE:
             return None
         side = _read_only(side_path(path))

@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -484,7 +485,7 @@ def test_car_alerts_alone_send_nothing_while_cars_are_off(explorer, switch):  # 
 
 
 def test_the_worker_neither_alerts_on_nor_pays_for_a_car_search(explorer, switch):  # noqa: F811
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.executescript(store._VIEWS)
     switch(True)
     app, _ = app_with([{"text": "ok"}])

@@ -31,7 +31,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from . import paths
+from . import dblock, paths
 
 KEEP = int(os.getenv("KEEP", "14"))
 
@@ -104,7 +104,8 @@ def snapshot_sqlite(src: Path, dest_dir: Path, prefix: str, keep: int = KEEP) ->
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = _unique(dest_dir, prefix, ".db")
     try:
-        problems = _copy_sqlite(src, dest)
+        with dblock.using(dblock.PYTHON):  # `src` may be listings.db
+            problems = _copy_sqlite(src, dest)
     except BaseException as e:
         # A partial file would count toward `keep`: a source that stays
         # unreadable would, run after run, rotate away every good snapshot.

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from . import paths, wordindex
+from . import dblock, paths, wordindex
 from .filters import furnished_from_text, site_furnished
 from .hedonic import car_fold
 from .schemas import Listing
@@ -522,6 +522,7 @@ def _migrate_price_history(conn: sqlite3.Connection) -> None:
         _log.info("price_history: %d timestamps converted from ns to seconds", ns)
 
 
+@dblock.python_side
 @contextmanager
 def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     _ensure_dir(path)
@@ -579,6 +580,7 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
 _READ_WAIT_S = 5.0
 
 
+@dblock.python_side
 @contextmanager
 def reading(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
     """The file as it is, for a query that only reads columns every version has.
