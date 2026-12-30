@@ -10,6 +10,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import closing
 
 import duckdb
 import pytest
@@ -40,9 +41,8 @@ def ads(tmp_path, monkeypatch) -> Iterator:
     monkeypatch.setenv("ARPENT_CARS", "1")
     monkeypatch.setattr(duck, "DVF_DB_PATH", str(dvf))
     monkeypatch.setattr(duck, "LISTINGS_DB", listings)
-    conn = sqlite3.connect(listings)
-    conn.executescript(store._SCHEMA)
-    conn.execute("PRAGMA synchronous=OFF")  # a throwaway file, written at every example
+    with closing(sqlite3.connect(listings)) as conn:
+        conn.executescript(store._SCHEMA)
     duck.connect()  # opened here: not part of the first example's time
 
     def write(cars: list[tuple]) -> list[dict]:
@@ -51,7 +51,10 @@ def ads(tmp_path, monkeypatch) -> Iterator:
         rows = [{"id": f"c{i}", "price": 5000 + i, "year": 2018, "mileage_km": 60_000,
                  **dict.fromkeys(_LABELS), **dict(zip(_LABELS, car, strict=False))}
                 for i, car in enumerate(cars)]
-        with conn:
+        # Closed after each write: a connection left open beside the site's reads is
+        # the two SQLite libraries on one file (arpent/dblock.py).
+        with closing(sqlite3.connect(listings)) as conn, conn:
+            conn.execute("PRAGMA synchronous=OFF")  # a throwaway file, written at every example
             conn.execute("DELETE FROM listings")
             duck._spellings_kept.clear()
             conn.executemany(
@@ -61,10 +64,7 @@ def ads(tmp_path, monkeypatch) -> Iterator:
                 f" :price, :year, :mileage_km, 48.7, 6.2, :id, {now}, {now})", rows)
         return rows
 
-    try:
-        yield write
-    finally:
-        conn.close()  # the site's connection is closed by conftest
+    yield write  # the site's connection is closed by conftest
 
 
 # What makes Python and SQL disagree about two strings: every kind of space,
@@ -203,7 +203,7 @@ def test_a_cache_that_holds_nothing_yet_fails_as_it_did(ads, tmp_path, monkeypat
     DuckDB's query says what it always said."""
     missing = tmp_path / "none.db"
     if found != "no file":
-        with sqlite3.connect(missing) as conn:
+        with closing(sqlite3.connect(missing)) as conn, conn:
             if found == "no listings table":
                 conn.execute("CREATE TABLE other (x)")
     duck.close()
@@ -253,7 +253,7 @@ def test_a_brand_typed_with_any_dash_is_one_brand_everywhere(ads):
 def test_a_file_that_cannot_answer_for_another_reason_is_an_error(ads, tmp_path, monkeypatch):
     """Only « nothing there yet » is silent: a table without the columns is not."""
     broken = tmp_path / "broken.db"
-    with sqlite3.connect(broken) as conn:
+    with closing(sqlite3.connect(broken)) as conn, conn:
         conn.execute("CREATE TABLE listings (id TEXT)")
     monkeypatch.setattr(duck, "LISTINGS_DB", broken)
 
@@ -292,7 +292,7 @@ def _found(rows: list[dict], asked: dict, monkeypatch) -> dict[str, set]:
 
 
 def _in_nancy(cars: list[dict]) -> None:
-    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+    with closing(sqlite3.connect(duck.LISTINGS_DB)) as conn, conn:
         conn.execute("UPDATE listings SET department = '54'")
 
 
@@ -334,7 +334,7 @@ def test_the_site_the_search_and_the_store_read_a_gearbox_alike(ads, monkeypatch
 def _insert(lid: str, brand: str, path=None) -> None:
     """A car written behind the site's back, as the indexer does."""
     now = int(time.time())
-    with sqlite3.connect(path or duck.LISTINGS_DB) as conn:
+    with closing(sqlite3.connect(path or duck.LISTINGS_DB)) as conn, conn:
         conn.execute(
             "INSERT INTO listings (id, site, kind, brand, url, first_seen_at, last_seen_at)"
             " VALUES (?, 'leboncoin', 'car', ?, ?, ?, ?)", (lid, brand, lid, now, now))
@@ -374,7 +374,7 @@ def test_each_file_has_its_own_spellings(ads, tmp_path, monkeypatch):
     ads([("Peugeot", "208")])
     assert _peugeots() == {"c0"}
     other = tmp_path / "other.db"
-    with sqlite3.connect(other) as conn:
+    with closing(sqlite3.connect(other)) as conn, conn:
         conn.executescript(store._SCHEMA)
     _insert("there", "PEUGEOT", other)
     duck.close()
@@ -485,7 +485,7 @@ def test_the_comparables_of_a_model_take_it_with_any_dash(ads):
 
 def test_the_city_of_a_car_search_still_narrows_it(ads):
     ads([("Peugeot", "208"), ("Peugeot", "208")])
-    with sqlite3.connect(duck.LISTINGS_DB) as conn:
+    with closing(sqlite3.connect(duck.LISTINGS_DB)) as conn, conn:
         conn.execute("UPDATE listings SET city = CASE id WHEN 'c0' THEN 'Nancy' ELSE 'Metz' END")
 
     for asked in ({"city": "nancy"}, {"city": "nancy", "brand": "peugeot"}):

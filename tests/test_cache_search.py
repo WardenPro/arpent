@@ -10,11 +10,13 @@ import functools
 import json
 import sqlite3
 import time
+from contextlib import closing
 
 import pytest
 from hypothesis import given, settings, strategies as st
 from pydantic import ValidationError
 
+from arpent import store
 from arpent.tools import cache_search, keywords
 from arpent.tools.cache_search import CacheQuery
 
@@ -60,6 +62,7 @@ def explorer(world):  # noqa: F811 — pytest fixture injection
         f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", EXPLORER_ADS
     )
     conn.execute("UPDATE listings SET images = '{not json' WHERE id = 'bad-images'")
+    store._read_sales(conn)  # as `upsert_listings` does: an unread sale is in no median
     conn.commit()
     conn.close()
     cache_search._has_images_column.cache_clear()
@@ -351,7 +354,7 @@ async def test_mcp_tool_wraps_the_same_search(explorer):
 async def test_the_search_the_assistant_runs_keeps_one_side_of_the_rentals(explorer, furnished, found):
     """The search form's `furnished`, once the model passes it on."""
     from arpent import server
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.executemany(
             "INSERT INTO listings (id, site, kind, property_type, price, surface, furnished, "
             "first_seen_at, last_seen_at) VALUES (?, 'leboncoin', 'for_rent', 'apartment', 700, "
@@ -376,7 +379,7 @@ async def test_chat_reads_every_listing_including_late_matches(explorer):
     photos = [f"https://example.org/{i}/" + "a" * 250 for i in range(20)]
     ads = [_ad(f"p{i}", 85_000 + i, title="Jardin", desc=intro * 180 + details, images=photos)
            for i in range(10)]
-    with sqlite3.connect(explorer / "listings.db") as db:
+    with closing(sqlite3.connect(explorer / "listings.db")) as db, db:
         db.executemany(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", ads)
     filters = {"q": "piscine", "sort": "relevance"}
     page = cache_search.search(CacheQuery(**filters, page_size=10))
@@ -403,7 +406,7 @@ async def test_hunter_can_read_the_complete_description_in_parts(explorer):
     from arpent.assistant.mcp_bridge import ToolBox, ToolPolicy
 
     body = 'Maison. "Jardin".\n' * 700 + "Taxe foncière : 900 €."
-    with sqlite3.connect(explorer / "listings.db") as db:
+    with closing(sqlite3.connect(explorer / "listings.db")) as db, db:
         db.execute("UPDATE listings SET description=? WHERE id='seaview'", (body,))
     hunter = agents.specialist("chasseur-affaires")
     policy = ToolPolicy(allowlist=frozenset(hunter.tools))

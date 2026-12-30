@@ -6,6 +6,9 @@ both at once: "these ads, priced against the sales around them", "the rent this
 neighbourhood asks against what it sells for". DuckDB `ATTACH`es the SQLite
 file, so those stay one query instead of two round-trips joined in Python.
 
+A read holds the DuckDB side of `dblock` for as long as it has its cursor:
+the scanner's SQLite and Python's must not have listings.db open together.
+
 Read-only throughout. Nothing here triggers a scrape, and nothing here writes:
 the MCP server owns the write side of listings.db, and a read that took its
 lock would stall a scrape mid-cache.
@@ -26,6 +29,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, Optional
 
+from . import dblock, scoring
 from .duckdb_ext import load_extension
 from .hedonic import car_fold
 from .opendata import DVF_DB_PATH
@@ -82,7 +86,8 @@ def connect() -> Any:
     opened before the last of them is gone would be handed the old file
     again. That wait is `close`.
     """
-    with _lock:
+    # `dblock` before `_lock`, here as in `_Read`: the grid attaches listings.db.
+    with dblock.using(dblock.DUCKDB), _lock:
         return _connection(DVF_DB_PATH, grid=True)
 
 
@@ -154,10 +159,16 @@ class _Read:
         # returns on `_thread` being None before it touches `_cur`
         self._cur: Any = None
         self._thread: Optional[int] = None  # the thread counted for it
-        with _lock:
-            self._cur = _connection(path, grid=grid).cursor()
-            self._thread = threading.get_ident()
-            _running[self._thread] = _running.get(self._thread, 0) + 1
+        # Outside `_lock`: the wait for Python's side holds no other read back.
+        side = dblock.acquire(dblock.DUCKDB)
+        try:
+            with _lock:
+                self._cur = _connection(path, grid=grid).cursor()
+                self._thread = threading.get_ident()
+                _running[self._thread] = _running.get(self._thread, 0) + 1
+        except BaseException:
+            dblock.release(dblock.DUCKDB, side)
+            raise
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._cur, name)
@@ -175,6 +186,7 @@ class _Read:
                 if not _running[thread]:
                     del _running[thread]
                 _lock.notify_all()
+            dblock.release(dblock.DUCKDB, thread)
 
     __del__ = close
 
@@ -365,6 +377,18 @@ def furnished_sql() -> str:
     to v9 yet: the site opens it read-only and cannot add the column."""
     # equivalent mutant: DuckDB ignores the case of identifiers and types
     return "furnished" if has_listing_column("furnished") else "NULL::INTEGER"
+
+
+def comparable_sql() -> str:
+    """Whether an ad's price compares with others. For a sale, its price is not a
+    placeholder and the store read its words and found them ordinary (`sale_read`): what
+    warns is written once, in `scoring.sale_warning`. A sale not read yet, or read with
+    other rules, compares with none until the store reads it (`store.read_sales`), and so
+    does every sale of a file not migrated to v10 yet, which the site opens read-only."""
+    ordinary = (f"sale_read = '{scoring.ORDINARY_WORDS}'"
+                # equivalent mutant: SQL keywords are case-insensitive
+                if has_listing_column("sale_read") else "false")
+    return f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {ordinary}))"
 
 
 def full_text_sql() -> str:

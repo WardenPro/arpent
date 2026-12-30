@@ -99,7 +99,11 @@ describe('LocationMap', () => {
   it('says why in place of the map when MapLibre cannot start, and pins nothing', () => {
     calls.broken = true
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    render(<LocationMap lat={43.17} lng={5.6} places={[station]} interactive />)
+    const stopped = vi.fn()
+    render(
+      <LocationMap lat={43.17} lng={5.6} places={[station]} interactive onUnavailable={stopped} />,
+    )
+    expect(stopped).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('status')).toHaveTextContent(
       "Cette carte demande WebGL2, que ce navigateur n'offre pas.",
     )
@@ -109,8 +113,25 @@ describe('LocationMap', () => {
     warn.mockRestore()
   })
 
+  it('says why on its own too, with no page to tell', () => {
+    calls.broken = true
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+    render(<LocationMap lat={43.17} lng={5.6} places={[]} interactive={false} />)
+    expect(screen.getByRole('status')).toHaveTextContent('WebGL2')
+  })
+
   it('pins the ad, its station and its school, and frames them together', () => {
-    render(<LocationMap lat={43.17} lng={5.6} places={[station, school]} interactive={false} />)
+    const stopped = vi.fn()
+    render(
+      <LocationMap
+        lat={43.17}
+        lng={5.6}
+        places={[station, school]}
+        interactive={false}
+        onUnavailable={stopped}
+      />,
+    )
+    expect(stopped).not.toHaveBeenCalled()
     expect(calls.options).toHaveLength(1)
     expect(screen.queryByRole('status')).not.toBeInTheDocument() // the map started
     expect(calls.options[0]).toMatchObject({

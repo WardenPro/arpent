@@ -1,5 +1,5 @@
 import { Search, WifiOff } from 'lucide-react'
-import { lazy, Suspense, useCallback, useState, type FormEvent } from 'react'
+import { Suspense, useCallback, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { ApiError, type Commune } from '../../api/client'
 import { parseQuery } from '../../api/listings'
@@ -16,10 +16,11 @@ import { useOnline } from '../../lib/useOnline'
 import { BASES, type Base } from './basemap'
 import { CommunePanel } from './CommunePanel'
 import { Legend } from './Legend'
+import { lazyMap } from './lazyMap'
 import { useLiveMove, type View } from './liveMove'
-import { MapPlaceholder } from './MapPlaceholder'
+import { MapNotLoaded, MapPlaceholder } from './MapPlaceholder'
 
-const CommuneMap = lazy(() => import('./CommuneMap'))
+const CommuneMap = lazyMap(() => import('./CommuneMap'), MapNotLoaded)
 
 const KINDS: [MapKind, string][] = [
   ['for_sale', 'Vente'],
@@ -116,7 +117,7 @@ export function MapPage() {
   const [focus, setFocus] = useState<Bbox | null>(null)
   const [selected, setSelected] = useState<Commune | null>(null)
   const [text, setText] = useState('')
-  // No WebGL2: no map, so no box will ever load and the legend has nothing to show.
+  // No WebGL2, or the map's code missing: no map, so no box will ever load and the legend has nothing to show.
   const [noMap, setNoMap] = useState(false)
   const communes = useCommunes(bbox, kind, furnished)
   const street = zoom >= LISTINGS_ZOOM

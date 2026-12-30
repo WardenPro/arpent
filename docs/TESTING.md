@@ -182,16 +182,27 @@ fichiers non suivis.
   copie : une suite cassée à cet endroit compterait tous les mutants comme
   tués, ce second passage ne se saute donc pas. Ces deux passages prennent
   l'essentiel du temps pour une fonction modifiée. Il lance deux workers
-  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant qui
-  fait attendre un test sans fin garde son worker, sans CPU, jusqu'à la limite
-  d'un test (`TEST_LIMIT`, 60 s : le mutant est alors compté comme tué), et les
-  autres occupent les CPU pendant ce temps. mutmut ne mute ni le code
+  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant bloqué
+  garde son worker, sans CPU, jusqu'à son délai, et les autres occupent les CPU
+  pendant ce temps. mutmut ne mute ni le code
   hors fonction ni les fonctions décorées (hors `@staticmethod` et
   `@classmethod`) : ces lignes sont listées, sans échec. `--time-limit <min>`
   borne la commande (la CI passe 30 pour un job de 35) : à la limite, mutmut
   est arrêté comme par Ctrl-C, et le résumé donne les survivants parmi les
   mutants testés et le nombre de ceux qui ne l'ont pas été. La commande échoue
   alors : les lignes de ces derniers ne sont pas vérifiées.
+- Python, un mutant qui bloque (verrou jamais rendu, attente sans fin) est
+  arrêté au délai, compté comme détecté (sans échec, comme un dépassement de
+  délai de mutmut) et nommé dans le résumé, avec son diff. Le délai de mutmut
+  seul ne suffit pas (15 fois la durée des tests qui couvrent la fonction, soit
+  parfois plus que le job), et `faulthandler_timeout` de pytest est annulé dès
+  qu'un test échoue : le teardown qui suit, ou la fin de session après `-x`,
+  n'avaient aucune limite. Le processus de chaque mutant se surveille donc
+  lui-même (`HangGuard`) : sans phase de test terminée (setup, call, teardown)
+  pendant `HANG_LIMIT` (54 s), il sort en « timeout ». La règle vaut pour tout
+  module. Elle a besoin du GIL : un test qui le garde (regex qui s'emballe) est
+  tué par `faulthandler_timeout` (`TEST_LIMIT`, 60 s), sans être nommé ; après
+  un échec, il ne reste pour lui que le délai de mutmut.
 - Front : `npm run mutate:diff` passe à StrykerJS (`stryker.config.mjs`, runner
   Vitest) les plages modifiées de `src/**/*.{ts,tsx}` hors tests, aides de test,
   `.d.ts` et `main.tsx` (`scripts/changed-ranges.mjs`) ; tout mutant non
@@ -212,7 +223,8 @@ aucun. `--shard 2/6` lance un seul lot (côté front,
 `npm run mutate:diff -- <ref> --shard 2/3`), `--plan` affiche le découpage sans
 rien muter. Les lots partagent la même liste, celle du commit du run : chaque
 mutant est testé une fois, dans un seul lot, et un survivant ou un mutant non
-testé fait échouer le sien. Python distribue les mutants un par un, si bien que
+testé fait échouer le sien. Python distribue les mutants un par un (sauf ceux
+qu'une justification peut couvrir, gardés ensemble par fonction), si bien que
 les plus longs se répartissent ; le front distribue des plages entières, car
 StrykerJS ignore un mutant à cheval sur deux plages : une très grande plage (un
 nouveau fichier) reste dans un seul lot. Le titre de chaque résumé dit de quel
@@ -239,9 +251,24 @@ même, avec son diff et sa raison.
   where = ["kind='car'", "price IS NOT NULL"]
   ```
 
-  Le commentaire excuse tous les survivants de la ligne : il ne se pose que
-  sur une ligne dont chaque survivant est équivalent (une ligne qui en mêle
-  se récrit, ou se coupe).
+  Le commentaire couvre les survivants d'**un seul endroit** des lignes qu'il
+  vise. Les variantes d'une même chaîne (casse, `XX…XX`) sont un endroit ; une
+  autre chaîne, un opérateur, une constante ou chaque argument d'un appel en sont
+  un autre (l'argument remplacé par `None` et le même retiré n'en font qu'un). Quand la raison vaut vraiment pour plusieurs, elle en dit le nombre
+  (l'exemple ci-dessus, avec deux chaînes qui survivent) :
+
+  ```python
+  # equivalent mutant (2): SQL keywords are case-insensitive
+  where = ["kind='car'", "price IS NOT NULL"]
+  ```
+
+  S'il survit plus d'endroits qu'annoncé, tous les survivants de la
+  justification échouent, et le résumé dit combien il y en a : un mutant qu'un
+  test peut tuer ne se cache pas derrière la phrase de son voisin. Sinon, couper
+  la ligne pour que chaque endroit ait sa raison. Le nombre est un plafond.
+  Limite : un survivant seul est excusé quel qu'il soit ; la relecture lit son
+  diff dans le résumé. Pour que le compte soit juste en CI, les mutants d'une
+  fonction qu'une justification peut couvrir vont dans le même lot.
 - Front, avec la directive de Stryker, qui vise un mutateur précis :
 
   ```ts

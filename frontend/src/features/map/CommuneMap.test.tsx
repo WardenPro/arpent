@@ -578,7 +578,9 @@ describe('CommuneMap', () => {
     first.click()
     expect(onOpen).toHaveBeenCalledWith('ad/1')
     // A modified click is the browser's: a new tab, not an in-app navigation.
-    first.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    // Not prevented either (jsdom then tries to open the link, and says it cannot).
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+    expect(first.dispatchEvent(modified)).toBe(true)
     expect(onOpen).toHaveBeenCalledTimes(1)
 
     // Back out to the town: the bubbles return.
