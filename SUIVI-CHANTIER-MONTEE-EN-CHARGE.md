@@ -31,7 +31,7 @@ anciens noms après un remplacement du fichier), tri DVF `45300c0` (GitHub), voi
 `2ac9470` (locale), test du chat `e3256e5` (locale, complément fini). Aucune de ces
 branches n'a plus de conflit avec `main`. Plus aucun agent ne tourne.
 
-**30 décembre, 1 h 30 UTC : le propriétaire a dit « ok go » aux six décisions** (cinq PR,
+**30 décembre, 0 h 30 UTC : le propriétaire a dit « ok go » aux six décisions** (cinq PR,
 et la voie B pour la vente comparable). PR ouvertes, toutes suivies par la session ;
 ordre de fusion prévu : chat, mots-clés, tri DVF, communes, voitures. La mutation des
 lignes changées est laissée aux lots de la CI (machine de 4 cœurs) ; chaque survivant
@@ -50,7 +50,7 @@ Vente comparable, voie B : à écrire sur une branche neuve partie de `main` (la
 `claude/vente-comparable-espaces` garde la voie A, pour mémoire), puis à relire et à
 montrer au propriétaire avant sa PR.
 
-**Revérification complète du 30 décembre, 0 h 30 UTC** (demandée par le propriétaire).
+**Revérification complète du 30 décembre, vers 0 h UTC** (demandée par le propriétaire).
 Suite Python entière (4 processus), `ruff check .` et `mypy arpent` sur chaque arbre :
 
 | Arbre | Tests | Lint, types |
