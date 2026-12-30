@@ -246,7 +246,7 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
     """Share keyword matches between the totals and the recent pool without storing the bodies."""
     if with_pool:
         order = data.SORTS["recent"]
-        # equivalent mutant: DuckDB resolves COMPARABLE and comparable to the same column.
+        # equivalent mutant: DuckDB resolves column names whatever their case.
         totals = _TOTALS.format(comparable="comparable", unread="unread")
         sql = f"""WITH matches AS MATERIALIZED (
                 SELECT id, last_seen_at, price, surface, {data.comparable_sql()} AS comparable,
