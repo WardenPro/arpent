@@ -16,7 +16,7 @@ from arpent.tools import listing_offer
 
 from .pdfs import make_pdf
 from .test_api_chats import app_with, events, login
-from .test_appdb import _hold_until_all_write
+from .test_appdb import _hold_until_all_write, _start_and_join
 from .test_ratelimit import counted
 
 SCRIPT = [{"text": "ok"}]
@@ -202,7 +202,6 @@ def test_a_question_left_waiting_is_refused_once_the_others_filled_the_month(mon
 def _at_once(*asks) -> list[tuple[int, str]]:
     """Requests sent at the same instant, each having counted the questions asked
     before any wrote its own; the status and the body each got, lowest status first."""
-    _hold_until_all_write(db.engine(), writers=len(asks))
     got: list[tuple[int, str]] = []
 
     def send(ask) -> None:
@@ -210,10 +209,9 @@ def _at_once(*asks) -> list[tuple[int, str]]:
         got.append((r.status_code, r.text))
 
     threads = [threading.Thread(target=send, args=(ask,)) for ask in asks]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
+    with _hold_until_all_write(db.engine(), writers=len(asks)):
+        _start_and_join(threads)
+    assert len(got) == len(asks), got  # none of them raised instead of answering
     return sorted(got)
 
 
