@@ -1,9 +1,10 @@
 """Hypothesis budgets: the PR run and the nightly run.
 
-PR run (no option): Hypothesis' own settings, unchanged — 100 examples per
-property, or the PR budget a test asks for through `examples(n)`. On CI,
-Hypothesis loads its built-in `ci` profile by itself (derandomized: a PR run
-is reproducible).
+PR run (no option): Hypothesis' own settings — 100 examples per property, or
+the PR budget a test asks for through `examples(n)`. On CI, Hypothesis loads
+its built-in `ci` profile by itself (derandomized: a PR run is reproducible).
+Elsewhere, its `default` profile, without the two limits in real time that `ci`
+does not have either (see below).
 
 Nightly run (`pytest --hypothesis-profile=nightly`, job `fuzz` of
 nightly.yml): `NIGHTLY_FACTOR` times the examples of every property, a new
@@ -27,6 +28,18 @@ NIGHTLY_FACTOR = 20
 
 # Hypothesis' default `max_examples`: the budget of a property in a PR run.
 _PR_MAX_EXAMPLES = 100
+
+# A property says what the code answers, not how fast: `default` alone failed it
+# after 200 ms for one example (`deadline`), or 1 s to make its first inputs
+# (`too_slow`), which a loaded machine takes with the code unchanged. That failed
+# the clean run of scripts/mutate_diff.py, before any mutant. Registered again
+# under its name, the profile in use follows; `ci`, loaded on CI, stays as it is.
+settings.register_profile(
+    "default",
+    settings.get_profile("default"),
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
 
 settings.register_profile(
     "nightly",
