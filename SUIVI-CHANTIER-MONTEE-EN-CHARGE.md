@@ -4,7 +4,29 @@
 suffit pour reprendre sans la conversation d'origine. Elle vit sur la branche
 `claude/vigilant-meitner-5p4ui4` seulement : elle ne se fusionne pas.
 
-## Mise à jour du 30 décembre 2026, 14 h 10 UTC (prime sur tout le reste de la note)
+## Mise à jour du 30 décembre 2026, 17 h 20 UTC (prime sur tout le reste de la note)
+
+**`main` est à `bf0446c`** : la PR #239 (communes : ligatures, libellés lus par DuckDB,
+même repli des caractères en Python et en SQL) est fusionnée. **Aucune PR ouverte.**
+Rien n'est poussé des branches ci-dessous : chacune attend le oui du propriétaire.
+
+| Branche locale | Worktree (`.claude/worktrees/…`) | HEAD | État |
+|---|---|---|---|
+| `claude/annonces-notees-lentes` | `agent-a9324a67817f3627f` | `8865ccf` (main fusionné) | relue, vérifiée (426 tests, lint) ; question posée « j'ouvre la PR ? », sans réponse |
+| `claude/ventes-non-lues-mention` | `agent-a3cc6757ff6f2b0c7` | `06057f4` (main fusionné) | relue, vérifiée (395 tests Python, 456 vitest, sabotages rouges) ; maquettes dans le scratchpad `maquettes-non-lues/` ; à montrer puis demander |
+| `claude/contraste-pastilles-theme-clair` | `agent-a7508ec092fbd0754` | `227ab2d` (main fusionné) | vert, orange et rouge de texte en thème clair, lien « Ouvrir » ; maquettes dans `maquettes-contraste/` ; à montrer puis demander |
+| `claude/verrou-lache-entre-essais` | `agent-a150a1c2c074ccab9` | en cours | suite du verrou SQLite (attente au pire ~30 s) ; l'agent travaille |
+| `claude/tests-instables-sous-charge` | worktree de l'agent `a11958eea9ee31630` | en cours | deux tests qui échouent sous forte charge ; l'agent travaille |
+
+Leçon de la PR #239 : la CI teste Python 3.11, 3.12 et 3.13, dont les tables Unicode
+diffèrent (14, 15, 15.1) ; un test qui parcourt « tout Unicode » doit s'en tenir aux
+caractères que l'interpréteur connaît. Un environnement 3.11 se monte avec
+`python3.11 -m venv` pour rejouer un échec propre à cette version.
+
+Vu sans être traité : le test E2E « map view: pins answer the keyboard »
+(`explorer.spec.ts`) a échoué une fois sous forte charge puis réussi à la relance.
+
+## Mise à jour du 30 décembre 2026, 14 h 10 UTC (dépassée par celle de 17 h 20 pour les PR et les branches)
 
 **`main` est à `7da259c`.** Fusionnées depuis 12 h 45 : WardenPro/arpent#245
 (`/legacy` sans MapLibre, `64d0627`), #246 (viagers hors des médianes, `7399ec1`),
