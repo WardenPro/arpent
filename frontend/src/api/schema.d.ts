@@ -4167,6 +4167,12 @@ export interface components {
       ranked_within?: number | null
       /** Total */
       total: number
+      /**
+       * Unread Sales
+       * @description Ventes du résultat pas encore analysées : elles ne sont dans aucune médiane
+       * @default 0
+       */
+      unread_sales: number
     }
     /**
      * SectionsMap

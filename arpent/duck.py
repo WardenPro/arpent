@@ -757,6 +757,15 @@ def comparable_sql() -> str:
     return f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {ordinary}))"
 
 
+def unread_sale_sql() -> str:
+    """Whether an ad is a sale the store has not read with the current rules
+    (`store.read_sales`): `comparable_sql` leaves it out of the medians until then."""
+    read_by = (scoring.UNREAD_WORDS_SQL
+               # equivalent mutant: SQL keywords are case-insensitive
+               if has_listing_column("sale_read") else "true")
+    return f"(kind = 'for_sale' AND {read_by})"
+
+
 def full_text_sql() -> str:
     """The `full_text` column (v11), or NULL for a file not migrated yet."""
     return "full_text" if has_listing_column("full_text") else "NULL::INTEGER"

@@ -82,6 +82,8 @@ class SearchPage(BaseModel):
     total: int
     median_price: Optional[float] = None
     median_ppsqm: Optional[float] = None
+    unread_sales: int = Field(
+        0, description="Ventes du résultat pas encore analysées : elles ne sont dans aucune médiane")
     page: int
     page_size: int
     ranked_within: Optional[int] = None

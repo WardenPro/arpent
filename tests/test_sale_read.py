@@ -167,6 +167,66 @@ def test_a_sale_not_read_yet_is_in_no_median_until_the_store_reads_it(sales, exp
     assert medians() == (100_000, 2_000)
 
 
+def unread_count(**kw) -> int:
+    return cache_search.search(CacheQuery(city="Lue", **kw))["unread_sales"]
+
+
+# The two ways the totals are computed: alone, and with the pool of a ranked keyword search.
+SEARCHES = [{}, {"q": "annonce", "sort": "relevance"}]
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=["plain", "ranked"])
+@pytest.mark.parametrize("plain,viager,unread", [
+    (ORDINARY, WARNED, 0),
+    (ORDINARY, None, 1),
+    ("00000000:0", WARNED, 1),
+    ("", WARNED, 1),
+    (None, "00000000:1", 2),
+])
+def test_the_totals_count_the_sales_not_read_yet(sales, search, plain, viager, unread):
+    sales(lue_plain=plain, lue_viager=viager)
+    assert unread_count(**search) == unread
+    # The count is over every match, not the page.
+    assert unread_count(page_size=1, **search) == unread
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=["plain", "ranked"])
+def test_a_search_without_a_match_has_no_unread_sale(sales, search):
+    sales(lue_plain=None, lue_viager=None)
+    assert unread_count(price_min=1_000_000, **search) == 0
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=["plain", "ranked"])
+def test_rentals_are_never_unread_sales(sales, explorer, search):  # noqa: F811
+    _insert(explorer / "listings.db", [_row("lue_rent", kind="for_rent", city="Lue", price=600.0, surface=50.0)])
+    duck.close()
+    found = cache_search.search(CacheQuery(city="Lue", kind="for_rent", **search))
+    assert (found["total"], found["unread_sales"]) == (1, 0)
+
+
+def test_the_store_reads_again_just_the_sales_the_site_counts_as_unread(sales, explorer, monkeypatch):  # noqa: F811
+    """SQLite and DuckDB read the same condition (`scoring.UNREAD_WORDS_SQL`): no sale is
+    counted as unread that the store would leave as it is, nor the other way round."""
+    rules = scoring.SALE_RULES
+    stored = [None, "", "00000000:0", "00000000:1", ORDINARY, WARNED, f"{ORDINARY} ", f" {ORDINARY}",
+              rules, f"{rules}:", rules[:-1], f"{rules[:-1]}:0", f"{rules[1:]}:0", "0"]
+    ads = {f"mark-{i}": mark for i, mark in enumerate(stored)}
+    path = explorer / "listings.db"
+    # Each ad bears its id as its title, by which the reading below is known.
+    _insert(path, [_row(lid, title=lid, city="Marks") for lid in ads]
+            + [_row("mark-rent", kind="for_rent", title="mark-rent", city="Marks", price=600.0)])
+    sales(**ads, **{"mark-rent": None})
+    counted = {r["id"] for r in duck.query(
+        f"SELECT id FROM lbc.listings WHERE city = 'Marks' AND {duck.unread_sale_sql()}")}
+    duck.close()
+    read = []
+    monkeypatch.setattr(store, "sale_mark",
+                        lambda title, description: read.append(title) or scoring.sale_mark(title, description))
+    store.read_sales(path=path)
+    assert {title for title in read if title.startswith("mark-")} == counted
+    assert counted and len(counted) < len(ads)
+
+
 def test_a_ranked_keyword_search_uses_the_marks_too(sales):
     sales(lue_plain=WARNED, lue_viager=ORDINARY)
     assert medians(q="annonce", sort="relevance") == (1_000, 20)
@@ -197,6 +257,8 @@ def test_a_file_without_the_column_is_searched_all_the_same(sales, monkeypatch):
     assert medians() == (None, None)
     assert medians(sort="ppsqm_asc") == (None, None)
     assert medians(q="annonce", sort="relevance") == (None, None)
+    # And every sale is one the store has yet to read.
+    assert unread_count() == unread_count(q="annonce", sort="relevance") == 2
     assert not [sql for sql in asked if "sale_read" in sql]
 
 
@@ -414,13 +476,16 @@ def by_id(cards: list[dict]) -> str:
 
 def assert_same_but_for_the_sales_compared(old: dict, now: dict) -> None:
     """A file not migrated says of each ad what a migrated one says. Only no sale compares
-    in SQL: none is in a median, and the price per m\u00b2 sort puts them all last."""
+    in SQL: none is in a median, each is counted as not read, and the price per m\u00b2 sort
+    puts them all last."""
     assert all(same(old[k], now[k]) for k in ("map", "unscored", "pages", "cards"))
     assert by_id(old["ppsqm"]["listings"]) == by_id(now["ppsqm"]["listings"])
     for k in ("discount", "relevance"):
         assert old[k]["median_price"] is None and old[k]["median_ppsqm"] is None
-        assert same({**old[k], "median_price": 0, "median_ppsqm": 0},
-                    {**now[k], "median_price": 0, "median_ppsqm": 0})
+        # Every sale found is one the store has yet to read.
+        assert old[k]["unread_sales"] == old[k]["total"]
+        summary = {"median_price": 0, "median_ppsqm": 0, "unread_sales": 0}
+        assert same({**old[k], **summary}, {**now[k], **summary})
 
 
 def test_a_file_not_migrated_warns_the_same_and_compares_no_sale(stored, monkeypatch):
