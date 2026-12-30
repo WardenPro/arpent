@@ -32,7 +32,14 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .. import cars, market, scoring, store
-from ..duck import as_bool, full_text_sql, furnished_sql, has_listing_column, query
+from ..duck import (
+    as_bool,
+    full_text_sql,
+    furnished_sql,
+    has_listing_column,
+    query,
+    unread_sale_sql,
+)
 from ..proximity import LEVELS as SCHOOL_LEVELS, MAX_M
 from ..web import data, ranking
 from . import keywords
@@ -231,7 +238,8 @@ def _order(cq: CacheQuery) -> str:
 # through a `?` binding, and `order` comes from the SORTS whitelist.
 _TOTALS = """count(*) AS total,
              median(price) FILTER (WHERE {comparable}) AS median_price,
-             median(price / surface) FILTER (WHERE surface > 0 AND {comparable}) AS median_ppsqm"""
+             median(price / surface) FILTER (WHERE surface > 0 AND {comparable}) AS median_ppsqm,
+             count(*) FILTER (WHERE {unread}) AS unread_sales"""
 
 
 def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Optional[list[dict]]]:
@@ -239,9 +247,10 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
     if with_pool:
         order = data.SORTS["recent"]
         # equivalent mutant: DuckDB resolves COMPARABLE and comparable to the same column.
-        totals = _TOTALS.format(comparable="comparable")
+        totals = _TOTALS.format(comparable="comparable", unread="unread")
         sql = f"""WITH matches AS MATERIALIZED (
-                SELECT id, last_seen_at, price, surface, {data.comparable_sql()} AS comparable
+                SELECT id, last_seen_at, price, surface, {data.comparable_sql()} AS comparable,
+                       {unread_sale_sql()} AS unread
                 FROM lbc.listings WHERE {where}
             ), totals AS (SELECT {totals} FROM matches),
             recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(RANK_POOL)})
@@ -252,17 +261,18 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
     else:
         rows = _totals(where, params)
     if not rows:
-        return {"total": 0, "median_price": None, "median_ppsqm": None}, []
+        return {"total": 0, "median_price": None, "median_ppsqm": None, "unread_sales": 0}, []
     row = rows[0]
     return {
         "total": int(row["total"]),
         "median_price": _round(row["median_price"]),
         "median_ppsqm": _round(row["median_ppsqm"]),
+        "unread_sales": int(row["unread_sales"]),
     }, rows if with_pool else None
 
 
 def _totals(where: str, params: list) -> list[dict]:
-    totals = _TOTALS.format(comparable=data.comparable_sql())
+    totals = _TOTALS.format(comparable=data.comparable_sql(), unread=unread_sale_sql())
     return query(f"SELECT {totals} FROM lbc.listings WHERE {where}", tuple(params))  # nosec B608
 
 

@@ -7645,6 +7645,12 @@
           "total": {
             "title": "Total",
             "type": "integer"
+          },
+          "unread_sales": {
+            "default": 0,
+            "description": "Ventes du résultat pas encore analysées : elles ne sont dans aucune médiane",
+            "title": "Unread Sales",
+            "type": "integer"
           }
         },
         "required": [
