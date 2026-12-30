@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
 from . import insee
+from .commune_names import GRID_NAME, usual
 from .duck import commune_key, commune_match, has_listing_column, query
 
 DAY = 86400
@@ -79,10 +80,11 @@ def by_name(city: str) -> Commune:
 
 def by_code(code: str) -> Commune:
     # equivalent mutant: SQL keywords and column names are case-insensitive
-    rows = query("SELECT any_value(commune) AS name FROM dvf_h3 WHERE code_commune = ?", (code,))
+    town = usual("city")  # equivalent mutant: DuckDB ignores identifier case
+    rows = query(f"SELECT {GRID_NAME} AS name FROM dvf_h3 WHERE code_commune = ?", (code,))  # nosec B608
     name = rows[0]["name"] or query(
         # equivalent mutant: SQL keywords and column names are case-insensitive
-        "SELECT any_value(city) AS name FROM lbc.listings WHERE insee_code = ?",
+        f"SELECT {town} AS name FROM lbc.listings WHERE insee_code = ?",  # nosec B608
         (code,))[0]["name"]
     # equivalent mutant: SQL keywords and column names are case-insensitive
     return Commune(name or code, frozenset({code}), "insee_code = ?", (code,))
