@@ -24,6 +24,7 @@ from ..duck import (
     car_key,
     commune_key,
     commune_match,
+    comparable_sql,
     furnished_sql,
     has_listing_column,
     query,
@@ -253,7 +254,10 @@ _LISTING_CELL_SQL = """
 WITH pts AS (
     SELECT lat, lng, price, surface, mileage_km, year, city, insee_code,
            property_type, {state} AS state,
-           CASE WHEN surface > 0 THEN price / surface END AS ppsqm
+           -- What the cell's prices are read from: a viager or a placeholder is
+           -- counted in `n` and priced in none.
+           CASE WHEN {comparable} THEN price END AS asked,
+           CASE WHEN surface > 0 AND {comparable} THEN price / surface END AS ppsqm
     FROM lbc.listings
     WHERE removed_at IS NULL AND price IS NOT NULL
       AND lat IS NOT NULL AND lng IS NOT NULL
@@ -264,9 +268,9 @@ WITH pts AS (
 SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt,
        h3_cell_to_lat(cell) AS lat, h3_cell_to_lng(cell) AS lng,
        count(*)                           AS n,
-       median(price)                      AS median_price,
-       quantile_cont(price, 0.25)         AS p25_price,
-       quantile_cont(price, 0.75)         AS p75_price,
+       median(asked)                      AS median_price,
+       quantile_cont(asked, 0.25)         AS p25_price,
+       quantile_cont(asked, 0.75)         AS p75_price,
        median(ppsqm)                      AS median_ppsqm,
        quantile_cont(ppsqm, 0.25)         AS p25_ppsqm,
        quantile_cont(ppsqm, 0.75)         AS p75_ppsqm,
@@ -283,7 +287,7 @@ GROUP BY cell
 
 def _listing_cell_sql(where: str, res: int) -> str:
     return _LISTING_CELL_SQL.format(
-        where=where, res=int(res), state=furnished_sql(),
+        where=where, res=int(res), state=furnished_sql(), comparable=comparable_sql(),
         # equivalent mutant: DuckDB ignores identifier case
         town=usual("city"), code=usual("insee_code"),
         # equivalent mutant: DuckDB ignores identifier case
@@ -337,7 +341,7 @@ def listing_cells(
     col = LISTING_CELL_METRICS.get(metric, "median_price")
     where, params = _listing_cell_where(bbox, kind, filters)
     rows = query(
-        _listing_cell_sql(where, res) + f" ORDER BY n DESC LIMIT {CELL_LIMIT}",
+        _listing_cell_sql(where, res) + f" ORDER BY n DESC, cell LIMIT {CELL_LIMIT}",
         tuple(params),
     )
     furnished = _split_rents(rows, kind, filters)
@@ -438,35 +442,6 @@ _LIKE_FILTERS = (*_CAR_FILTERS, "city")
 # a substring one would let "A" (DPE) match every letter-A-containing label.
 _EXACT_FILTERS = ("property_type", "dpe", "seller_kind", "zipcode")
 FILTER_KEYS = {*_NUM_FILTERS, *_LIKE_FILTERS, *_EXACT_FILTERS, "furnished"}
-
-# The same fixed patterns as sale_warning, before SQL pagination or aggregation.
-_SPECIAL_TERMS = "|".join(pattern.pattern for pattern, _ in scoring.SPECIAL_SALES)
-# RE2 has no lookbehind, so the denied mentions (« pas de viager ») are cut out
-# before a second look, on the few rows that matched. The dot keeps the words on
-# either side of a cut from joining into a new mention.
-_DENIED_TERMS = (f"{scoring.NEGATION}(?:{_SPECIAL_TERMS})|(?:{_SPECIAL_TERMS}){scoring.ANSWERED_NO}|{scoring.OWNER_LEAVES}"
-                 .replace("'", "''"))
-_SALE_TEXT = "concat_ws(' ', title, description)"
-_ORDINARY_TEXT = f"""(NOT regexp_matches(coalesce(title, ''), '{scoring.BUYER_TITLE.pattern}', 'i')
-    AND NOT CASE WHEN regexp_matches({_SALE_TEXT}, '{_SPECIAL_TERMS}', 'i')
-        THEN regexp_matches(regexp_replace({_SALE_TEXT}, '{_DENIED_TERMS}', '.', 'gi'), '{_SPECIAL_TERMS}', 'i')
-        ELSE false END)"""
-_COMPARABLE = f"(kind <> 'for_sale' OR (price > {scoring.SYMBOLIC_PRICE} AND {{text}}))"
-# Reading the words of every ad was most of the time of a search: the store keeps what
-# they say (`store._read_sales`). Right only where no ad is `UNREAD_SALE`.
-STORED_COMPARABLE = _COMPARABLE.format(text=f"sale_read = '{scoring.SALE_RULES}:0'")
-UNREAD_SALE = (f"kind = 'for_sale' AND (sale_read IS NULL OR "
-               f"sale_read NOT IN ('{scoring.SALE_RULES}:0', '{scoring.SALE_RULES}:1'))")
-
-
-def comparable_sql() -> str:
-    """Whether an ad's price compares with others, as `sale_warning` says it, read in its
-    words if the store has not. The column is missing from a file not migrated to v10
-    yet: the site opens it read-only."""
-    text = (f"CASE WHEN {UNREAD_SALE} THEN {_ORDINARY_TEXT} ELSE sale_read = '{scoring.SALE_RULES}:0' END"
-            if has_listing_column("sale_read") else _ORDINARY_TEXT)
-    return _COMPARABLE.format(text=text)
-
 
 # {comparable}: filled by `sort_sql`.
 _PPSQM = "CASE WHEN surface > 0 AND {comparable} THEN price / surface END"
@@ -600,7 +575,7 @@ def listings(
     rows = query(
         f"""SELECT {listing_columns()} FROM lbc.listings
             WHERE removed_at IS NULL AND {where}
-            ORDER BY {sort_sql(sort)}
+            ORDER BY {sort_sql(sort)}, id
             LIMIT {int(limit)}""",
         tuple(params),
     )
