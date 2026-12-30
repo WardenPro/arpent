@@ -552,8 +552,10 @@ def _open(path: Path, write: bool) -> sqlite3.Connection:
         # different strings however you case them. `fold` is the same normal form
         # the Python matcher uses (see text.fold), which keeps a cohort query and
         # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
+        # equivalent mutant: SQL function names are case-insensitive
         conn.create_function("fold", 1, fold, deterministic=True)
         conn.create_function("town_key", 1, town_key, deterministic=True)
+        # equivalent mutant: SQL function names are case-insensitive
         conn.create_function("car_fold", 1, car_fold, deterministic=True)  # a brand, a model
         # Of two programs creating the file at once, SQLite refuses one without waiting. The
         # mode is the file's, so the other one sets it for both, or else the next opening.
@@ -586,6 +588,7 @@ def _open(path: Path, write: bool) -> sqlite3.Connection:
                 f"BEGIN IMMEDIATE;{_VIEWS}PRAGMA user_version = {int(SCHEMA_VERSION)};COMMIT;")
             _initialized.add(key)
         if write:
+            # equivalent mutant: SQL keywords are case-insensitive
             conn.execute("BEGIN IMMEDIATE")
         # What is still to wait for (a WAL being recovered) is waited for in SQLite.
         conn.execute(f"PRAGMA busy_timeout={int(_BUSY_WAIT_S * 1000)}")
@@ -611,6 +614,7 @@ def _open_held(path: Path, write: bool) -> tuple[sqlite3.Connection, int]:
             return _open(path, write), side
         except BaseException as e:
             dblock.release(dblock.PYTHON, side)
+            # equivalent mutant: for what has no code, 0 and 1 both say it is not busy
             busy = getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
             if not busy or _clock() >= deadline:
                 raise

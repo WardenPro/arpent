@@ -92,17 +92,15 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 @pytest.fixture()
-def entered(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
-    """Set once a thread other than the test's has taken the `sqlite3` side."""
-    event, real, test = threading.Event(), dblock.acquire, threading.get_ident()
+def waiting(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Set once a writer has found the lock taken and waits for it outside SQLite."""
+    event, real = threading.Event(), store._sleep
 
-    def acquire(side: int) -> int:
-        thread = real(side)
-        if side == dblock.PYTHON and thread != test:
-            event.set()
-        return thread
+    def sleep(seconds: float) -> None:
+        event.set()
+        real(seconds)
 
-    monkeypatch.setattr(dblock, "acquire", acquire)
+    monkeypatch.setattr(store, "_sleep", sleep)
     return event
 
 
@@ -142,28 +140,27 @@ _WRITES: dict[str, Callable[[Path], object]] = {
 
 @pytest.mark.parametrize("write", _WRITES)
 def test_the_map_is_read_while_a_write_waits_for_another_program(
-        write: str, db: Path, entered: threading.Event, monkeypatch: pytest.MonkeyPatch) -> None:
+        write: str, db: Path, waiting: threading.Event, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(insee, "resolver", lambda: lambda *ad: "54395")
     with store._connect(db, write=True) as conn:
         conn.execute("UPDATE listings SET city = 'Nancy'")
-    entered.clear()
     with _another_program_writing(db) as release:
         writing = _Thread(lambda: _WRITES[write](db))
-        assert entered.wait(_SOON_S)
+        assert waiting.wait(_SOON_S)
         assert _Thread(_map_reads).result() == [{"id": "a"}]
         assert writing.is_alive()  # still waiting: nothing was written over the other
         release()
         writing.result()
 
 
-def test_every_write_that_waited_is_in_the_file(db: Path, entered: threading.Event) -> None:
+def test_every_write_that_waited_is_in_the_file(db: Path, waiting: threading.Event) -> None:
     def write(n: int) -> None:
         store.cache_set(f"k{n}", str(n), 2e9, path=db)
         store.spend_add(unlocker_requests=1, path=db)
 
     with _another_program_writing(db) as release:
         writers = [_Thread(lambda n=n: write(n)) for n in range(6)]
-        assert entered.wait(_SOON_S)
+        assert waiting.wait(_SOON_S)
         for _ in range(5):
             assert _Thread(_map_reads).result() == [{"id": "a"}]
         release()
@@ -222,3 +219,21 @@ def test_an_open_file_waits_thirty_seconds_for_what_it_still_needs(db: Path, wri
     with store._connect(db, write=write) as conn:
         assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30_000
         assert conn.in_transaction is write
+
+
+def test_no_time_to_wait_is_a_single_try(db: Path, fake_time: _Time,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "_BUSY_WAIT_S", 0.0)
+    with _another_program_writing(db):
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            store.cache_set("k", "1", 2e9, path=db)
+    assert fake_time.waits == []
+
+
+def test_the_functions_of_a_connection_can_be_indexed(db: Path) -> None:
+    """SQLite takes a function in an index only when it is told it is deterministic."""
+    with store._connect(db) as conn:
+        conn.execute("CREATE INDEX by_fold ON listings (fold(title))")
+        conn.execute("CREATE INDEX by_car_fold ON listings (car_fold(brand))")
+        conn.execute("DROP INDEX by_fold")
+        conn.execute("DROP INDEX by_car_fold")

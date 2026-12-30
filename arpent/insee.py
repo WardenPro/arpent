@@ -250,10 +250,12 @@ def backfill(path: Optional[Path] = None, *, limit: int = 50_000,
     pending: list[tuple[str, str]] = []
     for r in rows:
         report["seen"] += 1
+        # equivalent mutant (4): sqlite3.Row finds a column whatever its case
         code = resolve(r["zipcode"], r["city"], r["lat"], r["lng"])
         if code is None:
             report["unresolved"] += 1
             continue
+        # equivalent mutant: sqlite3.Row finds a column whatever its case
         pending.append((code, r["id"]))
         if len(pending) >= batch:
             report["filled"] += _write(db, pending)
@@ -272,6 +274,7 @@ def _write(db: Path, pending: list[tuple[str, str]]) -> int:
         return 0
     with store._connect(db, write=True) as conn:
         return conn.executemany(
+            # equivalent mutant: SQL keywords and column names are case-insensitive
             "UPDATE listings SET insee_code = ? WHERE id = ? AND insee_code IS NULL",
             pending).rowcount
 

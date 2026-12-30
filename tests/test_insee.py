@@ -291,6 +291,36 @@ def test_backfill_is_bounded_newest_first(dvf, tmp_path):
     assert {k for k, v in _codes(db).items() if v} == {"n4", "n3"}
 
 
+def test_backfill_writes_a_batch_at_a_time_and_goes_past_what_it_cannot_settle(
+        tmp_path, monkeypatch):
+    asked, batches = [], []
+
+    def resolve(zipcode, city, lat, lng):
+        asked.append((zipcode, city, lat, lng))
+        return None if city == "Nulle part" else "54395"
+
+    real = insee._write
+
+    def write(db, pending):
+        batches.append([lid for _, lid in pending])
+        return real(db, pending)
+
+    monkeypatch.setattr(insee, "resolver", lambda: resolve)
+    monkeypatch.setattr(insee, "_write", write)
+    db = tmp_path / "listings.db"
+    _legacy_cache(db, [
+        ("lost1", "99999", "Nulle part", None, None, None, 5),
+        ("a", "54000", "Nancy", 48.69, 6.18, None, 4),
+        ("lost2", "99999", "Nulle part", None, None, None, 3),
+        ("b", "54100", "Nancy", 48.70, 6.19, None, 2),
+        ("c", "54500", "Vandœuvre", 48.66, 6.17, None, 1),
+    ])
+    assert insee.backfill(db, batch=2) == {"seen": 5, "filled": 3, "unresolved": 2}
+    assert batches == [["a", "b"], ["c"]]
+    assert asked[1] == ("54000", "Nancy", 48.69, 6.18)
+    assert _codes(db) == {"a": "54395", "b": "54395", "c": "54395", "lost1": None, "lost2": None}
+
+
 def test_backfill_without_dvf_does_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(opendata, "DVF_DB_PATH", str(tmp_path / "absent.duckdb"))
     monkeypatch.setattr(insee, "_cached", (None, None))

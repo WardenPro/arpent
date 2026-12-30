@@ -268,11 +268,13 @@ def backfill(path: Optional[Path] = None, *, limit: int = 50_000, refresh: bool 
     pending: list[tuple[Any, ...]] = []
     for r in rows:
         report["seen"] += 1
+        # equivalent mutant (2): sqlite3.Row finds a column whatever its case
         found = ref.distances(float(r["lat"]), float(r["lng"]))
         if all(found[c] is None for c in DISTANCE_COLUMNS):
             report["unresolved"] += 1
         else:
             report["filled"] += 1
+        # equivalent mutant: sqlite3.Row finds a column whatever its case
         pending.append((*(found[c] for c in COLUMNS[:-1]), stamp, r["id"]))
         if len(pending) >= batch:
             _write(db, pending)
