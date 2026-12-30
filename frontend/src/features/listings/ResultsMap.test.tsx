@@ -548,6 +548,13 @@ describe('ResultsMap', () => {
     expect(map).toHaveAttribute('data-zoom', '11.0')
   })
 
+  it('lets a move that ends once the map is gone go by', () => {
+    const { unmount } = setup()
+    fire('load')
+    unmount()
+    expect(() => fire('moveend')).not.toThrow()
+  })
+
   it('flies to the first box after the wait for the tiles, should they never come', () => {
     vi.useFakeTimers()
     try {
