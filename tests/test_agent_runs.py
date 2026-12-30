@@ -14,6 +14,7 @@ from arpent.assistant import loop, runs
 from arpent.worker import __main__ as worker_main
 
 from .test_api_chats import app_with, login
+from .test_appdb import GUARD_S
 
 SCRIPT = [{"text": "Voici le dossier."}]
 
@@ -189,7 +190,7 @@ async def test_worker_shutdown_propagates_cancellation_without_finishing_the_run
 
     monkeypatch.setattr(runs.service, "answer", answering)
     task = asyncio.create_task(runs.execute(app.state.assistant, run_id))
-    await asyncio.wait_for(started.wait(), 5)
+    await asyncio.wait_for(started.wait(), GUARD_S)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

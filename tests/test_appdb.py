@@ -4,7 +4,8 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 import pytest
 from alembic import command
@@ -280,7 +281,32 @@ def _a_conversation(user_id: str) -> str:
         return chat.id
 
 
-def _hold_until_all_write(eng, writers: int) -> list[tuple]:
+# A guard, never part of what a test says: only so that it never hangs. Waiting for
+# what must happen in the end, reached it is a failure, however slow the machine.
+GUARD_S = 30.0
+JOIN_S = 3 * GUARD_S
+
+
+def _start_and_join(threads: list[threading.Thread]) -> None:
+    for t in threads:
+        t.daemon = True  # one that hangs must not keep pytest from ending
+        t.start()
+    end = time.monotonic() + JOIN_S
+    for t in threads:
+        t.join(max(0.0, end - time.monotonic()))
+    assert not any(t.is_alive() for t in threads), f"une requête n'a pas fini en {JOIN_S:.0f} s"
+
+
+def _patient(eng) -> None:
+    """On SQLite a write waits 5 s for another's to be committed, then fails with
+    « database is locked »: on a slow machine, a failure that says nothing."""
+    if eng.dialect.name == "sqlite":
+        event.listen(eng, "checkout", lambda conn, record, proxy: conn.execute(
+            f"PRAGMA busy_timeout={GUARD_S * 1000:.0f}"))
+
+
+@contextmanager
+def _hold_until_all_write(eng, writers: int) -> Iterator[list[tuple]]:
     """Hold each session where it is about to write its run, or the conversation
     that goes with it, until `writers` sessions are there: every one of them has then
     read and counted what it wanted, which is the moment requests arriving together
@@ -291,12 +317,17 @@ def _hold_until_all_write(eng, writers: int) -> list[tuple]:
     holds the row counts as being there: it is waiting for that one, and waiting
     for it here would be waiting for the timeout.
 
-    Returns the list that fills with whose row was held, each time one was."""
+    Fails on leaving if the others did not come within `GUARD_S`: the one held then
+    went on alone, and whatever the block saw was not requests arriving together.
+
+    Gives the list that fills with whose row was held, each time one was."""
+    _patient(eng)
     met = threading.Condition()
     parked: set[int] = set()   # the threads that got to the write held here
     writing: set[int] = set()  # those with a write under way in the database
     holding: set[int] = set()  # those whose open transaction has the person's row
     rows: list[tuple] = []
+    alone: list[str] = []      # what was written by a session nobody came to join
 
     def all_there() -> bool:
         return len(parked | (writing - holding if holding else set())) >= writers
@@ -309,7 +340,8 @@ def _hold_until_all_write(eng, writers: int) -> list[tuple]:
                 if statement.startswith(("INSERT INTO chats", "INSERT INTO agent_runs")):
                     parked.add(me)
                     met.notify_all()
-                    met.wait_for(all_there, timeout=5)
+                    if not met.wait_for(all_there, timeout=GUARD_S):
+                        alone.append(statement.split(" (")[0])
                 writing.add(me)
                 met.notify_all()
 
@@ -329,7 +361,11 @@ def _hold_until_all_write(eng, writers: int) -> list[tuple]:
             writing.discard(threading.get_ident())
             holding.discard(threading.get_ident())
 
-    return rows
+    try:
+        yield rows
+    finally:  # said even when the block failed: it is why it did
+        assert not alone, (f"le chevauchement n'a pas eu lieu : {writers} requêtes attendues "
+                           f"ensemble, pas toutes là après {GUARD_S:.0f} s ({alone})")
 
 
 def _together(*asks: Callable[[Session], object]) -> list[object]:
@@ -345,10 +381,7 @@ def _together(*asks: Callable[[Session], object]) -> list[object]:
             got[i] = e
 
     threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(asks))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
+    _start_and_join(threads)
     return got
 
 
@@ -375,8 +408,8 @@ def test_two_questions_sent_at_once_start_one_answer(app_url):
     conversation as free before either had written its run, and both answered."""
     user_id = _a_person()
     chat_id = _a_conversation(user_id)
-    held = _hold_until_all_write(db.engine(), writers=2)
-    got = _together(_begun(chat_id, "Nancy ?"), _begun(chat_id, "Metz ?"))
+    with _hold_until_all_write(db.engine(), writers=2) as held:
+        got = _together(_begun(chat_id, "Nancy ?"), _begun(chat_id, "Metz ?"))
     refused = [g for g in got if isinstance(g, Exception)]
     begun = [g for g in got if not isinstance(g, Exception)]
     assert len(begun) == 1 and len(refused) == 1, got
@@ -398,8 +431,8 @@ def test_questions_queued_at_once_do_not_pass_the_ceiling(app_url):
     with db.session() as s:
         for i in range(runs.MAX_PENDING_PER_USER - 1):
             runs.enqueue(s, s.get(User, user_id), None, f"avant {i}")
-    held = _hold_until_all_write(db.engine(), writers=3)
-    got = _together(*(_queued(user_id, f"ensemble {i}") for i in range(3)))
+    with _hold_until_all_write(db.engine(), writers=3) as held:
+        got = _together(*(_queued(user_id, f"ensemble {i}") for i in range(3)))
     with db.session() as s:
         assert runs.pending(s, user_id) == runs.MAX_PENDING_PER_USER, got
     refused = [g for g in got if isinstance(g, Exception)]
@@ -423,9 +456,9 @@ def test_an_occurrence_and_a_question_at_once_do_not_pass_the_ceiling(app_url):
         for i in range(runs.MAX_PENDING_PER_USER - 1):
             runs.enqueue(s, user, agent, f"avant {i}")
         at = schedules.create(s, user, agent, "Le point", None, (1,), "08:00", "UTC").next_run_at
-    held = _hold_until_all_write(db.engine(), writers=2)
-    got = _together(lambda s: schedules.fire_due(s, at, offered_models=list),
-                    _queued(user_id, "ensemble"))
+    with _hold_until_all_write(db.engine(), writers=2) as held:
+        got = _together(lambda s: schedules.fire_due(s, at, offered_models=list),
+                        _queued(user_id, "ensemble"))
     with db.session() as s:
         assert runs.pending(s, user_id) == runs.MAX_PENDING_PER_USER, got
         skipped = s.scalar(select(AgentSchedule.skipped))
@@ -452,8 +485,8 @@ def test_questions_asked_at_once_do_not_pass_the_quota(app_url):
                   for _ in range(plan.FREE_QUESTIONS - 1))
         s.commit()
     here, there = _a_conversation(user_id), _a_conversation(user_id)
-    held = _hold_until_all_write(db.engine(), writers=3)
-    got = _together(_begun(here, "Nancy ?"), _begun(there, "Metz ?"), _queued(user_id, "Toul ?"))
+    with _hold_until_all_write(db.engine(), writers=3) as held:
+        got = _together(_begun(here, "Nancy ?"), _begun(there, "Metz ?"), _queued(user_id, "Toul ?"))
     asked = _runs(AgentRun.question != "avant")
     assert len(asked) == 1, got
     refused = [g for g in got if isinstance(g, Exception)]
@@ -549,6 +582,7 @@ def test_a_turn_waits_for_a_run_that_a_request_holding_nothing_is_writing(app_ur
     chat_id = _a_conversation(user_id)
     eng = db.engine()
     postgres = eng.dialect.name == "postgresql"
+    _patient(eng)
     ours_writes = threading.Event()
 
     @event.listens_for(eng, "before_cursor_execute")
@@ -564,17 +598,18 @@ def test_a_turn_waits_for_a_run_that_a_request_holding_nothing_is_writing(app_ur
         got: list[object] = []
         ours = threading.Thread(target=lambda: got.extend(_together(_begun(chat_id, "Nancy ?"))))
         ours.start()
-        assert ours_writes.wait(10)
+        assert ours_writes.wait(GUARD_S)
         if postgres:  # it has the person's row, and waits for the run of the other
             with eng.connect() as watch:
                 waits = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
-                end = time.monotonic() + 10
+                end = time.monotonic() + GUARD_S
                 while not watch.execute(waits).scalar() and time.monotonic() < end:
                     time.sleep(0.01)
                 assert watch.execute(waits).scalar() == 1
         assert got == []
         getattr(other, ends)()
-    ours.join(30)
+    ours.join(JOIN_S)
+    assert not ours.is_alive()
     if ends == "commit":
         assert [type(g) for g in got] == [turns.Busy]
         assert _runs() == [("rival", "running", "Metz ?")]
