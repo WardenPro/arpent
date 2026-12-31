@@ -19,6 +19,7 @@ from hypothesis import given, settings, strategies as st
 
 from arpent import store, wordindex
 from arpent.schemas import Listing
+from arpent.text import sql_fold_spelled
 
 from .hypothesis_profiles import examples
 
@@ -36,7 +37,12 @@ def written_out(text):
     return out
 
 
-# What a search matches on (`keywords.HAYSTACK`).
+def with_shortcut(text):
+    """What `sql_fold_spelled` writes: an ASCII text has nothing to write out."""
+    return f"CASE WHEN strlen({text}) = length({text}) THEN lower({text}) ELSE {written_out(text)} END"
+
+
+# What a search matches on (`keywords.HAYSTACK`), without the shortcut.
 _FOLDED = written_out("coalesce(?, '') || ' ' || coalesce(?, '')")
 
 
@@ -139,6 +145,19 @@ def test_python_folds_each_character_as_the_whole_expression_does():
 def test_python_reads_the_text_duckdb_reads(duck_fold, text):
     """Property: what `title_hits` and `excerpt` read is what the pattern read."""
     assert wordindex.folded(text) + " " == duck_fold(text, None)
+
+
+@pytest.mark.hypothesis
+@given(st.text(st.characters(max_codepoint=127), max_size=40) | _TEXT | st.just("Vue\x00Mer É"))
+@settings(max_examples=examples(300), deadline=None)
+def test_the_shortcut_of_an_ascii_text_changes_no_fold(text):
+    """Property: an ad without an accent is only lowered, to what the whole fold gives."""
+    con = duckdb.connect()
+    whole, fold = con.execute(
+        f"SELECT {written_out('t')}, {sql_fold_spelled('t')} FROM (SELECT ?::VARCHAR AS t)",
+        [text]).fetchone()
+    con.close()
+    assert fold == whole
 
 
 @pytest.mark.parametrize("text,expected", [

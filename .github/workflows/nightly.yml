@@ -104,11 +104,13 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-      # The last night this job passed: a failed one uploads nothing, so a
-      # slowdown stays red until it is fixed instead of becoming the reference
-      # (for 30 days, the artifact's life). A median 20 % slower fails the run
-      # (the plan's alert threshold). The first night has nothing to compare.
-      - name: Previous results
+      # The commit of the last night this job passed: a failed one uploads
+      # nothing, so a slowdown stays red until it is fixed instead of becoming
+      # the reference (for 30 days, the artifact's life). Its code runs again
+      # here, in turn with today's: times taken on two machines say more about
+      # the machines. A median 20 % slower fails the run (the plan's alert
+      # threshold). The first night has nothing to compare.
+      - name: Reference checkout
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,17 +118,23 @@ jobs:
             --jq '.artifacts[0] | select(.expired == false) | .id')
           if [ -n "$id" ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > previous.zip
-            mkdir -p .benchmarks && unzip -q previous.zip -d .benchmarks
+            unzip -q previous.zip -d ../previous
+            newest=$(find ../previous -name '*.json' -printf '%f %p\n' | sort | tail -n 1 | cut -d' ' -f2)
+            commit=$(jq -er '.commit_info.id' "$newest")
+            git fetch --depth=1 origin "$commit"
+            git worktree add --detach ../reference "$commit"
+            python -m venv ../reference/.venv
+            ../reference/.venv/bin/pip install -r ../reference/requirements-dev.lock
+            ../reference/.venv/bin/pip install -e ../reference --no-deps
           fi
       - name: Run and compare
+        shell: bash   # with pipefail: `tee` would hide the script's failure
         run: |
-          if ls .benchmarks/*/*.json >/dev/null 2>&1; then
-            COMPARE="--benchmark-compare --benchmark-compare-fail=median:20%"
+          if [ -d ../reference ]; then
+            python scripts/bench_compare.py ../reference ../reference/.venv/bin/python \
+              | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          # shellcheck disable=SC2086
-          pytest tests/test_benchmarks.py --benchmark-only --benchmark-autosave $COMPARE -q
-          # The ten latest nights are history enough.
-          find .benchmarks -name '*.json' -printf '%f %p\n' | sort | head -n -10 | cut -d' ' -f2 | xargs -r rm
+          pytest tests/test_benchmarks.py --benchmark-only --benchmark-autosave -q
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmarks

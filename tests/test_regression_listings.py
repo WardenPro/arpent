@@ -435,19 +435,24 @@ def test_ranked_keyword_without_matches_has_empty_totals(reg):
     assert result["median_price"] is result["median_ppsqm"] is result["ranked_within"] is None
 
 
-@pytest.mark.parametrize("params, use_pool", [
-    ({}, True),
-    ({"kind": "for_rent"}, False),
-    ({"sort": "recent"}, False),
-    ({"q": None}, False),
-    ({"offset": cache_search.RANK_POOL - 1}, True),
-    ({"offset": cache_search.RANK_POOL}, False),
+@pytest.mark.parametrize("params, recent", [
+    ({}, cache_search.RANK_POOL),
+    ({"kind": "for_rent"}, 0),
+    ({"q": None}, 0),
+    ({"offset": cache_search.RANK_POOL - 1}, cache_search.RANK_POOL),
+    ({"offset": cache_search.RANK_POOL}, 0),
+    # By date, the first page comes with the totals too.
+    ({"sort": "recent", "page_size": 7}, 7),
+    ({"sort": "recent", "kind": "for_rent", "page_size": 7}, 7),
+    ({"sort": "recent", "q": None}, 0),
+    ({"sort": "recent", "offset": 1}, 0),
+    ({"sort": "price_asc"}, 0),
 ])
-def test_only_ranked_sales_with_a_keyword_fetch_the_pool_in_the_summary(params, use_pool):
+def test_only_a_keyword_search_by_rank_or_date_fetches_its_ads_in_the_summary(params, recent):
     cq = CacheQuery(**({"sort": "relevance", "q": "piscine"} | params))
     with patch.object(cache_search, "_summary", return_value=({"total": 0}, [])) as summary:
         assert cache_search.search(cq)["listings"] == []
-    assert summary.call_args.kwargs["with_pool"] is use_pool
+    assert summary.call_args.kwargs["recent"] == recent
 
 
 def test_chat_excerpts_reach_late_keywords_without_changing_explorer_cards():

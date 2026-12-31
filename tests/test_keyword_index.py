@@ -22,7 +22,7 @@ from arpent.worker import alerts
 from .hypothesis_profiles import examples
 from .test_cache_search import _COLUMNS, NOW, _ad, explorer, ids  # noqa: F401 — fixture re-export
 from .test_web import LAT, LNG, world  # noqa: F401 — fixture re-export
-from .test_wordindex import written_out
+from .test_wordindex import with_shortcut
 
 _REGEX = f" AND regexp_matches({keywords.HAYSTACK}, ?)"
 _IDS = "id IN (SELECT unnest(?::VARCHAR[]))"
@@ -109,7 +109,7 @@ def test_without_an_index_every_ad_is_read_as_before(explorer, monkeypatch):  # 
         assert keywords.keyword_sql("дом") == (_REGEX, [r"\bдом\b"])
     # The explorer's file was never opened by the store: it has no index.
     sql, params = keywords.keyword_sql("vue mer, piscine")
-    haystack = written_out("coalesce(title, '') || ' ' || coalesce(description, '')")
+    haystack = with_shortcut("coalesce(title, '') || ' ' || coalesce(description, '')")
     assert sql == _REGEX * 2 == f" AND regexp_matches({haystack}, ?)" * 2
     assert params == [r"\bvue(?:\W+\w+){0,3}?\W+mer\b", r"\bpiscine\b"]
     assert set(ids(cache_search.search(CacheQuery(q="vue mer")))) == {"seaview", "pro-flat"}
