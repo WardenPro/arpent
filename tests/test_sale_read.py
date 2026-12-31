@@ -568,6 +568,8 @@ MISREAD = {
     "nbsp-title": ("Cherche\xa0appartement", None),
     "dotless-i": ("T3", "Vente en v\u0131ager"),
     "dotted-I": ("T3", "VENTE EN V\u0130AGER"),
+    # Found by the nightly fuzz: the denied word hid from SQL the one it did not read.
+    "denied-then-dotted-I": ("T3", "pas de viager V\u0130AGER"),
 }
 STATES = ["read", "unread", "stale", "not_migrated"]
 
