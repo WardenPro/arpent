@@ -13,7 +13,7 @@ import time
 from contextlib import closing
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import HealthCheck, given, settings, strategies as st
 from pydantic import ValidationError
 
 from arpent import store
@@ -117,8 +117,8 @@ def test_the_query_and_the_text_spell_ligatures_alike():
 
 
 @pytest.mark.parametrize("kind", ["for_sale", "for_rent"])
-def test_the_first_page_of_a_keyword_search_reads_the_texts_once(explorer, monkeypatch, kind):
-    """The totals and the page come from one read, with the answers of the two reads."""
+def test_a_keyword_search_reads_the_texts_once_whatever_the_page(explorer, monkeypatch, kind):
+    """DuckDB counts the matches and picks the ads in one read; the ads come by key."""
     with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.executemany(
             f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
@@ -138,17 +138,16 @@ def test_the_first_page_of_a_keyword_search_reads_the_texts_once(explorer, monke
     whole = [f"key-{i}" for i in (6, 4, 5, 2, 3, 0, 1)]
     first, n = search(page_size=3)
     assert n == 1
-    others = [search(page_size=3, page=page) for page in range(2, 9)]
-    found = ids(first) + [i for out, _ in others for i in ids(out)]
+    pages = [search(page_size=3, page=page) for page in range(2, 9)]
+    found = ids(first) + [i for out, _ in pages for i in ids(out)]
     assert [i for i in found if i.startswith("key-")] == whole
     assert len(found) == len(set(found)) == first["total"] and len(ids(first)) == 3
-    # The later pages, and the other orders, count first: a page past the end is not asked.
-    assert others[0][1] == 2 and others[-1][1] == 1
+    assert [n for _, n in pages] == [1] * 7
     totals = ("total", "median_price", "median_ppsqm", "unread_sales", "ranked_within")
-    assert all([out[k] for k in totals] == [first[k] for k in totals] for out, _ in others)
+    assert all([out[k] for k in totals] == [first[k] for k in totals] for out, _ in pages)
     cheapest, n = search(sort="price_asc", page_size=50)
     prices = [ad["price"] for ad in cheapest["listings"]]
-    assert n == 2 and prices == sorted(prices) and sorted(ids(cheapest)) == sorted(found)
+    assert n == 1 and prices == sorted(prices) and sorted(ids(cheapest)) == sorted(found)
     assert cache_search.search(CacheQuery(kind=kind, q="introuvable"))["listings"] == []
 
 
@@ -677,3 +676,133 @@ def test_reading_the_prices_takes_no_write_lock_and_migrates_nothing(tmp_path, m
     with pytest.raises(sqlite3.OperationalError, match="unable to open"):
         with store.reading(tmp_path / "absent.db"):
             pass
+
+
+# --------------------------------------------- the ids from DuckDB, the ads by key
+
+SORTS = ["recent", "relevance", "discount", "price_asc", "price_desc", "ppsqm_asc",
+         "ppsqm_desc", "surface_desc", "station_asc", "school_asc"]
+_BY_KEY = cache_search._by_key
+
+_ads = st.lists(st.fixed_dictionaries({
+    "kind": st.sampled_from(["for_sale", "for_rent"]),
+    # Few values, so that the ads tie and the id decides.
+    "price": st.sampled_from([None, 1.0, 90_000.0, 90_000.5, 250_000.0]),
+    "surface": st.sampled_from([None, 0.0, 33.3, 50.0]),
+    "rooms": st.sampled_from([None, 0, 3]),
+    "furnished": st.sampled_from([None, 0, 1]),
+    "title": st.sampled_from([None, "", "Vue mer", "vue\x00 mer", "Étage élevé, 65 m²"]),
+    "description": st.sampled_from([None, "", "Belle vue sur la mer.\nViager", "a\x00b " * 200]),
+    "images": st.sampled_from([None, json.dumps(PHOTOS), "{not json"]),
+    "station_m": st.sampled_from([None, 80, 900]),
+    "ecole_m": st.sampled_from([None, 120]),
+    "last_seen_at": st.sampled_from([NOW, NOW - 1]),
+}), max_size=12)
+
+
+def _put(path, ads):
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DELETE FROM listings WHERE id LIKE 'k%'")
+        for i, ad in enumerate(ads):
+            row = {"id": f"k{i}", "site": "leboncoin", "url": "u", "first_seen_at": NOW,
+                   "property_type": "apartment", "city": "Nancy", "lat": LAT, "lng": LNG, **ad}
+            conn.execute(f"INSERT INTO listings ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+                         tuple(row.values()))
+        store._read_sales(conn)
+
+
+def _through_duckdb_alone(cq):
+    """The answer with every ad read whole by DuckDB, as before the key read."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cache_search, "_by_key", lambda ids: [])
+        return cache_search.search(cq, for_assistant=True)
+
+
+@pytest.mark.usefixtures("explorer")
+@settings(max_examples=examples(12), deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(ads=_ads, kind=st.sampled_from(["for_sale", "for_rent"]), sort=st.sampled_from(SORTS),
+       q=st.sampled_from([None, "vue mer"]), offset=st.integers(0, 14), size=st.sampled_from([1, 3, 20]))
+def test_the_ads_read_by_key_answer_as_the_ads_read_by_duckdb(world, ads, kind, sort, q, offset, size):  # noqa: F811
+    _put(world / "listings.db", ads)
+    cq = CacheQuery(kind=kind, sort=sort, q=q, offset=offset, page_size=size)
+    keyed, failed = [], []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cache_search, "_by_key", lambda ids: keyed.append(_BY_KEY(ids)) or keyed[-1])
+        patch.setattr(cache_search, "_rows", lambda *a: failed.append(a))
+        got = cache_search.search(cq, for_assistant=True)
+    assert not failed  # nothing moved: no second read by DuckDB
+    want = _through_duckdb_alone(cq)
+    assert repr(got) == repr(want)  # repr: an int is not a float, nor a bool a 1
+    where, params = cache_search.where_clause(cq)
+    [n] = cache_search.query(f"SELECT count(*) AS n FROM lbc.listings WHERE {where}", tuple(params))
+    assert got["total"] == n["n"]
+
+
+def _old_file(path):
+    """listings.db as a build before the photos, the distances and the marks left it."""
+    with closing(sqlite3.connect(path)) as conn, conn:
+        for kind, name in conn.execute("SELECT type, name FROM sqlite_master WHERE type IN "
+                                       "('trigger', 'view', 'index') AND sql IS NOT NULL").fetchall():
+            conn.execute(f"DROP {kind} {name}")
+        for column in ("images", "furnished", "sale_read", *cache_search.PROXIMITY_COLUMNS, "proximity_at"):
+            conn.execute(f"ALTER TABLE listings DROP COLUMN {column}")
+
+
+@pytest.mark.parametrize("sort", ["recent", "relevance", "station_asc"])
+def test_an_old_file_without_the_newer_columns_is_read_by_key(explorer, monkeypatch, sort):
+    from arpent import duck
+
+    duck.close()
+    _old_file(explorer / "listings.db")
+    monkeypatch.setattr(duck, "_columns_seen", {})
+    cache_search._has_images_column.cache_clear()
+    cq = CacheQuery(sort=sort)
+    want = _through_duckdb_alone(cq)
+    monkeypatch.setattr(cache_search, "_rows", None)  # not needed
+    got = cache_search.search(cq, for_assistant=True)
+    assert repr(got) == repr(want) and got["total"] >= len(EXPLORER_ADS)
+    assert got["listings"][0]["images"] == [] and got["listings"][0]["furnished"] is None
+
+
+DELETED = "DELETE FROM listings WHERE id = 'commerce'"
+
+
+@pytest.mark.parametrize("change, stamp_tells", [
+    (DELETED, True),
+    (DELETED, False),
+    ("UPDATE listings SET removed_at = 1 WHERE id = 'commerce'", True),
+    ("UPDATE listings SET price = 500000 WHERE id = 'commerce'", True),
+    ("UPDATE listings SET kind = 'for_rent' WHERE id = 'commerce'", True),
+])
+@pytest.mark.parametrize("sort", ["price_asc", "relevance"])
+def test_an_ad_changed_between_the_two_reads_is_not_shown_as_it_was(explorer, monkeypatch, change,
+                                                                    stamp_tells, sort):
+    """Another program writes after the ids are picked, before the ads are read."""
+    from arpent import duck
+
+    if not stamp_tells:  # a clock too coarse to tell: the ad gone is still seen
+        monkeypatch.setattr(duck, "_listings_stamp", lambda: None)
+    cq = CacheQuery(sort=sort, price_max=150_000)
+    before = cache_search.search(cq)
+    assert "commerce" in ids(before)
+
+    def written_then_read(picked):
+        with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+            conn.execute(change)
+        return _BY_KEY(picked)
+
+    monkeypatch.setattr(cache_search, "_by_key", written_then_read)
+    out = cache_search.search(cq)
+    assert ids(out) == [i for i in ids(before) if i != "commerce"]
+    assert out["total"] == before["total"]  # counted before the write
+
+
+def test_ads_that_cannot_be_read_by_key_are_read_by_duckdb(explorer, monkeypatch, caplog):
+    want = cache_search.search(CacheQuery())
+
+    def locked(path):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "reading", locked)
+    assert cache_search.search(CacheQuery()) == want
+    assert "listings not read by key: database is locked" in caplog.text

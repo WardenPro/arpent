@@ -18,6 +18,10 @@ Two kinds of sort:
   (`RANK_POOL`) and report `ranked_within` when the match set is larger.
   For properties for sale, relevance can defer text penalties until a
   listing can reach the page. Discount only needs the rounded gap to DVF.
+
+DuckDB has no access by key into SQLite: fetching whole rows reads every column of
+the file, descriptions included. So it only counts the matches and picks the ids,
+and `sqlite3` reads those ads by their primary key.
 """
 from __future__ import annotations
 
@@ -25,13 +29,16 @@ import heapq
 import json
 import logging
 import math
+import re
+import sqlite3
 import time
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from .. import cars, market, scoring, store
+from .. import cars, duck, market, scoring, store
 from ..duck import (
     as_bool,
     full_text_sql,
@@ -242,39 +249,28 @@ _TOTALS = """count(*) AS total,
              count(*) FILTER (WHERE {unread}) AS unread_sales"""
 
 
-def _summary(where: str, params: list, *, recent: int) -> tuple[dict, Optional[list[dict]]]:
-    """The totals, and the `recent` latest matches (None for 0) from the same read of the
-    texts: it shares the keyword matches between the two without storing the bodies."""
-    if recent:
-        order = data.SORTS["recent"]
-        # equivalent mutant (2): DuckDB resolves column names whatever their case.
-        totals = _TOTALS.format(comparable="comparable", unread="unread")
-        sql = f"""WITH matches AS MATERIALIZED (
-                SELECT id, last_seen_at, price, surface, {data.comparable_sql()} AS comparable,
-                       {unread_sale_sql()} AS unread
-                FROM lbc.listings WHERE {where}
-            ), totals AS (SELECT {totals} FROM matches),
-            recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(recent)})
-            SELECT {_columns()}, totals.*
-            FROM lbc.listings JOIN recent USING (id) CROSS JOIN totals
-            ORDER BY {order}, id"""  # nosec B608
-        rows = query(sql, tuple(params))
-    else:
-        rows = _totals(where, params)
-    if not rows:
-        return {"total": 0, "median_price": None, "median_ppsqm": None, "unread_sales": 0}, []
-    row = rows[0]
+def _summary(where: str, params: list, order: str, limit: int, offset: int) -> tuple[dict, list[str]]:
+    """The totals, and the ids of the matches at `offset` in `order`, from one read."""
+    # An order is « expression direction »: the expression is computed once, on the matches.
+    key, way = re.split(r" (?=ASC|DESC)", order)
+    # equivalent mutant (2): DuckDB resolves column names whatever their case.
+    totals = _TOTALS.format(comparable="comparable", unread="unread")
+    sql = f"""WITH matches AS MATERIALIZED (
+            SELECT id, price, surface, {data.comparable_sql()} AS comparable,
+                   {unread_sale_sql()} AS unread, {key} AS sort_key
+            FROM lbc.listings WHERE {where}
+        ), totals AS (SELECT {totals} FROM matches),
+        page AS (SELECT id, sort_key FROM matches ORDER BY sort_key {way}, id
+                 LIMIT {int(limit)} OFFSET {int(offset)})
+        SELECT totals.*, (SELECT list(id ORDER BY sort_key {way}, id) FROM page) AS ids
+        FROM totals"""  # nosec B608
+    row = query(sql, tuple(params))[0]
     return {
         "total": int(row["total"]),
         "median_price": _round(row["median_price"]),
         "median_ppsqm": _round(row["median_ppsqm"]),
         "unread_sales": int(row["unread_sales"]),
-    }, rows if recent else None
-
-
-def _totals(where: str, params: list) -> list[dict]:
-    totals = _TOTALS.format(comparable=data.comparable_sql(), unread=unread_sale_sql())
-    return query(f"SELECT {totals} FROM lbc.listings WHERE {where}", tuple(params))  # nosec B608
+    }, row["ids"] or []
 
 
 def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list[dict]:
@@ -283,6 +279,20 @@ def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list
             ORDER BY {order}, id LIMIT {int(limit)} OFFSET {int(offset)}""",  # nosec B608
         tuple(params),
     )
+
+
+def _by_key(ids: list[str]) -> list[dict]:
+    """These ads, in this order, through their primary key; those gone are left out."""
+    # Before opening: `_columns` asks DuckDB, and no thread may hold both libraries.
+    sql = f"SELECT {_columns()} FROM listings WHERE id IN ({','.join('?' * len(ids))})"  # nosec B608
+    try:
+        with store.reading(Path(duck.LISTINGS_DB)) as conn:
+            found = {r["id"]: dict(r) for r in conn.execute(sql, ids)}
+    except sqlite3.Error as e:
+        # The caller then reads them through DuckDB, which answers, or fails, as it always did.
+        log.warning("listings not read by key: %s", e)
+        return []
+    return [found[i] for i in ids if i in found]
 
 
 # ------------------------------------------------------------ assembly
@@ -294,25 +304,28 @@ def search(cq: CacheQuery, *, for_assistant: bool = False) -> dict:
     if cq.kind in ("for_sale", "for_rent") and cq.offset is not None:
         offset = cq.offset
     ranked = cq.sort in _RANKED
-    recent = 0
-    if cq.q and ranked and cq.kind == "for_sale" and offset < RANK_POOL:
-        recent = RANK_POOL
-    elif cq.q and offset == 0 and not ranked and _order(cq) == data.SORTS["recent"]:
-        recent = cq.page_size  # the first page, the one most often asked
-    summary, pool = _summary(where, params, recent=recent)
+    order = _order(cq)  # the latest first for a ranked sort
+    limit, start = cq.page_size, offset
+    if ranked:  # its pool, unless the page starts past it
+        limit, start = (RANK_POOL if offset < RANK_POOL else 0), 0
+    seen = duck._listings_stamp()  # before the first read
+    summary, ids = _summary(where, params, order, limit, start)
     ranked_within = RANK_POOL if ranked and summary["total"] > RANK_POOL else None
-    # Never give SQL an offset outside the set we just counted.
+    # An offset outside the set we just counted has no ads to read.
     if offset >= (ranked_within or summary["total"]):
         rows: list[dict] = []
         scores: dict[str, dict] = {}  # equivalent mutant: an empty page never reads scores
-    elif ranked:
-        if pool is None:
-            pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
-        rows, scores = _ranked_page(pool, cq, offset)
     else:
-        rows = (_rows(where, params, _order(cq), cq.page_size, offset)
-                if pool is None else pool)
-        scores = ranking.score_rows(rows)
+        rows = _by_key(ids)
+        # Another program may have written between the two reads: an ad picked may be
+        # gone, or no longer match. The ads are then read again as one DuckDB statement,
+        # which only returns what matches as it reads it. The totals stay those counted.
+        if len(rows) != len(ids) or duck._listings_stamp() != seen:
+            rows = _rows(where, params, order, limit, start)
+        if ranked:
+            rows, scores = _ranked_page(rows, cq, offset)
+        else:
+            scores = ranking.score_rows(rows)
     return {
         **summary,
         "page": offset // cq.page_size + 1,

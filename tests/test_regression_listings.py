@@ -397,7 +397,8 @@ def test_discount_sort_ranks_within_a_bounded_pool(reg, monkeypatch):
     assert out["ranked_within"] == 3
     assert len(out["listings"]) == 3
     assert out["total"] > 3
-    with patch.object(cache_search, "_rows", side_effect=AssertionError):
+    with patch.object(cache_search, "_by_key", side_effect=AssertionError), \
+            patch.object(cache_search, "_rows", side_effect=AssertionError):
         assert not cache_search.search(CacheQuery(sort="discount", page=2, page_size=3))["listings"]
     # À la limite exacte, aucun résultat n'est écarté.
     monkeypatch.setattr(cache_search, "RANK_POOL", out["total"])
@@ -435,32 +436,29 @@ def test_ranked_keyword_without_matches_has_empty_totals(reg):
     assert result["median_price"] is result["median_ppsqm"] is result["ranked_within"] is None
 
 
-@pytest.mark.parametrize("params, recent", [
-    ({}, cache_search.RANK_POOL),
-    ({"kind": "for_rent"}, 0),
-    ({"q": None}, 0),
-    ({"offset": cache_search.RANK_POOL - 1}, cache_search.RANK_POOL),
-    ({"offset": cache_search.RANK_POOL}, 0),
-    # By date, the first page comes with the totals too.
-    ({"sort": "recent", "page_size": 7}, 7),
-    ({"sort": "recent", "kind": "for_rent", "page_size": 7}, 7),
-    ({"sort": "recent", "q": None}, 0),
-    ({"sort": "recent", "offset": 1}, 0),
-    ({"sort": "price_asc"}, 0),
+@pytest.mark.parametrize("params, window", [
+    # A ranked sort asks for its pool, or nothing once the page starts past it.
+    ({}, (cache_search.RANK_POOL, 0)),
+    ({"kind": "for_rent", "offset": 40}, (cache_search.RANK_POOL, 0)),
+    ({"offset": cache_search.RANK_POOL - 1}, (cache_search.RANK_POOL, 0)),
+    ({"offset": cache_search.RANK_POOL}, (0, 0)),
+    # A SQL sort asks for its page.
+    ({"sort": "recent", "page_size": 7}, (7, 0)),
+    ({"sort": "price_asc", "page": 3}, (20, 40)),
 ])
-def test_only_a_keyword_search_by_rank_or_date_fetches_its_ads_in_the_summary(params, recent):
+def test_the_ids_asked_with_the_totals_are_those_of_the_page_or_of_the_pool(params, window):
     cq = CacheQuery(**({"sort": "relevance", "q": "piscine"} | params))
     with patch.object(cache_search, "_summary", return_value=({"total": 0}, [])) as summary:
         assert cache_search.search(cq)["listings"] == []
-    assert summary.call_args.kwargs["recent"] == recent
+    assert summary.call_args.args[3:] == window
 
 
 def test_chat_excerpts_reach_late_keywords_without_changing_explorer_cards():
     ending = "Sans piscine."
     row = _row("d", lat=None, description="Maison avec jardin. " * 400 + ending)
     cq = CacheQuery(q="piscine")
-    with patch.object(cache_search, "_summary", return_value=({"total": 1}, None)), \
-            patch.object(cache_search, "_rows", return_value=[row]):
+    with patch.object(cache_search, "_summary", return_value=({"total": 1}, ["d"])), \
+            patch.object(cache_search, "_by_key", return_value=[row]):
         [card] = cache_search.search(cq)["listings"]
         [chat] = cache_search.search(cq, for_assistant=True)["listings"]
     assert len(card.pop("excerpt")) <= 281
