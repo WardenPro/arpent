@@ -67,6 +67,22 @@ def test_bench_keywords_and_filters(benchmark, big_cache):
     assert out["total"] > 0
 
 
+@pytest.fixture
+def french_cache(big_cache, world):  # noqa: F811
+    """The same ads written as French is: `big_cache` has no accent, and a search
+    folds such a text without reading what it does to « é » or « m² »."""
+    with sqlite3.connect(world / "listings.db") as conn:
+        conn.execute("""UPDATE listings SET description =
+            replace(replace(description, 'renove', 'rénové à neuf, 65 m²'), 'cave', 'cœur de ville')""")
+    conn.close()
+
+
+def test_bench_keywords_in_french_text(benchmark, french_cache):
+    cq = CacheQuery(q="vue mer, 65 m2", price_max=300_000, dpe_max="D", page_size=20)
+    out = benchmark(cache_search.search, cq)
+    assert out["total"] > 0
+
+
 def test_bench_ranked_by_discount(benchmark, big_cache):
     """The expensive one: scores the whole RANK_POOL against DVF."""
     out = benchmark.pedantic(cache_search.search, args=(CacheQuery(sort="discount"),),

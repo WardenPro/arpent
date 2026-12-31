@@ -36,16 +36,20 @@ def fold(s: Optional[str]) -> str:
 # What a keyboard types for characters ads are written with and `strip_accents`
 # keeps: French ligatures, « m² », the « ﬁ » of a pasted PDF. Lower case only:
 # the text is lowered first (« Œuvre »). Each entry is one more `replace` on the
-# text of every ad a search reads, unmeasurable for these; full-width letters
-# (« Ｔ２ »), which no French ad is written in, cost half as much again.
+# text of every ad a search reads: these eleven are 9 % of the read of a French
+# text; full-width letters (« Ｔ２ »), which no French ad is written in, cost half
+# as much again.
 SPELLED = {"œ": "oe", "æ": "ae", "²": "2", "³": "3", "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl",
            "ﬃ": "ffi", "ﬄ": "ffl", "ℓ": "l", "㎡": "m2"}
 
 
 def sql_fold_spelled(text: str) -> str:
     """The DuckDB expression that folds the SQL expression `text`: lower case,
-    accents stripped, the characters of `SPELLED` written out."""
+    accents stripped, the characters of `SPELLED` written out.
+
+    A text of as many bytes as characters is ASCII: it has none of them, nor any
+    accent, and lowering it is the whole fold, at a quarter of the cost."""
     out = f"lower(strip_accents({text}))"
     for char, letters in SPELLED.items():
         out = f"replace({out}, '{char}', '{letters}')"
-    return out
+    return f"CASE WHEN strlen({text}) = length({text}) THEN lower({text}) ELSE {out} END"

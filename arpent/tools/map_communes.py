@@ -33,7 +33,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import departements, yields
-from ..commune_names import GRID_NAME, usual
+from ..commune_names import GRID_NAME
 from ..duck import as_bool, commune_key, commune_match, furnished_sql, query, town_match
 from ..web import data
 from . import cache_search, map_reference
@@ -89,15 +89,22 @@ GROUP BY 1
 
 # Active ads per commune: the bubbles. Same box, same kind as the page. The
 # town and the ads' barycentre place the bubble of a commune that has no sales
-# cell in the box (see `communes`).
-_ADS_SQL = f"""
-SELECT insee_code AS code_commune, count(*)::BIGINT AS ads, {usual("city")} AS city,
-       avg(lat) AS lat, avg(lng) AS lng
-FROM lbc.listings
-WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
-  AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-GROUP BY insee_code
-"""  # nosec B608 — a fixed column
+# cell in the box (see `communes`). The town is `commune_names.usual("city")`,
+# picked among the counted spellings: sorting the town of every ad to count them
+# was a sixth of the time of the map.
+_ADS_SQL = """
+SELECT code_commune, sum(n)::BIGINT AS ads,
+       first(city ORDER BY n DESC, city) FILTER (WHERE city IS NOT NULL) AS city,
+       sum(lat) / sum(n) AS lat, sum(lng) / sum(n) AS lng
+FROM (
+    SELECT insee_code AS code_commune, city, count(*) AS n, sum(lat) AS lat, sum(lng) AS lng
+    FROM lbc.listings
+    WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
+      AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+    GROUP BY insee_code, city
+)
+GROUP BY code_commune
+"""
 
 
 # A cell, a commune and the whole visible area each have their own median.

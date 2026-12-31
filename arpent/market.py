@@ -652,7 +652,7 @@ def _query(
     # DuckDB infers DECIMAL for the VALUES literals. Convert each candidate
     # once instead of repeating the casts for every nearby sale in the join.
     return f"""
-        WITH cand AS (
+        WITH cand AS MATERIALIZED (
             SELECT cid, lat::DOUBLE AS lat, lng::DOUBLE AS lng, dim::DOUBLE AS dim
             FROM (VALUES {_values_clause(candidates)}) AS v(cid, lat, lng, dim)
         ),
@@ -688,11 +688,11 @@ def _query(
         served AS (SELECT cid FROM close_by GROUP BY cid HAVING {enough}),
         pairs AS (
             SELECT cid, latitude, longitude, date_mutation, value, dim, flagged, dist_m
-            FROM close_by SEMI JOIN served USING (cid)
+            FROM close_by WHERE cid IN (SELECT cid FROM served)
             UNION ALL
             SELECT c.cid, d.latitude, d.longitude, d.date_mutation, d.value, d.dim,
                    d.flagged, {dist} AS dist_m
-            FROM (SELECT * FROM cand ANTI JOIN served USING (cid)) c
+            FROM (SELECT * FROM cand WHERE cid NOT IN (SELECT cid FROM served)) c
             JOIN clean d
               ON d.latitude  BETWEEN c.lat - ? AND c.lat + ?
              AND d.longitude BETWEEN c.lng - ? AND c.lng + ?

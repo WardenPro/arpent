@@ -102,13 +102,13 @@ def test_terms_fold_and_cap():
 def test_the_query_and_the_text_spell_ligatures_alike():
     from arpent import text, wordindex
 
-    from .test_wordindex import written_out
+    from .test_wordindex import with_shortcut
 
     assert wordindex.folded("  CŒUR  d'Ægir ") == "  coeur  d'aegir "
     assert keywords.terms("  CŒUR  d'Ægir ") == [["coeur", "d", "aegir"]]
     # `fold` itself keeps them: the labels and names compared with it are stored that way.
     assert text.fold("Cœur") == "cœur"
-    assert text.sql_fold_spelled("x") == written_out("x")
+    assert text.sql_fold_spelled("x") == with_shortcut("x")
     assert keywords.HAYSTACK == text.sql_fold_spelled(
         "coalesce(title, '') || ' ' || coalesce(description, '')")
 
