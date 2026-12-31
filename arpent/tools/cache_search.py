@@ -242,9 +242,10 @@ _TOTALS = """count(*) AS total,
              count(*) FILTER (WHERE {unread}) AS unread_sales"""
 
 
-def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Optional[list[dict]]]:
-    """Share keyword matches between the totals and the recent pool without storing the bodies."""
-    if with_pool:
+def _summary(where: str, params: list, *, recent: int) -> tuple[dict, Optional[list[dict]]]:
+    """The totals, and the `recent` latest matches (None for 0) from the same read of the
+    texts: it shares the keyword matches between the two without storing the bodies."""
+    if recent:
         order = data.SORTS["recent"]
         # equivalent mutant (2): DuckDB resolves column names whatever their case.
         totals = _TOTALS.format(comparable="comparable", unread="unread")
@@ -253,7 +254,7 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
                        {unread_sale_sql()} AS unread
                 FROM lbc.listings WHERE {where}
             ), totals AS (SELECT {totals} FROM matches),
-            recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(RANK_POOL)})
+            recent AS (SELECT id FROM matches ORDER BY {order}, id LIMIT {int(recent)})
             SELECT {_columns()}, totals.*
             FROM lbc.listings JOIN recent USING (id) CROSS JOIN totals
             ORDER BY {order}, id"""  # nosec B608
@@ -268,7 +269,7 @@ def _summary(where: str, params: list, *, with_pool: bool) -> tuple[dict, Option
         "median_price": _round(row["median_price"]),
         "median_ppsqm": _round(row["median_ppsqm"]),
         "unread_sales": int(row["unread_sales"]),
-    }, rows if with_pool else None
+    }, rows if recent else None
 
 
 def _totals(where: str, params: list) -> list[dict]:
@@ -293,8 +294,12 @@ def search(cq: CacheQuery, *, for_assistant: bool = False) -> dict:
     if cq.kind in ("for_sale", "for_rent") and cq.offset is not None:
         offset = cq.offset
     ranked = cq.sort in _RANKED
-    with_pool = cq.kind == "for_sale" and ranked and bool(cq.q) and offset < RANK_POOL
-    summary, pool = _summary(where, params, with_pool=with_pool)
+    recent = 0
+    if cq.q and ranked and cq.kind == "for_sale" and offset < RANK_POOL:
+        recent = RANK_POOL
+    elif cq.q and offset == 0 and not ranked and _order(cq) == data.SORTS["recent"]:
+        recent = cq.page_size  # the first page, the one most often asked
+    summary, pool = _summary(where, params, recent=recent)
     ranked_within = RANK_POOL if ranked and summary["total"] > RANK_POOL else None
     # Never give SQL an offset outside the set we just counted.
     if offset >= (ranked_within or summary["total"]):
@@ -305,7 +310,8 @@ def search(cq: CacheQuery, *, for_assistant: bool = False) -> dict:
             pool = _rows(where, params, data.SORTS["recent"], RANK_POOL, 0)
         rows, scores = _ranked_page(pool, cq, offset)
     else:
-        rows = _rows(where, params, _order(cq), cq.page_size, offset)
+        rows = (_rows(where, params, _order(cq), cq.page_size, offset)
+                if pool is None else pool)
         scores = ranking.score_rows(rows)
     return {
         **summary,

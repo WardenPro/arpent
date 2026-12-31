@@ -70,6 +70,9 @@ def explorer(world):  # noqa: F811 — pytest fixture injection
     cache_search._has_images_column.cache_clear()
 
 
+_QUERY = cache_search.query
+
+
 def ids(result):
     return [l["id"] for l in result["listings"]]
 
@@ -111,6 +114,42 @@ def test_the_query_and_the_text_spell_ligatures_alike():
     assert text.sql_fold_spelled("x") == with_shortcut("x")
     assert keywords.HAYSTACK == text.sql_fold_spelled(
         "coalesce(title, '') || ' ' || coalesce(description, '')")
+
+
+@pytest.mark.parametrize("kind", ["for_sale", "for_rent"])
+def test_the_first_page_of_a_keyword_search_reads_the_texts_once(explorer, monkeypatch, kind):
+    """The totals and the page come from one read, with the answers of the two reads."""
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+        conn.executemany(
+            f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+            [tuple({"id": f"key-{i}", "kind": kind, "last_seen_at": 1_000 + i // 2,
+                    "price": 100_000 + i}.get(c.strip(), v)
+                   for c, v in zip(_COLUMNS.split(","), EXPLORER_ADS[0], strict=True))
+             for i in range(7)])
+    reads = []
+    monkeypatch.setattr(cache_search, "query",
+                        lambda sql, params=(): reads.append("regexp_matches" in sql) or _QUERY(sql, params))
+
+    def search(**asked):
+        reads.clear()
+        out = cache_search.search(CacheQuery(kind=kind, q="vue mer", **asked))
+        return out, sum(reads)
+
+    whole = [f"key-{i}" for i in (6, 4, 5, 2, 3, 0, 1)]
+    first, n = search(page_size=3)
+    assert n == 1
+    others = [search(page_size=3, page=page) for page in range(2, 9)]
+    found = ids(first) + [i for out, _ in others for i in ids(out)]
+    assert [i for i in found if i.startswith("key-")] == whole
+    assert len(found) == len(set(found)) == first["total"] and len(ids(first)) == 3
+    # The later pages, and the other orders, count first: a page past the end is not asked.
+    assert others[0][1] == 2 and others[-1][1] == 1
+    totals = ("total", "median_price", "median_ppsqm", "unread_sales", "ranked_within")
+    assert all([out[k] for k in totals] == [first[k] for k in totals] for out, _ in others)
+    cheapest, n = search(sort="price_asc", page_size=50)
+    prices = [ad["price"] for ad in cheapest["listings"]]
+    assert n == 2 and prices == sorted(prices) and sorted(ids(cheapest)) == sorted(found)
+    assert cache_search.search(CacheQuery(kind=kind, q="introuvable"))["listings"] == []
 
 
 def test_long_excerpts_preserve_separate_matches_in_source_order():
