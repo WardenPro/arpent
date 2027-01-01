@@ -96,6 +96,33 @@ class Provider(Protocol):
         ...
 
 
+def whole_characters(text: str) -> str:
+    """`text` with the two halves of a character above U+FFFF (an emoji) put back
+    together, and a half without its other one removed. A stream may part them
+    between two JSON chunks, or stop between them: UTF-8 cannot write what is
+    left, so neither the page, the database nor the next request could."""
+    try:
+        text.encode()  # nearly every text
+    except UnicodeEncodeError:
+        # equivalent mutant (2): a codec is found whatever the case of its name
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
+    return text
+
+
+async def whole_text(events: AsyncIterator[Event]) -> AsyncIterator[Event]:
+    """The same events, no text delta with half a character: a first half at the
+    end of one waits for the next, the rest goes out at once."""
+    held = ""
+    async for event in events:
+        if not isinstance(event, TextDelta):
+            yield event
+            continue
+        text = held + event.text
+        held = text[-1:] if "\ud800" <= text[-1:] <= "\udbff" else ""
+        if text := whole_characters(text.removesuffix(held)):
+            yield TextDelta(text)
+
+
 def parse_arguments(call_id: str, name: str, raw: str) -> ToolCall:
     """A tool call from the model's JSON argument string, tolerating the empty
     string some servers send for a call without arguments."""
@@ -105,6 +132,10 @@ def parse_arguments(call_id: str, name: str, raw: str) -> ToolCall:
         return ToolCall(call_id, name, {}, invalid=raw[:2000])
     if not isinstance(args, dict):
         return ToolCall(call_id, name, {}, invalid=raw[:2000])
+    # Halves come as characters of `raw` (parted between two chunks) or as its
+    # escapes: both are characters of the arguments written back out.
+    # equivalent mutant: ensure_ascii=None is as falsy as False
+    args = json.loads(whole_characters(json.dumps(args, ensure_ascii=False)))
     return ToolCall(call_id, name, args)
 
 
@@ -133,7 +164,7 @@ def error_text(status: int, body: bytes) -> str:
         msg = _detail(detail) if isinstance(detail, dict) else str(detail)
     except (ValueError, AttributeError):
         msg = body[:200].decode("utf-8", "replace")
-    return f"le fournisseur a répondu {status} : {str(msg)[:500]}"
+    return whole_characters(f"le fournisseur a répondu {status} : {str(msg)[:500]}")
 
 
 def _detail(error: dict[str, Any]) -> str:

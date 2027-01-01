@@ -29,6 +29,7 @@ from .base import (
     sse_data,
     system_text,
     transport_error,
+    whole_text,
 )
 
 API_VERSION = "2023-06-01"
@@ -119,7 +120,7 @@ class AnthropicProvider:
                                          headers=headers) as resp:
                     if resp.status_code >= 400:
                         raise ProviderError(error_text(resp.status_code, await resp.aread()))
-                    async for event in _events(resp.aiter_lines()):
+                    async for event in whole_text(_events(resp.aiter_lines())):
                         yield event
             except httpx.HTTPError as e:
                 raise transport_error(e, self.spec.timeout) from e

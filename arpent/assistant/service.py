@@ -36,7 +36,8 @@ from . import (
     profile,
     ui_tools,
 )
-from .providers import Image, Message, Provider, ToolCall, make
+from .providers import Image, Message, Provider, make
+from .providers.base import parse_arguments
 
 log = logging.getLogger(__name__)
 HISTORY_LIMIT = 60  # messages replayed to the model; older ones are dropped
@@ -91,7 +92,9 @@ def to_message(row: ChatMessage, docs: Optional[dict[str, Document]] = None,
                sent: Optional[set[int]] = None) -> Message:
     """`vision`: the model reads images; `sent`: the ids of the messages
     whose images still travel (`MAX_IMAGES`), None for all of them."""
-    calls = [ToolCall(c["id"], c["name"], c.get("arguments") or {})
+    # Read as the model's own arguments are: a call stored before half an emoji was
+    # removed would otherwise fail every later request of its conversation.
+    calls = [parse_arguments(c["id"], c["name"], json.dumps(c.get("arguments") or {}))
              for c in json.loads(row.tool_calls or "[]")]
     content = row.content
     images: list[Image] = []
