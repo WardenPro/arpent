@@ -57,7 +57,8 @@ test('ask the assistant, get the listings card, open it on the right', async ({ 
   await page.reload()
   await expect(page.getByRole('group', { name: 'Annonces à La Ciotat' })).toBeVisible()
   // Stored, the question says when it was sent and the answer how long it took.
-  await expect(page.getByText(/^\d{2}:\d{2} · répondu en /)).toBeVisible()
+  // With its day once midnight has passed since (`formatMessageTime`).
+  await expect(page.getByText(/^(\d{1,2} \S+( \d{4})?, )?\d{2}:\d{2} · répondu en /)).toBeVisible()
   // « Tout afficher » lays the whole deck out, every ad readable (axe runs on it below).
   const stored = page.getByRole('group', { name: 'Annonces à La Ciotat' })
   await stored.getByRole('button', { name: 'Tout afficher' }).click()
