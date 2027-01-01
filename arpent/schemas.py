@@ -1,17 +1,47 @@
 """Site-agnostic data models. Adapters map their parsed output into these."""
 from __future__ import annotations
 
-from typing import Optional
+import re
+from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# Half of a character above U+FFFF (an emoji), alone: a site's JavaScript cut a
+# text between the two, and `json.loads` kept the half. UTF-8 cannot write it: a
+# response fails to serialize, and `store.upsert_listings` loses its whole batch.
+_HALF = re.compile(r"[\ud800-\udfff]")
 
 
-class Money(BaseModel):
+def _whole_characters(value: Any) -> Any:
+    """`value` without its lone halves: a text, or the texts of a list or a dict."""
+    if isinstance(value, str):
+        try:
+            value.encode()  # nearly every text: far cheaper than a search for halves
+        except UnicodeEncodeError:
+            return _HALF.sub("", value)
+        return value
+    if isinstance(value, list):
+        return [_whole_characters(v) for v in value]
+    if isinstance(value, dict):
+        return {_whole_characters(k): _whole_characters(v) for k, v in value.items()}
+    return value
+
+
+class _SiteModel(BaseModel):
+    """What an adapter read on a site: every text of it can be written."""
+
+    @field_validator("*")
+    @classmethod
+    def _writable(cls, value: Any) -> Any:
+        return _whole_characters(value)
+
+
+class Money(_SiteModel):
     amount: Optional[float] = None
     currency: str = "EUR"
 
 
-class Location(BaseModel):
+class Location(_SiteModel):
     city: Optional[str] = None
     zipcode: Optional[str] = None
     region: Optional[str] = None
@@ -20,14 +50,14 @@ class Location(BaseModel):
     lng: Optional[float] = None
 
 
-class Seller(BaseModel):
+class Seller(_SiteModel):
     name: Optional[str] = None
     kind: Optional[str] = None  # "private" | "pro" | unknown
     rating: Optional[float] = None
     url: Optional[str] = None
 
 
-class Listing(BaseModel):
+class Listing(_SiteModel):
     """Neutral listing across marketplaces."""
     site: str = Field(..., description="adapter id, e.g. 'leboncoin'")
     id: str
