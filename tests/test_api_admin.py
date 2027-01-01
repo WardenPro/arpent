@@ -178,15 +178,37 @@ def test_status_tells_the_price_readings_of_the_day():
         s.add(PriceWatchDay(day=yesterday, usd=0.09, favorites=40, areas=6, last_pass_at=t - 86400,
                             ceiling_usd=0.1, stopped="ceiling"))
         s.commit()
-    # Yesterday's figures are not today's; its last pass is still the last one.
+    # Yesterday's figures are not today's, nor is the ceiling it reached; its
+    # last pass is still the last one.
     assert watch() == {"last_pass_at": t - 86400, "favorites": 0, "areas": 0, "spent_usd": 0,
-                       "ceiling_usd": 0.1, "stopped": "ceiling", "paused_until": None}
+                       "ceiling_usd": 0.1, "stopped": None, "paused_until": None}
     with db.session() as s:
         s.add(PriceWatchDay(day=budget.utc_day(t), usd=0.012345, favorites=7, areas=1, last_pass_at=t,
                             ceiling_usd=0.1, stopped="blocked", paused_until=t + 60))
         s.commit()
     assert watch() == {"last_pass_at": t, "favorites": 7, "areas": 1, "spent_usd": 0.0123,
                        "ceiling_usd": 0.1, "stopped": "blocked", "paused_until": t + 60}
+
+
+@pytest.mark.parametrize(("age_days", "stopped", "told"), [
+    (0, "ceiling", "ceiling"), (0, "global_ceiling", "global_ceiling"),
+    (1, "ceiling", None), (1, "global_ceiling", None),
+    # Not a matter of the day: still true until a pass says otherwise.
+    (1, "blocked", "blocked"),
+])
+def test_status_tells_a_ceiling_for_its_day_alone(age_days, stopped, told, monkeypatch):
+    t = int(time.time())
+    monkeypatch.setattr("arpent.api.routers.admin.now", lambda: t)
+    app, _ = app_with([])
+    admin = login(app, "boss@x.fr", admin=True)
+    at = t - age_days * 86400
+    paused_until = t + 60 if stopped == "blocked" else None
+    with db.session() as s:
+        s.add(PriceWatchDay(day=budget.utc_day(at), usd=0.1, favorites=1, areas=0, last_pass_at=at,
+                            ceiling_usd=0.1, stopped=stopped, paused_until=paused_until))
+        s.commit()
+    watch = admin.get("/api/v1/admin/status").json()["price_watch"]
+    assert (watch["stopped"], watch["paused_until"]) == (told, paused_until)
 
 
 def test_status_when_the_mcp_is_down():

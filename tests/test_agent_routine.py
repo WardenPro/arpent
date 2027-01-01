@@ -114,7 +114,9 @@ def test_a_failed_routine_never_notifies_a_partial_selection(listings):  # noqa:
     assert _picks() == []
 
 
-def test_a_members_routine_reads_the_recent_ads_of_the_cache(listings):  # noqa: F811
+def test_a_members_routine_reads_the_recent_ads_of_the_cache(listings, monkeypatch):  # noqa: F811
+    # The clock of the later occurrence: the rule counts the days from T0 to now.
+    monkeypatch.setattr(service, "now", lambda: T0 + 3 * HOUR)
     assistant, fake = _assistant(SHOW)
     app, _ = app_with(SHOW)
     login(app, "b@x.fr")
@@ -122,7 +124,7 @@ def test_a_members_routine_reads_the_recent_ads_of_the_cache(listings):  # noqa:
     assert _execute(assistant, run_id) == "done"
     assert "search" not in fake.offered[0]
     system = fake.seen[0][0].content
-    assert "seen_days=1" in system and "EN DIRECT" not in system
+    assert "seen_days=1 :" in system and "EN DIRECT" not in system
     # Nobody asked it to remember anything: no tool writes the profile or keeps a file.
     assert not {"update_profile", "keep_document"} & set(fake.offered[0])
     assert [p[1] for p in _picks()] == ["fresh"]
