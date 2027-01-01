@@ -258,14 +258,15 @@ def _summary(where: str, params: list, order: str, limit: int, offset: int) -> t
     key, way = re.split(r" (?=ASC|DESC)", order)
     # equivalent mutant (2): DuckDB resolves column names whatever their case.
     totals = _TOTALS.format(comparable="comparable", unread="unread")
+    picked = ("id", *_REALS)  # what `_by_key` takes from this read
     sql = f"""WITH matches AS MATERIALIZED (
-            SELECT {", ".join(("id", *_REALS))}, {data.comparable_sql()} AS comparable,
+            SELECT {", ".join(picked)}, {data.comparable_sql()} AS comparable,
                    {unread_sale_sql()} AS unread, {key} AS sort_key
             FROM lbc.listings WHERE {where}
         ), totals AS (SELECT {totals} FROM matches),
         page AS (SELECT * FROM matches ORDER BY sort_key {way}, id
                  LIMIT {int(limit)} OFFSET {int(offset)})
-        SELECT totals.*, (SELECT list(struct_pack({", ".join(f"{c} := {c}" for c in ("id", *_REALS))})
+        SELECT totals.*, (SELECT list(struct_pack({", ".join(f"{c} := {c}" for c in picked)})
                                       ORDER BY sort_key {way}, id) FROM page) AS picked
         FROM totals"""  # nosec B608
     row = query(sql, tuple(params))[0]
