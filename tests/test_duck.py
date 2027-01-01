@@ -419,7 +419,6 @@ def test_a_close_that_raises_forgets_the_connection(monkeypatch):
 
 # ------------------------------------------------- a database DuckDB gave up on
 
-ADS = "SELECT id FROM lbc.listings ORDER BY id"
 LOWERED = "SELECT lower(description) AS d FROM lbc.listings"
 
 
