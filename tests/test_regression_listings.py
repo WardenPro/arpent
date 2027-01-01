@@ -457,7 +457,7 @@ def test_chat_excerpts_reach_late_keywords_without_changing_explorer_cards():
     ending = "Sans piscine."
     row = _row("d", lat=None, description="Maison avec jardin. " * 400 + ending)
     cq = CacheQuery(q="piscine")
-    with patch.object(cache_search, "_summary", return_value=({"total": 1}, ["d"])), \
+    with patch.object(cache_search, "_summary", return_value=({"total": 1}, [{"id": "d"}])), \
             patch.object(cache_search, "_by_key", return_value=[row]):
         [card] = cache_search.search(cq)["listings"]
         [chat] = cache_search.search(cq, for_assistant=True)["listings"]

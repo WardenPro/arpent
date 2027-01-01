@@ -118,7 +118,7 @@ def test_the_query_and_the_text_spell_ligatures_alike():
 
 @pytest.mark.parametrize("kind", ["for_sale", "for_rent"])
 def test_a_keyword_search_reads_the_texts_once_whatever_the_page(explorer, monkeypatch, kind):
-    """DuckDB counts the matches and picks the ads in one read; the ads come by key."""
+    """One scan counts the matches and picks the ads, which are then read by key."""
     with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.executemany(
             f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
@@ -678,7 +678,7 @@ def test_reading_the_prices_takes_no_write_lock_and_migrates_nothing(tmp_path, m
             pass
 
 
-# --------------------------------------------- the ids from DuckDB, the ads by key
+# --------------------------------------------- the ids from the scan, the ads by key
 
 SORTS = ["recent", "relevance", "discount", "price_asc", "price_desc", "ppsqm_asc",
          "ppsqm_desc", "surface_desc", "station_asc", "school_asc"]
@@ -711,10 +711,10 @@ def _put(path, ads):
         store._read_sales(conn)
 
 
-def _through_duckdb_alone(cq):
-    """The answer with every ad read whole by DuckDB, as before the key read."""
+def _through_the_scan(cq):
+    """The answer with every ad read whole by the scan, as before the key read."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(cache_search, "_by_key", lambda ids: [])
+        patch.setattr(cache_search, "_by_key", lambda picked: [])
         return cache_search.search(cq, for_assistant=True)
 
 
@@ -722,7 +722,7 @@ def _through_duckdb_alone(cq):
 @settings(max_examples=examples(12), deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(ads=_ads, kind=st.sampled_from(["for_sale", "for_rent"]), sort=st.sampled_from(SORTS),
        q=st.sampled_from([None, "vue mer"]), offset=st.integers(0, 14), size=st.sampled_from([1, 3, 20]))
-def test_the_ads_read_by_key_answer_as_the_ads_read_by_duckdb(world, ads, kind, sort, q, offset, size):  # noqa: F811
+def test_the_ads_read_by_key_answer_as_the_ads_read_by_the_scan(world, ads, kind, sort, q, offset, size):  # noqa: F811
     _put(world / "listings.db", ads)
     cq = CacheQuery(kind=kind, sort=sort, q=q, offset=offset, page_size=size)
     keyed, failed = [], []
@@ -730,8 +730,8 @@ def test_the_ads_read_by_key_answer_as_the_ads_read_by_duckdb(world, ads, kind, 
         patch.setattr(cache_search, "_by_key", lambda ids: keyed.append(_BY_KEY(ids)) or keyed[-1])
         patch.setattr(cache_search, "_rows", lambda *a: failed.append(a))
         got = cache_search.search(cq, for_assistant=True)
-    assert not failed  # nothing moved: no second read by DuckDB
-    want = _through_duckdb_alone(cq)
+    assert not failed  # nothing moved: no second read by the scan
+    want = _through_the_scan(cq)
     assert repr(got) == repr(want)  # repr: an int is not a float, nor a bool a 1
     where, params = cache_search.where_clause(cq)
     [n] = cache_search.query(f"SELECT count(*) AS n FROM lbc.listings WHERE {where}", tuple(params))
@@ -757,7 +757,7 @@ def test_an_old_file_without_the_newer_columns_is_read_by_key(explorer, monkeypa
     monkeypatch.setattr(duck, "_columns_seen", {})
     cache_search._has_images_column.cache_clear()
     cq = CacheQuery(sort=sort)
-    want = _through_duckdb_alone(cq)
+    want = _through_the_scan(cq)
     monkeypatch.setattr(cache_search, "_rows", None)  # not needed
     got = cache_search.search(cq, for_assistant=True)
     assert repr(got) == repr(want) and got["total"] >= len(EXPLORER_ADS)
@@ -797,12 +797,41 @@ def test_an_ad_changed_between_the_two_reads_is_not_shown_as_it_was(explorer, mo
     assert out["total"] == before["total"]  # counted before the write
 
 
-def test_ads_that_cannot_be_read_by_key_are_read_by_duckdb(explorer, monkeypatch, caplog):
+def test_without_sqlite_query_the_ads_are_read_by_the_scan(explorer, monkeypatch):
+    """DuckDB 1.1, which pyproject.toml allows, has no `sqlite_query`."""
+    assert cache_search._has_sqlite_query()
     want = cache_search.search(CacheQuery())
+    monkeypatch.setattr(cache_search, "_has_sqlite_query", lambda: False)
+    sent = []
+    monkeypatch.setattr(cache_search, "query",
+                        lambda sql, params=(): sent.append(sql) or _QUERY(sql, params))
+    assert cache_search.search(CacheQuery()) == want and want["listings"]
+    assert not any("sqlite_query(" in sql for sql in sent)
 
-    def locked(path):
-        raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(store, "reading", locked)
-    assert cache_search.search(CacheQuery()) == want
-    assert "listings not read by key: database is locked" in caplog.text
+@pytest.mark.parametrize("lid", ["l'annonce", "a''); DROP TABLE listings; --", "nul\x00id", "é-€ ? $1 {}"])
+def test_an_id_is_never_read_as_sql(explorer, monkeypatch, lid):
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+        conn.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                     _ad(lid, 1_000, title="Bizarre"))
+    monkeypatch.setattr(cache_search, "_rows", None)  # read by key, not by the scan
+    out = cache_search.search(CacheQuery(sort="price_asc", page_size=2))
+    assert ids(out)[0] == lid and len(ids(out)) == 2
+
+
+def test_the_columns_read_back_as_text_are_cast_as_the_file_declares_them(explorer):
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn:
+        declared = {r[1]: r[2] for r in conn.execute("PRAGMA table_info(listings)")}
+    [row] = cache_search._rows("id = ?", ["seaview"], "id ASC", 1, 0)
+    for kind, columns in (("REAL", cache_search._REALS), ("INTEGER", cache_search._INTEGERS)):
+        assert set(columns) == {c for c in row if declared[c] == kind}
+
+
+def test_a_text_badly_encoded_on_the_page_fails_as_it_did(explorer):
+    import duckdb
+
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+        conn.execute("UPDATE listings SET description = CAST(X'76756520ff6d6572' AS TEXT) WHERE id = 'seaview'")
+    for search in (cache_search.search, _through_the_scan):
+        with pytest.raises(duckdb.InvalidInputException, match="unicode"):
+            search(CacheQuery(page_size=50))

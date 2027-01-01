@@ -19,9 +19,10 @@ Two kinds of sort:
   For properties for sale, relevance can defer text penalties until a
   listing can reach the page. Discount only needs the rounded gap to DVF.
 
-DuckDB has no access by key into SQLite: fetching whole rows reads every column of
-the file, descriptions included. So it only counts the matches and picks the ids,
-and `sqlite3` reads those ads by their primary key.
+A filter on `id` is no access by key for DuckDB: reading whole rows that way reads
+every column of the file, descriptions included. So its scan only counts the matches
+and picks the ads, which `sqlite_query` then reads by their primary key, in DuckDB's
+own SQLite (the same side of `dblock` as every other search).
 """
 from __future__ import annotations
 
@@ -30,10 +31,8 @@ import json
 import logging
 import math
 import re
-import sqlite3
 import time
 from functools import lru_cache
-from pathlib import Path
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -75,6 +74,10 @@ MIN_DISTANCE_M = 50
 PROXIMITY_COLUMNS = ("station_m", "station_name", "ecole_m",
                      *(f"{lv}_m" for lv in SCHOOL_LEVELS))
 _RANKED: frozenset[str] = frozenset({"relevance", "discount"})
+# The columns of `_columns` that are not text, by how listings.db declares them.
+_REALS = ("price", "surface", "lat", "lng")
+_INTEGERS = ("rooms", "bedrooms", "year", "mileage_km", "first_seen_at", "last_seen_at",
+             "furnished", "removed_at", *(c for c in PROXIMITY_COLUMNS if c != "station_name"))
 
 
 class CacheFilters(BaseModel):
@@ -249,20 +252,21 @@ _TOTALS = """count(*) AS total,
              count(*) FILTER (WHERE {unread}) AS unread_sales"""
 
 
-def _summary(where: str, params: list, order: str, limit: int, offset: int) -> tuple[dict, list[str]]:
-    """The totals, and the ids of the matches at `offset` in `order`, from one read."""
+def _summary(where: str, params: list, order: str, limit: int, offset: int) -> tuple[dict, list[dict]]:
+    """The totals, and the id and the reals of the matches at `offset` in `order`, from one read."""
     # An order is « expression direction »: the expression is computed once, on the matches.
     key, way = re.split(r" (?=ASC|DESC)", order)
     # equivalent mutant (2): DuckDB resolves column names whatever their case.
     totals = _TOTALS.format(comparable="comparable", unread="unread")
     sql = f"""WITH matches AS MATERIALIZED (
-            SELECT id, price, surface, {data.comparable_sql()} AS comparable,
+            SELECT {", ".join(("id", *_REALS))}, {data.comparable_sql()} AS comparable,
                    {unread_sale_sql()} AS unread, {key} AS sort_key
             FROM lbc.listings WHERE {where}
         ), totals AS (SELECT {totals} FROM matches),
-        page AS (SELECT id, sort_key FROM matches ORDER BY sort_key {way}, id
+        page AS (SELECT * FROM matches ORDER BY sort_key {way}, id
                  LIMIT {int(limit)} OFFSET {int(offset)})
-        SELECT totals.*, (SELECT list(id ORDER BY sort_key {way}, id) FROM page) AS ids
+        SELECT totals.*, (SELECT list(struct_pack({", ".join(f"{c} := {c}" for c in ("id", *_REALS))})
+                                      ORDER BY sort_key {way}, id) FROM page) AS picked
         FROM totals"""  # nosec B608
     row = query(sql, tuple(params))[0]
     return {
@@ -270,7 +274,7 @@ def _summary(where: str, params: list, order: str, limit: int, offset: int) -> t
         "median_price": _round(row["median_price"]),
         "median_ppsqm": _round(row["median_ppsqm"]),
         "unread_sales": int(row["unread_sales"]),
-    }, row["ids"] or []
+    }, row["picked"] or []
 
 
 def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list[dict]:
@@ -281,18 +285,26 @@ def _rows(where: str, params: list, order: str, limit: int, offset: int) -> list
     )
 
 
-def _by_key(ids: list[str]) -> list[dict]:
-    """These ads, in this order, through their primary key; those gone are left out."""
-    # Before opening: `_columns` asks DuckDB, and no thread may hold both libraries.
-    sql = f"SELECT {_columns()} FROM listings WHERE id IN ({','.join('?' * len(ids))})"  # nosec B608
-    try:
-        with store.reading(Path(duck.LISTINGS_DB)) as conn:
-            found = {r["id"]: dict(r) for r in conn.execute(sql, ids)}
-    except sqlite3.Error as e:
-        # The caller then reads them through DuckDB, which answers, or fails, as it always did.
-        log.warning("listings not read by key: %s", e)
-        return []
-    return [found[i] for i in ids if i in found]
+@lru_cache(maxsize=1)
+def _has_sqlite_query() -> bool:
+    """Whether DuckDB's sqlite extension can run a statement of SQLite (not in 1.1)."""
+    return bool(query("SELECT 1 FROM duckdb_functions() WHERE function_name = 'sqlite_query'"))
+
+
+def _by_key(picked: list[dict]) -> list[dict]:
+    """The ads `picked` by `_summary`, whole, in that order; those gone are left out."""
+    if not _has_sqlite_query():
+        return []  # the caller then reads them through the scan
+    # Ids as the hex of their bytes: nothing in an id can be read as SQL. `sqlite_query`
+    # of DuckDB 1.2 and 1.3 binds no parameter.
+    keys = ",".join(f"CAST(X'{ad['id'].encode().hex()}' AS TEXT)" for ad in picked)
+    inner = f"SELECT {_columns()} FROM listings WHERE id IN ({keys})"  # nosec B608
+    # It returns every column as text: the integers are cast back, and the reals, which
+    # text would round, are those the scan read with the ids.
+    casts = ", ".join(f"CAST({c} AS BIGINT) AS {c}" for c in _INTEGERS)
+    rows = query(f"SELECT * REPLACE ({casts}) FROM sqlite_query('lbc', ?)", (inner,))  # nosec B608
+    found = {row["id"]: row for row in rows}
+    return [found[ad["id"]] | ad for ad in picked if ad["id"] in found]
 
 
 # ------------------------------------------------------------ assembly
@@ -309,18 +321,18 @@ def search(cq: CacheQuery, *, for_assistant: bool = False) -> dict:
     if ranked:  # its pool, unless the page starts past it
         limit, start = (RANK_POOL if offset < RANK_POOL else 0), 0
     seen = duck._listings_stamp()  # before the first read
-    summary, ids = _summary(where, params, order, limit, start)
+    summary, picked = _summary(where, params, order, limit, start)
     ranked_within = RANK_POOL if ranked and summary["total"] > RANK_POOL else None
     # An offset outside the set we just counted has no ads to read.
     if offset >= (ranked_within or summary["total"]):
         rows: list[dict] = []
         scores: dict[str, dict] = {}  # equivalent mutant: an empty page never reads scores
     else:
-        rows = _by_key(ids)
+        rows = _by_key(picked)
         # Another program may have written between the two reads: an ad picked may be
-        # gone, or no longer match. The ads are then read again as one DuckDB statement,
+        # gone, or no longer match. The ads are then read again as one scan,
         # which only returns what matches as it reads it. The totals stay those counted.
-        if len(rows) != len(ids) or duck._listings_stamp() != seen:
+        if len(rows) != len(picked) or duck._listings_stamp() != seen:
             rows = _rows(where, params, order, limit, start)
         if ranked:
             rows, scores = _ranked_page(rows, cq, offset)
