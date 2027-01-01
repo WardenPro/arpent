@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import gc
+import sqlite3
 import sys
 import threading
 from concurrent.futures import Future
@@ -414,6 +415,55 @@ def test_a_close_that_raises_forgets_the_connection(monkeypatch):
     with pytest.raises(RuntimeError, match="busy"):
         duck.close()
     assert (duck._con, duck._opened, duck._closing) == (None, None, 0)
+
+
+# ------------------------------------------------- a database DuckDB gave up on
+
+ADS = "SELECT id FROM lbc.listings ORDER BY id"
+LOWERED = "SELECT lower(description) AS d FROM lbc.listings"
+
+
+def _not_utf8() -> None:
+    """One ad of listings.db whose text is not UTF-8. The store cannot write
+    one (Python's sqlite3 encodes strictly): a damaged file can hold it."""
+    with closing(sqlite3.connect(duck.LISTINGS_DB)) as con, con:
+        con.execute("UPDATE listings SET description = CAST(X'76756520ff6d6572' AS TEXT) "
+                    "WHERE rowid = (SELECT min(rowid) FROM listings)")
+
+
+def test_a_text_that_is_not_utf8_fails_its_read_and_not_the_next_ones(world):
+    sales = duck.query(COUNT)
+    _not_utf8()
+    with pytest.raises(duckdb.InternalException):
+        duck.query(LOWERED)
+    assert duck.query(COUNT) == sales
+    assert duck.query("SELECT count(*) AS n FROM lbc.listings")[0]["n"] > 0
+
+
+def test_a_database_invalidated_by_another_cursor_is_opened_again(world):
+    _not_utf8()
+    duck.query(COUNT)
+    with closing(duck.reader(duck.DVF_DB_PATH)) as cur, pytest.raises(duckdb.InternalException):
+        cur.execute(LOWERED)
+    with pytest.raises(duckdb.FatalException):
+        duck.query(COUNT)
+    assert duck.query(COUNT)[0]["n"] > 0
+
+
+def test_a_late_failure_leaves_the_new_connection_in_place(world):
+    with closing(duck._Read(duck.DVF_DB_PATH, grid=True)) as old:
+        pass
+    duck.close()
+    new = duck.connect()
+    old.condemn()
+    assert duck.connect() is new
+
+
+def test_an_ordinary_error_keeps_the_connection(world):
+    con = duck.connect()
+    with pytest.raises(duckdb.CatalogException):
+        duck.query("SELECT * FROM nowhere")
+    assert duck.connect() is con
 
 
 # ------------------------------------------- the other readers of the file
