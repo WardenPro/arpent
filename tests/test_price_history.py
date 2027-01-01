@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -111,7 +112,12 @@ def test_unknown_town_and_insee_code(dvf):
     assert out and out["title"].endswith("Pessac")
 
 
-def test_the_tool_answers_with_the_figures_to_quote(dvf):
+def test_the_tool_answers_with_the_figures_to_quote(dvf, monkeypatch):
+    # The tool takes no date: without this, the window moves past the sales with the years.
+    class Today(dt.date):
+        today = classmethod(lambda cls: TODAY)
+
+    monkeypatch.setattr(price_history, "dt", SimpleNamespace(date=Today))
     text, block = ui_tools.handle("present_price_chart", {"commune": "Talence"}, lambda ids: set())
     assert block and block["type"] == "chart"
     summary = json.loads(text)
