@@ -764,8 +764,9 @@ def has_listing_column(column: str) -> bool:
 def furnished_sql() -> str:
     """The `furnished` column (1, 0 or NULL), or NULL for a file not migrated
     to v9 yet: the site opens it read-only and cannot add the column."""
-    # equivalent mutant: DuckDB ignores the case of identifiers and types
-    return "furnished" if has_listing_column("furnished") else "NULL::INTEGER"
+    # equivalent mutant (2): DuckDB and SQLite ignore the case of identifiers and types
+    # CAST, not `::`: `cache_search` gives these columns to SQLite too.
+    return "furnished" if has_listing_column("furnished") else "CAST(NULL AS INTEGER)"
 
 
 def comparable_sql() -> str:
