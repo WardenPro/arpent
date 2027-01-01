@@ -104,6 +104,7 @@ def whole_characters(text: str) -> str:
     try:
         text.encode()  # nearly every text
     except UnicodeEncodeError:
+        # equivalent mutant: a codec is found whatever the case of its name
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
     return text
 
@@ -133,6 +134,7 @@ def parse_arguments(call_id: str, name: str, raw: str) -> ToolCall:
         return ToolCall(call_id, name, {}, invalid=raw[:2000])
     # Halves come as characters of `raw` (parted between two chunks) or as its
     # escapes: both are characters of the arguments written back out.
+    # equivalent mutant: ensure_ascii=None is as falsy as False
     args = json.loads(whole_characters(json.dumps(args, ensure_ascii=False)))
     return ToolCall(call_id, name, args)
 

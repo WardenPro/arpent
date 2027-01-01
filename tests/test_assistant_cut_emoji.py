@@ -16,7 +16,7 @@ from hypothesis import example, given, strategies as st
 from arpent.appdb.models import ChatMessage
 from arpent.assistant import service
 from arpent.assistant.providers import Done, Message, TextDelta, ToolCall, anthropic, openai_compat
-from arpent.assistant.providers.base import ProviderError, whole_text
+from arpent.assistant.providers.base import ProviderError, error_text, whole_text
 from tests.test_api_chats import ALONE, app_with, events, login
 from tests.test_assistant_providers import collect, spec
 
@@ -88,10 +88,17 @@ async def test_the_error_of_a_provider_is_whole(kind):
     assert str(refused.value) == "le fournisseur a répondu 200 : Trop long "
 
 
+def test_a_long_error_of_a_provider_is_cut_short():
+    assert error_text(400, b'{"error": {"message": "' + b"x" * 600 + b'"}}') == (
+        "le fournisseur a répondu 400 : " + "x" * 500)
+
+
 @given(st.lists(st.lists(st.sampled_from([HIGH, LOW, WAVE, "é", "a"]) | st.characters())
                 .map("".join)))
 @example([HIGH, "", LOW])
 @example(["a" + HIGH, HIGH + LOW])
+@example(["\ud800", "\udc00"])  # the first and the last of the first halves
+@example(["\udbff", "\udfff"])
 def test_however_a_text_is_parted_what_is_written_is_the_same(deltas):
     async def sent():
         for text in deltas:
