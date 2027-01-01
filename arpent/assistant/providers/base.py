@@ -104,7 +104,7 @@ def whole_characters(text: str) -> str:
     try:
         text.encode()  # nearly every text
     except UnicodeEncodeError:
-        # equivalent mutant: a codec is found whatever the case of its name
+        # equivalent mutant (2): a codec is found whatever the case of its name
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
     return text
 
