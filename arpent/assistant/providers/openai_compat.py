@@ -23,6 +23,7 @@ from .base import (
     parse_arguments,
     sse_data,
     transport_error,
+    whole_text,
 )
 
 FINISH = {"stop": "end", "tool_calls": "tool_use", "length": "length"}
@@ -168,7 +169,7 @@ class OpenAICompatProvider:
                                          headers=headers) as resp:
                     if resp.status_code >= 400:
                         raise ProviderError(error_text(resp.status_code, await resp.aread()))
-                    async for event in self._events(resp.aiter_lines()):
+                    async for event in whole_text(self._events(resp.aiter_lines())):
                         yield event
             except httpx.HTTPError as e:
                 raise transport_error(e, self.spec.timeout) from e
