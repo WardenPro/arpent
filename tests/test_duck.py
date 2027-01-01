@@ -455,8 +455,12 @@ def test_a_late_failure_leaves_the_new_connection_in_place(world):
         pass
     duck.close()
     new = duck.connect()
+    sales = duck.query(COUNT)[0]["n"]
     old.condemn()
     assert duck.connect() is new
+    # Nor is the new one lost track of: a file swapped in is still seen.
+    _one_sale_less(Path(duck.DVF_DB_PATH))
+    assert duck.query(COUNT) == [{"n": sales - 1}]
 
 
 def test_an_ordinary_error_keeps_the_connection(world):
