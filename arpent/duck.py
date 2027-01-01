@@ -52,6 +52,8 @@ _lock = threading.Condition()
 _running: dict[int, int] = {}
 # `close` calls waiting for those reads to end. No read starts meanwhile.
 _closing = 0
+# In place of the file's identity in `_opened`: a connection to open again.
+_BROKEN = object()
 
 
 def _identity(path: Any = None) -> Any:
@@ -169,7 +171,8 @@ class _Read:
         side = dblock.acquire(dblock.DUCKDB)
         try:
             with _lock:
-                self._cur = _connection(path, grid=grid).cursor()
+                self._con = _connection(path, grid=grid)
+                self._cur = self._con.cursor()
                 self._thread = threading.get_ident()
                 _running[self._thread] = _running.get(self._thread, 0) + 1
         except BaseException:
@@ -178,6 +181,15 @@ class _Read:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._cur, name)
+
+    def condemn(self) -> None:
+        """Have the next read open the connection again: DuckDB invalidated its
+        database. Marked, not closed here: `close` waits for every read,
+        this one included."""
+        global _opened
+        with _lock:
+            if _opened is not None and _opened[0] is self._con:
+                _opened = (self._con, _BROKEN)
 
     def close(self) -> None:
         with _lock:
@@ -594,13 +606,24 @@ def town_match(name: Optional[str], *, parent: bool = True) -> tuple[str, list[l
 def query(sql: str, params: tuple = ()) -> list[dict]:
     """One read, on a cursor of its own. `_lock` covers taking the cursor, not
     the query: DuckDB runs the queries of separate cursors in parallel, and
-    refuses a second call on a connection that is busy with one."""
+    refuses a second call on a connection that is busy with one.
+
+    An internal error invalidates the whole database: every later read, the
+    sales included, would fail until the process restarts. A text of
+    listings.db that is not UTF-8 does that to a keyword search (`lower`). The
+    query still fails; the next read opens a new connection."""
+    import duckdb
+
     with closing(_Read(DVF_DB_PATH, grid=True)) as cur:
-        cur.execute(sql, list(params))
-        cols = [d[0] for d in cur.description]
-        # equivalent mutant: a row has one value per described column, so
-        # `strict` never has anything to refuse
-        return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+        try:
+            cur.execute(sql, list(params))
+            cols = [d[0] for d in cur.description]
+            # equivalent mutant (3): a row has one value per described column, so
+            # `strict` never has anything to refuse
+            return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+        except (duckdb.InternalException, duckdb.FatalException):
+            cur.condemn()
+            raise
 
 
 # The columns of a car's ad compared as folded text: brand, model, fuel, gearbox and
