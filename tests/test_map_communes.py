@@ -39,6 +39,20 @@ def test_cells_carry_their_communes_value(explorer):  # noqa: F811
     assert out["value_kind"] == "weighted_cell_medians" and not out["too_wide"]
 
 
+def test_the_busiest_communes_are_listed_first(monkeypatch):
+    def commune(code, sales):
+        return {"code_commune": code, "commune": code, "sales": sales,
+                "median_ppsqm": 2000.0, "lat": LAT, "lng": LNG}
+
+    rows = [commune("54001", 3), commune("54003", 90), commune("54004", 12),
+            commune("54002", 12)]
+    monkeypatch.setattr(map_communes, "query", lambda sql, params=(): rows)
+    monkeypatch.setattr(map_communes, "_ads", lambda kind, bbox: [])
+    by_code, found = map_communes._sale_communes(BOX, "for_sale")
+    # As many sales: by INSEE code.
+    assert [c["code_commune"] for c in found] == ["54003", "54002", "54004", "54001"]
+
+
 def test_reaching_the_cell_cap_warns_the_map(explorer, monkeypatch):  # noqa: F811
     monkeypatch.setattr(map_communes, "CELL_LIMIT", 1)
     result = map_communes.communes(BOX)

@@ -39,7 +39,16 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any, Optional
 
-from .duck import furnished_sql, query
+from .commune_names import reference_names, usual
+from .duck import (
+    commune_key,
+    dvf_named,
+    furnished_sql,
+    query,
+    town_key,
+    town_match,
+    town_name,
+)
 from .store import market_window_sql
 
 log = logging.getLogger(__name__)
@@ -219,7 +228,7 @@ def cell_yields(
                          AND sale_ppsqm > 0
                     THEN rent_ppsqm * 12 * 100.0 / sale_ppsqm END AS yield_pct
         FROM joined
-        ORDER BY n_rent DESC, n_sales DESC
+        ORDER BY n_rent DESC, n_sales DESC, cell
         LIMIT {int(limit)}
     """
     params = [s, n, w, e, *(filters_params or []), int(res), s, n, w, e]
@@ -244,21 +253,25 @@ def commune_rentals(insee: Optional[str], city: Optional[str],
     where = [f"kind IN {RENTAL_KINDS}", market_window_sql(), "price > 0", "surface > 0",
              f"price / surface BETWEEN {RENT_PPSQM_MIN} AND {RENT_PPSQM_MAX}"]
     params: list[Any] = []
+    # An ad's town is the label of its site (« Nantes 44000 Centre ») against a
+    # name: both under duck.town_key.
     name = _commune_name(insee) if insee else None
     if insee and name:
         # L'indexeur n'écrit pas `insee_code` : une location indexée ne porte
         # que sa ville et son département. Sans ce repli, le rendement d'une
         # commune demandé par son code (le dossier) ne voyait aucune location.
+        named, labels = town_match(name)
         where.append(
             "(insee_code = ? OR (insee_code IS NULL AND department = ?"
-            f" AND {_FOLDED_CITY} = replace(lower(strip_accents(?)), '-', ' ')))")
-        params += [insee, _department_of(insee), name]
+            f" AND {named}))")
+        params = [insee, _department_of(insee), *labels]
     elif insee:
         where.append("insee_code = ?")
-        params.append(insee)
+        params = [insee]
     else:
-        where.append("strip_accents(city) ILIKE strip_accents(?)")
-        params.append(city)
+        named, labels = town_match(city)
+        where.append(named)
+        params = list(labels)
     if property_type:
         where.append("property_type = ?")
         params.append(property_type)
@@ -293,21 +306,28 @@ def commune_yield(
     where, params = commune_rentals(insee, city, property_type)
     where += furnished_where(furnished)
 
+    # equivalent mutant: DuckDB identifiers are case-insensitive, and the alias names the column
+    town, insee_code = usual("city"), usual("insee_code")
     rent = query(
         f"""SELECT count(*) AS n_rent, median(price / surface) AS rent_ppsqm,
                    median(price) AS rent_median, median(surface) AS rent_surface,
                    mode(property_type ORDER BY property_type) AS rent_type,
-                   any_value(city) AS city, any_value(insee_code) AS insee,
+                   {town} AS city, {insee_code} AS insee,
                    {split_columns()}
             FROM lbc.listings WHERE {where}""",
         tuple(params),
     )[0]
 
+    # The typed name may carry what a site writes after a town (« Nancy 54000 »).
     # city is set whenever insee is not: the first line of the function says so.
     # equivalent mutant: `if city` only narrows the type for mypy, since `city`
     # is always set when the code gets this far
-    code = insee or rent.get("insee") or (_insee_of(city) if city else None)
-    commune = rent.get("city") or city
+    code = insee or rent.get("insee") or (_insee_of(town_name(city)) if city else None)
+    # An ad's `city` is the label of its site: its town alone names the commune.
+    # « St-Louis » is a shorthand DVF does not write: the asked name serves then.
+    commune: Optional[str] = town_name(rent.get("city"))
+    if not commune or (city and commune_key(commune) != town_key(commune)):
+        commune = city
     n_rent = int(rent["n_rent"] or 0)
     # Too few rentals of ours: the « Carte des loyers » gives the commune's
     # rent instead, for flats unless told otherwise — and the sale side is
@@ -379,9 +399,6 @@ def commune_yield(
     }
 
 
-_FOLDED_CITY = "replace(lower(strip_accents(city)), '-', ' ')"
-
-
 def state_of(reference: dict) -> str:
     """What the reference rent stands for: it is measured on unfurnished lets."""
     if not reference.get("furnished"):
@@ -419,9 +436,7 @@ def _department_of(insee: str) -> str:
 
 def _commune_name(insee: str) -> Optional[str]:
     """Le nom DVF de la commune `insee`, ou None si DVF ne la connaît pas."""
-    rows = query("SELECT any_value(nom_commune) AS name FROM dvf WHERE code_commune = ?",
-                 (insee,))
-    return rows[0]["name"] if rows else None
+    return reference_names([insee], read=query).get(insee)
 
 
 def _commune_sales(
@@ -445,8 +460,9 @@ def _commune_sales(
         where.append("code_commune = ?")
         params.append(insee)
     else:
-        where.append("strip_accents(nom_commune) ILIKE strip_accents(?)")
-        params.append(city)
+        named, codes = dvf_named(town_name(city))
+        where.append(named)
+        params.extend(codes)
     if type_local:
         where.append("type_local = ?")
         params.append(type_local)

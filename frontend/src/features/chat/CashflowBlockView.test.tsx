@@ -102,7 +102,7 @@ describe('money', () => {
     expect(PCT.format(8.46)).toBe('8,5')
     expect(RATE.format(3.456)).toBe('3,46')
     expect([tone(-1), tone(0), tone(1)]).toEqual([
-      'text-red-500',
+      'text-danger-fg',
       'text-success-fg',
       'text-success-fg',
     ])
@@ -113,7 +113,7 @@ describe('one property, at a glance', () => {
   it('says what is left each month and what it means, and no other figure', () => {
     const card = draw({ ...BLOCK, items: [item('F2', -29, { listing_id: 'lbc:1' })] })
     expect(flat(card)).toBe('F2−29 € par moisLe bien se paie presque tout seul.Détails de F2')
-    expect(within(card).getByText('−29 €', { selector: 'p' })).toHaveClass('text-red-500')
+    expect(within(card).getByText('−29 €', { selector: 'p' })).toHaveClass('text-danger-fg')
     expect(within(card).getByRole('link', { name: 'F2' })).toHaveAttribute(
       'href',
       '/annonces/lbc%3A1',
@@ -125,9 +125,9 @@ describe('one property, at a glance', () => {
     [51, 'Le bien vous rapporte de l’argent.', 'text-success-fg'],
     [50, 'Le bien se paie tout seul, sans plus.', 'text-success-fg'],
     [0, 'Le bien se paie tout seul, sans plus.', 'text-success-fg'],
-    [-1, 'Le bien se paie presque tout seul.', 'text-red-500'],
-    [-50, 'Le bien se paie presque tout seul.', 'text-red-500'],
-    [-51, 'Le bien vous coûte de l’argent.', 'text-red-500'],
+    [-1, 'Le bien se paie presque tout seul.', 'text-danger-fg'],
+    [-50, 'Le bien se paie presque tout seul.', 'text-danger-fg'],
+    [-51, 'Le bien vous coûte de l’argent.', 'text-danger-fg'],
   ])('%i € a month: %s', (after, words, colour) => {
     const card = draw({ ...BLOCK, items: [item('F2', after)] })
     expect(within(card).getByText(words)).toBeVisible()
@@ -188,7 +188,7 @@ describe('the details', () => {
       ['Impôt', '−135 €'],
       ['Il vous reste', '−29 €'],
     ])
-    expect(within(month).getByText('−29 €')).toHaveClass('text-red-500')
+    expect(within(month).getByText('−29 €')).toHaveClass('text-danger-fg')
   })
 
   it.each([
@@ -418,7 +418,7 @@ describe('the tax regimes', () => {
     const [first, , , kept] = within(list).getAllByRole('listitem')
     expect(kept).toHaveAttribute('aria-current', 'true')
     expect(first).not.toHaveAttribute('aria-current')
-    expect(within(kept!).getByText('−149 €')).toHaveClass('text-red-500')
+    expect(within(kept!).getByText('−149 €')).toHaveClass('text-danger-fg')
     expect(within(held).getByText('Impossible ici : nu micro, LMNP micro.')).toBeVisible()
   })
 
@@ -500,7 +500,7 @@ describe('several properties', () => {
       'Ce qu’il vous reste chaque mois',
     )
     expect(lines(card)).toEqual(['C+60 €›', 'B+12 €›', 'D+12 €›', 'A−149 €›'])
-    expect(within(article('A')).getByText('−149 €')).toHaveClass('text-red-500')
+    expect(within(article('A')).getByText('−149 €')).toHaveClass('text-danger-fg')
   })
 
   it('open on a click, one by one, with the way to the ad', async () => {

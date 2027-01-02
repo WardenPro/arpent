@@ -34,7 +34,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -43,8 +42,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from .commune_names import reference_names_sql
+from .duck import town_key
 from .store import department_from_zipcode
-from .text import fold
 
 log = logging.getLogger(__name__)
 
@@ -53,12 +53,6 @@ log = logging.getLogger(__name__)
 POINT_MARGIN_DEG = 0.01
 
 _ARRONDISSEMENT = re.compile(r"\s+\d+\s*(?:er|e|eme)?\s+arrondissement$")
-_CEDEX = re.compile(r"\s+cedex(?:\s+\d+)?$")
-# leboncoin writes its town with the postcode, and often the neighbourhood,
-# after it: « Thonon-les-Bains 74200 Ouest », « Bonneville 74130 ». The town is
-# what comes before the postcode. Seen in prod: half of the ads unresolved.
-_POSTCODE_TAIL = re.compile(r"\s+\d{5}(?:\s.*)?$")
-_SAINT = re.compile(r"\b(st|ste)\b")
 
 Resolve = Callable[[Optional[str], Optional[str], Optional[float], Optional[float]],
                    Optional[str]]
@@ -66,13 +60,12 @@ Resolve = Callable[[Optional[str], Optional[str], Optional[float], Optional[floa
 
 def normalize_name(name: Optional[str]) -> str:
     """The form both sides are compared in: « Saint-Étienne » = « st etienne »,
-    « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon »."""
-    s = fold(name).replace("-", " ").replace("'", " ")
-    s = " ".join(s.split())
-    s = _POSTCODE_TAIL.sub("", s)
-    s = _ARRONDISSEMENT.sub("", s)
-    s = _CEDEX.sub("", s)
-    return _SAINT.sub(lambda m: "saint" if m.group(1) == "st" else "sainte", s)
+    « Paris 15e Arrondissement » = « Paris », « Thonon 74200 Ouest » = « thonon ».
+
+    The town of an ad (`duck.town_key`: no postcode, neighbourhood or « CEDEX »,
+    « St » spelled out, « Vandœuvre » = « vandoeuvre »), with an arrondissement
+    read as its city: the commune index knows a city by its own name."""
+    return _ARRONDISSEMENT.sub("", town_key(name))
 
 
 def department_of(code: str) -> str:
@@ -143,20 +136,33 @@ class CommuneIndex:
         return None
 
 
-_INDEX_SQL = """
-SELECT {postcode} AS code_postal, code_commune, any_value(nom_commune) AS nom,
-       min(latitude) AS s, max(latitude) AS n, min(longitude) AS w, max(longitude) AS e
-FROM dvf
-WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL
-GROUP BY 1, 2
-"""
+# One pass over the sales. The name of a code is then counted over all its
+# postcodes and spellings (commune_names.py).
+_NAMES_SQL = reference_names_sql(source="seen", sales="sum(n)", day="latest")
+_INDEX_SQL = f"""
+WITH seen AS MATERIALIZED (
+    SELECT {{postcode}} AS code_postal, code_commune, nom_commune,
+           count(*) AS n, max(date_mutation) AS latest,
+           min(latitude) AS s, max(latitude) AS n_, min(longitude) AS w, max(longitude) AS e
+    FROM dvf
+    WHERE code_commune IS NOT NULL AND nom_commune IS NOT NULL
+    GROUP BY 1, 2, 3
+)
+SELECT code_postal, code_commune, names.nom_commune AS nom,
+       min(s) AS s, max(n_) AS n, min(w) AS w, max(e) AS e
+FROM seen JOIN ({_NAMES_SQL}) AS names USING (code_commune)
+GROUP BY 1, 2, 3
+"""  # nosec B608 — constants
 
 
 def build_index(dvf_path: str) -> CommuneIndex:
     """One pass over DVF: a few seconds on the full table, then cached."""
-    import duckdb
+    from . import duck
 
-    con = duckdb.connect(dvf_path, read_only=True)
+    # On the process's one connection to the file: a connection of its own,
+    # opened after a rebuild while the map still read the replaced file, was
+    # handed that file by DuckDB, and kept it alive for the next open.
+    con = duck.reader(dvf_path)
     try:
         cols = {r[0] for r in con.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'dvf'"
@@ -241,31 +247,36 @@ def backfill(path: Optional[Path] = None, *, limit: int = 50_000,
                ORDER BY last_seen_at DESC LIMIT ?""",
             (int(limit),),
         ).fetchall()
-        pending: list[tuple[str, str]] = []
-        for r in rows:
-            report["seen"] += 1
-            code = resolve(r["zipcode"], r["city"], r["lat"], r["lng"])
-            if code is None:
-                report["unresolved"] += 1
-                continue
-            pending.append((code, r["id"]))
-            if len(pending) >= batch:
-                report["filled"] += _write(conn, pending)
-                pending = []
-        report["filled"] += _write(conn, pending)
+    pending: list[tuple[str, str]] = []
+    for r in rows:
+        report["seen"] += 1
+        # equivalent mutant (4): sqlite3.Row finds a column whatever its case
+        code = resolve(r["zipcode"], r["city"], r["lat"], r["lng"])
+        if code is None:
+            report["unresolved"] += 1
+            continue
+        # equivalent mutant: sqlite3.Row finds a column whatever its case
+        pending.append((code, r["id"]))
+        if len(pending) >= batch:
+            report["filled"] += _write(db, pending)
+            pending = []
+    report["filled"] += _write(db, pending)
     log.info("insee backfill: %(seen)d read, %(filled)d filled, %(unresolved)d left NULL",
              report)
     log.info("insee backfill: %.1f s", time.monotonic() - started)
     return report
 
 
-def _write(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> int:
+def _write(db: Path, pending: list[tuple[str, str]]) -> int:
+    from . import store
+
     if not pending:
         return 0
-    cur = conn.executemany(
-        "UPDATE listings SET insee_code = ? WHERE id = ? AND insee_code IS NULL", pending)
-    conn.commit()
-    return cur.rowcount
+    with store._connect(db, write=True) as conn:
+        return conn.executemany(
+            # equivalent mutant: SQL keywords and column names are case-insensitive
+            "UPDATE listings SET insee_code = ? WHERE id = ? AND insee_code IS NULL",
+            pending).rowcount
 
 
 def main(argv: Optional[list[str]] = None) -> int:

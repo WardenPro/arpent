@@ -35,13 +35,15 @@ def _start_session(db: Session, request: Request, response: Response, user: User
 def login(body: LoginIn, request: Request, response: Response, db: DB) -> Any:
     ip = auth.client_ip(request)
     keys = (f"ip:{ip}", f"email:{body.email.strip().lower()}")
-    if ratelimit.LOGIN.blocked(*keys):
+    # Counted before the password is verified, not after it failed: of the
+    # guesses that arrive at the same instant, only `limit` get verified. A
+    # failure leaves its attempt counted; a success clears the windows.
+    if not ratelimit.LOGIN.take(*keys):
         accounts.audit(db, "login_throttled", ip=ip)
         db.commit()
         raise HTTPException(status_code=429, detail="trop de tentatives, réessayez dans quelques minutes")
     user = accounts.authenticate(db, body.email, body.password)
     if user is None:
-        ratelimit.LOGIN.hit(*keys)
         accounts.audit(db, "login_failed", ip=ip)
         db.commit()
         # Same message for an unknown e-mail and a wrong password.
@@ -67,9 +69,8 @@ def logout(request: Request, response: Response, db: DB) -> None:
 def _check_link_rate(request: Request) -> str:
     ip = auth.client_ip(request)
     key = f"ip:{ip}"
-    if ratelimit.REGISTER.blocked(key):
+    if not ratelimit.REGISTER.take(key):
         raise HTTPException(status_code=429, detail="trop de tentatives")
-    ratelimit.REGISTER.hit(key)
     return ip
 
 

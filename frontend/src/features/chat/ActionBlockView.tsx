@@ -292,7 +292,7 @@ function Card({ icon: Icon, view, ready, unread, change, name, about, children }
           {children}
         </div>
         {(change.error || unread) && (
-          <p role="alert" className="mt-2 text-xs text-red-500">
+          <p role="alert" className="mt-2 text-xs text-danger-fg">
             {change.error
               ? `Rien n’a changé : ${change.error.message}`
               : 'Votre compte n’a pas pu être relu : rechargez la page.'}

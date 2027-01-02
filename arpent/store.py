@@ -28,10 +28,11 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from . import paths
+from . import dblock, paths, wordindex
 from .filters import furnished_from_text, site_furnished
+from .hedonic import car_fold
 from .schemas import Listing
-from .scoring import SALE_RULES, sale_mark
+from .scoring import UNREAD_WORDS_SQL, sale_mark
 from .text import fold
 
 _log = logging.getLogger(__name__)
@@ -275,7 +276,8 @@ END;
 # v10: sale_read, whether the text of a sale says its price compares with no other.
 # v11: full_text, whether the description is the whole one of the ad's own page.
 # v12: the last complete reading of an area, which a partial one used to erase.
-SCHEMA_VERSION = 12
+# v13: word_stale and its triggers, the ads whose words the index has yet to read (wordindex.py).
+SCHEMA_VERSION = 13
 
 
 def _ensure_dir(path: Path) -> None:
@@ -342,19 +344,28 @@ def _add_furnished(conn: sqlite3.Connection) -> None:
                      [r for r in read if r[0] is not None])
 
 
-def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> None:
+def _read_sales(conn: sqlite3.Connection, ids: Optional[Iterable[str]] = None) -> int:
     """Read the words of the sales not read yet, or read with other rules: all of them,
-    or those of `ids`. An ad left out is not wrong, only slower: `web.data.comparable_sql`
-    then reads it at every search."""
+    or those of `ids`; returns how many. Until then a sale compares with no other
+    (`duck.comparable_sql`): its price is in no median."""
     # equivalent mutant: SQL keywords and column names are case-insensitive
     unread = ("SELECT id, title, description FROM listings WHERE kind = 'for_sale' "
-              # equivalent mutant: SQL keywords and column names are case-insensitive
-              "AND coalesce(substr(sale_read, 1, 8), '') <> ?")
-    rows = (conn.execute(unread, (SALE_RULES,)) if ids is None else
-            (r for i in ids for r in conn.execute(f"{unread} AND id = ?", (SALE_RULES, i))))
+              f"AND {UNREAD_WORDS_SQL}")
+    rows = (conn.execute(unread) if ids is None else
+            (r for i in ids for r in conn.execute(f"{unread} AND id = ?", (i,))))
     marks = [(sale_mark(title, description), i) for i, title, description in rows]
     # equivalent mutant: SQL keywords and column names are case-insensitive
     conn.executemany("UPDATE listings SET sale_read = ? WHERE id = ?", marks)
+    return len(marks)
+
+
+def read_sales(*, path: Optional[Path] = None) -> int:
+    """Read the sales no write read (`_read_sales`): words changed by a program that
+    does not read them, an older build still running during a deployment say."""
+    # Locked before the words are read: changed between that and the mark, they
+    # would keep the mark of the old ones.
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
+        return _read_sales(conn)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -508,18 +519,44 @@ def _migrate_price_history(conn: sqlite3.Connection) -> None:
         _log.info("price_history: %d timestamps converted from ns to seconds", ns)
 
 
-@contextmanager
-def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
-    _ensure_dir(path)
+@lru_cache(maxsize=4096)
+def town_key(name: Optional[str]) -> str:
+    """`duck.town_key`, the town of an ad or of a search (« Saint-Étienne 42000
+    Centre » and « st etienne » alike), kept per label: an area read asks it
+    for every ad of a site. Also the SQL function `town_key` of every
+    connection, so that no column and no schema version stores the key.
+    """
+    # Lazy: duck imports this module.
+    from .duck import town_key as key
+
+    return key(name)
+
+
+# How long for a lock another program holds on the file, and the longest pause between
+# two tries for it.
+_BUSY_WAIT_S = 30.0
+_LONGEST_PAUSE_S = 0.1
+_clock, _sleep = time.monotonic, time.sleep
+
+
+def _open(path: Path, write: bool) -> sqlite3.Connection:
+    """One try at opening the file, which waits for no other program: it raises
+    "database is locked" when one holds a lock it needs. With `write`, the
+    connection comes with the write lock taken."""
     existed = path.is_file() and path.stat().st_size > 0
-    conn = sqlite3.connect(str(path), timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    # SQLite's own UPPER/LOWER are ASCII-only, so 'CITROËN' and 'citroen' stay
-    # different strings however you case them. `fold` is the same normal form
-    # the Python matcher uses (see text.fold), which keeps a cohort query and
-    # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
-    conn.create_function("fold", 1, fold, deterministic=True)
+    conn = sqlite3.connect(str(path), timeout=0)
     try:
+        conn.row_factory = sqlite3.Row
+        # SQLite's own UPPER/LOWER are ASCII-only, so 'CITROËN' and 'citroen' stay
+        # different strings however you case them. `fold` is the same normal form
+        # the Python matcher uses (see text.fold), which keeps a cohort query and
+        # a post-fetch filter agreeing on what "Citroen" or "electrique" means.
+        # equivalent mutant: SQL function names are case-insensitive
+        conn.create_function("fold", 1, fold, deterministic=True)
+        # equivalent mutant: SQL function names are case-insensitive
+        conn.create_function("town_key", 1, town_key, deterministic=True)
+        # equivalent mutant: SQL function names are case-insensitive
+        conn.create_function("car_fold", 1, car_fold, deterministic=True)  # a brand, a model
         # Of two programs creating the file at once, SQLite refuses one without waiting. The
         # mode is the file's, so the other one sets it for both, or else the next opening.
         with suppress(sqlite3.OperationalError):
@@ -537,6 +574,8 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
             conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA}")
             if existed:
                 _migrate(conn)
+            # After _migrate: an ad stale here has every column the index reads.
+            wordindex.ensure(conn)
             # After _migrate: the view reads last_observed_at, which the
             # migration may have just added. Creating it first would work
             # (SQLite resolves view bodies lazily) but would leave a window
@@ -548,11 +587,82 @@ def _connect(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
                 # equivalent mutant: SQL keywords and column names are case-insensitive
                 f"BEGIN IMMEDIATE;{_VIEWS}PRAGMA user_version = {int(SCHEMA_VERSION)};COMMIT;")
             _initialized.add(key)
+        if write:
+            # equivalent mutant: SQL keywords are case-insensitive
+            conn.execute("BEGIN IMMEDIATE")
+        # What is still to wait for (a WAL being recovered) is waited for in SQLite.
+        conn.execute(f"PRAGMA busy_timeout={int(_BUSY_WAIT_S * 1000)}")
+    except BaseException:
+        conn.close()  # rolls back what was not committed
+        raise
+    return conn
+
+
+def _open_held(path: Path, write: bool) -> tuple[sqlite3.Connection, int]:
+    """`_open`, tried until it goes through, with the `sqlite3` side of the file held
+    (dblock) and what releases it.
+
+    Another program's lock is waited for with the side given back and the file
+    closed: waiting in SQLite would keep this process's map from being read all
+    that time (dblock.py).
+    """
+    deadline = _clock() + _BUSY_WAIT_S
+    pause = 0.001
+    while True:
+        side = dblock.acquire(dblock.PYTHON)
+        try:
+            return _open(path, write), side
+        except BaseException as e:
+            dblock.release(dblock.PYTHON, side)
+            # equivalent mutant: for what has no code, 0 and 1 both say it is not busy
+            busy = getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
+            if not busy or _clock() >= deadline:
+                raise
+        _sleep(pause)
+        pause = min(2 * pause, _LONGEST_PAUSE_S)
+
+
+@contextmanager
+def _connect(path: Path = _DEFAULT_PATH, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    """The file, created and migrated if need be; committed on the way out.
+
+    Whoever writes says `write`: the write lock is then taken on the way in, where
+    waiting for another program holds nothing up (`_open_held`). Without it, the
+    first write statement waits inside SQLite and the map of this process with it.
+    """
+    _ensure_dir(path)
+    conn, side = _open_held(path, write)
+    try:
         yield conn
         conn.commit()
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+        dblock.release(dblock.PYTHON, side)
+
+
+# How long a reader waits for a file being created or checkpointed. In WAL, a
+# writer in the middle of a transaction does not make it wait at all.
+_READ_WAIT_S = 5.0
+
+
+@dblock.python_side
+@contextmanager
+def reading(path: Path = _DEFAULT_PATH) -> Iterator[sqlite3.Connection]:
+    """The file as it is, for a query that only reads columns every version has.
+
+    Unlike `_connect`, this neither creates nor migrates the file and can take
+    no write lock on it: what a page of the site asks on every display must
+    not wait for the worker's transaction, nor be the one that migrates.
+    Raises sqlite3.OperationalError when the file is not there.
+    """
+    conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True,
+                           timeout=_READ_WAIT_S)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
     finally:
         conn.close()
 
@@ -837,7 +947,7 @@ def upsert_listings(
     _fill_insee(rows)
     _fill_proximity(rows)
     now = int(time.time())
-    with _connect(path) as conn:
+    with _connect(path, write=True) as conn:
         for row in rows:
             existing = conn.execute(
                 # equivalent mutant: SQL keywords and column names are case-insensitive
@@ -865,7 +975,24 @@ def upsert_listings(
             if _record_price(conn, row["id"], row["price"], existing, now):
                 price_changed += 1
         _read_sales(conn, [row["id"] for row in rows])
+        # Last: the index commits before this transaction does, and one undone
+        # after that would have the whole index written again.
+        wordindex.drain(conn, path)
     return {"inserted": inserted, "updated": updated, "price_changed": price_changed}
+
+
+def index_words(*, path: Optional[Path] = None) -> int:
+    """Index the words of every ad not indexed yet (wordindex.py); returns how many.
+
+    A batch per transaction: after a migration, which leaves every ad to
+    index, no other writer waits for more than one batch."""
+    total = 0
+    while True:
+        with _connect(path or _DEFAULT_PATH, write=True) as conn:
+            done = wordindex.drain(conn, path or _DEFAULT_PATH)
+        if not done:
+            return total
+        total += done
 
 
 def id_at(url: str, *, path: Path = _DEFAULT_PATH) -> Optional[str]:
@@ -902,11 +1029,14 @@ def query_cohort_cars(
         "kind='car'", "price IS NOT NULL",
         "year IS NOT NULL", "mileage_km IS NOT NULL",
         "last_seen_at >= ?",
-        "fold(brand)=fold(?)",
+        # equivalent mutant: SQL column and function names are case-insensitive
+        "car_fold(brand)=car_fold(?)",
     ]
     params: list[Any] = [since, brand]
     if model:
-        where.append("fold(model) LIKE fold(?)"); params.append(f"%{model}%")
+        # instr, not LIKE: a « % » or « _ » of the model asked for is that character.
+        # equivalent mutant: SQL column and function names are case-insensitive
+        where.append("instr(car_fold(model), car_fold(?))"); params.append(model)
     if year_min is not None:
         where.append("year >= ?"); params.append(year_min)
     if year_max is not None:
@@ -914,7 +1044,8 @@ def query_cohort_cars(
     if mileage_max is not None:
         where.append("mileage_km <= ?"); params.append(mileage_max)
     if fuel:
-        where.append("fold(fuel) LIKE fold(?)"); params.append(f"%{fuel}%")
+        # equivalent mutant: SQL column and function names are case-insensitive
+        where.append("instr(fold(fuel), fold(?))"); params.append(fuel)
     if geo:
         if geo.get("department"):
             where.append("department = ?"); params.append(geo["department"])
@@ -969,7 +1100,10 @@ def query_cohort_immo(
     if zipcode:
         where.append("zipcode = ?"); params.append(zipcode)
     elif city:
-        where.append("LOWER(city) = LOWER(?)"); params.append(city)
+        # The site's label (« Épinal 88000 Centre ») against the town as asked.
+        # NULLIF: a name with no key (« - ») is not the ads that carry no town.
+        # equivalent mutant: SQLite ignores the case of a function and of a column
+        where.append("nullif(town_key(city), '') = ?"); params.append(town_key(city))
     elif department:
         where.append("department = ?"); params.append(department)
     if surface_min is not None:
@@ -1130,7 +1264,7 @@ def cache_get(key: str, *, path: Optional[Path] = None) -> Optional[tuple[str, f
 
 def cache_set(key: str, value: str, expires_at: float, *, path: Optional[Path] = None) -> None:
     """Store JSON text under `key` until `expires_at` (unix seconds)."""
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         conn.execute(
             "INSERT INTO kv_cache(key, expires_at, value) VALUES(?,?,?) "
             "ON CONFLICT(key) DO UPDATE SET "
@@ -1141,7 +1275,7 @@ def cache_set(key: str, value: str, expires_at: float, *, path: Optional[Path] =
 
 def cache_purge_expired(*, path: Optional[Path] = None) -> int:
     """Drop expired rows. Returns how many were removed."""
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         return conn.execute(
             "DELETE FROM kv_cache WHERE expires_at<=?", (time.time(),)
         ).rowcount
@@ -1184,7 +1318,7 @@ def spend_add(
     """
     if unlocker_requests <= 0 and proxy_bytes <= 0:
         return
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         conn.execute(
             "INSERT INTO spend(day, unlocker_requests, proxy_bytes, updated_at) "
             "VALUES(?,?,?,?) "
@@ -1226,7 +1360,7 @@ def spend_history(*, days: int = 14, path: Optional[Path] = None) -> list[dict]:
 
 def spend_clear(*, path: Optional[Path] = None) -> None:
     """Wipe the usage table. For tests; the server never calls this."""
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         conn.execute("DELETE FROM spend")
 
 
@@ -1252,7 +1386,7 @@ def sweep_record(
     read whole that day."""
     at = float(swept_at if swept_at is not None else time.time())
     full = (at, total, scanned) if complete else (None, None, None)
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         conn.execute(
             "INSERT INTO area_sweeps(site, kind, area_kind, area_value, scope, query,"
             # equivalent mutant: SQL keywords and column names are case-insensitive
@@ -1300,7 +1434,7 @@ def lease_acquire(key: str, owner: str, ttl_s: float, *, path: Optional[Path] = 
     the winner's row alone.
     """
     now = time.time()
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         conn.execute(
             "INSERT INTO search_leases(key, owner, expires_at) VALUES(?,?,?)"
             " ON CONFLICT(key) DO UPDATE SET owner=excluded.owner,"
@@ -1314,7 +1448,7 @@ def lease_acquire(key: str, owner: str, ttl_s: float, *, path: Optional[Path] = 
 
 def lease_release(key: str, owner: str, *, path: Optional[Path] = None) -> None:
     """Give the lease back — only if `owner` still holds it."""
-    with _connect(path or _DEFAULT_PATH) as conn:
+    with _connect(path or _DEFAULT_PATH, write=True) as conn:
         conn.execute("DELETE FROM search_leases WHERE key=? AND owner=?", (key, owner))
 
 
@@ -1378,7 +1512,7 @@ def mark_missing(
         clause += f" AND id NOT IN ({ph})"
         params.extend(seen_ids)
 
-    with _connect(path) as conn:
+    with _connect(path, write=True) as conn:
         would = conn.execute(
             f"SELECT COUNT(*) c FROM listings WHERE {clause}", params
         ).fetchone()["c"]

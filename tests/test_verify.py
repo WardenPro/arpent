@@ -626,13 +626,47 @@ def test_free_port_is_free():
 
 def test_integration_needs_its_database(monkeypatch, commands):
     monkeypatch.delenv("ARPENT_TEST_POSTGRES_URL", raising=False)
+    monkeypatch.setenv("ARPENT_TEST_REDIS_URL", "redis://test")
     with pytest.raises(verify.StepFailed, match="ARPENT_TEST_POSTGRES_URL is not set: .*docs/TESTING.md"):
         verify.STEPS["integration"].run()
     assert commands == []
 
 
+def test_integration_needs_its_redis(monkeypatch, commands):
+    monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.delenv("ARPENT_TEST_REDIS_URL", raising=False)
+    with pytest.raises(verify.StepFailed, match="ARPENT_TEST_REDIS_URL is not set: .*docs/TESTING.md"):
+        verify.STEPS["integration"].run()
+    monkeypatch.setenv("ARPENT_TEST_REDIS_URL", "")
+    with pytest.raises(verify.StepFailed, match="ARPENT_TEST_REDIS_URL is not set"):
+        verify.STEPS["integration"].run()
+    assert commands == []  # nothing ran on Postgres either: the step is whole or not run
+
+
+def test_integration_runs_the_shared_store_tests_on_the_real_redis(monkeypatch, commands):
+    monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.setenv("ARPENT_TEST_REDIS_URL", "redis://test")
+    needed: list[str] = []
+    monkeypatch.setattr(verify, "need_modules", lambda *names: needed.extend(names))
+    verify.STEPS["integration"].run()
+    assert needed == ["pytest", "psycopg", "alembic", "redis"]  # told before anything runs
+    pytests = [argv[1:] for argv, kw in commands if argv[1:3] == ["-m", "pytest"]]
+    assert pytests == [["-m", "pytest", "-q", "tests/test_appdb.py", "-k", "postgres", "-rs"],
+                       ["-m", "pytest", "-q", "tests", "-k", "realredis", "-rs"]]
+
+
+def test_the_integration_job_gives_the_step_its_two_services():
+    job = _ci_jobs()["integration"]
+    assert sorted(job["services"]) == ["postgres", "redis"]
+    (step,) = [s for s in job["steps"] if "verify.py integration" in str(s.get("run"))]
+    port = job["services"]["redis"]["ports"][0].split(":")[0]
+    assert step["env"]["ARPENT_TEST_REDIS_URL"].startswith(f"redis://127.0.0.1:{port}/")
+    assert "ARPENT_TEST_POSTGRES_URL" in step["env"]
+
+
 def test_the_migration_check_never_reaches_the_developers_database(monkeypatch, commands):
     monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.setenv("ARPENT_TEST_REDIS_URL", "redis://test")
     monkeypatch.setenv("ARPENT_APP_DB_URL", "postgresql+psycopg://real")
     verify.STEPS["integration"].run()
     migrations = [kw.get("env") for argv, kw in commands if "-c" in argv]
@@ -678,6 +712,7 @@ def every_step_can_run(monkeypatch):
     monkeypatch.setattr(verify, "front_coverage", lambda path: "")
     monkeypatch.setattr(verify, "smoke", lambda wheel, work: None)
     monkeypatch.setenv("ARPENT_TEST_POSTGRES_URL", "postgresql+psycopg://test")
+    monkeypatch.setenv("ARPENT_TEST_REDIS_URL", "redis://test")
     return ran
 
 
@@ -801,6 +836,12 @@ def test_each_dockerfile_linted_is_named_in_the_log(every_step_can_run):
     verify.STEPS["lint-workflows"].run()
     labels = [kw.get("label") or "" for argv, kw in every_step_can_run if kw.get("stdin") is not None]
     assert [label.rsplit(" < ", 1)[-1] for label in labels] == list(verify.DOCKERFILES)
+
+
+def test_every_tracked_dockerfile_is_linted():
+    tracked = subprocess.run(["git", "ls-files", "*Dockerfile*"], cwd=ROOT, check=True,
+                             capture_output=True, text=True).stdout.split()
+    assert sorted(verify.DOCKERFILES) == sorted(tracked)
 
 
 def test_the_coverage_lines_reach_the_summary(monkeypatch, every_step_can_run):

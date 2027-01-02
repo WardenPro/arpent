@@ -103,7 +103,8 @@ describe('SplitPanel', () => {
     ['Alt', { altKey: true }],
   ])('leaves a click with %s to the browser: a new tab, not the panel', async (_name, init) => {
     const { panel, link, list } = await open()
-    fireEvent.click(link('a1'), init)
+    // Not prevented: the browser still gets to open its tab (jsdom cannot, and says so).
+    expect(fireEvent.click(link('a1'), init)).toBe(true)
     expect(list()).not.toHaveClass('invisible')
     expect(panel.queryByRole('status', { name: 'Chargement de l’annonce' })).not.toBeInTheDocument()
   })

@@ -10,11 +10,13 @@ import functools
 import json
 import sqlite3
 import time
+from contextlib import closing
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import HealthCheck, given, settings, strategies as st
 from pydantic import ValidationError
 
+from arpent import store
 from arpent.tools import cache_search, keywords
 from arpent.tools.cache_search import CacheQuery
 
@@ -60,11 +62,15 @@ def explorer(world):  # noqa: F811 — pytest fixture injection
         f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", EXPLORER_ADS
     )
     conn.execute("UPDATE listings SET images = '{not json' WHERE id = 'bad-images'")
+    store._read_sales(conn)  # as `upsert_listings` does: an unread sale is in no median
     conn.commit()
     conn.close()
     cache_search._has_images_column.cache_clear()
     yield world
     cache_search._has_images_column.cache_clear()
+
+
+_QUERY = cache_search.query
 
 
 def ids(result):
@@ -91,8 +97,58 @@ def test_keyword_pattern_reads_like_a_person(text, hit):
 
 def test_terms_fold_and_cap():
     assert keywords.terms("Vue Mer, Piscine") == [["vue", "mer"], ["piscine"]]
+    assert keywords.terms("Cœur, ŒUVRE Lætitia Ǽ") == [["coeur"], ["oeuvre", "laetitia", "ae"]]
     assert keywords.terms("   ,  ") == []
     assert len(keywords.terms(",".join(["a"] * 50))) == keywords.MAX_TERMS
+
+
+def test_the_query_and_the_text_spell_ligatures_alike():
+    from arpent import text, wordindex
+
+    from .test_wordindex import with_shortcut
+
+    assert wordindex.folded("  CŒUR  d'Ægir ") == "  coeur  d'aegir "
+    assert keywords.terms("  CŒUR  d'Ægir ") == [["coeur", "d", "aegir"]]
+    # `fold` itself keeps them: the labels and names compared with it are stored that way.
+    assert text.fold("Cœur") == "cœur"
+    assert text.sql_fold_spelled("x") == with_shortcut("x")
+    assert keywords.HAYSTACK == text.sql_fold_spelled(
+        "coalesce(title, '') || ' ' || coalesce(description, '')")
+
+
+@pytest.mark.parametrize("kind", ["for_sale", "for_rent"])
+def test_a_keyword_search_reads_the_texts_once_whatever_the_page(explorer, monkeypatch, kind):
+    """One scan counts the matches and picks the ads, which are then read by key."""
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+        conn.executemany(
+            f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+            [tuple({"id": f"key-{i}", "kind": kind, "last_seen_at": 1_000 + i // 2,
+                    "price": 100_000 + i}.get(c.strip(), v)
+                   for c, v in zip(_COLUMNS.split(","), EXPLORER_ADS[0], strict=True))
+             for i in range(7)])
+    reads = []
+    monkeypatch.setattr(cache_search, "query",
+                        lambda sql, params=(): reads.append("regexp_matches" in sql) or _QUERY(sql, params))
+
+    def search(**asked):
+        reads.clear()
+        out = cache_search.search(CacheQuery(kind=kind, q="vue mer", **asked))
+        return out, sum(reads)
+
+    whole = [f"key-{i}" for i in (6, 4, 5, 2, 3, 0, 1)]
+    first, n = search(page_size=3)
+    assert n == 1
+    pages = [search(page_size=3, page=page) for page in range(2, 9)]
+    found = ids(first) + [i for out, _ in pages for i in ids(out)]
+    assert [i for i in found if i.startswith("key-")] == whole
+    assert len(found) == len(set(found)) == first["total"] and len(ids(first)) == 3
+    assert [n for _, n in pages] == [1] * 7
+    totals = ("total", "median_price", "median_ppsqm", "unread_sales", "ranked_within")
+    assert all([out[k] for k in totals] == [first[k] for k in totals] for out, _ in pages)
+    cheapest, n = search(sort="price_asc", page_size=50)
+    prices = [ad["price"] for ad in cheapest["listings"]]
+    assert n == 1 and prices == sorted(prices) and sorted(ids(cheapest)) == sorted(found)
+    assert cache_search.search(CacheQuery(kind=kind, q="introuvable"))["listings"] == []
 
 
 def test_long_excerpts_preserve_separate_matches_in_source_order():
@@ -111,7 +167,8 @@ def test_excerpt_limits_preserve_short_text_and_compact_whitespace_only_if_neede
     assert keywords.excerpt("1234567890", None, 8) == "1234567…"
 
 
-@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150])
+@pytest.mark.parametrize("prefix", ["a\u0301 " * 900, "ﬂ" * 800, "salle à manger " * 150,
+                                    "œ" * 800, "Æ " * 450])
 def test_excerpt_points_into_the_original_text_after_folding(prefix):
     detail = "Sans piscine. "
     text = prefix + " " + detail + "Jardin. " * 200
@@ -119,6 +176,18 @@ def test_excerpt_points_into_the_original_text_after_folding(prefix):
     assert detail in result and len(result) <= 500
     text = prefix + " piscine"
     assert keywords._matches(text, "piscine") == [(len(text), len(prefix) + 1)]
+
+
+def test_a_ligature_reads_as_its_letters_in_titles_and_excerpts():
+    assert keywords.title_hits("Coup de cœur", "coeur, coup de cœur, c, ur") == 2
+    assert keywords.title_hits("Coup de coeur à Ægir", "cœur, aegir, æ") == 2
+    passage = "Un vrai coup de cœur : chef-d'œuvre signé."
+    text = "Début. " * 300 + passage + " Jardin." * 300
+    for q in ("coeur", "cœur", "chef d oeuvre", "Œuvre"):
+        assert passage in keywords.excerpt(text, q, 300), q
+    assert passage not in keywords.excerpt(text, "ur", 300)
+    (end, start), = keywords._matches(text, "coeur")
+    assert text[start:end].strip() == "cœur"
 
 
 def test_excerpt_spends_space_on_distinct_passages_only():
@@ -190,7 +259,8 @@ def test_any_query_yields_metacharacter_free_patterns(q):
         assert all(w.isalnum() or "_" in w for w in words)
         assert len(words) <= keywords.MAX_WORDS
     sql, params = keywords.keyword_sql(q)
-    assert sql.count("?") == len(params) <= keywords.MAX_TERMS
+    # With an index: the ads it found, the ads it cannot answer for, and the patterns twice.
+    assert sql.count("?") == len(params) <= 2 * keywords.MAX_TERMS + 2
 
 
 # ------------------------------------------------------------ validation
@@ -322,7 +392,7 @@ async def test_mcp_tool_wraps_the_same_search(explorer):
 async def test_the_search_the_assistant_runs_keeps_one_side_of_the_rentals(explorer, furnished, found):
     """The search form's `furnished`, once the model passes it on."""
     from arpent import server
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.executemany(
             "INSERT INTO listings (id, site, kind, property_type, price, surface, furnished, "
             "first_seen_at, last_seen_at) VALUES (?, 'leboncoin', 'for_rent', 'apartment', 700, "
@@ -347,7 +417,7 @@ async def test_chat_reads_every_listing_including_late_matches(explorer):
     photos = [f"https://example.org/{i}/" + "a" * 250 for i in range(20)]
     ads = [_ad(f"p{i}", 85_000 + i, title="Jardin", desc=intro * 180 + details, images=photos)
            for i in range(10)]
-    with sqlite3.connect(explorer / "listings.db") as db:
+    with closing(sqlite3.connect(explorer / "listings.db")) as db, db:
         db.executemany(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})", ads)
     filters = {"q": "piscine", "sort": "relevance"}
     page = cache_search.search(CacheQuery(**filters, page_size=10))
@@ -374,7 +444,7 @@ async def test_hunter_can_read_the_complete_description_in_parts(explorer):
     from arpent.assistant.mcp_bridge import ToolBox, ToolPolicy
 
     body = 'Maison. "Jardin".\n' * 700 + "Taxe foncière : 900 €."
-    with sqlite3.connect(explorer / "listings.db") as db:
+    with closing(sqlite3.connect(explorer / "listings.db")) as db, db:
         db.execute("UPDATE listings SET description=? WHERE id='seaview'", (body,))
     hunter = agents.specialist("chasseur-affaires")
     policy = ToolPolicy(allowlist=frozenset(hunter.tools))
@@ -562,3 +632,206 @@ def test_the_description_of_the_facts_is_cut(explorer, monkeypatch):
     assert found["description"] == "Superbe vu"
     # The facts are read on the whole text, not on the cut one.
     assert found["facts"]["lots"] == []
+
+
+def test_reading_the_prices_takes_no_write_lock_and_migrates_nothing(tmp_path, monkeypatch):
+    """The sidebar asks them on every page: a writer in the middle of a
+    transaction does not make it wait, and a file an older build left stays as
+    it is until a writer opens it."""
+    from arpent import store
+
+    path = tmp_path / "listings.db"
+    monkeypatch.setattr(store, "_DEFAULT_PATH", path)
+    assert cache_search.prices_now(["a"]) == {}
+    assert not path.exists()
+
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.executescript(store._SCHEMA + store._VIEWS)
+    writer.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                   _ad("a", 100_000, title="Vue mer"))
+    writer.execute("PRAGMA user_version = 12")
+
+    def shape():
+        with store.reading(path) as conn:
+            return (conn.execute("PRAGMA user_version").fetchone()[0],
+                    sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master")))
+
+    before = shape()
+    assert before[0] == 12 and "word_stale" not in before[1]
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("UPDATE listings SET price = 1")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect",
+                      lambda *a, **k: pytest.fail("this opening waits for the writer, and migrates"))
+        try:
+            assert cache_search.prices_now(["a", "gone"]) == {
+                "a": {"id": "a", "price": 100_000.0, "last_seen_at": NOW}}
+        finally:
+            writer.execute("ROLLBACK")
+    assert shape() == before and str(path) not in store._initialized
+    with store.reading(path) as conn, pytest.raises(sqlite3.OperationalError, match="readonly"):
+        conn.execute("UPDATE listings SET price = 2")
+    writer.close()
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        with store.reading(tmp_path / "absent.db"):
+            pass
+
+
+# --------------------------------------------- the ids from the scan, the ads by key
+
+SORTS = ["recent", "relevance", "discount", "price_asc", "price_desc", "ppsqm_asc",
+         "ppsqm_desc", "surface_desc", "station_asc", "school_asc"]
+_BY_KEY = cache_search._by_key
+
+_ads = st.lists(st.fixed_dictionaries({
+    "kind": st.sampled_from(["for_sale", "for_rent"]),
+    # Few values, so that the ads tie and the id decides.
+    "price": st.sampled_from([None, 1.0, 90_000.0, 90_000.5, 250_000.0]),
+    "surface": st.sampled_from([None, 0.0, 33.3, 50.0]),
+    "rooms": st.sampled_from([None, 0, 3]),
+    "furnished": st.sampled_from([None, 0, 1]),
+    "title": st.sampled_from([None, "", "Vue mer", "vue\x00 mer", "Étage élevé, 65 m²"]),
+    "description": st.sampled_from([None, "", "Belle vue sur la mer.\nViager", "a\x00b " * 200]),
+    "images": st.sampled_from([None, json.dumps(PHOTOS), "{not json"]),
+    "station_m": st.sampled_from([None, 80, 900]),
+    "ecole_m": st.sampled_from([None, 120]),
+    "last_seen_at": st.sampled_from([NOW, NOW - 1]),
+}), max_size=12)
+
+
+def _put(path, ads):
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DELETE FROM listings WHERE id LIKE 'k%'")
+        for i, ad in enumerate(ads):
+            row = {"id": f"k{i}", "site": "leboncoin", "url": "u", "first_seen_at": NOW,
+                   "property_type": "apartment", "city": "Nancy", "lat": LAT, "lng": LNG, **ad}
+            conn.execute(f"INSERT INTO listings ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+                         tuple(row.values()))
+        store._read_sales(conn)
+
+
+def _through_the_scan(cq):
+    """The answer with every ad read whole by the scan, as before the key read."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cache_search, "_by_key", lambda picked: [])
+        return cache_search.search(cq, for_assistant=True)
+
+
+@pytest.mark.usefixtures("explorer")
+@settings(max_examples=examples(12), deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(ads=_ads, kind=st.sampled_from(["for_sale", "for_rent"]), sort=st.sampled_from(SORTS),
+       q=st.sampled_from([None, "vue mer"]), offset=st.integers(0, 14), size=st.sampled_from([1, 3, 20]))
+def test_the_ads_read_by_key_answer_as_the_ads_read_by_the_scan(world, ads, kind, sort, q, offset, size):  # noqa: F811
+    _put(world / "listings.db", ads)
+    cq = CacheQuery(kind=kind, sort=sort, q=q, offset=offset, page_size=size)
+    keyed, failed = [], []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cache_search, "_by_key", lambda ids: keyed.append(_BY_KEY(ids)) or keyed[-1])
+        patch.setattr(cache_search, "_rows", lambda *a: failed.append(a))
+        got = cache_search.search(cq, for_assistant=True)
+    assert not failed  # nothing moved: no second read by the scan
+    want = _through_the_scan(cq)
+    assert repr(got) == repr(want)  # repr: an int is not a float, nor a bool a 1
+    where, params = cache_search.where_clause(cq)
+    [n] = cache_search.query(f"SELECT count(*) AS n FROM lbc.listings WHERE {where}", tuple(params))
+    assert got["total"] == n["n"]
+
+
+def _old_file(path):
+    """listings.db as a build before the photos, the distances and the marks left it."""
+    with closing(sqlite3.connect(path)) as conn, conn:
+        for kind, name in conn.execute("SELECT type, name FROM sqlite_master WHERE type IN "
+                                       "('trigger', 'view', 'index') AND sql IS NOT NULL").fetchall():
+            conn.execute(f"DROP {kind} {name}")
+        for column in ("images", "furnished", "sale_read", *cache_search.PROXIMITY_COLUMNS, "proximity_at"):
+            conn.execute(f"ALTER TABLE listings DROP COLUMN {column}")
+
+
+@pytest.mark.parametrize("sort", ["recent", "relevance", "station_asc"])
+def test_an_old_file_without_the_newer_columns_is_read_by_key(explorer, monkeypatch, sort):
+    from arpent import duck
+
+    duck.close()
+    _old_file(explorer / "listings.db")
+    monkeypatch.setattr(duck, "_columns_seen", {})
+    cache_search._has_images_column.cache_clear()
+    cq = CacheQuery(sort=sort)
+    want = _through_the_scan(cq)
+    monkeypatch.setattr(cache_search, "_rows", None)  # not needed
+    got = cache_search.search(cq, for_assistant=True)
+    assert repr(got) == repr(want) and got["total"] >= len(EXPLORER_ADS)
+    assert got["listings"][0]["images"] == [] and got["listings"][0]["furnished"] is None
+
+
+DELETED = "DELETE FROM listings WHERE id = 'commerce'"
+
+
+@pytest.mark.parametrize("change, stamp_tells", [
+    (DELETED, True),
+    (DELETED, False),
+    ("UPDATE listings SET removed_at = 1 WHERE id = 'commerce'", True),
+    ("UPDATE listings SET price = 500000 WHERE id = 'commerce'", True),
+    ("UPDATE listings SET kind = 'for_rent' WHERE id = 'commerce'", True),
+])
+@pytest.mark.parametrize("sort", ["price_asc", "relevance"])
+def test_an_ad_changed_between_the_two_reads_is_not_shown_as_it_was(explorer, monkeypatch, change,
+                                                                    stamp_tells, sort):
+    """Another program writes after the ids are picked, before the ads are read."""
+    from arpent import duck
+
+    if not stamp_tells:  # a clock too coarse to tell: the ad gone is still seen
+        monkeypatch.setattr(duck, "_listings_stamp", lambda: None)
+    cq = CacheQuery(sort=sort, price_max=150_000)
+    before = cache_search.search(cq)
+    assert "commerce" in ids(before)
+
+    def written_then_read(picked):
+        with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+            conn.execute(change)
+        return _BY_KEY(picked)
+
+    monkeypatch.setattr(cache_search, "_by_key", written_then_read)
+    out = cache_search.search(cq)
+    assert ids(out) == [i for i in ids(before) if i != "commerce"]
+    assert out["total"] == before["total"]  # counted before the write
+
+
+def test_without_sqlite_query_the_ads_are_read_by_the_scan(explorer, monkeypatch):
+    """DuckDB 1.1, which pyproject.toml allows, has no `sqlite_query`."""
+    assert cache_search._has_sqlite_query()
+    want = cache_search.search(CacheQuery())
+    monkeypatch.setattr(cache_search, "_has_sqlite_query", lambda: False)
+    sent = []
+    monkeypatch.setattr(cache_search, "query",
+                        lambda sql, params=(): sent.append(sql) or _QUERY(sql, params))
+    assert cache_search.search(CacheQuery()) == want and want["listings"]
+    assert not any("sqlite_query(" in sql for sql in sent)
+
+
+@pytest.mark.parametrize("lid", ["l'annonce", "a''); DROP TABLE listings; --", "nul\x00id", "é-€ ? $1 {}"])
+def test_an_id_is_never_read_as_sql(explorer, monkeypatch, lid):
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+        conn.execute(f"INSERT INTO listings ({_COLUMNS}) VALUES ({','.join('?' * 21)})",
+                     _ad(lid, 1_000, title="Bizarre"))
+    monkeypatch.setattr(cache_search, "_rows", None)  # read by key, not by the scan
+    out = cache_search.search(CacheQuery(sort="price_asc", page_size=2))
+    assert ids(out)[0] == lid and len(ids(out)) == 2
+
+
+def test_the_columns_read_back_as_text_are_cast_as_the_file_declares_them(explorer):
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn:
+        declared = {r[1]: r[2] for r in conn.execute("PRAGMA table_info(listings)")}
+    [row] = cache_search._rows("id = ?", ["seaview"], "id ASC", 1, 0)
+    for kind, columns in (("REAL", cache_search._REALS), ("INTEGER", cache_search._INTEGERS)):
+        assert set(columns) == {c for c in row if declared[c] == kind}
+
+
+def test_a_text_badly_encoded_on_the_page_fails_as_it_did(explorer):
+    import duckdb
+
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
+        conn.execute("UPDATE listings SET description = CAST(X'76756520ff6d6572' AS TEXT) WHERE id = 'seaview'")
+    for search in (cache_search.search, _through_the_scan):
+        with pytest.raises(duckdb.InvalidInputException, match="unicode"):
+            search(CacheQuery(page_size=50))

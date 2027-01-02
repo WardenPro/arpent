@@ -265,6 +265,26 @@ def test_backfill_is_bounded_and_idempotent(ref, tmp_path):
         proximity.distance_m(*ORIGIN, *north(COLLEGE_M)), abs=1)
 
 
+def test_backfill_writes_a_batch_at_a_time(ref, tmp_path, monkeypatch):
+    batches = []
+    real = proximity._write
+
+    def write(db, pending):
+        batches.append([row[-1] for row in pending])
+        real(db, pending)
+
+    monkeypatch.setattr(proximity, "_write", write)
+    db = tmp_path / "listings.db"
+    _seed(db)
+    with store._connect(db) as conn:
+        # Far from everything, like « lyon »: two ads with nothing within reach.
+        conn.execute("INSERT INTO listings (id, site, kind, lat, lng, first_seen_at, last_seen_at)"
+                     " VALUES ('brest', 'leboncoin', 'for_sale', 48.39, -4.49, 0, 1)")
+    assert proximity.backfill(db, ref=ref, batch=2) == {"seen": 5, "filled": 3, "unresolved": 2}
+    assert batches == [["near0", "near1"], ["near2", "lyon"], ["brest"]]
+    assert _row(db, "near2")["station_m"] is not None
+
+
 def test_refresh_does_them_again_oldest_first(ref, tmp_path):
     db = tmp_path / "listings.db"
     _seed(db, n_near=2)

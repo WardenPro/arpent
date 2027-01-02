@@ -1,8 +1,9 @@
 """Starlette app serving the standalone map and the site's legacy map routes.
 
-Every DuckDB call goes through `asyncio.to_thread` — DuckDB is synchronous and
-holds the GIL for the duration of a scan, so calling it inline would stall the
-event loop and the browser's other requests with it.
+Every DuckDB call goes through `asyncio.to_thread` — DuckDB is synchronous, so
+calling it inline would stall the event loop and the browser's other requests
+with it. In their threads the reads run side by side: each takes its own
+cursor (arpent/duck.py), and DuckDB lets go of the GIL while it executes.
 """
 from __future__ import annotations
 

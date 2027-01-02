@@ -18,9 +18,10 @@ from unittest.mock import patch
 
 import pytest
 
-from arpent import market, scoring
+from arpent import duck, market, scoring, store
 from arpent.tools import cache_search, query_parse
 from arpent.tools.cache_search import CacheQuery
+from arpent.web import data
 
 from .test_cache_search import NOW, explorer, ids  # noqa: F401 — fixture re-export
 from .test_web import LAT, LNG, _rentals, world  # noqa: F401 — fixture re-export
@@ -70,6 +71,7 @@ def _insert(path, rows: list[dict]) -> None:
             f"INSERT INTO listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
             [r[c] for c in cols],
         )
+    store._read_sales(conn)  # as `upsert_listings` does: an unread sale is in no median
     conn.commit()
     conn.close()
 
@@ -395,7 +397,8 @@ def test_discount_sort_ranks_within_a_bounded_pool(reg, monkeypatch):
     assert out["ranked_within"] == 3
     assert len(out["listings"]) == 3
     assert out["total"] > 3
-    with patch.object(cache_search, "_rows", side_effect=AssertionError):
+    with patch.object(cache_search, "_by_key", side_effect=AssertionError), \
+            patch.object(cache_search, "_rows", side_effect=AssertionError):
         assert not cache_search.search(CacheQuery(sort="discount", page=2, page_size=3))["listings"]
     # À la limite exacte, aucun résultat n'est écarté.
     monkeypatch.setattr(cache_search, "RANK_POOL", out["total"])
@@ -433,27 +436,29 @@ def test_ranked_keyword_without_matches_has_empty_totals(reg):
     assert result["median_price"] is result["median_ppsqm"] is result["ranked_within"] is None
 
 
-@pytest.mark.parametrize("params, use_pool", [
-    ({}, True),
-    ({"kind": "for_rent"}, False),
-    ({"sort": "recent"}, False),
-    ({"q": None}, False),
-    ({"offset": cache_search.RANK_POOL - 1}, True),
-    ({"offset": cache_search.RANK_POOL}, False),
+@pytest.mark.parametrize("params, window", [
+    # A ranked sort asks for its pool, or nothing once the page starts past it.
+    ({}, (cache_search.RANK_POOL, 0)),
+    ({"kind": "for_rent", "offset": 40}, (cache_search.RANK_POOL, 0)),
+    ({"offset": cache_search.RANK_POOL - 1}, (cache_search.RANK_POOL, 0)),
+    ({"offset": cache_search.RANK_POOL}, (0, 0)),
+    # A SQL sort asks for its page.
+    ({"sort": "recent", "page_size": 7}, (7, 0)),
+    ({"sort": "price_asc", "page": 3}, (20, 40)),
 ])
-def test_only_ranked_sales_with_a_keyword_fetch_the_pool_in_the_summary(params, use_pool):
+def test_the_ids_asked_with_the_totals_are_those_of_the_page_or_of_the_pool(params, window):
     cq = CacheQuery(**({"sort": "relevance", "q": "piscine"} | params))
     with patch.object(cache_search, "_summary", return_value=({"total": 0}, [])) as summary:
         assert cache_search.search(cq)["listings"] == []
-    assert summary.call_args.kwargs["with_pool"] is use_pool
+    assert summary.call_args.args[3:] == window
 
 
 def test_chat_excerpts_reach_late_keywords_without_changing_explorer_cards():
     ending = "Sans piscine."
     row = _row("d", lat=None, description="Maison avec jardin. " * 400 + ending)
     cq = CacheQuery(q="piscine")
-    with patch.object(cache_search, "_summary", return_value=({"total": 1}, None)), \
-            patch.object(cache_search, "_rows", return_value=[row]):
+    with patch.object(cache_search, "_summary", return_value=({"total": 1}, [{"id": "d"}])), \
+            patch.object(cache_search, "_by_key", return_value=[row]):
         [card] = cache_search.search(cq)["listings"]
         [chat] = cache_search.search(cq, for_assistant=True)["listings"]
     assert len(card.pop("excerpt")) <= 281
@@ -933,6 +938,27 @@ def test_the_indexer_files_a_rental_under_for_rent():
     assert search_index.typed_fields(ad, {"kind": "for_rent"})["kind"] == "for_rent"
 
 
+def test_a_seloger_ad_indexed_without_a_kind_is_filed_from_its_url(tmp_path):
+    """`search` sans filtre `kind` et `get_listing` indexent une annonce SeLoger
+    d'après son adresse seule : sans type, `search_cache` ne la trouve jamais."""
+    from arpent import search_index, store
+    from arpent.schemas import Listing, SearchResult
+
+    db = tmp_path / "listings.db"
+    paths = {"sale": "achat/appartement/annecy-74/1.htm",
+             "rent": "location/appartement/annecy-74/2.htm",
+             "silent": "201234569.htm"}
+    ads = [Listing(site="seloger", id=ident, title="T2",
+                   url=f"https://www.seloger.com/annonces/{path}")
+           for ident, path in paths.items()]
+    result = SearchResult(site="seloger", query={}, listings=ads)
+    store.upsert_listings(search_index.rows(result), path=db)
+    conn = sqlite3.connect(db)
+    written = dict(conn.execute("SELECT id, kind FROM listings").fetchall())
+    conn.close()
+    assert written == {"sale": "for_sale", "rent": "for_rent", "silent": None}
+
+
 def test_the_rental_yield_counts_the_rentals_the_indexer_wrote(reg):
     """yields.py et web/data.py::cell_rent lisaient `kind = 'rental'`, une valeur
     que l'indexeur n'a jamais écrite : le rendement ne voyait aucune location."""
@@ -1131,3 +1157,64 @@ def test_the_veille_ranks_an_indexed_ad_on_its_commune(indexed_rentals, monkeypa
     monkeypatch.setattr(dossier, "risks", risks)
     asyncio.run(watch.risks_near(card))
     assert asked == ["54395"]
+
+
+@pytest.mark.parametrize("sort", [None, *data.SORTS])
+def test_ads_the_sort_cannot_tell_apart_come_by_id(reg, sort):
+    """Alike in every column a sort reads, and written in the reverse order of their
+    ids: without a last key, the file's own order says which of them the limit cuts."""
+    there = {"lat": LAT + 1.0, "lng": LNG + 1.0, "year": 2000, "mileage_km": 1}
+    _insert(reg / "listings.db", [_row(f"tie-{n}", **there) for n in (3, 1, 2, 0)])
+    duck.close()
+    box = (LNG + 0.9, LAT + 0.9, LNG + 1.1, LAT + 1.1)
+    found = data.listings(box, sort=sort, scored=False, limit=3)["listings"]
+    assert [x["id"] for x in found] == ["tie-0", "tie-1", "tie-2"]
+
+
+def written_in_both_orders(path, rows: list[dict], read) -> tuple:
+    """What `read` answers when the same ads were written one way, then the other."""
+    answers = []
+    for ordered in (rows, rows[::-1]):
+        conn = sqlite3.connect(path)
+        conn.execute("DELETE FROM listings WHERE id LIKE 'tie-%'")
+        conn.commit()
+        conn.close()
+        _insert(path, ordered)
+        duck.close()
+        answers.append(read())
+    return tuple(answers)
+
+
+def test_the_cap_of_the_mesh_keeps_the_same_cells_however_the_ads_were_written(reg, monkeypatch):
+    """Thirty cells of one ad each, two of them kept: the cell says which."""
+    rows = [_row(f"tie-{n:02}", lat=LAT + 1.0 + n / 20, lng=LNG + 1.0) for n in range(30)]
+    box = (LNG + 0.9, LAT + 0.9, LNG + 1.1, LAT + 2.6)
+
+    def cells() -> list[str]:
+        return [f["id"] for f in data.listing_cells(box, 8, kind="for_sale")["features"]]
+
+    _insert(reg / "listings.db", rows)
+    duck.close()
+    known = sorted(cells())
+    assert len(known) == 30
+    monkeypatch.setattr(data, "CELL_LIMIT", 2)
+    one, other = written_in_both_orders(reg / "listings.db", rows, cells)
+    assert one == other
+    assert one == known[:2]
+
+
+def test_the_dossier_lists_the_same_ads_however_they_were_written(reg):
+    """Seen in the same second, the list cut at two: their ids say which, and so
+    what the median of the list is read from."""
+    rows = [_row(f"tie-{n}", lat=LAT + 1.0, lng=LNG + 1.0, price=100_000.0 + n * 10_000)
+            for n in range(6)]
+
+    from arpent import dossier
+
+    def held() -> tuple:
+        out = dossier._cached_listings(LAT + 1.0, LNG + 1.0, 500, None, "for_sale", 2)
+        return [item["id"] for item in out["items"]], out["median_price"]
+
+    one, other = written_in_both_orders(reg / "listings.db", rows, held)
+    assert one == other
+    assert one == (["tie-0", "tie-1"], 110_000)

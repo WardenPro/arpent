@@ -141,17 +141,30 @@ def _to_int(x: Any) -> Optional[int]:
 
 
 def _open_duckdb():
-    """Open the local DVF DuckDB file (lazy import: duckdb only needed
-    when DVF is actually queried)."""
-    import duckdb
+    """A read on the local DVF DuckDB file, to close once done (`closing`).
 
+    A cursor of the one connection the process keeps on that file (see
+    `duck.connect`), not a connection of its own: opening one per call cost
+    every priced ad its share, and one left open across a rebuild kept the
+    replaced file alive for the map."""
     if not Path(DVF_DB_PATH).exists():
         raise RuntimeError(
             f"DVF DuckDB file not found at {DVF_DB_PATH}. "
             f"The worker builds it at start (or run arpent-init; set DVF_DB_PATH "
             f"to use an existing .duckdb file)."
         )
-    return duckdb.connect(DVF_DB_PATH, read_only=True)
+    from . import duck  # here, not at the top: duck imports this module
+
+    return duck.reader(DVF_DB_PATH)
+
+
+# Latest first, then every column returned: the sales of one day come out in
+# one order, and the same ones under the limit, however the rows are stored.
+_SALE_ORDER = (
+    "date_mutation DESC, code_postal, nom_commune, adresse_nom_voie, adresse_numero, "
+    "valeur_fonciere, type_local, surface_reelle_bati, nombre_pieces_principales, "
+    "surface_terrain, nature_mutation, latitude, longitude"
+)
 
 
 def _dvf_query(
@@ -172,8 +185,13 @@ def _dvf_query(
         where.append("code_commune = ?")
         params.append(str(code_commune))
     if nom_commune:
-        where.append("LOWER(nom_commune) = LOWER(?)")
-        params.append(nom_commune)
+        # Lazy: duck imports this module. The name under the key of every
+        # commune lookup: « Vandoeuvre les Nancy » finds « Vandœuvre-lès-Nancy ».
+        from .duck import dvf_named
+
+        named, codes = dvf_named(nom_commune, path=DVF_DB_PATH)
+        where.append(named)
+        params.extend(codes)
     if type_local:
         where.append("LOWER(type_local) = LOWER(?)")
         params.append(type_local)
@@ -206,7 +224,7 @@ def _dvf_query(
         FROM dvf
         WHERE {' AND '.join(where)}
           AND nature_mutation IN ('Vente', 'Vente en l''état futur d''achèvement')
-        ORDER BY date_mutation DESC
+        ORDER BY {_SALE_ORDER}
         LIMIT ?
     """
     params.append(int(limit))

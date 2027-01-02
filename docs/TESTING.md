@@ -28,13 +28,13 @@ Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <s
 | `test-py` | Tests (Python 3.11 / 3.12 / 3.13) | pytest + couverture, planchers 60 % global et 90 % sur les paquets web, couverture dans le résumé du run | idem ; en local, la seule version de Python de l'interpréteur |
 | `test-front` | Front (lint, types, tests, build) | `gen:api` puis `git diff --exit-code` sur `src/api/schema.d.ts`, Prettier, ESLint, tsc, Vitest + couverture, build | Node 22, `npm ci` dans `frontend/`, git |
 | `build` | Wheel + smoke | le wheel embarque les deux interfaces ; installé dans un venv neuf, `arpent-api` démarre sur un port libre, avec un dossier personnel neuf, et répond aux sondes HTTP | le front construit par `test-front`, le réseau (pip) |
-| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable |
+| `integration` | Integration (Postgres) | tests de la base sur Postgres, migrations jusqu'à `head`, `alembic check` ; puis, sur un vrai Redis, les tests du magasin partagé de plusieurs processus (`-k realredis` : limites, cache, reprise du chat, compteurs, deux vrais `arpent-api`) | `ARPENT_TEST_POSTGRES_URL` vers une base Postgres 16 vide et jetable, `ARPENT_TEST_REDIS_URL` vers un Redis jetable (les clés `arpent:*` de sa base y sont effacées) |
 | `e2e` | E2E (Playwright, axe, visuel) | Playwright contre `e2e/server.py`, lancé par ce même interpréteur sur un port libre (`E2E_PORT`, pour ne jamais réutiliser le serveur de démo d'une autre copie), `--update-snapshots=none`, 2 navigateurs à la fois comme sur un runner GitHub (laissé libre, Playwright en ouvre 28 dans l'espace Coder et la base du serveur de démo sature) | le front construit, `npm ci`, Chromium (`npx playwright install --with-deps chromium` ou `PW_CHROMIUM_PATH`) |
 | `security` | Security audits | pip-audit sur les deux verrous, `npm audit --audit-level=high`, gitleaks sur l'historique | Docker, le réseau, un clone complet (pas un worktree git : gitleaks ne verrait pas l'historique) |
 | `lint-workflows` | Lint workflows | actionlint, hadolint | Docker |
 
 - **Un outil absent fait échouer l'étape**, avec la raison (Docker, la variable
-  `ARPENT_TEST_POSTGRES_URL`, Chromium, `node_modules`, le front pas construit…) :
+  `ARPENT_TEST_POSTGRES_URL`, `ARPENT_TEST_REDIS_URL`, Chromium, `node_modules`, le front pas construit…) :
   aucune étape n'est sautée en silence.
 - **`--skip <étape>`** (répétable) l'écarte explicitement : le résumé l'affiche
   `NOT RUN` et la dernière ligne dit `passed, but NOT RUN: …` au lieu de
@@ -53,12 +53,21 @@ Postgres, navigateur, artefact du front) puis lance `python scripts/verify.py <s
 - La CI exporte `CI=true`, que Playwright et Vitest lisent (`test.only` refusé,
   une reprise par test en échec, serveur de démo jamais réutilisé) : `CI=1` devant
   la commande reproduit ce comportement.
-- Postgres jetable pour `integration`, avec l'image de la CI :
+- Postgres et Redis jetables pour `integration`, avec les images de la CI :
 
   ```bash
   docker run --rm -d --name arpent-pg -p 5432:5432 -e POSTGRES_USER=arpent -e POSTGRES_PASSWORD=arpent -e POSTGRES_DB=arpent_test postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test .venv/bin/python scripts/verify.py integration
+  docker run --rm -d --name arpent-redis -p 6379:6379 redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  ARPENT_TEST_POSTGRES_URL=postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test ARPENT_TEST_REDIS_URL=redis://127.0.0.1:6379/15 .venv/bin/python scripts/verify.py integration
   ```
+
+  Sans Docker, un `redis-server` local fait l'affaire
+  (`redis-server --port 6390 --save "" --appendonly no`). Les mêmes tests
+  tournent partout ailleurs sur `fakeredis`, sans serveur : un test qui prend
+  la fixture `shared_store` (`tests/conftest.py`) a deux variantes,
+  `fakeredis` et `realredis`, la seconde ignorée sans `ARPENT_TEST_REDIS_URL`.
+  Lancer seulement les tests Redis :
+  `ARPENT_TEST_REDIS_URL=redis://127.0.0.1:6379/15 .venv/bin/python -m pytest tests -k realredis`.
 
 Les étapes sont tenues alignées sur la CI par `tests/test_verify.py` : chaque étape
 est lancée par le job requis du même id, sous le nom de contrôle attendu, et aucun
@@ -173,16 +182,30 @@ fichiers non suivis.
   copie : une suite cassée à cet endroit compterait tous les mutants comme
   tués, ce second passage ne se saute donc pas. Ces deux passages prennent
   l'essentiel du temps pour une fonction modifiée. Il lance deux workers
-  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant qui
-  fait attendre un test sans fin garde son worker, sans CPU, jusqu'à la limite
-  d'un test (`TEST_LIMIT`, 60 s : le mutant est alors compté comme tué), et les
-  autres occupent les CPU pendant ce temps. mutmut ne mute ni le code
+  mutmut par CPU (`--max-children` en donne un autre nombre) : un mutant bloqué
+  garde son worker, sans CPU, jusqu'à son délai, et les autres occupent les CPU
+  pendant ce temps. mutmut ne mute ni le code
   hors fonction ni les fonctions décorées (hors `@staticmethod` et
   `@classmethod`) : ces lignes sont listées, sans échec. `--time-limit <min>`
   borne la commande (la CI passe 30 pour un job de 35) : à la limite, mutmut
   est arrêté comme par Ctrl-C, et le résumé donne les survivants parmi les
   mutants testés et le nombre de ceux qui ne l'ont pas été. La commande échoue
   alors : les lignes de ces derniers ne sont pas vérifiées.
+- Python, un mutant qui bloque (verrou jamais rendu, attente sans fin) est
+  arrêté au délai, compté comme détecté (sans échec, comme un dépassement de
+  délai de mutmut) et nommé dans le résumé, avec son diff. Le délai de mutmut
+  seul ne suffit pas (15 fois la durée des tests qui couvrent la fonction, soit
+  parfois plus que le job), et `faulthandler_timeout` de pytest est annulé dès
+  qu'un test échoue : le teardown qui suit, ou la fin de session après `-x`,
+  n'avaient aucune limite. Le processus de chaque mutant se surveille donc
+  lui-même (`HangGuard`) : sans phase de test terminée (setup, call, teardown)
+  pendant `HANG_LIMIT` (54 s), il sort en « timeout ». La règle vaut pour tout
+  module. Elle a besoin du GIL : un test qui le garde (regex qui s'emballe) est
+  tué par `faulthandler_timeout` (`TEST_LIMIT`, 60 s), sans être nommé ; après
+  un échec, il ne reste pour lui que le délai de mutmut. La sortie forcée ne
+  vaut que pour les mutants : sur la suite propre (statistiques, puis « clean
+  tests »), un test de plus de 60 s n'est qu'affiché, et un blocage réel relève
+  de `--time-limit`.
 - Front : `npm run mutate:diff` passe à StrykerJS (`stryker.config.mjs`, runner
   Vitest) les plages modifiées de `src/**/*.{ts,tsx}` hors tests, aides de test,
   `.d.ts` et `main.tsx` (`scripts/changed-ranges.mjs`) ; tout mutant non
@@ -203,7 +226,8 @@ aucun. `--shard 2/6` lance un seul lot (côté front,
 `npm run mutate:diff -- <ref> --shard 2/3`), `--plan` affiche le découpage sans
 rien muter. Les lots partagent la même liste, celle du commit du run : chaque
 mutant est testé une fois, dans un seul lot, et un survivant ou un mutant non
-testé fait échouer le sien. Python distribue les mutants un par un, si bien que
+testé fait échouer le sien. Python distribue les mutants un par un (sauf ceux
+qu'une justification peut couvrir, gardés ensemble par fonction), si bien que
 les plus longs se répartissent ; le front distribue des plages entières, car
 StrykerJS ignore un mutant à cheval sur deux plages : une très grande plage (un
 nouveau fichier) reste dans un seul lot. Le titre de chaque résumé dit de quel
@@ -230,9 +254,24 @@ même, avec son diff et sa raison.
   where = ["kind='car'", "price IS NOT NULL"]
   ```
 
-  Le commentaire excuse tous les survivants de la ligne : il ne se pose que
-  sur une ligne dont chaque survivant est équivalent (une ligne qui en mêle
-  se récrit, ou se coupe).
+  Le commentaire couvre les survivants d'**un seul endroit** des lignes qu'il
+  vise. Les variantes d'une même chaîne (casse, `XX…XX`) sont un endroit ; une
+  autre chaîne, un opérateur, une constante ou chaque argument d'un appel en sont
+  un autre (l'argument remplacé par `None` et le même retiré n'en font qu'un). Quand la raison vaut vraiment pour plusieurs, elle en dit le nombre
+  (l'exemple ci-dessus, avec deux chaînes qui survivent) :
+
+  ```python
+  # equivalent mutant (2): SQL keywords are case-insensitive
+  where = ["kind='car'", "price IS NOT NULL"]
+  ```
+
+  S'il survit plus d'endroits qu'annoncé, tous les survivants de la
+  justification échouent, et le résumé dit combien il y en a : un mutant qu'un
+  test peut tuer ne se cache pas derrière la phrase de son voisin. Sinon, couper
+  la ligne pour que chaque endroit ait sa raison. Le nombre est un plafond.
+  Limite : un survivant seul est excusé quel qu'il soit ; la relecture lit son
+  diff dans le résumé. Pour que le compte soit juste en CI, les mutants d'une
+  fonction qu'une justification peut couvrir vont dans le même lot.
 - Front, avec la directive de Stryker, qui vise un mutateur précis :
 
   ```ts
@@ -253,11 +292,11 @@ même, avec son diff et sa raison.
 | Component tests | Vitest + Testing Library : barre latérale, explorateur (puces, tri, tiroir de filtres, pagination, états vide/erreur), fiche, carte des résultats et carte des communes (MapLibre simulé : couches, bulles, bascule Plan/Satellite/3D, repli sans fond), page Carte (légende, panneau de commune, recherche → centrage), page Agents (création, édition, erreurs, suppression), chat avec un agent, page Documents (envoi, refus, suppression), « + » du composeur (joindre, retirer, envoyer un PDF), dictée | ✅ |
 | Static analysis | Ruff, mypy (annotations obligatoires dans `arpent/api`, `arpent/tools`, `arpent/appdb` et `arpent/assistant`), Bandit, tsc strict, ESLint, CodeQL (`codeql.yml`) | ✅ |
 | Coverage | pytest-cov et Vitest v8 publient la couverture dans l’onglet *Summary*. Python exige 60 % au total et **90 %** sur l’ensemble des paquets définis par [`STRICT_COVERAGE`](../scripts/verify.py). Le [front](../frontend/vite.config.ts) exige 80 % des lignes, instructions et fonctions, et 75 % des branches. | ✅ |
-| Lint tests | ruff, ESLint, Prettier, actionlint, hadolint (`deploy/Dockerfile`, `.devcontainer/Dockerfile`, `.devcontainer/coder/Dockerfile`) | ✅ |
+| Lint tests | ruff, ESLint, Prettier, actionlint, hadolint (`deploy/Dockerfile`, `.devcontainer/Dockerfile`, `.devcontainer/coder/Dockerfile`, `docker/dvf/Dockerfile`) | ✅ |
 | Smoke tests | Le wheel installé sert `/healthz`, la SPA et OpenAPI. Sans session, `/legacy`, `/api/v1/listings` et `/api/v1/nope` répondent 401. Le job facultatif `docker` construit l’image et lance la pile Compose (API, MCP, worker, Caddy) sur les données de démo. `deploy/smoke.sh` vérifie les sondes, HSTS et Permissions-Policy, les refus d’accès (401, `/metrics` en 404), la connexion admin, la recherche, `list_tools` avec jeton et le 401 sans jeton, l’adresse du visiteur dans le journal d’audit, le chat avec un fournisseur factice et les métriques internes. Le job facultatif `devcontainer` construit `.devcontainer/` avec la CLI officielle, exécute le script de création, pytest, Vitest et un test Playwright. Il lance `arpent-serve demo` depuis le dossier personnel et vérifie que `/healthz` répond après la fin de la commande sur le port par défaut puis sur le port 8020 (`ARPENT_DEMO_PORT`). | ✅ |
 | Penetration (audits) | pip-audit sur `requirements-dev.lock` et `deploy/requirements.lock` (l'image), `npm audit --audit-level=high` sur tout `frontend/package-lock.json`, outils de dev compris (vite, vitest, Playwright, ESLint, openapi-typescript tournent sur la CI et les postes), gitleaks sur l'historique | ✅ |
 | Fuzz tests | schemathesis génère des requêtes pour chaque route de l'OpenAPI (`tests/test_api_fuzz.py`, 25 exemples par route en PR, `ARPENT_FUZZ_EXAMPLES` en nightly) ; hypothesis sur le parseur de mots-clés ; octets arbitraires derrière un en-tête `%PDF-` envoyés à l'extraction (toujours une réponse, jamais un plantage) ; pages et payloads quelconques (texte, HTML, JSON récursif, JSON trop profond ou aux nombres trop longs pour Python) donnés aux parseurs SeLoger et leboncoin, et n'importe quelle valeur JSON (NaN et infinis compris) dans n'importe quel champ, à toute profondeur, d'une annonce leboncoin, d'une carte SeLoger ou d'un blob UFRN de fiche SeLoger : jamais d'exception, toujours un résultat du type annoncé (`tests/test_seloger_parser.py`, `tests/test_leboncoin_parser.py`, `changed_anywhere` de `tests/strategies.py`) ; texte quelconque donné à la garde anti-SSRF : rendu tel quel ou `ValueError`, rien d'autre (`tests/test_url_safety.py`) | ✅ |
-| Property based | hypothesis : motifs de mots-clés sans métacaractère, toute coordonnée valide acceptée (`tests/test_cache_search.py`) ; `borrowing_capacity` jamais négatif, croissant avec le revenu et l'apport, décroissant avec le taux (`tests/test_borrowing.py`) ; prix d’offre conseillé jamais au-dessus du prix affiché, première offre ≤ visée ≤ plafond, lignes dont la somme est l’offre visée (`tests/test_offer.py`) ; parseurs SeLoger et leboncoin (`tests/test_seloger_parser.py`, `tests/test_leboncoin_parser.py`, pages synthétiques dans `tests/seloger_fixtures.py`) : un prix lu est toujours fini et ≥ 0, un champ d'un autre type que celui lu se lit comme s'il était absent (même annonce que sans lui, le reste lu : `a_wrong_type_somewhere` de `tests/strategies.py`), un nombre écrit à la française se relit à l'identique, les URL SeLoger construites restent en https sur www.seloger.com avec un chemin en slugs et des filtres qui se relisent, une borne de prix ou de surface infinie ou NaN n'en est pas une (`tests/test_filters.py`), une liste d'annonces placée n'importe où dans le JSON est retrouvée, chaque carte de la page de résultats donne une annonce, dans l'ordre ; `public_http_url` refuse toute IP privée, de bouclage, link-local, multicast ou réservée (v4, v6, IPv4 dans l'IPv6, écritures anciennes `127.1`, `0x7f.0.0.1`, `0177.0.0.1`), tout schéma autre que http(s) et toute URL avec identifiants, et laisse passer les noms et adresses publics (`tests/test_url_safety.py`). Les bugs trouvés et pas encore corrigés sont épinglés en `xfail(strict=True)` avec fichier et ligne. Budget : celui de la PR par défaut (en CI, Hypothesis charge son profil `ci`, dérandomisé), 20 fois plus la nuit (profil `nightly`, `tests/hypothesis_profiles.py` ; un budget propre à un test passe par `examples(n)` pour grandir avec le profil) | ✅ |
+| Property based | hypothesis : motifs de mots-clés sans métacaractère, toute coordonnée valide acceptée (`tests/test_cache_search.py`) ; une recherche par mots-clés répond pareil (mêmes annonces, même ordre, mêmes extraits) avec et sans l'index des mots, pour des annonces, des réécritures hors du store et des requêtes quelconques (`tests/test_keyword_index.py`), et tout texte donne à l'index les mots que DuckDB y laisse (`tests/test_wordindex.py`) ; `borrowing_capacity` jamais négatif, croissant avec le revenu et l'apport, décroissant avec le taux (`tests/test_borrowing.py`) ; prix d’offre conseillé jamais au-dessus du prix affiché, première offre ≤ visée ≤ plafond, lignes dont la somme est l’offre visée (`tests/test_offer.py`) ; parseurs SeLoger et leboncoin (`tests/test_seloger_parser.py`, `tests/test_leboncoin_parser.py`, pages synthétiques dans `tests/seloger_fixtures.py`) : un prix lu est toujours fini et ≥ 0, un champ d'un autre type que celui lu se lit comme s'il était absent (même annonce que sans lui, le reste lu : `a_wrong_type_somewhere` de `tests/strategies.py`), un nombre écrit à la française se relit à l'identique, les URL SeLoger construites restent en https sur www.seloger.com avec un chemin en slugs et des filtres qui se relisent, une borne de prix ou de surface infinie ou NaN n'en est pas une (`tests/test_filters.py`), une liste d'annonces placée n'importe où dans le JSON est retrouvée, chaque carte de la page de résultats donne une annonce, dans l'ordre ; `public_http_url` refuse toute IP privée, de bouclage, link-local, multicast ou réservée (v4, v6, IPv4 dans l'IPv6, écritures anciennes `127.1`, `0x7f.0.0.1`, `0177.0.0.1`), tout schéma autre que http(s) et toute URL avec identifiants, et laisse passer les noms et adresses publics (`tests/test_url_safety.py`). Les bugs trouvés et pas encore corrigés sont épinglés en `xfail(strict=True)` avec fichier et ligne. Aucune limite en temps réel (ni `deadline` ni `too_slow`) : une machine chargée ne fait échouer aucune propriété. Budget : celui de la PR par défaut (en CI, Hypothesis charge son profil `ci`, dérandomisé), 20 fois plus la nuit (profil `nightly`, `tests/hypothesis_profiles.py` ; un budget propre à un test passe par `examples(n)` pour grandir avec le profil) | ✅ |
 | Benchmark | pytest-benchmark sur 20 000 annonces (`tests/test_benchmarks.py`, dont la requête bbox de la carte), job `benchmark` avec tableau dans le résumé du run | ✅ |
 | Mutation tests (diff) | jobs `mutation-diff` (*Mutation (diff, Python)*) et `mutation-diff-front` (*Mutation (diff, front)*), côte à côte, non requis, coupés en lots pour une grande PR par `mutation-plan` (*Mutation (plan)* ; GitHub ajoute le lot au nom du job : `(2/6)`), base = premier parent du commit de fusion que la CI construit, c'est-à-dire `main` au moment du run (pas `pull_request.base.sha`, resté à l'ouverture de la PR, qui ferait muter les lignes des PR fusionnées depuis) : mutmut sur les mutants des lignes modifiées de `arpent/`, dans les fonctions qui en contiennent une (`scripts/mutate_diff.py`), StrykerJS sur les plages modifiées de `frontend/src` (`npm run mutate:diff`) ; tout mutant non détecté sur une ligne modifiée fait échouer son job, sauf un équivalent justifié dans le code, et chacun figure dans le résumé du run ; chaque moitié est sautée, en le disant dans le résumé, quand aucun fichier de son langage n'a changé, et chaque lot s'arrête à 30 min sur les 35 de son job en disant où il en est (mutmut : survivants parmi les mutants testés et nombre de non testés ; StrykerJS, qui ne rend ses verdicts qu'à la fin : sa dernière progression), le job échouant alors (voir « Mutation des lignes modifiées ») | ✅ |
 | Contract tests | instantanés de `list_tools` du MCP et de l'OpenAPI (`tests/contracts/`, `tests/test_contracts.py`), et des agents fournis (rôle, outils : `agents.json`) ; client TS `frontend/src/api/schema.d.ts` régénéré depuis l'OpenAPI figée, tout diff casse la CI ; adaptateurs LLM (compatible OpenAI, Anthropic) contre des flux SSE enregistrés via `httpx.MockTransport` (`tests/test_assistant_providers.py`) | ✅ |
@@ -266,7 +305,7 @@ même, avec son diff et sa raison.
 | Usability / UI-UX | axe-core (`@axe-core/playwright`) sans aucune violation sur l'explorateur et la fiche, en desktop et en Pixel 7 ; contrastes AA (orange foncé `accent-strong` pour le texte blanc) | ✅ |
 | Threat modeling | [THREAT_MODEL.md](THREAT_MODEL.md), un test par mesure | ✅ v1, revu à chaque lot |
 | Config tests | Alembic `check` (aucun changement de modèle sans migration) sur Postgres en CI, et modèles comparés aux migrations sur SQLite (`tests/test_appdb.py`) ; `providers.yaml` validé au chargement (`tests/test_assistant_config.py`) ; toute variable lue par le code figure dans `.env.example`, toute action GitHub est épinglée par SHA et toute image (Dockerfiles de `deploy/`, `.devcontainer/` et `.devcontainer/coder/`, compose, workflows) par digest (`tests/test_config_files.py`) ; `docker compose config` (job `docker`) | ✅ |
-| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
+| Integration tests | job `integration` : Postgres 16 en service GitHub, migrations aller-retour et services de comptes (`ARPENT_TEST_POSTGRES_URL`) ; Redis 7 en service GitHub, limites, cache, reprise du chat et compteurs partagés, deux vrais processus `arpent-api` qui refusent au même total qu'un seul (`ARPENT_TEST_REDIS_URL`) ; migration 0005 (alertes, notifications) aller-retour ; pile complète api + mcp + worker + Caddy dans le job `docker` et la nuit (`chaos`) | ✅ |
 | Tap compare | `/api/v1/map/communes` contre `web.data.cells` de `/legacy` sur le même jeu de données : mêmes mailles, mêmes ventes, mêmes médianes (`tests/test_map_communes.py`) | ✅ |
 | Formal verification | hors périmètre : remplacée par des invariants hypothesis documentés | — |
 
@@ -276,7 +315,7 @@ même, avec son diff et sa raison.
 |---|---|---|
 | Mutation tests | en PR, les lignes modifiées (jobs `mutation-diff`, Python, et `mutation-diff-front`, voir la grille par PR) ; la nuit, mutmut sur tout `tools/borrowing.py` (`[tool.mutmut]` du `pyproject.toml`) ; score affiché dans le résumé, échec sous 95 % ; 368 mutants tués sur 375, les 7 restants équivalents (même sortie pour toute entrée) ; survivants en artefact | ✅ |
 | Fuzz tests (long) | schemathesis à 500 exemples par route (`ARPENT_FUZZ_EXAMPLES`) ; toutes les propriétés hypothesis (`pytest tests -m hypothesis --hypothesis-profile=nightly`, schemathesis à part) à 20 fois leur budget de PR, avec une graine nouvelle chaque nuit et le blob qui rejoue un échec ; 20 min au plus | ✅ |
-| Benchmark (tendance) | pytest-benchmark comparé à la dernière nuit réussie (artefact gardé 30 jours) : échec si une médiane prend plus de 20 %, et le reste jusqu'à la correction | ✅ |
+| Benchmark (tendance) | pytest-benchmark : le code de la dernière nuit réussie (son commit est dans l'artefact, gardé 30 jours) est remesuré sur la même machine, en alternance avec celui du jour (`scripts/bench_compare.py`) ; échec si une médiane prend plus de 20 %, et le reste jusqu'à la correction | ✅ |
 | Performance / Load | k6 (`perf/load.js`) : recherche, carte, parseur, montée à 30 utilisateurs ; p95 < 800 ms, < 1 % d'erreurs | ✅ |
 | Soak tests | k6 (`perf/soak.js`) : 5 requêtes/s pendant 30 min ; p95 < 500 ms, p99 < 1,5 s | ✅ |
 | Penetration | OWASP ZAP baseline (règles passives) sur `e2e/server.py` ; rapport en artefact | ✅ |
@@ -312,4 +351,8 @@ même, avec son diff et sa raison.
 - Les dépendances Python de CI sont figées dans `requirements-dev.lock`.
   Régénération :
   `uv pip compile pyproject.toml --extra dev --universal --python-version 3.11 -o requirements-dev.lock`.
+  Celles de l'image, dans `deploy/requirements.lock`, se régénèrent ensuite
+  (elles reprennent les versions du premier) avec la commande écrite en tête
+  du fichier ; elles comprennent les extras `postgres` et `redis`, pour que
+  les profils de compose marchent sans reconstruire l'image.
   Côté front, c'est `frontend/package-lock.json`.

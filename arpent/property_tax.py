@@ -37,7 +37,9 @@ import logging
 import math
 from typing import Any, Optional
 
-from .rents import ARRONDISSEMENTS, _fold
+from .commune_names import usual
+from .duck import commune_key, commune_sql, town_name
+from .rents import ARRONDISSEMENTS
 from .tools.borrowing import _eur
 
 log = logging.getLogger(__name__)
@@ -96,22 +98,25 @@ def city_code(insee: str) -> str:
 
 
 def resolve(city: str, department: Optional[str] = None) -> list[dict]:
-    """The communes of the REI named `city` (accents, case, hyphens ignored),
-    at most ten. Several means the name is ambiguous."""
-    folded = _fold(city)
-    if folded in _CITY_NAMES:
-        code = _CITY_NAMES[folded]
+    """The communes of the REI named `city`, whatever its spelling
+    (`duck.commune_key`), at most ten. Several means the name is ambiguous.
+    A name typed as an ad's label (« Nancy 54000 ») is read as its town."""
+    key = commune_key(town_name(city))
+    if key in _CITY_NAMES:
+        code = _CITY_NAMES[key]
         return [{"insee": code, "commune": _DISPLAY[code], "department": code[:2]}]
     con = _connect()
     try:
         if not _available(con):
             return []
+        named = commune_sql("commune")  # equivalent mutant: DuckDB ignores identifier case
+        # B608: `named` is a fixed fragment, every value is bound.
         rows = con.execute(
-            """SELECT code_commune, commune, departement FROM ref_property_tax
-               WHERE replace(replace(lower(strip_accents(commune)), '-', ' '), '''', ' ') = ?
-                 AND (? IS NULL OR departement = ?)
-               ORDER BY code_commune LIMIT 10""",
-            [folded, department, department]).fetchall()
+            f"""SELECT code_commune, commune, departement FROM ref_property_tax
+                WHERE {named} = ?
+                  AND (? IS NULL OR departement = ?)
+                ORDER BY code_commune LIMIT 10""",  # nosec B608
+            [key, department, department]).fetchall()
     finally:
         con.close()
     return [{"insee": c, "commune": _name(n), "department": d} for c, n, d in rows]
@@ -148,9 +153,11 @@ def _lookup(con: Any, code: str) -> tuple[Optional[dict], Optional[dict], Option
         "SELECT 1 FROM duckdb_tables() WHERE table_name = 'ref_rents'").fetchall()
     if has_rents:
         # equivalent mutant: SQL keywords and DuckDB identifiers are case-insensitive
-        found = con.execute("SELECT commune FROM ref_rents WHERE code_commune = ? LIMIT 1",
-                            [code]).fetchone()
-        name = found[0] if found else None
+        # Its segments may write a commune two ways: the usual one.
+        name = con.execute(
+            # equivalent mutant: DuckDB identifiers are case-insensitive, and the value is read by position
+            f"SELECT {usual('commune')} FROM ref_rents WHERE code_commune = ?",  # nosec B608
+            [code]).fetchone()[0]
     return commune, dept, name or _DISPLAY.get(code) or _name(commune["commune"])
 
 

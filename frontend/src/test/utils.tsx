@@ -177,6 +177,7 @@ export function makePage(listings: ListingCard[], extra: Partial<SearchPage> = {
     listings,
     median_price: null,
     median_ppsqm: null,
+    unread_sales: 0,
     ...extra,
   }
 }

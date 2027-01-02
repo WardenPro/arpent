@@ -52,6 +52,24 @@ describe('MapPlaceholder', () => {
     expect(screen.queryByText('Carte indisponible hors connexion')).not.toBeInTheDocument()
   })
 
+  it('says the map’s code never came, offline or not, with a reload that can be clicked', () => {
+    const { container } = render(<MapPlaceholder failed offline />)
+    const picture = container.firstElementChild!
+    expect(picture).not.toHaveAttribute('role')
+    expect(picture).not.toHaveAttribute('aria-busy')
+    expect(picture).not.toHaveAttribute('aria-label')
+    expect(screen.getByRole('status')).toHaveTextContent('La carte n’a pas pu se charger.')
+    expect(screen.queryByText('Carte indisponible hors connexion')).not.toBeInTheDocument()
+    // The picture lets the pointer through: what holds the button takes it back.
+    const button = screen.getByRole('button', { name: 'Recharger la page' })
+    expect(button.parentElement).toHaveClass('pointer-events-auto')
+  })
+
+  it('offers no reload to a browser without WebGL2: it would change nothing', () => {
+    render(<MapPlaceholder unavailable />)
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('fades out once the map has drawn, hidden from assistive technology', () => {
     const { container } = render(<MapPlaceholder leaving />)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()

@@ -508,6 +508,40 @@ describe('ExplorerPage — URL, API et vue', () => {
     expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['no unread sale', 4100, 0, null],
+    [
+      'one sale left out of the median',
+      4100,
+      1,
+      '1 vente pas encore analysée : elle n’est pas dans la médiane.',
+    ],
+    [
+      'several sales left out of the median',
+      4100,
+      3,
+      '3 ventes pas encore analysées : elles ne sont pas dans la médiane.',
+    ],
+    ['the only sale unread', null, 1, 'Pas encore de médiane : 1 vente n’est pas encore analysée.'],
+    [
+      'every sale unread',
+      null,
+      12,
+      'Pas encore de médiane : 12 ventes ne sont pas encore analysées.',
+    ],
+  ])('says which sales its median leaves out: %s', async (_case, median, unread, note) => {
+    stubApi({
+      '/api/v1/listings': () => ({
+        body: makePage([makeCard('a')], { median_ppsqm: median, unread_sales: unread }),
+      }),
+    })
+    renderPage(<ExplorerPage />, { path: '/annonces' })
+    await screen.findByRole('article')
+    expect(screen.queryByText(/Médiane de la sélection/) !== null).toBe(median !== null)
+    if (note) expect(screen.getByText(note)).toBeVisible()
+    else expect(screen.queryByText(/pas encore/)).not.toBeInTheDocument()
+  })
+
   it('a generic failure is « La recherche a échoué »', async () => {
     stubApi({ '/api/v1/listings': () => ({ status: 500, body: { detail: 'boom' } }) })
     renderPage(<ExplorerPage />, { path: '/annonces' })

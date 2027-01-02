@@ -30,7 +30,8 @@ from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
 from . import insee
-from .duck import commune_key, commune_match, has_listing_column, query
+from .commune_names import GRID_NAME, usual
+from .duck import has_listing_column, query, town_match
 
 DAY = 86400
 FULL_READ_DAYS = 30
@@ -54,7 +55,7 @@ class Commune:
     name: str
     codes: frozenset[str]  # INSEE; several for a name borne by several communes
     where: str  # its ads, over lbc.listings
-    params: tuple[str, ...]
+    params: tuple[Any, ...]
 
 
 def _codes_of(name: str) -> frozenset[str]:
@@ -73,16 +74,17 @@ def _postcodes(codes: frozenset[str]) -> set[str]:
 
 def by_name(city: str) -> Commune:
     """The town as the explorer's `city` filter reads it."""
-    # equivalent mutant: SQL column names are case-insensitive
-    return Commune(city, _codes_of(city), commune_match("city"), (commune_key(city),) * 2)
+    named, labels = town_match(city)
+    return Commune(city, _codes_of(city), named, tuple(labels))
 
 
 def by_code(code: str) -> Commune:
     # equivalent mutant: SQL keywords and column names are case-insensitive
-    rows = query("SELECT any_value(commune) AS name FROM dvf_h3 WHERE code_commune = ?", (code,))
+    town = usual("city")  # equivalent mutant: DuckDB ignores identifier case
+    rows = query(f"SELECT {GRID_NAME} AS name FROM dvf_h3 WHERE code_commune = ?", (code,))  # nosec B608
     name = rows[0]["name"] or query(
         # equivalent mutant: SQL keywords and column names are case-insensitive
-        "SELECT any_value(city) AS name FROM lbc.listings WHERE insee_code = ?",
+        f"SELECT {town} AS name FROM lbc.listings WHERE insee_code = ?",  # nosec B608
         (code,))[0]["name"]
     # equivalent mutant: SQL keywords and column names are case-insensitive
     return Commune(name or code, frozenset({code}), "insee_code = ?", (code,))

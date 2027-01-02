@@ -1,8 +1,11 @@
 """`/api/v1/listings` and `/api/v1/img` through the FastAPI app."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 
 import httpx
 import pytest
@@ -513,6 +516,43 @@ def test_cache_is_bounded(monkeypatch, tmp_path):
     assert len(list(tmp_path.glob("*.bin"))) <= 11
 
 
+def test_a_cached_photo_is_whole_or_not_there(monkeypatch, tmp_path):
+    """Another API process may read the file while this one writes it."""
+    monkeypatch.setenv("ARPENT_IMAGE_CACHE", str(tmp_path))
+    url = "https://img.leboncoin.fr/a.jpg"
+    images._write_cache(url, images.Image(b"old", "image/jpeg"))
+    seen = []
+    real = images.os.replace
+
+    def replacing(src, dst):
+        # What a reader finds at that instant: the previous photo, whole.
+        seen.append((images._read_cache(url), Path(src).read_bytes(), Path(src).name))
+        real(src, dst)
+
+    monkeypatch.setattr(images.os, "replace", replacing)
+    images._write_cache(url, images.Image(b"new photo", "image/png"))
+    assert seen[0] == (images.Image(b"old", "image/jpeg"), b"new photo",
+                       f"{images._key(url)}.bin.{os.getpid()}.tmp")
+    assert seen[1][1] == b"image/png"
+    assert images._read_cache(url) == images.Image(b"new photo", "image/png")
+    assert sorted(p.suffix for p in tmp_path.iterdir()) == [".bin", ".type"]  # nothing left over
+
+
+def test_a_photo_that_could_not_be_written_leaves_the_previous_one(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARPENT_IMAGE_CACHE", str(tmp_path))
+    url = "https://img.leboncoin.fr/a.jpg"
+    images._write_cache(url, images.Image(b"old", "image/jpeg"))
+
+    def disk_full(src, dst):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(images.os, "replace", disk_full)
+    with pytest.raises(OSError, match="No space left"):
+        images._write_cache(url, images.Image(b"new photo", "image/png"))
+    assert images._read_cache(url) == images.Image(b"old", "image/jpeg")
+    assert sorted(p.suffix for p in tmp_path.iterdir()) == [".bin", ".type"]
+
+
 def test_parse_endpoint_resolves_communes_from_dvf(api):
     r = api.get("/api/v1/listings/parse", params={"text": "appartement vue mer à Nancy"})
     assert r.status_code == 200
@@ -524,7 +564,7 @@ def test_parse_endpoint_resolves_communes_from_dvf(api):
 
 
 def test_detail_counts_from_the_publication_to_the_removal(explorer):  # noqa: F811
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.execute("UPDATE listings SET first_seen_at=?, posted_at=?, removed_at=?, "
                      "department='54', region='Grand Est' WHERE id='seaview'",
                      (1_000_000, 1_000_000 - 5 * 86400, 1_000_000 + 30 * 86400))
@@ -537,7 +577,7 @@ def test_detail_counts_from_the_publication_to_the_removal(explorer):  # noqa: F
 
 
 def test_detail_of_an_ad_taken_off_for_want_of_a_photo(explorer):  # noqa: F811
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.execute("UPDATE listings SET removed_at=last_seen_at, check_status='no_photo' "
                      "WHERE id='seaview'")
     duck.close()
@@ -547,7 +587,7 @@ def test_detail_of_an_ad_taken_off_for_want_of_a_photo(explorer):  # noqa: F811
 
 
 def test_detail_on_a_file_without_the_photo_check(explorer):  # noqa: F811
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.execute("ALTER TABLE listings DROP COLUMN check_status")
         conn.execute("UPDATE listings SET posted_at=?, removed_at=? WHERE id='seaview'",
                      (1_000_000, 1_000_000 + 3 * 86400))
@@ -557,7 +597,7 @@ def test_detail_on_a_file_without_the_photo_check(explorer):  # noqa: F811
 
 
 def test_detail_on_a_file_without_the_publication_date(explorer):  # noqa: F811
-    with sqlite3.connect(explorer / "listings.db") as conn:
+    with closing(sqlite3.connect(explorer / "listings.db")) as conn, conn:
         conn.execute("ALTER TABLE listings DROP COLUMN posted_at")
         conn.execute("UPDATE listings SET first_seen_at=?, removed_at=? WHERE id='seaview'",
                      (1_000_000, 1_000_000 + 2 * 86400))

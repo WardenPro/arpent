@@ -7,6 +7,9 @@ rather than mocked away.
 """
 from __future__ import annotations
 
+import math
+import random
+
 import duckdb
 import pytest
 
@@ -172,6 +175,24 @@ def test_selecting_a_single_market_preserves_the_full_batch_search_box(dvf):
     assert M.local_markets_sync(batch, property_type="apartment", only_keys=set()) == {}
 
 
+def test_the_sales_looked_at_first_never_reach_beyond_the_search_box(dvf):
+    """The box is as wide as at the batch's mean latitude: further north it is
+    narrower than the radius, and a sale it leaves out must not come back through
+    the sales looked at first."""
+    # The other one, further east, keeps the sale inside the box of the whole batch.
+    north, south = cand("north", lat=51), cand("south", lat=43, lng=6.2)
+    for _ in range(11):
+        dvf.add(lat=north.lat, lng=north.lng, ppsqm=2000)
+    # 480 m east: within the 500 m radius, beyond north's own box (461 m wide at 51°).
+    east = 480 / (M.M_PER_DEG_LAT * math.cos(math.radians(north.lat)))
+    dvf.add(lat=north.lat, lng=north.lng + east, ppsqm=3000)
+
+    res = M.local_markets_sync([north, south], property_type="apartment", k=12, radius_m=500)
+
+    assert res["north"].n == 11
+    assert res["north"].sample == [2000.0] * 11
+
+
 @pytest.mark.parametrize("basis", [M.BUILT, M.UNIT, M.LAND])
 def test_second_ranking_is_reserved_for_building_plots(basis):
     sql = M._query([cand()], basis=basis, type_local=None, k=12).lower()
@@ -220,6 +241,96 @@ def test_nearest_sixty_use_the_full_coordinates_and_surface(dvf):
     lm = M.local_markets_sync([c], property_type="apartment")[c.key]
     assert sorted(lm.sample) == list(range(2001, 2061))
     assert lm.radius_m == pytest.approx(60 * 0.00001 * M.M_PER_DEG_LAT, abs=1e-7)
+
+
+def _nearest_by_hand(sales, candidates, *, basis, k):
+    """What the query must answer, read sale by sale: the k nearest comparables of
+    each candidate in its search box, and for land the k nearest building plots."""
+    lat = sum(c.lat for c in candidates) / len(candidates)
+    dlat, dlng = M.bbox_degrees(lat, M.DEFAULT_MAX_RADIUS_M)
+    out = {}
+    for c in candidates:
+        found = []
+        for s in sales:
+            if abs(s["lat"] - c.lat) > dlat or abs(s["lng"] - c.lng) > dlng:
+                continue
+            if basis != M.UNIT and not c.surface * 0.6 <= s["dim"] <= c.surface * 1.4:
+                continue
+            metres = math.hypot((s["lat"] - c.lat) * M.M_PER_DEG_LAT,
+                                (s["lng"] - c.lng) * M.M_PER_DEG_LAT * math.cos(math.radians(c.lat)))
+            found.append((metres, -s["day"], s["lat"], s["lng"], s["dim"] or 0, s["value"], s["plot"]))
+        found.sort()
+        cohort = found[:k]
+        plots = [f for f in found if f[-1]][:k]
+        if basis == M.LAND and len(plots) >= M.MIN_SALES_BY_BASIS[M.LAND]:
+            cohort = plots
+        if len(cohort) >= M.MIN_SALES_BY_BASIS[basis]:
+            out[c.key] = (len(cohort), sorted(f[5] for f in cohort), round(max(f[0] for f in cohort), 3))
+    return out
+
+
+@pytest.mark.parametrize("basis, property_type", [
+    (M.BUILT, "apartment"), (M.LAND, "land"), (M.UNIT, "parking"),
+])
+@pytest.mark.parametrize("k", [12, 30])
+def test_the_nearest_sales_are_the_same_in_town_and_in_the_country(dvf, basis, property_type, k):
+    """The query looks close by first and searches the whole box only for a candidate
+    that found too few there: neither way may change which sales are kept."""
+    dvf.execute("ALTER TABLE dvf ADD COLUMN surface_terrain DOUBLE")
+    rng = random.Random(k)
+    sales = []
+
+    def sell(lat, lng, plot):
+        day = rng.randint(1, 3)  # few days: many ties on the date
+        surface = rng.choice([50.0, 65.0, 80.0, 200.0])
+        value = float(rng.randrange(2_000, 2_400))
+        type_local = {M.BUILT: "Appartement", M.UNIT: "Dépendance", M.LAND: None}[basis]
+        dvf.execute(
+            "INSERT INTO dvf VALUES (?,2025,?,?,'54395','Nancy','Rue Test',?,?,?,?,?,?,?)",
+            [f"2025-01-0{day}", "Vente terrain à bâtir" if plot else "Vente",
+             value * surface if basis != M.UNIT else value, str(len(sales)), type_local,
+             surface if basis == M.BUILT else None, lng, lat,
+             value if basis == M.BUILT else None, surface if basis == M.LAND else None])
+        sales.append({"day": day, "lat": lat, "lng": lng, "plot": plot,
+                      "dim": surface if basis != M.UNIT else None, "value": value})
+
+    # A dense town, then a few sales spread over 20 km; rare building plots.
+    for _ in range(400):
+        sell(48.69 + rng.gauss(0, 0.004), 6.18 + rng.gauss(0, 0.006), rng.random() < 0.05)
+    for _ in range(250):
+        sell(48.69 + rng.uniform(-0.09, 0.09), 6.18 + rng.uniform(-0.13, 0.13), rng.random() < 0.2)
+    candidates = [cand(f"town{i}", lat=48.69 + rng.gauss(0, 0.004), lng=6.18 + rng.gauss(0, 0.006))
+                  for i in range(15)]
+    candidates += [cand(f"country{i}", lat=48.69 + rng.uniform(-0.08, 0.08),
+                        lng=6.18 + rng.uniform(-0.12, 0.12)) for i in range(15)]
+
+    got = M.local_markets_sync(candidates, property_type=property_type, k=k)
+
+    expected = _nearest_by_hand(sales, candidates, basis=basis, k=k)
+    assert {key.rstrip("0123456789") for key in expected} == {"town", "country"}
+    values = {key: (lm.n, sorted(lm.sample), round(lm.radius_m, 3)) for key, lm in got.items()}
+    if basis == M.LAND:  # a plot is priced per m² of terrain
+        assert values.keys() == expected.keys()
+        for key, (n, sample, radius) in values.items():
+            assert (n, radius) == (expected[key][0], expected[key][2])
+            assert sample == pytest.approx(expected[key][1])
+    else:
+        assert values == expected
+
+
+def test_a_sale_just_within_the_first_radius_is_not_lost_to_the_grid(dvf):
+    """The sales looked at first come through a grid: one a step narrower than the
+    radius would miss a sale two cells away."""
+    narrow = M.GRID_M / 1.001 / M.M_PER_DEG_LAT
+    # 20 cm under the top of a cell of that narrow grid.
+    lat = (math.floor(48.69 / narrow) + 1) * narrow - 0.2 / M.M_PER_DEG_LAT
+    for _ in range(8):
+        dvf.add(lat=lat - 499.95 / M.M_PER_DEG_LAT, lng=6.1844, ppsqm=2000)
+    dvf.add(lat=lat + 499.9 / M.M_PER_DEG_LAT, lng=6.1844, ppsqm=3000)
+
+    res = M.local_markets_sync([cand(lat=lat)], property_type="apartment", k=8)
+
+    assert sorted(res["a"].sample) == [2000.0] * 7 + [3000.0]
 
 
 def test_multilot_sale_is_dropped(dvf):

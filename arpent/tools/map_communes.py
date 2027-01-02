@@ -36,7 +36,8 @@ from typing import Any, Optional
 import duckdb
 
 from .. import departements, yields
-from ..duck import as_bool, commune_key, commune_match, furnished_sql, query
+from ..commune_names import GRID_NAME
+from ..duck import as_bool, commune_key, commune_match, furnished_sql, query, town_match
 from ..web import data
 from . import cache_search, map_reference
 
@@ -45,8 +46,8 @@ log = logging.getLogger(__name__)
 CELL_LIMIT = 4000
 MAX_SPAN_DEG = 3.0  # wider than ~ a region: too many cells to draw usefully
 
-_COMMUNES_SQL = """
-SELECT code_commune, any_value(commune) AS commune,
+_COMMUNES_SQL = f"""
+SELECT code_commune, {GRID_NAME} AS commune,
        sum(n)::BIGINT AS sales,
        sum(n * median_ppsqm) / nullif(sum(n) FILTER (WHERE median_ppsqm IS NOT NULL), 0)
            AS median_ppsqm,
@@ -54,14 +55,16 @@ SELECT code_commune, any_value(commune) AS commune,
 FROM dvf_h3
 WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
 GROUP BY code_commune
-"""
+"""  # nosec B608 — a fixed column
 
+# Cells with as many sales in the order of their ids, as `data._sales_cells`:
+# which of them a truncated view keeps does not depend on how the rows are stored.
 _CELLS_SQL = """
 SELECT cell::VARCHAR AS cell, h3_cell_to_boundary_wkt(cell) AS wkt, code_commune,
        median_ppsqm, n
 FROM dvf_h3
 WHERE res = 8 AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-ORDER BY n DESC LIMIT ?
+ORDER BY n DESC, dvf_h3.cell LIMIT ?
 """
 
 # The overview: each département's €/m² over all its sales, not only those in
@@ -91,14 +94,21 @@ GROUP BY 1
 
 # Active ads per commune: the bubbles. Same box, same kind as the page. The
 # town and the ads' barycentre place the bubble of a commune that has no sales
-# cell in the box (see `communes`).
+# cell in the box (see `communes`). The town is `commune_names.usual("city")`,
+# picked among the counted spellings: sorting the town of every ad to count them
+# was a sixth of the time of the map.
 _ADS_SQL = """
-SELECT insee_code AS code_commune, count(*)::BIGINT AS ads, any_value(city) AS city,
-       avg(lat) AS lat, avg(lng) AS lng
-FROM lbc.listings
-WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
-  AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-GROUP BY insee_code
+SELECT code_commune, sum(n)::BIGINT AS ads,
+       first(city ORDER BY n DESC, city) FILTER (WHERE city IS NOT NULL) AS city,
+       sum(lat) / sum(n) AS lat, sum(lng) / sum(n) AS lng
+FROM (
+    SELECT insee_code AS code_commune, city, count(*) AS n, sum(lat) AS lat, sum(lng) AS lng
+    FROM lbc.listings
+    WHERE removed_at IS NULL AND kind = ? AND insee_code IS NOT NULL
+      AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+    GROUP BY insee_code, city
+)
+GROUP BY code_commune
 """
 
 
@@ -324,7 +334,9 @@ def _sale_communes(bbox: tuple[float, float, float, float], kind: str) -> tuple[
     ads_only = [{"code_commune": code, "commune": a["city"], "sales": 0, "median_ppsqm": None,
                  "lat": a["lat"], "lng": a["lng"], "ads": int(a["ads"])}
                 for code, a in ads.items() if code not in by_code]
-    found = sorted(by_code.values(), key=lambda c: -c["sales"]) + sorted(
+    # Then the INSEE code: a GROUP BY hands its rows over in no order, and
+    # communes with as many sales would keep whichever it was.
+    found = sorted(by_code.values(), key=lambda c: (-c["sales"], c["code_commune"])) + sorted(
         ads_only, key=lambda c: (-c["ads"], c["code_commune"]))
     return by_code, found
 
@@ -401,7 +413,7 @@ def listings(bbox: tuple[float, float, float, float],
 
 
 _PLACE_SQL = f"""
-SELECT any_value(commune) AS commune, min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
+SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
        sum(n * lat) / sum(n) AS lat, sum(n * lng) / sum(n) AS lng
 FROM dvf_h3
 WHERE res = 8 AND {commune_match("commune")}
@@ -411,16 +423,16 @@ WHERE res = 8 AND {commune_match("commune")}
 def place(name: str) -> Optional[dict[str, Any]]:
     """Where to centre the map for a commune the search bar recognised: the
     extent of its sales cells (all arrondissements for Paris, Lyon, Marseille)."""
-    params = (commune_key(name),) * 2
-    rows = query(_PLACE_SQL, params)
+    rows = query(_PLACE_SQL, (commune_key(name),) * 2)
     if not rows or rows[0]["lat"] is None:
-        city = commune_match("city")  # equivalent mutant: DuckDB ignores identifier case
+        # The ads file their town under the label of their site.
+        named, labels = town_match(name)
         rows = query(
             f"""SELECT min(lng) AS w, min(lat) AS s, max(lng) AS e, max(lat) AS n,
                        avg(lat) AS lat, avg(lng) AS lng
                 FROM lbc.listings WHERE removed_at IS NULL AND kind IN ('for_sale', 'for_rent')
-                  AND lat IS NOT NULL AND lng IS NOT NULL AND {city}""",  # nosec B608
-            params,
+                  AND lat IS NOT NULL AND lng IS NOT NULL AND {named}""",  # nosec B608
+            tuple(labels),
         )
     row = rows[0] if rows else None
     if not row or row["lat"] is None:

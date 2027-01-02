@@ -9,13 +9,27 @@ boundaries rather than `strpos`.
 Words are reduced to `\\w+` runs of the folded text before they reach the
 pattern, so no user character is ever a regex metacharacter: there is
 nothing to escape and nothing to inject.
+
+The query and the searched text are folded alike, by `text.sql_fold_spelled`
+in DuckDB and `wordindex.folded` in Python: lower case, accents stripped,
+« œ », « ² » or « ﬁ » written out, so that « coeur » finds « cœur » and « m2 »
+finds « m² ». What Python marks in an ad (`title_hits`, `excerpt`) is what the
+pattern found: it reads it with the same word characters (`re.ASCII`, as RE2).
+
+The pattern is the definition. Where the word index (`arpent.wordindex`) can
+answer, `keyword_sql` asks it which ads to keep, and the pattern reads only
+the ads the index cannot settle. The ads kept are the same either way.
 """
 from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
+from pathlib import Path
+from typing import Optional
 
-from ..text import fold
+from .. import duck, wordindex
+from ..text import sql_fold_spelled
+from ..wordindex import folded as fold
 
 MAX_TERMS = 8
 MAX_WORDS = 6
@@ -41,24 +55,74 @@ def pattern(words: list[str]) -> str:
     return r"\b" + gap.join(words) + r"\b"
 
 
-# The searched text, folded the same way `text.fold` folds the query: lower
-# case, accents stripped. Title first so a one-line ad still matches.
-HAYSTACK = "lower(strip_accents(coalesce(title, '') || ' ' || coalesce(description, '')))"
+# The searched text, folded the way the query is. Title first so a one-line
+# ad still matches.
+HAYSTACK = sql_fold_spelled("coalesce(title, '') || ' ' || coalesce(description, '')")
 
 
-def keyword_sql(q: str | None) -> tuple[str, list[str]]:
-    """(` AND regexp_matches(…)` fragment per term, params)."""
-    sql, params = "", []
-    for words in terms(q):
-        sql += f" AND regexp_matches({HAYSTACK}, ?)"
-        params.append(pattern(words))
-    return sql, params
+# The words the index holds: the runs of what RE2 calls `\w` in the folded text.
+_INDEXED = re.compile(r"[0-9a-z_]+")
+_CANDIDATES = "id IN (SELECT unnest(?::VARCHAR[]))"
+
+
+def index_query(wanted: list[list[str]]) -> tuple[Optional[str], list[bool]]:
+    """The FTS5 query no ad matching the patterns can escape, and, per term,
+    whether it says exactly what the pattern says.
+
+    To the pattern a text is words (runs of `[0-9a-z_]`, what the index holds)
+    apart, and a term matches where its words stand whole, in order, at most
+    MAX_GAP words between two of them.
+
+    * A term of one such word: the index says exactly that.
+    * Several: `NEAR` keeps every such text, and those with the words in
+      another order, so the pattern has to confirm.
+    * A word with another character (« straße ») reads as several to the
+      pattern, side by side (« stra », « e »): a phrase keeps every text it
+      matches, and the pattern confirms. One with no such run at all (« дом »)
+      asks the index nothing.
+
+    None when no term asks anything of the index.
+    """
+    asked, exact = [], []
+    for words in wanted:
+        runs = [_INDEXED.findall(w) for w in words]
+        phrases = [f'"{" ".join(r)}"' for r in runs if r]
+        exact.append(runs == [words])
+        if len(phrases) == 1:
+            asked.append(phrases[0])
+        elif phrases:
+            # From the end of the first word to the start of the last: a gap
+            # after each word but the last, and the words in between.
+            between = (len(words) - 1) * MAX_GAP + sum(map(len, runs[1:-1]))
+            asked.append(f"NEAR({' '.join(phrases)}, {between})")
+    return " AND ".join(asked) or None, exact
+
+
+def keyword_sql(q: str | None) -> tuple[str, list]:
+    """(SQL fragment, params) keeping the ads whose text matches every term.
+
+    Without an index to trust: one ` AND regexp_matches(…)` per term, on every
+    ad. With one: the ads the index found, confirmed by the patterns it does
+    not answer exactly, and the ads it cannot answer for, by every pattern. A
+    CASE, so that DuckDB folds the text of those ads only.
+    """
+    patterns = [pattern(words) for words in terms(q)]
+    every = f" AND regexp_matches({HAYSTACK}, ?)" * len(patterns)
+    match, exact = index_query(terms(q))
+    found = wordindex.lookup(Path(duck.LISTINGS_DB), match) if match else None
+    if found is None:
+        return every, patterns
+    confirm = [p for i, p in enumerate(patterns) if not exact[i]]
+    sql = (f" AND CASE WHEN {_CANDIDATES} THEN true"
+           + f" AND regexp_matches({HAYSTACK}, ?)" * len(confirm)
+           + f" WHEN {_CANDIDATES} THEN true{every} ELSE false END")
+    return sql, [found[0], *confirm, found[1], *patterns]
 
 
 def title_hits(title: str | None, q: str | None) -> int:
     """How many terms the title alone matches — the relevance tiebreak."""
-    folded = fold(title)
-    return sum(1 for words in terms(q) if re.search(pattern(words), folded))
+    folded = fold(title or "")
+    return sum(1 for words in terms(q) if re.search(pattern(words), folded, re.ASCII))
 
 
 def _matches(text: str, q: str | None) -> list[tuple[int, int]]:
@@ -69,7 +133,7 @@ def _matches(text: str, q: str | None) -> list[tuple[int, int]]:
     folded = fold(text)
     hits = set()
     for words in wanted:
-        if match := re.search(pattern(words), folded):
+        if match := re.search(pattern(words), folded, re.ASCII):
             start, end = match.span()
             # Decomposed accents and ligatures can shift later positions.
             if fold(text[start:end]) != match.group():

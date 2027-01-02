@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 import duckdb
@@ -23,7 +24,8 @@ from . import h3_shim, hypothesis_profiles  # noqa: F401 — registers the `nigh
 # BRD_MAX_USD_PER_DAY exported in the shell turned ten of them red with no
 # code change. Tests that need a value set it with monkeypatch.
 # The names from before the rename (LBC_*) are read as ARPENT_*: same rule.
-_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL"}
+_KEEP = {"ARPENT_CACHE_DB", "ARPENT_DUCKDB_EXTENSION_REPO", "ARPENT_TEST_POSTGRES_URL",
+         "ARPENT_TEST_REDIS_URL"}
 _KEEP |= {"LBC_" + n.removeprefix("ARPENT_") for n in _KEEP}
 for _name in [n for n in os.environ if n.startswith(("BRD_", "ARPENT_", "LBC_")) and n not in _KEEP]:
     del os.environ[_name]
@@ -82,6 +84,162 @@ def _app_db(tmp_path, monkeypatch):
     agents._available = None  # the tools on offer depend on ARPENT_CARS
 
 
+# The `integration` CI job points this at a Redis service (a throwaway one: the
+# tests delete every `arpent:*` key). Everywhere else the shared store is
+# fakeredis, which runs the same Lua scripts in this process.
+REDIS = os.getenv("ARPENT_TEST_REDIS_URL")
+# Nothing listens there: what a Redis that is down looks like, to both.
+REDIS_DOWN = "redis://127.0.0.1:1/0"
+
+
+class SharedStore:
+    """The Redis of one test, switched on for the code under test."""
+
+    def __init__(self, monkeypatch, url, direct):
+        self._monkeypatch, self.url = monkeypatch, url
+        self.direct = direct  # a client of the test's own, to look inside
+        self.up()
+
+    def up(self) -> None:
+        from arpent import redis_store
+
+        redis_store.dispose_all()
+        self._monkeypatch.setenv(redis_store.ENV, self.url)
+
+    def down(self) -> None:
+        """Redis stops answering: connections are refused."""
+        from arpent import redis_store
+
+        redis_store.dispose_all()
+        self._monkeypatch.setenv(redis_store.ENV, REDIS_DOWN)
+
+
+@pytest.fixture(autouse=True)
+def _own_extraction_slots(tmp_path, monkeypatch):
+    """The machine-wide limit on PDF extractions (documents/store.py) is held by
+    lock files in the temporary directory: each test gets its own, so two copies
+    of the suite running side by side never wait for each other."""
+    from arpent.documents import store
+
+    monkeypatch.setattr(store, "_slot_dir", lambda: tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_store():
+    """No test leaves a Redis client, real or fake, to the next one. (The
+    developer's ARPENT_REDIS_URL never reaches the suite: see `_KEEP`.)"""
+    yield
+    from arpent import redis_store
+
+    redis_store.dispose_all()
+
+
+_REAL_REDIS = pytest.param("realredis", marks=pytest.mark.skipif(
+    not REDIS, reason="no ARPENT_TEST_REDIS_URL"))
+
+
+def _shared_store(kind: str, monkeypatch):
+    import redis
+
+    from arpent import redis_store
+
+    real = redis_store._connect
+    if kind == "realredis":
+        url, direct = REDIS, real(REDIS)
+    else:
+        import fakeredis
+
+        url, server = "redis://fake.invalid/0", fakeredis.FakeServer()
+
+        def connect(address: str) -> redis.Redis:
+            if address != url:
+                return real(address)
+            return fakeredis.FakeRedis(server=server, decode_responses=True)
+
+        monkeypatch.setattr(redis_store, "_connect", connect)
+        direct = connect(url)
+
+    def wipe() -> None:
+        for key in direct.scan_iter(match=redis_store.PREFIX + "*"):
+            direct.delete(key)
+
+    wipe()
+    yield SharedStore(monkeypatch, url, direct)
+    wipe()
+    direct.close()
+
+
+@pytest.fixture(params=["fakeredis", _REAL_REDIS])
+def shared_store(request, monkeypatch):
+    """`ARPENT_REDIS_URL` set, on an empty Redis: once in this process
+    (fakeredis), once more on a real server where the environment names one."""
+    yield from _shared_store(request.param, monkeypatch)
+
+
+@pytest.fixture(params=["memory", "fakeredis", _REAL_REDIS])
+def counted_in(request, monkeypatch):
+    """Every place the rate limits are counted in: the memory of the process
+    (no ARPENT_REDIS_URL), then Redis as `shared_store` gives it. Yields the
+    store, None in memory."""
+    if request.param == "memory":
+        yield None
+    else:
+        yield from _shared_store(request.param, monkeypatch)
+
+
+@pytest.fixture
+def refuse_transactions(shared_store, monkeypatch):
+    """Call it and the Redis of the test refuses what is queued in a MULTI, as a
+    real one does at its memory ceiling (`fill_redis`, which fakeredis has not):
+    for the reads and removals that must go on there."""
+    import redis
+
+    from arpent import redis_store
+
+    def refuse() -> None:
+        client = redis_store.client()
+        real = client.pipeline
+
+        def pipeline(transaction: bool = True, shard_hint: str | None = None):
+            if transaction:
+                raise redis.OutOfMemoryError("command not allowed when used memory > 'maxmemory'")
+            return real(transaction=False)
+
+        monkeypatch.setattr(client, "pipeline", pipeline)
+
+    return refuse
+
+
+@pytest.fixture
+def fill_redis(shared_store):
+    """Call it and the real Redis is above its memory ceiling, refusing to store
+    more instead of evicting (`noeviction`, as deploy/compose.yml sets it).
+    fakeredis has no ceiling: that variant is skipped."""
+    import redis
+
+    if shared_store.url != REDIS:
+        pytest.skip("a memory ceiling needs a real Redis (ARPENT_TEST_REDIS_URL)")
+    direct = shared_store.direct
+    try:
+        before = direct.config_get("maxmemory", "maxmemory-policy")
+    except redis.ResponseError:
+        pytest.skip("this Redis does not let its configuration be read")
+
+    def fill() -> None:
+        direct.config_set("maxmemory-policy", "noeviction")
+        # One byte: whatever it holds, it is over. (Filling it for real stops at
+        # a ceiling that its own buffers cross back and forth.)
+        direct.config_set("maxmemory", 1)
+        with pytest.raises(redis.OutOfMemoryError):
+            direct.set("arpent:filler", "x")
+
+    try:
+        yield fill
+    finally:
+        direct.config_set("maxmemory", before["maxmemory"])
+        direct.config_set("maxmemory-policy", before["maxmemory-policy"])
+
+
 @pytest.fixture
 def cars_on(monkeypatch):
     """Used cars switched on (arpent/cars.py), as `ARPENT_CARS=1` does. Off by default,
@@ -102,6 +260,60 @@ def _h3(monkeypatch):
     grid, so it needs a backstop that notices.
     """
     h3_shim.install(monkeypatch)
+
+
+# The longest a thread waits for a read or a close of `arpent.duck` to end. A
+# test ends them in milliseconds: the margin is for a loaded machine.
+DUCK_WAIT_S = 15.0
+
+
+class BoundedCondition(threading.Condition):
+    """`duck._lock` for the tests: a wait nothing ends is a failure, not a hang.
+
+    A read never counted out keeps `duck.close()` waiting for ever, the one of
+    a fixture's teardown included. No per-test limit ends that: pytest cancels
+    faulthandler's timer as soon as a test fails, so the mutation run stopped
+    at its own limit, the mutant untested (scripts/mutate_diff.py).
+    """
+
+    stuck = False  # once one wait has run out, the next ones do not wait
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if timeout is not None:
+            return super().wait(timeout)
+        if not self.stuck and super().wait(DUCK_WAIT_S):
+            return True
+        self.stuck = True
+        raise AssertionError("duck: waited for a read or a close that never ends")
+
+
+@pytest.fixture(autouse=True)
+def _dvf_connection(monkeypatch):
+    """No DVF connection outlives its test.
+
+    The process keeps one connection on the DVF file (`duck.connect`), and
+    every reference read now leaves it open behind it. Left to the next test,
+    it would come back as that test's `monkeypatch` undid a `duck._con = None`,
+    no longer known as ours, and be read in place of the next test's file.
+
+    `monkeypatch` is asked for so that this closes before it undoes anything.
+
+    What `duck` keeps of the files it read (commune names, town labels) is
+    dropped too: each test reads its own.
+    """
+    from arpent import duck
+
+    monkeypatch.setattr(duck, "_lock", BoundedCondition())
+    yield
+    # Nor the spellings of its ads (`duck.spellings`), kept for thirty seconds.
+    duck._spellings_kept.clear()
+    try:
+        duck.close()
+    finally:
+        # What a failed test left counted is not the next test's to wait for.
+        duck._running.clear()
+        duck._closing = 0
+        duck._labels, duck._names = (None, {}), None
 
 
 def pytest_sessionfinish(session, exitstatus):

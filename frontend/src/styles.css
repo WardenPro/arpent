@@ -40,9 +40,13 @@
   --border: #e3e3e3;
   --text: #171717;
   --muted: #6b6b6b;
-  /* Orange and green as text: the bright tones fail AA on a white page. */
-  --accent-text: #c2410c;
-  --success-text: #15803d;
+  /* Orange and green as text: the bright tones fail AA on a white page. Dark
+     enough for 4.5:1 on their own tints too (pills, pressed buttons), over
+     --bg, --panel or --panel-hover (e2e/contrast.spec.ts). */
+  --accent-text: #a9380a;
+  --success-text: #126f34;
+  /* Errors and amounts lost, as text: red-500 gets 3.52:1 on --panel. */
+  --danger-text: #b91c1c;
   /* Chart lines, in this order (ChartBlockView): orange, blue, aqua, violet,
      pink. Checked with the dataviz validator against the panel colour, light
      and dark: CVD and normal-vision separation pass for neighbours. Aqua and
@@ -72,6 +76,7 @@
   --muted: #9a9a9a;
   --accent-text: #f0612d;
   --success-text: #22c55e;
+  --danger-text: #fb2c36;
   --series-1: #f0612d;
   --series-2: #338ced;
   --series-3: #00a888;
@@ -93,6 +98,7 @@
   --color-muted: var(--muted);
   --color-accent-fg: var(--accent-text);
   --color-success-fg: var(--success-text);
+  --color-danger-fg: var(--danger-text);
   --color-map-land: var(--map-land);
   --color-map-water: var(--map-water);
   --color-map-border: var(--map-border);
@@ -257,7 +263,8 @@ q {
    even under `prefers-reduced-motion`: Windows reports it when its animation
    effects are off, and the deck would then show no transition at all. */
 :root {
-  --deck-band-l: 92%;
+  /* --muted on the strips needs 4.5:1; at 92% it gets 4.47. */
+  --deck-band-l: 93%;
   --deck-hover-l: 95%;
   --deck-on: #ffffff;
   --deck-edge: 0 0 0;

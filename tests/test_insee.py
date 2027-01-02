@@ -13,7 +13,7 @@ import sqlite3
 import duckdb
 import pytest
 
-from arpent import insee, opendata, search_index, store
+from arpent import bootstrap, insee, opendata, search_index, store
 from arpent.schemas import Listing, Location, Money, SearchResult
 
 # (code_postal, code_commune, nom_commune, lat, lng) — une vente par ligne.
@@ -53,6 +53,8 @@ def _dvf(path, sales=SALES, *, with_postcode=True):
         con.execute("""CREATE TABLE dvf (code_commune VARCHAR, nom_commune VARCHAR,
                        latitude DOUBLE, longitude DOUBLE)""")
         con.executemany("INSERT INTO dvf VALUES (?, ?, ?, ?)", [s[1:] for s in sales])
+    # Every DVF file dates its sales; the dates do not matter here.
+    con.execute("ALTER TABLE dvf ADD COLUMN date_mutation DATE")
     con.close()
     return path
 
@@ -172,9 +174,14 @@ def test_the_index_is_built_once_and_rebuilt_when_dvf_changes(dvf, monkeypatch):
     monkeypatch.setattr(insee, "build_index", lambda p: calls.append(p) or real(p))
     first = insee.index()
     assert insee.index() is first and len(calls) == 1
-    con = duckdb.connect(str(dvf))
-    con.execute("INSERT INTO dvf VALUES ('88000', '88160', 'Épinal', 48.17, 6.45)")
+    # The way a rebuild arrives: `arpent-init` swaps a new file in. The process
+    # keeps the one it read open, which rules out writing into it.
+    work = dvf.with_name(dvf.name + ".next")
+    bootstrap._copy(dvf, work)
+    con = duckdb.connect(str(work))
+    con.execute("INSERT INTO dvf VALUES ('88000', '88160', 'Épinal', 48.17, 6.45, NULL)")
     con.close()
+    bootstrap._swap(work, dvf)
     assert insee.index().resolve("88000", "Epinal") == "88160"
     assert len(calls) == 2
 
@@ -282,6 +289,36 @@ def test_backfill_is_bounded_newest_first(dvf, tmp_path):
     _legacy_cache(db, [(f"n{i}", "54000", "Nancy", None, None, None, i) for i in range(5)])
     assert insee.backfill(db, limit=2, batch=1)["filled"] == 2
     assert {k for k, v in _codes(db).items() if v} == {"n4", "n3"}
+
+
+def test_backfill_writes_a_batch_at_a_time_and_goes_past_what_it_cannot_settle(
+        tmp_path, monkeypatch):
+    asked, batches = [], []
+
+    def resolve(zipcode, city, lat, lng):
+        asked.append((zipcode, city, lat, lng))
+        return None if city == "Nulle part" else "54395"
+
+    real = insee._write
+
+    def write(db, pending):
+        batches.append([lid for _, lid in pending])
+        return real(db, pending)
+
+    monkeypatch.setattr(insee, "resolver", lambda: resolve)
+    monkeypatch.setattr(insee, "_write", write)
+    db = tmp_path / "listings.db"
+    _legacy_cache(db, [
+        ("lost1", "99999", "Nulle part", None, None, None, 5),
+        ("a", "54000", "Nancy", 48.69, 6.18, None, 4),
+        ("lost2", "99999", "Nulle part", None, None, None, 3),
+        ("b", "54100", "Nancy", 48.70, 6.19, None, 2),
+        ("c", "54500", "Vandœuvre", 48.66, 6.17, None, 1),
+    ])
+    assert insee.backfill(db, batch=2) == {"seen": 5, "filled": 3, "unresolved": 2}
+    assert batches == [["a", "b"], ["c"]]
+    assert asked[1] == ("54000", "Nancy", 48.69, 6.18)
+    assert _codes(db) == {"a": "54395", "b": "54395", "c": "54395", "lost1": None, "lost2": None}
 
 
 def test_backfill_without_dvf_does_nothing(tmp_path, monkeypatch):

@@ -140,6 +140,29 @@ def _favorites(tracked: bool) -> None:
         favorites.notify_drops(s, now=now)
 
 
+def _readings_stay_today(patch: pytest.MonkeyPatch) -> None:
+    """The admin page counts the current day (UTC) alone, and no worker passes
+    here: the demo's readings move to that day, so a server started before
+    midnight still shows them after it."""
+    import time
+
+    from sqlalchemy import update
+
+    from arpent.api.routers import admin
+    from arpent.appdb.models import PriceWatchDay
+
+    read = admin._price_watch
+
+    def read_today():  # type: ignore[no-untyped-def]
+        now = int(time.time())
+        with db.session() as s:
+            s.execute(update(PriceWatchDay).values(day=budget.utc_day(now), last_pass_at=now))
+            s.commit()
+        return read()
+
+    patch.setattr(admin, "_price_watch", read_today)
+
+
 def _accounts(workdir: Path) -> None:
     os.environ["ARPENT_APP_DB_URL"] = f"sqlite:///{workdir / 'app.db'}"
     os.environ["ARPENT_DOCUMENTS_DIR"] = str(workdir / "documents")
@@ -400,6 +423,7 @@ def serve(port: int, auto_login: Optional[str] = None) -> None:
     patch.setattr(duck, "_con", None)
     _alerts()
     _favorites(tracked=auto_login is not None)
+    _readings_stay_today(patch)
 
     async def fake_fetch(url: str, client: object = None) -> images.Image:
         images.check_url(url)

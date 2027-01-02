@@ -24,6 +24,7 @@ from typing import Any, Optional
 import duckdb
 
 from .. import buildings, market, opendata, parcel
+from ..commune_names import reference_names
 from ..duck import query
 from .map_sections import section_label
 from .map_sources import Memo, guard
@@ -45,7 +46,7 @@ FROM dvf
 WHERE code_commune = ? AND id_parcelle = ? AND type_local IS NOT NULL
   AND nature_mutation IN ('Vente', 'Vente en l''état futur d''achèvement')
 GROUP BY {market._MUTATION_KEY}, year
-ORDER BY date DESC
+ORDER BY date DESC, price, adresse_nom_voie, adresse_numero
 LIMIT 200
 """  # nosec B608
 
@@ -192,10 +193,8 @@ def dvf_block(idu: Optional[str], insee: Optional[str]) -> dict[str, Any]:
                            "section_median": None, "commune_median": None}
     if insee:
         prices, _ = commune_prices(insee)
-        name = query("SELECT any_value(nom_commune) AS c FROM dvf WHERE code_commune = ?",
-                     (insee,))
         if prices:
-            out["commune_median"] = {"code": insee, "label": name[0]["c"] if name else None,
+            out["commune_median"] = {"code": insee, "label": reference_names([insee]).get(insee),
                                      "median_ppsqm": prices["median"], "n": prices["n"]}
     if not idu or len(idu) < 10:
         return out

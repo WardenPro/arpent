@@ -10,7 +10,7 @@ import {
   searchRefused,
   useListingsSearch,
 } from '../../api/listings'
-import { formatCount, formatPpsqm, type SchoolLevel } from '../../lib/format'
+import { formatCount, type SchoolLevel } from '../../lib/format'
 import {
   applyParsed,
   chipsFromFilters,
@@ -32,6 +32,7 @@ import { MapExplorer } from './MapExplorer'
 import { ResultLimit } from './Pagination'
 import { SaveSearchDialog } from './SaveSearchDialog'
 import { SearchBox } from './SearchBox'
+import { SelectionMedian } from './SelectionMedian'
 import { sortCards } from './sortCards'
 
 /** `/annonces` — « Explorer les annonces » (capture 3). State is the URL. */
@@ -191,11 +192,7 @@ export function Explorer({ params, onParams, selection }: ExplorerProps) {
     <div className="flex flex-col gap-4">
       <header className="flex flex-col gap-1">
         <Heading className="text-2xl font-semibold tracking-tight">Explorer les annonces</Heading>
-        {!picked && first?.median_ppsqm != null && (
-          <p className="text-sm text-muted">
-            Médiane de la sélection : {formatPpsqm(first.median_ppsqm, filters.kind)}
-          </p>
-        )}
+        {!picked && first && <SelectionMedian result={first} kind={filters.kind} />}
       </header>
       <SearchBox onSearch={onSearch} />
       {selection && (

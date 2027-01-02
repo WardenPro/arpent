@@ -30,7 +30,6 @@ import json
 import logging
 import math
 import os
-import sqlite3
 import sys
 import threading
 import time
@@ -144,9 +143,10 @@ class Reference:
 
 def load(dvf_path: str) -> Optional[Reference]:
     """The reference in this DVF file, or None when build_pois.py never ran on it."""
-    import duckdb
+    from . import duck
 
-    con = duckdb.connect(dvf_path, read_only=True)
+    # On the process's one connection to the file, like `insee.build_index`.
+    con = duck.reader(dvf_path)
     try:
         tables = {r[0] for r in con.execute(
             "SELECT table_name FROM information_schema.tables "
@@ -264,20 +264,22 @@ def backfill(path: Optional[Path] = None, *, limit: int = 50_000, refresh: bool 
             f"SELECT id, lat, lng FROM listings WHERE {where} ORDER BY {order} LIMIT ?",  # nosec B608
             (int(limit),),
         ).fetchall()
-        stamp = int(time.time())
-        pending: list[tuple[Any, ...]] = []
-        for r in rows:
-            report["seen"] += 1
-            found = ref.distances(float(r["lat"]), float(r["lng"]))
-            if all(found[c] is None for c in DISTANCE_COLUMNS):
-                report["unresolved"] += 1
-            else:
-                report["filled"] += 1
-            pending.append((*(found[c] for c in COLUMNS[:-1]), stamp, r["id"]))
-            if len(pending) >= batch:
-                _write(conn, pending)
-                pending = []
-        _write(conn, pending)
+    stamp = int(time.time())
+    pending: list[tuple[Any, ...]] = []
+    for r in rows:
+        report["seen"] += 1
+        # equivalent mutant (2): sqlite3.Row finds a column whatever its case
+        found = ref.distances(float(r["lat"]), float(r["lng"]))
+        if all(found[c] is None for c in DISTANCE_COLUMNS):
+            report["unresolved"] += 1
+        else:
+            report["filled"] += 1
+        # equivalent mutant: sqlite3.Row finds a column whatever its case
+        pending.append((*(found[c] for c in COLUMNS[:-1]), stamp, r["id"]))
+        if len(pending) >= batch:
+            _write(db, pending)
+            pending = []
+    _write(db, pending)
     log.info("proximity backfill: %(seen)d read, %(filled)d filled, "
              "%(unresolved)d with nothing within reach", report)
     log.info("proximity backfill: %.1f s", time.monotonic() - started)
@@ -289,10 +291,12 @@ _UPDATE = ("UPDATE listings SET " + ", ".join(f"{c} = ?" for c in COLUMNS)  # no
            + " WHERE id = ?")
 
 
-def _write(conn: sqlite3.Connection, pending: list[tuple[Any, ...]]) -> None:
+def _write(db: Path, pending: list[tuple[Any, ...]]) -> None:
+    from . import store
+
     if pending:
-        conn.executemany(_UPDATE, pending)
-        conn.commit()
+        with store._connect(db, write=True) as conn:
+            conn.executemany(_UPDATE, pending)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

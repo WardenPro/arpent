@@ -152,6 +152,9 @@ jobs:
 
   # The app database against a real Postgres: migrations up/down/up, models
   # matching the migrations, the account services. SQLite runs in test-py.
+  # And the shared store of several API processes (ARPENT_REDIS_URL) against a
+  # real Redis: limits, cache, answers followed across processes, counters,
+  # two real `arpent-api`. fakeredis runs the same tests in test-py.
   integration:
     name: Integration (Postgres)
     runs-on: ubuntu-latest
@@ -166,6 +169,12 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U arpent" --health-interval 5s
           --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -177,11 +186,12 @@ jobs:
         run: |
           pip install -r requirements-dev.lock
           pip install -e . --no-deps
-      # Pytest on Postgres, then the migrations to head and the alembic check
-      # (no model change without a migration), all on this database.
-      - name: Pytest (Postgres), alembic check
+      # Pytest on Postgres, then on Redis, then the migrations to head and the
+      # alembic check (no model change without a migration) on that database.
+      - name: Pytest (Postgres, Redis), alembic check
         env:
           ARPENT_TEST_POSTGRES_URL: postgresql+psycopg://arpent:arpent@127.0.0.1:5432/arpent_test
+          ARPENT_TEST_REDIS_URL: redis://127.0.0.1:6379/15
         run: python scripts/verify.py integration
 
   e2e:
@@ -433,8 +443,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # actionlint on the workflows, hadolint on deploy/Dockerfile,
-      # .devcontainer/Dockerfile and .devcontainer/coder/Dockerfile.
+      # actionlint on the workflows, hadolint on every Dockerfile of the
+      # repository (DOCKERFILES in scripts/verify.py).
       - name: actionlint, hadolint
         run: python scripts/verify.py lint-workflows
 

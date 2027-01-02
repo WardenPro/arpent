@@ -83,8 +83,6 @@ def _rule(flag: str, factor: float, pattern: str, note: str, unless: Optional[st
 # the mention, give or take the small words listed here: in « pas de clé, ne
 # démarre pas » or « non viabilisé, loué » it is about something else. A line
 # break ends its reach too, so « Ascenseur : non » cannot deny the next line.
-#
-# Plain strings with no lookaround: web/data.py runs them in DuckDB (RE2) too.
 _GAP = r"(?:[^\S\r\n]+|-)"
 NEGATION = (
     r"(?:\b(?:non|pas|jamais|aucune?s?|sans|ni|hors|rien|z[ée]ro|(?:libre|exempte?|franc)\s+de)"
@@ -265,15 +263,23 @@ SYMBOLIC_PRICE = 1
 
 
 def sale_warning(row: dict) -> Optional[str]:
-    """Why the advertised amount cannot be valued or financed as a sale."""
+    """Why the advertised amount cannot be valued or financed as a sale.
+
+    A row may carry what the store read in its words (`sale_read`, see `sale_mark`). Words
+    it found ordinary under the rules of this build are not read again, for every answer
+    and every ad of it: only the price, which the mark leaves out, can still warn. Any
+    other mark, or none, and the words are read here."""
     if row.get("kind") != "for_sale":
         return None
+    ordinary = row.get("sale_read") == ORDINARY_WORDS
     # equivalent mutant: the fallback "XXXX" matches neither a buyer request nor a special sale.
     title = row.get("title") or ""
-    if BUYER_TITLE.match(title):
+    if not ordinary and BUYER_TITLE.match(title):
         return "Demande d’achat"
     if row.get("price") is not None and row["price"] <= SYMBOLIC_PRICE:
         return "Prix symbolique"
+    if ordinary:
+        return None
     # equivalent mutant: appending "XXXX" after the space matches no special sale pattern.
     text = f"{title} {row.get('description') or ''}"
     # These three letters match i or s with re.I but not with str.lower().
@@ -285,12 +291,24 @@ def sale_warning(row: dict) -> Optional[str]:
     return None
 
 
-# Names the words above. A mark left by other words is not read (`web.data.comparable_sql`)
-# and is replaced (`store._read_sales`), so a new wording needs no migration. Only words
-# count: after a change of the code of `sale_warning` or `_mention`, raise the "1" below.
+# Names the words above. A mark left by other words compares with no price
+# (`duck.comparable_sql`) until it is replaced (`store.read_sales`), so a new wording needs
+# no migration. Only words count: after a change of the code of `sale_warning` or
+# `_mention`, raise the "1" below.
 SALE_RULES = hashlib.sha256("\n".join([
     "1", BUYER_TITLE.pattern, *(p.pattern for p, _ in SPECIAL_SALES), NEGATION, ANSWERED_NO, OWNER_LEAVES,
 ]).encode()).hexdigest()[:8]
+
+
+# The mark of words that warn of nothing, the only one `sale_warning` takes at its word:
+# the mark of words that warn does not say of what.
+ORDINARY_WORDS = f"{SALE_RULES}:0"
+
+
+# A sale the store has yet to read: never read, or read with other rules. The one
+# definition, in SQL that SQLite (`store._read_sales`) and DuckDB (`duck.unread_sale_sql`)
+# both take.
+UNREAD_WORDS_SQL = f"coalesce(substr(sale_read, 1, {len(SALE_RULES)}), '') <> '{SALE_RULES}'"
 
 
 def sale_mark(title: Optional[str], description: Optional[str]) -> str:
